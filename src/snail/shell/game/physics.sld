@@ -137,23 +137,26 @@
     (define (walk (b Body) (angle F64) (speed F64) (walls (List Footprint)) (dt F64)) (→ Body)
       (travel (● b position) (offset (xz 0.0 0.0) (forward angle) speed) angle 0.36 walls dt))
 
-    ;; Clip a ray to a slab, intersecting the interval from the previous
-    ;; axis. A parallel ray either lies in the slab or misses it entirely.
-    (define (slab (at F64) (v F64) (low F64) (high F64) (near F64) (far F64))
-      (→ (Pair F64 F64))
+    ;; A ray carries its surviving interval through both slab tests. A
+    ;; parallel ray outside a face empties it. Each wall gets one scoped
+    ;; interval with no pair allocation or ownership handoff.
+    (record RayInterval
+      ((near F64)
+       (far F64)))
+
+    (define (clip-slab! (span (MutRef RayInterval)) (at F64) (v F64) (low F64) (high F64))
+      (→ Unit)
       (if (< (abs v) 0.0000001)
-          (new Pair (first (if (or (< at low) (> at high)) (+ far 1.0) near)) (second far))
+          (when (or (< at low) (> at high)) (set! (● span near) (+ (● span far) 1.0)))
           (let ((a (/ (- low at) v)) (b (/ (- high at) v)))
-            (new Pair (first (max near (min a b))) (second (min far (max a b)))))))
+            (set! (● span near) (max (● span near) (min a b)))
+            (set! (● span far) (min (● span far) (max a b))))))
 
     (define (trace-distance (p XZ) (direction XZ) (reach F64) (walls (List Footprint))) (→ F64)
-      (fold-left (lambda (far w)
-                   (let* ((x (slab (● p x) (● direction x) (● w west) (● w east) 0.0 far))
-                          (z (slab (● p z)
-                                   (● direction z)
-                                   (● w north)
-                                   (● w south)
-                                   (● x first)
-                                   (● x second))))
-                     (if (<= (● z first) (● z second)) (● z first) far)))
-                 reach walls))))
+      (fold-left
+       (lambda (far w)
+         (let ((span (ref-local (new RayInterval (near 0.0) (far far)))))
+           (clip-slab! (ref! span) (● p x) (● direction x) (● w west) (● w east))
+           (clip-slab! (ref! span) (● p z) (● direction z) (● w north) (● w south))
+           (if (<= (● span near) (● span far)) (● span near) far)))
+       reach walls))))
