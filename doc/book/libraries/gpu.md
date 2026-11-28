@@ -8,7 +8,7 @@ way, and how Node gets a device.
 
 ## Application rendering
 
-Use `(snail shell graphics scene)` to describe a scene graph, its lighting and its camera. Its frames can be drawn into a texture, presented on a canvas or recorded for offline replay. The following device APIs are for implementing a renderer, pass or diagnostic. [Scene rendering and replay](../graphics/rasterizer.md#record-and-replay-a-scene).
+Use `(snail shell graphics renderer)` to draw frames of resources into a texture, present them on a canvas or record them for offline replay. The following device APIs are for implementing a renderer, pass or diagnostic. [Scene rendering and replay](../graphics/rasterizer.md#record-and-replay-a-scene).
 
 ## `(snail shell gpu)`
 

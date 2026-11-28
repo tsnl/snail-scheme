@@ -11,14 +11,17 @@
    (snail shell graphics pod)
    (only (snail shell graphics animation) v4)
    (snail shell graphics kernel)
-   (only (snail shell graphics scene) FieldId)
-   (prefix (snail shell graphics renderer) api:)
+   (only (snail shell graphics resources)
+         ResourceManager
+         Counted
+         GroundField
+         make-field
+         field-plane)
    (apps iygtw soil)
    (apps iygtw soil-shader))
   (begin
     (record RoadFilm
-      ((renderer api:Renderer)
-       (field FieldId)
+      ((field (Counted GroundField))
        (west F64)
        (north F64)
        (cols I64)
@@ -47,30 +50,33 @@
                   (array-set! road (+ x (* z cols)) #t))))
             (loop (+ i 1))))
         (filter (lambda (i) (array-ref road i)) (iota (array-length road)))))
-    (define (road-film (renderer api:Renderer)
+    (define (road-film (m ResourceManager)
+                       (gpu Gpu)
                        (ground Terrain)
                        (surfaces Bytes))
       (→ RoadFilm)
-      (let* ((gpu (● renderer context gpu))
-             (cols (quotient (+ 3 (● ground cols)) 4))
-             (rows (quotient (+ 3 (● ground rows)) 4))
-             (west (i64->f64 (● ground west))) (north (i64->f64 (● ground north)))
-             (frame (floats west north (/ 0.25 (i64->f64 cols)) (/ 0.25 (i64->f64 rows))))
-             (field
-              (api:create-field! renderer (i64->i32 (* 64 cols)) (i64->i32 (* 64 rows)) frame))
-             (plane (api:field-plane renderer field))
-             (data (storage-buffer gpu "road/stamps" 1048576 (list (CopyDst))))
-             (module ((● gpu create-shader-module)
-                      (new ShaderModuleDescriptor (label "road/film") (code mud-shader))))
-             (kernel (compute-kernel gpu module "road" "paint"))
-             (group (kernel-group gpu
-                                  kernel
-                                  0
-                                  "road/film"
-                                  (list (BufferEntry 0 data 0 0) (TextureEntry 1 (● plane view))))))
+      (let* (             (cols (quotient (+ 3 (● ground cols)) 4))
+                          (rows (quotient (+ 3 (● ground rows)) 4))
+                          (west (i64->f64 (● ground west))) (north (i64->f64 (● ground north)))
+                          (frame
+                           (floats west north (/ 0.25 (i64->f64 cols)) (/ 0.25 (i64->f64 rows))))
+                          (field
+                           (make-field m (i64->i32 (* 64 cols)) (i64->i32 (* 64 rows)) frame))
+                          (plane (field-plane field))
+                          (data (storage-buffer gpu "road/stamps" 1048576 (list (CopyDst))))
+                          (module ((● gpu create-shader-module)
+                                   (new ShaderModuleDescriptor
+                                     (label "road/film")
+                                     (code mud-shader))))
+                          (kernel (compute-kernel gpu module "road" "paint"))
+                          (group (kernel-group gpu
+                                               kernel
+                                               0
+                                               "road/film"
+                                               (list (BufferEntry 0 data 0 0)
+                                                     (TextureEntry 1 (● plane view))))))
         ((● gpu destroy) (ModuleObject module))
         (new RoadFilm
-          (renderer renderer)
           (field field)
           (west west)
           (north north)
@@ -170,9 +176,4 @@
                    ((● gpu set-compute-bind-group) pass 0 (● m group))
                    ((● gpu dispatch-workgroups) pass 8 8 (i64->i32 count))
                    ((● gpu end-compute-pass) pass)
-                   ((● gpu submit) (list ((● gpu finish) encoder)))
-                   (api:capture-field-tiles! (● m renderer)
-                                             (● m field)
-                                             64
-                                             (● m cols)
-                                             jobs)))))))))))
+                   ((● gpu submit) (list ((● gpu finish) encoder)))))))))))))

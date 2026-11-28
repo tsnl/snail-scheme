@@ -115,7 +115,8 @@ Three conventions run through the shell:
 | --- | --- |
 | [`(snail shell graphics atlas)`](rendering.md#snail-shell-graphics-atlas) | Pictures composed into texture-array pages |
 | [`(snail shell graphics mesh)`](rendering.md#snail-shell-graphics-mesh) | Unit shapes, as glTF meshes |
-| [`(snail shell graphics batches)`](rendering.md#snail-shell-graphics-batches) | Batches of unit shapes, drawn as instances |
+| [`(snail shell graphics resources)`](rendering.md#snail-shell-graphics-resources) | Counted resources, and the packs renderers are made with |
+| [`(snail shell graphics recording)`](rendering.md#snail-shell-graphics-recording) | A renderer's recording of packs and frames |
 | [`(snail shell graphics raster)`](rendering.md#snail-shell-graphics-raster) | Cameras and planes |
 | [`(snail shell graphics passes)`](rendering.md#snail-shell-graphics-passes) | The sun, tone mapping and FXAA |
 | [`(snail shell graphics fly)`](rendering.md#snail-shell-graphics-fly) | A camera that flies |
@@ -136,7 +137,7 @@ Three conventions run through the shell:
 | Library | Responsibility |
 | --- | --- |
 | `(snail shell graphics gltf)`, `(snail shell graphics gltf animation)` | Parse authored materials, geometry, rigs and clips |
-| `(snail shell graphics scene)` | A frame's `Scene`: the meshes drawn, their bones and frames, and the lights placed |
+| `(snail shell graphics scene)` | Scene graphs of glTF models, flattened into one |
 | `(snail shell graphics forward scene)` | Upload meshes, palettes and skins; material frames and instance records |
 | `(snail shell graphics forward render)` | Draw shadow cascades, opaque and translucent instances into an owned texture |
 | `(snail shell graphics forward environment)` | Prefiltered sky and directional lighting |

@@ -6,6 +6,7 @@
    (snail shell math)
    (only (snail shell gpu) Gpu)
    (snail shell graphics scene)
+   (snail shell graphics resources)
    (prefix (snail shell graphics renderer) api:)
    (snail shell game physics)
    (snail shell game terrain)
@@ -259,10 +260,6 @@
        (basins (List Basin))
        (film RoadFilm)
        (actors Actors)
-       (stage MeshId)
-       (light I64)
-       (sky EnvironmentId)
-       (sun V3)
        (forward-renderer api:Renderer)
        (chase (Option Chase))))
     (define (reset-camera! (r Renderer)) (→ Unit)
@@ -310,7 +307,19 @@
     ;; ---- Forward rendering ----
 
     (define (samples-of (ride Ride)) (→ I32) (if (= (● ride samples) 4) 4 1))
-    (define (make-renderer (gpu Gpu) (config api:RendererConfig)
+    ;; The valley's one pack: the village, rider and dog as one skinned
+    ;; mesh, the sun, which casts shadows, the sky of each time of day, and
+    ;; the road's ground field, which the renderer holds from then on.
+    (define (valley-pack (m ResourceManager) (stage (Counted MeshResource)) (film RoadFilm))
+      (→ ResourcePack)
+      (resource-pack (list (entry "stage" stage)) (Nil)
+                     (list (entry "sun" (make-directional-light m (Some 1024))))
+                     (map
+                      (lambda (id) (entry (sky-name id) (make-sky-resource m (daylight-bytes id))))
+                      (iota 4))
+                     (list (entry "road" (● film field)))))
+    (define (sky-name (id I64)) (→ String) (string-append "sky-" (show id)))
+    (define (make-renderer (gpu Gpu) (m ResourceManager)
                            (valley Valley)
                            (village Bytes)
                            (bike Bytes)
@@ -324,32 +333,23 @@
              (a (actors rider dog))
              (all
               (append-gltf (append-gltf (read-gltf village "./") (● rider model)) (● dog model)))
-             (renderer (api:make-renderer gpu config))
-             (stage (api:create-mesh! renderer all read (None)
-                                      (Some (pack-skin (list (● rider binding) (● dog binding))))))
-             (film (road-film renderer ground (● valley surfaces)))
-             (sky (daylight gpu (● s light))))
+             (stage
+              (gltf-mesh m all read (Some (pack-skin (list (● rider binding) (● dog binding))))))
+             (film (road-film m gpu ground (● valley surfaces)))
+             (pack (valley-pack m stage film))
+             (renderer (api:make-renderer m pack 1)))
+        (release-pack! pack)
         (paint-road! gpu film (● valley basins) (● s soil))
         (new Renderer
           (ground ground)
           (basins (● valley basins))
           (film film)
           (actors a)
-          (stage stage)
-          (light (● s light))
-          (sky (api:create-environment! renderer sky))
-          (sun (● sky sun))
           (chase (None))
           (forward-renderer renderer))))
     (define (draw! (r Renderer) (gpu Gpu) (before Ride) (s Ride) (t F64) (time F64)
                    (yaw F64) (pitch F64) (boom F64) (elapsed I32)) (→ Unit)
                    (paint-road! gpu (● r film) (● r basins) (● s soil))
-                   (unless (= (● r light) (● s light))
-                     (let ((sky (daylight gpu (● s light))))
-                       (api:delete-environment! (● r forward-renderer) (● r sky))
-                       (set! (● r sky) (api:create-environment! (● r forward-renderer) sky))
-                       (set! (● r sun) (● sky sun)))
-                     (set! (● r light) (● s light)))
                    (let* ((canvas ((● gpu current-texture)))
                           (w (● canvas width))
                           (h (● canvas height))
@@ -377,17 +377,28 @@
                                         (* boom (mix 1.0 0.82 on-foot))
                                         (* 0.001 (i32->f64 elapsed))
                                         (/ (i32->f64 w) (i32->f64 (max h 1)))))
-                          (stage (new Draw
-                                   (mesh (● r stage))
+                          (stage (new api:Draw
+                                   (mesh "stage")
                                    (bones (Cons identity-bone
                                                 (palette (● r actors) (● r ground) before s t)))
                                    (frames (list 0))))
-                          (frame (scene (Camera3D-scene-time-set cam (f64->f32 time))
-                                        w
-                                        h
-                                        (samples-of s)
-                                        1.16
-                                        (Photographic) (● r sky) (● r sun) (list stage))))
+                          (sun (daylight (● s light)))
+                          (frame (api:renderer-frame (Camera3D-scene-time-set cam (f64->f32 time))
+                                                     w
+                                                     h
+                                                     (samples-of s)
+                                                     1.16
+                                                     (Photographic)
+                                                     (sky-name (● s light))
+                                                     (list stage))))
                      (api:present-render! (● r forward-renderer)
-                                          (Scene-field-set frame (Some (● r film field)))
+                                          (api:RendererFrame-field-set
+                                           (api:RendererFrame-shining-set
+                                            frame
+                                            (list (new api:Shining
+                                                    (light "sun")
+                                                    (direction (● sun direction))
+                                                    (irradiance (● sun color))
+                                                    (disc (● sun disc)))))
+                                           (Some "road"))
                                           canvas)))))

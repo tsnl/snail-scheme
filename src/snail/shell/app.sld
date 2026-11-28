@@ -19,15 +19,12 @@
 ;; saved, and starts again with each page or module, as the GPU's objects
 ;; do.
 ;; Time is input, so the state decides how its simulation advances. A
-;; scene draws with its `Gpu`, itself or as a 3D `Frame` that
-;; `draw-frame` draws; the HUD is a tree in the page's
+;; scene draws with its `Gpu`, as Siegework does through the forward
+;; renderer (`(snail shell graphics renderer)`), and a `Camera` says where
+;; it is seen from, for picking; the HUD is a tree in the page's
 ;; document, changed through `dom` where it differs after each input
 ;; (after time, at most ten times a second). A durable save may be
 ;; much smaller than the state: a record of how to rebuild it.
-;;
-;; A Frame's items are mesh instances in batches, drawn by the forward
-;; renderer under a sun and an ambient light
-;; (`(snail shell graphics batches)`).
 (define-library (snail shell app)
   (export
    Input
@@ -57,27 +54,6 @@
    Perspective
    Orthographic
    Camera
-   Light
-   Mesh
-   Box
-   Pyramid
-   Prism
-   Sphere
-   Tile
-   Tetrahedron
-   Octahedron
-   Item
-   Item-position-set
-   Item-scale-set
-   Item-yaw-set
-   Item-color-set
-   Item-glow-set
-   Item-from-set
-   item
-   Style
-   Solid
-   Translucent
-   Batch
    Gesture
    Point
    Tap
@@ -123,12 +99,6 @@
    Dialog
    Banner
    Panel
-   Frame
-   rgb
-   Frames
-   start-frames
-   configured-frames
-   draw-frame
    Ray
    pointer-ray
    screen-axes
@@ -158,9 +128,6 @@
    (only (snail shell dom) Dom no-event Allow)
    (only (snail core io) Clock)
    (rename (snail shell gpu) (Image GpuImage))
-   (snail shell graphics batches)
-   (only (snail shell graphics mesh) Mesh Box Pyramid Prism Sphere Tile Tetrahedron Octahedron)
-   (prefix (snail shell graphics renderer) api:)
    (prefix (snail shell ui) ui:))
   (begin
 
@@ -454,34 +421,6 @@
        (place Place)
        (widgets (List Widget))))
 
-    ;; ---- Drawing ----
-
-    ;; The renderer and the batches' meshes, made on the first frame.
-    (record Drawn
-      ((renderer api:Renderer)
-       (batches Batches)))
-    (record Frames
-      ((config api:RendererConfig)
-       (drawn (Option Drawn))))
-    (define (configured-frames (config api:RendererConfig)) (→ Frames)
-      (new Frames (config config) (drawn (None))))
-    (define (start-frames) (→ Frames) (configured-frames (new api:RendererConfig (trace (None)))))
-    (define (draw-frame (gpu Gpu) (frame Frame) (frames Frames)) (→ Frames)
-      (let* ((d (match (● frames drawn)
-                  ((Some previous) previous)
-                  ((None) ((● gpu request-device))
-                   (let ((r (api:make-renderer gpu (● frames config))))
-                     (new Drawn (renderer r) (batches (batches r)))))))
-             (canvas ((● gpu current-texture))))
-        (draw-batches! (● d renderer)
-                       gpu
-                       (● d batches)
-                       frame
-                       (● canvas width)
-                       (● canvas height)
-                       canvas)
-        (Frames-drawn-set frames (Some d))))
-
     ;; ---- The HUD's document ----
 
     ;; The HUD as the trees the page's overlay holds: each corner with its
@@ -688,7 +627,29 @@
     (define (box-style (width I32) (height I32)) (→ String)
       (string-append "width: " (show width) "px; height: " (show height) "px"))
 
-    ;; ---- Picking ----
+    ;; ---- Cameras and picking ----
+
+    (record Vec3
+      ((x F32)
+       (y F32)
+       (z F32))
+      (deriving Serialize Deserialize))
+
+    ;; A perspective projection with a vertical field of view, or an
+    ;; orthographic one showing `height` world units from the bottom of the
+    ;; screen to the top.
+    (enum Projection
+      (Perspective ((fov F32)))
+      (Orthographic ((height F32)))
+      (deriving Serialize Deserialize))
+
+    ;; Where a scene is seen from and looked at, up being +y.
+    (record Camera
+      ((eye Vec3)
+       (target Vec3)
+       (projection Projection))
+      (deriving Serialize Deserialize))
+
 
     ;; A ray from `origin` along the unit array `direction`.
     (record Ray

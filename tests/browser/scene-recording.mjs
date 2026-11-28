@@ -40,11 +40,10 @@ try {
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
   const {trace: clip, image: rendered} = await captureFrame(browser);
   const headers = clip.trimEnd().split('\n').map(line => JSON.parse(line)).filter(line => typeof line === 'object');
-  // The mesh's layout and its buffer, the environment's baked light, and
-  // each frame's scene, the 4x MSAA one among them, as one block each.
-  assert.ok(headers.some(c => c.op === 'createMesh' && c.bytes.length >= 2 && c.bytes[1] > 0));
-  assert.ok(headers.some(c => c.op === 'createEnvironment' && c.bytes[0] > 0));
-  assert.ok(headers.some(c => c.op === 'render' && c.bytes.length === 1 && c.bytes[0] > 0));
+  // The pack's sources, the mesh, its palette, the sky and the sun, then
+  // each frame, the 4x MSAA one among them.
+  assert.ok(headers.some(c => c.entry === 'pack' && c.bytes > 0));
+  assert.ok(headers.some(c => c.entry === 'frame' && c.bytes > 0));
   const trace = join(dir, 'viewer.jsonl');
   await writeFile(trace, clip);
   server.closeAllConnections();
@@ -54,12 +53,12 @@ try {
   await assertMatches(rendered, await readFile(png));
   // A bounded replay leaves the next header unread. An unbounded replay of
   // the same stream must actually encounter the truncated binary command.
-  await writeFile(trace, clip + '{"v":1,"op":"createMesh","args":{"id":27,"shares":-1},"bytes":[9]}\n');
+  await writeFile(trace, clip + '{"v":2,"entry":"pack","bytes":9}\n');
   const play = count => run(cli, ['run', '--target', 'node', 'tools/render.scm', 'replay=' + trace,
     ...(count === undefined ? [] : ['commands=' + count]), 'output=' + png], {cwd: root});
   await play(headers.length);
   await assertMatches(rendered, await readFile(png));
-  await assert.rejects(play(), error => (error.stderr + error.stdout).includes('truncated renderer trace block'));
+  await assert.rejects(play(), error => (error.stderr + error.stdout).includes('truncated recording block'));
   console.log('Recorded viewer scene reproduced offline at ' + image.width + '×' + image.height + '.');
 } finally {
   browser.close();

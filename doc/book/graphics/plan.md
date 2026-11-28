@@ -1,6 +1,6 @@
 # WebGPU design
 
-Games and tools describe what a frame draws with Snail Scheme `Scene` values: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its resources and frames. [Scene graphs, rendering and replay](rasterizer.md).
+Games and tools describe what a frame draws with Snail Scheme `RendererFrame` values, naming the resources of the renderer's pack: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its packs and frames. [Scene graphs, rendering and replay](rasterizer.md).
 
 The renderer implements that interface on top of the `Gpu` capability. This chapter describes the device operations. [GPU library reference](../libraries/gpu.md).
 
@@ -148,7 +148,7 @@ repeated texels wait for filtered textures, with mips.
 
 `(snail shell graphics mesh)` holds seven unit shapes, each standing on y =
 0 within the unit cell, and makes each a glTF the forward renderer
-uploads. `(snail shell graphics batches)` draws Siegework's batches of
+uploads. `(apps siegework draw)` draws Siegework's batches of
 items as instances of those meshes, one solid and one translucent mesh a
 shape, sharing one palette of two matte materials: an item's bone places,
 scales and turns it, and its material frame gives its color, its glow and
@@ -170,8 +170,7 @@ the canvas's 8-bit formats are not sRGB formats. FXAA, in the reduced form of Lo
 WebGL renderers use, then blends each pixel along the edge its diagonal
 neighbors' brightness shows.
 
-`(snail shell app)`'s `draw-frame` draws Siegework's `Frame` this way,
-keeping each batch's items until the batch's version changes.
+Siegework keeps each batch's items until the batch's version changes.
 
 ## Scans, sorts and gaussian splats
 

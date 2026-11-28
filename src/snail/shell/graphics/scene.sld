@@ -1,29 +1,20 @@
-;; What a frame draws is ordinary data, one `Scene` a frame: the renderer
-;; keeps meshes, lights, environments and ground fields, which a scene names
-;; by ID, and keeps nothing of the scene itself. Recording it retains no
-;; device, command encoder, texture, or closure over the game.
+;; A scene graph of glTF models, each placed by its groups' transforms,
+;; which `scene-geometry` flattens into one glTF in world coordinates; and
+;; where a tool's sky comes from.
 (define-library (snail shell graphics scene)
   (export SceneNode
           ModelNode
           GroupNode
           scene-geometry
-          DirectionalLight
-          MeshId LightsId EnvironmentId FieldId
-          Draw LightDraw
-          Scene Scene-shadows-set Scene-draws-set Scene-lights-set Scene-field-set
-          Scene-directional-set Scene-sun-set Scene-shading-set Scene-cascade-set
-          scene
-          SkySource BakedSky Panorama)
+          SkySource
+          BakedSky
+          Panorama)
   (import
    (snail core base)
    (snail shell wire)
    (only (snail shell graphics gltf) Gltf Gltf-placed-set gltf-transformed append-gltf unreadable)
    (only (snail shell graphics pod) Vec4f Mat4x4f)
-   (only (snail shell graphics animation) unit-matrix matrix-product)
-   (only (snail shell game rigid-body) V3)
-   (only (snail shell graphics raster) Camera3D)
-   (only (snail shell graphics passes) Tone)
-   (only (snail shell graphics forward render) DirectionalLight Shading MetallicRoughness))
+   (only (snail shell graphics animation) unit-matrix matrix-product))
   (begin
     ;; glTF supplies geometry and materials. A group's local transform places its children.
     (enum SceneNode
@@ -65,73 +56,4 @@
     (enum SkySource
       (BakedSky ((period I64)))
       (Panorama ((file String)))
-      (deriving Serialize Deserialize))
-    ;; ---- Frames ----
-
-    ;; What the renderer keeps, each named by an ID it gave.
-    (record MeshId
-      ((id I64)) (deriving Serialize Deserialize))
-    (record LightsId
-      ((id I64)) (deriving Serialize Deserialize))
-    (record EnvironmentId
-      ((id I64)) (deriving Serialize Deserialize))
-    (record FieldId
-      ((id I64)) (deriving Serialize Deserialize))
-
-    ;; A mesh drawn k times: its n bones for each instance in turn, k·n in
-    ;; all, bone 0 of each the instance's root, and each instance's frame ID.
-    (record Draw
-      ((mesh MeshId)
-       (bones (List Mat4x4f))
-       (frames (List I64)))
-      (deriving Serialize Deserialize))
-
-    ;; A set of lights placed by a transform.
-    (record LightDraw
-      ((lights LightsId)
-       (transform Mat4x4f))
-      (deriving Serialize Deserialize))
-
-    ;; Everything one frame draws and how: the camera and the target's size,
-    ;; samples, exposure and tone curve; the environment, the sun's direction
-    ;; and the other directional lights; whether the sun casts shadows; the
-    ;; shading and the cascade to inspect, -1 for none; the lights placed;
-    ;; the ground field the ground materials read; and the meshes drawn.
-    (record Scene
-      ((camera Camera3D)
-       (width I32)
-       (height I32)
-       (samples I32)
-       (exposure F32)
-       (tone Tone)
-       (environment EnvironmentId)
-       (sun V3)
-       (directional (List DirectionalLight))
-       (shadows Bool)
-       (shading Shading)
-       (cascade I32)
-       (lights (List LightDraw))
-       (field (Option FieldId))
-       (draws (List Draw)))
-      (deriving Serialize Deserialize))
-
-    ;; A scene of no lights, shadows on and no ground field, drawing `draws`.
-    (define (scene (camera Camera3D) (w I32) (h I32) (samples I32) (exposure F32) (tone Tone)
-                   (environment EnvironmentId) (sun V3) (draws (List Draw)))
-      (→ Scene)
-      (new Scene
-        (camera camera)
-        (width w)
-        (height h)
-        (samples samples)
-        (exposure exposure)
-        (tone tone)
-        (environment environment)
-        (sun sun)
-        (directional (Nil))
-        (shadows #t)
-        (shading (MetallicRoughness))
-        (cascade -1)
-        (lights (Nil))
-        (field (None))
-        (draws draws)))))
+      (deriving Serialize Deserialize))))

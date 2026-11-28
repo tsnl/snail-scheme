@@ -8,6 +8,7 @@
  (snail shell wire)
  (apps siegework game)
  (apps siegework view)
+ (apps siegework draw)
  (apps siegework hud)
  (only (snail shell gpu) Gpu)
  (only (snail shell dom) Dom)
@@ -25,10 +26,9 @@
   (run-scene dom events storage (new SceneHandler
                                   (initialize new-game)
                                   (update update-game)
-                                  (start (lambda ()
-                                           (configured-frames (page-renderer-config fetch picker))))
-                                  (draw (lambda (game frames)
-                                          (draw-frame gpu (view-game game) frames)))
+                                  (start (lambda () (start-drawing (page-recording fetch picker))))
+                                  (draw
+                                   (lambda (game drawing) (draw! gpu (view-game game) drawing)))
                                   (hud game-hud)
                                   (image-url (lambda (drawing image) ""))
                                   (save (lambda (game) (serialize (game-save game))))

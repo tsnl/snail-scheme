@@ -1,12 +1,12 @@
 # The forward renderer
 
-Willowbank, The Last Mile, Siegework, the glTF viewer, offline stills and the white furnace draw with one forward renderer, `(snail shell graphics renderer)`. It keeps resources, each named by an ID it gives: meshes and the palettes of materials they draw with, sets of lights, environments and ground fields. Each frame is one `Scene` value naming them, and the renderer keeps nothing of it. All application drawing is written in Snail Scheme.
+Willowbank, The Last Mile, Siegework, the glTF viewer, offline stills and the white furnace draw with one forward renderer, `(snail shell graphics renderer)`. A renderer is made with a `ResourcePack`, the resources it may draw, each kind in a table by name: meshes, sets of lights, directional lights, skies and ground fields. Each frame is one `RendererFrame` value naming them, and the renderer keeps nothing of it. All application drawing is written in Snail Scheme.
 
 ## A frame
 
 The renderer draws into its own textures. A browser compositor samples the finished RGBA8 texture through a fullscreen triangle in the canvas format. The offline renderer can read that texture directly or export the linear RGBA16F lighting attachment. Changing the presentation format only changes the compositor. This follows the texture-first design of the earlier Python renderer. [Resin compositor](https://github.com/tsnl/resin/blob/966e3a6d4bb5a3b93a4df3d0a2ec0b6f36f9304d/src/zfw/compositor.py#L121-L146).
 
-1. Draw three 1024² directional shadow cascades, when the frame casts shadows, and the camera depth prepass. A renderer whose frames cast none never makes the cascades full size. Each has a different view-projection. They share the vertex transform, alpha coverage, draw loop and single-sample pipelines. A 4× MSAA camera uses the same shaders compiled for four samples. The GPU clips the submitted triangles for each view.
+1. Draw the key light's three shadow cascades, when it casts shadows, and the camera depth prepass. A directional light made to cast shadows owns its cascades, of the size it asks for; one that casts none has none. Each has a different view-projection. They share the vertex transform, alpha coverage, draw loop and single-sample pipelines. A 4× MSAA camera uses the same shaders compiled for four samples. The GPU clips the submitted triangles for each view.
 2. Shade opaque draws into HDR with depth equality. The depth prepass allows grouping draw calls by material. Each glTF primitive has a vertex and index range and its material has one bind group.
 3. Sort translucent primitives of every instance by the distance from the eye of the primitive's center under the instance's root, and blend them back to front with depth writes disabled. Double-sided convex shells draw their back faces first.
 4. Resolve MSAA, tone-map in compute and run FXAA. Both games with a sky render at the canvas’s physical pixel dimensions. The pause menu selects 1× or 4× MSAA. The glTF viewer uses the 1 and 4 keys.
@@ -27,7 +27,7 @@ The visible sky, nine diffuse spherical harmonic coefficients and a six-level pr
 
 Base color and emissive textures are decoded to linear light. Metallic and roughness use the blue and green channels. glTF occlusion uses red and its strength scales the indirect illumination. A packed ORM texture can supply all three. The city stores stationary point lights by ground cell and updates a separate list of moving headlights and taillights. Each source has a range, intensity and, for spotlights, a direction and cone. The village adds an evolving ground material and animated water normals. Texture compression and local irradiance probes are future work.
 
-Siegework draws its unit shapes (`(snail shell graphics batches)`) as instances of a solid and a translucent mesh of each shape, sharing one palette of two matte white materials. Each item's color and glow, and its batch's opacity, is a material frame; newly explored ground is revealed a tile at a time by which tiles a frame draws. Its sun is a directional light that follows the camera, and its ambient light and background are one environment whose diffuse light is the ambient's and whose sky is the background color. It casts no shadows, so the renderer never makes its cascades full size.
+Siegework (`(apps siegework draw)`) draws its unit shapes as instances of a solid and a translucent mesh of each shape, both drawing with one palette of two matte white materials. Each item's color and glow, at its batch's opacity, is a material frame: the palette's frames are every paint seen, opaque and at sixteen opacities, and a frame with a new paint makes a palette, shapes and a renderer again. Newly explored ground is revealed a tile at a time by which tiles a frame draws. Its sun is a directional light that follows the camera and casts no shadow, and its ambient light and background are one sky whose diffuse light is the ambient's and whose radiance is the background color.
 
 ## Measure and inspect
 
@@ -46,33 +46,35 @@ In `(snail shell graphics scene)`, a `ModelNode` references a glTF and a `GroupN
         (GroupNode tree-by-road (list (ModelNode "oak.glb")))))
 ```
 
-The public `Renderer` keeps the device's forward context and the resources a frame names:
+A `ResourceManager` keeps what every renderer on a device shares, the pipelines, the geometry unpacker and the compositor, and makes resources (`(snail shell graphics resources)`):
 
-- `create-mesh!` uploads a glTF's geometry, with its own palette of materials and images or the palette of a mesh it `shares`, as each Last Mile sector shares the city's, and an optional skin. `create-scene-node!` makes one mesh of a scene graph. `set-mesh-frames!` sets each material's frames.
-- `create-fixtures!` keeps lights binned into the ground grid for as long as frames place the same ones; `create-moving-lights!` keeps lights a frame places with one transform, such as a car's lamps, written every frame.
-- `create-environment!` keeps a baked sky; `create-field!` keeps a ground field the ground materials read, which a program paints into (`field-plane`).
+- `gltf-palette` and `make-palette-resource` make a palette: materials, the images they read, and each material's frames. `make-mesh` uploads a glTF's geometry drawn with a palette, as each Last Mile sector draws with the city's, and an optional skin; `gltf-mesh` makes a mesh with a palette of its own glTF's, and `scene-mesh` one mesh of a scene graph.
+- `make-light-set` keeps `Fixtures`, binned into the ground grid for as long as frames place the same ones, or `Moving` lights a frame places with one transform, such as a car's lamps.
+- `make-directional-light` makes a directional light, and the cascades of its shadows when they are asked for. `make-sky-resource` keeps a baked sky; `make-field` a ground field the ground materials read, which a program paints into (`field-plane`).
 
-`render!` draws a `Scene`: the camera, size, MSAA samples, exposure and tone curve; the environment and the sun's direction; directional lights; shadows, shading and the cascade to inspect; the lights placed, each set with its transform; the ground field; and the draws, each a mesh with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
-
-A renderer accepts an optional ordinary `OutputPort` at construction. A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. A new renderer can replay the stream from any `InputPort`. Each call returns the number of commands it ran and leaves the port at the next command.
+Each resource is counted explicitly: its maker holds it, `retain!` adds a holder and `release!` lets one go, and the last release frees its GPU objects. These are the only counted values: the collector frees everything else, but not device memory. A mesh retains its palette. A renderer retains everything its pack names for as long as it lives, and its pack never changes. To draw with other resources, make a renderer of their pack, then release the old renderer: what both packs name survives. `release-resource-manager!` panics if any resource outlives it.
 
 ```scheme
-(define (recording-renderer (gpu Gpu) (out OutputPort)) (→ Renderer)
-  (make-renderer gpu (new RendererConfig (trace (Some out)))))
-
-;; Advance three commands, inspect the renderer, then finish the stream.
-((● renderer replay) input (Some 3))
-((● renderer replay) input (None))
+(let* ((sky (make-sky-resource m (daylight-bytes 1)))
+       (r (make-renderer m (resource-pack (list (entry "scene" mesh)) (Nil)
+                                          (list (entry "sun" sun)) (list (entry "sky" sky)) (Nil))
+                         1)))
+  (release! sky)                         ; the renderer holds it now
+  (render! r frame))
 ```
 
-Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take a snapshot of all renderer operations so far. Capture uses extra memory and may stall a frame while reading back newly painted mud tiles. Recording stays disabled on the usual URL. The same API works offline.
+`render!` draws a `RendererFrame`: the camera, size, MSAA samples, exposure and tone curve; the sky; the directional lights shining, each named with its direction and irradiance, the one casting shadows the key light; the shading and the cascade to inspect; the light sets placed, each with its transform; the ground field; and the draws, each a mesh by name with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. A renderer lays out its pack's material frames and skins once, when it is made. It takes a count of frames in flight, which is 1 for now. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
+
+A manager made with an `OutputPort` records: each renderer it makes writes its pack's sources, what each resource was made from, and each frame it draws (`(snail shell graphics recording)`). A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. `replay` draws a recording again from any `InputPort` on another device: each pack becomes a renderer in place of the last, and each frame is drawn by it.
+
+Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take the recording so far. A recording keeps every resource's source in memory. A ground field is recorded as it is when its pack's renderer is made, so Willowbank's mud painted later is not in it. Recording stays disabled on the usual URL. The same API works offline.
 
 ```sh
 ./snail-scheme run --target node tools/render.scm scene=model.glb record=ride.jsonl output=original.png
 ./snail-scheme run --target node tools/render.scm replay=ride.jsonl output=replay.png
 ```
 
-Each logical command begins with a versioned JSON object containing an operation, arguments and binary block lengths. The following JSON string lines carry the blocks in base64 chunks of up to 24 KiB of source data. A mesh's creation embeds its geometry, material definitions, texture bytes and any skin; a set of lights, an environment's baked bytes and a ground field's painted tiles follow as they are made. Each frame's command carries its `Scene`, serialized. The stream can replay offline after the original assets and game have gone away. `commands=N` stops the offline tool after N commands and writes the most recent completed frame if there is one.
+Each entry begins with a versioned JSON object naming its kind, `pack` or `frame`, and its size. The following JSON string lines carry its bytes, the serialized pack sources or frame, in base64 chunks of up to 24 KiB. A pack's sources hold each palette's materials, image bytes and frames; each mesh's buffers, placements and skin; each light set; each directional light's cascade size; each sky's baked bytes; and each ground field's texels. The stream can replay offline after the original assets and game have gone away. `commands=N` stops the offline tool after N entries and writes the most recent completed frame if there is one.
 
 ## Why the path tracer was retired
 

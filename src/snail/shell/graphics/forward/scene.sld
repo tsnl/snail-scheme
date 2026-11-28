@@ -4,18 +4,15 @@
           make-unpacker
           release-unpacker
           Model Palette MapImage DrawRange SurfaceMaterial material-shape surface-material
-          make-palette release-palette palette-of
-          upload-model release-model
+          make-palette release-palette default-frames gltf-images
+          upload-model release-model check-transparent-meshes
           model-buffers model-files model-buffer-files release-scene-images
           read-model-file
-          checked-materials
-          model-images
           drawable
           vertex-stride
           SkinLayout
           pack-skin
           influence-shape
-          load-scene-images
           blank-images
           SceneImages
           ObjectPose pose-matrix
@@ -53,7 +50,6 @@
     (record Palette
       ((materials (List Material))
        (images SceneImages)
-       (owns-images Bool)
        (frames (List (List MaterialFrame)))))
     ;; A mesh's geometry in its own space: its vertices, indices and draws,
     ;; one a primitive, the palette its draws' materials index, its skin, and
@@ -150,42 +146,27 @@
       (scene-files read (source-paths (map (lambda (b) (● b source)) (● g buffers)))))
     (define (model-buffers (g Gltf) (files (List (Pair String Bytes)))) (→ (List Bytes))
       (map (lambda (b) (buffer-bytes b files)) (● g buffers)))
-    (define (model-images (gpu Gpu)
-                          (g Gltf)
-                          (files (List (Pair String Bytes)))
-                          (buffers (List Bytes)))
-      (→ SceneImages)
-      (new SceneImages
-        (maps (scene-maps gpu (map (lambda (im) (source-bytes im files buffers)) (● g images))))
-        (sampler (repeating-sampler gpu))))
-    ;; For windows of the same world, the caller owns one image table for all
-    ;; windows. Their geometry retains the same image indices across swaps.
-    (define (load-scene-images (gpu Gpu) (read (Fn (List String) → (List Bytes))) (g Gltf))
-      (→ SceneImages)
-      (let ((files (scene-files read (file-paths g))))
-        (model-images gpu g files (model-buffers g files))))
-    (define (checked-materials (g Gltf) (buffers (List Bytes))) (→ (List Material))
-      (when (null? (● g placed)) (unreadable "the scene has no triangles"))
-      (let ((materials (drawable-materials g)))
-        (check-transparent-meshes g buffers materials)
-        materials))
-
-    ;; A palette for a glTF's materials, with the images they read and one
-    ;; frame, which changes nothing, for each material until the caller sets
-    ;; its own.
-    (define (make-palette (materials (List Material)) (images SceneImages) (owns Bool)) (→ Palette)
+    ;; The bytes of each of a glTF's images.
+    (define (gltf-images (g Gltf) (files (List (Pair String Bytes))) (buffers (List Bytes)))
+      (→ (List Bytes))
+      (map (lambda (im) (source-bytes im files buffers)) (● g images)))
+    ;; One frame, which changes nothing, for each material.
+    (define (default-frames (materials (List Material))) (→ (List (List MaterialFrame)))
+      (map (lambda (m) (list default-frame)) materials))
+    ;; A palette of `materials`, the images they index decoded, and at least
+    ;; one frame a material.
+    (define (make-palette (gpu Gpu)
+                          (materials (List Material))
+                          (images (List Bytes))
+                          (frames (List (List MaterialFrame))))
+      (→ Palette)
+      (unless (and (= (length frames) (length materials))
+                   (every? (lambda (t) (not (null? t))) frames))
+        (panic "a palette needs at least one frame for each material"))
       (new Palette
         (materials materials)
-        (images images)
-        (owns-images owns)
-        (frames (map (lambda (m) (list default-frame)) materials))))
-
-    (define (palette-of (gpu Gpu)
-                        (g Gltf)
-                        (files (List (Pair String Bytes)))
-                        (buffers (List Bytes)))
-      (→ Palette)
-      (make-palette (checked-materials g buffers) (model-images gpu g files buffers) #t))
+        (images (new SceneImages (maps (scene-maps gpu images)) (sampler (repeating-sampler gpu))))
+        (frames frames)))
 
     ;; The glTF's primitives unpacked into one vertex and one index buffer,
     ;; their node matrices applied, so the model's space is the asset's.
@@ -196,6 +177,7 @@
                           (palette Palette)
                           (skin (Option SkinLayout)))
       (→ Model)
+      (when (null? (● gltf placed)) (unreadable "the scene has no triangles"))
       (let* ((counts (placed-counts gltf))
              (geometry (unpack-geometry gpu kernels gltf counts buffers))
              (bounds (gltf-bounds gltf)))
@@ -219,7 +201,7 @@
       ((● gpu destroy) (BufferObject (● model indices))))
 
     (define (release-palette (gpu Gpu) (palette Palette)) (→ Unit)
-      (when (● palette owns-images) (release-scene-images gpu (● palette images))))
+      (release-scene-images gpu (● palette images)))
     (define (release-scene-images (gpu Gpu) (images SceneImages)) (→ Unit)
       (for-each (lambda (map) ((● gpu destroy) (ViewObject (● map view)))
                         ((● gpu destroy) (TextureObject (● map texture))))
@@ -255,7 +237,8 @@
     (record SkinLayout
       ((bytes Bytes)
        (joints I64)
-       (vertices I64)))
+       (vertices I64))
+      (deriving Serialize Deserialize))
 
     ;; The skins of a model's rigs, each rig's joints numbered after the
     ;; last's, its vertices after the last's.

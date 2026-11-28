@@ -1,12 +1,12 @@
 ;; The city is a mesh of its horizon whose palette holds the city's
-;; materials first, and each sector, uploaded once, a mesh that shares it.
+;; materials first, and each sector, uploaded once, a mesh that draws with
+;; it, named for its sector in the city's resource pack.
 (define-library (apps last-mile city)
-  (export Streets make-streets load-streets! nearby-sectors)
+  (export Streets make-streets load-streets! nearby-sectors street-meshes)
   (import
    (snail core base)
    (snail core table)
-   (only (snail shell graphics scene) MeshId)
-   (prefix (snail shell graphics renderer) api:)
+   (snail shell graphics resources)
    (snail shell little-endian)
    (snail shell graphics gltf)
    (snail shell graphics forward lights)
@@ -14,17 +14,28 @@
    (snail shell game atlas)
    (snail shell game terrain))
   (begin
+    ;; The city's meshes, each held, and its fixtures.
     (record Streets
-      ((city MeshId)
-       (sectors (Table MeshId))
+      ((city (Counted MeshResource))
+       (sectors (Table (Counted MeshResource)))
        (lights (List Punctual))))
     ;; The horizon, drawn with the city's palette, before any sector is.
-    (define (make-streets (r api:Renderer) (read (Fn (List String) → (List Bytes))) (horizon Gltf))
+    (define (make-streets (m ResourceManager)
+                          (read (Fn (List String) → (List Bytes)))
+                          (horizon Gltf))
       (→ Streets)
       (new Streets
-        (city (api:create-mesh! r (append-gltf (city-materials) horizon) read (None) (None)))
+        (city (gltf-mesh m (append-gltf (city-materials) horizon) read (None)))
         (sectors (empty-table))
         (lights (Nil))))
+    (define (sector-name (id I64)) (→ String) (string-append "sector-" (show id)))
+    ;; The horizon and every sector, as a pack names them.
+    (define (street-meshes (streets Streets)) (→ (List (Pair String (Counted MeshResource))))
+      (Cons (entry "city" (● streets city))
+            (map (lambda (name) (entry name (match (table-ref (● streets sectors) name)
+                                              ((Some mesh) mesh)
+                                              ((None) (panic "unreachable")))))
+                 (table-keys (● streets sectors)))))
     (define (paint (r F64) (g F64) (b F64) (tex I64) (glow F64)) (→ Material)
       (new Material (base-color (list r g b 1.0)) (base-texture tex) (metallic 0.0) (roughness 0.86)
            (metal-rough-texture -1) (normal-texture -1) (normal-scale 1.0)
@@ -138,22 +149,22 @@
                 (map (lambda (at) (fixture s d at))
                      (filter (lambda (at) (= (u8->i32 (array-ref d (+ at 6))) 0)) offsets)))))))
     ;; A sector's parts, its materials the city palette's first.
-    (define (sector-mesh (streets Streets) (r api:Renderer) (parts (List Placed)) (bytes Bytes))
-      (→ MeshId)
-      (api:create-mesh! r
-                        (new Gltf
-                          (buffers (list (new Buffer
-                                           (source (DataSource bytes))
-                                           (start 0)
-                                           (length (array-length bytes)))))
-                          (size (array-length bytes))
-                          (images (Nil))
-                          (materials paints)
-                          (placed parts))
-                        (lambda (_) (Nil))
-                        (Some (● streets city))
-                        (None)))
-    (define (load-streets! (streets Streets) (r api:Renderer) (files (List Bytes))
+    (define (sector-mesh (streets Streets) (m ResourceManager) (parts (List Placed)) (bytes Bytes))
+      (→ (Counted MeshResource))
+      (make-mesh m
+                 (new Gltf
+                   (buffers (list (new Buffer
+                                    (source (DataSource bytes))
+                                    (start 0)
+                                    (length (array-length bytes)))))
+                   (size (array-length bytes))
+                   (images (Nil))
+                   (materials paints)
+                   (placed parts))
+                 (lambda (_) (Nil))
+                 (● streets city value palette)
+                 (None)))
+    (define (load-streets! (streets Streets) (m ResourceManager) (files (List Bytes))
                            (progress (Fn I64 I64 → Unit))) (→ Atlas)
                            (read-atlas-with-meshes files
                                                    (lambda (sector bytes total)
@@ -162,19 +173,19 @@
                                                        (unless (null? parts)
                                                          (set! (● streets sectors)
                                                                (table-set (● streets sectors)
-                                                                          (show id)
+                                                                          (sector-name id)
                                                                           (sector-mesh streets
-                                                                                       r
+                                                                                       m
                                                                                        parts
                                                                                        bytes))))
                                                        (set! (● streets lights)
                                                              (append (sector-lights sector bytes)
                                                                      (● streets lights)))
                                                        (progress (+ id 1) total)))))
-    (define (nearby-sectors (streets Streets) (g Area)) (→ (List MeshId))
-      (fold-right (lambda (s tail) (match (table-ref (● streets sectors) (show (● s id)))
-                                     ((Some h) (Cons h tail)) (_ tail)))
-                  (Nil) (● g sectors)))
+    ;; The names of the sectors near the area that have meshes.
+    (define (nearby-sectors (streets Streets) (g Area)) (→ (List String))
+      (filter (lambda (name) (table-contains? (● streets sectors) name))
+              (map (lambda (s) (sector-name (● s id))) (● g sectors))))
     (define (city-materials) (→ Gltf)
       (new Gltf
         (buffers (Nil))

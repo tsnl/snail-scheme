@@ -8,7 +8,7 @@
  (snail shell page)
  (snail shell fetch)
  (only (snail shell files) FilePicker)
- (only (snail shell graphics api-trace) RendererConfig)
+ (only (snail shell graphics resources) make-resource-manager)
  (snail shell graphics renderer page)
  (snail shell static-resource)
  (only (snail shell dom) Dom)
@@ -161,7 +161,7 @@
 
 ;; ---- One-time village download ----
 
-(define (open-valley (config RendererConfig) (clock Clock)
+(define (open-valley (recording (Option OutputPort)) (clock Clock)
                      (events Events)
                      (gpu Gpu)
                      (dom Dom)
@@ -183,7 +183,7 @@
                              (make-hud dom clock storage (file "freewheel.wav") (file "bell.wav")))
                             (s (start-ride v)))
                        (match (attempt-reading
-                               (lambda () (make-renderer gpu config v
+                               (lambda () (make-renderer gpu (make-resource-manager gpu recording) v
                                                          (file "willowbank.glb")
                                                          (file "roadster.glb")
                                                          (file "moss.glb")
@@ -202,7 +202,7 @@
                                     ((Ok catalog) (acquire-files store url catalog progress)))))
                 (match result
                   ((Ok files)
-                   (open-valley (page-renderer-config fetch picker) clock
+                   (open-valley (page-recording fetch picker) clock
                                 events
                                 gpu
                                 dom

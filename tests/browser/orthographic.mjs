@@ -67,9 +67,8 @@ try {
       const snapshot = await captureFrame(browser);
       const trace = join(temp, name + '.jsonl'), png = join(temp, name + '.png');
       const headers = snapshot.trace.trimEnd().split('\n').map(l => JSON.parse(l)).filter(l => typeof l === 'object');
-      assert.ok(headers.some(c => c.op === 'createMesh' && c.bytes[0] > 0), 'inline geometry');
-      assert.ok(headers.some(c => c.op === 'setFrames'), 'the colors of the items');
-      assert.ok(headers.some(c => c.op === 'render'));
+      assert.ok(headers.some(c => c.entry === 'pack' && c.bytes > 0), 'the shapes, their colors, the sky and the sun');
+      assert.ok(headers.some(c => c.entry === 'frame' && c.bytes > 0));
       await writeFile(trace, snapshot.trace);
       execFileSync(join(root, 'snail-scheme'), ['run', '--target', 'node', 'tools/render.scm', 'replay=' + trace, 'output=' + png], {cwd: root});
       await assertMatches(snapshot.image, await readFile(png));
