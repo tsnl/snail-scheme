@@ -127,6 +127,30 @@ The first search learns a common controller across randomized bodies. The final 
 
 The trainer chooses checkpoints and response strengths on training references and map patches. It scores the frozen common policy separately and retains the highest-ranked learned response for each trained policy. The final evaluation introduces fresh joystick seeds, reserved shapes, held-out map patches, physical shoulder impulses and twelve more real walks from six additional CMU sessions. Per-trial TSVs, exact training draws, selected checkpoints and aggregate metrics stay in the experiment directory. [CMU session catalog](https://mocap.cs.cmu.edu/subjects.php).
 
+## What a motion target specifies
+
+A keyframe chooses a time. A body site chooses a point on the character. A palm can have a target position, a grip orientation and an interval during which it should hold an object. The elbow and shoulder can then adapt to arm length and footing. MotionBricks uses recent poses to establish momentum and gait phase. Its root module chooses timing and a path, its pose module predicts motion tokens and its decoder reconstructs movement. One or two example poses can communicate a walking style. For interactions, object-relative targets can specify the contact more tightly than the approach. Figure 14 in the paper compares a decoder with and without pose cues under root trajectory edits. The optimal choice of body sites remains an open design question. MaskedMimic demonstrates one alternative with a physical controller that accepts selected joint targets. [MotionBricks paper](https://arxiv.org/html/2604.24833v1) · [MotionBricks runtime](https://github.com/NVlabs/motionbricks#how-motionbricks-works) · [MaskedMimic](https://research.nvidia.com/labs/par/maskedmimic/).
+
+We tested the offline Kimodo generator on the first 64 continuous generated walks, reconstructing each with a fresh diffusion seed. All six conditions share the same input walk, noise, root path, sparse pelvis heights and headings. The sparse targets are 32, 40 or 48 frames apart at 30 Hz. The position error is the mean 3D distance at those common frames over the head, both wrists and both ankles. The stride filter tests timing, travel, loop seam and planted-toe movement. [Kimodo constraint implementation](https://github.com/nv-tlabs/kimodo/blob/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/constraints.py).
+
+| Body guidance in addition to the root | Mean position error | Sources with a usable stride |
+| --- | ---: | ---: |
+| Root alone | 24.9 cm | 62/64 |
+| Five positions at the head, wrists and ankles | 23.5 cm | 59/64 |
+| The same five positions four times as often | 18.2 cm | 3/64 |
+| Eight positions across the hands and feet | 17.6 cm | 40/64 |
+| The same eight positions plus wrist and ankle rotations | 3.7 cm | 54/64 |
+| All 30 joint positions | 2.7 cm | 57/64 |
+
+The eight-point comparison holds locations and times fixed. Each hand supplies a wrist and fingertip, and each foot supplies an ankle and toe. Adding the four orientations also reduced error at the chest, elbows and knees from 14.6 cm to 3.9 cm. The higher-frequency five-point condition increased mean planted-toe speed from 5.9 to 21.3 cm/s. These are measurements of one pretrained generator with postprocessing disabled. The joystick physics evaluation measures how the resulting controller moves and recovers. Walking can use a full reference for its style reward while the player's command contains only direction and speed.
+
+The commands write per-clip metrics and raw motion hashes. The second comparison uses the original style guides and diffusion seeds from the overnight recipe.
+
+```sh
+build/overnight/venv/bin/python benches/iygtw/kimodo/compare-sites.py build/overnight --targets continuous
+build/overnight/venv/bin/python benches/iygtw/kimodo/compare-sites.py build/overnight --targets guides
+```
+
 ## Earlier articulated walker
 
 The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pitches, rises and falls in the sagittal plane. Six torque-limited hip, knee and ankle motors track a 38-frame stride. It completed the three held-out courses, although its level-ground speed changed only from 0.87 to 0.92 m/s between commands of 0.8 and 1.2 m/s. Its original playback and the Willowbank cycling prototype have separate entries. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt) · [Willowbank prototype](willowbank.md).
