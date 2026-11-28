@@ -182,6 +182,13 @@ run answers in minutes what CI answers in tens of minutes, and it reproduces
 a failure as many times as a fix needs; pushing to see what breaks spends
 that time for a worse report. Push when a change is verified, not to find out.
 
+Before reporting that an animation or rendering change works, inspect the
+rendered output. For motion, watch a clip or look through an ordered sequence
+of frames that spans the behavior under test. For a still render, open the
+image and inspect the affected area. Summary statistics can help you choose
+what to inspect, such as a typical stride and the recovery with the largest
+tracking error.
+
 Measure performance from traces ([Traces](doc/book/snail-scheme/toolchain.md#traces)):
 `SNAIL_TRACE=FILE` on Node, `TRACE=FILE node tests/browser/page.mjs ...`
 for a page, opened in Perfetto. Benchmark from the spans the code already
