@@ -5,9 +5,26 @@ import hashlib
 import json
 from pathlib import Path
 
+from calibrate import CONFIRMATION
+from overnight import worst_percent
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def episode_extremes(run, policy, corpus, expected):
+    name = "bandai-test" if corpus == "bandai" else corpus
+    paths = [run / f"{policy}-{name}-{seed}.tsv" for seed in CONFIRMATION]
+    if not all(path.is_file() for path in paths):
+        return "—", "—"
+    errors = []
+    for path in paths:
+        with path.open() as stream:
+            errors.extend(float(r["velocity_error_m/s"]) for r in csv.DictReader(stream, delimiter="\t"))
+    if len(errors) != expected:
+        raise ValueError(f"incomplete {policy}/{corpus} trial tables")
+    return f"{max(errors):.3f} m/s", f"{worst_percent(errors, 5):.3f} m/s"
 
 
 def report(root, count):
@@ -54,16 +71,20 @@ def report(root, count):
              f"20 real and {source['train']:,} synthetic references. The selected training traces used "
              f"{manifest['distinct_cmu_used']} real takes, {manifest['distinct_synthetic_used']:,} different "
              f"synthetic sources and {len(bodies):,} distinct sets of proportions.", "",
-             "| Reference set | Policy | Finished / trials | Velocity error | Marker RMS |",
-             "| --- | --- | ---: | ---: | ---: |"]
+             "| Reference set | Policy | Worst episode velocity error | Worst 5% of episodes | Finished / trials | Marker RMS |",
+             "| --- | --- | ---: | ---: | ---: | ---: |"]
     for source_id, name in sources.items():
         for policy, label in policies.items():
             r = metrics[f"{policy}/{source_id}"]["overall"]["all"]
-            lines.append(f"| {name} | {label} | {r['completed']:,} / {r['trials']:,} | "
-                         f"{r['mean_velocity_error_m_s']:.3f} m/s | {100*r['mean_marker_rms_m']:.1f} cm |")
+            largest, tail = episode_extremes(run, policy, source_id, r["trials"])
+            lines.append(f"| {name} | {label} | {largest} | {tail} | {r['completed']:,} / {r['trials']:,} | "
+                         f"{100*r['mean_marker_rms_m']:.1f} cm |")
     lines += ["", "Every eight-second trial includes a turn and stop. The three joystick seeds, terrain, body, "
               "reference and shoulder impulse match across policies. Velocity error includes the remaining horizon "
-              "after a fall. Marker RMS measures the simulated pelvis and ankles while upright.", "",
+              "after a fall. The worst episode is the largest eight-second average. The worst 5% column averages "
+              "the upper tail of those episode values. A dash marks unavailable per-trial logs. "
+              "The tail-risk benchmark also measures and replays the worst individual control tick. "
+              "Marker RMS measures the simulated pelvis and ankles while upright.", "",
               "## Shoulder pushes on the twelve additional real captures", "",
               "| Impulse | Finished / trials | Velocity error |",
               "| --- | ---: | ---: |"]
