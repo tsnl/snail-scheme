@@ -107,32 +107,44 @@ def audit(root, count, work, winner, generations):
     study.save(work/"exposure.json", history)
 
 
+def compare(work, name, corpus, workers):
+    shared = work/"generalist.bin"
+    models = {mode: (work/f"{mode}-0.bin", mode, shared) for mode in ("conditioned", "blind")}
+    models.update(shared=(work/"zero.bin", "conditioned", shared), original=(work/"zero.bin", "conditioned", None))
+    return {label: study.evaluate_files(work, f"{label}-{name}", corpus, weights, mode, workers, base, CONFIRMATION)
+            for label, (weights, mode, base) in models.items()}
+
+
 def run(args):
     root = args.directory.resolve()
     work = root/f"{args.optimizer}-{args.count}"
     work.mkdir(parents=True, exist_ok=True)
     with (work/"writer.lock").open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if args.external else fcntl.LOCK_EX | fcntl.LOCK_NB)
         first = root/"study"/f"mixed-{args.count}"
         required = [first/f"blind-{seed}.json" for seed in study.SEEDS]
         # Pin before waiting so later builds cannot change this study.
         study.TRAINER = study.pin_bundle(study.TRAINER, root/(args.optimizer+"-trainer"))
+        if args.external:
+            corpus = args.external.resolve()
+            if not (work/"selection.json").is_file():
+                raise ValueError("fit and select the body responses before external evaluation")
+            measured = compare(work, corpus.stem, corpus, args.workers)
+            study.save(work/(corpus.stem+"-metrics.json"), dict(corpus=study.sha(corpus), metrics=measured))
+            return
         if args.wait:
             while not all(p.is_file() for p in required):
                 time.sleep(30)
         if not all(p.is_file() for p in required):
             raise ValueError("finish the requested size in overnight.py first")
         generations = args.generations or (1024 if args.count == 32768 else 160)
-        shared, winners = calibrate(root, args.count, work, generations, args.workers, args.optimizer)
+        _, winners = calibrate(root, args.count, work, generations, args.workers, args.optimizer)
         audit(root, args.count, work, winners["conditioned"], generations)
-        models = {mode: (work/f"{mode}-0.bin", mode, shared) for mode in winners}
-        models.update(shared=(work/"zero.bin", "conditioned", shared), original=(work/"zero.bin", "conditioned", None))
         metrics = {}
-        for name, (weights, mode, base) in models.items():
-            for source, corpus in (("cmu", study.CMU), ("transfer", root/"transfer.bin"),
-                                   ("synthetic", first/"synthetic-test.bin")):
-                metrics[f"{name}/{source}"] = study.evaluate_files(work, f"{name}-{source}", corpus, weights,
-                            mode, args.workers, base, CONFIRMATION)
+        for source, corpus in (("cmu", study.CMU), ("transfer", root/"transfer.bin"),
+                               ("synthetic", first/"synthetic-test.bin")):
+            for name, values in compare(work, source, corpus, args.workers).items():
+                metrics[f"{name}/{source}"] = values
         study.save(work/"metrics.json", metrics)
         print(f"Finished {work}. The playable weights are generalist.bin and conditioned-0.bin.", flush=True)
 
@@ -144,6 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--generations", type=int)
     parser.add_argument("--optimizer", choices=("paired","population"), default="paired")
+    parser.add_argument("--external", type=Path, help="evaluate the selected policies on this additional WCR1 corpus")
     parser.add_argument("--wait", action="store_true", help="wait for this source count in the active generator study")
     args = parser.parse_args()
     if args.workers < 1 or (args.generations is not None and args.generations < 1):
