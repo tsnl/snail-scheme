@@ -335,7 +335,7 @@
              (x (if (● m double-sided) 1 0))
              (y (if (● m water) 1 0))
              (z (i64->i32 (f64->i64 (round (* 255.0 (● m subsurface))))))
-             (w (if (● m ground-layer) 1 0))))
+             (w 0)))
           (frames (new Vec4i (x (i64->i32 base)) (y 0) (z 0) (w 0))))))
 
     ;; ---- Geometry ----

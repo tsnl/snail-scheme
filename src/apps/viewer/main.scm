@@ -122,7 +122,7 @@
   (new View
     (renderer
      (api:make-renderer m (resource-pack (list (entry "scene" mesh)) (Nil) (list (entry "sun" sun))
-                                         (list (entry "sky" (● lighting sky))) (Nil))
+                                         (list (entry "sky" (● lighting sky))))
                         1))
     (mesh mesh) (lighting lighting) (sun sun) (cascade cascade)))
 (define (release-view! (v View)) (→ Unit)

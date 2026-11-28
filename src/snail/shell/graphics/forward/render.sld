@@ -13,7 +13,6 @@
           set-directional-lights!
           BoundMaterial bind-palette release-materials
           Instanced
-          Ground
           Cascades make-cascades release-cascades cascade-side
           KeyLight
           write-bones! write-records! write-frames! write-influences!
@@ -97,12 +96,8 @@
        (first I32)
        (count I32)
        (roots (List Mat4x4f))))
-    ;; The ground field a frame's ground materials read, and where it lies.
-    (record Ground
-      ((plane Plane)
-       (frame GpuBuffer)))
     ;; The lighting group is made again only when what it binds changes: the
-    ;; environment, the light grid or the ground field.
+    ;; sky, the key light's cascades or the light grid.
     (record Lit
       ((key String)
        (group GpuBindGroup)))
@@ -152,8 +147,6 @@
              (material (list (UniformBinding) (FilterSampler) (FloatTexture) (FloatTexture)
                              (FloatTexture) (FloatTexture) (FloatTexture)))
              (light (list (UniformBinding) (DepthArray) (CubeTexture) (FloatTexture) (FilterSampler)
-                          (UniformBinding)
-                          (FloatTexture)
                           (UniformBinding)
                           (UniformBinding)
                           (UnfilterableTexture))))
@@ -244,7 +237,6 @@
                                                 (declarations material-shape)
                                                 (declarations light-shape)
                                                 forward-shader
-                                                ground-layer-shader
                                                 water-shader)))))
              (ls (layouts gpu)) (one (depth-pipelines gpu module ls 1))
              (p (pipelines gpu module ls one 1))
@@ -567,9 +559,8 @@
            (list (new Pair (first 7.0) (second 19.0)) (new Pair (first 28.0) (second 58.0))
                  (new Pair (first 91.0) (second 178.0)))))
     ;; What a frame's lighting group binds besides the renderer's own: the
-    ;; sky, the key light's cascades, the light grid and the ground field.
-    (define (lighting-group (r Forward) (sky Sky) (cascades Cascades) (grid Plane) (ground Ground))
-      (→ GpuBindGroup)
+    ;; sky, the key light's cascades and the light grid.
+    (define (lighting-group (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ GpuBindGroup)
       (let ((d (● r device)))
         (group (● d gpu) (● d pipes-1x color) 2 "forward/lighting"
                (list (BufferEntry 0 (● r frame) 0 0) (TextureEntry 1 (● cascades view))
@@ -577,32 +568,23 @@
                      (TextureEntry 3 (● d lut view))
                      (SamplerEntry 4 (● d ibl-sampler))
                      (BufferEntry 5 (● sky diffuse) 0 0)
-                     (TextureEntry 6 (● ground plane view))
-                     (BufferEntry 7 (● ground frame) 0 0)
-                     (BufferEntry 8 (● r sources) 0 0)
-                     (TextureEntry 9 (● grid view))))))
+                     (BufferEntry 6 (● r sources) 0 0)
+                     (TextureEntry 7 (● grid view))))))
     ;; The frame's lighting group: the one kept, when it binds the same
     ;; textures, or one made for these.
-    (define (lit! (r Forward) (sky Sky) (cascades Cascades) (grid Plane) (ground Ground))
-      (→ GpuBindGroup)
+    (define (lit! (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ GpuBindGroup)
       (let ((key (string-join (map (lambda (t) (show (● t id)))
                                    (list (● sky cube texture)
                                          (● grid texture)
-                                         (● ground plane texture)
                                          (● cascades texture)))
                               " ")))
         (match (● r lit)
           ((Some kept)
-           (if (string=? (● kept key) key) (● kept group) (relit! r key sky cascades grid ground)))
-          ((None) (relit! r key sky cascades grid ground)))))
-    (define (relit! (r Forward)
-                    (key String)
-                    (sky Sky)
-                    (cascades Cascades)
-                    (grid Plane)
-                    (ground Ground))
+           (if (string=? (● kept key) key) (● kept group) (relit! r key sky cascades grid)))
+          ((None) (relit! r key sky cascades grid)))))
+    (define (relit! (r Forward) (key String) (sky Sky) (cascades Cascades) (grid Plane))
       (→ GpuBindGroup)
-      (let ((g (lighting-group r sky cascades grid ground)))
+      (let ((g (lighting-group r sky cascades grid)))
         (match (● r lit)
           ((Some old) ((● r device gpu destroy) (BindGroupObject (● old group))))
           ((None) (unit)))
@@ -767,9 +749,8 @@
                                 draws)))
                 (iota 3)))
     ;; A frame: the key light's shadow cascades and the camera's depth of
-    ;; the frame's opaque draws, then its colors under the sky, the light
-    ;; grid, whose local lights shade it when `local` holds, and the ground
-    ;; field.
+    ;; the frame's opaque draws, then its colors under the sky and the light
+    ;; grid, whose local lights shade it when `local` holds.
     (define (draw-forward (encoder GpuCommandEncoder)
                           (r Forward)
                           (draws (List Instanced))
@@ -777,7 +758,6 @@
                           (key KeyLight)
                           (grid Plane)
                           (local Bool)
-                          (ground Ground)
                           (cam Camera3D)
                           (exposure F32))
       (→ Plane)
@@ -808,6 +788,6 @@
             (begin
               (draw-depth gpu r encoder (● r target depth view) (● r camera)
                           (● (pipes-for! (● r device) (● r target samples)) depth) draws)
-              (draw-color gpu r encoder cam draws (lit! r sky cascades grid ground))
+              (draw-color gpu r encoder cam draws (lit! r sky cascades grid))
               (draw-post gpu encoder (● r target output view) (● r target post))))
         (● r target output)))))

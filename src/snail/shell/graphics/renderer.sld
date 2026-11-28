@@ -2,7 +2,7 @@
 ;; `ResourcePack` ((snail shell graphics resources)), which it is made with
 ;; and keeps unchanged until it is released. A frame is plain data naming
 ;; them: the meshes drawn, each instance's bones and material frame, the
-;; lights placed, the sky and the ground field. To draw with other
+;; lights placed and the sky. To draw with other
 ;; resources, make a renderer of their pack and release this one.
 ;;
 ;; All the state of drawing is here: the targets, the buffers of bones,
@@ -19,7 +19,6 @@
           RendererFrame
           RendererFrame-shining-set
           RendererFrame-lights-set
-          RendererFrame-field-set
           RendererFrame-shading-set
           RendererFrame-cascade-set
           renderer-frame
@@ -80,7 +79,7 @@
     ;; Everything one frame draws and how: the camera and the target's size,
     ;; samples, exposure and tone curve; the sky and the directional lights;
     ;; the shading and the cascade to inspect, -1 for none; the lights
-    ;; placed; the ground field the ground materials read; and the draws.
+    ;; placed; and the draws.
     (record RendererFrame
       ((camera Camera3D)
        (width I32)
@@ -93,10 +92,9 @@
        (shading Shading)
        (cascade I32)
        (lights (List PlacedLights))
-       (field (Option String))
        (draws (List Draw)))
       (deriving Serialize Deserialize))
-    ;; A frame of no directional lights, no lights and no ground field.
+    ;; A frame of no directional lights and no lights.
     (define (renderer-frame (camera Camera3D)
                             (w I32)
                             (h I32)
@@ -108,7 +106,7 @@
       (new RendererFrame
         (camera camera) (width w) (height h) (samples samples) (exposure exposure) (tone tone)
         (sky sky) (shining (Nil)) (shading (MetallicRoughness)) (cascade -1) (lights (Nil))
-        (field (None)) (draws draws)))
+        (draws draws)))
 
     ;; ---- Renderers ----
 
@@ -133,9 +131,8 @@
        (influence I64)
        (prefix I64)))
     ;; The manager and the pack; the forward context; each mesh's slots, by
-    ;; name, and every palette's bound materials; the light grid; the
-    ;; ground of a frame that names no field; and the last frame's image and
-    ;; size.
+    ;; name, and every palette's bound materials; the light grid; and the
+    ;; last frame's image and size.
     (record Renderer
       ((manager ResourceManager)
        (pack ResourcePack)
@@ -144,7 +141,6 @@
        (meshes (Table MeshSlot))
        (bound (List (Array BoundMaterial)))
        (grid (Option Grid))
-       (bare (Counted GroundField))
        (image (Option Plane))
        (width I32)
        (height I32)))
@@ -245,7 +241,6 @@
                  (meshes (empty-table))
                  (bound (Nil))
                  (grid (None))
-                 (bare (make-field m 1 1 (v4 0.0 0.0 0.0 0.0)))
                  (image (None)) (width 0) (height 0))))
         (resolve-meshes! r)
         (match (manager-recording m)
@@ -256,7 +251,6 @@
       (let ((gpu (● r manager gpu)))
         (for-each (lambda (b) (release-materials gpu b)) (● r bound))
         (match (● r grid) ((Some g) (release-plane gpu (● g grid plane))) ((None) (unit)))
-        (release! (● r bare))
         (release-forward (● r forward))
         (release-pack! (● r pack))
         (set! (● r image) (None))))
@@ -450,13 +444,9 @@
         (set! (● forward inspect) (● f cascade))
         (set! (● forward shading) (● f shading))
         (let* ((draws (placed-draws r (● f draws)))
-               (lights (light-inputs! r (● f lights)))
-               (ground (match (● f field)
-                         ((Some name)
-                          (● (found (● r pack fields) name "ground field") value ground))
-                         ((None) (● r bare value ground)))))
+               (lights (light-inputs! r (● f lights))))
           (draw-forward encoder forward draws (● (found (● r pack skies) (● f sky) "sky") value) key
-                        (● lights first) (● lights second) ground (● f camera) (● f exposure)))))
+                        (● lights first) (● lights second) (● f camera) (● f exposure)))))
     (define (completed! (r Renderer) (p Plane) (f RendererFrame)) (→ Plane)
       (set! (● r image) (Some p))
       (set! (● r width) (● f width))

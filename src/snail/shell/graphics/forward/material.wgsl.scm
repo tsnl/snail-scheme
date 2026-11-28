@@ -23,11 +23,9 @@
 (var (@group 2) (@binding 3) (lut (texture_2d f32)))
 (var (@group 2) (@binding 4) (linear_clamp sampler))
 ((var uniform) (@group 2) (@binding 5) (sh (array vec4f 9)))
-(var (@group 2) (@binding 6) (ground_layer (texture_2d f32)))
-((var uniform) (@group 2) (@binding 7) (ground_frame vec4f))
-((var uniform) (@group 2) (@binding 8) (sources (array vec4f 6)))
+((var uniform) (@group 2) (@binding 6) (sources (array vec4f 6)))
 
-(var (@group 2) (@binding 9) (fixtures (texture_2d f32)))
+(var (@group 2) (@binding 7) (fixtures (texture_2d f32)))
 
 (struct VertexIn
         ((@builtin vertex_index) index u32)
@@ -248,10 +246,6 @@
                  (normalize (+ (* (get raw z) n)
                                (* (get material factors z)
                                   (+ (* t (get raw x)) (* (cross n t) sign (get raw y)))))))))))
-    (if ((!= (get material flags w) 0) (let g (ground_sample (get s world)))
-         (= n (ground_normal n g))
-         (= color (* color (ground_tint g)))
-         (= rough (ground_roughness rough g))))
     (if ((!= (get material flags y) 0)
          (let w (water_surface
                  (get s world)

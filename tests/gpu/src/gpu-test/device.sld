@@ -212,7 +212,7 @@
              (pack (resource-pack (list (entry "tile" (make-mesh m tile none palette (None))))
                                   (Nil)
                                   (Nil)
-                                  (list (entry "sky" (make-sky-resource m furnace-bytes))) (Nil)))
+                                  (list (entry "sky" (make-sky-resource m furnace-bytes)))))
              (r (api:make-renderer m pack 1)))
         (release! palette)
         (release-pack! pack)

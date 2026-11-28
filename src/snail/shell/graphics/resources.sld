@@ -1,6 +1,7 @@
 ;; What a renderer draws with, made once and counted explicitly: palettes
 ;; of materials and images, meshes, sets of lights, directional lights and
-;; the shadow cascades of those that cast them, skies, and ground fields.
+;; the shadow cascades of those that cast them, and skies. Each is made
+;; whole and never changes.
 ;; A `ResourceManager` makes each on its device, held once by its maker;
 ;; whoever keeps one retains it, and lets it go with `release!`. The last
 ;; release frees its GPU objects. A mesh retains its palette.
@@ -45,9 +46,6 @@
           make-directional-light
           Sky
           make-sky-resource
-          GroundField
-          make-field
-          field-plane
           ResourcePack
           resource-pack
           entry
@@ -65,8 +63,6 @@
    (snail shell gpu)
    (snail shell graphics pod)
    (snail shell graphics gltf)
-   (only (snail shell graphics raster) Plane make-plane release-plane)
-   (only (snail shell graphics still) read-plane)
    (snail shell graphics forward scene)
    (only (snail shell graphics forward lights) Punctual)
    (only (snail shell graphics forward environment) Sky make-sky release-sky)
@@ -76,8 +72,7 @@
          release-forward-device
          Cascades
          make-cascades
-         release-cascades
-         Ground)
+         release-cascades)
    (snail shell graphics compositor)
    (only (snail shell graphics scene) SceneNode scene-geometry))
   (begin
@@ -281,7 +276,7 @@
            (quotient (fold-left (lambda (n d) (+ n (i32->i64 (● d count)))) 0 (● model draws))
                      3)))))
 
-    ;; ---- Lights, skies and ground fields ----
+    ;; ---- Lights and skies ----
 
     ;; Fixtures, binned into the light grid once for as long as frames place
     ;; the same ones; or moving lights, such as a car's lamps, which one
@@ -320,36 +315,6 @@
     (define (make-sky-resource (m ResourceManager) (bytes Bytes)) (→ (Counted Sky))
       (counted! m (make-sky (● m gpu) bytes) (lambda (sky) (release-sky (● m gpu) sky))))
 
-    ;; A ground field of `width` by `height` texels the ground materials
-    ;; read where `frame` places it. RG encodes signed X/Z normal detail, B
-    ;; standing water, A compacted or damp soil; a zero texel is untouched
-    ;; ground. A program paints it (`field-plane`).
-    (record GroundField
-      ((ground Ground)
-       (width I32)
-       (height I32)
-       (frame Vec4f)))
-    (define (make-field (m ResourceManager) (width I32) (height I32) (frame Vec4f))
-      (→ (Counted GroundField))
-      (let* ((gpu (● m gpu))
-             (plane (make-plane gpu "scene/ground-field" width height (Rgba8Unorm)
-                                (list (TextureBinding)
-                                      (StorageBinding)
-                                      (TextureCopySrc)
-                                      (TextureCopyDst))))
-             (b ((● gpu create-buffer) (new BufferDescriptor (label "scene/ground-frame") (size 16)
-                                            (usage (list (Uniform) (CopyDst)))))))
-        ((● gpu write-buffer) b 0 (pod-bytes (ann (shape) (Shape Vec4f)) frame))
-        (counted! m
-                  (new GroundField
-                    (ground (new Ground (plane plane) (frame b)))
-                    (width width)
-                    (height height)
-                    (frame frame))
-                  (lambda (f) (release-plane gpu (● f ground plane))
-                          ((● gpu destroy) (BufferObject (● f ground frame)))))))
-    (define (field-plane (f (Counted GroundField))) (→ Plane) (● f value ground plane))
-
     ;; ---- Packs ----
 
     ;; The resources a renderer may draw, each kind by name.
@@ -357,8 +322,7 @@
       ((meshes (Table (Counted MeshResource)))
        (lights (Table (Counted LightSet)))
        (directional (Table (Counted DirectionalLight)))
-       (skies (Table (Counted Sky)))
-       (fields (Table (Counted GroundField)))))
+       (skies (Table (Counted Sky)))))
     (define (entry (name String) (value T)) (→ (Pair String T)) (∀ (T))
       (new Pair (first name) (second value)))
     (define (named (entries (List (Pair String T)))) (→ (Table T)) (∀ (T))
@@ -371,35 +335,30 @@
     (define (resource-pack (meshes (List (Pair String (Counted MeshResource))))
                            (lights (List (Pair String (Counted LightSet))))
                            (directional (List (Pair String (Counted DirectionalLight))))
-                           (skies (List (Pair String (Counted Sky))))
-                           (fields (List (Pair String (Counted GroundField)))))
+                           (skies (List (Pair String (Counted Sky)))))
       (→ ResourcePack)
       (new ResourcePack
         (meshes (named meshes))
         (lights (named lights))
         (directional (named directional))
-        (skies (named skies))
-        (fields (named fields))))
+        (skies (named skies))))
     ;; Each resource the pack names, retained or released once.
     (define (each-resource (pack ResourcePack)
                            (mesh (Fn (Counted MeshResource) → Unit))
                            (lights (Fn (Counted LightSet) → Unit))
                            (directional (Fn (Counted DirectionalLight) → Unit))
-                           (sky (Fn (Counted Sky) → Unit))
-                           (field (Fn (Counted GroundField) → Unit)))
+                           (sky (Fn (Counted Sky) → Unit)))
       (→ Unit)
       (for-each mesh (table-values (● pack meshes)))
       (for-each lights (table-values (● pack lights)))
       (for-each directional (table-values (● pack directional)))
-      (for-each sky (table-values (● pack skies)))
-      (for-each field (table-values (● pack fields))))
+      (for-each sky (table-values (● pack skies))))
     (define (retain-pack! (pack ResourcePack)) (→ Unit)
       (each-resource pack
                      (lambda (r) (retain! r) (unit)) (lambda (r) (retain! r) (unit))
-                     (lambda (r) (retain! r) (unit)) (lambda (r) (retain! r) (unit))
-                     (lambda (r) (retain! r) (unit))))
+                     (lambda (r) (retain! r) (unit)) (lambda (r) (retain! r) (unit))))
     (define (release-pack! (pack ResourcePack)) (→ Unit)
-      (each-resource pack release! release! release! release! release!))
+      (each-resource pack release! release! release! release!))
     ;; The palettes the pack's meshes draw with, each once, in the order
     ;; they were made.
     (define (pack-palettes (pack ResourcePack)) (→ (List (Counted PaletteResource)))
@@ -415,8 +374,7 @@
     ;; ---- Sources ----
 
     ;; A pack as what its resources were made from, which a recording holds
-    ;; and `restore-pack` makes again on any device. A field holds its
-    ;; texels as they are when the source is taken.
+    ;; and `restore-pack` makes again on any device.
     (record (Named T)
       ((name String)
        (value T))
@@ -425,19 +383,12 @@
       ((id I64)
        (value T))
       (deriving Serialize Deserialize))
-    (record FieldSource
-      ((width I32)
-       (height I32)
-       (frame Vec4f)
-       (texels Bytes))
-      (deriving Serialize Deserialize))
     (record PackSource
       ((palettes (List (Numbered PaletteSource)))
        (meshes (List (Named MeshSource)))
        (lights (List (Named LightSet)))
        (directional (List (Named (Option I32))))
-       (skies (List (Named Bytes)))
-       (fields (List (Named FieldSource))))
+       (skies (List (Named Bytes))))
       (deriving Serialize Deserialize))
     (define (source-of (source (Option T))) (→ T) (∀ (T))
       (match source
@@ -448,9 +399,6 @@
                                                              ((Some v) v)
                                                              ((None) (panic "unreachable")))))))
            (list-sort string<? (table-keys table))))
-    (define (field-source (m ResourceManager) (f GroundField)) (→ FieldSource)
-      (new FieldSource (width (● f width)) (height (● f height)) (frame (● f frame))
-           (texels (read-plane (● m gpu) (● f ground plane) (● f width) (● f height) 4))))
     (define (pack-source (m ResourceManager) (pack ResourcePack)) (→ PackSource)
       (new PackSource
         (palettes
@@ -459,8 +407,7 @@
         (meshes (each-named (● pack meshes) (lambda (mesh) (source-of (● mesh value source)))))
         (lights (each-named (● pack lights) (lambda (l) (● l value))))
         (directional (each-named (● pack directional) (lambda (l) (light-shadows (● l value)))))
-        (skies (each-named (● pack skies) (lambda (sky) (● sky value baked))))
-        (fields (each-named (● pack fields) (lambda (f) (field-source m (● f value)))))))
+        (skies (each-named (● pack skies) (lambda (sky) (● sky value baked))))))
     ;; The pack a source describes, each resource made again and held by
     ;; the pack's maker, who releases it with `release-pack!`.
     (define (restore-pack (m ResourceManager) (source PackSource)) (→ ResourcePack)
@@ -483,13 +430,6 @@
                     (map (lambda (e) (entry (● e name) (make-directional-light m (● e value))))
                          (● source directional))
                     (map (lambda (e) (entry (● e name) (make-sky-resource m (● e value))))
-                         (● source skies))
-                    (map (lambda (e) (entry (● e name) (restored-field m (● e value))))
-                         (● source fields)))))
+                         (● source skies)))))
         (for-each (lambda (p) (release! (● p second))) palettes)
-        pack))
-    (define (restored-field (m ResourceManager) (s FieldSource)) (→ (Counted GroundField))
-      (let ((f (make-field m (● s width) (● s height) (● s frame))))
-        ((● m gpu write-texture) (whole-texture (● f value ground plane texture)) (* 4 (● s width))
-         (● s width) (● s height) (● s texels))
-        f))))
+        pack))))

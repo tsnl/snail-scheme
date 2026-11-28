@@ -38,7 +38,8 @@ in a larger glTF's buffer, as `(snail shell game scenery)` does.
 
 What a renderer draws with, each counted explicitly: palettes of materials
 and images, meshes, light sets, directional lights and the cascades of
-those that cast shadows, skies, and ground fields. A `ResourceManager`
+those that cast shadows, and skies, each made whole and never changed. A
+`ResourceManager`
 makes them on its device, held by their maker; `retain!` and `release!`
 add and let go of a holder, and the last release frees the GPU objects. A
 `ResourcePack` names resources by kind and name; a renderer retains what

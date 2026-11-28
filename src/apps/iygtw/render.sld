@@ -35,7 +35,7 @@
    (apps iygtw ride)
    (apps iygtw soil)
    (apps iygtw rider)
-   (apps iygtw road-film))
+   )
   (begin
 
     ;; ---- Posed actors ----
@@ -257,17 +257,13 @@
       (new Vec3f (x (f64->f32 x)) (y (f64->f32 y)) (z (f64->f32 z))))
     (record Renderer
       ((ground Terrain)
-       (basins (List Basin))
-       (film RoadFilm)
        (actors Actors)
        (forward-renderer api:Renderer)
        (chase (Option Chase))))
     (define (reset-camera! (r Renderer)) (→ Unit)
       (set! (● r chase) (None)))
     (define (reset-ride-view! (r Renderer)) (→ Unit)
-      (reset-camera! r)
-      ;; Two rides can have different tyre tracks at the same simulation tick.
-      (set! (● r film last) -100))
+      (reset-camera! r))
     (define (view-bearing (r Renderer) (bike-heading F64) (yaw F64)) (→ F64)
       (+ yaw (match (● r chase) ((Some c) (● c heading)) (_ bike-heading))))
     (define (camera! (r Renderer)
@@ -308,16 +304,15 @@
 
     (define (samples-of (ride Ride)) (→ I32) (if (= (● ride samples) 4) 4 1))
     ;; The valley's one pack: the village, rider and dog as one skinned
-    ;; mesh, the sun, which casts shadows, the sky of each time of day, and
-    ;; the road's ground field, which the renderer holds from then on.
-    (define (valley-pack (m ResourceManager) (stage (Counted MeshResource)) (film RoadFilm))
+    ;; mesh, the sun, which casts shadows, and the sky of each time of day,
+    ;; which the renderer holds from then on.
+    (define (valley-pack (m ResourceManager) (stage (Counted MeshResource)))
       (→ ResourcePack)
       (resource-pack (list (entry "stage" stage)) (Nil)
                      (list (entry "sun" (make-directional-light m (Some 1024))))
                      (map
                       (lambda (id) (entry (sky-name id) (make-sky-resource m (daylight-bytes id))))
-                      (iota 4))
-                     (list (entry "road" (● film field)))))
+                      (iota 4))))
     (define (sky-name (id I64)) (→ String) (string-append "sky-" (show id)))
     (define (make-renderer (gpu Gpu) (m ResourceManager)
                            (valley Valley)
@@ -335,21 +330,16 @@
               (append-gltf (append-gltf (read-gltf village "./") (● rider model)) (● dog model)))
              (stage
               (gltf-mesh m all read (Some (pack-skin (list (● rider binding) (● dog binding))))))
-             (film (road-film m gpu ground (● valley surfaces)))
-             (pack (valley-pack m stage film))
+             (pack (valley-pack m stage))
              (renderer (api:make-renderer m pack 1)))
         (release-pack! pack)
-        (paint-road! gpu film (● valley basins) (● s soil))
         (new Renderer
           (ground ground)
-          (basins (● valley basins))
-          (film film)
           (actors a)
           (chase (None))
           (forward-renderer renderer))))
     (define (draw! (r Renderer) (gpu Gpu) (before Ride) (s Ride) (t F64) (time F64)
                    (yaw F64) (pitch F64) (boom F64) (elapsed I32)) (→ Unit)
-                   (paint-road! gpu (● r film) (● r basins) (● s soil))
                    (let* ((canvas ((● gpu current-texture)))
                           (w (● canvas width))
                           (h (● canvas height))
@@ -392,13 +382,11 @@
                                                      (sky-name (● s light))
                                                      (list stage))))
                      (api:present-render! (● r forward-renderer)
-                                          (api:RendererFrame-field-set
-                                           (api:RendererFrame-shining-set
-                                            frame
-                                            (list (new api:Shining
-                                                    (light "sun")
-                                                    (direction (● sun direction))
-                                                    (irradiance (● sun color))
-                                                    (disc (● sun disc)))))
-                                           (Some "road"))
+                                          (api:RendererFrame-shining-set
+                                           frame
+                                           (list (new api:Shining
+                                                   (light "sun")
+                                                   (direction (● sun direction))
+                                                   (irradiance (● sun color))
+                                                   (disc (● sun disc)))))
                                           canvas)))))

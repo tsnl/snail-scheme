@@ -147,7 +147,7 @@
                                               ((string=? shadows "off") (None))
                                               (else (panic "invalid shadows")))))
          (pack (resource-pack (list (entry "scene" mesh)) (Nil) (list (entry "sun" sun))
-                              (list (entry "sky" (make-sky-resource m (sky-bytes fs sky)))) (Nil)))
+                              (list (entry "sky" (make-sky-resource m (sky-bytes fs sky))))))
          (r (api:make-renderer m pack 1)))
     (release-pack! pack)
     r))

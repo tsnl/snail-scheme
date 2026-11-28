@@ -39,7 +39,7 @@
     (set! (● material roughness) rough)
     (let* ((sphere (gltf-mesh m model (lambda (_) (Nil)) (None)))
            (r (api:make-renderer m (resource-pack (list (entry "sphere" sphere)) (Nil) (Nil)
-                                                  (list (entry "sky" sky)) (Nil))
+                                                  (list (entry "sky" sky)))
                                  1)))
       (release! sphere)
       r)))
