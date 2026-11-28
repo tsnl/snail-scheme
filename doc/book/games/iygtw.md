@@ -1,69 +1,89 @@
 # If You’re Going That Way
 
-Choose a target speed and watch the walker cross a section of Willowbank. The hips, knees and ankles follow a captured stride through powered joints. The two colours distinguish the near and far limbs. Change pace during a trial, switch courses, or restart after a fall. [Open the walking study](../play/iygtw/).
+Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-screen stick. Stick direction controls travel relative to the camera, and stick magnitude controls speed up to 1.6 m/s. Release to stop. Choose a recorded gait, switch sections of Willowbank, or apply a shoulder push while turning. [Open the walking study](../play/iygtw/).
 
-![The trained walker taking several steps uphill on Lantern Row](walking-study.webp)
+![The walker takes a shoulder push and turns on Lantern Row](joystick-study.webp)
 
-## The first controller
+## One policy for many walks
 
-The simulation uses the same Rapier runtime as the game's vehicles. The trunk and two three-link legs have mass and inertia. Six torque-limited hinge motors act between bodies. Foot contact, friction and gravity determine how far the walker travels. The pelvis can pitch, rise and fall freely in a vertical plane. The arms follow the capture for display. Each trial begins mid-stride with the velocities estimated from the capture.
+The game runs a single 48-byte feedback policy at 30 Hz. The stick sets the requested velocity in the ground plane. The current capture sets cadence, pelvis height, swing clearance, stance width and torso lean. The policy chooses foot placement and support forces using the body's measured velocity and orientation. It slows down as the shoes approach a large height change or the edge of the patch. The error reported in evaluation uses the original stick command.
 
-The policy runs at 30 Hz and Rapier takes four steps between decisions. The requested forward speed sets the reference cadence. Both legs share 15 feedback gains. The policy observes pitch, pitch rate, speed error, foot placement and terrain height. The lower ankle relative to its local surface gets more of the balance correction. Motor targets can depart from the reference to keep the walker upright.
+Rapier integrates a 54 kg rigid body in three dimensions at 120 Hz. The two legs are massless. A planted foot can support the body within its reach, with friction and ankle moments limited at each sole. A shove acts above the centre of mass, changing both linear and angular momentum. In the air only gravity and collisions act. Inverse kinematics places the knees above the simulated feet, and the upper body follows the captured markers. This reduced-order model measures balance, travel and foot placement. A full-body torque policy and independently aimed gaze are future capabilities.
 
-The training courses are Lantern Row, Orchard Rise and Lower Fields. Each course samples a straight section of Willowbank’s checked-in collision survey at half-metre intervals. The resulting strip supplies the triangles the feet actually contact. This first study covers forward walking on height profiles. Lateral balance, turning and the village’s obstacle geometry are outside the trial.
+The ground underneath the display is the collision surface. Each course takes a 24 × 24 m patch of the Willowbank survey, sampled every metre and split into triangles. Training uses Lantern Row, Orchard Rise and Lower Fields. Evaluation uses Mill Bridge, Foxglove Farm and High Meadow. The simulation covers surfaces represented in the height survey. Walls, overhangs and climbing holds require other geometry.
 
-## Train and replay
+## Training and evaluation
 
-From the repository root in the pinned shell, run the following commands. The trainer uses the CPU implementation of the Snail tensor library. The output file contains the learned gains as little-endian floats.
-
-```sh
-./snail-scheme run --target node benches/iygtw/train-walk.scm train 224 3271 build/walk.bin
-./snail-scheme run --target node benches/iygtw/train-walk.scm eval build/walk.bin
-./snail-scheme run --target node benches/iygtw/train-walk.scm baseline
-```
-
-The evolution strategy samples 32 children from six surviving policies. A tensor graph gathers parent rows and applies Gaussian perturbations to their gains. Every candidate in a generation receives the same trials. Speed agreement and joint-angle agreement earn reward, and a fall ends the return. Ranking combines the mean and the worst course. Training starts on level ground and introduces the measured grades in two stages. It keeps only the population and scalar returns.
-
-Evaluation runs for eight seconds per course with a speed change at four seconds. The report includes distance, mean speed during each half, speed error, joint tracking error and upright ticks. A fall contributes zero further distance and the remaining requested speed counts as error. Joint RMS is measured while the trial is live. Two more trials use the same level surface and initial pose at different constant commands.
-
-The shipped checkpoint stayed upright for all eight seconds on Mill Bridge (4.62 m), Foxglove Farm (5.39 m) and High Meadow (9.17 m). The initial gains fell within 0.9 seconds on each. On level ground the trained walker averaged 0.87 m/s at a 0.8 m/s command and 0.92 m/s at a 1.2 m/s command. It changes pace, but it undershoots the faster command.
-
-To open the trained walker locally, run `make iygtw` and serve `build/src/apps/iygtw/main/`. The earlier cycling prototype has its own entry and art guide. [Willowbank prototype](willowbank.md).
-
-## Motion and skeleton
-
-The reference is one 1.27-second stride from DeepMimic's generic humanoid. Its 15-joint skeleton specifies parentage, segment lengths, masses and joint limits. The game projects the leg and arm rotations into the walking plane and retains the pelvis height and pitch. The 38 poses and their timing and stride length occupy 924 bytes. The source clip repeats its first pose one stride ahead at its last timestamp. The packed loop interpolates across this seam. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt).
-
-To reproduce the packed reference, download the single 36,185-byte clip at the linked revision. The packer verifies its SHA-256 before projecting it.
+Run these commands from the repository root in the pinned shell. The browser and the evaluation program read the same policy and step the same physics.
 
 ```sh
-python3 benches/iygtw/pack-walk.py humanoid3d_walk.txt build/stride.bin
-cmp build/stride.bin src/apps/iygtw/walking/stride.bin
+./snail-scheme run --target node benches/iygtw/train-joystick.scm train 120 911 build/walk.bin
+./snail-scheme run --target node benches/iygtw/train-joystick.scm eval build/walk.bin
+./snail-scheme run --target node benches/iygtw/train-joystick.scm eval build/walk.bin 64513
+./snail-scheme run --target node benches/iygtw/train-joystick.scm eval build/walk.bin 38191
+./snail-scheme run --target node benches/iygtw/train-joystick.scm baseline
+./snail-scheme run --target node benches/iygtw/train-joystick.scm styles build/walk.bin
+make iygtw
+python3 -m http.server --directory build/src/apps/iygtw/main 8000
 ```
 
-Bandai Namco’s BVH collection also has small, individually downloadable walking takes. Dataset 1 includes a neutral walk (238 KiB), an active walk (179 KiB) and a tired walk (300 KiB). Bandai Namco distributes these under CC BY-NC 4.0. Adobe's Mixamo terms prohibit using its assets to train or test machine-learning models. The shipped walker uses the DeepMimic reference. [Neutral](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_normal_001.bvh) · [Active](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_active_001.bvh) · [Tired](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_tired_001.bvh) · [Bandai Namco license](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset#license) · [Mixamo terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf).
+The evolution strategy searches twelve shared gains. A Snail tensor graph samples 18 Gaussian mutations around the current controller. Every candidate in a generation gets the same five references. For each reference it tries a turn and push on the map and a steady walk on level ground. The level command alternates between the recorded speed and 0.90 m/s. Each group of four generations covers all 20 training captures. The best four candidates update the centre. Fitness combines mean and worst-case return, with rewards for velocity tracking, physical pelvis and foot tracking, and balance. Start phase, command direction, turn angle, pace, friction and shoulder impulse vary. The training friction range is 0.38–0.95 and training impulses reach 28 N·s. The packaged checkpoint scored highest on a common training-only selection batch among seeds 271, 431 and 911.
 
-## Synthetic walking references
+The checkpoint finished 105 of 108 trials. The initial gains finished 71. The three falls with the trained policy occurred under pushes on High Meadow using take 08/03.
 
-Kimodo can generate walking references offline. Its human SOMA model accepts text and timed ground-plane waypoints. Specifying 4.8 metres of travel over six seconds gives the generator a target of 0.8 m/s. Label each resulting stride by its measured speed. NVIDIA lists synthetic data and game animation as intended uses of Kimodo-SOMA-RP-v1.2. Its Open Model License permits commercial use and NVIDIA claims no ownership of generated outputs. [Model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2) · [License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+| Shoulder impulse | Completed | Mean velocity error | Mean marker RMS | Median recovery among trials that recovered |
+| --- | ---: | ---: | ---: | ---: |
+| 0 N·s | 36/36 | 0.28 m/s | 9.7 cm | — |
+| 18 N·s | 34/36 | 0.34 m/s | 10.3 cm | 0.23 s (35/36) |
+| 32 N·s | 35/36 | 0.36 m/s | 10.9 cm | 0.77 s (34/36) |
 
-To try it with little disk, download `motion.npz` from one of NVIDIA’s published examples. Cycle 0 of the slow path walk gives a 900-byte stride at 1.03 m/s on our rig. The casual walk gives an 828-byte stride at 1.44 m/s. The converter requires NumPy. Rapier and the Snail trainer consume only the packed file. [Slow path walk](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp/05_root_path) · [Casual walk](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp/02_multi_text_prompt).
+Each command sequence contains a turn and a stop. Each row averages three command seeds and twelve eight-second trials per seed, crossing four recordings from reserved CMU subject ID 08 with three evaluation patches. Each push uses the same starting state as its unpushed counterpart. A fall costs 1.6 m/s for each remaining tick. Marker error is per-coordinate RMS over pelvis height and both ankle positions, measured while upright. Recovery ends after six consecutive ticks within 0.30 m/s of the original request. The bridge informed development of the terrain preview. A walker can meet the recovery criterion and fall during a later turn. All 36 trials with command seed 38191 were reserved until after checkpoint selection. The walker completed 34 of them.
+
+The `styles` command measures the physical pelvis and ankles of each training reference on flat ground. The walker stayed up for all 40 five-second trials, once at each recording’s own pace and once at a common 0.90 m/s. At the common command its pelvis averaged 0.98 m in the everyday walk and 0.81 m in the stealth walk. Ankle and pelvis RMS was 3.9 cm and 11.1 cm respectively. The stealth walk at its original 0.40 m/s remains the weakest of the four playable styles, with 21.2 cm RMS despite recovering the crouched height. Arms and hand trajectories come from retargeting, so they do not enter this learned-style metric.
+
+## Motion corpus
+
+The default policy learned from twenty Carnegie Mellon recordings, with four additional takes reserved for evaluation. The source includes straight walking, veering, turning, stealthy and jaunty walking, and a heavy gait. Each take contributes one complete stride. Each stride has 32 phases and 17 pelvis, torso and limb markers. The entire corpus occupies 78,540 bytes. Per-subject ASF calibrations supply the bone axes and lengths. Forward kinematics and leg-length normalization put recordings into the rig’s metre scale. The packer aligns right-foot stance and selects a complete cycle with a small seam. [CMU motion database](http://mocap.cs.cmu.edu/) · [Motion credits](../play/iygtw/CREDITS.txt).
+
+To reproduce the corpus with Python and NumPy, fetch only the 24 AMC recordings and their five ASF skeletons. The packer checks each file against the repository’s SHA-256 manifest. Training and play require only the packed data.
 
 ```sh
-python3 benches/iygtw/pack-walk.py kimodo motion.npz 0 build/synthetic-stride.bin
-./snail-scheme run --target node benches/iygtw/train-walk.scm \
-  --reference build/synthetic-stride.bin train 224 3271 build/synthetic-policy.bin
-./snail-scheme run --target node benches/iygtw/train-walk.scm \
-  --reference build/synthetic-stride.bin eval build/synthetic-policy.bin
+python3 benches/iygtw/pack-corpus.py cmu /tmp/iygtw-cmu build/corpus.bin --fetch
+cmp build/corpus.bin src/apps/iygtw/walking/corpus.bin
 ```
 
-Each cycle starts and ends on a right heel strike. The packer uses the SOMA joint positions and rotations to measure leg, trunk and arm angles, then scales lengths to the game's legs. It reports how closely the end pose matches the start and how fast a labelled planted toe moves. Turning strides and large discontinuities are rejected. Ground contact and the rewards during training come from the simulation.
+Bandai Namco’s BVH collection also has small, individually downloadable walking takes. Dataset 1 includes a neutral walk (238 KiB), an active walk (179 KiB) and a tired walk (300 KiB). Bandai Namco distributes these under CC BY-NC 4.0. Adobe's Mixamo terms prohibit using its assets to train or test machine-learning models. [Neutral](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_normal_001.bvh) · [Active](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_active_001.bvh) · [Tired](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_tired_001.bvh) · [Bandai Namco license](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset#license) · [Mixamo terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf).
 
-With 224 generations and seed 3271 for each reference, the casual-walk policy crossed 8.42 m on High Meadow and fell on the other two held-out courses. The slow-walk policy fell on all three. The captured-stride policy completed all three. These trials establish that the trainer can use generated motion. Whether adding synthetic strides improves the mocap-trained walker is still open.
+## Kimodo augmentation
 
-To make a new clip on a machine with Kimodo installed, run the command below and pass `walk.npz` to the same packer. Add `--constraints PATH` for timed waypoints. The v1.2 motion weights alone occupy 1.13 GB, in addition to the text encoder. [Generation CLI](https://research.nvidia.com/labs/sil/projects/kimodo/docs/user_guide/cli.html) · [Model files](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/main).
+Kimodo can generate synthetic references for the same joystick policy. It accepts text and timed ground-plane waypoints. The packer reads 30- or 77-joint SOMA NPZs, extracts a right-heel-strike cycle and maps it to the same 17 markers as the real recordings. Generated cycles go into the training split, leaving the evaluation recordings intact. NVIDIA lists synthetic data and game animation as intended uses of Kimodo-SOMA-RP-v1.2. [Model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2) · [License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+
+A disk-light experiment used two published examples. The compact slow and casual cycles measured 1.04 and 1.42 m/s. Adding these cycles to all twenty real training walks and retraining with the same seed finished 103 of 108 evaluation trials. Mean velocity error was 0.37 m/s and marker RMS was 10.0 cm. The mocap-only checkpoint measured 0.33 m/s and 10.3 cm. This comparison uses one training seed for augmentation. [Slow path walk](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp/05_root_path) · [Casual walk](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp/02_multi_text_prompt).
+
+```sh
+python3 benches/iygtw/pack-corpus.py kimodo src/apps/iygtw/walking/corpus.bin \
+  build/mixed.bin slow/motion.npz casual/motion.npz
+./snail-scheme run --target node benches/iygtw/train-joystick.scm \
+  --corpus build/mixed.bin train 120 911 build/mixed-policy.bin
+./snail-scheme run --target node benches/iygtw/train-joystick.scm \
+  --corpus build/mixed.bin eval build/mixed-policy.bin
+```
+
+To generate a new walk on a machine with Kimodo installed, run the command below. Pass an optional `--constraints PATH` for timed waypoints. The v1.2 motion weights occupy 1.13 GB in addition to the text encoder. [Generation CLI](https://research.nvidia.com/labs/sil/projects/kimodo/docs/user_guide/cli.html) · [Model files](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/main).
 
 ```sh
 kimodo_gen "A person walks steadily forward." --model Kimodo-SOMA-RP-v1.2 \
   --duration 6 --num_samples 1 --seed 42 --output walk
+```
+
+## Earlier articulated walker
+
+The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pitches, rises and falls in the sagittal plane. Six torque-limited hip, knee and ankle motors track a 38-frame stride. It completed the three held-out courses, although its level-ground speed changed only from 0.87 to 0.92 m/s between commands of 0.8 and 1.2 m/s. Its original playback and the Willowbank cycling prototype have separate entries. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt) · [Willowbank prototype](willowbank.md).
+
+![The articulated baseline walking uphill](walking-study.webp)
+
+```sh
+./snail-scheme build --target browser src/apps/iygtw/baseline/main.scm
+./snail-scheme run --target node benches/iygtw/train-walk.scm train 224 3271 build/sagittal.bin
+./snail-scheme run --target node benches/iygtw/train-walk.scm eval build/sagittal.bin
 ```

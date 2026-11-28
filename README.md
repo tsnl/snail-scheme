@@ -72,7 +72,7 @@ The [typed-state API](doc/book/snail-scheme/state.md) remains under review.
 
 ## If You’re Going That Way
 
-Choose a pace and watch a humanoid follow a captured walk across sections of Willowbank. A small policy trained with Snail tensors drives physical leg joints in Rapier. [Open the walking study](https://snail-scheme.pages.dev/play/iygtw/) · [Training and motion data](doc/book/games/iygtw.md).
+Steer a humanoid across Willowbank with a joystick, switch captured walking styles and push it off balance. One Snail tensor policy controls foot placement and support in Rapier. [Open the walking study](https://snail-scheme.pages.dev/play/iygtw/) · [Training and motion data](doc/book/games/iygtw.md).
 
 ## The Last Mile
 
