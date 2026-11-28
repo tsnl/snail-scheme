@@ -114,9 +114,9 @@ Three conventions run through the shell:
 | Library | For |
 | --- | --- |
 | [`(snail shell graphics atlas)`](rendering.md#snail-shell-graphics-atlas) | Pictures composed into texture-array pages |
-| [`(snail shell graphics quad)`](rendering.md#snail-shell-graphics-quad) | 2D quads from those pages, one instanced draw a run |
-| [`(snail shell graphics mesh)`](rendering.md#snail-shell-graphics-mesh) | Meshes as geometry and instance tables |
-| [`(snail shell graphics raster)`](rendering.md#snail-shell-graphics-raster) | Batches of mesh instances, lit by the sun as they are drawn |
+| [`(snail shell graphics mesh)`](rendering.md#snail-shell-graphics-mesh) | Unit shapes, as glTF meshes |
+| [`(snail shell graphics batches)`](rendering.md#snail-shell-graphics-batches) | Batches of unit shapes, drawn as instances |
+| [`(snail shell graphics raster)`](rendering.md#snail-shell-graphics-raster) | Cameras and planes |
 | [`(snail shell graphics passes)`](rendering.md#snail-shell-graphics-passes) | The sun, tone mapping and FXAA |
 | [`(snail shell graphics fly)`](rendering.md#snail-shell-graphics-fly) | A camera that flies |
 
@@ -136,8 +136,9 @@ Three conventions run through the shell:
 | Library | Responsibility |
 | --- | --- |
 | `(snail shell graphics gltf)`, `(snail shell graphics gltf animation)` | Parse authored materials, geometry, rigs and clips |
-| `(snail shell graphics forward scene)` | Upload material images, vertex ranges and skin bindings |
-| `(snail shell graphics forward render)` | Draw shadow cascades, opaque and translucent meshes into an owned texture |
+| `(snail shell graphics scene)` | A frame's `Scene`: the meshes drawn, their bones and frames, and the lights placed |
+| `(snail shell graphics forward scene)` | Upload meshes, palettes and skins; material frames and instance records |
+| `(snail shell graphics forward render)` | Draw shadow cascades, opaque and translucent instances into an owned texture |
 | `(snail shell graphics forward environment)` | Prefiltered sky and directional lighting |
 | `(snail shell graphics forward frame)`, `(snail shell graphics compositor)` | Open a color pass and present its output |
 

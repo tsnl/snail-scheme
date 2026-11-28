@@ -334,11 +334,14 @@ try {
   assert.equal(await selection('#mouse-sensitivity'), 'High');
   await click('.resume-game');
   await expect('.stage', 'PICKUP');
-  const resident = await browser.evaluate('window.streetMeshes');
-  const near = await browser.evaluate('window.visibleStreets');
-  assert.ok(near.length > 0 && near.length <= 9);
+  // Meshes are uploaded in order: the horizon, which holds the city's
+  // palette, each sector, then the cast's five.
   const city = JSON.parse(await readFile(join(directory, 'geodata/city.json')));
-  assert.equal(resident, city.land_sectors + 1, 'all detailed sectors and the animated scene uploaded before driving');
+  const sectors = ids => ids.filter(id => id > 1 && id <= city.land_sectors + 1);
+  const resident = await browser.evaluate('window.streetMeshes');
+  const near = sectors(await browser.evaluate('window.visibleStreets'));
+  assert.ok(near.length > 0 && near.length <= 9);
+  assert.equal(resident, city.land_sectors + 6, 'the horizon, every detailed sector and the cast uploaded before driving');
   await tap('m');
   for (let i = 0; i < 3; i++) await tap('[');
   await expect('.picker', 'Treasure Island');
@@ -350,7 +353,7 @@ try {
   }, 'island vector chart from the cached city');
   await until(visibleStreet, 'the independently drawn island streets', 65);
   assert.equal(await browser.evaluate('window.streetMeshes'), resident, 'teleport selected resident geometry');
-  const island = await browser.evaluate('window.visibleStreets');
+  const island = sectors(await browser.evaluate('window.visibleStreets'));
   assert.ok(island.length > 0 && island.length <= 9 && island.every(id => !near.includes(id)),
     'the island draws its own resident neighbors');
   const dayImage = await until(async () => { const image = await streetImage(); return image.colors >= 12 && image; }, "daylight exposure");
@@ -371,7 +374,9 @@ try {
   await tap('Enter');
   await expect('.message', 'Hyde at Lombard');
   await until(async () => (await streetChart())?.box === local.box, 'return to the starting neighborhood');
-  assert.deepEqual(await browser.evaluate('window.visibleStreets'), near, 'the return trip reuses the original buffers');
+  // The chart changes before the next frame draws the neighborhood.
+  await until(async () => JSON.stringify(sectors(await browser.evaluate('window.visibleStreets'))) === JSON.stringify(near),
+              'the return trip drawing the original buffers', 30);
   assert.equal(await browser.evaluate('window.streetMeshes'), resident);
   console.log(`Rosa boarded, recovered with her fare, and restarted a shift with all ${assetPaths.size} city object URLs blocked. Treasure Island daylight/night luminance: ${day.toFixed(1)} / ${night.luminance.toFixed(1)}.`);
 } finally {

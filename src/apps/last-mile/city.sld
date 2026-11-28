@@ -1,9 +1,11 @@
-;; Each sector is uploaded once and uses the same city material slots.
+;; The city is a mesh of its horizon whose palette holds the city's
+;; materials first, and each sector, uploaded once, a mesh that shares it.
 (define-library (apps last-mile city)
-  (export Streets empty-streets load-streets! city-materials nearby-geometry)
+  (export Streets make-streets load-streets! nearby-sectors)
   (import
    (snail core base)
    (snail core table)
+   (only (snail shell graphics scene) MeshId)
    (prefix (snail shell graphics renderer) api:)
    (snail shell little-endian)
    (snail shell graphics gltf)
@@ -13,10 +15,16 @@
    (snail shell game terrain))
   (begin
     (record Streets
-      ((handles (Table api:GeometryHandle))
+      ((city MeshId)
+       (sectors (Table MeshId))
        (lights (List Punctual))))
-    (define (empty-streets) (→ Streets)
-      (new Streets (handles (empty-table)) (lights (Nil))))
+    ;; The horizon, drawn with the city's palette, before any sector is.
+    (define (make-streets (r api:Renderer) (read (Fn (List String) → (List Bytes))) (horizon Gltf))
+      (→ Streets)
+      (new Streets
+        (city (api:create-mesh! r (append-gltf (city-materials) horizon) read (None) (None)))
+        (sectors (empty-table))
+        (lights (Nil))))
     (define (paint (r F64) (g F64) (b F64) (tex I64) (glow F64)) (→ Material)
       (new Material (base-color (list r g b 1.0)) (base-texture tex) (metallic 0.0) (roughness 0.86)
            (metal-rough-texture -1) (normal-texture -1) (normal-scale 1.0)
@@ -129,6 +137,22 @@
               (let ((offsets (map (lambda (i) (+ start (* 8 i))) (iota count))))
                 (map (lambda (at) (fixture s d at))
                      (filter (lambda (at) (= (u8->i32 (array-ref d (+ at 6))) 0)) offsets)))))))
+    ;; A sector's parts, its materials the city palette's first.
+    (define (sector-mesh (streets Streets) (r api:Renderer) (parts (List Placed)) (bytes Bytes))
+      (→ MeshId)
+      (api:create-mesh! r
+                        (new Gltf
+                          (buffers (list (new Buffer
+                                           (source (DataSource bytes))
+                                           (start 0)
+                                           (length (array-length bytes)))))
+                          (size (array-length bytes))
+                          (images (Nil))
+                          (materials paints)
+                          (placed parts))
+                        (lambda (_) (Nil))
+                        (Some (● streets city))
+                        (None)))
     (define (load-streets! (streets Streets) (r api:Renderer) (files (List Bytes))
                            (progress (Fn I64 I64 → Unit))) (→ Atlas)
                            (read-atlas-with-meshes files
@@ -136,19 +160,19 @@
                                                      (let ((parts (sector-parts sector bytes))
                                                            (id (● sector id)))
                                                        (unless (null? parts)
-                                                         (set! (● streets handles)
-                                                               (table-set (● streets handles)
+                                                         (set! (● streets sectors)
+                                                               (table-set (● streets sectors)
                                                                           (show id)
-                                                                          (api:create-static-geometry!
-                                                                           r
-                                                                           parts
-                                                                           bytes))))
+                                                                          (sector-mesh streets
+                                                                                       r
+                                                                                       parts
+                                                                                       bytes))))
                                                        (set! (● streets lights)
                                                              (append (sector-lights sector bytes)
                                                                      (● streets lights)))
                                                        (progress (+ id 1) total)))))
-    (define (nearby-geometry (streets Streets) (g Area)) (→ (List api:GeometryHandle))
-      (fold-right (lambda (s tail) (match (table-ref (● streets handles) (show (● s id)))
+    (define (nearby-sectors (streets Streets) (g Area)) (→ (List MeshId))
+      (fold-right (lambda (s tail) (match (table-ref (● streets sectors) (show (● s id)))
                                      ((Some h) (Cons h tail)) (_ tail)))
                   (Nil) (● g sectors)))
     (define (city-materials) (→ Gltf)

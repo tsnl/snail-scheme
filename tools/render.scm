@@ -19,6 +19,7 @@
  (snail shell graphics scene)
  (prefix (snail shell graphics renderer) api:)
  (only (snail shell graphics passes) Photographic)
+ (only (snail shell game rigid-body) V3)
  (only (snail shell graphics fly) fly-over fly-camera))
 
 (define (setting (args Arguments) (key String) (fallback String)) (→ String)
@@ -47,7 +48,7 @@
        (z (coordinate (list-ref xs 2)))))
     (_ (panic "camera positions need x,y,z"))))
 
-(define (read-model (r api:Renderer) (fs Fs) (path String)) (→ api:ModelHandle)
+(define (read-model (r api:Renderer) (fs Fs) (path String)) (→ MeshId)
   (let ((read (lambda ((paths (List String)))
                 (→ (List Bytes))
                 (map (lambda (p) (read-bytes fs p)) paths))))
@@ -72,7 +73,7 @@
 
 ;; Each duration ends when the last submitted draw finishes. Readback and
 ;; encoding are separate from timing. All iterations reuse the same scene.
-(define (benchmark (gpu Gpu) (r api:Renderer) (view SceneFrame)
+(define (benchmark (gpu Gpu) (r api:Renderer) (view Scene)
                    (clock Clock) (started I64) (fs Fs) (path String)) (→ Unit)
                    (let* ((now (● clock monotonic-nanoseconds))
                           (frame (lambda () (let ((start (now)))
@@ -91,7 +92,12 @@
                                                   (string-join times ",")
                                                   "]}")))))
 
-(define (configured-frame (args Arguments) (bounds (Pair (List F64) (List F64)))) (→ SceneFrame)
+;; One instance of `mesh` under `environment`, as the arguments frame it.
+(define (configured-frame (args Arguments)
+                          (bounds (Pair (List F64) (List F64)))
+                          (environment EnvironmentId)
+                          (sun V3) (mesh MeshId))
+  (→ Scene)
   (let* ((w (i64->i32 (number args "width" 960 1 16384)))
          (h (i64->i32 (number args "height" 540 1 16384)))
          (msaa (i64->i32 (number args "msaa" 1 1 4))) (shadows (setting args "shadows" "on"))
@@ -107,9 +113,10 @@
                 (camera-3d (point eye)
                            (point target)
                            (PinholeRange (f32->f64 fov) 0.05 32000.0)
-                           aspect
-                           1.0)))
-           (frame (scene-frame camera w h msaa (real-setting args "exposure" 1.0))))
+                           aspect)))
+           (frame
+            (scene camera w h msaa (real-setting args "exposure" 1.0) (Photographic) environment sun
+                   (list (new Draw (mesh mesh) (bones (list identity-bone)) (frames (list 0)))))))
       (set! (● frame shadows)
             (cond ((string=? shadows "on") #t)
                   ((string=? shadows "off") #f)
@@ -132,12 +139,17 @@
                             (let* ((model (setting args "scene" ""))
                                    (_ (when (string=? model "")
                                         (panic "supply scene=PATH or replay=TRACE")))
-                                   (handle (read-model r fs model))
-                                   (sky (sky-source (setting args "environment" "")
-                                                    (number args "minute" 1040 0 1439)))
-                                   (f (configured-frame args (api:model-bounds r handle))))
-                              (api:use-model! r handle)
-                              (api:set-sky! r (lighting gpu fs sky) (Photographic))
+                                   (mesh (read-model r fs model))
+                                   (sky (lighting gpu fs (sky-source (setting args "environment" "")
+                                                                     (number args
+                                                                             "minute"
+                                                                             1040
+                                                                             0
+                                                                             1439))))
+                                   (f (configured-frame args (api:mesh-bounds r mesh)
+                                                        (api:create-environment! r sky)
+                                                        (● sky sun)
+                                                        mesh)))
                               (when (and (>= (● f cascade) 0) (not (string=? linear "")))
                                 (panic "linear output needs a shaded frame"))
                               (if (string=? timing "") (begin (api:render! r f) (unit))

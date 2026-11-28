@@ -1,17 +1,6 @@
-;; Rasterizing batches of mesh instances, lit at once by the frame's sun
-;; (raster.wgsl.scm): opaque batches first, then translucent ones blended
-;; over them. A program makes its `Raster` once, its pipelines, its
-;; geometry and its camera's and sun's uniforms, and a `Surface` for each
-;; batch, remade when the batch changes. A frame of a low-poly scene:
-;;
-;;   (write-raster gpu r camera sun)
-;;   (let ((pass ...))                ; a forward pass with a depth target
-;;     (draw-surface gpu pass r terrain)
-;;     (draw-surface gpu pass r water)
-;;     (end-pass pass))
-;;
-;; The cameras and `Plane`, a texture and its view, are shared with the
-;; forward renderer.
+;; What every rasterizing pass shares: cameras, whose uniform the shaders
+;; read as `Camera3D`, and `Plane`, a texture with the view passes draw to
+;; and read.
 (define-library (snail shell graphics raster)
   (export
    Lens
@@ -22,29 +11,15 @@
    Camera3D-view-projection-set Camera3D-inverse-set
    Camera3D-scene-time-set
    camera-3d
-   Style
-   solid
-   Sun
    Plane
    make-plane
-   release-plane
-   Raster
-   make-forward-batches
-   release-raster
-   write-raster
-   Surface
-   make-surface
-   restyle-surface
-   release-surface
-   draw-surface)
+   release-plane)
   (import
    (snail core base)
    (snail shell math)
    (snail shell wire)
    (snail shell gpu)
-   (snail shell graphics pod)
-   (snail shell graphics mesh)
-   (snail shell graphics shaders))
+   (snail shell graphics pod))
   (begin
 
     ;; ---- Cameras ----
@@ -57,8 +32,7 @@
       (Parallel ((height F64))))
 
     ;; The view-projection and its inverse, the eye with 1 in w for a
-    ;; parallel lens, the direction it looks with the frame's motion in w,
-    ;; and the scene's time. An upright sprite turns toward the camera.
+    ;; parallel lens, the direction it looks, and the scene's time.
     (record Camera3D
       ((view-projection Mat4x4f)
        (inverse Mat4x4f)
@@ -69,7 +43,7 @@
 
     ;; Matrices here are 16 numbers, column by column.
 
-    (define (camera-3d (eye Vec3f) (target Vec3f) (lens Lens) (aspect F64) (motion F32))
+    (define (camera-3d (eye Vec3f) (target Vec3f) (lens Lens) (aspect F64))
       (→ Camera3D)
       (let* ((e (vec eye))
              (forward (normalized (minus (vec target) e)))
@@ -79,7 +53,7 @@
              (direction (new Vec4f (x (f64->f32 (list-ref forward 0)))
                              (y (f64->f32 (list-ref forward 1)))
                              (z (f64->f32 (list-ref forward 2)))
-                             (w motion))))
+                             (w 0.0))))
         (new Camera3D
           (view-projection (matrix vp))
           (inverse (matrix (multiply (● view second) (● projection second))))
@@ -187,38 +161,6 @@
             (- (* (list-ref a 2) (list-ref b 0)) (* (list-ref a 0) (list-ref b 2)))
             (- (* (list-ref a 0) (list-ref b 1)) (* (list-ref a 1) (list-ref b 0)))))
 
-    ;; ---- Styles and the sun ----
-
-    ;; A batch's opacity, and the disc on the ground it shows within; a
-    ;; negative radius shows it everywhere.
-    (record Style
-      ((opacity F32)
-       (center-x F32)
-       (center-z F32)
-       (radius F32))
-      (deriving Pod))
-
-    (define solid (→ Style) (new Style (opacity 1.0) (center-x 0.0) (center-z 0.0) (radius -1.0)))
-
-    ;; The direction toward the sun with its strength in w, and the light
-    ;; every surface receives whichever way it faces.
-    (record Sun
-      ((direction Vec4f)
-       (ambient F32))
-      (deriving Pod))
-
-    (define camera-shape (→ (Shape Camera3D)) (shape))
-    (define style-shape (→ (Shape Style)) (shape))
-    (define sun-shape (→ (Shape Sun)) (shape))
-
-    (define raster-code
-      (→ String)
-      (string-append (declarations camera-shape)
-                     (declarations style-shape)
-                     (declarations sun-shape)
-                     lighting-shader
-                     raster-shader))
-
     ;; ---- Planes ----
 
     ;; A target and the view the passes draw to and read. The two are made
@@ -245,170 +187,4 @@
 
     (define (release-plane (gpu Gpu) (plane Plane)) (→ Unit)
       ((● gpu destroy) (ViewObject (● plane view)))
-      ((● gpu destroy) (TextureObject (● plane texture))))
-
-    ;; ---- Pipelines and uniforms ----
-
-    ;; The pipelines for opaque and for translucent surfaces on a target
-    ;; of `format`, the meshes' geometry, and the camera's and sun's
-    ;; uniforms with the bind groups that hold them. A pipeline's layout is
-    ;; its own, so each pipeline has its own camera group.
-    (record Raster
-      ((opaque-pipeline GpuRenderPipeline)
-       (forward-pipeline GpuRenderPipeline)
-       (geometry MeshGeometry)
-       (camera GpuBuffer)
-       (sun GpuBuffer)
-       (opaque-camera GpuBindGroup)
-       (opaque-sun GpuBindGroup)
-       (forward-camera GpuBindGroup)
-       (forward-sun GpuBindGroup)))
-
-    (define (make-forward-batches (gpu Gpu) (format TextureFormat)) (→ Raster)
-      (let* ((module ((● gpu create-shader-module)
-                      (new ShaderModuleDescriptor (label "raster") (code raster-code))))
-             (opaque-pipeline (surface-pipeline gpu module "forward_fragment"
-                                                (list (Some (new ColorTarget
-                                                              (format format)
-                                                              (blend (None)))))
-                                                #t))
-             (forward-pipeline (surface-pipeline gpu module
-                                                 "forward_fragment"
-                                                 (list (Some (new ColorTarget
-                                                               (format format)
-                                                               (blend (Some over)))))
-                                                 #f))
-             (camera (uniform gpu "raster/camera" (stride camera-shape)))
-             (sun (uniform gpu "raster/sun" (stride sun-shape))))
-        ((● gpu destroy) (ModuleObject module))
-        (new Raster
-          (opaque-pipeline opaque-pipeline)
-          (forward-pipeline forward-pipeline)
-          (geometry (make-geometry gpu))
-          (camera camera)
-          (sun sun)
-          (opaque-camera (group gpu "raster/camera" opaque-pipeline 0 camera))
-          (opaque-sun (group gpu "raster/sun" opaque-pipeline 2 sun))
-          (forward-camera (group gpu "raster/forward/camera" forward-pipeline 0 camera))
-          (forward-sun (group gpu "raster/sun" forward-pipeline 2 sun)))))
-
-    (define (release-raster (gpu Gpu) (r Raster)) (→ Unit)
-      (let ((drop (● gpu destroy)))
-        (for-each drop
-                  (list (BindGroupObject (● r opaque-camera)) (BindGroupObject (● r opaque-sun))
-                        (BindGroupObject (● r forward-camera))
-                        (BindGroupObject (● r forward-sun))
-                        (PipelineObject (● r opaque-pipeline))
-                        (PipelineObject (● r forward-pipeline))
-                        (BufferObject (● r camera)) (BufferObject (● r sun))
-                        (BufferObject (● r geometry vertices))
-                        (BufferObject (● r geometry indices))))))
-
-    ;; The frame's camera and its sun, written to the raster's uniforms.
-    (define (write-raster (gpu Gpu) (r Raster) (camera Camera3D) (sun Sun)) (→ Unit)
-      ((● gpu write-buffer) (● r camera) 0 (pod-bytes camera-shape camera))
-      ((● gpu write-buffer) (● r sun) 0 (pod-bytes sun-shape sun)))
-
-    (define (surface-pipeline (gpu Gpu) (module GpuShaderModule)
-                              (entry String)
-                              (targets (List (Option ColorTarget)))
-                              (write? Bool))
-      (→ GpuRenderPipeline)
-      ((● gpu create-render-pipeline)
-       (new RenderPipelineDescriptor
-         (label (string-append "raster/" entry))
-         (module module)
-         (vertex-entry "surface_vertex")
-         (buffers mesh-buffers)
-         (fragment
-          (Some (new FragmentState (entry entry) (targets targets))))
-         (topology (TriangleList))
-         (cull (CullNone))
-         (depth
-          (Some (new DepthState
-                  (format (Depth24Plus))
-                  (write write?)
-                  (compare (CompareLess))))))))
-
-    (define (uniform (gpu Gpu) (label String) (size I64)) (→ GpuBuffer)
-      ((● gpu create-buffer) (new BufferDescriptor
-                               (label label)
-                               (size (i64->i32 size))
-                               (usage (list (Uniform) (CopyDst))))))
-
-    (define (group (gpu Gpu)
-                   (label String)
-                   (pipeline GpuRenderPipeline)
-                   (index I32)
-                   (buffer GpuBuffer))
-      (→ GpuBindGroup)
-      ((● gpu create-bind-group) (new BindGroupDescriptor
-                                   (label label)
-                                   (pipeline (RenderPipeline pipeline))
-                                   (group index)
-                                   (entries (list (BufferEntry 0 buffer 0 0))))))
-
-    ;; ---- Surfaces ----
-
-    ;; A batch of meshes drawn in one style: opaque, or, when translucent,
-    ;; blended over what is drawn. Its style lives in a uniform of its
-    ;; own, rewritten when it changes. Its objects are labelled "raster/"
-    ;; and "mesh/" before its label.
-    (record Surface
-      ((translucent Bool)
-       (style Style)
-       (uniform GpuBuffer)
-       (group GpuBindGroup)
-       (batch MeshBatch)))
-
-    (define (make-surface (gpu Gpu) (r Raster)
-                          (label String)
-                          (translucent Bool)
-                          (style Style)
-                          (batch Meshes))
-      (→ Surface)
-      (let ((buffer (uniform gpu (string-append "raster/" label) (stride style-shape))))
-        ((● gpu write-buffer) buffer 0 (pod-bytes style-shape style))
-        (new Surface
-          (translucent translucent)
-          (style style)
-          (uniform buffer)
-          (group (group gpu (string-append "raster/" label)
-                        (if translucent (● r forward-pipeline) (● r opaque-pipeline))
-                        1
-                        buffer))
-          (batch (upload-batch gpu (string-append "mesh/" label) batch)))))
-
-    (define (restyle-surface (gpu Gpu) (surface Surface) (style Style)) (→ Surface)
-      (if (same-style? style (● surface style))
-          surface
-          (begin
-            ((● gpu write-buffer) (● surface uniform) 0 (pod-bytes style-shape style))
-            (Surface-style-set surface style))))
-
-    (define (same-style? (a Style) (b Style)) (→ Bool)
-      (and (= (● a opacity) (● b opacity))
-           (= (● a center-x) (● b center-x))
-           (= (● a center-z) (● b center-z))
-           (= (● a radius) (● b radius))))
-
-    (define (release-surface (gpu Gpu) (surface Surface)) (→ Unit)
-      ((● gpu destroy) (BindGroupObject (● surface group)))
-      ((● gpu destroy) (BufferObject (● surface uniform)))
-      (release-batch gpu (● surface batch)))
-
-    (define (draw-surface (gpu Gpu) (pass GpuRenderPass) (r Raster) (surface Surface))
-      (→ Unit)
-      (if (● surface translucent)
-          (begin
-            ((● gpu set-pipeline) pass (● r forward-pipeline))
-            ((● gpu set-bind-group) pass 0 (● r forward-camera))
-            ((● gpu set-bind-group) pass 2 (● r forward-sun)))
-          (begin
-            ((● gpu set-pipeline) pass (● r opaque-pipeline))
-            ((● gpu set-bind-group) pass 0 (● r opaque-camera))
-            ((● gpu set-bind-group) pass 2 (● r opaque-sun))))
-      ((● gpu set-bind-group) pass 1 (● surface group))
-      (draw-meshes gpu pass (● r geometry) (● surface batch)))
-
-    ))
+      ((● gpu destroy) (TextureObject (● plane texture))))))

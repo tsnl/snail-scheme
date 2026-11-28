@@ -1,15 +1,13 @@
-;; Atlas slots and quad runs, through the recording handler: pictures fill
-;; shelves and pages, one a call, a version already there is not composed
-;; again, one that no longer fits clears the pages, and a run of quads is
-;; one draw.
+;; Atlas slots, through the recording handler: pictures fill shelves and
+;; pages, one a call, a version already there is not composed again, and
+;; one that no longer fits clears the pages.
 (import
  (snail core base)
  (snail core io)
  (snail shell gpu)
  (snail shell gpu record)
  (snail shell graphics pod)
- (snail shell graphics atlas)
- (snail shell graphics quad))
+ (snail shell graphics atlas))
 
 (define two-texels
   #u8(137 80
@@ -155,51 +153,4 @@
   (let ((recorded (with-recorded-gpu (lambda (gpu) (frames gpu)))))
     (for-each (lambda (atlas) (write-line out (slots atlas (list 1 2 3 4 5)))) (● recorded first))
     (for-each (lambda (text) (write-line out text)) (heads (● recorded second))))
-  (write-line out "quads:")
-  (for-each (lambda (text) (write-line out text))
-            (heads (● (with-recorded-gpu (lambda (gpu) (quad-frames gpu))) second)))
   (unit))
-
-(define (quad (index I64)) (→ Quad)
-  (new Quad
-    (center (new Vec2f (x (i64->f32 index)) (y 0.0)))
-    (size (new Vec2f (x 1.0) (y 1.0)))
-    (angle 0.0)
-    (page 0)
-    (region (new Vec4f (x 0.0) (y 0.0) (z 2.0) (w 1.0)))
-    (color (new Vec4f (x 1.0) (y 1.0) (z 1.0) (w 1.0)))))
-
-;; A frame's run of quads, over a cleared canvas.
-(define (quad-frame (gpu Gpu) (quads Quads) (count I64)) (→ Quads)
-  (let* ((encoder ((● gpu create-command-encoder)))
-         (pass ((● gpu begin-render-pass) encoder
-                (new RenderPassDescriptor
-                  (colors (list (Some (new ColorAttachment (resolve (None))
-                                           (view
-                                            (view-of gpu
-                                                     (● ((● gpu current-texture))
-                                                        texture)
-                                                     1))
-                                           (load (Keep))
-                                           (store #t)))))
-                  (depth (None)))))
-         (quads (draw-quads gpu pass
-                            quads
-                            (new View2D
-                              (center (new Vec2f (x 0.0) (y 0.0)))
-                              (extent (new Vec2f (x 10.0) (y 10.0)))
-                              (pixels (new Vec2f (x 100.0) (y 100.0))))
-                            (map quad (iota count)))))
-    ((● gpu end-pass) pass)
-    ((● gpu submit) (list ((● gpu finish) encoder)))
-    quads))
-
-;; A run of three, then runs of a hundred and of two hundred, which grow
-;; the instances: the outgrown buffer goes at its frame's submit.
-(define (quad-frames (gpu Gpu)) (→ Unit)
-  ((● gpu request-device))
-  (fold-left (lambda (quads count) (quad-frame gpu quads count))
-             (make-quads gpu "test" (Bgra8Unorm) (● (make-atlas gpu "test" 64 2) texture))
-             (list 3 100 200))
-  (unit))
-

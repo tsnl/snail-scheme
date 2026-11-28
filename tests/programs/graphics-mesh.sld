@@ -1,32 +1,25 @@
-;; Packed instances and indexed draws for a batch containing two shapes.
+;; Each shape as a glTF primitive: its vertices, then its indices, in one
+;; buffer from where it is placed.
 (import
  (snail core base)
  (snail core io)
- (snail shell graphics pod)
+ (snail shell graphics gltf)
  (snail shell graphics mesh))
 
-(define (instance (x F32)) (→ Instance)
-  (let ((one (new Vec4f (x 1.0) (y 1.0) (z 1.0) (w 1.0))))
-    (new Instance
-      (place (new Vec4f (x x) (y 0.0) (z 0.0) (w 0.0)))
-      (scale one)
-      (color one)
-      (from (new Vec4f (x x) (y 0.0) (z 0.0) (w 0.0)))
-      (material (new Vec2f (x 0.0) (y 1.0))))))
-
-(define batch
-  (→ Meshes)
-  (meshes (list (new Pair (first (Prism)) (second (instance 0.0)))
-                (new Pair (first (Box)) (second (instance 1.0)))
-                (new Pair (first (Prism)) (second (instance 2.0))))))
+(define (described (mesh Mesh)) (→ String)
+  (let* ((d (shape-data mesh 64 0)) (p (● d primitive)))
+    (match (● p indices)
+      ((Some i)
+       (string-append (show (● p positions count))
+                      " vertices from byte "
+                      (show (● p positions offset))
+                      ", " (show (● i count)) " indices from byte " (show (● i offset))
+                      ", " (show (array-length (● d bytes))) " bytes"))
+      ((None) "no indices"))))
 
 (define (main (out OutputPort)) (→ Unit)
-  (write-line out (string-append "instance bytes: " (show (array-length (● batch instances)))))
-  (for-each (lambda (draw)
-              (write-line out (string-append "draw: " (show (● draw index-count))
-                                             " indices from " (show (● draw first-index))
-                                             ", vertices from " (show (● draw base-vertex))
-                                             ", " (show (● draw instance-count))
-                                             " instances from " (show (● draw first-instance)))))
-            (● batch draws))
+  (for-each (lambda (mesh)
+              (write-line out
+                          (string-append "shape " (show (mesh-index mesh)) ": " (described mesh))))
+            all-meshes)
   (unit))

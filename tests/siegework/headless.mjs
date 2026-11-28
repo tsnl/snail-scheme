@@ -23,16 +23,28 @@ function screen() {
   return {gpu: fakeGpu(), overlay: createOverlay()};
 }
 
-// The last frame: the batches it drew, by key, and where its camera's eye
-// was. A batch k's style is bound as "raster/batch k"; the camera is the
+// The last frame: how many instances it drew, each a record of four
+// words, its frame ID the second; and where its camera's eye was, the
 // uniform whose eye follows two 4x4 matrices.
 const frame = host => host.gpu.frames.at(-1);
-const batches = host => [...new Set(frame(host).groups.map(label => label.match(/batch (\d+)$/)?.[1])
-                                                     .filter(Boolean).map(Number))];
-const eye = host => [...new Float32Array(frame(host).writes.get('raster/camera').buffer).slice(32, 35)];
-// A batch's instances are 80 bytes each, written when its version is new.
-const instances = (host, key) => (host.gpu.frames.findLast(f => f.writes.has(`mesh/batch ${key}/instances`))
-                                    ?.writes.get(`mesh/batch ${key}/instances`).length ?? 0) / 80;
+const records = host => new Uint32Array(frame(host).writes.get('forward/records').buffer);
+const instances = host => records(host).length / 4;
+const eye = host => [...new Float32Array(frame(host).writes.get('forward/view').buffer).slice(32, 35)];
+// The palette's frames as last set: a tint, a region and a glow, twelve
+// floats each. A beacon is a white glowing frame seen through, which an
+// instance of this frame shows.
+const frames = host => {
+  const words = new Float32Array(host.gpu.frames.findLast(f => f.writes.has('forward/frames'))
+                                   .writes.get('forward/frames').buffer);
+  return Array.from({length: words.length / 12}, (_, i) => words.slice(12 * i, 12 * i + 12));
+};
+const beacons = host => {
+  const table = frames(host), shown = records(host).filter((_, i) => i % 4 === 1);
+  return shown.some(id => {
+    const [r, g, b, opacity, , , , , glow] = table[id] ?? [];
+    return r === 1 && g === 1 && b === 1 && glow === 1 && opacity < 1;
+  });
+};
 
 // Where the camera looked, on the ground: the eye moves as the target does.
 const target = host => [eye(host)[0], eye(host)[2]];
@@ -78,15 +90,13 @@ const built = await promisify(execFile)(join(root, 'snail-scheme'),
 const path = built.stdout.trim();
 const host = screen();
 const game = await instantiateGame(path, host);
-assert.deepEqual(batches(host).sort((a, b) => a - b), [1, 3, 4, 5, 6, 7, 8, 9, 10],
-                 'terrain, structures, motion, bars, links, cursor, shimmer, beacons and preview');
-assert.ok(instances(host, 10) > 0, 'the crystals in sight pulse before the game begins');
+assert.ok(beacons(host), 'the crystals in sight pulse before the game begins');
 assert.equal(text(widget(host, 'opening-title')), 'Siegework');
 const spoken = key => part(widget(host, key), 'text').childNodes
   .map(span => span.tagName === 'strong' ? `*${span.textContent}*` : span.textContent).join('');
 assert.equal(spoken('opening-crystal'), 'Click the *glowing crystal*');
 assert.equal(widget(host, 'how-to-play').getAttribute('href'), 'https://snail-scheme.pages.dev/games/siegework');
-assert.ok(instances(host, 1) > 200, 'the explored ground around the hub');
+assert.ok(instances(host) > 200, 'the explored ground around the hub');
 assert.equal(text(widget(host, 'energy')), '160');
 assert.equal(text(widget(host, 'nests')), '☆☆☆');
 // The camera opens on the starter crystal: a tap in the middle offers the
@@ -138,7 +148,7 @@ assert.equal(text(widget(host, 'energy')), '135');
 assert.ok(widget(host, 'scavenge'), 'the first extractor is ready at once');
 assert.ok(!widget(host, 'opening-title'), 'the banner leaves once the game begins');
 await send(game, ELAPSED, 0);
-assert.ok(!batches(host).includes(10), 'and so do the pulsing crystals');
+assert.ok(!beacons(host), 'and so do the pulsing crystals');
 // Each tenth of a second advances the world a tick. The first attack
 // raises the alert under the nests.
 let alarm = null;

@@ -1,15 +1,18 @@
-;; The public mesh frame is ordinary scene data. Recording it does not
-;; retain a device, command encoder, texture, or a closure over the game.
+;; What a frame draws is ordinary data, one `Scene` a frame: the renderer
+;; keeps meshes, lights, environments and ground fields, which a scene names
+;; by ID, and keeps nothing of the scene itself. Recording it retains no
+;; device, command encoder, texture, or closure over the game.
 (define-library (snail shell graphics scene)
   (export SceneNode
           ModelNode
           GroupNode
           scene-geometry
           DirectionalLight
-          SceneFrame SceneFrame-shadows-set
-          scene-frame
-          render-scene!
-          present-scene!
+          MeshId LightsId EnvironmentId FieldId
+          Draw LightDraw
+          Scene Scene-shadows-set Scene-draws-set Scene-lights-set Scene-field-set
+          Scene-directional-set Scene-sun-set Scene-shading-set Scene-cascade-set
+          scene
           SkySource BakedSky Panorama)
   (import
    (snail core base)
@@ -17,10 +20,10 @@
    (only (snail shell graphics gltf) Gltf Gltf-placed-set gltf-transformed append-gltf unreadable)
    (only (snail shell graphics pod) Vec4f Mat4x4f)
    (only (snail shell graphics animation) unit-matrix matrix-product)
-   (snail shell gpu)
-   (only (snail shell graphics raster) Camera3D Plane)
-   (snail shell graphics forward render)
-   (snail shell graphics compositor))
+   (only (snail shell game rigid-body) V3)
+   (only (snail shell graphics raster) Camera3D)
+   (only (snail shell graphics passes) Tone)
+   (only (snail shell graphics forward render) DirectionalLight Shading MetallicRoughness))
   (begin
     ;; glTF supplies geometry and materials. A group's local transform places its children.
     (enum SceneNode
@@ -63,57 +66,72 @@
       (BakedSky ((period I64)))
       (Panorama ((file String)))
       (deriving Serialize Deserialize))
-    (record SceneFrame
+    ;; ---- Frames ----
+
+    ;; What the renderer keeps, each named by an ID it gave.
+    (record MeshId
+      ((id I64)) (deriving Serialize Deserialize))
+    (record LightsId
+      ((id I64)) (deriving Serialize Deserialize))
+    (record EnvironmentId
+      ((id I64)) (deriving Serialize Deserialize))
+    (record FieldId
+      ((id I64)) (deriving Serialize Deserialize))
+
+    ;; A mesh drawn k times: its n bones for each instance in turn, k·n in
+    ;; all, bone 0 of each the instance's root, and each instance's frame ID.
+    (record Draw
+      ((mesh MeshId)
+       (bones (List Mat4x4f))
+       (frames (List I64)))
+      (deriving Serialize Deserialize))
+
+    ;; A set of lights placed by a transform.
+    (record LightDraw
+      ((lights LightsId)
+       (transform Mat4x4f))
+      (deriving Serialize Deserialize))
+
+    ;; Everything one frame draws and how: the camera and the target's size,
+    ;; samples, exposure and tone curve; the environment, the sun's direction
+    ;; and the other directional lights; whether the sun casts shadows; the
+    ;; shading and the cascade to inspect, -1 for none; the lights placed;
+    ;; the ground field the ground materials read; and the meshes drawn.
+    (record Scene
       ((camera Camera3D)
        (width I32)
        (height I32)
        (samples I32)
        (exposure F32)
-       (lights (List DirectionalLight))
+       (tone Tone)
+       (environment EnvironmentId)
+       (sun V3)
+       (directional (List DirectionalLight))
        (shadows Bool)
        (shading Shading)
-       (cascade I32))
+       (cascade I32)
+       (lights (List LightDraw))
+       (field (Option FieldId))
+       (draws (List Draw)))
       (deriving Serialize Deserialize))
-    (define (scene-frame (camera Camera3D) (w I32) (h I32) (samples I32) (exposure F32))
-      (→ SceneFrame)
-      (new SceneFrame
+
+    ;; A scene of no lights, shadows on and no ground field, drawing `draws`.
+    (define (scene (camera Camera3D) (w I32) (h I32) (samples I32) (exposure F32) (tone Tone)
+                   (environment EnvironmentId) (sun V3) (draws (List Draw)))
+      (→ Scene)
+      (new Scene
         (camera camera)
         (width w)
         (height h)
         (samples samples)
         (exposure exposure)
+        (tone tone)
+        (environment environment)
+        (sun sun)
+        (directional (Nil))
+        (shadows #t)
+        (shading (MetallicRoughness))
+        (cascade -1)
         (lights (Nil))
-        (shadows #t) (shading (MetallicRoughness)) (cascade -1)))
-    (define (encode-frame (gpu Gpu) (encoder GpuCommandEncoder) (r Forward) (frame SceneFrame))
-      (→ Plane)
-      (let ((w (● frame width))
-            (h (● frame height))
-            (samples (● frame samples))
-            (cascade (● frame cascade)))
-        (unless (and (> w 0) (<= w 16384) (> h 0) (<= h 16384) (or (= samples 1) (= samples 4))
-                     (> (● frame exposure) 0.0) (>= cascade -1) (<= cascade 2))
-          (panic "invalid scene frame"))
-        (set-directional-lights! gpu r (● frame lights))
-        (set! (● r inspect) cascade) (set! (● r shading) (● frame shading))
-        (draw-forward gpu
-                      encoder
-                      (resize-forward gpu r w h samples)
-                      (● frame camera)
-                      (● frame exposure)
-                      (● frame shadows))))
-
-    (define (render-scene! (r Forward) (frame SceneFrame)) (→ Plane)
-      (let* ((gpu (● r gpu))
-             (encoder ((● gpu create-command-encoder)))
-             (image (encode-frame gpu encoder r frame)))
-        ((● gpu submit) (list ((● gpu finish) encoder))) image))
-    (define (present-scene! (r Forward)
-                            (frame SceneFrame)
-                            (compositor Compositor)
-                            (surface Image))
-      (→ Unit)
-      (let* ((gpu (● r gpu))
-             (encoder ((● gpu create-command-encoder)))
-             (image (encode-frame gpu encoder r frame)))
-        (present! gpu compositor encoder (● image view) surface)
-        ((● gpu submit) (list ((● gpu finish) encoder)))))))
+        (field (None))
+        (draws draws)))))

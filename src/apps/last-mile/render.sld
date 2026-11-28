@@ -1,4 +1,6 @@
-;; The city and cast share the forward renderer, image table and metre-scale world.
+;; The city and its cast, drawn by the forward renderer in one metre-scale
+;; world: the streets nearby, and each vehicle, lamp, mark and person an
+;; instance of its mesh, posed each tick.
 (define-library (apps last-mile render)
   (export Renderer
           Chase
@@ -19,7 +21,6 @@
    (only (snail shell graphics animation)
          posed-nodes
          skin-palette
-         rigid-binding
          named-branch
          unit-matrix
          product-column)
@@ -27,16 +28,8 @@
    (snail shell graphics gltf)
    (only (snail shell graphics raster) camera-3d PinholeRange Camera3D Camera3D-scene-time-set)
    (snail shell graphics forward scene)
-   (only (snail shell graphics forward render)
-         Forward
-         make-forward
-         resize-forward
-         set-scene!
-         set-environment!
-         draw-forward)
    (only (snail shell graphics passes) Photographic)
    (snail shell graphics forward environment)
-   (snail shell graphics compositor)
    (snail shell graphics scene)
    (prefix (snail shell graphics renderer) api:)
    (snail shell game physics)
@@ -53,28 +46,43 @@
    (apps last-mile city)
    (apps last-mile game))
   (begin
-    (record Cast
-      ((model Gltf)
-       (skin SkinLayout)
-       (traffic I64)
-       (residents I64)))
+    ;; What the renderer keeps for the streets: the meshes of the cast, each
+    ;; drawn as one instance a vehicle, lamp, mark or person; the sets of a
+    ;; car's lamps, brake off and on, for the taxi and for traffic; the
+    ;; city's fixtures; and the light the street is shown in.
+    (record Meshes
+      ((taxi MeshId)
+       (car MeshId)
+       (brake MeshId)
+       (marker MeshId)
+       (crew MeshId)))
+    (record Lamps
+      ((taxi LightsId)
+       (taxi-braking LightsId)
+       (car LightsId)
+       (car-braking LightsId)
+       (fixtures LightsId)))
+    ;; Where everything the cast draws is this frame: each car's mount, the
+    ;; taxi's first; each car's brake lamps; the stand's marks; and each
+    ;; person's joints.
+    (record Poses
+      ((cars (List Mat4x4f))
+       (brakes (List Mat4x4f))
+       (marks (List Mat4x4f))
+       (people (List (List Mat4x4f)))))
     (record Renderer
       ((ground Area)
-       (read (Fn (List String) → (List Bytes)))
-       (cast Cast)
-       (cast-for (Fn Game → Cast))
        (streets Streets)
        (marked-stand I64)
        (marks (List Mat4x4f))
-       (actor Humanoid)
-       (horizon Gltf)
-       (stage api:ModelHandle)
        (sector I64)
-       (images SceneImages)
+       (actor Humanoid)
+       (meshes Meshes)
+       (lamps Lamps)
        (minute I64)
+       (sky EnvironmentId)
        (forward-renderer api:Renderer)
-       (compositor Compositor)
-       (palette (List Mat4x4f))
+       (poses Poses)
        (time F64)
        (rig (Option Chase))))
     (define (rgba (x F32) (y F32) (z F32) (w F32)) (→ Vec4f) (new Vec4f (x x) (y y) (z z) (w w)))
@@ -252,14 +260,14 @@
         (if local (let ((m (mount g (body pos (+ angle (* 0.5 pi))) 1.0 0.27 0.045 1.36)))
                     (translated m 0.0 2.0 0.0))
             (translated unit-matrix 0.0 -30.0 0.0))))
-    (define (world-palette (g Area)
-                           (h Humanoid)
-                           (marks (List Mat4x4f))
-                           (before Shift)
-                           (now Shift)
-                           (t F64)
-                           (clock F64))
-      (→ (List Mat4x4f))
+    (define (world-poses (g Area)
+                         (h Humanoid)
+                         (marks (List Mat4x4f))
+                         (before Shift)
+                         (now Shift)
+                         (t F64)
+                         (clock F64))
+      (→ Poses)
       (let* ((a (● before game)) (w (● now game))
              (cars (map (lambda (p)
                           (body-mount (● p first)
@@ -285,146 +293,92 @@
                                                                 t
                                                                 (+ clock (* (i64->f64 i) 0.37)))))
                                    (zip (● a residents) (● w residents)))))
-        (concatenate
-         (list cars
-               (map-indexed (lambda (i m)
-                              (brake-mount m (= i 0) (braking? now i)))
-                            cars)
-               marks
-               (cab-rider g h before now #t t clock)
-               (cab-rider g h before now #f t (+ clock 0.28))
-               (concatenate walkers)))))
-    (define (vertex-count (g Gltf)) (→ I64)
-      (fold-left (lambda (n p) (+ n (● p primitive positions count))) 0 (● g placed)))
-    ;; The static prefix has no skin binding. Cars use one rigid joint each,
-    ;; and the repeated people use the joints of their shared model.
-    (define (cast-for (taxi Gltf) (car Gltf) (brake Gltf) (marker Gltf) (people Rigged) (w Game))
-      (→ Cast)
-      (let* ((cars (append-gltf taxi car))
-             (brakes (append-gltf cars brake)) (zone (append-gltf brakes marker))
-             (all (append-gltf zone (● people model)))
-             (traffic-parts (list-drop (● cars placed) (length (● taxi placed))))
-             (tails (list-drop (● brakes placed) (length (● cars placed))))
-             (stripe (list-drop (● zone placed) (length (● brakes placed))))
-             (fleet (iota (+ 1 (length (● w traffic)))))
-             (person (list-drop (● all placed) (length (● zone placed))))
-             (actors (iota (+ 2 (length (● w residents)))))
-             (placed (concatenate (list (● taxi placed)
-                                        (concatenate (map (lambda (_) traffic-parts) (● w traffic)))
-                                        (concatenate (map (lambda (_) tails) fleet))
-                                        (concatenate (map (lambda (_) stripe) (iota zone-segments)))
-                                        (concatenate (map (lambda (_) person) actors)))))
-             (bindings (concatenate (list (list (rigid-binding (vertex-count taxi)))
-                                          (map (lambda (_) (rigid-binding (vertex-count car)))
-                                               (● w traffic))
-                                          (map (lambda (_) (rigid-binding (vertex-count brake)))
-                                               fleet)
-                                          (map (lambda (_) (rigid-binding (vertex-count marker)))
-                                               (iota zone-segments))
-                                          (map (lambda (_) (● people binding)) actors)))))
-        (new Cast (model (Gltf-placed-set all placed)) (skin (pack-skin bindings))
-             (traffic (length (● w traffic))) (residents (length (● w residents))))))
-    (define (stage-model (horizon Gltf) (cast Cast)) (→ Gltf)
-      (append-gltf (append-gltf (city-materials) horizon) (● cast model)))
-    (define (build-stage (renderer api:Renderer)
-                         (read (Fn (List String) → (List Bytes)))
-                         (streets Streets)
-                         (model Gltf) (cast Cast) (images SceneImages)) (→ api:ModelHandle)
-                         (api:create-model! renderer
-                                            model
-                                            read
-                                            (Some images)
-                                            (Some (● cast skin))
-                                            (● streets lights)
-                                            (* 4 (+ 1 (● cast traffic)))))
+        (new Poses
+          (cars cars)
+          (brakes (map-indexed (lambda (i m) (brake-mount m (= i 0) (braking? now i))) cars))
+          (marks marks)
+          (people (append (list (cab-rider g h before now #t t clock)
+                                (cab-rider g h before now #f t (+ clock 0.28)))
+                          walkers)))))
+
     (define (street-samples (g Graphics)) (→ I32) (if (= (● g samples) 4) 4 1))
 
+    ;; A mesh of its own, drawn with its own materials.
+    (define (mesh (r api:Renderer) (read (Fn (List String) → (List Bytes))) (g Gltf)) (→ MeshId)
+      (api:create-mesh! r g read (None) (None)))
+    (define (cast-meshes (r api:Renderer)
+                         (read (Fn (List String) → (List Bytes)))
+                         (models (List Bytes))
+                         (people Rigged))
+      (→ Meshes)
+      (new Meshes
+        (taxi (mesh r read (lit-car (read-gltf (list-ref models 0) "./") #t)))
+        (car (mesh r read (lit-car (read-gltf (list-ref models 1) "./") #f)))
+        (brake (mesh r read (brake-model blank-model)))
+        (marker (mesh r read (with-shapes blank-model
+                                          (list (Item-glow-set
+                                                 (item (Box) (xyz 0.0 0.0 0.0) (xyz 1.0 1.0 1.0) 0.0
+                                                       (rgb 255 187 45))
+                                                 2.4)))))
+        (crew (api:create-mesh! r
+                                (● people model)
+                                read
+                                (None)
+                                (Some (pack-skin (list (● people binding))))))))
+    ;; Each kind of car's lamps where the car stands at the origin, brake
+    ;; off and on, and the city's fixtures.
+    (define (lamp-sets (r api:Renderer) (streets Streets)) (→ Lamps)
+      (let ((lamps (lambda ((taxi Bool) (brake Bool)) (→ LightsId)
+                     (api:create-moving-lights! r (car-lights unit-matrix taxi brake)))))
+        (new Lamps
+          (taxi (lamps #t #f))
+          (taxi-braking (lamps #t #t))
+          (car (lamps #f #f))
+          (car-braking (lamps #f #t))
+          (fixtures (api:create-fixtures! r (● streets lights))))))
     (define (make-renderer (gpu Gpu) (renderer api:Renderer)
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
                            (streets Streets) (g Area) (s Shift)) (→ Renderer)
                            (let* ((w (● s game))
-                                  (info ((● gpu request-device)))
-                                  (format (● info format))
-                                  (taxi (lit-car (read-gltf (list-ref models 0) "./") #t))
-                                  (car (lit-car (read-gltf (list-ref models 1) "./") #f))
-                                  (brake (brake-model blank-model))
-                                  (marker (with-shapes blank-model
-                                                       (list (Item-glow-set (item (Box)
-                                                                                  (xyz 0.0
-                                                                                       0.0
-                                                                                       0.0)
-                                                                                  (xyz 1.0
-                                                                                       1.0
-                                                                                       1.0)
-                                                                                  0.0
-                                                                                  (rgb 255
-                                                                                       187
-                                                                                       45))
-                                                                            2.4))))
                                   (people (read-rigged-gltf (list-ref models 2) "./" read))
-                                  (horizon (read-gltf (list-ref models 3) "./"))
                                   (actor (crew people))
-                                  (make-cast (lambda ((game Game))
-                                               (→ Cast)
-                                               (cast-for taxi car brake marker people game)))
-                                  (cast (make-cast w))
-                                  (model (stage-model horizon cast))
-                                  (images (load-scene-images gpu read model))
-                                  (stage (build-stage renderer read streets model cast images))
-                                  (light (daylight gpu (sky-period (clock-minute w))))
-                                  (marked (zone-stand w)) (marks (zone-poses g marked))
-                                  (palette (world-palette g actor marks s s 1.0 0.0)))
-                             (set! (● light sun) (street-sun (clock-minute w)))
-                             (api:select-static-geometry! renderer
-                                                          stage
-                                                          (nearby-geometry streets g))
-                             (api:use-model! renderer stage)
-                             (api:set-sky! renderer light (Photographic))
-                             (api:pose-model! renderer stage palette)
-                             (write-lamps! renderer stage palette s)
+                                  (marked (zone-stand w)) (marks (zone-poses g marked)))
                              (new Renderer
                                (ground g)
-                               (read read)
-                               (cast cast)
-                               (cast-for make-cast)
                                (streets streets)
                                (marks marks)
                                (marked-stand marked)
-                               (actor actor)
-                               (horizon horizon)
-                               (stage stage)
                                (sector (● g center))
-                               (images images)
+                               (actor actor)
+                               (meshes (cast-meshes renderer read models people))
+                               (lamps (lamp-sets renderer streets))
                                (minute (clock-minute w))
-                               (palette palette)
+                               (sky (api:create-environment! renderer
+                                                             (daylight gpu
+                                                                       (sky-period
+                                                                        (clock-minute w)))))
+                               (poses (world-poses g actor marks s s 1.0 0.0))
                                (time -1.0)
-                               (compositor (make-compositor gpu format))
                                (rig (None))
                                (forward-renderer renderer))))
+    ;; A new stand's marks, or the stand's in a new area, whose sectors are
+    ;; the ones it marks; and the light of a new period of the day.
     (define (refresh! (r Renderer) (gpu Gpu) (w Game)) (→ Unit)
-      (when (not (= (● r sector) (● r ground center)))
-        (let ((renderer (● r forward-renderer)))
-          (when (or (not (= (● r cast traffic) (length (● w traffic))))
-                    (not (= (● r cast residents) (length (● w residents)))))
-            (let* ((cast ((● r cast-for) w)) (old (● r stage))
-                   (stage (build-stage renderer (● r read) (● r streets)
-                                       (stage-model (● r horizon) cast) cast (● r images))))
-              (api:use-model! renderer stage) (api:delete-model! renderer old)
-              (set! (● r cast) cast) (set! (● r stage) stage)))
-          (api:select-static-geometry! renderer
-                                       (● r stage)
-                                       (nearby-geometry (● r streets) (● r ground)))
-          (set! (● r sector) (● r ground center))
-          (set! (● r marked-stand) -2) (set! (● r time) -1.0)))
-      (let ((id (zone-stand w))) (unless (= id (● r marked-stand))
-                                   (set! (● r marks) (zone-poses (● r ground) id))
-                                   (set! (● r marked-stand) id)))
+      (unless (= (● r sector) (● r ground center))
+        (set! (● r sector) (● r ground center))
+        (set! (● r marked-stand) -2))
+      (let ((id (zone-stand w)))
+        (unless (= id (● r marked-stand))
+          (set! (● r marks) (zone-poses (● r ground) id))
+          (set! (● r marked-stand) id)
+          (set! (● r time) -1.0)))
       (let ((minute (clock-minute w)))
-        (unless (= minute (● r minute))
-          (unless (= (sky-period minute) (sky-period (● r minute)))
-            (let ((sky (daylight gpu (sky-period minute))))
-              (api:set-sky! (● r forward-renderer) sky (Photographic))))
-          (api:set-sun! (● r forward-renderer) (street-sun minute)) (set! (● r minute) minute))))
+        (unless (= (sky-period minute) (sky-period (● r minute)))
+          (api:delete-environment! (● r forward-renderer) (● r sky))
+          (set! (● r sky)
+                (api:create-environment! (● r forward-renderer)
+                                         (daylight gpu (sky-period minute)))))
+        (set! (● r minute) minute)))
     ;; The camera owns a world-space focus, its velocity and an orbit heading.
     ;; Integrate a critically damped spring exactly for each presentation interval.
     (record Chase
@@ -486,30 +440,43 @@
                           (x (f64->f32 (● at x)))
                           (y (f64->f32 (+ y 1.38)))
                           (z (f64->f32 (● at z))))
-                        (PinholeRange 1.0 0.35 32000.0) aspect 1.0)))
-    (define (reset-view! (r Renderer)) (→ Unit) (set! (● r rig) (None)) (set! (● r sector) -1))
+                        (PinholeRange 1.0 0.35 32000.0) aspect)))
+    (define (reset-view! (r Renderer)) (→ Unit) (set! (● r rig) (None)) (set! (● r time) -1.0))
     (define (render-resolution (r Renderer)) (→ String)
-      (match (● r forward-renderer context forward)
-        ((Some f) (let ((t (● f target)))
-                    (string-append (show (● t w))
-                                   "×"
-                                   (show (● t h))
-                                   " · "
-                                   (show (● t samples))
-                                   "× MSAA")))
-        ((None) "Preparing first frame")))
+      (let ((size (api:renderer-size (● r forward-renderer))))
+        (if (= (● size first) 0)
+            "Preparing first frame"
+            (string-append (show (● size first)) "×" (show (● size second)) " · "
+                           (show (● (api:renderer-forward (● r forward-renderer)) target samples))
+                           "× MSAA"))))
     (define (street-camera (r Renderer) (s Shift) (aspect F64)) (→ Camera3D)
       (let* ((b (carrier (● s game))) (h (area-height (● r ground) (● b position))))
         (camera! r b h (aboard? (● s game driver)) 0.0 0.28 0 aspect)))
-    (define (write-lamps! (renderer api:Renderer)
-                          (stage api:ModelHandle)
-                          (palette (List Mat4x4f))
-                          (s Shift))
-      (→ Unit)
-      (api:model-lights! renderer stage
-                         (concatenate
-                          (map-indexed (lambda (i m) (car-lights m (= i 0) (braking? s i)))
-                                       (take palette (length (● s cars)))))))
+    ;; What the cast draws: each mesh's instances, a person's bones its root
+    ;; then its joints, which are already in the world.
+    (define (cast-draws (m Meshes) (p Poses)) (→ (List Draw))
+      (let ((drawn (lambda ((mesh MeshId) (bones (List Mat4x4f)) (k I64)) (→ Draw)
+                     (new Draw (mesh mesh) (bones bones) (frames (map (lambda (_) 0) (iota k)))))))
+        (list (drawn (● m taxi) (take (● p cars) 1) 1)
+              (drawn (● m car) (list-drop (● p cars) 1) (- (length (● p cars)) 1))
+              (drawn (● m brake) (● p brakes) (length (● p brakes)))
+              (drawn (● m marker) (● p marks) (length (● p marks)))
+              (drawn (● m crew)
+                     (concatenate (map (lambda (joints) (Cons unit-matrix joints)) (● p people)))
+                     (length (● p people))))))
+    (define (street-draws (r Renderer)) (→ (List Draw))
+      (map (lambda (mesh) (new Draw (mesh mesh) (bones (list unit-matrix)) (frames (list 0))))
+           (Cons (● r streets city) (nearby-sectors (● r streets) (● r ground)))))
+    ;; The city's fixtures, and each car's lamps where its mount puts them.
+    (define (lamp-draws (l Lamps) (s Shift) (cars (List Mat4x4f))) (→ (List LightDraw))
+      (Cons (new LightDraw (lights (● l fixtures)) (transform unit-matrix))
+            (map-indexed (lambda (i m)
+                           (new LightDraw
+                             (lights (if (= i 0)
+                                         (if (braking? s i) (● l taxi-braking) (● l taxi))
+                                         (if (braking? s i) (● l car-braking) (● l car))))
+                             (transform m)))
+                         cars)))
     (define (draw! (r Renderer)
                    (gpu Gpu)
                    (before Shift)
@@ -540,19 +507,23 @@
              (camera (camera! r focus h seated yaw pitch elapsed
                               (/ (i32->f64 width) (i32->f64 (max 1 height))))))
         (when changed
-          (set! (● r palette)
-                (world-palette (● r ground) (● r actor) (● r marks)
-                               before
-                               now
-                               t
-                               (* (* 0.001 (i64->f64 tick-ms)) (max 0.0 (- time 1.0)))))
+          (set! (● r poses)
+                (world-poses (● r ground) (● r actor) (● r marks)
+                             before
+                             now
+                             t
+                             (* (* 0.001 (i64->f64 tick-ms)) (max 0.0 (- time 1.0)))))
           (set! (● r time) time))
-        (when changed
-          (api:pose-model! (● r forward-renderer) (● r stage) (● r palette))
-          (write-lamps! (● r forward-renderer) (● r stage) (● r palette) now))
-        (let ((frame (scene-frame (Camera3D-scene-time-set camera (f64->f32 (* time 0.05)))
-                                  width
-                                  height
-                                  (street-samples settings)
-                                  (street-exposure (clock-minute w)))))
-          (api:present-render! (● r forward-renderer) frame (● r compositor) canvas))))))
+        (let ((frame (scene (Camera3D-scene-time-set camera (f64->f32 (* time 0.05)))
+                            width
+                            height
+                            (street-samples settings)
+                            (street-exposure (clock-minute w))
+                            (Photographic)
+                            (● r sky)
+                            (street-sun (clock-minute w))
+                            (append (street-draws r) (cast-draws (● r meshes) (● r poses))))))
+          (api:present-render! (● r forward-renderer)
+                               (Scene-lights-set frame
+                                                 (lamp-draws (● r lamps) now (● r poses cars)))
+                               canvas))))))

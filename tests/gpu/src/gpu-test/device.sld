@@ -14,8 +14,15 @@
    (snail shell task)
    (snail shell gpu)
    (snail shell graphics pod)
-   (snail shell graphics mesh)
+   (only (snail shell graphics mesh) Tile shape-gltf)
    (snail shell graphics raster)
+   (only (snail shell graphics gltf) default-material)
+   (only (snail shell graphics forward scene) MaterialFrame)
+   (only (snail shell graphics forward environment) furnace-environment)
+   (only (snail shell graphics still) read-rgba)
+   (only (snail shell game rigid-body) v3)
+   (snail shell graphics scene)
+   (prefix (snail shell graphics renderer) api:)
    (snail shell graphics passes)
    (snail shell graphics scan)
    (snail shell graphics radix-sort)
@@ -167,70 +174,51 @@
 
     ;; ---- Scenes ----
 
-    ;; Two tiles seen straight down through a parallel lens, lit into the
-    ;; light and brought into a 4x4 texture by tone mapping and FXAA: the left
-    ;; one red and glowing, whose 1.0 the tone curve's shoulder brings down
-    ;; to 0.9 and desaturates a little, and the right one white under only
-    ;; ambient light of 0.6, under the curve's knee, so its texels are 153.
-    ;; The edge between them is straight down the texture, along which FXAA
-    ;; blends nothing.
+    ;; Two tiles seen straight down through a parallel lens by the forward
+    ;; renderer, at an exposure of 0.6, in the white furnace, and brought
+    ;; into a 4x4 target by each tone curve and FXAA: the left one glowing
+    ;; red, its own color unlit, and the right one white under only the
+    ;; furnace's light. The edge between them is straight down the target,
+    ;; along which FXAA blends nothing.
 
-    (define (tile (x F32) (color Vec4f) (glow F32)) (→ (Pair Mesh Instance))
-      (new Pair
-        (first (Tile))
-        (second (new Instance
-                  (place (new Vec4f (x x) (y 0.0) (z 0.0) (w 0.0)))
-                  (scale (new Vec4f (x 1.0) (y 1.0) (z 2.0) (w glow)))
-                  (color color)
-                  (from (new Vec4f (x x) (y 0.0) (z 0.0) (w 0.0)))
-                  (material (new Vec2f (x 0.0) (y 1.0)))))))
+    (define (look (r F32) (g F32) (b F32) (glow F32)) (→ MaterialFrame)
+      (new MaterialFrame
+        (tint (new Vec4f (x r) (y g) (z b) (w 1.0)))
+        (region (new Vec4f (x 0.0) (y 0.0) (z 1.0) (w 1.0)))
+        (light (new Vec4f (x glow) (y 0.0) (z 0.0) (w 0.0)))))
 
-    (define (tiles (gpu Gpu) (r Raster)) (→ Surface)
-      (make-surface gpu r
-                    "tiles"
-                    #f
-                    solid
-                    (meshes
-                     (list (tile -0.5 (new Vec4f (x 1.0) (y 0.0) (z 0.0) (w 1.0)) 1.0)
-                           (tile 0.5 (new Vec4f (x 1.0) (y 1.0) (z 1.0) (w 1.0)) 0.0)))))
+    (define (tile-at (x F32)) (→ Mat4x4f)
+      (new Mat4x4f
+        (x (new Vec4f (x 1.0) (y 0.0) (z 0.0) (w 0.0)))
+        (y (new Vec4f (x 0.0) (y 1.0) (z 0.0) (w 0.0)))
+        (z (new Vec4f (x 0.0) (y 0.0) (z 2.0) (w 0.0)))
+        (w (new Vec4f (x x) (y 0.0) (z 0.0) (w 1.0)))))
 
     (define (looking-down (x F32)) (→ Camera3D)
       (camera-3d (new Vec3f (x x) (y 5.0) (z 0.0))
                  (new Vec3f (x x) (y 0.0) (z 0.0))
                  (Parallel 2.0)
-                 1.0
                  1.0))
 
     (define (scene-frame (gpu Gpu) (curve Tone)) (→ Bytes)
-      (let* ((target (texture-named gpu "scene" 4 4))
-             (readback (buffer-named gpu "scene-readback" 1024 (list (MapRead) (CopyDst))))
-             (r (make-forward-batches gpu light-format))
-             (depth (make-plane gpu "scene-depth" 4 4 (Depth24Plus) (list (RenderAttachment))))
-             (post (make-post gpu (Rgba8Unorm) 4 4 curve))
-             (tiles (tiles gpu r))
-             (encoder ((● gpu create-command-encoder))))
-        (write-raster gpu r (looking-down 0.0) overhead)
-        (let ((pass ((● gpu begin-render-pass) encoder
-                     (new RenderPassDescriptor
-                       (colors (list (Some (new ColorAttachment
-                                             (view (● post targets light-view))
-                                             (resolve (None))
-                                             (load (Clear black))
-                                             (store #t)))))
-                       (depth (Some (new DepthAttachment
-                                      (view (● depth view))
-                                      (load (ClearDepth 1.0))
-                                      (store #f))))))))
-          (draw-surface gpu pass r tiles)
-          ((● gpu end-pass) pass))
-        (draw-post gpu encoder (view-of gpu target 1) post)
-        ((● gpu copy-texture-to-buffer) encoder (whole-texture target) readback 0 256 4 4)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        ((● gpu read-buffer) readback 0 16)))
-
-    (define overhead
-      (→ Sun)
-      (new Sun (direction (new Vec4f (x 0.0) (y 1.0) (z 0.0) (w 0.0))) (ambient 0.6)))
+      (let* ((r (api:make-renderer gpu (new api:RendererConfig (trace (None)))))
+             (tile (api:create-mesh! r
+                                     (shape-gltf (Tile) (list default-material) 0)
+                                     (lambda (_) (Nil))
+                                     (None)
+                                     (None)))
+             (env (api:create-environment! r (furnace-environment gpu))))
+        (api:set-mesh-frames! r tile (list (list (look 1.0 0.0 0.0 1.0) (look 1.0 1.0 1.0 0.0))))
+        (api:render! r
+                     (Scene-shadows-set
+                      (scene (looking-down 0.0) 4 4 1 0.6 curve env (v3 0.0 1.0 0.0)
+                             (list (new Draw (mesh tile)
+                                        (bones (list (tile-at -0.5) (tile-at 0.5)))
+                                        (frames (list 0 1)))))
+                      #f))
+        (let ((read (subarray (read-rgba gpu (api:renderer-output r) 4 4) 0 16)))
+          (api:release-renderer! r)
+          read)))
 
     ;; 1 to 100, squared by 64-wide workgroups, two of them, and the first
     ;; four and the last read back.

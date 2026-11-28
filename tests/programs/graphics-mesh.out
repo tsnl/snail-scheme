@@ -1,9 +1,7 @@
-instance bytes: 240
-draw: 36 indices from 0, vertices from 0, 1 instances from 0
-draw: 18 indices from 36, vertices from 24, 0 instances from 1
-draw: 60 indices from 54, vertices from 40, 2 instances from 1
-draw: 300 indices from 114, vertices from 76, 0 instances from 3
-draw: 6 indices from 414, vertices from 296, 0 instances from 3
-draw: 12 indices from 420, vertices from 300, 0 instances from 3
-draw: 24 indices from 432, vertices from 312, 0 instances from 3
-draw: 6 indices from 456, vertices from 336, 0 instances from 3
+shape 0: 24 vertices from byte 64, 36 indices from byte 1216, 1296 bytes
+shape 1: 16 vertices from byte 64, 18 indices from byte 832, 840 bytes
+shape 2: 36 vertices from byte 64, 60 indices from byte 1792, 1968 bytes
+shape 3: 220 vertices from byte 64, 300 indices from byte 10624, 11760 bytes
+shape 4: 4 vertices from byte 64, 6 indices from byte 256, 216 bytes
+shape 5: 12 vertices from byte 64, 12 indices from byte 640, 624 bytes
+shape 6: 24 vertices from byte 64, 24 indices from byte 1216, 1248 bytes

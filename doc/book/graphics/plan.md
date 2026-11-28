@@ -1,6 +1,6 @@
 # WebGPU design
 
-Games and tools describe models, transforms, lights and cameras with Snail Scheme scene values. A renderer can record resource creation, updates and draws from any of the forward-rendered applications. Siegework uses its orthographic mesh path, and 2D scenes its sprite path. [Scene graphs, rendering and replay](rasterizer.md).
+Games and tools describe what a frame draws with Snail Scheme `Scene` values: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its resources and frames. [Scene graphs, rendering and replay](rasterizer.md).
 
 The renderer implements that interface on top of the `Gpu` capability. This chapter describes the device operations. [GPU library reference](../libraries/gpu.md).
 
@@ -117,7 +117,7 @@ uniform from a `Pod` record, so the browser's WGSL compiler checks what the
 printer writes; `tests/programs/graphics-wgsl.sld` and `graphics-pod.sld`
 check the printing and the layouts.
 
-## Atlas and quads
+## Atlases
 
 An `Atlas` is a value the application keeps, made with `make-atlas` once
 the device answers: its pages, one `rgba8unorm` texture array; the
@@ -135,46 +135,26 @@ A composing's buffers go at its submit. `atlas-url` copies a
 region back and encodes it as a PNG data URL (`(snail shell png)`), so an
 `img` in the HUD can show a composed portrait.
 
-A `Quad` is a `Pod` record: center and size in world units, an angle, a
-page, a texel region and a tint. A `Quads`, made once for a target's
-format and a texture array, holds the pipeline, the camera's uniform, the
-instance buffer and their bind group; `draw-quads` writes a run's
-instances and its `View2D` camera and draws them instanced as a triangle
-strip, one run a frame. The vertex shader snaps each corner to the
-target's pixels (`quad.wgsl.scm`). Both shaders are printed by the recipe
-`(snail shell graphics shaders)`.
-
-A program's shapes can be pictures too, such as white texels or a hexagon
-it draws as a PNG, so a frame is one run of quads in the order it draws
-them. An atlas composes one picture a call, so a frame that dresses an LPC
+A page is an image a material may show, and a slot a region of it that a
+material frame names, so a sprite's cells are frames of one material. An
+atlas composes one picture a call, so a frame that dresses an LPC
 character decodes its sheets, each 4.4 MB once decoded.
 
 Slots have transparent gutters, not repeated edge texels: pixel art
 samples nearest, which never reads past a slot's edge, so gutters of
 repeated texels wait for filtered textures, with mips.
 
-## Meshes and the sun
+## Instances and the sun
 
-`(snail shell graphics mesh)` holds eight shapes, each standing on y = 0
-within the unit cell, in one geometry table written once. `meshes` packs a
-batch's `Instance` records grouped by shape, with one `DrawArgs` per
-shape, so a batch is one `drawIndexed` per populated shape from its own first
-instance. An instance carries where it is and where it was, its yaw, scale,
-glow, color and whether it turns to face the camera. Its `material` is a
-`Vec2f` holding metalness and roughness.
-
-`(snail shell graphics raster)` keeps what a scene draws with. A program
-makes its `Raster` once (`make-forward-batches`): the opaque and the
-translucent pipelines, the geometry, and the camera's and sun's uniforms
-with their bind groups; and a `Surface` for each batch, its style's
-uniform and bind group and its instance buffer and CPU draw ranges, made
-again when the batch changes. A frame writes the camera and the sun, then
-draws in one pass with a depth target: each surface is lit as it is drawn
-by Cook-Torrance under the sun and the ambient light
-(`lighting.wgsl.scm`), the solid ones first and the translucent ones
-blended over them. A `Camera3D` carries its view-projection and its
-inverse, computed in closed form for a pinhole or parallel lens. A
-revealed batch discards outside its disc.
+`(snail shell graphics mesh)` holds seven unit shapes, each standing on y =
+0 within the unit cell, and makes each a glTF the forward renderer
+uploads. `(snail shell graphics batches)` draws Siegework's batches of
+items as instances of those meshes, one solid and one translucent mesh a
+shape, sharing one palette of two matte materials: an item's bone places,
+scales and turns it, and its material frame gives its color, its glow and
+its batch's opacity. An item moving between ticks is placed between where
+it was and where it is on the CPU. The sun is a directional light, and the
+ambient light and background are one environment.
 
 The lit pass draws into a light target of `light-format`, `rgba16float`,
 so a highlight may be brighter than 1. `draw-post`, through a `Post` made
@@ -191,9 +171,7 @@ WebGL renderers use, then blends each pixel along the edge its diagonal
 neighbors' brightness shows.
 
 `(snail shell app)`'s `draw-frame` draws Siegework's `Frame` this way,
-keeping each batch's surface until the batch's version changes, so a still
-frame writes only the camera and the sun. Textured meshes and sprites are
-gone from `Frame`; pictures are drawn as quads from an atlas.
+keeping each batch's items until the batch's version changes.
 
 ## Scans, sorts and gaussian splats
 
@@ -346,15 +324,11 @@ record deriving `Pod`, and it changes when the pipeline does. Nothing is hidden
 behind a renderer object: every pass, buffer and layout is a value the
 application can read, replace or extend.
 
-- **No bindless.** Core WebGPU has no binding arrays, so material textures live
-  in atlas arrays, and the quad pass draws runs of quads that share a
-  texture. The path tracer puts every image in one texture array for the
-  same reason ([scenes](tracer.md#scenes)).
-- **Indexed draws.** Each populated shape gets a direct draw with its own first instance and count.
-- **A low-poly game** packs its geometry, material and instance tables,
-  renders albedo, normal and depth, lights them with a sun pass of its own
-  or the library's, and composites the result to the canvas with quads. A
-  richer game builds its own passes from the same pieces.
+- **No bindless.** Core WebGPU has no binding arrays, so each material is
+  a bind group, and pictures that share a material live in atlas pages
+  its frames choose regions of.
+- **Indexed draws.** Each primitive of a mesh is one direct draw of all
+  the mesh's instances, from their first record.
 - **Filtered textures** are **proposed**: the atlas would then carry gutters
   of repeated edge texels and mips, UVs would wrap in slot space (`fract`
   to repeat, `clamp` to clamp) with samples half a texel inside the slot,

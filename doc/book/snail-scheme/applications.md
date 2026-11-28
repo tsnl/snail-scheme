@@ -72,21 +72,21 @@ first slot reports zero. A long stall skips missed slots. Simulation can still
 advance on every refresh. The browser derives elapsed milliseconds from
 successive rounded display timestamps so fractional intervals add up.
 
-A scene draws with the [graphics libraries](../graphics/plan.md). A 2D
-scene composes the pictures it needs into an atlas and draws them as one
-run of quads ([Atlas and quads](../graphics/plan.md#atlas-and-quads)).
+A scene draws with the [graphics libraries](../graphics/plan.md), all
+through one forward renderer. A sprite is a mesh whose material shows a
+picture: an atlas composes the pictures it needs into pages
+([Atlases](../graphics/plan.md#atlases)), and each cell is a material frame.
 `(snail shell sprite)` picks the cell a spritebook of any sheet shows for a
-motion, heading and moment, which a quad then draws, and `src/lpc` uses it
-for the Liberated Pixel Cup character art.
+motion, heading and moment, and `src/lpc` uses it for the Liberated Pixel
+Cup character art.
 
 Siegework builds a 3D `Frame` from batches of mesh items, which
-`draw-frame` draws, keeping in its `Frames` each batch's packed instances
-until the batch's version changes, so a still scene packs nothing. Each
-item also carries where it was, and moves toward where it is as the
-frame's motion goes from 0 to 1. Items are matte, lit by the sun and the
-ambient light, and glow from 0, lit, to 1, their own color. Batches may be
-solid, translucent, or revealed within a growing disc. The camera is
-perspective or orthographic.
+`draw-frame` draws, keeping in its `Frames` each batch's items until the
+batch's version changes. Each item also carries where it was, and moves
+toward where it is as the frame's motion goes from 0 to 1. Items are
+matte, lit by the sun and the ambient light, and glow from 0, lit, to 1,
+their own color. Batches are solid or translucent; newly explored ground
+is revealed a tile at a time. The camera is perspective or orthographic.
 
 HUD panels, built from widgets such as those `label` and `button` make,
 stack in columns from the screen's corners, appear as dialogs, or sit in a

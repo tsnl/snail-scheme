@@ -1,6 +1,6 @@
 # Rasterized graphics
 
-Games and tools use `(snail shell graphics renderer)` to manage models, scenes, environments and frame output. Supplying an output port in `RendererConfig` records commands that another renderer can replay. The same renderer supports glTF meshes, Siegework's lit instances and orthographic sprites. Its component libraries below expose vertex formats, passes, atlas composition and presentation. [Forward rendering and API tracing](../graphics/rasterizer.md).
+Games and tools draw with `(snail shell graphics renderer)`: it keeps meshes, lights, environments and ground fields, each named by an ID it gives, and draws one `Scene` a frame, which names them (`(snail shell graphics scene)`). Every draw is of instances of a mesh, each placed by its bones and shown by a material frame. Supplying an output port in `RendererConfig` records commands that another renderer can replay. The libraries below build what it draws and finish its frames. [Forward rendering and API tracing](../graphics/rasterizer.md).
 
 ## `(snail shell graphics atlas)`
 
@@ -9,54 +9,47 @@ Pictures composed on the GPU into padded slots of texture-array pages. A
 swapped as listed, so art drawn in one palette is recolored, as LPC's skin
 ramps are. `make-atlas` makes the `Atlas`, a value the application keeps
 with the rest of its state; `atlas-pictures` composes the pictures it lacks
-in a render pass of the caller's encoder, and `atlas-slot` and
-`slot-region` say where each is. `atlas-url` reads a region back as a PNG
-data URL, so a HUD's `img` shows a composed portrait.
+in a render pass of the caller's encoder, and `atlas-slot` says where each
+is: a page is an image a material may show, and a slot a region its frames
+name. `atlas-url` reads a region back as a PNG data URL, so a HUD's `img`
+shows a composed portrait.
 
 The host decodes each source image once, and the atlas keeps it. Slots are
 placed on shelves; when a picture no longer fits, every page is cleared and
 the pictures asked for are placed again. A slot keeps a transparent texel
 around its picture, so nearest sampling at its edge never reads a
 neighbour; gutters of repeated texels would be needed only for filtered
-textures, with mips, which the atlas does not have
-([atlas and quads](../graphics/plan.md#atlas-and-quads)).
+textures, with mips, which the atlas does not have.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/atlas.sld)
 
-## `(snail shell graphics quad)`
-
-2D quads in world units under a 2D camera (`View2D`), each a rectangle
-turned by its angle, showing a region of one page of a texture array,
-tinted, over what is drawn before it. `make-quads` makes a `Quads` once for
-a texture and a target; `draw-quads` draws a run of `Quad`s as one instanced
-draw. Corners snap to the target's pixels in the vertex shader. A `Quads`
-draws one run a frame, since its buffers are written before the frame's
-commands run, and its instance buffer grows in powers of two.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/quad.sld)
-
 ## `(snail shell graphics mesh)`
 
-The geometry table holds eight shapes (`Box`, `Pyramid`, `Prism`, `Sphere`, `Tile`, `Tetrahedron`, `Octahedron` and `Upright`). Each stands on y = 0 in the unit cell. `make-geometry` uploads the shared vertex and index buffers once. `upload-batch` groups instances by shape and uploads the instance buffer. The draw ranges stay on the CPU. `draw-meshes` issues one direct indexed draw per populated shape with its first instance and count. `release-batch` frees the instance buffer.
-
-An instance carries where it is and where it was, for motion, its yaw,
-scale, glow, color, metalness and roughness, and whether it turns to face
-the camera.
+The unit shapes low-poly scenes are built from (`Box`, `Pyramid`, `Prism`,
+`Sphere`, `Tile`, `Tetrahedron` and `Octahedron`), each standing on y = 0
+in the unit cell, with faces of their own vertices so they shade flat.
+`shape-gltf` makes a glTF of one shape drawn with a given material, which
+`create-mesh!` uploads; `shape-data` places a shape's vertices and indices
+in a larger glTF's buffer, as `(snail shell game scenery)` does.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/mesh.sld)
 
+## `(snail shell graphics batches)`
+
+A low-poly scene of unit shapes in batches, as `(snail shell app)`'s
+`draw-frame` draws it: a `Frame` is a camera, a sun and an ambient light, a
+background and `Batch`es of `Item`s, each a shape placed, colored and
+glowing. Each shape is a solid and a translucent mesh sharing one palette,
+and an item is an instance whose material frame is its color, glow and
+batch's opacity. A batch's items are made only when its version changes.
+
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/batches.sld)
+
 ## `(snail shell graphics raster)`
 
-Batches of mesh instances, each lit at once by the frame's sun as it is
-drawn. A program makes its `Raster` once (`make-forward-batches`:
-pipelines, geometry, and the camera's and sun's uniforms) and a `Surface`
-for each batch, remade when the batch changes. A frame writes the camera
-and the sun (`write-raster`), then draws its opaque surfaces and its
-translucent ones over them (`draw-surface`) in one pass with a depth
-target. A `Camera3D` carries its view-projection and its inverse, in
-closed form for a `Pinhole` or `Parallel` lens
-([meshes and the sun](../graphics/plan.md#meshes-and-the-sun)). `Plane`,
-a texture with its view, is shared with the forward renderer.
+What every rasterizing pass shares: a `Camera3D`, its view-projection and
+its inverse in closed form for a `Pinhole` or `Parallel` lens, and `Plane`,
+a texture with the view passes draw to and read.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/raster.sld)
 

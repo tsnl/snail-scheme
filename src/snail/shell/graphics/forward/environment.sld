@@ -1,5 +1,10 @@
 (define-library (snail shell graphics forward environment)
-  (export Environment make-environment daylight furnace-environment release-environment
+  (export Environment
+          Environment-sun-set
+          make-environment
+          daylight
+          furnace-environment
+          release-environment
           make-brdf import-hdr)
   (import
    (snail core base)
