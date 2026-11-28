@@ -160,6 +160,44 @@ node build/benches/iygtw/train-joystick/main.mjs --base src/apps/iygtw/walking/g
   proportions conditioned risk-replay src/apps/iygtw/walking/body-response.bin turn 6 8/1 5 58969 32
 ```
 
+## Tracking 1,024 straight Kimodo walks
+
+This study asks whether the walking controller can reproduce an ordinary stride before adding turns, pushes or terrain. Kimodo generated five seconds at 30 Hz per recording from one everyday walking guide, a straight root command at 1.05–1.20 m/s and an independent diffusion seed. Across the 1,024 accepted recordings, the largest sideways pelvis excursion from its starting line was 9.5 cm. Four further sources lacked a clean stride for initializing the game controller. The raw files, including those four, occupied 504 MB.
+
+We reserved 768 complete recordings for fitting, 128 for validation, and 128 for testing. A later confirmation used 128 new recordings from a separate seed range with the weights frozen. Every run used the standard body, level ground and a fixed heading. All controllers got the same two-second moving start for each take. The starting stride phase was chosen from the initial knee and ankle pose. A single horizontal translation aligned the source pelvis at frame zero. The test compared **all 150 original frames** in world coordinates, retaining changes in cadence, body yaw and sideways pelvis motion.
+
+The playable controller repeats the stride extracted from each recording. The joystick refit uses the same controller with gains selected on this curriculum. The reference controller also receives the current full-body pose and both foot-contact labels. It steers the centroidal body along the requested line and moves the swing foot toward its recorded ankle. A planted foot supplies support through the game's Rapier model. The visible upper body draws on the supplied pose. The fourth variant keeps one sole planted across frames where Kimodo labels both feet airborne. In the training runs of the refitted reference controller, the median longest such gap was eight frames among falls and three among completed walks.
+
+Each controller family tried the same 129 deterministic gain settings. A common 64-source training sample screened the candidates, the finalists ran on all 768 training walks, and the validation split selected the gains. Ranking used falls first, then time lost to falls, maximum world-space marker error, and the worst 10% of per-walk maxima. The peak includes the physical pelvis, physical ankle proxies and all 17 rendered joints. A fall ends the rollout and any remaining frames count as lost. The typical column is the median per-walk RMS Euclidean error over the rendered joints and measured frames.
+
+| Controller | Test falls / 128 | Test worst | Fresh falls / 128 | Fresh worst | Fresh typical |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Playable joystick | 0 | 1.46 m | 0 | 1.46 m | 19.6 cm |
+| Joystick refit | 0 | 1.26 m | 0 | 1.24 m | 20.3 cm |
+| Full reference with recorded contacts | 13 | 3.93 m | 16 | 3.76 m | 7.6 cm |
+| Full reference with continuous support | 11 | 3.21 m | 14 | 3.14 m | 9.2 cm |
+
+In fresh take 4568 at 3.30 seconds, the joystick refit's pelvis was 12 cm ahead of the requested pelvis. Its left toe was 1.24 m behind the requested toe, and its right ankle was 75 cm ahead of its target. The legs were on opposite steps. The contact-aware variant tracked the legs more closely on the typical walk. In test take 424 it moved sideways and ahead of the source, then fell at 3.47 seconds. The comparison below draws each target and simulated skeleton with a common camera and clock. The empty panels show where a rollout has already ended. [Watch all five seconds of the three test takes](straight-walking.webp).
+
+![Rendered frames from a typical walk, the joystick refit's worst toe error, and the contact-aware controller's worst run](straight-walking.png)
+
+The experiment's selected joystick gains are in `benches/iygtw/straight-gains.bin`. A next experiment can keep the reference swing and learn when and where to plant a reachable foot from the measured pelvis motion. Both the toe-phase error and the loss of balance are visible on level ground.
+
+### Reproduce the straight-walk study
+
+From the repository root on the pinned NVIDIA environment, run the recipe below. Its optional second argument names an existing Kimodo source and model cache. The recipe checks pinned dependencies, verifies the model, generates the sources, fits on the original splits, evaluates frozen settings on fresh takes, and verifies the SHA-256 manifest. The confirmation bank contains two additional unscored recordings for its training and validation headers.
+
+```sh
+bash benches/iygtw/kimodo/reproduce-straight.sh
+```
+
+Each study directory contains per-recording scores and selected frame-by-frame replays of the actual game markers and targets. To render those TSVs with Pillow 12, run the following commands. Each writes a PNG contact sheet and an animated WebP.
+
+```sh
+python3 benches/iygtw/render-straight.py build/straight-walks/final build/straight-walks/test-replays
+python3 benches/iygtw/render-straight.py build/straight-walks/confirmation build/straight-walks/fresh-replays
+```
+
 ## Reproduce the generated data and walking policy
 
 From this checkout on a Linux NVIDIA machine with Nix and `uv`, one command prepares the pinned model, fetches the exact real captures, generates the motion, trains both policy variants and runs the evaluations. The final argument selects the number of five-second source recordings. The smaller run exercises the same pipeline.
