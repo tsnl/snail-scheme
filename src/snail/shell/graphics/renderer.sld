@@ -118,18 +118,31 @@
       ((key Bytes)
        (grid LightGrid)
        (capacity I64)))
-    ;; The manager and the pack; the forward context; each palette's
-    ;; materials bound with their frames' place in the frame table, by
-    ;; palette; each skinned mesh's first influence, by mesh; the light
-    ;; grid; the ground of a frame that names no field; and the last
-    ;; frame's image and size.
+    ;; A mesh as the renderer resolved its name, once, to slots in its
+    ;; tables: its geometry; its materials bound, each with the start of
+    ;; its frames' span in the frame table; how many frames each material
+    ;; has at least; its bones per instance; the start of its skin's span
+    ;; in the influences, or -1; and how many of its vertices come before
+    ;; the skinned ones. A frame's draw looks its name up once; the GPU
+    ;; reads only these numbers.
+    (record MeshSlot
+      ((model Model)
+       (bound (Array BoundMaterial))
+       (frames I64)
+       (bones I64)
+       (influence I64)
+       (prefix I64)))
+    ;; The manager and the pack; the forward context; each mesh's slots, by
+    ;; name, and every palette's bound materials; the light grid; the
+    ;; ground of a frame that names no field; and the last frame's image and
+    ;; size.
     (record Renderer
       ((manager ResourceManager)
        (pack ResourcePack)
        (forward Forward)
        (tone Tone)
-       (bound (Table (Array BoundMaterial)))
-       (influences (Table I64))
+       (meshes (Table MeshSlot))
+       (bound (List (Array BoundMaterial)))
        (grid (Option Grid))
        (bare (Counted GroundField))
        (image (Option Plane))
@@ -159,30 +172,65 @@
                      (new Pair (first 0) (second (Nil)))
                      palettes)
           second)))
-    (define (bind-palettes (r Renderer)) (→ Unit)
+    ;; Every palette's frames written as the frame table, and its materials
+    ;; bound with their spans' starts; each palette's bound materials, by
+    ;; palette.
+    (define (bind-palettes (r Renderer)) (→ (List (Pair I64 (Array BoundMaterial))))
       (let* ((palettes (pack-palettes (● r pack))) (bases (frame-layout palettes)))
         (write-frames! (● r forward)
                        (pack frame-shape
                              (concatenate (map (lambda (p) (concatenate (● p value palette frames)))
                                                palettes))))
-        (for-each (lambda (pair)
-                    (set! (● r bound)
-                          (table-set (● r bound) (show (● pair first id))
-                                     (bind-palette (● r manager device)
-                                                   (● pair first value palette)
-                                                   (● pair second)))))
-                  (zip palettes bases))))
-    ;; Every skinned mesh's influences end to end, in name order.
-    (define (lay-out-skins (r Renderer)) (→ Unit)
-      (let loop ((names (list-sort string<? (table-keys (● r pack meshes)))) (at 0) (all (Nil)))
+        (map (lambda (pair)
+               (new Pair
+                 (first (● pair first id))
+                 (second (bind-palette (● r manager device)
+                                       (● pair first value palette)
+                                       (● pair second)))))
+             (zip palettes bases))))
+    ;; Every skinned mesh's influences written end to end, in name order;
+    ;; where each one's span starts, by name.
+    (define (lay-out-skins (r Renderer)) (→ (Table I64))
+      (let loop ((names (list-sort string<? (table-keys (● r pack meshes)))) (at 0) (all (Nil))
+                 (starts (empty-table)))
         (match names
-          ((Nil) (write-influences! (● r forward) (array-concatenate (reverse all))))
+          ((Nil) (write-influences! (● r forward) (array-concatenate (reverse all))) starts)
           ((Cons name rest)
            (match (● (pack-mesh r name) value model skin)
              ((Some skin)
-              (set! (● r influences) (table-set (● r influences) name at))
-              (loop rest (+ at (● skin vertices)) (Cons (● skin bytes) all)))
-             ((None) (loop rest at all)))))))
+              (loop rest
+                    (+ at (● skin vertices))
+                    (Cons (● skin bytes) all)
+                    (table-set starts name at)))
+             ((None) (loop rest at all starts)))))))
+    (define (mesh-slot (mesh MeshResource)
+                       (bound (List (Pair I64 (Array BoundMaterial))))
+                       (influence I64))
+      (→ MeshSlot)
+      (let ((model (● mesh model)) (palette (● mesh palette)))
+        (new MeshSlot
+          (model model)
+          (bound (match (find (lambda (b) (= (● b first) (● palette id))) bound)
+                   ((Some b) (● b second))
+                   ((None) (panic "a mesh's palette is not in its renderer"))))
+          (frames (fold-left (lambda (low table) (min low (length table))) 9223372036854775807
+                             (● palette value palette frames)))
+          (bones (+ 1 (match (● model skin) ((Some s) (● s joints)) ((None) 0))))
+          (influence influence)
+          (prefix (- (● model vertex-count)
+                     (match (● model skin) ((Some s) (● s vertices)) ((None) 0)))))))
+    ;; Each mesh's name resolved to its slots.
+    (define (resolve-meshes! (r Renderer)) (→ Unit)
+      (let ((bound (bind-palettes r)) (starts (lay-out-skins r)))
+        (set! (● r bound) (map (lambda (b) (● b second)) bound))
+        (set! (● r meshes)
+              (fold-left (lambda (table name)
+                           (table-set table name (mesh-slot (● (pack-mesh r name) value) bound
+                                                            (match (table-ref starts name)
+                                                              ((Some at) at)
+                                                              ((None) -1)))))
+                         (empty-table)
+                         (table-keys (● r pack meshes))))))
 
     ;; A renderer of `pack`, which it retains until it is released, drawing
     ;; with `in-flight` frames at once; only one is supported yet.
@@ -194,20 +242,19 @@
                  (pack pack)
                  (forward (make-forward (● m device) (Photographic)))
                  (tone (Photographic))
-                 (bound (empty-table))
-                 (influences (empty-table))
+                 (meshes (empty-table))
+                 (bound (Nil))
                  (grid (None))
                  (bare (make-field m 1 1 (v4 0.0 0.0 0.0 0.0)))
                  (image (None)) (width 0) (height 0))))
-        (bind-palettes r)
-        (lay-out-skins r)
+        (resolve-meshes! r)
         (match (manager-recording m)
           ((Some out) (write-entry! out "pack" (serialize (pack-source m pack))))
           ((None) (unit)))
         r))
     (define (release-renderer! (r Renderer)) (→ Unit)
       (let ((gpu (● r manager gpu)))
-        (for-each (lambda (b) (release-materials gpu b)) (table-values (● r bound)))
+        (for-each (lambda (b) (release-materials gpu b)) (● r bound))
         (match (● r grid) ((Some g) (release-plane gpu (● g grid plane))) ((None) (unit)))
         (release! (● r bare))
         (release-forward (● r forward))
@@ -235,40 +282,33 @@
              (write-records! (● r forward) (pack placing-shape (concatenate (reverse records)))))
            (reverse out))
           ((Cons d rest)
-           (let* ((mesh (● (pack-mesh r (● d mesh)) value))
-                  (model (● mesh model))
-                  (n (+ 1 (match (● model skin) ((Some s) (● s joints)) ((None) 0))))
+           (let* ((slot (found (● r meshes) (● d mesh) "mesh"))
+                  (n (● slot bones))
                   (k (length (● d frames))))
-             (checked-draw d mesh n)
+             (checked-draw d slot)
              (loop rest (+ bone (* k n)) (+ record k) (Cons (● d bones) bones)
-                   (Cons (instance-records r d model bone n) records)
+                   (Cons (instance-records d slot bone) records)
                    (Cons (new Instanced
-                           (model model)
-                           (bound (found (● r bound) (show (● mesh palette id)) "palette"))
+                           (model (● slot model))
+                           (bound (● slot bound))
                            (first (i64->i32 record))
                            (count (i64->i32 k))
                            (roots (every-nth (● d bones) n)))
                          out)))))))
     ;; A draw gives k·n bones, and frame IDs every material of its mesh has.
-    (define (checked-draw (d Draw) (mesh MeshResource) (n I64)) (→ Unit)
-      (let ((fewest (fold-left (lambda (low table) (min low (length table)))
-                               9223372036854775807
-                               (● mesh palette value palette frames))))
-        (unless (= (length (● d bones)) (* (length (● d frames)) n))
-          (panic "a draw needs its mesh's bones for each instance"))
-        (unless (every? (lambda (f) (and (>= f 0) (< f fewest))) (● d frames))
-          (panic "a frame ID names no frame of the mesh's materials"))))
-    (define (instance-records (r Renderer) (d Draw) (model Model) (bone I64) (n I64))
-      (→ (List Placing))
-      (let ((influence (match (table-ref (● r influences) (● d mesh)) ((Some at) at) ((None) -1)))
-            (skinned (match (● model skin) ((Some s) (● s vertices)) ((None) 0))))
-        (map-indexed (lambda (i f)
-                       (new Placing
-                         (bone (i64->i32 (+ bone (* i n))))
-                         (frame (i64->i32 f))
-                         (influence (i64->i32 influence))
-                         (prefix (i64->i32 (- (● model vertex-count) skinned)))))
-                     (● d frames))))
+    (define (checked-draw (d Draw) (slot MeshSlot)) (→ Unit)
+      (unless (= (length (● d bones)) (* (length (● d frames)) (● slot bones)))
+        (panic "a draw needs its mesh's bones for each instance"))
+      (unless (every? (lambda (f) (and (>= f 0) (< f (● slot frames)))) (● d frames))
+        (panic "a frame ID names no frame of the mesh's materials")))
+    (define (instance-records (d Draw) (slot MeshSlot) (bone I64)) (→ (List Placing))
+      (map-indexed (lambda (i f)
+                     (new Placing
+                       (bone (i64->i32 (+ bone (* i (● slot bones)))))
+                       (frame (i64->i32 f))
+                       (influence (i64->i32 (● slot influence)))
+                       (prefix (i64->i32 (● slot prefix)))))
+                   (● d frames)))
     (define (every-nth (items (List T)) (n I64)) (→ (List T)) (∀ (T))
       (match items
         ((Nil) (Nil))
@@ -293,26 +333,31 @@
                         (/ (● turned y) length)
                         (/ (● turned z) length)
                         (● axis w)))))))
-    (define (placed (r Renderer) (fixed Bool) (placements (List PlacedLights))) (→ (List Punctual))
+    ;; Each placement's light set, its name looked up once.
+    (define (resolved-lights (r Renderer) (placements (List PlacedLights)))
+      (→ (List (Pair PlacedLights LightSet)))
+      (map (lambda (p)
+             (new Pair
+               (first p)
+               (second (● (found (● r pack lights) (● p lights) "light set") value))))
+           placements))
+    (define (fixture? (p (Pair PlacedLights LightSet))) (→ Bool)
+      (match (● p second) ((Fixtures _) #t) ((Moving _) #f)))
+    (define (placed (fixed Bool) (resolved (List (Pair PlacedLights LightSet)))) (→ (List Punctual))
       (concatenate
        (map (lambda (p)
-              (match (● (found (● r pack lights) (● p lights) "light set") value)
-                ((Fixtures lights)
-                 (if fixed (map (lambda (l) (placed-light (● p transform) l)) lights) (Nil)))
-                ((Moving lights)
-                 (if fixed (Nil) (map (lambda (l) (placed-light (● p transform) l)) lights)))))
-            placements)))
-    (define (fixture? (r Renderer) (p PlacedLights)) (→ Bool)
-      (match (● (found (● r pack lights) (● p lights) "light set") value)
-        ((Fixtures _) #t)
-        ((Moving _) #f)))
+              (match (● p second)
+                ((Fixtures lights) (map (lambda (l) (placed-light (● p first transform) l)) lights))
+                ((Moving lights) (map (lambda (l) (placed-light (● p first transform) l)) lights))))
+            (filter (lambda (p) (if fixed (fixture? p) (not (fixture? p)))) resolved))))
     ;; The frame's light grid, binned again only when it places other
     ;; fixtures or more moving lights than it has room for, then its moving
     ;; lights; and whether any light shades the frame.
     (define (light-inputs! (r Renderer) (placements (List PlacedLights))) (→ (Pair Plane Bool))
-      (let* ((fixtures (placed r #t placements))
-             (moving (placed r #f placements))
-             (key (serialize (filter (lambda (p) (fixture? r p)) placements)))
+      (let* ((resolved (resolved-lights r placements))
+             (fixtures (placed #t resolved))
+             (moving (placed #f resolved))
+             (key (serialize (map (lambda (p) (● p first)) (filter fixture? resolved))))
              (grid (match (● r grid)
                      ((Some g) (if (and (bytes=? (● g key) key) (<= (length moving) (● g capacity)))
                                    g
@@ -338,36 +383,48 @@
            (every? (lambda (i) (= (u8->i32 (array-ref a i)) (u8->i32 (array-ref b i))))
                    (iota (array-length a)))))
 
-    ;; The frame's key light, the one casting shadows or else the first, and
-    ;; the others, which shine unshadowed.
-    (define (key-light (r Renderer) (shining (List Shining))) (→ KeyLight)
-      (let* ((shadowed (filter (lambda (s) (casts? r s)) shining))
-             (key (match shadowed
-                    ((Cons k _) (Some k))
-                    ((Nil) (match shining ((Cons k _) (Some k)) ((Nil) (None)))))))
+    ;; Each directional light shining, with the cascades its name resolves
+    ;; to, looked up once: the one casting shadows, or else the first, is
+    ;; the key light, and the others shine unshadowed.
+    (record ShiningSlot
+      ((shining Shining)
+       (cascades (Option Cascades))))
+    (define (resolved-shining (r Renderer) (shining (List Shining)))
+      (→ (Pair (Option ShiningSlot) (List ShiningSlot)))
+      (let* ((lit (map (lambda (s) (new ShiningSlot (shining s)
+                                        (cascades (● (found (● r pack directional)
+                                                            (● s light)
+                                                            "directional light")
+                                                     value cascades))))
+                       shining))
+             (shadowed (filter (lambda (l) (match (● l cascades) ((Some _) #t) ((None) #f))) lit)))
         (unless (<= (length shadowed) 1)
           (panic "a frame's directional lights cast at most one shadow"))
-        (match key
-          ((Some k)
-           (new KeyLight (direction (● k direction)) (color (● k irradiance)) (disc (● k disc))
-                (cascades (● (found (● r pack directional) (● k light) "directional light")
-                             value
-                             cascades))))
-          ((None)
-           (new KeyLight
-             (direction (v3 0.0 1.0 0.0))
-             (color (v3 0.0 0.0 0.0))
-             (disc 1.0)
-             (cascades (None)))))))
-    (define (casts? (r Renderer) (s Shining)) (→ Bool)
-      (match (● (found (● r pack directional) (● s light) "directional light") value cascades)
-        ((Some _) #t)
-        ((None) #f)))
-    (define (unshadowed (r Renderer) (shining (List Shining)) (key KeyLight)) (→ (List Beam))
-      (map (lambda (s) (new Beam (direction (● s direction)) (irradiance (● s irradiance))))
-           (match (filter (lambda (s) (casts? r s)) shining)
-             ((Cons k _) (filter (lambda (s) (not (string=? (● s light) (● k light)))) shining))
-             ((Nil) (match shining ((Cons _ rest) rest) ((Nil) (Nil)))))))
+        (match (match shadowed ((Nil) lit) (_ shadowed))
+          ((Cons key _)
+           (new Pair (first (Some key)) (second (filter (lambda (l) (not (eq-lit? l key))) lit))))
+          ((Nil) (new Pair (first (None)) (second (Nil)))))))
+    (define (eq-lit? (a ShiningSlot) (b ShiningSlot))
+      (→ Bool)
+      (string=? (● a shining light) (● b shining light)))
+    (define (key-light (key (Option ShiningSlot))) (→ KeyLight)
+      (match key
+        ((Some l) (let ((k (● l shining)))
+                    (new KeyLight
+                      (direction (● k direction))
+                      (color (● k irradiance))
+                      (disc (● k disc))
+                      (cascades (● l cascades)))))
+        ((None)
+         (new KeyLight
+           (direction (v3 0.0 1.0 0.0))
+           (color (v3 0.0 0.0 0.0))
+           (disc 1.0)
+           (cascades (None))))))
+    (define (beams (others (List ShiningSlot))) (→ (List Beam))
+      (map (lambda (l)
+             (new Beam (direction (● l shining direction)) (irradiance (● l shining irradiance))))
+           others))
 
     ;; ---- Drawing ----
 
@@ -384,11 +441,12 @@
     (define (encode! (r Renderer) (f RendererFrame) (encoder GpuCommandEncoder)) (→ Plane)
       (let* ((f (checked f))
              (forward (resize-forward (● r forward) (● f width) (● f height) (● f samples)))
-             (key (key-light r (● f shining))))
+             (shining (resolved-shining r (● f shining)))
+             (key (key-light (● shining first))))
         (unless (string=? (tone-name (● f tone)) (tone-name (● r tone)))
           (retone-forward! forward (● f tone))
           (set! (● r tone) (● f tone)))
-        (set-directional-lights! forward (unshadowed r (● f shining) key))
+        (set-directional-lights! forward (beams (● shining second)))
         (set! (● forward inspect) (● f cascade))
         (set! (● forward shading) (● f shading))
         (let* ((draws (placed-draws r (● f draws)))
