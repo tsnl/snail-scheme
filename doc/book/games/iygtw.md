@@ -52,7 +52,17 @@ python3 benches/iygtw/pack-corpus.py cmu /tmp/iygtw-cmu build/corpus.bin --fetch
 cmp build/corpus.bin src/apps/iygtw/walking/corpus.bin
 ```
 
-Bandai Namco’s BVH collection also has small, individually downloadable walking takes. Dataset 1 includes a neutral walk (238 KiB), an active walk (179 KiB) and a tired walk (300 KiB). Bandai Namco distributes these under CC BY-NC 4.0. Adobe's Mixamo terms prohibit using its assets to train or test machine-learning models. [Neutral](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_normal_001.bvh) · [Active](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_active_001.bvh) · [Tired](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/blob/74ead3ba1ae4696404e6086233779f60de8bf9ef/dataset/Bandai-Namco-Research-Motiondataset-1/data/dataset-1_walk_tired_001.bvh) · [Bandai Namco license](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset#license) · [Mixamo terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf).
+Bandai Namco Research Dataset 1 contains 30 walking takes across 15 performed styles, including active, angry, happy, proud, tired and neutral walks. The pinned BVH files total 8,566,672 bytes. They provide a separate cross-dataset test under CC BY-NC 4.0. The importer respects the recorded Z-X-Y rotation order and the animated joint translations, aligns each right stance and retargets the same 17 landmarks. The second neutral take is a single closed stride. Its endpoints and opposite-foot phase establish the wrap. The packaged walking policy uses CMU and generated training data. Adobe’s additional Mixamo terms prohibit using Mixamo assets to train or test machine-learning models. [Bandai Namco Research data and attribution](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/tree/74ead3ba1ae4696404e6086233779f60de8bf9ef) · [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) · [Mixamo terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf).
+
+After the overnight run, these commands reproduce the additional benchmark. For a separate noncommercial training experiment, `--split train` appends the captures to the training bank.
+
+```sh
+build/overnight/venv/bin/python benches/iygtw/pack-corpus.py bandai \
+  build/overnight/bandai src/apps/iygtw/walking/corpus.bin build/overnight/bandai-test.bin --fetch
+build/overnight/venv/bin/python benches/iygtw/calibrate.py build/overnight \
+  --external build/overnight/bandai-test.bin
+build/overnight/venv/bin/python benches/iygtw/report.py build/overnight
+```
 
 ## Kimodo augmentation
 

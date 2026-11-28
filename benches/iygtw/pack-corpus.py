@@ -9,6 +9,7 @@ import itertools
 import json
 import re
 import struct
+import tempfile
 from urllib.request import urlopen
 
 import numpy as np
@@ -19,10 +20,34 @@ TEST = {"08": (1, 3, 6, 9)}
 # Six additional session calibrations reserved for transfer after model selection.
 TRANSFER = {"02": (1, 2), "36": (1, 4), "81": (1, 4), "82": (10, 12),
             "91": (2, 10), "120": (8, 19)}
+BANDAI = "74ead3ba1ae4696404e6086233779f60de8bf9ef"
 JOINTS = ("root", "thorax", "head", "rhipjoint", "rfemur", "rtibia", "rfoot",
           "lhipjoint", "lfemur", "ltibia", "lfoot", "rclavicle", "rhumerus",
           "rradius", "lclavicle", "lhumerus", "lradius")
 FRAMES = 32
+RECORD_BYTES = 8 + FRAMES*len(JOINTS)*6
+
+
+def corpus_splits(data):
+    if len(data) < 12:
+        raise ValueError('incomplete walking corpus header')
+    magic, train, test, frames, joints = struct.unpack_from('<4s4H', data)
+    if ((magic, frames, joints) != (b'WCR1', FRAMES, len(JOINTS)) or not train or not test
+            or len(data) != 12+(train+test)*RECORD_BYTES):
+        raise ValueError('expected a packed walking corpus with both splits')
+    at = 12+train*RECORD_BYTES
+    return data[12:at], data[at:]
+
+
+def recording_ids(records):
+    return [struct.unpack_from('<2H', records, i) for i in range(0, len(records), RECORD_BYTES)]
+
+
+def packed_corpus(train, test):
+    counts = (len(train)//RECORD_BYTES, len(test)//RECORD_BYTES)
+    if not all(0 < n <= 65535 for n in counts):
+        raise ValueError('walking corpus split count out of range')
+    return struct.pack('<4s4H', b'WCR1', *counts, FRAMES, len(JOINTS)) + train + test
 
 
 def rotations(angles):
@@ -120,22 +145,28 @@ def record(subject, take, duration, distance, samples):
     return struct.pack('<4H', subject, take, round(duration*1000), round(distance*1000)) + samples.tobytes()
 
 
+def checked_source(path, url, expected, fetch):
+    missing = not path.exists()
+    if missing and fetch:
+        with urlopen(url, timeout=60) as response:
+            data = response.read()
+    else:
+        data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f'motion digest mismatch for {path.name}')
+    if missing:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as part:
+            part.write(data)
+        Path(part.name).replace(path)
+    return data.decode('ascii')
+
+
 def cmu(args):
     args.directory.mkdir(parents=True, exist_ok=True)
     hashes = dict(line.split()[::-1] for line in Path(__file__).with_name('cmu.sha256').read_text().splitlines())
 
     def read(subject, name):
-        path = args.directory/name
-        if args.fetch and not path.exists():
-            with urlopen(f'http://mocap.cs.cmu.edu/subjects/{subject}/{name}', timeout=30) as remote:
-                data = remote.read()
-            if hashlib.sha256(data).hexdigest() != hashes[name]:
-                raise ValueError(f'CMU digest mismatch for {name}')
-            path.write_bytes(data)
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != hashes[name]:
-            raise ValueError(f'CMU digest mismatch for {name}')
-        return data.decode('ascii')
+        return checked_source(args.directory/name, f'http://mocap.cs.cmu.edu/subjects/{subject}/{name}', hashes[name], args.fetch)
 
     withheld = TRANSFER if args.transfer else TEST
     out = bytearray(struct.pack('<4s4H', b'WCR1', sum(map(len, TRAIN.values())),
@@ -147,6 +178,103 @@ def cmu(args):
             duration, distance, samples = stride(*canonical(positions(skel, read(subject, name+'.amc'))))
             out.extend(record(int(subject), take, duration, distance, samples))
     args.output.write_bytes(out)
+
+
+def bandai_landmarks(source):
+    """Read Dataset 1's six-channel BVH joints. Their animated XYZ translations
+    already contain each bone's rest offset. Rotations are intrinsic Z-X-Y.
+    """
+    hierarchy, motion = source.split('MOTION', 1)
+    names, parents, stack, channels = [], [], [], []
+    pending = None
+    for line in hierarchy.splitlines():
+        words = line.strip().split()
+        if not words:
+            continue
+        if words[0] in ('ROOT', 'JOINT'):
+            pending = len(names)
+            names.append(words[1])
+            parents.append(stack[-1] if stack else None)
+        elif words == ['End', 'Site']:
+            pending = None
+        elif words == ['{']:
+            stack.append(pending)
+        elif words == ['}']:
+            stack.pop()
+        elif words[0] == 'CHANNELS':
+            if words[1:] != ['6','Xposition','Yposition','Zposition','Zrotation','Xrotation','Yrotation']:
+                raise ValueError('unsupported Bandai motion channels')
+            channels.append(stack[-1])
+    if stack or channels != list(range(len(names))):
+        raise ValueError('incomplete Bandai motion hierarchy')
+    frames, frame_time, samples = motion.strip().split('\n', 2)
+    n, dt = int(frames.split(':')[1]), float(frame_time.split(':')[1])
+    raw = np.fromstring(samples, sep=' ').reshape(n, len(names), 6)
+    if n < 2 or not np.isfinite(raw).all() or not 0 < dt < 1:
+        raise ValueError('invalid BVH samples or frame rate')
+    positions, orientation = {}, []
+    for i, name in enumerate(names):
+        # Compose channel matrices in the file's listed order.
+        local = np.broadcast_to(np.eye(3), (n, 3, 3))
+        for channel, axis in enumerate((2, 0, 1)):
+            angles = np.zeros((n, 3))
+            angles[:, axis] = raw[:, i, channel+3]
+            local = local @ rotations(angles)
+        parent = parents[i]
+        if parent is None:
+            positions[name], world = raw[:, i, :3], local
+        else:
+            positions[name] = positions[names[parent]] + np.einsum('fij,fj->fi', orientation[parent], raw[:,i,:3])
+            world = orientation[parent] @ local
+        orientation.append(world)
+    neck = positions['Head']-positions['Neck']
+    positions['Crown'] = positions['Head'] + 14*neck/np.linalg.norm(neck, axis=1)[:, None]
+    markers = ['Hips','Neck','Crown', *(f'{joint}_{side}' for side in ('R','L')
+               for joint in ('UpperLeg','LowerLeg','Foot','Toes')), *(f'{joint}_{side}' for side in ('R','L')
+               for joint in ('UpperArm','LowerArm','Hand'))]
+    points = np.stack([positions[key] for key in markers], axis=1)
+    # The shared CMU stride detector operates on a 120 Hz timeline.
+    at = np.minimum(np.arange(1+round((n-1)*dt*120)) / (120*dt), n-1)
+    lower = np.floor(at).astype(int)
+    blend = (at-lower)[:,None,None]
+    return (1-blend)*points[lower] + blend*points[np.minimum(lower+1, n-1)]
+
+
+def bandai_cycle(text):
+    local, root, face = canonical(bandai_landmarks(text))
+    # The second normal take is a single closed stride cut between strikes.
+    # Wrap a full loop only when both endpoints agree and the two ankles
+    # reach alternate forward extrema half a cycle apart.
+    duration = (len(local)-1)/120
+    peak_spacing = abs(np.argmax(local[:,5,2])-np.argmax(local[:,9,2]))/(len(local)-1)
+    seam = np.sqrt(np.mean((local[0]-local[-1])**2))
+    if 0.6 <= duration <= 2.4 and seam <= 0.02 and 0.30 <= peak_spacing <= 0.70:
+        travel = root[-1]-root[0]
+        local = np.concatenate((local[:-1], local))
+        root = np.concatenate((root[:-1], root+travel))
+        face = np.concatenate((face[:-1], face))
+    return stride(local, root, face)
+
+
+def bandai(args):
+    train, test = corpus_splits(args.base.read_bytes())
+    if any(subject == 65534 for subject, _ in recording_ids(train+test)):
+        raise ValueError('the base already contains Bandai takes')
+    manifest = Path(__file__).with_name('bandai.sha256').read_text().splitlines()
+    args.directory.mkdir(parents=True, exist_ok=True)
+    records = []
+    for i, line in enumerate(manifest, 1):
+        sha, name = line.split()
+        url = (f'https://raw.githubusercontent.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/{BANDAI}'
+               f'/dataset/Bandai-Namco-Research-Motiondataset-1/data/{name}')
+        text = checked_source(args.directory/name, url, sha, args.fetch)
+        try:
+            cycle = bandai_cycle(text)
+        except ValueError as error:
+            raise ValueError(f'{name}: {error}') from error
+        records.append(record(65534, i, *cycle))
+    extra = b''.join(records)
+    args.output.write_bytes(packed_corpus(train+extra, test) if args.split == 'train' else packed_corpus(train, extra))
 
 
 def kimodo_cycle(source, cycle):
@@ -170,17 +298,11 @@ def soma_markers(positions, rotation, right, left):
 
 
 def append_kimodo(args):
-    data = args.base.read_bytes()
-    magic, train, test, frames, joints = struct.unpack_from('<4s4H', data)
-    size = 8 + FRAMES*len(JOINTS)*6
-    if (magic, frames, joints) != (b'WCR1', FRAMES, len(JOINTS)) or len(data) != 12+(train+test)*size:
-        raise ValueError('expected a packed walking corpus')
-    split = 12 + train*size
-    ids = [struct.unpack_from('<2H', data, offset) for offset in range(12, split, size)]
+    train, test = corpus_splits(args.base.read_bytes())
+    ids = recording_ids(train+test)
     first = 1 + max((take for subject, take in ids if subject == 0), default=0)
     extra = b''.join(record(0, first+i, *kimodo_cycle(path, args.cycle)) for i, path in enumerate(args.motions))
-    header = struct.pack('<4s4H', magic, train+len(args.motions), test, frames, joints)
-    args.output.write_bytes(header + data[12:split] + extra + data[split:])
+    args.output.write_bytes(packed_corpus(train+extra, test))
 
 
 def rising(mask):
@@ -255,11 +377,9 @@ def curate(args):
     if not 0 < args.count <= 65535 or min(args.train, args.test, args.workers) <= 0:
         raise ValueError('positive sizes and at most 65,535 source files required')
     base = args.base.read_bytes()
-    magic, n, test, frames, joints = struct.unpack_from('<4s4H', base)
-    size = 8 + FRAMES*len(JOINTS)*6
-    if (magic, frames, joints) != (b'WCR1', FRAMES, len(JOINTS)) or len(base) != 12+(n+test)*size:
-        raise ValueError('expected the packed CMU walking corpus')
-    split = 12+n*size
+    real_train, real_test = corpus_splits(base)
+    if any(subject == 0 for subject, _ in recording_ids(real_train+real_test)):
+        raise ValueError('use a real-only base before allocating generated recording IDs')
     recordings = (args.directory/f'{i:06}.npz' for i in range(args.count))
     accepted, rejected, population = [], Counter(), hashlib.sha256()
     with ProcessPoolExecutor(max_workers=args.workers) as executor:
@@ -270,16 +390,15 @@ def curate(args):
                 accepted.append(candidate)
     training = balanced((r for r in accepted if r[0]['index'] % 5 != 4), args.train)
     heldout = balanced((r for r in accepted if r[0]['index'] % 5 == 4), args.test)
-    if not training or not heldout or n+len(training) > 65535:
-        raise ValueError('insufficient acceptable recordings in a split or too many training references')
+    if not training or not heldout:
+        raise ValueError('insufficient acceptable recordings in a split')
     args.output.mkdir(parents=True, exist_ok=True)
-    def corpus(name, count, withheld, data):
-        payload = struct.pack('<4s4H', magic, count, withheld, frames, joints) + data
+    def corpus(name, train, test):
+        payload = packed_corpus(train, test)
         (args.output/name).write_bytes(payload)
         return hashlib.sha256(payload).hexdigest()
-    train_sha = corpus('mixed.bin', n+len(training), test, base[12:split]
-                       + b''.join(v for _, v in training) + base[split:])
-    eval_sha = corpus('synthetic-test.bin', n, len(heldout), base[12:split] + b''.join(v for _, v in heldout))
+    train_sha = corpus('mixed.bin', real_train + b''.join(v for _, v in training), real_test)
+    eval_sha = corpus('synthetic-test.bin', real_train, b''.join(v for _, v in heldout))
     with (args.output/'clips.csv').open('w', newline='') as out:
         writer = csv.DictWriter(out, ('split', *training[0][0]), lineterminator='\n')
         writer.writeheader()
@@ -301,6 +420,13 @@ def main():
     captures.add_argument('--fetch', action='store_true', help='download only the listed captures')
     captures.add_argument('--transfer', action='store_true', help='reserve twelve takes from six further sessions')
     captures.set_defaults(run=cmu)
+    external = modes.add_parser('bandai', help='pack the 30 CC BY-NC 4.0 Bandai Namco Dataset 1 walking takes')
+    external.add_argument('directory', type=Path)
+    external.add_argument('base', type=Path)
+    external.add_argument('output', type=Path)
+    external.add_argument('--fetch', action='store_true')
+    external.add_argument('--split', choices=('test','train'), default='test')
+    external.set_defaults(run=bandai)
     generated = modes.add_parser('kimodo', help='add SOMA walks before the held-out recordings')
     generated.add_argument('base', type=Path)
     generated.add_argument('output', type=Path)
