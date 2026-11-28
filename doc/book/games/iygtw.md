@@ -8,6 +8,8 @@ Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-s
 
 The game runs a 30 Hz feedback policy. Twelve shared gains occupy 48 bytes and twenty body-response weights occupy 80 bytes. The stick sets the requested velocity in the ground plane. The current capture sets cadence, pelvis height, swing clearance, stance width and torso lean. The policy chooses foot placement and support forces using the body's measured velocity and orientation. It slows down as the shoes approach a large height change or the edge of the patch. The error reported in evaluation uses the original stick command.
 
+The policy reads the current tick. Gait phase carries over from the last tick, and each foot stores its planted or swinging state, current position and last liftoff position. The game passes no stack of past observations or actions. When the player changes body, a 4 × 5 matrix maps the five proportions to four adjustments in log space. These scale velocity feedback, step placement, angular balance and stance width. The equations for placing the feet and applying forces then run with those gains until the next body change.
+
 Rapier integrates the centroidal body in three dimensions at 120 Hz. The standard body weighs 54 kg. The two legs are massless. A planted foot can support the body within its reach, with friction and ankle moments limited at each sole. A shove acts above the centre of mass, changing both linear and angular momentum. In the air only gravity and collisions act. Inverse kinematics places the knees above the simulated feet and the upper body follows the captured markers. This reduced-order model measures balance, travel and foot placement. A full-body torque policy and independently aimed gaze are future capabilities.
 
 The ground underneath the display is the collision surface. Each course takes a 24 × 24 m patch of the Willowbank survey, sampled every metre and split into triangles. Training uses Lantern Row, Orchard Rise and Lower Fields. Evaluation uses Mill Bridge, Foxglove Farm and High Meadow. The simulation covers surfaces represented in the height survey. Walls, overhangs and climbing holds require other geometry.
@@ -100,6 +102,25 @@ The rendered pelvis can settle by up to 10 cm times the leg scale to meet the gr
 ./snail-scheme run --target node benches/iygtw/pose-quality.scm > build/pose-quality.tsv
 ```
 
+### Overnight walking results
+
+The RTX 5090 generated 32,768 five-second recordings, or 45.51 hours, in 15.99 GB. Of those, 27,711 contained a stride that passed the contact, travel and loop checks. We selected 2,048 synthetic training references alongside 20 CMU recordings. The episodes that trained the playable weights used 1,837 distinct synthetic recordings, all 20 human recordings and 9,471 distinct sets of body proportions.
+
+Each eight-second test uses a held-out reference and map patch, a turn and a stop. Three joystick seeds, nine body configurations and shoulder impulses of 0, 18 or 32 N·s are matched across policies. Both controllers simulate the chosen body. The constant-input control replaces the five measurements in the learned gain adjustment with constants. The last column measures the speed and direction error of the five-ratio policy, including the remaining time after a fall.
+
+| Held-out references | Five ratios finished | Constant inputs finished | Mean velocity error |
+| --- | ---: | ---: | ---: |
+| 4 reserved CMU takes | 884 / 972 | 880 / 972 | 0.318 m/s |
+| 12 further CMU takes | 2,438 / 2,916 | 2,458 / 2,916 | 0.427 m/s |
+| 16 Kimodo takes | 3,427 / 3,888 | 3,436 / 3,888 | 0.324 m/s |
+| 30 Bandai Namco takes | 6,262 / 7,290 | 6,299 / 7,290 | 0.390 m/s |
+
+The five-ratio policy reduced mean velocity error from 0.418 m/s with the original standard-body gains to 0.375 m/s. The matched constant-input control reached 0.372 m/s and finished 62 more of the 15,066 trials. Explicit proportions improved completion on the four reserved CMU takes and gave mixed results across the wider test. On the twelve additional CMU takes, the five-ratio policy finished 834 of 972 trials without a push and 783 of 972 under 32 N·s. Its weakest tested body had long legs and a short, narrow trunk, finishing 258 of 324 trials on those takes.
+
+Terrain had a larger effect on completion. With the same 5,022 combinations of body, reference, stick and push per patch, the five-ratio policy finished 4,837 trials on Foxglove Farm, 4,457 at Mill Bridge and 3,717 on High Meadow.
+
+Across 120 separate pose checks, a displayed ankle averaged 0.79 mm from its contact target when the simulated leg could apply force. Visible feet drifted 1.00 cm/s across consecutive planted frames. In 1.56% of planned stance samples the ankle missed by more than 2 cm. The largest eligible gap was 28.4 cm in a pushed, long-legged trial that fell on High Meadow.
+
 ## Reproduce the generated data and walking policy
 
 From this checkout on a Linux NVIDIA machine with Nix and `uv`, one command prepares the pinned model, fetches the exact real captures, generates the motion, trains both policy variants and runs the evaluations. The final argument selects the number of five-second source recordings. The smaller run exercises the same pipeline.
@@ -107,7 +128,10 @@ From this checkout on a Linux NVIDIA machine with Nix and `uv`, one command prep
 ```sh
 bash benches/iygtw/kimodo/reproduce.sh build/walking-pilot 64
 bash benches/iygtw/kimodo/reproduce.sh build/overnight 32768
+cmp build/overnight/paired-32768/manifest.json benches/iygtw/kimodo/overnight-manifest.json
 ```
+
+An independent run started from the 32,768 verified source archives. It reproduced all four corpus splits, the 30 first-stage checkpoints, both playable weight files and all 60,264 held-out trial rows across four policies byte for byte. Regenerating the final five-second clip from its original seed after a machine reboot also reproduced the archive byte for byte.
 
 The generator uses Kimodo SOMA-RP v1.2 at model revision `0e3c89024d896064b6851201373f7834784a386b` and code revision `e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954`. It samples a speed, gentle turn, stride rate and initial guide pose for each recording. Sparse poses come from walking portions of three upstream example files covering four styles, everyday, sneaking, slow and uneven. A 2D path and those poses condition a fresh 50-step diffusion sample. The empty prompt uses the model's zero text embedding. Each output contains 150 frames of 77-joint positions and rotations and six contact labels. Training retargets these references to new body shapes in the simulator. [Kimodo model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/0e3c89024d896064b6851201373f7834784a386b) · [Guides in the pinned source](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp).
 
@@ -123,7 +147,7 @@ cmp build/one-walk/000157.npz build/overnight/data/000157.npz
 
 The curator requires a full alternating heel-strike cycle, 0.60–2.40 s duration, at least 0.30 m forward travel, a loop seam within 8.5 cm RMS and mean planted-toe speed at most 0.11 m/s. It balances accepted cycles across style and measured-speed bands. Every fifth generated source is reserved before sampling. Each stage writes the selected indices, source hashes and frame intervals to `clips.csv`, with counts, rejection reasons and corpus digests in `corpus.json`. The four stages use up to 40, 256, 1,024 and 2,048 synthetic training cycles alongside the same twenty human walks.
 
-The first search learns a common controller across randomized bodies. The final comparison freezes those common gains and trains two responses on matched randomized episodes. One sees the five ratios and one receives constant features. Both see the same retargeted reference and receive the same forces in the same physics. Each update replays positive and negative perturbations of four control gains from identical starts. The measured change in return gives a slope for each gain. Multiplying by the five body features gives the gradients of the twenty response weights. Snail's tensor Adam updates the weights. The sampler draws equally from real and generated training references. Unit proportions apply exactly the frozen shared gains.
+The first search learns a common controller across randomized bodies. The final comparison freezes those common gains and trains two responses on matched randomized episodes. One sees the five ratios and one receives constant features. Both see the same retargeted reference and receive the same forces in the same physics. Each update replays positive and negative perturbations of the four gain adjustments from identical starts. The change in return gives a slope for each adjustment. Multiplying by the five body features gives the gradients of the twenty response weights. Snail's tensor Adam updates the weights. The sampler draws equally from real and generated training references. Unit proportions apply exactly the frozen shared gains.
 
 The trainer chooses checkpoints and response strengths on training references and map patches. It scores the frozen common policy separately and retains the highest-ranked learned response for each trained policy. The final evaluation introduces fresh joystick seeds, reserved shapes, held-out map patches, physical shoulder impulses and twelve more real walks from six additional CMU sessions. Per-trial TSVs, exact training draws, selected checkpoints and aggregate metrics stay in the experiment directory. [CMU session catalog](https://mocap.cs.cmu.edu/subjects.php).
 
@@ -142,7 +166,7 @@ We tested the offline Kimodo generator on the first 64 continuous generated walk
 | The same eight positions plus wrist and ankle rotations | 3.7 cm | 54/64 |
 | All 30 joint positions | 2.7 cm | 57/64 |
 
-The eight-point comparison holds locations and times fixed. Each hand supplies a wrist and fingertip, and each foot supplies an ankle and toe. Adding the four orientations also reduced error at the chest, elbows and knees from 14.6 cm to 3.9 cm. The higher-frequency five-point condition increased mean planted-toe speed from 5.9 to 21.3 cm/s. These are measurements of one pretrained generator with postprocessing disabled. The joystick physics evaluation measures how the resulting controller moves and recovers. Walking can use a full reference for its style reward while the player's command contains only direction and speed.
+The eight-point comparison holds locations and times fixed. Each hand supplies a wrist and fingertip, and each foot supplies an ankle and toe. Adding the four orientations also reduced error at the chest, elbows and knees from 14.6 cm to 3.9 cm. The higher-frequency five-point condition increased mean planted-toe speed from 5.9 to 21.3 cm/s. Toe speed uses each output's own predicted contact intervals, so two runs can contribute different frames. These are measurements of one pretrained generator with postprocessing disabled. The joystick physics evaluation measures how the resulting controller moves and recovers. Walking can use a full reference for its style reward while the player's command contains only direction and speed.
 
 The commands write per-clip metrics and raw motion hashes. The second comparison uses the original style guides and diffusion seeds from the overnight recipe.
 
