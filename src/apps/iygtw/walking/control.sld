@@ -1,5 +1,13 @@
 (define-library (apps iygtw walking control)
-  (export install-patch! start! move! upright? style-error initial-gains saved-gains decode-gains)
+  (export install-patch!
+          start!
+          move!
+          upright?
+          style-error
+          initial-gains
+          saved-gains
+          generalist-gains
+          decode-gains)
   (import
    (snail core base)
    (snail shell math)
@@ -9,6 +17,7 @@
    (snail shell game physics)
    (snail shell game stride)
    (apps iygtw walking corpus)
+   (apps iygtw walking body)
    (only (apps iygtw walk) Route))
   (begin
     (define (install-patch! (terrain Terrain) (r Route) (slot I64)) (→ Unit)
@@ -19,7 +28,14 @@
                       (ground-sample! slot i (- (ground-height terrain (xz x z)) base))))
                   (iota 625))))
     (define (start! (slot I64) (friction F64) (c Cycle) (phase F64)) (→ Unit)
-      (reset-stride! slot friction (at-phase c phase 1)))
+      (let ((b (● c body)))
+        (reset-shaped-stride! slot
+                              friction
+                              (at-phase c phase 1)
+                              (leg-scale b)
+                              (● b torso)
+                              (● b breadth)
+                              (● b arms))))
     ;; Tensor columns in training order: velocity feedback, height spring and
     ;; damping, capture-step correction, stride lead, recorded stance width,
     ;; swing clearance, angular spring and damping, acceleration lean, neutral
@@ -31,11 +47,14 @@
       (array-generate 12 (lambda (i) (f32->f64 (bits->f32 (i64->i32 (u32 bytes (* 4 i))))))))
     (define (saved-gains (resources Resources)) (→ (Array F64))
       (decode-gains (read-resource resources (link-file "joystick.bin"))))
+    (define (generalist-gains (resources Resources)) (→ (Array F64))
+      (decode-gains (read-resource resources (link-file "generalist.bin"))))
     (define (limit (v F64) (lo F64) (hi F64)) (→ F64) (max lo (min v hi)))
     (define (norm (x F64) (z F64)) (→ F64) (sqrt (+ (* x x) (* z z))))
     (define (wrap (p F64)) (→ F64) (- p (floor p)))
     (define (upright?) (→ Bool)
-      (and (> (- (stride-state 1) (stride-state 10)) 0.48) (> (stride-state 7) 0.60)))
+      (and (> (- (stride-state 1) (stride-state 10)) (* 0.48 (stride-state 19)))
+           (> (stride-state 7) 0.60)))
     ;; Sample both shoe lanes before committing the next stance. Reduce the
     ;; requested pace when the next support would be a large step or off-map.
     (define (terrain-pace (x F64) (z F64)) (→ F64)
@@ -71,7 +90,10 @@
                  (tx (+ px (+ (* width cy) (+ (* ahead dx) (* (w 3) (- vx dx))))))
                  (tz (+ pz (+ (* width (negate sy)) (+ (* ahead dz) (* (w 3) (- vz dz))))))
                  (lift (if (< swing 0.0) 0.0
-                           (+ (* (w 6) (max 0.0 (- (at-phase c p (+ (* 3 ankle) 1)) 0.065)))
+                           (+ (* (w 6)
+                                 (max 0.0
+                                      (- (at-phase c p (+ (* 3 ankle) 1))
+                                         (ankle-height (● c body)))))
                               (* 0.035 (sin (* pi swing)))))))
             (place-foot! i swing tx tz lift)))
         (place 0 1.0 p 5) (place 1 -1.0 (wrap (+ p 0.5)) 9)
@@ -88,5 +110,6 @@
           (let ((fx (- (stride-state at) x)) (fz (- (stride-state (+ at 2)) z)) (k (* 3 joint)))
             (+ (sq (- (- (* fx (cos yaw)) (* fz (sin yaw))) (at-phase c p k)))
                (+ (sq (- (+ (* fx (sin yaw)) (* fz (cos yaw))) (at-phase c p (+ k 2))))
-                  (sq (- (+ (- (stride-state (+ at 1)) y) 0.065) (at-phase c p (+ k 1))))))))
+                  (sq (- (+ (- (stride-state (+ at 1)) y) (ankle-height (● c body)))
+                         (at-phase c p (+ k 1))))))))
         (/ (+ (sq (- (- (stride-state 1) y) (at-phase c p 1))) (+ (foot 11 5) (foot 14 9))) 7.0)))))
