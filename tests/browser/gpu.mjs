@@ -50,7 +50,7 @@ try {
     return [...context.getImageData(0, 0, 2, 1).data];
   })()`), [0, 0, 255, 255, 0, 255, 0, 255]);
   if (screenshot) await browser.screenshot(screenshot);
-  console.log('gpu: drawing, readback, decoding, objects kept across frames, atlas composition, quads, lit, tone-mapped and smoothed batches, a compute pass, a scan, a sort, splats as quads and tile by tile, a timed pass, tensor programs and their profile, fused SSIM, densification, a wait and a file read as bytes on a real device passed');
+  console.log('gpu: drawing, readback, decoding, objects kept across frames, atlas composition, lit and tone-mapped tiles, a compute pass, a scan, a sort, splats as quads and tile by tile, a timed pass, tensor programs and their profile, fused SSIM, densification, a wait and a file read as bytes on a real device passed');
 } finally {
   browser.close();
   server.close();

@@ -1,17 +1,17 @@
 # The forward renderer
 
-Willowbank, The Last Mile, the glTF viewer, offline stills and the white furnace use the same forward material renderer. Siegework and 2D sprite scenes use its color pass, full-resolution output texture and compositor with pipelines suited to their geometry. All application drawing is written in Snail Scheme.
+Willowbank, The Last Mile, Siegework, the glTF viewer, offline stills and the white furnace draw with one forward renderer, `(snail shell graphics renderer)`. It keeps resources, each named by an ID it gives: meshes and the palettes of materials they draw with, sets of lights, environments and ground fields. Each frame is one `Scene` value naming them, and the renderer keeps nothing of it. All application drawing is written in Snail Scheme.
 
 ## A frame
 
 The renderer draws into its own textures. A browser compositor samples the finished RGBA8 texture through a fullscreen triangle in the canvas format. The offline renderer can read that texture directly or export the linear RGBA16F lighting attachment. Changing the presentation format only changes the compositor. This follows the texture-first design of the earlier Python renderer. [Resin compositor](https://github.com/tsnl/resin/blob/966e3a6d4bb5a3b93a4df3d0a2ec0b6f36f9304d/src/zfw/compositor.py#L121-L146).
 
-1. Draw three 1024² directional shadow cascades and the camera depth prepass. Each has a different view-projection. They share the vertex transform, alpha coverage, draw loop and single-sample pipelines. A 4× MSAA camera uses the same shaders compiled for four samples. The GPU clips the submitted triangles for each view.
+1. Draw three 1024² directional shadow cascades, when the frame casts shadows, and the camera depth prepass. A renderer whose frames cast none never makes the cascades full size. Each has a different view-projection. They share the vertex transform, alpha coverage, draw loop and single-sample pipelines. A 4× MSAA camera uses the same shaders compiled for four samples. The GPU clips the submitted triangles for each view.
 2. Shade opaque draws into HDR with depth equality. The depth prepass allows grouping draw calls by material. Each glTF primitive has a vertex and index range and its material has one bind group.
-3. Sort translucent primitives by distance from the eye and blend them back to front with depth writes disabled. For moving shells, the CPU updates each sort center from the same joint palette as the vertices. A rigid mesh costs one matrix product. Double-sided convex shells draw their back faces first.
+3. Sort translucent primitives of every instance by the distance from the eye of the primitive's center under the instance's root, and blend them back to front with depth writes disabled. Double-sided convex shells draw their back faces first.
 4. Resolve MSAA, tone-map in compute and run FXAA. Both games with a sky render at the canvas’s physical pixel dimensions. The pause menu selects 1× or 4× MSAA. The glTF viewer uses the 1 and 4 keys.
 
-Every draw is of instances. A mesh's vertices are in its own space, and each instance's record, a per-instance vertex attribute, names its first bone and its material frame. The vertex stage places a vertex by its instance's bone and turns its normal and tangent with the bone's signed cofactors; a static scene is one instance whose bone is the identity. A material frame is a tint, whose alpha scales the opacity, the region of the material's images the instance shows, and a glow that adds the surface's own color. Bones and frames are read-only storage beside the camera ([#964](https://github.com/tsnl/snail-scheme/issues/964) moves every drawing onto them).
+Every draw is of instances. A mesh has n ≥ 1 bones: bone 0 is its root, even for a mesh with no skin, and a skinned mesh's joint j is bone 1 + j. A scene draws k instances of a mesh by giving its k·n bones, each instance's in turn, and k material frame IDs. Each instance's record, a per-instance vertex attribute, names its first bone, its frame, its mesh's first skin influence and how many of the mesh's vertices come before the skinned ones. The vertex stage places a rigid vertex by the root and blends a skinned one's four joints by their weights, then turns its normal and tangent with the signed cofactors. A material frame is a tint, whose alpha scales the opacity, the region of the material's images the instance shows, and a glow that mixes toward the surface's own color, unlit. Each material has a table of frames; an instance's frame ID chooses from its materials' tables, so a sprite's cells, a fade or a color are frames, not renderer features. Bones, frames and skin influences are read-only storage beside the camera.
 
 | glTF material | Depth and shadow maps | Forward color |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ The visible sky, nine diffuse spherical harmonic coefficients and a six-level pr
 
 Base color and emissive textures are decoded to linear light. Metallic and roughness use the blue and green channels. glTF occlusion uses red and its strength scales the indirect illumination. A packed ORM texture can supply all three. The city stores stationary point lights by ground cell and updates a separate list of moving headlights and taillights. Each source has a range, intensity and, for spotlights, a direction and cone. The village adds an evolving ground material and animated water normals. Texture compression and local irradiance probes are future work.
 
-Siegework lights solid instanced meshes in the color pass and then blends its reveal, link and placement overlays. Its depth buffer is enough for these passes. Sprites draw from an atlas in order through an orthographic camera with nearest filtering and pixel-snapped corners. It renders to RGBA8 and presents directly so pixel art keeps its colors. Both paths skip shadow maps and environment baking.
+Siegework draws its unit shapes (`(snail shell graphics batches)`) as instances of a solid and a translucent mesh of each shape, sharing one palette of two matte white materials. Each item's color and glow, and its batch's opacity, is a material frame; newly explored ground is revealed a tile at a time by which tiles a frame draws. Its sun is a directional light that follows the camera, and its ambient light and background are one environment whose diffuse light is the ambient's and whose sky is the background color. It casts no shadows, so the renderer never makes its cascades full size.
 
 ## Measure and inspect
 
@@ -46,9 +46,13 @@ In `(snail shell graphics scene)`, a `ModelNode` references a glTF and a `GroupN
         (GroupNode tree-by-road (list (ModelNode "oak.glb")))))
 ```
 
-The public `Renderer` owns the render context, resident models and environments. `create-scene-node!` returns a model handle. Select it with `use-model!`, supply the environment with `set-sky!`, then call `render!` with a `SceneFrame`. Each frame supplies the camera, viewport, lighting, shading, exposure, shadow selection and MSAA. The result is a texture. `present-render!` can also composite that texture to a surface in the same submission. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
+The public `Renderer` keeps the device's forward context and the resources a frame names:
 
-For a world with many static pieces, `create-static-geometry!` uploads the glTF placements in one byte buffer and returns a handle. Each primitive names an opaque or alpha-tested material slot on the model that draws it. `select-static-geometry!` sets that model’s visible handles. The camera depth, shadow and color passes draw the selected buffers alongside the model. Changing the selection reuses those buffers and material bindings. Geometry handles live until the renderer is released. A renderer trace records the placement data and source bytes once and references the handles on later selections.
+- `create-mesh!` uploads a glTF's geometry, with its own palette of materials and images or the palette of a mesh it `shares`, as each Last Mile sector shares the city's, and an optional skin. `create-scene-node!` makes one mesh of a scene graph. `set-mesh-frames!` sets each material's frames.
+- `create-fixtures!` keeps lights binned into the ground grid for as long as frames place the same ones; `create-moving-lights!` keeps lights a frame places with one transform, such as a car's lamps, written every frame.
+- `create-environment!` keeps a baked sky; `create-field!` keeps a ground field the ground materials read, which a program paints into (`field-plane`).
+
+`render!` draws a `Scene`: the camera, size, MSAA samples, exposure and tone curve; the environment and the sun's direction; directional lights; shadows, shading and the cascade to inspect; the lights placed, each set with its transform; the ground field; and the draws, each a mesh with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
 
 A renderer accepts an optional ordinary `OutputPort` at construction. A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. A new renderer can replay the stream from any `InputPort`. Each call returns the number of commands it ran and leaves the port at the next command.
 
@@ -61,14 +65,14 @@ A renderer accepts an optional ordinary `OutputPort` at construction. A file, an
 ((● renderer replay) input (None))
 ```
 
-Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take a snapshot of all renderer operations so far. Capture uses extra memory and may stall a frame while reading back newly painted mud tiles or composed sprites. Recording stays disabled on the usual URL. The same API works offline.
+Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take a snapshot of all renderer operations so far. Capture uses extra memory and may stall a frame while reading back newly painted mud tiles. Recording stays disabled on the usual URL. The same API works offline.
 
 ```sh
 ./snail-scheme run --target node tools/render.scm scene=model.glb record=ride.jsonl output=original.png
 ./snail-scheme run --target node tools/render.scm replay=ride.jsonl output=replay.png
 ```
 
-Each logical command begins with a versioned JSON object containing an operation, arguments and binary block lengths. The following JSON string lines carry the blocks in base64 chunks of up to 24 KiB of source data. A model creation embeds geometry, material definitions, texture bytes and any skin bindings. Later commands carry poses, lighting changes, updated material tiles and camera frames. Instanced batches contribute data when their version changes. Sprite atlas updates carry the changed rectangle, and sprite draws preserve painter order. The stream can replay offline after the original assets and game have gone away. `commands=N` stops the offline tool after N commands and writes the most recent completed frame if there is one.
+Each logical command begins with a versioned JSON object containing an operation, arguments and binary block lengths. The following JSON string lines carry the blocks in base64 chunks of up to 24 KiB of source data. A mesh's creation embeds its geometry, material definitions, texture bytes and any skin; a set of lights, an environment's baked bytes and a ground field's painted tiles follow as they are made. Each frame's command carries its `Scene`, serialized. The stream can replay offline after the original assets and game have gone away. `commands=N` stops the offline tool after N commands and writes the most recent completed frame if there is one.
 
 ## Why the path tracer was retired
 

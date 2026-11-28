@@ -1,46 +1,35 @@
 ;; The native vertex and index buffers, texture maps and draw ranges of a glTF scene.
 (define-library (snail shell graphics forward scene)
-  (export StaticGeometry
-          Unpacker
+  (export Unpacker
           make-unpacker
           release-unpacker
-          upload-static-geometry
-          release-static-geometry
-          Scene MapImage DrawRange SurfaceMaterial material-shape surface-material
-          upload-scene
-          model-buffers model-files model-buffer-files upload-resolved release-scene-images
+          Model Palette MapImage DrawRange SurfaceMaterial material-shape surface-material
+          make-palette release-palette palette-of
+          upload-model release-model
+          model-buffers model-files model-buffer-files release-scene-images
           read-model-file
+          checked-materials
+          model-images
           drawable
-          release-scene
           vertex-stride
-          configure-ground-layer!
           SkinLayout
           pack-skin
-          skin-with-layout
+          influence-shape
           load-scene-images
-          upload-with-images
+          blank-images
           SceneImages
-          MovingScene skin-scene deform-scene! release-moving-scene
-          ObjectPose pose-matrix moving-scene
+          ObjectPose pose-matrix
           MaterialFrame frame-shape default-frame
           Placing placing-shape identity-bone)
   (import
    (snail core base)
    (snail shell gpu)
-   (only (snail shell little-endian) u32)
    (snail shell graphics pod)
    (snail shell graphics gltf)
    (snail shell graphics kernel)
-   (only (snail shell graphics animation)
-         Influence
-         SkinBinding
-         rigid-binding
-         shift-influence
-         v4
-         matrix-from product-column plus times)
-   (only (snail shell graphics raster) Plane make-plane release-plane)
+   (only (snail shell graphics animation) Influence SkinBinding shift-influence v4 matrix-from)
+   (only (snail shell graphics raster) make-plane)
    (snail shell graphics compositor)
-   (snail shell graphics forward lights)
    (snail shell graphics forward convex)
    (snail shell graphics forward shaders))
   (begin
@@ -49,44 +38,35 @@
        (count I32)
        (material I64)
        (center Vec3f)))
-    ;; Only transparent vertices need CPU bind positions for a moving sort key.
-    (record BlendMesh
-      ((draw DrawRange)
-       (first-vertex I64)
-       (points (Array Vec4f))))
-    (record BlendPose
-      ((draw DrawRange)
-       (joints (List (Pair I64 Vec4f)))))
     (record MapImage
       ((texture GpuTexture)
        (view GpuTextureView)))
     (record SceneImages
       ((maps (Array MapImage))
        (sampler GpuSampler)))
-    ;; A static group borrows material slots from the model that draws it.
-    (record StaticGeometry
-      ((vertices GpuBuffer)
-       (indices GpuBuffer)
-       (draws (List DrawRange))))
     (record Unpacker
       ((vertices GpuComputePipeline)
        (triangles GpuComputePipeline)))
-    (record Scene
+    ;; A model's materials, the images they read, and each material's frames,
+    ;; the looks its instances choose among. Models made from one asset share
+    ;; one, as a city's street sectors share the city's.
+    (record Palette
+      ((materials (List Material))
+       (images SceneImages)
+       (owns-images Bool)
+       (frames (List (List MaterialFrame)))))
+    ;; A mesh's geometry in its own space: its vertices, indices and draws,
+    ;; one a primitive, the palette its draws' materials index, its skin, and
+    ;; its bounds.
+    (record Model
       ((vertices GpuBuffer)
        (indices GpuBuffer)
        (vertex-count I64)
-       (materials (List Material))
-       (images SceneImages)
-       (owns-images Bool)
-       (lights LightGrid)
-       (local-lights Bool)
+       (palette Palette)
        (draws (List DrawRange))
-       (static (List StaticGeometry))
-       (blend-meshes (List BlendMesh))
+       (skin (Option SkinLayout))
        (low (List F64))
-       (high (List F64))
-       (ground-layer Plane)
-       (ground-frame GpuBuffer)))
+       (high (List F64))))
     (define vertex-stride (→ I64) 48)
     (define (draw-ranges (gltf Gltf) (default-material I64)) (→ (List DrawRange))
       (let loop ((items (● gltf placed)) (first 0) (draws (ann (Nil) (List DrawRange))))
@@ -102,55 +82,18 @@
                                            (y (f64->f32 (list-ref c 1)))
                                            (z (f64->f32 (list-ref c 2))))))
                          draws)))))))
-    (define (bind-points (p Placed) (buffers (List (Pair Buffer Bytes)))) (→ (Array Vec4f))
-      (let* ((a (● p primitive positions)) (matrix (matrix-from (● p matrix)))
-             (b (find (lambda (entry)
-                        (let ((start (● entry first start)))
-                          (and (<= start (● a offset))
-                               (< (● a offset) (+ start (● entry first length))))))
-                      buffers)))
-        (match b
-          ((None) (unreadable "missing transparent vertex buffer"))
-          ((Some entry)
-           (array-generate (● a count)
-                           (lambda (i)
-                             (let ((v (position-at (● entry second) (● entry first start) a i)))
-                               (product-column matrix
-                                               (v4 (f64->f32 (list-ref v 0))
-                                                   (f64->f32 (list-ref v 1))
-                                                   (f64->f32 (list-ref v 2))
-                                                   1.0)))))))))
-    (define (blend-meshes (g Gltf)
-                          (buffers (List Bytes))
-                          (mats (Array Material))
-                          (draws (List DrawRange)))
-      (→ (List BlendMesh))
-      (let ((sources (zip (● g buffers) buffers)))
-        (let loop ((items (zip (● g placed) draws))
-                   (vertex 0)
-                   (meshes (ann (Nil) (List BlendMesh))))
-          (match items ((Nil) (reverse meshes))
-                 ((Cons entry more)
-                  (let ((p (● entry first)) (r (● entry second)))
-                    (loop more (+ vertex (● p primitive positions count))
-                          (if (blended-material? (● (array-ref mats (● r material)) alpha))
-                              (Cons (new BlendMesh
-                                      (draw r)
-                                      (first-vertex vertex)
-                                      (points (bind-points p sources)))
-                                    meshes)
-                              meshes))))))))
     ;; ---- Instances ----
 
     ;; How one instance shows its material: a tint, whose alpha is the
     ;; opacity, the region of the material's images it shows, its offset
-    ;; then its size, and its glow in `light`'s x, which adds the surface's
-    ;; own color. A material's frames are a table its instances index.
+    ;; then its size, and its glow in `light`'s x, from 0, lit, to 1, the
+    ;; surface's own color unlit. A material's frames are a table its
+    ;; instances index.
     (record MaterialFrame
       ((tint Vec4f)
        (region Vec4f)
        (light Vec4f))
-      (deriving Pod))
+      (deriving Pod Serialize Deserialize))
 
     (define frame-shape (→ (Shape MaterialFrame)) (shape))
 
@@ -162,10 +105,14 @@
         (light (v4 0.0 0.0 0.0 0.0))))
 
     ;; An instance's record, read per instance by the vertex stage: the index
-    ;; of its first bone, bone 0 its root, and of its material frame.
+    ;; of its first bone, bone 0 its root; of its material frame; of its
+    ;; model's first skin influence, or -1 for a rigid model; and how many of
+    ;; the model's vertices come before its skinned ones.
     (record Placing
       ((bone I32)
-       (frame I32))
+       (frame I32)
+       (influence I32)
+       (prefix I32))
       (deriving Pod))
 
     (define placing-shape (→ (Shape Placing)) (shape))
@@ -184,46 +131,14 @@
        (factors Vec4f)
        (textures Vec4i)
        (flags Vec4i)
-       (optics Vec4f))
+       (optics Vec4f)
+       (frames Vec4i))
       (deriving Pod))
 
     (define material-shape (→ (Shape SurfaceMaterial)) (shape))
 
     (define (read-model-file (read (Fn (List String) → (List Bytes))) (path String)) (→ Gltf)
       (read-gltf (list-ref (read (list path)) 0) (directory-of path)))
-    (define (upload-scene (gpu Gpu) (read (Fn (List String) → (List Bytes))) (gltf Gltf)) (→ Scene)
-      (let* ((files (scene-files read (file-paths gltf))) (buffers (model-buffers gltf files))
-             (materials (checked-materials gltf buffers))
-             (images (model-images gpu gltf files buffers)))
-        (upload-geometry gpu gltf buffers materials images #t (Nil) 0)))
-
-    ;; Resolved inputs are also the portable boundary of the renderer resource manager.
-    (define (upload-resolved (gpu Gpu) (g Gltf) (buffers (List Bytes))
-                             (files (List (Pair String Bytes))) (kept (Option SceneImages))
-                             (lights (List Punctual)) (capacity I64)) (→ Scene)
-                             (let ((materials (checked-materials g buffers)))
-                               (match kept
-                                 ((Some images)
-                                  (unless (= (+ 1 (length (● g images)))
-                                             (array-length (● images maps)))
-                                    (unreadable "scene image table mismatch"))
-                                  (upload-geometry gpu
-                                                   g
-                                                   buffers
-                                                   materials
-                                                   images
-                                                   #f
-                                                   lights
-                                                   capacity))
-                                 ((None)
-                                  (upload-geometry gpu
-                                                   g
-                                                   buffers
-                                                   materials
-                                                   (model-images gpu g files buffers)
-                                                   #t
-                                                   lights
-                                                   capacity)))))
     (define (scene-files (read (Fn (List String) → (List Bytes))) (paths (List String)))
       (→ (List (Pair String Bytes)))
       (zip paths (read paths)))
@@ -249,83 +164,68 @@
       (→ SceneImages)
       (let ((files (scene-files read (file-paths g))))
         (model-images gpu g files (model-buffers g files))))
-    (define (upload-with-images (gpu Gpu) (read (Fn (List String) → (List Bytes))) (g Gltf)
-                                (images SceneImages) (lights (List Punctual)) (capacity I64))
-      (→ Scene)
-      (unless (= (+ 1 (length (● g images))) (array-length (● images maps)))
-        (unreadable "scene image table mismatch"))
-      (let ((files (model-buffer-files g read)))
-        (let ((buffers (model-buffers g files)))
-          (upload-geometry gpu g buffers (checked-materials g buffers) images #f lights capacity))))
-
     (define (checked-materials (g Gltf) (buffers (List Bytes))) (→ (List Material))
       (when (null? (● g placed)) (unreadable "the scene has no triangles"))
       (let ((materials (drawable-materials g)))
         (check-transparent-meshes g buffers materials)
         materials))
 
-    (define (upload-geometry (gpu Gpu)
-                             (gltf Gltf)
-                             (buffers (List Bytes))
-                             (materials (List Material))
-                             (images SceneImages)
-                             (owns Bool)
-                             (lights (List Punctual)) (capacity I64)) (→ Scene)
-                             (let* ((counts (placed-counts gltf))
-                                    (draws (draw-ranges gltf (- (length materials) 1)))
-                                    (meshes
-                                     (blend-meshes gltf buffers (list->array materials) draws))
-                                    (geometry (unpacked gpu gltf counts buffers))
-                                    (bounds (gltf-bounds gltf)))
-                               (new Scene
-                                 (vertices (● geometry first))
-                                 (indices (● geometry second))
-                                 (vertex-count (● counts first))
-                                 (draws draws) (static (Nil)) (blend-meshes meshes)
-                                 (materials materials)
-                                 (images images)
-                                 (owns-images owns)
-                                 (lights (light-grid gpu lights capacity))
-                                 (local-lights (or (> capacity 0) (not (null? lights))))
-                                 (low (● bounds first))
-                                 (high (● bounds second))
-                                 (ground-layer (make-plane gpu
-                                                           "scene/ground"
-                                                           1
-                                                           1
-                                                           (Rgba8Unorm)
-                                                           (list (TextureBinding))))
-                                 (ground-frame (uniform-buffer gpu
-                                                               "scene/ground-frame"
-                                                               (make-array 16 (i32->u8 0)))))))
+    ;; A palette for a glTF's materials, with the images they read and one
+    ;; frame, which changes nothing, for each material until the caller sets
+    ;; its own.
+    (define (make-palette (materials (List Material)) (images SceneImages) (owns Bool)) (→ Palette)
+      (new Palette
+        (materials materials)
+        (images images)
+        (owns-images owns)
+        (frames (map (lambda (m) (list default-frame)) materials))))
+
+    (define (palette-of (gpu Gpu)
+                        (g Gltf)
+                        (files (List (Pair String Bytes)))
+                        (buffers (List Bytes)))
+      (→ Palette)
+      (make-palette (checked-materials g buffers) (model-images gpu g files buffers) #t))
+
+    ;; The glTF's primitives unpacked into one vertex and one index buffer,
+    ;; their node matrices applied, so the model's space is the asset's.
+    (define (upload-model (gpu Gpu)
+                          (kernels Unpacker)
+                          (gltf Gltf)
+                          (buffers (List Bytes))
+                          (palette Palette)
+                          (skin (Option SkinLayout)))
+      (→ Model)
+      (let* ((counts (placed-counts gltf))
+             (geometry (unpack-geometry gpu kernels gltf counts buffers))
+             (bounds (gltf-bounds gltf)))
+        (match skin
+          ((Some layout)
+           (unless (and (> (● layout vertices) 0) (<= (● layout vertices) (● counts first)))
+             (panic "a skin covers more vertices than the model has")))
+          ((None) (unit)))
+        (new Model
+          (vertices (● geometry first))
+          (indices (● geometry second))
+          (vertex-count (● counts first))
+          (palette palette)
+          (draws (draw-ranges gltf (- (length (● palette materials)) 1)))
+          (skin skin)
+          (low (● bounds first))
+          (high (● bounds second)))))
+
+    (define (release-model (gpu Gpu) (model Model)) (→ Unit)
+      ((● gpu destroy) (BufferObject (● model vertices)))
+      ((● gpu destroy) (BufferObject (● model indices))))
+
+    (define (release-palette (gpu Gpu) (palette Palette)) (→ Unit)
+      (when (● palette owns-images) (release-scene-images gpu (● palette images))))
     (define (release-scene-images (gpu Gpu) (images SceneImages)) (→ Unit)
       (for-each (lambda (map) ((● gpu destroy) (ViewObject (● map view)))
                         ((● gpu destroy) (TextureObject (● map texture))))
                 (array->list (● images maps)))
       ((● gpu destroy) (SamplerObject (● images sampler))))
-    (define (release-scene (gpu Gpu) (scene Scene)) (→ Unit)
-      (when (● scene owns-images) (release-scene-images gpu (● scene images)))
-      (release-plane gpu (● scene lights plane))
-      (release-plane gpu (● scene ground-layer))
-      (for-each (lambda (buf) ((● gpu destroy) (BufferObject buf)))
-                (list (● scene vertices) (● scene indices) (● scene ground-frame))))
-    ;; Configure before binding the renderer. RG encodes signed X/Z normal detail,
-    ;; B standing water, A compacted/damp soil. A zero texel is untouched ground.
-    (define (configure-ground-layer! (gpu Gpu) (scene Scene) (w I32) (h I32) (frame Vec4f))
-      (→ Plane)
-      (let ((plane (make-plane gpu "scene/ground-field" w h (Rgba8Unorm)
-                               (list (TextureBinding)
-                                     (StorageBinding)
-                                     (TextureCopySrc)
-                                     (TextureCopyDst)))))
-        (release-plane gpu (● scene ground-layer))
-        (set! (● scene ground-layer) plane)
-        ((● gpu write-buffer)
-         (● scene ground-frame)
-         0
-         (pod-bytes (ann (shape) (Shape Vec4f)) frame))
-        plane))
-    ;; ---- Moving geometry ----
+    ;; ---- Skins and poses ----
 
     ;; Position and cosine of yaw, then positive scale and sine of yaw.
     (record ObjectPose
@@ -333,19 +233,6 @@
        (size Vec4f))
       (deriving Pod))
 
-    (record MovingScene
-      ((scene Scene)
-       (rest GpuBuffer)
-       (influences GpuBuffer)
-       (poses GpuBuffer)
-       (pipeline GpuComputePipeline)
-       (group GpuBindGroup)
-       (joints I64)
-       (centers (List BlendPose))
-       (vertices I64)))
-
-    (define matrix-shape (→ (Shape Mat4x4f)) (shape))
-    (define influence-shape (→ (Shape Influence)) (shape))
     (define (pose-matrix (pose ObjectPose)) (→ Mat4x4f)
       (let* ((p (● pose place)) (s (● pose size)) (c (● p w)) (a (● s w)))
         (new Mat4x4f
@@ -353,9 +240,7 @@
           (y (v4 0.0 (● s y) 0.0 0.0))
           (z (v4 (* a (● s z)) 0.0 (* c (● s z)) 0.0)) (w (v4 (● p x) (● p y) (● p z) 1.0)))))
 
-    ;; A rigid range is the one-joint case of linear blend skinning.
-    (define (moving-scene (gpu Gpu) (source Scene) (counts (List I64))) (→ MovingScene)
-      (skin-scene gpu source (map rigid-binding counts)))
+    (define influence-shape (→ (Shape Influence)) (shape))
 
     (define (bound-influence? (v Influence) (slots I64)) (→ Bool)
       (let ((j (● v joints)) (w (● v weights)))
@@ -363,11 +248,26 @@
              (< (i32->i64 (max (max (● j x) (● j y)) (max (● j z) (● j w)))) slots)
              (>= (min (min (● w x) (● w y)) (min (● w z) (● w w))) 0.0)
              (< (abs (- (+ (+ (● w x) (● w y)) (+ (● w z) (● w w))) 1.0)) 0.0001))))
-    ;; Assign palette slots in instance order once, when the stage is built.
-    (define (combined-binding (skins (List SkinBinding))) (→ SkinBinding)
+
+    ;; A model's skin: its last `vertices` vertices each name up to four of
+    ;; its `joints` and their weights, and the vertices before them follow
+    ;; the root. An instance's joint j is its bone 1 + j, after the root.
+    (record SkinLayout
+      ((bytes Bytes)
+       (joints I64)
+       (vertices I64)))
+
+    ;; The skins of a model's rigs, each rig's joints numbered after the
+    ;; last's, its vertices after the last's.
+    (define (pack-skin (skins (List SkinBinding))) (→ SkinLayout)
       (let loop ((rest skins) (base 0) (ranges (Nil)))
         (match rest
-          ((Nil) (new SkinBinding (slots base) (vertices (concatenate (reverse ranges)))))
+          ((Nil)
+           (let ((vertices (concatenate (reverse ranges))))
+             (new SkinLayout
+               (bytes (pack influence-shape vertices))
+               (joints base)
+               (vertices (length vertices)))))
           ((Cons skin next)
            (let ((n (● skin slots)) (vertices (● skin vertices)))
              (unless (and (> n 0)
@@ -378,115 +278,6 @@
                    (+ base n)
                    (Cons (map (lambda (v) (shift-influence v (i64->i32 base))) vertices)
                          ranges)))))))
-
-    ;; Static vertices precede the influenced suffix. Own the original scene
-    ;; as the immutable bind mesh and keep its topology and material bindings.
-    (define (skin-scene (gpu Gpu) (source Scene) (bindings (List SkinBinding))) (→ MovingScene)
-      (skin-with-layout gpu source (pack-skin bindings)))
-
-    ;; Packing the same cast of actors once avoids traversing all their vertex
-    ;; influences whenever only the static prefix of the world changes.
-    (record SkinLayout
-      ((bytes Bytes)
-       (joints I64)
-       (vertices I64)))
-    (define (pack-skin (bindings (List SkinBinding))) (→ SkinLayout)
-      (let* ((b (combined-binding bindings)) (vs (● b vertices)))
-        (new SkinLayout
-          (bytes (pack influence-shape vs))
-          (joints (● b slots))
-          (vertices (length vs)))))
-
-    ;; The mean of posed vertices is the sum of the posed, weighted bind moments.
-    ;; Accumulate them once. A rigid shell needs one matrix product per frame.
-    (define (blend-pose (mesh BlendMesh) (prefix I64) (layout SkinLayout)) (→ BlendPose)
-      (let* ((slots (● layout joints)) (zero (v4 0.0 0.0 0.0 0.0))
-             (sum (make-array (+ 1 slots) zero)) (points (● mesh points))
-             (bytes (● layout bytes)) (size (i64->f32 (array-length points))))
-        (let loop ((i 0))
-          (when (< i (array-length points))
-            (let* ((p (array-ref points i)) (vertex (- (+ (● mesh first-vertex) i) prefix))
-                   (add (lambda ((slot I64) (weight F32)) (→ Unit)
-                          (when (> weight 0.0)
-                            (array-set! sum
-                                        slot
-                                        (plus (array-ref sum slot) (times p (/ weight size))))))))
-              (if (< vertex 0) (add slots 1.0)
-                  (for-each (lambda (k)
-                              (let ((at (+ (* vertex 32) (* k 4))))
-                                (add (u32 bytes at) (bits->f32 (i64->i32 (u32 bytes (+ at 16)))))))
-                            (list 0 1 2 3)))
-              (loop (+ i 1)))))
-        (new BlendPose (draw (● mesh draw))
-             (joints (map (lambda (j) (new Pair (first j) (second (array-ref sum j))))
-                          (filter (lambda (j) (> (● (array-ref sum j) w) 0.0))
-                                  (iota (+ slots 1))))))))
-    (define (update-blend-centers! (centers (List BlendPose)) (palette (List Mat4x4f))) (→ Unit)
-      (unless (null? centers)
-        (let ((poses (list->array palette)))
-          (for-each
-           (lambda (mesh)
-             (let ((c (fold-left (lambda (total joint)
-                                   (let ((j (● joint first)) (p (● joint second)))
-                                     (plus total (if (= j (array-length poses)) p
-                                                     (product-column (array-ref poses j) p)))))
-                                 (v4 0.0 0.0 0.0 0.0) (● mesh joints))))
-               (set! (● mesh draw center) (new Vec3f (x (● c x)) (y (● c y)) (z (● c z))))))
-           centers))))
-    (define (skin-with-layout (gpu Gpu) (source Scene) (layout SkinLayout)) (→ MovingScene)
-      (let* ((joints (● layout joints))
-             (total (● layout vertices)) (size (* vertex-stride (● source vertex-count))))
-        (unless (and (> total 0) (<= total (● source vertex-count))) (panic "invalid skin size"))
-        (let* ((ids (storage-of gpu "scene/influences" (● layout bytes)))
-               (world (storage-buffer gpu "scene/world" size (list (Vertex) (CopyDst) (CopySrc))))
-               (poses (storage-buffer gpu
-                                      "scene/joints"
-                                      (* (stride matrix-shape) joints)
-                                      (list (CopyDst))))
-               (module ((● gpu create-shader-module)
-                        (new ShaderModuleDescriptor (label "scene/pose")
-                             (code (string-append (declarations unpack-shape) unpack-shader)))))
-               (kernel (compute-kernel gpu module "scene" "pose_vertices"))
-               (encoder ((● gpu create-command-encoder))))
-          ((● gpu destroy) (ModuleObject module))
-          ((● gpu copy-buffer-to-buffer) encoder (● source vertices) 0 world 0 (i64->i32 size))
-          ((● gpu submit) (list ((● gpu finish) encoder)))
-          (new MovingScene (scene (Scene-vertices-set source world))
-               (rest (● source vertices))
-               (influences ids)
-               (poses poses)
-               (joints joints)
-               (centers (let ((prefix (- (● source vertex-count) total)))
-                          (map (lambda (mesh) (blend-pose mesh prefix layout))
-                               (filter (lambda (mesh)
-                                         (> (+ (● mesh first-vertex) (array-length (● mesh points)))
-                                            prefix))
-                                       (● source blend-meshes)))))
-               (vertices total)
-               (pipeline kernel)
-               (group (kernel-group gpu kernel 0 "scene/pose"
-                                    (list (BufferEntry 2 world 0 0)
-                                          (BufferEntry 4 (● source vertices) 0 0)
-                                          (BufferEntry 5 ids 0 0)
-                                          (BufferEntry 6 poses 0 0))))))))
-
-    (define (deform-scene! (gpu Gpu) (scene MovingScene) (palette (List Mat4x4f))) (→ Unit)
-      (unless (= (length palette) (● scene joints)) (panic "wrong joint palette size"))
-      (update-blend-centers! (● scene centers) palette)
-      ((● gpu write-buffer) (● scene poses) 0 (pack matrix-shape palette))
-      (let* ((encoder ((● gpu create-command-encoder))) (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu set-compute-pipeline) pass (● scene pipeline))
-        ((● gpu set-compute-bind-group) pass 0 (● scene group))
-        (dispatch-items gpu pass (● scene vertices) 256)
-        ((● gpu end-compute-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))))
-
-    (define (release-moving-scene (gpu Gpu) (scene MovingScene)) (→ Unit)
-      ((● gpu destroy) (BindGroupObject (● scene group)))
-      ((● gpu destroy) (ComputePipelineObject (● scene pipeline)))
-      (for-each (lambda (b) ((● gpu destroy) (BufferObject b)))
-                (list (● scene influences) (● scene poses) (● scene rest)))
-      (release-scene gpu (● scene scene)))
 
     ;; ---- Sources ----
 
@@ -530,7 +321,9 @@
 
     ;; A scene without materials draws with glTF's default, white and
     ;; rough.
-    (define (surface-material (m Material)) (→ SurfaceMaterial)
+    ;; A material's uniform. Its frames begin at `base` in every palette's
+    ;; frames, laid end to end, and an instance's frame ID counts from there.
+    (define (surface-material (m Material) (base I64)) (→ SurfaceMaterial)
       (let ((color (map f64->f32 (● m base-color))) (glow (map f64->f32 (● m emissive))))
         (new SurfaceMaterial
           (base-color (new Vec4f
@@ -559,7 +352,8 @@
              (x (if (● m double-sided) 1 0))
              (y (if (● m water) 1 0))
              (z (i64->i32 (f64->i64 (round (* 255.0 (● m subsurface))))))
-             (w (if (● m ground-layer) 1 0)))))))
+             (w (if (● m ground-layer) 1 0))))
+          (frames (new Vec4i (x (i64->i32 base)) (y 0) (z 0) (w 0))))))
 
     ;; ---- Geometry ----
 
@@ -665,22 +459,6 @@
       (let* ((kernels (make-unpacker gpu))
              (geometry (unpack-geometry gpu kernels gltf counts buffers)))
         (release-unpacker gpu kernels) geometry))
-    (define (upload-static-geometry (gpu Gpu)
-                                    (kernels Unpacker)
-                                    (placed (List Placed))
-                                    (bytes Bytes))
-      (→ StaticGeometry)
-      (let* ((size (array-length bytes))
-             (g (new Gltf
-                  (size size)
-                  (buffers (list (new Buffer (source (DataSource bytes)) (start 0) (length size))))
-                  (images (Nil)) (materials (Nil)) (placed placed)))
-             (buffers (unpack-geometry gpu kernels g (placed-counts g) (list bytes))))
-        (new StaticGeometry (vertices (● buffers first)) (indices (● buffers second))
-             (draws (draw-ranges g -1)))))
-    (define (release-static-geometry (gpu Gpu) (group StaticGeometry)) (→ Unit)
-      ((● gpu destroy) (BufferObject (● group vertices)))
-      ((● gpu destroy) (BufferObject (● group indices))))
     (define (unpack-geometry (gpu Gpu)
                              (kernels Unpacker)
                              (gltf Gltf)
@@ -814,6 +592,9 @@
     (define (level-view (gpu Gpu) (texture GpuTexture) (level I32)) (→ GpuTextureView)
       ((● gpu create-view) texture (new TextureViewDescriptor (dimension (View2d))
                                         (base-mip level) (mips 1) (base-layer 0) (layers 1))))
+    ;; An image table of no images: its one map is the white texel.
+    (define (blank-images (gpu Gpu)) (→ SceneImages)
+      (new SceneImages (maps (scene-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
     (define (repeating-sampler (gpu Gpu)) (→ GpuSampler)
       ((● gpu create-sampler) (new SamplerDescriptor
                                 (label "scene/repeat")

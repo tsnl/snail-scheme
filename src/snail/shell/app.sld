@@ -25,10 +25,9 @@
 ;; (after time, at most ten times a second). A durable save may be
 ;; much smaller than the state: a record of how to rebuild it.
 ;;
-;; A Frame's items are mesh instances in batches, rasterized into a
-;; color target with directional and ambient lighting
-;; (`(snail shell graphics raster)`). A 2D scene with pictures draws them
-;; as quads from an atlas (`(snail shell graphics quad)`).
+;; A Frame's items are mesh instances in batches, drawn by the forward
+;; renderer under a sun and an ambient light
+;; (`(snail shell graphics batches)`).
 (define-library (snail shell app)
   (export
    Input
@@ -67,7 +66,6 @@
    Tile
    Tetrahedron
    Octahedron
-   Upright
    Item
    Item-position-set
    Item-scale-set
@@ -79,7 +77,6 @@
    Style
    Solid
    Translucent
-   Revealed
    Batch
    Gesture
    Point
@@ -161,7 +158,8 @@
    (only (snail shell dom) Dom no-event Allow)
    (only (snail core io) Clock)
    (rename (snail shell gpu) (Image GpuImage))
-   (snail shell graphics renderer batches)
+   (snail shell graphics batches)
+   (only (snail shell graphics mesh) Mesh Box Pyramid Prism Sphere Tile Tetrahedron Octahedron)
    (prefix (snail shell graphics renderer) api:)
    (prefix (snail shell ui) ui:))
   (begin
@@ -458,18 +456,31 @@
 
     ;; ---- Drawing ----
 
+    ;; The renderer and the batches' meshes, made on the first frame.
+    (record Drawn
+      ((renderer api:Renderer)
+       (batches Batches)))
     (record Frames
       ((config api:RendererConfig)
-       (renderer (Option api:Renderer))))
+       (drawn (Option Drawn))))
     (define (configured-frames (config api:RendererConfig)) (→ Frames)
-      (new Frames (config config) (renderer (None))))
+      (new Frames (config config) (drawn (None))))
     (define (start-frames) (→ Frames) (configured-frames (new api:RendererConfig (trace (None)))))
     (define (draw-frame (gpu Gpu) (frame Frame) (frames Frames)) (→ Frames)
-      (let* ((r (match (● frames renderer) ((Some previous) previous)
-                       ((None) ((● gpu request-device)) (api:make-renderer gpu (● frames config)))))
+      (let* ((d (match (● frames drawn)
+                  ((Some previous) previous)
+                  ((None) ((● gpu request-device))
+                   (let ((r (api:make-renderer gpu (● frames config))))
+                     (new Drawn (renderer r) (batches (batches r)))))))
              (canvas ((● gpu current-texture))))
-        (api:render-batches! r frame (● canvas width) (● canvas height) (Some canvas))
-        (Frames-renderer-set frames (Some r))))
+        (draw-batches! (● d renderer)
+                       gpu
+                       (● d batches)
+                       frame
+                       (● canvas width)
+                       (● canvas height)
+                       canvas)
+        (Frames-drawn-set frames (Some d))))
 
     ;; ---- The HUD's document ----
 

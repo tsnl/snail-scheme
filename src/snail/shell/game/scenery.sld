@@ -8,43 +8,24 @@
    (snail shell math)
    (snail shell app)
    (snail shell graphics gltf)
-   (only (snail shell graphics mesh) MeshVertex geometry all-meshes mesh-index)
+   (only (snail shell graphics mesh) shape-data all-meshes mesh-index)
    (snail shell graphics pod)
    (only (snail shell graphics forward scene) ObjectPose))
   (begin
-    (define vertices (→ (Shape MeshVertex)) (shape))
-    (define indices (→ (Shape I32)) (shape))
     (record Shapes
       ((end I64)
        (buffers (List Buffer))
        (primitives (List Primitive))))
 
-    (define (attribute (at I64) (step I64) (width I64) (component I64) (count I64)) (→ Attribute)
-      (new Attribute
-        (offset at)
-        (stride step)
-        (width width)
-        (component component)
-        (normalized #f)
-        (count count)))
-
     (define (mesh-data (kit Shapes) (mesh Mesh)) (→ Shapes)
-      (let* ((g (geometry mesh)) (v (pack vertices (● g vertices))) (i (pack indices (● g indices)))
-             (bytes (array-append v i)) (start (● kit end)) (n (length (● g vertices)))
-             (norm (● (list-ref (● vertices layout fields) 1) offset))
-             (p (new Primitive (positions (attribute start (stride vertices) 3 5126 n))
-                     (normals (Some (attribute (+ start norm) (stride vertices) 3 5126 n)))
-                     (uvs (None)) (tangents (None)) (joints (None)) (weights (None))
-                     (indices
-                      (Some (attribute (+ start (array-length v)) 4 1 5125 (length (● g indices)))))
-                     (material 0) (low (list -0.5 0.0 -0.5)) (high (list 0.5 1.0 0.5)))))
+      (let* ((start (● kit end)) (d (shape-data mesh start 0)) (bytes (● d bytes)))
         (new Shapes (end (+ start (array-length bytes)))
              (buffers (Cons (new Buffer
                               (source (DataSource bytes))
                               (start start)
                               (length (array-length bytes)))
                             (● kit buffers)))
-             (primitives (Cons p (● kit primitives))))))
+             (primitives (Cons (● d primitive) (● kit primitives))))))
 
     (define (linear (byte I32)) (→ F64)
       (let ((s (/ (i32->f64 byte) 255.0)))

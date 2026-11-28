@@ -888,7 +888,7 @@
       (i64->i32 (+ (* (remainder (● game epoch) 64) 16777216) (remainder count 16777216))))
 
     ;; Newly explored ground unveils from the middle outward over three
-    ;; seconds; until then it is drawn apart from the rest.
+    ;; seconds, a tile at a time; until then it is drawn apart from the rest.
     (define (unveiling? (world World)) (→ Bool)
       (< (- (● world tick) (● (● world reveal) tick)) 30))
 
@@ -911,13 +911,24 @@
                                    (lambda (index)
                                      (or (not unveiling) (not (fresh? world index))))))))
          (if unveiling
-             (list (new Batch (key 2) (version (stamp game (● world explored-version)))
-                        (style (Revealed (cell-point (● reveal center) 0.0)
-                                         (* (i64->f32 (● reveal radius))
-                                            (* progress (- 2.0 progress)))))
-                        (items
-                         (lambda () (terrain-items world (lambda (index) (fresh? world index)))))))
+             (let ((center (cell-point (● reveal center) 0.0))
+                   (radius (* (i64->f32 (● reveal radius)) (* progress (- 2.0 progress)))))
+               (list (new Batch (key 2)
+                          (version (stamp game (+ (* 1024 (● world explored-version))
+                                                  (f32->i64 (floor (* 4.0 radius))))))
+                          (style (Solid))
+                          (items (lambda ()
+                                   (terrain-items world (lambda (index)
+                                                          (and (fresh? world index)
+                                                               (within? (index-cell index)
+                                                                        center
+                                                                        radius)))))))))
              (Nil)))))
+
+    ;; Whether a cell's middle lies within `radius` of `center` on the ground.
+    (define (within? (cell Cell) (center Vec3) (radius F32)) (→ Bool)
+      (let* ((p (cell-point cell 0.0)) (dx (- (● p x) (● center x))) (dz (- (● p z) (● center z))))
+        (<= (+ (* dx dx) (* dz dz)) (* radius radius))))
 
     ;; Crystals shimmer, pulsing in strength.
     (define (shimmer-batch (game Game)) (→ Batch)

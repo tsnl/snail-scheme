@@ -1,10 +1,14 @@
 ;; Every draw is of instances: a mesh's vertices are in its own space, and
-;; each instance's record names its first bone and its material frame. A
-;; vertex is placed by its instance's bone; a static scene is one instance
-;; whose bone is the identity, and whose frame changes nothing.
+;; each instance's record names its first bone, its material frame, its
+;; model's first skin influence (all ones for a rigid model) and how many of
+;; the model's vertices come before the skinned ones. A rigid vertex follows
+;; the instance's root, bone 0; a skinned one blends its joints' bones, joint
+;; j being bone 1 + j. A static scene is one instance whose root is the
+;; identity and whose frame changes nothing.
 ((var uniform) (@group 0) (@binding 0) (camera Camera3D))
 ((var storage read) (@group 0) (@binding 1) (bones (array mat4x4f)))
 ((var storage read) (@group 0) (@binding 2) (frames (array MaterialFrame)))
+((var storage read) (@group 0) (@binding 3) (influences (array Influence)))
 ((var uniform) (@group 1) (@binding 0) (material SurfaceMaterial))
 (var (@group 1) (@binding 1) (repeat sampler))
 (var (@group 1) (@binding 2) (base_map (texture_2d f32)))
@@ -26,51 +30,64 @@
 (var (@group 2) (@binding 9) (fixtures (texture_2d f32)))
 
 (struct VertexIn
+        ((@builtin vertex_index) index u32)
         ((@location 0) pos_u vec4f)
         ((@location 1) norm_v vec4f)
         ((@location 2) tangent vec4f)
-        ((@location 3) placing vec2u))
+        ((@location 3) placing vec4u))
 (struct Surface ((@invariant) (@builtin position) clip vec4f) ((@location 0) world vec3f)
         ((@location 1) normal vec3f) ((@location 2) uv vec2f) ((@location 3) tangent vec4f)
         ((@location 4) (@interpolate flat) frame u32))
-;; The instance's bone, the vertex placed by it, and its normal and tangent
-;; turned with it. The cofactors, signed by the determinant, turn a normal
-;; even under a nonuniform scale or a mirror.
-(fn bone_of ((v VertexIn)) (-> mat4x4f) (return (at bones (get v placing x))))
-(fn world_of ((v VertexIn)) (-> vec3f)
-    (return (get (* (bone_of v) (vec4f (get v pos_u xyz) 1.0)) xyz)))
-(fn normal_of ((v VertexIn)) (-> vec3f)
-    (let m (bone_of v))
-    (let a (get (at m 0) xyz))
-    (let b (get (at m 1) xyz))
-    (let c (get (at m 2) xyz))
+(fn bone_at ((base u32) (joint i32)) (-> mat4x4f) (return (at bones (+ base 1u (u32 joint)))))
+(fn bone_of ((v VertexIn)) (-> mat4x4f)
+    (let base (get v placing x))
+    (if ((or (== (get v placing z) 4294967295u) (< (get v index) (get v placing w)))
+         (return (at bones base))))
+    (let skin (at influences (+ (get v placing z) (- (get v index) (get v placing w)))))
+    (let j (get skin joints))
+    (let w (get skin weights))
+    (return (+ (+ (* (bone_at base (get j x)) (get w x)) (* (bone_at base (get j y)) (get w y)))
+               (+ (* (bone_at base (get j z)) (get w z)) (* (bone_at base (get j w)) (get w w))))))
+;; The vertex placed by its bone, and its normal and tangent turned with it.
+;; The cofactors, signed by the determinant, turn a normal even under a
+;; nonuniform scale or a mirror.
+(fn world_by ((m mat4x4f) (v VertexIn)) (-> vec3f)
+    (return (get (* m (vec4f (get v pos_u xyz) 1.0)) xyz)))
+(fn world_of ((v VertexIn)) (-> vec3f) (return (world_by (bone_of v) v)))
+(fn normal_by ((m mat4x4f) (v VertexIn)) (-> vec3f)
+    (let a (get (at m 0) xyz)) (let b (get (at m 1) xyz)) (let c (get (at m 2) xyz))
     (let flip (select 1.0 -1.0 (< (dot a (cross b c)) 0.0)))
     (return (* (* (mat3x3f (cross b c) (cross c a) (cross a b)) (get v norm_v xyz)) flip)))
-(fn tangent_of ((v VertexIn)) (-> vec4f)
-    (let m (bone_of v))
-    (let a (get (at m 0) xyz))
-    (let b (get (at m 1) xyz))
-    (let c (get (at m 2) xyz))
+(fn tangent_by ((m mat4x4f) (v VertexIn)) (-> vec4f)
+    (let a (get (at m 0) xyz)) (let b (get (at m 1) xyz)) (let c (get (at m 2) xyz))
     (let flip (select 1.0 -1.0 (< (dot a (cross b c)) 0.0)))
     (return (vec4f (* (mat3x3f a b c) (get v tangent xyz)) (* flip (get v tangent w)))))
 (fn clip_position ((v VertexIn)) (-> vec4f)
     (return (* (get camera view_projection) (vec4f (world_of v) 1.0))))
-;; A frame shows a region of the material's images: its offset, then its size.
+;; An instance's frame of this material: the material's first frame, then
+;; the instance's frame ID. A frame shows a region of the material's
+;; images: its offset, then its size.
+(fn frame_of ((v VertexIn)) (-> u32) (return (+ (u32 (get material frames x)) (get v placing y))))
 (fn mesh_uv ((v VertexIn)) (-> vec2f)
-    (let region (get (at frames (get v placing y)) region))
+    (let region (get (at frames (frame_of v)) region))
     (return (+ (get region xy) (* (vec2f (get v pos_u w) (get v norm_v w)) (get region zw)))))
 (fn (@vertex) mesh_vertex ((v VertexIn)) (-> Surface)
+    (let m (bone_of v))
+    (let world (world_by m v))
     (var (o Surface))
-    (= (get o clip) (clip_position v))
-    (= (get o world) (world_of v)) (= (get o uv) (mesh_uv v))
-    (= (get o normal) (normal_of v)) (= (get o tangent) (tangent_of v))
-    (= (get o frame) (get v placing y)) (return o))
+    (= (get o clip) (* (get camera view_projection) (vec4f world 1.0)))
+    (= (get o world) world)
+    (= (get o uv) (mesh_uv v))
+    (= (get o normal) (normal_by m v))
+    (= (get o tangent) (tangent_by m v))
+    (= (get o frame) (frame_of v))
+    (return o))
 (fn (@vertex) depth_vertex ((v VertexIn)) (-> (@invariant) (@builtin position) vec4f)
     (return (clip_position v)))
 (struct Cutout ((@invariant) (@builtin position) clip vec4f) ((@location 2) uv vec2f)
         ((@location 4) (@interpolate flat) frame u32))
 (fn (@vertex) cutout_vertex ((v VertexIn)) (-> Cutout)
-    (return (Cutout (clip_position v) (mesh_uv v) (get v placing y))))
+    (return (Cutout (clip_position v) (mesh_uv v) (frame_of v))))
 (fn visible_side ((front bool)) (-> bool) (return (or front (!= (get material flags x) 0))))
 ;; A frame's tint scales the base color, and its alpha the opacity.
 (fn opacity ((frame u32)) (-> f32) (return (get (at frames frame) tint w)))
@@ -271,12 +288,11 @@
     (let brdf (get
                (textureSampleLevel lut linear_clamp (/ (+ (* (vec2f nv rough) 31.0) 0.5) 32.0) 0.0)
                rg))
-    ;; A frame's glow adds the surface's own color, as an emissive one does.
-    (let emit (+ (* (get material emissive xyz)
-                    (decoded (get (textureSampleGrad emission_map repeat uv dx dy) rgb)))
-                 (* color (get frame light x))))
-    (return (vec4f (* (+ emit lit (* ao (+ diffuse (* spec (+ (* f0 (get brdf x)) (get brdf y))))))
-                      (get light key w))
+    (let emit (* (get material emissive xyz)
+                 (decoded (get (textureSampleGrad emission_map repeat uv dx dy) rgb))))
+    (let shaded (+ emit lit (* ao (+ diffuse (* spec (+ (* f0 (get brdf x)) (get brdf y)))))))
+    ;; A frame's glow mixes toward the surface's own color, unlit.
+    (return (vec4f (* (mix shaded color (get frame light x)) (get light key w))
                    (select 1.0 alpha (== (get material factors w) 2.0)))))
 (struct SkyVertex ((@builtin position) clip vec4f) ((@location 0) xy vec2f))
 (fn (@vertex) background_vertex (((@builtin vertex_index) i u32)) (-> SkyVertex)

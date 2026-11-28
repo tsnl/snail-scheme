@@ -1,8 +1,6 @@
 # Rendering glTF scenes
 
-The forward renderer accepts glTF meshes, materials and skins. Its scene loader expands glTF accessors into vertex and index buffers, uploads images with mipmaps and keeps material draw ranges. `skin-scene` accepts rigid and joint-weighted bindings. `deform-scene!` uploads the pose for the moving suffix of a scene.
-
-The shared forward color pass also supports lit instanced geometry and orthographic atlas sprites. The games choose the appropriate passes and the compositor presents their finished textures. [Frame sequence and material rules](../graphics/rasterizer.md) · [Retired tracer library reference](https://github.com/tsnl/snail-scheme/blob/07e831337bcedfad9e6763d77a80e3d1abb44ed0/doc/book/libraries/tracing.md).
+The forward renderer accepts glTF meshes, materials and skins. Its loader expands glTF accessors into vertex and index buffers, uploads images with mipmaps and keeps material draw ranges. `pack-skin` lays out the joint-weighted influences of a mesh's rigs, the last of its vertices; each frame's bones pose them in the vertex stage. The compositor presents the finished textures. [Frame sequence and material rules](../graphics/rasterizer.md) · [Retired tracer library reference](https://github.com/tsnl/snail-scheme/blob/07e831337bcedfad9e6763d77a80e3d1abb44ed0/doc/book/libraries/tracing.md).
 
 ## `(snail shell graphics gltf)`
 

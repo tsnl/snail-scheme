@@ -27,12 +27,12 @@
  (snail shell graphics forward scene)
  (only (snail shell graphics environment) Hdr read-hdr)
  (snail shell graphics forward environment)
- (snail shell graphics compositor)
  (snail shell graphics scene)
  (prefix (snail shell graphics renderer) api:)
  (snail shell graphics renderer page)
  (snail shell graphics forward render)
  (only (snail shell graphics passes) Filmic)
+ (only (snail shell game rigid-body) V3)
  (snail shell graphics fly))
 
 
@@ -101,9 +101,12 @@
 
 ;; ---- The view ----
 
-;; The scene shown, the light it is shown in, and the renderer drawing it.
+;; The scene shown, the light it is shown in and the sun's direction in
+;; it, and the shadow cascade inspected, or -1.
 (record View
-  ((scene api:ModelHandle)
+  ((mesh MeshId)
+   (sky EnvironmentId)
+   (sun V3)
    (cascade I32)))
 
 ;; The page's events, each answered with the next view. The view, the
@@ -116,7 +119,6 @@
                    (events Events)
                    (fetch Fetch)
                    (out OutputPort)
-                   (compositor Compositor)
                    (save (Fn Settings → Unit))
                    (view (Option View))
                    (fly Fly)
@@ -133,7 +135,7 @@
           ;; refresh after it.
           ((● gpu work-done))
           (let* ((fly (flown fly elapsed))
-                 (_ (drawn gpu renderer compositor shown fly settings)))
+                 (_ (drawn gpu renderer shown fly settings)))
             ((● events report-ready))
             (loop (Some shown) fly settings (timed out timing elapsed))))
          ((None)
@@ -176,16 +178,22 @@
 
 (define (drawn (gpu Gpu)
                (renderer api:Renderer)
-               (compositor Compositor)
                (view View)
                (fly Fly)
                (settings Settings))
   (→ Unit)
   (let* ((surface ((● gpu current-texture))) (w (● surface width)) (h (● surface height))
-         (frame (scene-frame (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
-                             (i64->i32 (● settings samples)) (fly-exposure fly))))
-    (set! (● frame cascade) (● view cascade))
-    (api:present-render! renderer frame compositor surface)))
+         (frame (scene (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
+                       (i64->i32 (● settings samples))
+                       (fly-exposure fly)
+                       (Filmic)
+                       (● view sky)
+                       (● view sun)
+                       (list (new Draw
+                               (mesh (● view mesh))
+                               (bones (list identity-bone))
+                               (frames (list 0)))))))
+    (api:present-render! renderer (Scene-cascade-set frame (● view cascade)) surface)))
 
 (define (timed (out OutputPort) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
@@ -219,20 +227,41 @@
       (if (string=? (described settings) (described first-settings))
           ""
           (described settings)))
-     (match (● replacing second) ((Some sky) (api:set-sky! renderer sky (Filmic)))
-            (_ (when (none? view) (api:set-sky! renderer (daylight gpu 1) (Filmic)))))
-     (match (● replacing first)
-       ((Some h)
-        (api:use-model! renderer h)
-        (match view ((Some old) (api:delete-model! renderer (● old scene))) (_ (unit)))
-        (let* ((bounds (api:model-bounds renderer h))
-               (over (Fly-stops-set (fly-over (● bounds first) (● bounds second)) (● fly stops))))
-          (new Pair (first (Some (new View (scene h) (cascade -1))))
-               (second (match eye ((Some pos) (fly-at over pos)) (_ over))))))
-       ((None) (new Pair (first view) (second fly)))))
+     (let ((sky (lit-by gpu renderer view (● replacing second))))
+       (match (● replacing first)
+         ((Some h)
+          (match view ((Some old) (api:delete-mesh! renderer (● old mesh))) (_ (unit)))
+          (let* ((bounds (api:mesh-bounds renderer h))
+                 (over (Fly-stops-set (fly-over (● bounds first) (● bounds second)) (● fly stops))))
+            (new Pair
+              (first
+               (Some (new View (mesh h) (sky (● sky first)) (sun (● sky second)) (cascade -1))))
+              (second (match eye ((Some pos) (fly-at over pos)) (_ over))))))
+         ((None)
+          (new Pair
+            (first (within view
+                           (lambda (v)
+                             (View-sun-set (View-sky-set v (● sky first)) (● sky second)))))
+            (second fly))))))
     ((Err why)
      (say dom out why)
      (new Pair (first view) (second fly)))))
+
+;; The light a view is shown in, and its sun: the one chosen, in place of
+;; the view's; or the view's own; or daylight, for the first view.
+(define (lit-by (gpu Gpu)
+                (renderer api:Renderer)
+                (view (Option View))
+                (chosen (Option Environment)))
+  (→ (Pair EnvironmentId V3))
+  (match (new Pair (first chosen) (second view))
+    ((Pair (Some env) old)
+     (match old ((Some v) (api:delete-environment! renderer (● v sky))) ((None) (unit)))
+     (new Pair (first (api:create-environment! renderer env)) (second (● env sun))))
+    ((Pair (None) (Some v)) (new Pair (first (● v sky)) (second (● v sun))))
+    ((Pair (None) (None))
+     (let ((env (daylight gpu 1)))
+       (new Pair (first (api:create-environment! renderer env)) (second (● env sun)))))))
 
 ;; What the page says under the view, and the console with it.
 (define (say (dom Dom) (out OutputPort) (message String)) (→ Unit)
@@ -250,7 +279,7 @@
                 (out OutputPort)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option api:ModelHandle) (Option Environment)))
+  (→ (Pair (Option MeshId) (Option Environment)))
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -345,10 +374,10 @@
 
 ;; A scene, and a line saying how large it is.
 (define (loaded-scene (renderer api:Renderer) (out OutputPort)
-                      (read (Fn (List String) → (List Bytes))) (path String)) (→ api:ModelHandle)
+                      (read (Fn (List String) → (List Bytes))) (path String)) (→ MeshId)
                       (let* ((h (api:create-scene-node! renderer read (ModelNode path)))
-                             (n (api:model-counts renderer h))
-                             (bounds (api:model-bounds renderer h)))
+                             (n (api:mesh-counts renderer h))
+                             (bounds (api:mesh-bounds renderer h)))
                         (write-line out
                                     (string-append "scene: "
                                                    (show (● n first))
@@ -390,8 +419,7 @@
                 (settings Settings)
                 (save (Fn Settings → Unit)))
   (→ Unit)
-  (let* ((compositor (make-compositor gpu (● ((● gpu request-device)) format)))
-         (renderer (api:make-renderer gpu (page-renderer-config fetch picker)))
+  (let* ((renderer (api:make-renderer gpu (page-renderer-config fetch picker)))
          (outside (fly-over (list -1.0 -1.0 -1.0) (list 1.0 1.0 1.0)))
          (address ((● fetch page-address))))
     (match (match (query-files address)
@@ -407,4 +435,4 @@
                       files
                       (query-eye address))))
       ((Pair view fly)
-       (view-loop gpu renderer dom picker events fetch out compositor save view fly settings)))))
+       (view-loop gpu renderer dom picker events fetch out save view fly settings)))))

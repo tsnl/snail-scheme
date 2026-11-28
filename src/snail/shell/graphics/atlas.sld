@@ -9,8 +9,11 @@
 ;; the rest of its state:
 ;;
 ;;   (let ((atlas (atlas-pictures atlas encoder pictures)))   ; compose the new ones
-;;     (draw-quads pass quads view quad-list)                 ; quads over (● atlas texture)
+;;     (atlas-slot atlas key)                                  ; where a picture is
 ;;     ...)
+;;
+;; A page is an image a material may show, each slot a region its frames
+;; name, as a sprite's cells are.
 ;;
 ;; A slot keeps a transparent texel around its picture, so nearest
 ;; sampling at its edge never reads a neighbour. Slots are placed on
@@ -28,7 +31,6 @@
    make-atlas
    atlas-pictures next-picture compose-picture! release-atlas
    atlas-slot
-   slot-region
    atlas-url)
   (import
    (snail core base)
@@ -131,17 +133,6 @@
 
     (define (atlas-slot (atlas Atlas) (key I32)) (→ (Option Slot))
       (table-ref (● atlas slots) (show key)))
-
-    ;; A region of a slot as a quad's page and region.
-
-    (define (slot-region (slot Slot) (region Rect)) (→ (Pair I32 Vec4f))
-      (new Pair
-        (first (● slot page))
-        (second (new Vec4f
-                  (x (i32->f32 (+ (● slot x) (● region x))))
-                  (y (i32->f32 (+ (● slot y) (● region y))))
-                  (z (i32->f32 (● region width)))
-                  (w (i32->f32 (● region height)))))))
 
     ;; The next slot for a picture, a texel in from its padded corner, or
     ;; None when the pages are full.

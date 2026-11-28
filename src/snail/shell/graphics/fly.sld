@@ -180,7 +180,7 @@
           (z (f64->f32 (+ (● fly z) (list-ref forward 2)))))))
 
     (define (fly-camera (fly Fly) (aspect F64)) (→ Camera3D)
-      (camera-3d (fly-eye fly) (fly-target fly) (Pinhole fly-fov) aspect 1.0))
+      (camera-3d (fly-eye fly) (fly-target fly) (Pinhole fly-fov) aspect))
 
     ;; Two to the stops.
     (define (fly-exposure (fly Fly)) (→ F32)

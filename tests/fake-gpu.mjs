@@ -17,6 +17,7 @@ export function fakeGpu() {
     limits: {maxStorageBufferBindingSize: 128 * 1024 * 1024},
     createBuffer: object, createTexture: object, createSampler: object, createShaderModule: object,
     createComputePipeline: object, createRenderPipeline: object, createBindGroup: object,
+    createBindGroupLayout: object, createPipelineLayout: object,
     createCommandEncoder: () => ({beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}, copyTextureToBuffer() {},
                                   copyTextureToTexture() {}, finish: () => ({})}),
     queue: {

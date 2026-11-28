@@ -40,9 +40,11 @@ try {
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
   const {trace: clip, image: rendered} = await captureFrame(browser);
   const headers = clip.trimEnd().split('\n').map(line => JSON.parse(line)).filter(line => typeof line === 'object');
-  assert.ok(headers.some(c => c.op === 'createModel' && c.bytes.length >= 2 && c.bytes[1] > 0));
-  assert.ok(headers.some(c => c.op === 'setEnvironment' && c.bytes[0] > 0));
-  assert.ok(headers.some(c => c.op === 'render' && c.args.samples === 4));
+  // The mesh's layout and its buffer, the environment's baked light, and
+  // each frame's scene, the 4x MSAA one among them, as one block each.
+  assert.ok(headers.some(c => c.op === 'createMesh' && c.bytes.length >= 2 && c.bytes[1] > 0));
+  assert.ok(headers.some(c => c.op === 'createEnvironment' && c.bytes[0] > 0));
+  assert.ok(headers.some(c => c.op === 'render' && c.bytes.length === 1 && c.bytes[0] > 0));
   const trace = join(dir, 'viewer.jsonl');
   await writeFile(trace, clip);
   server.closeAllConnections();
@@ -52,7 +54,7 @@ try {
   await assertMatches(rendered, await readFile(png));
   // A bounded replay leaves the next header unread. An unbounded replay of
   // the same stream must actually encounter the truncated binary command.
-  await writeFile(trace, clip + '{"v":1,"op":"createModel","args":{"id":27},"bytes":[9]}\n');
+  await writeFile(trace, clip + '{"v":1,"op":"createMesh","args":{"id":27,"shares":-1},"bytes":[9]}\n');
   const play = count => run(cli, ['run', '--target', 'node', 'tools/render.scm', 'replay=' + trace,
     ...(count === undefined ? [] : ['commands=' + count]), 'output=' + png], {cwd: root});
   await play(headers.length);

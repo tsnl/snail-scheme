@@ -3,7 +3,8 @@
 ;; is drawn. A sheet's own library says which cells each motion uses and in
 ;; which order the sheet draws its headings; this library picks the heading
 ;; a viewer should see and the cell a strip shows at a moment, which a
-;; quad then shows (`(snail shell graphics quad)`).
+;; material frame then shows: its region the cell
+;; (`(snail shell graphics forward scene)`).
 (define-library (snail shell sprite)
   (export
    Strip

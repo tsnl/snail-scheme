@@ -1,4 +1,4 @@
-;; WGSL programs shared by the raster, tensor and splat libraries.
+;; WGSL programs shared by the graphics, tensor and splat libraries.
 (generate-library (snail shell graphics shaders)
                   (import
                    (snail core base)
@@ -10,17 +10,8 @@
                                             (first "blit-shader")
                                             (second (link-file "blit.wgsl.scm")))
                                           (new Pair
-                                            (first "quad-shader")
-                                            (second (link-file "quad.wgsl.scm")))
-                                          (new Pair
                                             (first "atlas-shader")
                                             (second (link-file "atlas.wgsl.scm")))
-                                          (new Pair
-                                            (first "lighting-shader")
-                                            (second (link-file "lighting.wgsl.scm")))
-                                          (new Pair
-                                            (first "raster-shader")
-                                            (second (link-file "raster.wgsl.scm")))
                                           (new Pair
                                             (first "tone-shader")
                                             (second (link-file "tone.wgsl.scm")))

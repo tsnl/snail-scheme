@@ -1,15 +1,8 @@
-;; Meshes as tables: one geometry table holding every shape's vertices and
-;; indices, an instance table of `Pod` records, and an indexed draw for
-;; each shape, starting at its own first instance. A pipeline that draws
-;; them takes two vertex buffers, `mesh-buffers`: vertices, then
-;; instances. The geometry's buffers are made and written once; a batch's
-;; are made when it changes, and destroyed with `release-batch`.
+;; The unit shapes low-poly scenes are built from, and each as a glTF
+;; primitive the forward renderer draws: a shape's own vertices, so its
+;; faces shade flat, then its triangles' indices.
 ;;
-;;   (let* ((geometry (make-geometry))
-;;          (batch (upload-batch "terrain"
-;;                               (meshes (list (new Pair (first (Box)) (second instance)) ...)))))
-;;     (set-pipeline pass pipeline)
-;;     (draw-meshes pass geometry batch))
+;;   (create-mesh! r (shape-gltf (Box) materials 0) (lambda (_) (Nil)) (None) (None))
 (define-library (snail shell graphics mesh)
   (export
    Mesh
@@ -20,35 +13,27 @@
    Tile
    Tetrahedron
    Octahedron
-   Upright
    Geometry
    geometry
    all-meshes
    mesh-index
    MeshVertex
-   Instance
-   Meshes
-   meshes
-   mesh-buffers
-   MeshGeometry
-   make-geometry
-   MeshBatch
-   upload-batch
-   release-batch
-   draw-meshes)
+   ShapeData
+   shape-data
+   shape-gltf)
   (import
-   (snail shell wire)
    (snail core base)
    (snail shell math)
-   (snail shell gpu)
-   (snail shell graphics pod))
+   (snail shell wire)
+   (snail shell graphics pod)
+   (snail shell graphics gltf))
   (begin
 
     ;; ---- Shapes ----
 
     ;; Each stands on y = 0 within the unit cell around the origin: a box,
     ;; a square pyramid, a hexagonal prism, a sphere, a flat tile, a
-    ;; tetrahedron, an octahedron, and an upright unit square facing +z.
+    ;; tetrahedron and an octahedron.
     (enum Mesh
       (Box)
       (Pyramid)
@@ -57,11 +42,10 @@
       (Tile)
       (Tetrahedron)
       (Octahedron)
-      (Upright)
       (deriving Serialize Deserialize))
 
     (define all-meshes (→ (List Mesh))
-      (list (Box) (Pyramid) (Prism) (Sphere) (Tile) (Tetrahedron) (Octahedron) (Upright)))
+      (list (Box) (Pyramid) (Prism) (Sphere) (Tile) (Tetrahedron) (Octahedron)))
 
     (define (mesh-index (mesh Mesh)) (→ I64)
       (match mesh
@@ -71,8 +55,7 @@
         ((Sphere) 3)
         ((Tile) 4)
         ((Tetrahedron) 5)
-        ((Octahedron) 6)
-        ((Upright) 7)))
+        ((Octahedron) 6)))
 
     ;; ---- Geometry ----
 
@@ -228,145 +211,63 @@
                       (list 5 1 2)
                       (list 5 2 3)
                       (list 5 3 4)
-                      (list 5 4 1))))
-        ((Upright)
-         (face (list (point -0.5 0.0 0.0)
-                     (point 0.5 0.0 0.0)
-                     (point 0.5 1.0 0.0)
-                     (point -0.5 1.0 0.0))))))
+                      (list 5 4 1))))))
 
-    ;; Where each shape's triangles lie in the geometry table.
-    (record Span
-      ((first-index I32)
-       (count I32)
-       (base-vertex I32)))
 
-    (define table (→ (List Geometry)) (map geometry all-meshes))
-
-    (define spans
-      (→ (List Span))
-      (reverse (● (fold-left (lambda (placed shape)
-                               (let ((at (● placed second)))
-                                 (new Pair
-                                   (first (Cons (new Span
-                                                  (first-index (● at first))
-                                                  (count (i64->i32 (length (● shape indices))))
-                                                  (base-vertex (● at second)))
-                                                (● placed first)))
-                                   (second (new Pair
-                                             (first (+ (● at first)
-                                                       (i64->i32 (length (● shape indices)))))
-                                             (second (+ (● at second)
-                                                        (i64->i32
-                                                         (length (● shape vertices))))))))))
-                             (new Pair (first (Nil)) (second (new Pair (first 0) (second 0))))
-                             table)
-                  first)))
-
-    ;; ---- Instances ----
-
-    ;; Where an instance is and its yaw, its scale and glow, its color, where
-    ;; it was and 1 when it turns to face the camera, and its metalness and
-    ;; roughness.
-    (record Instance
-      ((place Vec4f)
-       (scale Vec4f)
-       (color Vec4f)
-       (from Vec4f)
-       (material Vec2f))
-      (deriving Pod))
-
-    ;; CPU-known ranges for one indexed draw per shape.
-    (record DrawArgs
-      ((index-count I32)
-       (instance-count I32)
-       (first-index I32)
-       (base-vertex I32)
-       (first-instance I32)))
-
-    ;; A batch's instances packed, grouped by shape, and its draws.
-    (record Meshes
-      ((instances Bytes)
-       (draws (List DrawArgs))))
-
-    (define (meshes (items (List (Pair Mesh Instance)))) (→ Meshes)
-      (let ((groups (map (lambda (mesh) (of-mesh mesh items)) all-meshes)))
-        (new Meshes
-          (instances (pack instance-shape (concatenate groups)))
-          (draws (draw-list groups spans 0)))))
-
-    (define (of-mesh (mesh Mesh) (items (List (Pair Mesh Instance)))) (→ (List Instance))
-      (map (lambda (item) (● item second))
-           (filter (lambda (item) (= (mesh-index (● item first)) (mesh-index mesh))) items)))
-
-    (define (draw-list (groups (List (List Instance))) (spans (List Span)) (first I32))
-      (→ (List DrawArgs))
-      (match (new Pair (first groups) (second spans))
-        ((Pair (Cons group groups) (Cons span spans))
-         (let ((count (i64->i32 (length group))))
-           (Cons (new DrawArgs
-                   (index-count (● span count))
-                   (instance-count count)
-                   (first-index (● span first-index))
-                   (base-vertex (● span base-vertex))
-                   (first-instance first))
-                 (draw-list groups spans (+ first count)))))
-        (_ (Nil))))
-
-    ;; ---- Drawing ----
+    ;; ---- As glTF ----
 
     (define vertex-shape (→ (Shape MeshVertex)) (shape))
-    (define instance-shape (→ (Shape Instance)) (shape))
     (define index-shape (→ (Shape I32)) (shape))
 
-    ;; Vertices at locations 0 to 2, instances from 3.
-    (define mesh-buffers
-      (→ (List VertexBufferLayout))
-      (list (vertex-layout vertex-shape (PerVertex) 0)
-            (vertex-layout instance-shape (PerInstance) 3)))
+    (define (attribute (at I64) (step I64) (width I64) (component I64) (count I64)) (→ Attribute)
+      (new Attribute
+        (offset at)
+        (stride step)
+        (width width)
+        (component component)
+        (normalized #f)
+        (count count)))
 
-    ;; The shapes' vertices and indices, on the device.
-    (record MeshGeometry
-      ((vertices GpuBuffer)
-       (indices GpuBuffer)))
+    ;; A shape's vertices then its indices, placed from `start` in a glTF's
+    ;; buffer, and the primitive that draws them with material `material`.
+    (record ShapeData
+      ((bytes Bytes)
+       (primitive Primitive)))
 
-    (define (make-geometry (gpu Gpu)) (→ MeshGeometry)
-      (new MeshGeometry
-        (vertices (filled gpu "mesh/geometry/vertices"
-                          (pack vertex-shape (concatenate (map (lambda (g) (● g vertices)) table)))
-                          (Vertex)))
-        (indices (filled gpu "mesh/geometry/indices"
-                         (pack index-shape (concatenate (map (lambda (g) (● g indices)) table)))
-                         (Index)))))
+    (define (shape-data (mesh Mesh) (start I64) (material I64)) (→ ShapeData)
+      (let* ((g (geometry mesh))
+             (v (pack vertex-shape (● g vertices)))
+             (n (length (● g vertices)))
+             (normals (● (list-ref (● vertex-shape layout fields) 1) offset)))
+        (new ShapeData
+          (bytes (array-append v (pack index-shape (● g indices))))
+          (primitive (new Primitive
+                       (positions (attribute start (stride vertex-shape) 3 5126 n))
+                       (normals (Some (attribute (+ start normals) (stride vertex-shape) 3 5126 n)))
+                       (uvs (None))
+                       (tangents (None))
+                       (joints (None))
+                       (weights (None))
+                       (indices (Some (attribute (+ start (array-length v))
+                                                 4
+                                                 1
+                                                 5125
+                                                 (length (● g indices)))))
+                       (material material)
+                       (low (list -0.5 0.0 -0.5))
+                       (high (list 0.5 1.0 0.5)))))))
 
-    ;; Only the instances cross to the device. The CPU already has the draw ranges.
-    (record MeshBatch
-      ((instances GpuBuffer)
-       (draws (List DrawArgs))))
-    (define (upload-batch (gpu Gpu) (label String) (batch Meshes)) (→ MeshBatch)
-      (new MeshBatch
-        (instances (filled gpu (string-append label "/instances") (● batch instances) (Vertex)))
-        (draws (filter (lambda (d) (> (● d instance-count) 0)) (● batch draws)))))
-    (define (release-batch (gpu Gpu) (batch MeshBatch)) (→ Unit)
-      ((● gpu destroy) (BufferObject (● batch instances))))
-    (define (draw-meshes (gpu Gpu) (pass GpuRenderPass) (geometry MeshGeometry) (batch MeshBatch))
-      (→ Unit)
-      (unless (null? (● batch draws))
-        ((● gpu set-vertex-buffer) pass 0 (● geometry vertices) 0)
-        ((● gpu set-vertex-buffer) pass 1 (● batch instances) 0)
-        ((● gpu set-index-buffer) pass (● geometry indices) (Uint32Index) 0)
-        (for-each (lambda (d) ((● gpu draw-indexed) pass (● d index-count) (● d instance-count)
-                               (● d first-index) (● d base-vertex) (● d first-instance)))
-                  (● batch draws))))
-
-    ;; A buffer holding `bytes`, at least a word.
-    (define (filled (gpu Gpu) (label String) (bytes Bytes) (usage BufferUsage))
-      (→ GpuBuffer)
-      (let ((buffer ((● gpu create-buffer) (new BufferDescriptor
-                                             (label label)
-                                             (size (i64->i32 (max 4 (array-length bytes))))
-                                             (usage (list usage (CopyDst)))))))
-        ((● gpu write-buffer) buffer 0 bytes)
-        buffer))
-
-    ))
+    ;; A glTF of the shape alone, drawn with `materials`' `material`.
+    (define (shape-gltf (mesh Mesh) (materials (List Material)) (material I64)) (→ Gltf)
+      (let ((d (shape-data mesh 0 material)))
+        (new Gltf
+          (buffers (list (new Buffer (source (DataSource (● d bytes))) (start 0)
+                              (length (array-length (● d bytes))))))
+          (size (array-length (● d bytes)))
+          (images (Nil))
+          (materials materials)
+          (placed (list (new Placed
+                          (node -1)
+                          (matrix
+                           (list 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0))
+                          (primitive (● d primitive))))))))))

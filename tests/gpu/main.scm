@@ -5,7 +5,7 @@
 ;; texture into a buffer that is read back, and decodes a two-texel PNG,
 ;; read back the same way. A second frame draws again with the objects the
 ;; first made.
-;; Then an atlas's picture is drawn as quads, and the checks that need
+;; Then an atlas's picture is read back as a PNG, and the checks that need
 ;; only a device run, including the tensor and splat readbacks. The page
 ;; reads its own index.html as bytes, and a file it lacks fails; the last
 ;; frame's work is waited for. tests/browser/gpu.mjs checks what it prints.
@@ -18,7 +18,6 @@
  (snail shell gpu)
  (snail shell graphics pod)
  (snail shell graphics atlas)
- (snail shell graphics quad)
  (only (snail shell fetch) Fetch fetch-bytes)
  (gpu-test shaders)
  (gpu-test device)
@@ -141,9 +140,8 @@
       (first ((● gpu read-buffer) readback 0 16))
       (second ((● gpu read-buffer) readback 1024 8)))))
 
-;; The two texels composed into an atlas with red swapped for blue, then
-;; drawn as two quads across a 4x2 texture: blue on the left, green on the
-;; right. The picture also reads back as a PNG data URL.
+;; The two texels composed into an atlas with red swapped for blue: blue
+;; on the left, green on the right.
 
 (define two-texel-picture
   (→ Picture)
@@ -160,49 +158,12 @@
                       (y 0)
                       (swaps (list (new Pair (first 16711680) (second 255))))))))))
 
-(define (texel-quad (atlas Atlas) (column I32) (x F32)) (→ Quad)
-  (match (atlas-slot atlas 1)
-    ((Some slot)
-     (let ((place (slot-region slot (new Rect (x column) (y 0) (width 1) (height 1)))))
-       (new Quad
-         (center (new Vec2f (x x) (y 1.0)))
-         (size (new Vec2f (x 2.0) (y 2.0)))
-         (angle 0.0)
-         (page (● place first))
-         (region (● place second))
-         (color (new Vec4f (x 1.0) (y 1.0) (z 1.0) (w 1.0))))))
-    ((None) (panic "the picture has no slot"))))
-
-(define (quads-frame (gpu Gpu)) (→ (Pair Bytes String))
+;; The picture as a PNG data URL, read back from the atlas.
+(define (picture-url (gpu Gpu)) (→ String)
   (let* ((encoder ((● gpu create-command-encoder)))
-         (atlas (atlas-pictures gpu (make-atlas gpu "test" 16 1) encoder (list two-texel-picture)))
-         (target (texture-named gpu "quads" 4 2))
-         (readback (buffer-named gpu "quads-readback" 512 (list (MapRead) (CopyDst))))
-         (pass ((● gpu begin-render-pass) encoder
-                (new RenderPassDescriptor
-                  (colors (list (Some (new ColorAttachment (resolve (None))
-                                           (view (view-of gpu target 1))
-                                           (load (Clear (new Color
-                                                          (red 0.0)
-                                                          (green 0.0)
-                                                          (blue 0.0)
-                                                          (alpha 0.0))))
-                                           (store #t)))))
-                  (depth (None))))))
-    (draw-quads gpu pass
-                (make-quads gpu "test" (Rgba8Unorm) (● atlas texture))
-                (new View2D
-                  (center (new Vec2f (x 2.0) (y 1.0)))
-                  (extent (new Vec2f (x 4.0) (y 2.0)))
-                  (pixels (new Vec2f (x 4.0) (y 2.0))))
-                (list (texel-quad atlas 0 1.0) (texel-quad atlas 1 3.0)))
-    ((● gpu end-pass) pass)
-    ((● gpu copy-texture-to-buffer) encoder (whole-texture target) readback 0 256 4 2)
+         (atlas (atlas-pictures gpu (make-atlas gpu "test" 16 1) encoder (list two-texel-picture))))
     ((● gpu submit) (list ((● gpu finish) encoder)))
-    (let ((texels ((● gpu read-buffer) readback 0 16)))
-      (new Pair
-        (first texels)
-        (second (atlas-url gpu atlas 1 (new Rect (x 0) (y 0) (width 2) (height 1))))))))
+    (atlas-url gpu atlas 1 (new Rect (x 0) (y 0) (width 2) (height 1)))))
 
 ;; ---- Files and waits ----
 
@@ -228,9 +189,7 @@
       (write-line out (string-append "image: " (texels (● first-frame second)))))
     (let ((second-frame (frame gpu p)))
       (write-line out (string-append "again: " (texels (● second-frame first)))))
-    (let ((quads (quads-frame gpu)))
-      (write-line out (string-append "quads: " (texels (● quads first))))
-      (write-line out (string-append "url: " (● quads second))))
+    (write-line out (string-append "url: " (picture-url gpu)))
     (device-checks gpu out resources)
     (tensor-checks gpu out)
     (splat-checks gpu out)

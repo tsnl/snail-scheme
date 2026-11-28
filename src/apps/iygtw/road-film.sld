@@ -11,13 +11,14 @@
    (snail shell graphics pod)
    (only (snail shell graphics animation) v4)
    (snail shell graphics kernel)
+   (only (snail shell graphics scene) FieldId)
    (prefix (snail shell graphics renderer) api:)
    (apps iygtw soil)
    (apps iygtw soil-shader))
   (begin
     (record RoadFilm
       ((renderer api:Renderer)
-       (model api:ModelHandle)
+       (field FieldId)
        (west F64)
        (north F64)
        (cols I64)
@@ -47,7 +48,6 @@
             (loop (+ i 1))))
         (filter (lambda (i) (array-ref road i)) (iota (array-length road)))))
     (define (road-film (renderer api:Renderer)
-                       (model api:ModelHandle)
                        (ground Terrain)
                        (surfaces Bytes))
       (→ RoadFilm)
@@ -56,11 +56,9 @@
              (rows (quotient (+ 3 (● ground rows)) 4))
              (west (i64->f64 (● ground west))) (north (i64->f64 (● ground north)))
              (frame (floats west north (/ 0.25 (i64->f64 cols)) (/ 0.25 (i64->f64 rows))))
-             (plane (api:material-image! renderer
-                                         model
-                                         (i64->i32 (* 64 cols))
-                                         (i64->i32 (* 64 rows))
-                                         frame))
+             (field
+              (api:create-field! renderer (i64->i32 (* 64 cols)) (i64->i32 (* 64 rows)) frame))
+             (plane (api:field-plane renderer field))
              (data (storage-buffer gpu "road/stamps" 1048576 (list (CopyDst))))
              (module ((● gpu create-shader-module)
                       (new ShaderModuleDescriptor (label "road/film") (code mud-shader))))
@@ -73,7 +71,7 @@
         ((● gpu destroy) (ModuleObject module))
         (new RoadFilm
           (renderer renderer)
-          (model model)
+          (field field)
           (west west)
           (north north)
           (cols cols)
@@ -173,8 +171,8 @@
                    ((● gpu dispatch-workgroups) pass 8 8 (i64->i32 count))
                    ((● gpu end-compute-pass) pass)
                    ((● gpu submit) (list ((● gpu finish) encoder)))
-                   (api:capture-material-tiles! (● m renderer)
-                                                (● m model)
-                                                64
-                                                (● m cols)
-                                                jobs)))))))))))
+                   (api:capture-field-tiles! (● m renderer)
+                                             (● m field)
+                                             64
+                                             (● m cols)
+                                             jobs)))))))))))

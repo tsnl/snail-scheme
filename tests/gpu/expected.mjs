@@ -10,17 +10,19 @@ export const pageLines = [
   'target: 255 0 0 255 255 0 0 255 255 0 0 255 255 0 0 255',
   'image: 255 0 0 255 0 255 0 255',
   'again: 255 0 0 255 255 0 0 255 255 0 0 255 255 0 0 255',
-  'quads: 0 0 255 255 0 0 255 255 0 255 0 255 0 255 0 255',
 ];
 
 export const deviceLines = [
   'forward: opaque, masked camera and cascade depth, sorted blend, indirect occlusion and float-to-BGRA presentation',
   'decoded: 255 0 0 255 0 255 0 255',
-  'scene: 230 3 3 255 230 3 3 255 153 153 153 255 153 153 153 255',
-  // The same light through Hable's curve and sRGB encoding: the grey
+  // Two tiles at an exposure of 0.6: one glowing red, its own color, so
+  // 0.6 under the neutral curve's knee is 153; one white in the furnace,
+  // a little darker for the light its surface reflects instead.
+  'scene: 153 0 0 255 153 0 0 255 149 149 149 255 149 149 149 255',
+  // The same light through Hable's curve and sRGB encoding: the red
   // tile's 0.6 is 159, as the curve computed by hand gives.
-  'filmic: 186 0 0 255 186 0 0 255 159 159 159 255 159 159 159 255',
-  'photographic: 216 49 49 255 216 49 49 255 194 194 194 255 194 194 194 255',
+  'filmic: 159 0 0 255 159 0 0 255 158 158 158 255 158 158 158 255',
+  'photographic: 194 15 15 255 194 15 15 255 193 193 193 255 193 193 193 255',
   'squares: 1 4 9 16 10000',
   'water normals: 1 1 1 1',
   // An exclusive scan of i mod 3 over three levels of tiles, checked at

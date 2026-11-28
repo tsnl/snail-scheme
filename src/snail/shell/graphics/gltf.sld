@@ -19,6 +19,7 @@
 (define-library (snail shell graphics gltf)
   (export
    Gltf
+   default-material
    Buffer
    Source
    FileSource
