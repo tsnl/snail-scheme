@@ -65,12 +65,44 @@ impl Foot {
     }
 }
 
+// Shape ratios describe a game character. Effective mass uses a segment-volume
+// approximation. Uniform scale s gives mass proportional to s³ and inertia to s⁵.
+#[derive(Clone, Copy)]
+struct Proportions {
+    leg: f64,
+    torso: f64,
+    breadth: f64,
+    arms: f64,
+}
+
+impl Proportions {
+    const STANDARD: Self = Self {
+        leg: 1.0,
+        torso: 1.0,
+        breadth: 1.0,
+        arms: 1.0,
+    };
+
+    fn mass(self) -> f64 {
+        MASS * (0.32 * self.leg + 0.53 * self.torso + 0.15 * self.arms) * self.breadth.powi(2)
+    }
+
+    fn inertia(self) -> Vector {
+        let vertical =
+            0.45 * self.leg.powi(2) + 0.45 * self.torso.powi(2) + 0.10 * self.arms.powi(2);
+        let side = self.breadth.powi(2);
+        let pitch = 6.05 * vertical + 1.05 * side;
+        Vector::new(pitch, 2.1 * side, pitch) * (self.mass() / MASS)
+    }
+}
+
 struct Walker {
     world: PhysicsWorld,
     pelvis: RigidBodyHandle,
     feet: [Foot; 2],
     friction: f64,
     field: Field,
+    proportions: Proportions,
 }
 
 fn terrain_mesh(field: &Field) -> SharedShape {
@@ -89,46 +121,59 @@ fn terrain_mesh(field: &Field) -> SharedShape {
 }
 
 impl Walker {
-    fn new(field: Field, mesh: SharedShape, friction: f64, hip_height: f64) -> Self {
+    fn new(
+        field: Field,
+        mesh: SharedShape,
+        friction: f64,
+        hip_height: f64,
+        proportions: Proportions,
+    ) -> Self {
         let mut world = PhysicsWorld::default();
         world.integration_parameters.dt = DT;
         let pelvis = world.insert_body(
             RigidBodyBuilder::dynamic()
                 .additional_mass_properties(MassProperties::new(
                     Vector::ZERO,
-                    MASS,
-                    Vector::new(7.1, 2.1, 7.1),
+                    proportions.mass(),
+                    proportions.inertia(),
                 ))
                 .translation(Vector::Y * (height(&field, 0.0, 0.0) + hip_height))
                 .can_sleep(false),
         );
         world.insert_collider(
-            ColliderBuilder::capsule_y(0.23, 0.14).mass(0.0),
+            ColliderBuilder::capsule_y(0.23 * proportions.torso, 0.14 * proportions.breadth)
+                .mass(0.0),
             Some(pelvis),
         );
         world.insert_collider(ColliderBuilder::new(mesh), None);
         Self {
             world,
             pelvis,
-            feet: [Foot::new(0.10, &field), Foot::new(-0.10, &field)],
+            feet: [
+                Foot::new(0.10 * proportions.breadth, &field),
+                Foot::new(-0.10 * proportions.breadth, &field),
+            ],
             friction,
             field,
+            proportions,
         }
     }
 
-    fn support(&self) -> Option<(Vector, Vector)> {
+    fn can_support(&self, foot: &Foot) -> bool {
         let com = self.world.bodies[self.pelvis].center_of_mass();
+        let p = foot.position;
+        foot.planted
+            && p.x.abs() <= 12.0
+            && p.z.abs() <= 12.0
+            && (p - com).length() < 1.17 * self.proportions.leg
+            && com.y > p.y + 0.45 * self.proportions.leg
+    }
+
+    fn support(&self) -> Option<(Vector, Vector)> {
         let mut soles = self
             .feet
             .iter()
-            .filter(|foot| {
-                let p = foot.position;
-                foot.planted
-                    && p.x.abs() <= 12.0
-                    && p.z.abs() <= 12.0
-                    && (p - com).length() < 1.17
-                    && com.y > p.y + 0.45
-            })
+            .filter(|foot| self.can_support(foot))
             .map(|foot| foot.position);
         let first = soles.next()?;
         Some((first, soles.next().unwrap_or(first)))
@@ -138,7 +183,8 @@ impl Walker {
         for _ in 0..4 {
             if let Some((first, last)) = self.support() {
                 let body = &mut self.world.bodies[self.pelvis];
-                let (share, force, ankle) = support_wrench(body, first, last, drive, self.friction);
+                let (share, force, ankle) =
+                    support_wrench(body, first, last, drive, self.friction, self.proportions);
                 // Each sole gets its own triangle normal and fraction of the
                 // support load, including when the soles straddle a ledge.
                 for (contact, weight) in [(first, 1.0 - share), (last, share)] {
@@ -173,15 +219,22 @@ fn friction_cone(force: Vector, normal: Vector, friction: f64) -> Vector {
     normal * load + (force - normal * load).clamp_length_max(friction * load)
 }
 
-fn ankle_moment(excess: Vector, face: Vector, load: f64, friction: f64) -> Vector {
+fn ankle_moment(excess: Vector, face: Vector, load: f64, friction: f64, p: Proportions) -> Vector {
     let facing = Vector::new(face.x, 0.0, face.z).normalize_or(Vector::Z);
     let across = Vector::Y.cross(facing);
-    across * excess.dot(across).clamp(-0.155 * load, 0.155 * load)
-        + facing * excess.dot(facing).clamp(-0.075 * load, 0.075 * load)
-        + Vector::Y
+    across
+        * excess
+            .dot(across)
+            .clamp(-0.155 * load * p.leg, 0.155 * load * p.leg)
+        + facing
             * excess
-                .y
-                .clamp(-0.08 * friction * load, 0.08 * friction * load)
+                .dot(facing)
+                .clamp(-0.075 * load * p.breadth, 0.075 * load * p.breadth)
+        + Vector::Y
+            * excess.y.clamp(
+                -0.08 * friction * load * p.breadth,
+                0.08 * friction * load * p.breadth,
+            )
 }
 
 fn support_wrench(
@@ -190,10 +243,12 @@ fn support_wrench(
     last: Vector,
     drive: Drive,
     friction: f64,
+    proportions: Proportions,
 ) -> (f64, Vector, Vector) {
     let com = body.center_of_mass();
-    let load = (MASS * (9.81 + drive.acceleration.y)).clamp(0.0, MASS * 26.0);
-    let tangent = (MASS * Vector::new(drive.acceleration.x, 0.0, drive.acceleration.z))
+    let mass = body.mass();
+    let load = (mass * (9.81 + drive.acceleration.y)).clamp(0.0, mass * 26.0);
+    let tangent = (mass * Vector::new(drive.acceleration.x, 0.0, drive.acceleration.z))
         .clamp_length_max(friction * load);
     let force = tangent + Vector::Y * load;
     let up = body.rotation() * Vector::Y;
@@ -211,7 +266,7 @@ fn support_wrench(
     let t = ((ideal - first).dot(span) / span.length_squared().max(1e-8)).clamp(0.0, 1.0);
     let contact = first + span * t;
     let excess = torque - (contact - com).cross(force);
-    let ankle = ankle_moment(excess, face, load, friction);
+    let ankle = ankle_moment(excess, face, load, friction, proportions);
 
     // At the edge of the sole, arresting rotation costs horizontal speed.
     let residual = excess - ankle;
@@ -241,12 +296,45 @@ pub extern "C" fn sample(slot: i64, index: i64, value: f64) {
 
 #[unsafe(export_name = "snail:stride/reset")]
 pub extern "C" fn reset(slot: i64, friction: f64, h: f64) {
+    install_walker(slot, friction, h, Proportions::STANDARD);
+}
+
+#[unsafe(export_name = "snail:stride/reset-shaped")]
+pub extern "C" fn reset_shaped(
+    slot: i64,
+    friction: f64,
+    h: f64,
+    leg: f64,
+    torso: f64,
+    breadth: f64,
+    arms: f64,
+) {
+    assert!(
+        [leg, torso, breadth, arms]
+            .into_iter()
+            .all(|s| s.is_finite() && s > 0.0),
+        "expected positive finite body proportions"
+    );
+    install_walker(
+        slot,
+        friction,
+        h,
+        Proportions {
+            leg,
+            torso,
+            breadth,
+            arms,
+        },
+    );
+}
+
+fn install_walker(slot: i64, friction: f64, h: f64, p: Proportions) {
     let (field, mesh) = FIELDS.with_borrow_mut(|fields| {
         let (field, mesh) = &mut fields[slot as usize];
         let shape = mesh.get_or_insert_with(|| terrain_mesh(field));
         (*field, shape.clone())
     });
-    WALK.set(Some(Walker::new(field, mesh, friction, h)));
+    WALK.set(Some(Walker::new(field, mesh, friction, h, p)));
 }
 
 #[unsafe(export_name = "snail:stride/foot")]
@@ -275,7 +363,13 @@ pub extern "C" fn push(x: f64, y: f64, z: f64) {
     WALK.with_borrow_mut(|s| {
         let w = s.as_mut().unwrap();
         let body = &mut w.world.bodies[w.pelvis];
-        let shoulder = body.center_of_mass() + body.rotation() * Vector::Y * 0.38;
+        // Rapier normally installs the collider's mass properties on the
+        // first substep. A shoulder impulse is also valid immediately at reset.
+        if body.mass() == 0.0 {
+            body.recompute_mass_properties_from_colliders(&w.world.colliders);
+        }
+        let shoulder =
+            body.center_of_mass() + body.rotation() * Vector::Y * (0.38 * w.proportions.torso);
         body.apply_impulse_at_point(Vector::new(x, y, z), shoulder, true);
     });
 }
@@ -308,6 +402,8 @@ pub extern "C" fn state(index: i64) -> f64 {
                     0.0
                 }
             }
+            19 => w.proportions.leg,
+            20..=21 => f64::from(w.can_support(&w.feet[(index - 20) as usize])),
             _ => unreachable!("unknown spatial walking observation"),
         }
     })
@@ -322,7 +418,7 @@ mod tests {
     #[test]
     fn a_command_has_no_horizontal_authority_without_support() {
         let field = [0.0; SIDE * SIDE];
-        let mut walker = Walker::new(field, terrain_mesh(&field), 0.8, 2.0);
+        let mut walker = Walker::new(field, terrain_mesh(&field), 0.8, 2.0, Proportions::STANDARD);
         walker.step(Drive {
             acceleration: Vector::new(12.0, 10.0, 8.0),
             lean: Vector::Y,
@@ -346,6 +442,57 @@ mod tests {
         assert!(foot.position.z > start.z && foot.position.y == 0.12);
         foot.place(-1.0, target, 0.0, &field);
         assert_eq!(foot.position, target);
+    }
+
+    #[test]
+    fn uniformly_scaled_bodies_obey_volume_and_inertia_scaling() {
+        let s = 1.14_f64;
+        let shaped = Proportions {
+            leg: s,
+            torso: s,
+            breadth: s,
+            arms: s,
+        };
+        assert!((shaped.mass() - MASS * s.powi(3)).abs() < 1e-10);
+        assert!((shaped.inertia() - Proportions::STANDARD.inertia() * s.powi(5)).length() < 1e-10);
+    }
+
+    #[test]
+    fn a_shove_changes_velocity_by_impulse_over_the_shaped_mass() {
+        sample(0, 0, 0.0);
+        for (breadth, arms) in [(0.85, 0.95), (1.15, 1.05)] {
+            let p = Proportions {
+                breadth,
+                arms,
+                ..Proportions::STANDARD
+            };
+            reset_shaped(0, 0.8, 0.85, p.leg, p.torso, p.breadth, p.arms);
+            push(15.0, 0.0, 0.0);
+            assert!((state(3) - 15.0 / p.mass()).abs() < 1e-10);
+            assert!((state(11) - 0.10 * breadth).abs() < 1e-10);
+            assert_eq!(state(19), 1.0);
+            WALK.with_borrow(|slot| {
+                let w = slot.as_ref().unwrap();
+                let spin = w.world.bodies[w.pelvis].angvel().z;
+                assert!((spin + 15.0 * 0.38 / p.inertia().z).abs() < 1e-10);
+            });
+        }
+    }
+
+    #[test]
+    fn leg_reach_and_sole_moments_use_the_same_shape_as_the_body() {
+        let field = [0.0; SIDE * SIDE];
+        let p = Proportions {
+            leg: 0.8,
+            breadth: 1.2,
+            ..Proportions::STANDARD
+        };
+        let short = Walker::new(field, terrain_mesh(&field), 0.8, 1.0, p);
+        let regular = Walker::new(field, terrain_mesh(&field), 0.8, 1.0, Proportions::STANDARD);
+        assert!(short.support().is_none() && regular.support().is_some());
+        let moment = ankle_moment(Vector::splat(1e5), Vector::Z, 100.0, 0.8, p);
+        assert!((moment.x - 15.5 * p.leg).abs() < 1e-10);
+        assert!((moment.z - 7.5 * p.breadth).abs() < 1e-10);
     }
 
     #[test]

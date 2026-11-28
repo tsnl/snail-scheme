@@ -5,6 +5,14 @@ header { border-bottom:1px solid #bac2b6; padding-bottom:15px; font-weight:650; 
 h1 { font:normal clamp(42px,7vw,78px)/1.05 "Instrument Serif",Georgia,serif; letter-spacing:-.055em; margin:.38em 0 .32em }
 .toolbar { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin-bottom:16px }
 .field { display:grid; gap:4px; font-size:12px; font-weight:600 }
+.body-editor { margin:0 0 14px; border-block:1px solid #bbc6b7; padding-block:9px; font-size:14px }
+.body-editor summary { width:fit-content; cursor:pointer; font-weight:600 }
+.body-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px 20px; margin:14px 0 }
+.body-field { display:grid; grid-template-columns:1fr auto; align-items:center; gap:2px 8px }
+.body-field input { grid-column:span 2; width:100%; margin:4px 0; accent-color:#385e49 }
+.body-field output { font:12px "IBM Plex Mono",ui-monospace,monospace }
+.body-buttons { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 3px }
+.body-buttons button { font-size:13px }
 select,button { font:inherit; font-size:15px; border:1px solid #a8b5a7; border-radius:5px; padding:8px 12px; color:inherit; background:#fcfaf5; cursor:pointer }
 .push { margin-left:auto; color:#f4f6ee; background:#254b41; border-color:#254b41 }
 :focus-visible { outline:3px solid #b16b26; outline-offset:3px }
@@ -14,7 +22,7 @@ select,button { font:inherit; font-size:15px; border:1px solid #a8b5a7; border-r
 .gridline,.bone { position:absolute; left:calc(50% + var(--x) * var(--m)); top:calc(73% + var(--y) * var(--m));
   width:calc(var(--len) * var(--m)); transform-origin:0 50%; transform:translateY(-50%) rotate(var(--r)); pointer-events:none }
 .gridline { height:1px; background:#81977a77 }
-.bone { --w:.07; min-width:calc(.043 * var(--m)); height:calc(var(--w) * var(--m)); border-radius:32% 45% 44% 32% / 46%; background:linear-gradient(#789980,#365f4f 75%); border:1px solid #496f58 }
+.bone { --w:.07; min-width:calc(.043 * var(--m)); height:calc(var(--w) * var(--m) * var(--breadth,1)); border-radius:32% 45% 44% 32% / 46%; background:linear-gradient(#789980,#365f4f 75%); border:1px solid #496f58 }
 .bone:before { content:""; position:absolute; width:calc(.043 * var(--m)); aspect-ratio:1; border-radius:100%; background:#cfad72; border:1px solid #65765b; left:0; top:50%; transform:translate(-40%,-50%) }
 .far { background:linear-gradient(#9daf96,#728d78); border-color:#788d77 }
 .thigh { --w:.12 } .shin { --w:.086 } .shoe { --w:.07; background:#4a5946 }

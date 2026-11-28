@@ -7,9 +7,11 @@
  (snail shell resource)
  (only (snail shell tensor) Float View param)
  (snail shell tensor eval)
+ (snail shell tensor adam)
  (snail shell game stride)
  (apps iygtw walk)
  (apps iygtw walking corpus)
+ (apps iygtw walking body)
  (apps iygtw walking control))
 
 ;; ---- Command and perturbation trials ----
@@ -70,8 +72,15 @@
               (loop (+ i 1) q (+ reward r) (+ error e) (+ style m) steady
                     (if (and (< recovery 0) (= steady 6)) (- (+ i 1) kick) recovery) e)))))))
 
-(define (fitness (w (Array F64)) (batch (List Trial))) (→ F64)
-  (let ((scores (map (lambda (t) (● (episode w t 144) reward)) batch)))
+(enum Search (Nominal) (ObserveBody) (BlindBody))
+(define (for-body (mode Search) (base (Array F64)) (v (Array F64)) (c Cycle)) (→ (Array F64))
+  (match mode ((Nominal) v)
+         ((ObserveBody) (conditioned-gains base v (● c body) #f))
+         ((BlindBody) (conditioned-gains base v (● c body) #t))))
+(define (fitness (mode Search) (base (Array F64)) (v (Array F64)) (batch (List Trial))) (→ F64)
+  (define (reward (t Trial)) (→ F64)
+    (● (episode (for-body mode base v (● t cycle)) t 144) reward))
+  (let ((scores (map reward batch)))
     (+ (* 0.75 (/ (fold-left + 0.0 scores) (i64->f64 (length scores))))
        (* 0.25 (fold-left min 1.0 scores)))))
 (define (training-batch (c Corpus) (begin I64) (n I64) (seed I64)) (→ (List Trial))
@@ -85,20 +94,44 @@
                 (level-walk clip (if (= (modulo (quotient k (● c training)) 2) 0) recorded 0.9))))))
   (concatenate (map rows (iota n))))
 
+(record Pool
+  ((real (Array Cycle))
+   (generated (Array Cycle))))
+(define (training-pool (c Corpus)) (→ Pool)
+  (let ((clips (map (lambda (i) (array-ref (● c cycles) i)) (iota (● c training)))))
+    (new Pool (real (list->array (filter (lambda (clip) (> (● clip subject) 0)) clips)))
+         (generated (list->array (filter (lambda (clip) (= (● clip subject) 0)) clips))))))
+(define (shape-batch (pool Pool) (n I64) (seed I64)) (→ (List Trial))
+  (define (pair (i I64)) (→ (List Trial))
+    (let* ((s (+ seed (* i 17449)))
+           (clips (if (and (= (modulo i 2) 1) (> (array-length (● pool generated)) 0))
+                      (● pool generated) (● pool real)))
+           (raw (array-ref clips (random-below (make-random (+ s 11239)) (array-length clips))))
+           (clip (fit-cycle raw (sample-body (+ s 37783))))
+           (speed (if (< (uniform (+ s 18181)) 0.5) (● clip speed) 0.90))
+           (site (random-below (make-random (+ s 24967)) 3)))
+      (list (trial clip site (+ s 54037) (* 28.0 (uniform (+ s 60223)))) (level-walk clip speed))))
+  (concatenate (map pair (iota n))))
+
 ;; ---- Tensor evolution strategy ----
 
 (define pop (→ I64) 18)
-(define gains (→ I64) 12)
 (define (noise (s I64)) (→ F64)
   (* (sqrt (* -2.0 (log (uniform s)))) (cos (* (* 2.0 pi) (uniform (+ s 7919))))))
-(define (cloud) (→ View)
+(define (cloud (gains I64)) (→ View)
   (+ (param "center" (list gains) (Float))
      (* (param "spread" (list gains) (Float)) (param "noise" (list pop gains) (Float)))))
 (define (draw (graph View) (center (Array F64)) (size F64) (seed I64)) (→ (List (Array F64)))
-  (let* ((spread (list 2.4 20.0 5.0 0.22 0.11 0.28 0.27 35.0 6.0 0.04 0.035 0.3))
+  (let* ((gains (array-length center)) (nominal (= gains 12))
+         (spread (if nominal (list 2.4 20.0 5.0 0.22 0.11 0.28 0.27 35.0 6.0 0.04 0.035 0.3)
+                     (array->list (make-array gains 0.15))))
          (scales (list->array (map (lambda (x) (* x size)) spread)))
-         (lower (list->array (list 0.3 18.0 2.0 0.04 0.02 0.0 0.25 40.0 4.0 -0.04 0.045 0.0)))
-         (upper (list->array (list 12.0 190.0 40.0 1.15 0.63 1.6 1.6 340.0 65.0 0.17 0.17 1.5)))
+         (lower (if nominal
+                    (list->array (list 0.3 18.0 2.0 0.04 0.02 0.0 0.25 40.0 4.0 -0.04 0.045 0.0))
+                    (make-array gains -0.65)))
+         (upper (if nominal
+                    (list->array (list 12.0 190.0 40.0 1.15 0.63 1.6 1.6 340.0 65.0 0.17 0.17 1.5))
+                    (make-array gains 0.65)))
          (random (array-generate (* gains pop) (lambda (j) (noise (+ seed j)))))
          (inputs (table-set (table-set (table-set (empty-table) "center" center) "spread" scales)
                             "noise" random))
@@ -111,16 +144,30 @@
 (record Ranked
   ((weights (Array F64))
    (score F64)))
-(define (train (out OutputPort) (c Corpus) (iterations I64) (seed I64)) (→ (Array F64))
-  (let ((graph (cloud)) (check (training-batch c 0 (● c training) (+ seed 7901))))
-    (let loop ((i 0) (center (initial-gains)) (best (initial-gains)) (record-score 0.0))
+(define (train (out OutputPort)
+               (c Corpus)
+               (iterations I64)
+               (seed I64)
+               (mode Search)
+               (base (Array F64)))
+  (→ (Array F64))
+  (let* ((pool (training-pool c))
+         (first (match mode ((Nominal) (initial-gains)) (_ (make-array response-size 0.0))))
+         (gains (array-length first)) (graph (cloud gains))
+         (check (match mode ((Nominal) (training-batch c 0 (● c training) (+ seed 7901)))
+                       (_ (shape-batch pool 24 (+ seed 7901))))))
+    (let loop ((i 0) (center first) (best first) (record-score 0.0))
       (if (= i iterations) best
-          (let* ((batch (training-batch c (* 5 i) 5 (+ seed (* i 1297))))
+          (let* ((round-seed (+ seed (* i 1297)))
+                 (batch (match mode
+                          ((Nominal) (training-batch c (* 5 i) 5 round-seed))
+                          (_ (shape-batch pool 8 round-seed))))
                  (radius (+ 0.16 (* 0.90 (- 1.0 (/ (i64->f64 i) (i64->f64 iterations))))))
                  (w (Cons center (draw graph center radius (+ seed (* 17449 i)))))
                  (ranked (list-sort (lambda (a b) (> (● a score) (● b score)))
                                     (map
-                                     (lambda (v) (new Ranked (weights v) (score (fitness v batch))))
+                                     (lambda (v)
+                                       (new Ranked (weights v) (score (fitness mode base v batch))))
                                      w)))
                  (elite (take ranked 4))
                  (next (array-generate gains (lambda (j)
@@ -130,11 +177,103 @@
                                                                     (array-ref (● r weights) j))
                                                                   elite))
                                                   4.0))))
-                 (s (if (or (= (modulo i 4) 3) (= (+ i 1) iterations)) (fitness next check) -1.0)))
+                 (s (if (or (= (modulo i 4) 3) (= (+ i 1) iterations))
+                        (fitness mode base next check)
+                        -1.0)))
             (when (>= s 0.0)
               (write-line out
                           (string-append "generation " (show (+ i 1)) " score " (f64->string s))))
             (loop (+ i 1) next (if (> s record-score) next best) (max s record-score)))))))
+
+;; ---- Paired gain perturbations ----
+
+;; Four control gains determine the action for a given body. Holding the
+;; reference, commands and push fixed, replay one small positive and negative
+;; change to each gain. The slope for a ratio weight is the slope for that
+;; gain times the corresponding body feature.
+(record Sensitivity
+  ((reward F64)
+   (slope (Array F64))))
+(define (trial-sensitivity (base (Array F64))
+                           (weights (Array F64))
+                           (blind Bool)
+                           (trial Trial)
+                           (radius F64))
+  (→ Sensitivity)
+  (let* ((b (● trial cycle body)) (local (log-gains weights b blind)))
+    (define (score (at (Array F64)))
+      (→ F64)
+      (● (episode (apply-log-gains base at) trial 144) reward))
+    (define (shift (row I64) (delta F64)) (→ F64)
+      (score (array-generate 4 (lambda (i) (+ (array-ref local i) (if (= i row) delta 0.0))))))
+    (let ((derivatives (array-generate 4 (lambda (row)
+                                           (/ (- (shift row radius) (shift row (negate radius)))
+                                              (* 2.0 radius))))))
+      (new Sensitivity (reward (score local))
+           (slope (array-generate response-size (lambda (i)
+                                                  (* (array-ref derivatives (quotient i 5))
+                                                     (body-feature b (modulo i 5) blind)))))))))
+(define (loss-gradient (rows (List Sensitivity))) (→ (Array F64))
+  (let* ((low (fold-left min 1.0 (map (lambda (r) (● r reward)) rows)))
+         (ties (length (filter (lambda (r) (= (● r reward) low)) rows)))
+         (each (/ 0.75 (i64->f64 (length rows)))) (tail (/ 0.25 (i64->f64 ties))))
+    (array-generate response-size (lambda (i)
+                                    (negate (fold-left (lambda (sum r)
+                                                         (+ sum
+                                                            (* (+ each
+                                                                  (if (= (● r reward) low)
+                                                                      tail
+                                                                      0.0))
+                                                               (array-ref (● r slope) i))))
+                                                       0.0 rows))))))
+(define (response-adam) (→ (List View))
+  (let* ((shape (list response-size)) (p (param "response" shape (Float)))
+         (g (param "loss-gradient" shape (Float))) (rate (param "rate" (Nil) (Float))))
+    (map (lambda (entry) (● entry second))
+         (adam-updates "adam"
+                       (adam 0.90 0.999 1e-8)
+                       (list (new Trained (param p) (grad g) (rate rate)))))))
+(define (gradient-train (out OutputPort)
+                        (corpus Corpus)
+                        (iterations I64)
+                        (seed I64)
+                        (mode Search)
+                        (base (Array F64)))
+  (→ (Array F64))
+  (let* ((pool (training-pool corpus)) (graph (response-adam)) (zero (make-array response-size 0.0))
+         (check (shape-batch pool 32 (+ seed 7901)))
+         (blind (match mode ((BlindBody) #t) (_ #f))))
+    (let loop ((i 0) (w zero) (m zero) (v zero) (best zero) (high -1.0))
+      (if (= i iterations) best
+          (let* ((progress (/ (i64->f64 i) (i64->f64 iterations)))
+                 (radius (- 0.09 (* 0.05 progress))) (rate (- 0.009 (* 0.0075 progress)))
+                 (batch (shape-batch pool 8 (+ seed (* i 1297))))
+                 (rows (map (lambda (t) (trial-sensitivity base w blind t radius)) batch))
+                 (bindings (zip (list "adam/step"
+                                      "adam/m/response"
+                                      "adam/v/response"
+                                      "response"
+                                      "loss-gradient"
+                                      "rate")
+                                (list (list->array (list (i64->f64 i)))
+                                      m
+                                      v
+                                      w
+                                      (loss-gradient rows)
+                                      (list->array (list rate)))))
+                 (inputs (fold-left (lambda (table kv) (table-set table (● kv first) (● kv second)))
+                                    (empty-table) bindings))
+                 (step (evaluate graph inputs)) (raw (list-ref step 3))
+                 (next (array-generate response-size
+                                       (lambda (j) (min 0.65 (max -0.65 (array-ref raw j))))))
+                 (score (if (or (= (modulo (+ i 1) 16) 0) (= (+ i 1) iterations))
+                            (fitness mode base next check)
+                            -1.0)))
+            (when (>= score 0.0)
+              (write-line out
+                          (string-append "update " (show (+ i 1)) " score " (f64->string score))))
+            (loop (+ i 1) next (list-ref step 1) (list-ref step 2)
+                  (if (> score high) next best) (max score high)))))))
 
 ;; ---- Held-out references, terrain and pushes ----
 
@@ -156,6 +295,42 @@
   (write-line out
               "subject/take\tpatch\timpulse_Ns\tupright_ticks/240\tvelocity_error_m/s\tmarker_RMS_m\trecovery_ticks\tfinal_speed_m/s")
   (for-each compare (iota (* 3 (- (array-length (● c cycles)) (● c training))))))
+(define (test-bodies) (→ (List Proportions))
+  ;; Training draws whole percentages from 85–115. The interior cases use
+  ;; half percentages; the last four exercise dimensions beyond that range.
+  (list standard-body (make-body 0.905 1.095 1.025 0.945 1.075)
+        (make-body 1.095 0.905 0.965 1.065 0.935) (make-body 0.965 0.925 1.105 1.035 0.915)
+        (make-body 1.035 1.085 0.915 0.965 1.115) (make-body 0.80 0.86 1.15 1.20 0.90)
+        (make-body 1.20 1.14 0.85 0.80 1.10) (make-body 0.86 1.18 0.81 1.13 1.20)
+        (make-body 1.16 0.82 1.20 0.87 0.80)))
+(define (report-bodies (out OutputPort)
+                       (c Corpus)
+                       (base (Array F64))
+                       (v (Array F64))
+                       (mode Search)
+                       (seed I64))
+  (→ Unit)
+  (write-line out
+              "shape\tsubject/take\tpatch\timpulse_Ns\tupright_ticks/240\tvelocity_error_m/s\tmarker_RMS_m\trecovery_ticks\tfinal_speed_m/s")
+  (for-each (lambda (b)
+              (let ((dimensions
+                     (string-join (map (lambda (i) (f64->string (body-ratio b i))) (iota 5)) ",")))
+                (for-each (lambda (i)
+                            (let* ((clip
+                                    (fit-cycle (array-ref (● c cycles) (+ (● c training) i)) b))
+                                   (w (for-body mode base v clip)))
+                              (for-each (lambda (slot)
+                                          (for-each (lambda (kick)
+                                                      ((● out write-string)
+                                                       (string-append dimensions "\t"))
+                                                      (write-trial out
+                                                                   w
+                                                                   clip
+                                                                   (+ slot 3)
+                                                                   (+ seed (* 919 (+ (* i 3) slot)))
+                                                                   kick))
+                                                    (list 0.0 18.0 32.0))) (iota 3))))
+                          (iota (- (array-length (● c cycles)) (● c training)))))) (test-bodies)))
 (define (style-trial (out OutputPort) (c Cycle) (w (Array F64)) (command F64)) (→ Unit)
   (start! 6 0.75 c 0.0)
   (let loop ((i 0) (p 0.0) (velocity 0.0) (height 0.0) (markers 0.0))
@@ -182,18 +357,86 @@
             (iota (● c training))))
 (define (integer (s String)) (→ I64)
   (match (string->i64 s) ((Some n) n) (_ (panic "expected integer"))))
-(define (run (args (List String)) (c Corpus) (fs Fs) (out OutputPort)) (→ Unit)
+(define (training-trace (out OutputPort) (c Corpus) (iterations I64) (seed I64)) (→ Unit)
+  (let ((pool (training-pool c)))
+    (write-line out
+                "generation\tsubject\ttake\tthigh\tshin\ttorso\tbreadth\tarms\tpatch\tfriction\tphase")
+    (for-each (lambda (g)
+                (let ((trials (shape-batch pool 8 (+ seed (* g 1297)))))
+                  (for-each (lambda (i)
+                              (let* ((t (list-ref trials (* 2 i)))
+                                     (clip (● t cycle))
+                                     (b (● clip body)))
+                                (write-line out
+                                            (string-join (append (list (show (+ g 1))
+                                                                       (show (● clip subject))
+                                                                       (show (● clip take)))
+                                                                 (append (map (lambda (axis)
+                                                                                (f64->string
+                                                                                 (body-ratio b
+                                                                                             axis)))
+                                                                              (iota 5))
+                                                                         (list (show (● t patch))
+                                                                               (f64->string
+                                                                                (● t mu))
+                                                                               (f64->string
+                                                                                (● t phase)))))
+                                                         "\t"))))
+                            (iota 8))))
+              (iota iterations))))
+(define (run (args (List String)) (c Corpus) (fs Fs) (out OutputPort) (base (Array F64))) (→ Unit)
   (match args
+    ((Cons "--base" (Cons file rest)) (run rest c fs out (decode-gains (read-bytes fs file))))
     ((Cons "train" (Cons steps (Cons seed (Cons file (Nil)))))
      (let ((n (integer steps))) (unless (> n 0) (panic "positive generation count required"))
-          (write-bytes fs file (values->bytes (train out c n (integer seed)) (Float)))))
+          (write-bytes fs
+                       file
+                       (values->bytes (train out c n (integer seed) (Nominal) base) (Float)))))
+    ((Cons "proportions" (Cons observation rest))
+     (let ((mode (cond ((string=? observation "conditioned") (ObserveBody))
+                       ((string=? observation "blind") (BlindBody))
+                       (else (panic "use conditioned or blind")))))
+       (match rest
+         ((Cons "paired" (Cons count (Cons seed (Cons file (Nil)))))
+          (let ((n (integer count))) (unless (> n 0) (panic "positive update count required"))
+               (write-bytes fs
+                            file
+                            (values->bytes (gradient-train out c n (integer seed) mode base)
+                                           (Float)))))
+         ((Cons "train" (Cons count (Cons seed (Cons file (Nil)))))
+          (let ((n (integer count))) (unless (> n 0) (panic "positive generation count required"))
+               (write-bytes fs
+                            file
+                            (values->bytes (train out c n (integer seed) mode base) (Float)))))
+         ((Cons "selection" (Cons file tail))
+          (let ((seed (match tail
+                        ((Nil) 68471)
+                        ((Cons s (Nil)) (integer s))
+                        (_ (panic "expected one selection seed")))))
+            (write-line out (f64->string (fitness mode base (decode-response (read-bytes fs file))
+                                                  (shape-batch (training-pool c) 48 seed))))))
+         ((Cons "bake" (Cons file (Cons destination (Nil))))
+          (match mode
+            ((BlindBody) (write-bytes fs destination (values->bytes
+                                                      (conditioned-gains base
+                                                                         (decode-response
+                                                                          (read-bytes fs file))
+                                                                         standard-body
+                                                                         #t)
+                                                      (Float))))
+            (_ (panic "bake takes the common gains from a blind policy"))))
+         ((Cons "trace" (Cons count (Cons seed (Nil))))
+          (training-trace out c (integer count) (integer seed)))
+         ((Cons "eval" (Cons file (Cons seed (Nil))))
+          (report-bodies out c base (decode-response (read-bytes fs file)) mode (integer seed)))
+         (_ (panic "use train GENERATIONS SEED OUTPUT, selection FILE, or eval FILE SEED")))))
     ((Cons "eval" (Cons file (Nil))) (report out c (decode-gains (read-bytes fs file)) 7169))
     ((Cons "eval" (Cons file (Cons seed (Nil))))
      (report out c (decode-gains (read-bytes fs file)) (integer seed)))
     ((Cons "styles" (Cons file (Nil))) (styles out c (decode-gains (read-bytes fs file))))
     ((Cons "selection" (Cons file (Nil)))
      (write-line out
-                 (f64->string (fitness (decode-gains (read-bytes fs file))
+                 (f64->string (fitness (Nominal) base (decode-gains (read-bytes fs file))
                                        (training-batch c 0 (● c training) 22817)))))
     ((Cons "baseline" (Nil)) (report out c (initial-gains) 7169))
     ((Cons "baseline" (Cons seed (Nil))) (report out c (initial-gains) (integer seed)))
@@ -208,5 +451,6 @@
                (list lantern-row orchard-rise lower-fields mill-bridge foxglove-farm high-meadow)
                (iota 6)))
     (match (list-tail (command-line args) 1)
-      ((Cons "--corpus" (Cons file rest)) (run rest (decode-corpus (read-bytes fs file)) fs out))
-      (rest (run rest (motion-corpus r) fs out)))))
+      ((Cons "--corpus" (Cons file rest))
+       (run rest (decode-corpus (read-bytes fs file)) fs out (saved-gains r)))
+      (rest (run rest (motion-corpus r) fs out (saved-gains r))))))

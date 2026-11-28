@@ -1,12 +1,13 @@
 // Drive the same joystick controller with Chromium keyboard, pointer and gamepad input.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {openBrowser, until} from './chromium.mjs';
 import {serve} from './static.mjs';
 
-const [directory, screenshot] = process.argv.slice(2);
+const [directory, screenshot, shapedWebp] = process.argv.slice(2);
 const root = resolve(directory);
 const {stdout} = await promisify(execFile)(join(root, 'snail-scheme'),
   ['build', '--target', 'browser', 'src/apps/iygtw/main.scm'], {cwd: root});
@@ -66,6 +67,30 @@ try {
   await click('.push');
   await until(async () => (await read())[2] === 'Pushed', 'shoulder impulse to reach the simulation');
   await until(async () => (await read())[2] === 'Upright' && await speed() < 0.16, 'walker to recover at rest');
+
+  await click('.body-editor summary');
+  const ratios = () => browser.evaluate('Array.from(document.querySelectorAll(".body-field input"), s => s.valueAsNumber)');
+  const breadth = () => browser.evaluate('Number(document.querySelector(".stage").style.getPropertyValue("--breadth"))');
+  assert.deepEqual(await ratios(), [100, 100, 100, 100, 100]);
+  await browser.evaluate('for (const [i, n] of [115, 89, 104, 93, 110].entries()) { const s = document.querySelectorAll(".body-field input")[i]; s.valueAsNumber = n; s.dispatchEvent(new Event("input", {bubbles:true})); }');
+  await until(async () => (await browser.evaluate('document.querySelector(".body-field output").textContent')) === '115%', 'editable ratios to be announced');
+  await click('.apply-body');
+  await until(async () => (await breadth()) === 0.93, 'selected proportions to reach the walker');
+  await key('w', true);
+  await until(async () => await speed() > 0.50, 'the retargeted walker to accelerate');
+  if (shapedWebp) {
+    const {result} = await browser.send('Page.captureScreenshot', {format: 'webp', quality: 86, captureBeyondViewport: true});
+    await writeFile(shapedWebp, Buffer.from(result.data, 'base64'));
+  }
+  await key('w', false);
+  await restart();
+  assert.equal(await breadth(), 0.93);
+  await click('.random-body');
+  await until(async () => (await ratios())[0] !== 115, 'seeded shape randomization');
+  const sampled = await ratios();
+  assert.ok(sampled.every(v => v >= 85 && v <= 115) && new Set(sampled).size > 1);
+  await click('.standard-body');
+  await until(async () => (await ratios()).every(v => v === 100) && (await breadth()) === 1, 'standard rig to be restored');
 } finally {
   browser.close();
   server.close();

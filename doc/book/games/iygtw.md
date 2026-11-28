@@ -1,14 +1,14 @@
 # If You’re Going That Way
 
-Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-screen stick. Stick direction controls travel relative to the camera, and stick magnitude controls speed up to 1.6 m/s. Release to stop. Choose a recorded gait, switch sections of Willowbank, or apply a shoulder push while turning. [Open the walking study](../play/iygtw/).
+Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-screen stick. Stick direction controls travel relative to the camera, and stick magnitude controls speed up to 1.6 m/s. Release to stop. Choose a recorded gait, switch sections of Willowbank, or apply a shoulder push while turning. **Body proportions** lets you change five measurements and apply them together. **Randomize** selects a training-range body. [Open the walking study](../play/iygtw/).
 
 ![The walker takes a shoulder push and turns on Lantern Row](joystick-study.webp)
 
 ## One policy for many walks
 
-The game runs a single 48-byte feedback policy at 30 Hz. The stick sets the requested velocity in the ground plane. The current capture sets cadence, pelvis height, swing clearance, stance width and torso lean. The policy chooses foot placement and support forces using the body's measured velocity and orientation. It slows down as the shoes approach a large height change or the edge of the patch. The error reported in evaluation uses the original stick command.
+The game runs a 30 Hz feedback policy. Twelve shared gains occupy 48 bytes and twenty body-response weights occupy 80 bytes. The stick sets the requested velocity in the ground plane. The current capture sets cadence, pelvis height, swing clearance, stance width and torso lean. The policy chooses foot placement and support forces using the body's measured velocity and orientation. It slows down as the shoes approach a large height change or the edge of the patch. The error reported in evaluation uses the original stick command.
 
-Rapier integrates a 54 kg rigid body in three dimensions at 120 Hz. The two legs are massless. A planted foot can support the body within its reach, with friction and ankle moments limited at each sole. A shove acts above the centre of mass, changing both linear and angular momentum. In the air only gravity and collisions act. Inverse kinematics places the knees above the simulated feet, and the upper body follows the captured markers. This reduced-order model measures balance, travel and foot placement. A full-body torque policy and independently aimed gaze are future capabilities.
+Rapier integrates the centroidal body in three dimensions at 120 Hz. The standard body weighs 54 kg. The two legs are massless. A planted foot can support the body within its reach, with friction and ankle moments limited at each sole. A shove acts above the centre of mass, changing both linear and angular momentum. In the air only gravity and collisions act. Inverse kinematics places the knees above the simulated feet and the upper body follows the captured markers. This reduced-order model measures balance, travel and foot placement. A full-body torque policy and independently aimed gaze are future capabilities.
 
 The ground underneath the display is the collision surface. Each course takes a 24 × 24 m patch of the Willowbank survey, sampled every metre and split into triangles. Training uses Lantern Row, Orchard Rise and Lower Fields. Evaluation uses Mill Bridge, Foxglove Farm and High Meadow. The simulation covers surfaces represented in the height survey. Walls, overhangs and climbing holds require other geometry.
 
@@ -29,7 +29,7 @@ python3 -m http.server --directory build/src/apps/iygtw/main 8000
 
 The evolution strategy searches twelve shared gains. A Snail tensor graph samples 18 Gaussian mutations around the current controller. Every candidate in a generation gets the same five references. For each reference it tries a turn and push on the map and a steady walk on level ground. The level command alternates between the recorded speed and 0.90 m/s. Each group of four generations covers all 20 training captures. The best four candidates update the centre. Fitness combines mean and worst-case return, with rewards for velocity tracking, physical pelvis and foot tracking, and balance. Start phase, command direction, turn angle, pace, friction and shoulder impulse vary. The training friction range is 0.38–0.95 and training impulses reach 28 N·s. The packaged checkpoint scored highest on a common training-only selection batch among seeds 271, 431 and 911.
 
-The checkpoint finished 105 of 108 trials. The initial gains finished 71. The three falls with the trained policy occurred under pushes on High Meadow using take 08/03.
+The original standard-body checkpoint finished 105 of 108 trials. The initial gains finished 71. The three falls with the trained policy occurred under pushes on High Meadow using take 08/03.
 
 | Shoulder impulse | Completed | Mean velocity error | Mean marker RMS | Median recovery among trials that recovered |
 | --- | ---: | ---: | ---: | ---: |
@@ -43,7 +43,7 @@ The `styles` command measures the physical pelvis and ankles of each training re
 
 ## Motion corpus
 
-The default policy learned from twenty Carnegie Mellon recordings, with four additional takes reserved for evaluation. The source includes straight walking, veering, turning, stealthy and jaunty walking, and a heavy gait. Each take contributes one complete stride. Each stride has 32 phases and 17 pelvis, torso and limb markers. The entire corpus occupies 78,540 bytes. Per-subject ASF calibrations supply the bone axes and lengths. Forward kinematics and leg-length normalization put recordings into the rig’s metre scale. The packer aligns right-foot stance and selects a complete cycle with a small seam. [CMU motion database](http://mocap.cs.cmu.edu/) · [Motion credits](../play/iygtw/CREDITS.txt).
+Twenty Carnegie Mellon recordings provide the human training references. Four further takes from session 08 provide the original evaluation set. The source includes straight walking, veering, turning, stealthy and jaunty walking, and a heavy gait. Each take contributes one complete stride. Each stride has 32 phases and 17 pelvis, torso and limb markers. The entire real reference corpus occupies 78,540 bytes. Each session's ASF file supplies a calibrated bone hierarchy, joint axes and lengths. The packer applies the AMC joint rotations and normalizes hip-to-ankle length to 0.831416 m. That scale comes from the original DeepMimic rig's 0.421546 m thigh and 0.409870 m shin. It then aligns right-foot stance and selects a complete cycle with a small seam. The playable mannequin draws these measured landmarks. [CMU motion database](http://mocap.cs.cmu.edu/) · [DeepMimic character definition](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Motion credits](../play/iygtw/CREDITS.txt).
 
 To reproduce the corpus with Python and NumPy, fetch only the 24 AMC recordings and their five ASF skeletons. The packer checks each file against the repository’s SHA-256 manifest. Training and play require only the packed data.
 
@@ -75,6 +75,47 @@ To generate a new walk on a machine with Kimodo installed, run the command below
 kimodo_gen "A person walks steadily forward." --model Kimodo-SOMA-RP-v1.2 \
   --duration 6 --num_samples 1 --seed 42 --output walk
 ```
+
+## Proportions and contact
+
+![A long-thighed, short-shinned walker on High Meadow with the five body controls open](proportions.webp)
+
+A body has thigh length, shin length, trunk length, hip and shoulder breadth, and arm length. Each ratio scales the recorded offsets along its own parent chain. The same body is kept for a whole episode. Each training draw selects whole percentages from 85% through 115% independently on each axis. The editor accepts 80% through 120%. The default keeps each recording's calibrated relative proportions.
+
+Leg length changes reach, shoe length and natural stride time. Stride time scales with the square root of leg length. Breadth changes stance width and sole width. Trunk length changes the shoulder height where a shove lands. The centroidal mass and inertia are geometric estimates. Scaling all dimensions by the same factor gives cubic mass scaling and fifth-power inertia scaling. Thigh and shin vary separately in the reference, the knee solution and the policy input. Their combined length sets reach in the centroidal simulation.
+
+The rendered pelvis can settle by up to 10 cm times the leg scale to meet the ground. The knee solver preserves both segment lengths. At extreme contacts the displayed ankle can still fall short of the physical contact point. The pose diagnostic measures this gap and the horizontal drift of visible ankles during consecutive planted frames. It runs four reserved recordings across three map patches, five bodies and two shoulder impulses.
+
+```sh
+./snail-scheme run --target node benches/iygtw/pose-quality.scm > build/pose-quality.tsv
+```
+
+## Reproduce the generated data and walking policy
+
+From this checkout on a Linux NVIDIA machine with Nix and `uv`, one command prepares the pinned model, fetches the exact real captures, generates the motion, trains both policy variants and runs the evaluations. The final argument selects the number of five-second source recordings. The smaller run exercises the same pipeline.
+
+```sh
+bash benches/iygtw/kimodo/reproduce.sh build/walking-pilot 64
+bash benches/iygtw/kimodo/reproduce.sh build/overnight 32768
+```
+
+The generator uses Kimodo SOMA-RP v1.2 at model revision `0e3c89024d896064b6851201373f7834784a386b` and code revision `e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954`. It samples a speed, gentle turn, stride rate and initial guide pose for each recording. Sparse poses come from walking portions of three upstream example files covering four styles, everyday, sneaking, slow and uneven. A 2D path and those poses condition a fresh 50-step diffusion sample. The empty prompt uses the model's zero text embedding. Each output contains 150 frames of 77-joint positions and rotations and six contact labels. Training retargets these references to new body shapes in the simulator. [Kimodo model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/0e3c89024d896064b6851201373f7834784a386b) · [Guides in the pinned source](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp).
+
+The integer seed and index determine a recording independently of generation order. The generator pins deterministic CUDA operations, records its recipe, writes canonical NPZ archives and records a SHA-256 digest per source. An interrupted run checks completed samples before continuing. The overnight recipe caps raw synthetic files at 80 billion bytes inside the 100 GB allowance. The verified environment used CPython 3.12.15, PyTorch 2.8.0 with CUDA 12.8, an RTX 5090 and NVIDIA driver 595.104.02. A different GPU or math stack can produce different bytes. To reproduce just one five-second sample after preparation, run the generator with the original index.
+
+```sh
+export LD_LIBRARY_PATH="/run/opengl-driver/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"  # NixOS
+build/overnight/venv/bin/python benches/iygtw/kimodo/generate.py \
+  build/overnight/sources build/one-walk --first 157 --count 1 --seed 20261128 --steps 50
+cmp build/one-walk/000157.npz build/overnight/data/000157.npz
+(cd build/overnight/data && sha256sum -c ../../../benches/iygtw/kimodo/canaries.sha256)
+```
+
+The curator requires a full alternating heel-strike cycle, 0.60–2.40 s duration, at least 0.30 m forward travel, a loop seam within 8.5 cm RMS and mean planted-toe speed at most 0.11 m/s. It balances accepted cycles across style and measured-speed bands. Every fifth generated source is reserved before sampling. Each stage writes the selected indices, source hashes and frame intervals to `clips.csv`, with counts, rejection reasons and corpus digests in `corpus.json`. The four stages use up to 40, 256, 1,024 and 2,048 synthetic training cycles alongside the same twenty human walks.
+
+The first search learns a common controller across randomized bodies. The final comparison freezes those common gains and trains two responses on matched randomized episodes. One sees the five ratios and one receives constant features. Both see the same retargeted reference and receive the same forces in the same physics. Each update replays positive and negative perturbations of four control gains from identical starts. The measured change in return gives a slope for each gain. Multiplying by the five body features gives the gradients of the twenty response weights. Snail's tensor Adam updates the weights. The sampler draws equally from real and generated training references. Unit proportions apply exactly the frozen shared gains.
+
+The trainer chooses checkpoints and response strengths on training references and map patches. It scores the frozen common policy separately and retains the highest-ranked learned response for each trained policy. The final evaluation introduces fresh joystick seeds, reserved shapes, held-out map patches, physical shoulder impulses and twelve more real walks from six additional CMU sessions. Per-trial TSVs, exact training draws, selected checkpoints and aggregate metrics stay in the experiment directory. [CMU session catalog](https://mocap.cs.cmu.edu/subjects.php).
 
 ## Earlier articulated walker
 

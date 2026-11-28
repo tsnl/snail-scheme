@@ -3,6 +3,11 @@ The database was created with funding from NSF EIA-0196217.
 Carnegie Mellon University Graphics Lab Motion Capture Database
 http://mocap.cs.cmu.edu/
 
+Synthetic training references generated with NVIDIA Kimodo-SOMA-RP-v1.2.
+The constrained diffusion recipe uses walking poses from the public Kimodo examples.
+https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/0e3c89024d896064b6851201373f7834784a386b
+https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954
+
 Articulated baseline walking reference and humanoid skeleton from DeepMimic by Xue Bin Peng and collaborators.
 https://github.com/xbpeng/DeepMimic/tree/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data
 The walking reference has been projected onto six leg and four arm joints.
