@@ -28,6 +28,7 @@
 (define-library (snail shell app)
   (export
    Input
+   Stick-Move
    Key-Down
    Key-Up
    Pointer-Down
@@ -139,7 +140,8 @@
     ;; events name the pointer, so several fingers can be told apart; the
     ;; wheel reports pixels. A press or hover reports the action and
     ;; argument of a HUD button; hovering off a button reports action 0.
-    ;; Elapsed reports the milliseconds since the last display frame.
+    ;; Elapsed reports the milliseconds since the last display frame. Stick-Move
+    ;; carries horizontal and forward gamepad axes in thousandths of full travel.
     (enum Input
       (Key-Down ((key I32) (shift Bool)))
       (Key-Up ((key I32)))
@@ -153,7 +155,8 @@
       (Resize ((width I32) (height I32)))
       (Press ((action I32) (argument I32)))
       (Hover ((action I32) (argument I32)))
-      (Elapsed ((milliseconds I32))))
+      (Elapsed ((milliseconds I32)))
+      (Stick-Move ((side I32) (forward I32))))
 
     (define key-left (→ I32) 1)
 
@@ -186,6 +189,7 @@
         ((8) (Resize a b))
         ((18) (Pointer-Delta a b))
         ((19) (Pointer-Lock (= a 1)))
+        ((20) (Stick-Move a b))
         (else (Elapsed a))))
 
     ;; ---- Gestures ----

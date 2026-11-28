@@ -520,6 +520,7 @@
       (→ (List (Pair String String)))
       (list (new Pair (first "snail.shell.game.chassis") (second "rapier"))
             (new Pair (first "snail.shell.game.biped") (second "rapier"))
+            (new Pair (first "snail.shell.game.stride") (second "rapier"))
             (new Pair (first "snail.shell.text") (second "unicode"))
             (new Pair (first "snail.shell.assembler") (second "assembler"))))
 

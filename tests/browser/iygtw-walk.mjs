@@ -1,4 +1,4 @@
-// The published walking study runs the same controller as the headless trials.
+// Drive the same joystick controller with Chromium keyboard, pointer and gamepad input.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {join, resolve} from 'node:path';
@@ -12,24 +12,60 @@ const {stdout} = await promisify(execFile)(join(root, 'snail-scheme'),
   ['build', '--target', 'browser', 'src/apps/iygtw/main.scm'], {cwd: root});
 const server = await serve(stdout.trim());
 const browser = await openBrowser();
+const read = () => browser.evaluate('Array.from(document.querySelectorAll(".meter dd"), el => el.textContent)');
+const pos = async () => (await read())[1].split('/').map(parseFloat);
+const speed = async () => parseFloat((await read())[0]);
+const click = slot => browser.evaluate('document.querySelector(' + JSON.stringify(slot) + ').click()');
+const key = (key, down) => browser.send('Input.dispatchKeyEvent', {type: down ? 'keyDown' : 'keyUp', key});
+const mouse = (type, x, y, buttons) => browser.send('Input.dispatchMouseEvent',
+  {type, x, y, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1});
+const restart = async () => {
+  await click('.restart');
+  await until(async () => Math.hypot(...await pos()) < 0.08, 'restart to return the pelvis to the origin');
+};
 try {
-  await browser.send('Emulation.setDeviceMetricsOverride',
-    {width: 1080, height: 800, deviceScaleFactor: 1, mobile: false});
+  await browser.send('Emulation.setDeviceMetricsOverride', {width: 1080, height: 800, deviceScaleFactor: 1, mobile: false});
+  await browser.send('Page.addScriptToEvaluateOnNewDocument', {source:
+    'window.axes = [0,0]; Object.defineProperty(navigator,"getGamepads",{value:()=>[{connected:true,axes:window.axes}]});'});
   await browser.navigate('http://127.0.0.1:' + server.address().port);
-  const distance = () => browser.evaluate('parseFloat(document.querySelectorAll("dd")[1]?.textContent)');
-  await until(async () => await distance() > 0.7, 'pelvis to advance on the first course');
-  const pose = () => browser.evaluate('Array.from(document.querySelectorAll(".bone"), b => b.style.transform || b.style.cssText).join(" ")');
+  await until(async () => {
+    const state = await browser.evaluate('({ready:document.body?.dataset.ready,error:document.body?.dataset.error})');
+    if (state?.error) throw Error(state.error);
+    return state?.ready;
+  }, 'walking study to load');
+  await until(async () => await speed() > 0.6, 'demonstration to accelerate');
+  const pose = () => browser.evaluate('Array.from(document.querySelectorAll(".bone"), b => b.style.cssText).join(" ")');
   const first = await pose();
   assert.ok(first.includes('--r:'));
-  await until(async () => await pose() !== first, 'simulated joints to move');
-  await browser.evaluate('document.querySelectorAll("select")[1].value = "0.8 m/s"');
-  await browser.evaluate('document.querySelectorAll("select")[0].value = "Mill Bridge"');
-  await until(async () => await distance() < 0.5, 'course change to reset the trial');
-  await until(async () => await distance() > 1.0, 'slower controller to cross a metre');
+  await until(async () => await pose() !== first, 'joints to move');
   if (screenshot) await browser.screenshot(screenshot);
-  await browser.evaluate('document.querySelector(".restart").click()');
-  await until(async () => await distance() < 0.5, 'restart to reset distance');
-  assert.ok(await browser.evaluate('document.body.dataset.ready && !document.body.dataset.error'));
+
+  await click('.demo');
+  await restart();
+  await key('d', true);
+  await until(async () => { const [x,z] = await pos(); return x > 0.65 && z > 0.35; }, 'keyboard to move screen-right');
+  await key('d', false);
+  await until(async () => await speed() < 0.16, 'key release to stop');
+  await browser.evaluate('document.querySelectorAll("select")[0].value="High Meadow"; document.querySelectorAll("select")[1].value="Jaunty"');
+  await until(async () => Math.hypot(...await pos()) < 0.10, 'terrain and reference change to restart');
+
+  const [x, y, half] = await browser.evaluate('(()=>{const r=document.querySelector(".pad").getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width/2]})()');
+  await mouse('mousePressed', x, y, 1);
+  await mouse('mouseMoved', x, y - half*0.85, 1);
+  await until(async () => { const [x,z] = await pos(); return x < -0.35 && z > 0.5; }, 'virtual stick to move screen-up');
+  await mouse('mouseReleased', x, y - half*0.85, 0);
+  await until(async () => await speed() < 0.16, 'pointer release to stop');
+  await restart();
+  await browser.evaluate('window.axes = [-0.55,0]');
+  await until(async () => { const [x,z] = await pos(); return x < -0.3 && z < -0.2; }, 'analogue gamepad to move screen-left');
+  const stick = () => browser.evaluate('parseFloat(document.querySelector(".knob").style.getPropertyValue("--sx"))');
+  assert.ok(Math.abs((await stick()) + 0.50) < 0.01);
+  await until(async () => Math.abs((await speed()) - 0.8) < 0.25, 'physical speed to settle at half stick');
+  await browser.evaluate('window.axes = [0,0]');
+  await until(async () => await speed() < 0.16, 'gamepad release to stop');
+  await click('.push');
+  await until(async () => (await read())[2] === 'Pushed', 'shoulder impulse to reach the simulation');
+  await until(async () => (await read())[2] === 'Upright' && await speed() < 0.16, 'walker to recover at rest');
 } finally {
   browser.close();
   server.close();
