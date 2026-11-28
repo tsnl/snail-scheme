@@ -106,20 +106,59 @@ The rendered pelvis can settle by up to 10 cm times the leg scale to meet the gr
 
 The RTX 5090 generated 32,768 five-second recordings, or 45.51 hours, in 15.99 GB. Of those, 27,711 contained a stride that passed the contact, travel and loop checks. We selected 2,048 synthetic training references alongside 20 CMU recordings. The episodes that trained the playable weights used 1,837 distinct synthetic recordings, all 20 human recordings and 9,471 distinct sets of body proportions.
 
-Each eight-second test uses a held-out reference and map patch, a turn and a stop. Three joystick seeds, nine body configurations and shoulder impulses of 0, 18 or 32 N·s are matched across policies. Both controllers simulate the chosen body. The constant-input control replaces the five measurements in the learned gain adjustment with constants. The last column measures the speed and direction error of the five-ratio policy, including the remaining time after a fall.
+Each eight-second test uses a held-out reference and map patch, a turn and a stop. Three joystick seeds, nine body configurations and shoulder impulses of 0, 18 or 32 N·s are matched across policies. Both controllers simulate the chosen body. The constant-input control replaces the five measurements in the learned gain adjustment with constants. The two error columns show the largest observed values for the five-ratio policy.
 
-| Held-out references | Five ratios finished | Constant inputs finished | Mean velocity error |
-| --- | ---: | ---: | ---: |
-| 4 reserved CMU takes | 884 / 972 | 880 / 972 | 0.318 m/s |
-| 12 further CMU takes | 2,438 / 2,916 | 2,458 / 2,916 | 0.427 m/s |
-| 16 Kimodo takes | 3,427 / 3,888 | 3,436 / 3,888 | 0.324 m/s |
-| 30 Bandai Namco takes | 6,262 / 7,290 | 6,299 / 7,290 | 0.390 m/s |
+| Held-out references | Worst eight-second error | Worst control tick | Five ratios finished | Constant inputs finished |
+| --- | ---: | ---: | ---: | ---: |
+| 4 reserved CMU takes | 2.427 m/s | 6.564 m/s | 884 / 972 | 880 / 972 |
+| 12 further CMU takes | 2.315 m/s | 7.714 m/s | 2,438 / 2,916 | 2,458 / 2,916 |
+| 16 Kimodo takes | 1.654 m/s | 6.094 m/s | 3,427 / 3,888 | 3,436 / 3,888 |
+| 30 Bandai Namco takes | 2.084 m/s | 7.159 m/s | 6,262 / 7,290 | 6,299 / 7,290 |
 
 The five-ratio policy reduced mean velocity error from 0.418 m/s with the original standard-body gains to 0.375 m/s. The matched constant-input control reached 0.372 m/s and finished 62 more of the 15,066 trials. Explicit proportions improved completion on the four reserved CMU takes and gave mixed results across the wider test. On the twelve additional CMU takes, the five-ratio policy finished 834 of 972 trials without a push and 783 of 972 under 32 N·s. Its weakest tested body had long legs and a short, narrow trunk, finishing 258 of 324 trials on those takes.
 
 Terrain had a larger effect on completion. With the same 5,022 combinations of body, reference, stick and push per patch, the five-ratio policy finished 4,837 trials on Foxglove Farm, 4,457 at Mill Bridge and 3,717 on High Meadow.
 
 Across 120 separate pose checks, a displayed ankle averaged 0.79 mm from its contact target when the simulated leg could apply force. Visible feet drifted 1.00 cm/s across consecutive planted frames. In 1.56% of planned stance samples the ankle missed by more than 2 cm. The largest eligible gap was 28.4 cm in a pushed, long-legged trial that fell on High Meadow.
+
+### Worst-case tracking and the training loss
+
+At each 30 Hz control tick the benchmark measures the distance between the requested and actual horizontal velocity vectors. The worst eight-second error averages those distances over one trial, charging 1.6 m/s for every remaining tick after a fall. The worst control tick is the largest physical measurement, including the tick that detected the fall. Both metrics retain the body, reference, patch, impulse and command seed for replay. The worst 5% statistic averages the largest errors with fractional weight at the cutoff.
+
+Two different High Meadow trials set the published records. CMU 08/01 had the worst eight-second error. At 4.27 seconds the player requested (−0.50, −0.59) m/s while the body moved at (5.18, 2.69) m/s. After the fall, the historical 1.6 m/s scoring value was lower than the last measured error. CMU 36/01 reached 7.714 m/s of error on tick 149, when the body fell. Both trials included a 32 N·s shoulder push.
+
+The published trainer scores candidate gains by 75% mean return and 25% lowest return in the sampled batch. We tested a second loss with velocity and reference-marker errors at every live tick. For velocity error `e` in m/s and marker RMS `m` in metres, the tick cost is `(e/(0.30+e) + m/(0.10+m))/2`. Each live cost is below one. The fall tick and all remaining ticks cost two. The episode loss averages its maximum tick cost and its full-horizon mean. This makes an early fall expensive even when it cuts short a difficult turn. The two scales use the existing recovery tolerance and roughly 10 cm of marker error.
+
+Wang and colleagues optimized walking gains across uncertain inputs. EPOpt emphasized the lowest-return simulated trajectories, and DeepMimic used reference tracking and early termination for physical characters. We tested the mean and worst 10% (CVaR) of the new episode loss, plus the worst 10% of the original return. Two further criteria minimize the largest raw velocity peak or the worst 5% of peaks. A candidate is eligible when its fall count, ticks lost to falls and worst 5% of episode marker RMS errors each lie within the published controller's training value. These empirical limits use the separation of task costs and constraints described by Achiam and colleagues. [Walking under uncertain inputs](https://www.dgp.toronto.edu/~jmwang/optuie/) · [EPOpt](https://openreview.net/pdf?id=SyWvgP5el) · [CVaR](https://doi.org/10.1609/aaai.v29i1.9561) · [DeepMimic](https://xbpeng.github.io/projects/DeepMimic/DeepMimic_2018.pdf) · [Constrained Policy Optimization](https://proceedings.mlr.press/v70/achiam17a.html).
+
+All criteria saw the same 129 four-gain settings, including the published one. A deterministic Halton sequence varied the shared gain groups by up to ±0.55 in log space. Body-response weights, physics and reference data were fixed. Each setting ran 256 matched training episodes. The published setting and up to eight eligible settings per criterion entered a common shortlist of 13. A separate 1,024 training episodes per finalist selected the weights. Evaluation used the three reserved patches, nine bodies and four reference corpora. The reversal command adds a pause, reverses the stick, then turns and brakes. The final two command seeds were reserved before selecting the direct peak-error objectives.
+
+On the 20,088 final confirmation trials, each command family accounted for 10,044 trials. The peak column uses the largest measured error anywhere in the suite. The next column averages the highest 5% of one-peak-per-trial measurements.
+
+| Checkpoint selection rule | Worst eight-second error | Worst tick | Worst 5% of peaks | Falls |
+| --- | ---: | ---: | ---: | ---: |
+| Published controller | 2.565 m/s | 8.471 m/s | 3.683 m/s | 1,623 |
+| Refit with the published reward | 2.873 m/s | 9.057 m/s | 5.183 m/s | 2,227 |
+| Worst 10% of bounded episode losses | 2.561 m/s | 8.579 m/s | 4.584 m/s | 1,777 |
+| Constrained physical velocity peaks | 2.813 m/s | 8.216 m/s | 3.658 m/s | 1,521 |
+
+Both physical peak criteria and the mean bounded loss selected candidate 22. The worst 10% of the original return and the worst 10% of the bounded loss both selected candidate 4. Candidate 22 prevented 318 falls and introduced 216 on matched confirmation trials. Its worst eight-second error on reversals rose from 2.565 to 2.813 m/s. On the earlier 15,066 trials it reduced the worst eight-second error from 2.427 to 2.314 m/s, while its worst single tick rose from 7.714 to 8.637 m/s. The published gains power the browser. Candidate 22 is available for replay in `benches/iygtw/constrained-gains.bin`.
+
+Replaying CMU 08/01 with candidate 22 shows why fall time matters. It fell on tick 119, 33 ticks earlier than the published walker, and its physical peak rose from 6.564 to 6.606 m/s. Because more of the trial received the fixed post-fall score, its eight-second error improved from 2.427 to 1.827 m/s.
+
+![Ranked peak velocity errors and the physical trace of the published walker's worst eight-second trial](walking-tail.png)
+
+Reproduce the comparison from the prepared overnight directory. The optional Bandai corpus is required for the table above. Each worst case includes a per-tick trace with commanded and measured velocity, marker error and fall status. The last command replays the published walker's worst eight-second trial using the checked-in CMU corpus alone.
+
+```sh
+./snail-scheme build --target node benches/iygtw/train-joystick.scm
+python3 benches/iygtw/tail-risk.py build/overnight build/tail-study --bandai build/overnight/bandai-test.bin
+cmp build/tail-study/candidates/022.bin benches/iygtw/constrained-gains.bin
+# Optional figure, using Matplotlib
+python3 benches/iygtw/plot-tail.py build/tail-study build/tail-study/walking-tail.png
+node build/benches/iygtw/train-joystick/main.mjs --base src/apps/iygtw/walking/generalist.bin \
+  proportions conditioned risk-replay src/apps/iygtw/walking/body-response.bin turn 6 8/1 5 58969 32
+```
 
 ## Reproduce the generated data and walking policy
 

@@ -143,6 +143,18 @@ def evaluation(study, name, corpus, weights, mode, seed, base=None):
     return rows
 
 
+def worst_percent(values, percent):
+    """Mean of the upper percent of the empirical mass, splitting the boundary atom."""
+    ordered = sorted(values, reverse=True)
+    if not ordered or not 0 < percent <= 100:
+        raise ValueError("expected measurements and a tail percentage in (0, 100]")
+    mass = len(ordered) * percent
+    whole = int(mass // 100)
+    remainder = mass - 100 * whole
+    boundary = remainder * ordered[whole] if remainder else 0.0
+    return (100 * math.fsum(ordered[:whole]) + boundary) / mass
+
+
 def aggregate(rows):
     totals = {}
     for impulse in ("all", "0", "18", "32"):
