@@ -114,7 +114,7 @@ def replays(folder, results, model):
             metrics = list(csv.DictReader(f, delimiter="\t"))
         for case, i in cases.items():
             raw = subprocess.check_output(["node", game.simulator, "neural", bank, weights,
-                                           "pose", "3", str(peak), str(i)])
+                                           "pose-v1", "3", str(peak), str(i)])
             trace = list(csv.DictReader(io.StringIO(raw.decode()), delimiter="\t"))
             error = max(np.hypot(float(r["velocity_x"])-float(r["command_x"]),
                                  float(r["velocity_z"])-float(r["command_z"])) for r in trace[::17])
