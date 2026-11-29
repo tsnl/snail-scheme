@@ -8,9 +8,13 @@
 
 #[cfg(feature = "assembler")]
 pub mod assembler;
+#[cfg(feature = "rapier")]
+mod biped;
 mod host;
 mod io;
 mod paths;
+#[cfg(feature = "rapier")]
+mod stride;
 #[cfg(feature = "unicode")]
 mod text;
 #[cfg(feature = "rapier")]

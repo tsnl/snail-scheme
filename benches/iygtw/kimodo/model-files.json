@@ -1,0 +1,47 @@
+{
+  "LICENSE": {
+    "bytes": 10229,
+    "digest": "8b5083f79b8856267b2fb16581ebc72e967b2e82",
+    "hash": "git-sha1"
+  },
+  "config.yaml": {
+    "bytes": 675,
+    "digest": "c5df4c0c90077de686eac56f953c928804b9f177",
+    "hash": "git-sha1"
+  },
+  "model.safetensors": {
+    "bytes": 1133177724,
+    "digest": "fdcef624140a12c0a4840192ce0b75cafb4e73228a893da3864b4a990d3e919e",
+    "hash": "sha256"
+  },
+  "stats/motion/body/mean.npy": {
+    "bytes": 3040,
+    "digest": "d42f35f8bb7ef52fdec66ae29c5cf590bd038f4f1aabd2d560d1d0f78663ed6f",
+    "hash": "sha256"
+  },
+  "stats/motion/body/std.npy": {
+    "bytes": 3040,
+    "digest": "965bbad497726ef4e6c46b519827e2cbcb29f974214b25718d20a725b82279ed",
+    "hash": "sha256"
+  },
+  "stats/motion/global_root/mean.npy": {
+    "bytes": 168,
+    "digest": "6c110980f9a0386e57a8c186f8eac7f55dc05bade92f44c4b391450ada598da1",
+    "hash": "sha256"
+  },
+  "stats/motion/global_root/std.npy": {
+    "bytes": 168,
+    "digest": "fb15aeed7143f5f0754611f0acf5fa5f55d1f6492a49c23e490fc62f7bf11fb0",
+    "hash": "sha256"
+  },
+  "stats/motion/local_root/mean.npy": {
+    "bytes": 160,
+    "digest": "4c36e8e33d6d51e6c8206ac796a52b7b3a4da7f0dc49ebdbb4f130178e3e9d31",
+    "hash": "sha256"
+  },
+  "stats/motion/local_root/std.npy": {
+    "bytes": 160,
+    "digest": "5f57b41f51ced7832cffa81702f6e04d8694e16475c184baec6c8be0e98c8dba",
+    "hash": "sha256"
+  }
+}

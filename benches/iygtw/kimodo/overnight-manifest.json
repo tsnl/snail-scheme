@@ -1,0 +1,27 @@
+{
+  "cmu_sha256": "b31aca7e43392850060948f6f780d7350a61d9de544933af2329b7b8312c530f",
+  "common": "blind-431.bin",
+  "common_sha256": "2eea185613a7f3fd32db35e16dd50972644d1e0dc788cbc1e32665f02a1dfb41",
+  "distinct_body_draws": 9471,
+  "distinct_cmu_used": 20,
+  "distinct_synthetic_used": 1837,
+  "frames_per_source": 150,
+  "generator_sha256": "b4a1787409abcdc5b19f03754a47e9d45eeb693cda07ed93cb489cde398f78c2",
+  "mixed_sha256": "314b85a1c52a66bca75cba5a3395feb2145d22bedc1b2090c75510e94ab89d5c",
+  "population_sha256": "7db8894bd2ae89d597b2cfde0c0df9fa0c9f00ab2d91f3eb00ffd46a584fba5c",
+  "raw_npz_bytes": 15991312191,
+  "response": "conditioned-2297-0.25.bin",
+  "response_sha256": "c09751c326e8e8e9c7dbfd3eaf346ea423eb3098fb0fab05b16793b7711ed9bd",
+  "retained_sources": 27711,
+  "seed": 20261128,
+  "selected_clips_sha256": "7711eb4ec531141743c3b77730f1e3c24d9b05668773e8a0c51f4a328037ab3f",
+  "sources": 32768,
+  "synthetic_test_bank": 16,
+  "synthetic_test_sha256": "7b3eb7780d89d131992fa17acf9135863aa6f92f7f002a89035ac54063bc353e",
+  "synthetic_training_bank": 2048,
+  "trace_sha256": {
+    "common": "2f4a69b364a172ee86b57a89364b126701a815cc7c4275842600863e688601f8",
+    "response": "c427a760d8deaecd9a2a8978c2df2561445d93b4e4268984cb155121d585e797"
+  },
+  "transfer_sha256": "d05220fcb7247e620c02a387dd0744f7fe1722d17a971758e88a47a690e80427"
+}

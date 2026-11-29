@@ -9,6 +9,7 @@ MDBOOK ?= mdbook
 SCHEME_SOURCES = '*.scm' '*.sld' '*.sls' ':(exclude)editors/zed/languages'
 
 test: test-toolchain test-pages
+	python3 -B tests/iygtw-risk.py
 
 # Run the compiler's unit tests on Chez. The bootstrapped command line
 # builds the examples, programs and applications exercised by tests/run.scm,
@@ -34,6 +35,7 @@ test-browser:
 	node tests/browser/orthographic.mjs "$(CURDIR)"
 	node tests/browser/last-mile.mjs "$(CURDIR)"
 	node tests/browser/iygtw.mjs "$(CURDIR)"
+	node tests/browser/iygtw-walk.mjs "$(CURDIR)"
 
 # The GPU checks on Node, on the GPU Dawn finds (host/native/gpu.mjs), or
 # on the CPU through lavapipe where there is none, as in CI (shell.nix).

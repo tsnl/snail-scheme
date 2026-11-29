@@ -72,7 +72,7 @@ The [typed-state API](doc/book/snail-scheme/state.md) remains under review.
 
 ## If You’re Going That Way
 
-Pedal out of Lantern Row with Moss, cross the millpond, and take the orchard road home. Willowbank is a hand-built Blender village running in the browser’s WebGPU forward renderer. [Ride through Willowbank](https://snail-scheme.pages.dev/play/iygtw/) · [Rider’s guide](doc/book/games/iygtw.md).
+Steer a humanoid across Willowbank with a joystick, switch captured walking styles and push it off balance. One Snail tensor policy controls foot placement and support in Rapier. [Open the walking study](https://snail-scheme.pages.dev/play/iygtw/) · [Training and motion data](doc/book/games/iygtw.md).
 
 ## The Last Mile
 

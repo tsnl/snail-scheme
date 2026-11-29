@@ -18,7 +18,7 @@ import {startPage, reportApplicationError} from './application.mjs';
 // Input kinds and named keys match `decode-input` and the key constants in
 // src/snail/shell/app.sld.
 const KEY_DOWN = 1, KEY_UP = 2, POINTER_DOWN = 3, POINTER_MOVE = 4, POINTER_UP = 5, POINTER_CANCEL = 6;
-const WHEEL = 7, RESIZE = 8, POINTER_DELTA = 18, POINTER_LOCK = 19;
+const WHEEL = 7, RESIZE = 8, POINTER_DELTA = 18, POINTER_LOCK = 19, STICK_MOVE = 20;
 const namedKeys = {ArrowLeft: 1, ArrowRight: 2, ArrowUp: 3, ArrowDown: 4, Shift: 16, Escape: 27, Enter: 13, ' ': 32};
 
 function keyCode(event) {
@@ -28,10 +28,25 @@ function keyCode(event) {
 
 // ---- Application ----
 
-export async function startApplication({url, canvas, overlay, storageKey, pointerLock = false}) {
+export async function startApplication({url, canvas, overlay, storageKey, pointerLock = false, gamepad = false}) {
+  let stickX = 0, stickY = 0;
+  function sampleStick() {
+    let pad;
+    try {
+      if (!document.hidden) pad = Array.from(navigator.getGamepads?.() ?? []).find(p => p?.connected && p.axes.length >= 2);
+    } catch { /* The embedding page can disable the Gamepad API. */ }
+    const active = pad && Math.hypot(pad.axes[0], pad.axes[1]) > 0.10;
+    const x = active ? Math.round(1000 * pad.axes[0]) : 0;
+    const y = active ? Math.round(-1000 * pad.axes[1]) : 0;
+    if (x !== stickX || y !== stickY) {
+      runtime.send(STICK_MOVE, x, y);
+      stickX = x; stickY = y;
+    }
+  }
+  const requestFrame = callback => requestAnimationFrame(now => { sampleStick(); callback(now); });
   const runtime = createRuntime({storageKey, size: () => [canvas.clientWidth, canvas.clientHeight], seed: (Math.random() * 65536) | 0,
     load: () => loadSave(storageKey), store: bytes => storeSave(storageKey, bytes),
-    frames: {request: requestAnimationFrame.bind(globalThis), cancel: cancelAnimationFrame.bind(globalThis)},
+    frames: {request: gamepad ? requestFrame : requestAnimationFrame.bind(globalThis), cancel: cancelAnimationFrame.bind(globalThis)},
     initial: () => [[8, canvas.clientWidth, canvas.clientHeight], [11, 0]],
     reportError: reportApplicationError});
   const dom = createDom(overlay, runtime), gpu = createGpu(canvas, runtime), requests = createFetch(runtime);
