@@ -91,6 +91,11 @@ try {
   assert.ok(sampled.every(v => v >= 85 && v <= 115) && new Set(sampled).size > 1);
   await click('.standard-body');
   await until(async () => (await ratios()).every(v => v === 100) && (await breadth()) === 1, 'standard rig to be restored');
+  await browser.evaluate('window.axes = [0.33, -0.44]');
+  await until(async () => {
+    const [x,z] = await browser.evaluate('["--sx","--sz"].map(k=>parseFloat(document.querySelector(".knob").style.getPropertyValue(k)))');
+    return Math.abs(x-0.30)<0.01 && Math.abs(z-0.40)<0.01;
+  }, 'the diagonal gamepad command to preserve its half-strength radius and 3:4 direction');
 } finally {
   browser.close();
   server.close();
