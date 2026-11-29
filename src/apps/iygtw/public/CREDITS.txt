@@ -1,3 +1,9 @@
+Realistic male and female body and eye meshes
+Blender Studio and community contributors, Human Base Meshes v1.4.1, CC0.
+https://www.blender.org/download/demo-files/#assets
+https://creativecommons.org/publicdomain/zero/1.0/
+Walking rig, skin weights and graybox materials prepared for this game.
+
 The data used in this project was obtained from mocap.cs.cmu.edu.
 The database was created with funding from NSF EIA-0196217.
 Carnegie Mellon University Graphics Lab Motion Capture Database

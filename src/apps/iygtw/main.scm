@@ -4,7 +4,17 @@
  (snail shell resource)
  (only (snail shell dom) Dom Node Capture Allow Pointer Event)
  (only (snail shell dom page) fired-event)
- (only (snail shell app) next-event FrameEvent InputEvent HudEvent Hidden KeyDown KeyUp StickMove)
+ (only (snail shell app)
+       next-event
+       FrameEvent
+       InputEvent
+       HudEvent
+       Hidden
+       KeyDown
+       KeyUp
+       StickMove
+       PointerDelta
+       Wheel)
  (only (snail shell page) Events)
  (snail shell game rigid-body)
  (snail shell game stride)
@@ -13,7 +23,12 @@
  (apps iygtw walking corpus)
  (apps iygtw walking network)
  (apps iygtw walking control)
- (apps iygtw walking pose))
+ (apps iygtw walking pose)
+ (apps iygtw walking scene)
+ (only (snail shell gpu) Gpu)
+ (only (snail shell fetch) Fetch)
+ (only (snail shell files) FilePicker)
+ (snail shell graphics renderer page))
 
 ;; ---- Studio controls ----
 
@@ -89,8 +104,7 @@
    (gait Node)
    (body BodyEditor)
    (stage Node)
-   (grid (Array Node))
-   (bones (Array Node))
+   (model Node)
    (stick Node)
    (knob Node)
    (speed Node)
@@ -105,26 +119,8 @@
          (push (label d bar "button" "push" "Apply push"))
          (reset (label d bar "button" "restart" "Restart"))
          (editor (body-editor d root))
-         (stage (element d root "div" "stage")) (floor (element d stage "div" "mesh"))
-         (grid (array-generate 112 (lambda (i) (element d floor "div" "gridline"))))
-         (bones (list->array (map (lambda (s) (element d stage "div" (string-append "bone " s)))
-                                  (list "shin far"
-                                        "thigh far"
-                                        "shoe far"
-                                        "thigh"
-                                        "shin"
-                                        "shoe"
-                                        "torso"
-                                        "neck"
-                                        "head"
-                                        "upper far"
-                                        "forearm far"
-                                        "upper"
-                                        "forearm"
-                                        "pelvis"
-                                        "shoulders"
-                                        "hand far"
-                                        "hand"))))
+         (model (choice d bar "Base mesh" (list "Male" "Female")))
+         (stage (element d root "div" "stage"))
          (pad (element d stage "div" "pad")) (knob (element d pad "i" "knob"))
          (demo (label d stage "button" "demo" "Take control"))
          (meters (element d root "dl" "meters")) (window ((● d window-node))))
@@ -137,8 +133,7 @@
       (gait g)
       (body editor)
       (stage stage)
-      (grid grid)
-      (bones bones)
+      (model model)
       (stick pad)
       (knob knob)
       (speed (metric d meters "Speed")) (position (metric d meters "Position · X / Z"))
@@ -175,58 +170,12 @@
          (z (- 1.0 (/ (* 2.0 (- (● e y) (● m top))) (● m height)))))
     (stick! c x z)))
 
-;; ---- Isometric projection of the actual survey and pose ----
-
-(define (screen-x (v V3)) (→ F64) (+ (* 0.80 (● v x)) (* 0.60 (● v z))))
-(define (depth (v V3)) (→ F64) (- (* 0.60 (● v x)) (* 0.80 (● v z))))
-(define (screen-y (v V3)) (→ F64) (- (* 0.32 (depth v)) (* 0.947 (● v y))))
-(define (line! (d Dom) (n Node) (camera V3) (a V3) (b V3) (layer I64)) (→ Unit)
-  (let* ((v (v- b a)) (start (v- a camera)) (dx (screen-x v)) (dy (screen-y v)))
-    ((● d set-attribute)
-     n
-     "style"
-     (string-append "--x:" (num (screen-x start)) ";--y:" (num (screen-y start))
-                    ";--len:"
-                    (num (sqrt (+ (* dx dx) (* dy dy))))
-                    ";--r:"
-                    (num (atan2 dy dx))
-                    "rad;z-index:"
-                    (show layer)))))
-(define (ground! (d Dom) (u Studio) (camera V3)) (→ Unit)
-  (let ((ox (- (floor (● camera x)) 3.0)) (oz (- (floor (● camera z)) 3.0)))
-    (define (v (x F64) (z F64)) (→ V3) (v3 x (stride-height x z) z))
-    (for-each (lambda (i)
-                (let* ((k (modulo i 56))
-                       (row (i64->f64 (quotient k 7)))
-                       (col (i64->f64 (modulo k 7)))
-                       (x (+ ox (if (< i 56) col row))) (z (+ oz (if (< i 56) row col)))
-                       (ex (if (< i 56) (+ x 1.0) x))
-                       (ez (if (< i 56) z (+ z 1.0)))
-                       (n (array-ref (● u grid) i)))
-                  (if (or (< x -12.0) (< z -12.0) (> ex 12.0) (> ez 12.0))
-                      ((● d set-attribute) n "style" "display:none")
-                      (line! d n camera (v x z) (v ex ez) 0)))) (iota 112))))
-(define segments (→ (List (Pair I64 I64)))
-  (zip (list 8 7 9 3 4 5 0 1 1 14 15 11 12 0 11 15 12)
-       (list 9 8 10 4 5 6 1 2 2 15 16 12 13 3 14 16 13)))
-(define (draw! (d Dom) (u Studio) (s Controls) (c Cycle) (phase F64)) (→ Unit)
-  (let* ((x (stride-state 0)) (z (stride-state 2)) (camera (v3 x (stride-state 10) z))
+(define (draw! (d Dom) (u Studio) (s Controls) (v3d WalkingView) (c Cycle) (phase F64) (dt F64))
+  (→ Unit)
+  (let* ((x (stride-state 0)) (z (stride-state 2))
          (v (sqrt (+ (* (stride-state 3) (stride-state 3)) (* (stride-state 5) (stride-state 5)))))
          (points (body-markers c phase (min 1.0 (+ 0.24 (* 1.2 v))))))
-    (ground! d u camera)
-    (for-each (lambda (pair)
-                (let* ((i (● pair first))
-                       (ends (● pair second))
-                       (a (array-ref points (● ends first)))
-                       (b (array-ref points (● ends second)))
-                       (start (case i ((8) (v+ a (scaled (v- b a) 0.30))) ((15 16) b) (else a)))
-                       (end (case i ((13) (scaled (v+ b (array-ref points 7)) 0.5))
-                                  ((15 16) (v+ b (scaled (v- b a) 0.24))) (else b)))
-                       (layer (+ 500
-                                 (f64->i64
-                                  (* 100.0 (depth (v- (scaled (v+ start end) 0.5) camera)))))))
-                  (line! d (array-ref (● u bones) i) camera start end layer)))
-              (zip (iota 17) segments))
+    (draw-walker! v3d points (● c body breadth) dt)
     ((● d set-attribute)
      (● u knob)
      "style"
@@ -240,7 +189,13 @@
 (define (route-at (i I64))
   (→ Route)
   (case i ((1) mill-bridge) ((2) high-meadow) (else lantern-row)))
-(define (driver! (s Controls) (c Cycle) (w (Array F64)) (policy Steering) (p F64) (tick I64))
+(define (driver! (s Controls)
+                 (c Cycle)
+                 (w (Array F64))
+                 (policy Steering)
+                 (p F64)
+                 (tick I64)
+                 (yaw F64))
   (→ F64)
   (when (● s guided)
     (let ((angle (* 0.011 (i64->f64 tick))))
@@ -249,10 +204,17 @@
   ;; Transform from screen-right/forward to the simulator’s X/Z basis.
   (let ((right (● s x)) (forward (● s z)))
     (if (upright?)
-        (steer! (Some policy) w c p (* 1.6 (- (* 0.8 right) (* 0.6 forward)))
-                (* 1.6 (+ (* 0.6 right) (* 0.8 forward)))) p)))
-(define (main (events Events) (d Dom) (resources Resources)) (→ Unit)
+        (steer! (Some policy) w c p (* 1.6 (- (* (sin yaw) forward) (* (cos yaw) right)))
+                (* 1.6 (+ (* (sin yaw) right) (* (cos yaw) forward)))) p)))
+(define (main (events Events)
+              (d Dom)
+              (resources Resources)
+              (gpu Gpu)
+              (fetch Fetch)
+              (picker FilePicker))
+  (→ Unit)
   (let* ((u (studio d)) (terrain (walking-ground resources)) (corpus (motion-corpus resources))
+         (view (walking-view gpu (page-renderer-config fetch picker) resources terrain))
          (base (generalist-gains resources)) (weights (saved-joystick-weights resources))
          (response (saved-response resources))
          (editor (● u body))
@@ -267,17 +229,24 @@
              (c (fit-cycle raw b)) (w (conditioned-gains base response b #f))
              (policy (begin (start! slot 0.75 c 0.0) (steering weights))))
         ((● d set-attribute) (● u stage) "style" (string-append "--breadth:" (num (● b breadth))))
-        (set! (● s pushed) 0) (draw! d u s c 0.0) ((● events report-ready))
+        (activate-view! view (selected (● u model)) slot) (reset-view! view)
+        (set! (● s pushed) 0) (draw! d u s view c 0.0 0.0) ((● events report-ready))
         (let loop ((p 0.0) (tick 0) (carry 0))
           (match (next-event events)
             ((FrameEvent ms)
              (if (or (not (= slot (selected (● u route)))) (not (= gait (selected (● u gait)))))
                  (restart (selected (● u route)) (selected (● u gait)) b seed)
                  (let step ((q p) (t tick) (debt (+ carry (* 30 (min 100 (i32->i64 ms))))))
-                   (if (< debt 1000) (begin (when (> t tick) (draw! d u s c q)) (loop q t debt))
-                       (step (driver! s c w policy q t) (+ t 1) (- debt 1000))))))
+                   (if (< debt 1000)
+                       (begin
+                         (when (> t tick)
+                           (activate-view! view (selected (● u model)) slot)
+                           (draw! d u s view c q (/ (i64->f64 (- t tick)) 30.0)))
+                         (loop q t debt))
+                       (step (driver! s c w policy q t (view-yaw view)) (+ t 1) (- debt 1000))))))
             ((InputEvent input)
              (match input ((KeyDown k shift) (key! s k #t)) ((KeyUp k) (key! s k #f))
+                    ((PointerDelta dx dy) (orbit! view dx dy)) ((Wheel pixels) (zoom! view pixels))
                     ((StickMove x z)
                      (stick! s
                              (/ (i64->f64 (i32->i64 x)) 1000.0)

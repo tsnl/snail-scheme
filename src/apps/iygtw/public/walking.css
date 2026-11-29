@@ -16,22 +16,13 @@ h1 { font:normal clamp(42px,7vw,78px)/1.05 "Instrument Serif",Georgia,serif; let
 select,button { font:inherit; font-size:15px; border:1px solid #a8b5a7; border-radius:5px; padding:8px 12px; color:inherit; background:#fcfaf5; cursor:pointer }
 .push { margin-left:auto; color:#f4f6ee; background:#254b41; border-color:#254b41 }
 :focus-visible { outline:3px solid #b16b26; outline-offset:3px }
-.stage { position:relative; isolation:isolate; overflow:hidden; height:clamp(300px,48vh,500px); --m:clamp(92px,17vh,155px);
-  border:1px solid #aebdab; border-radius:8px; background:radial-gradient(ellipse at 45% 42%,#eef1df,#d4dfc9 82%); }
-.mesh { position:absolute; inset:0; overflow:hidden }
-.gridline,.bone { position:absolute; left:calc(50% + var(--x) * var(--m)); top:calc(73% + var(--y) * var(--m));
-  width:calc(var(--len) * var(--m)); transform-origin:0 50%; transform:translateY(-50%) rotate(var(--r)); pointer-events:none }
-.gridline { height:1px; background:#81977a77 }
-.bone { --w:.07; min-width:calc(.043 * var(--m)); height:calc(var(--w) * var(--m) * var(--breadth,1)); border-radius:32% 45% 44% 32% / 46%; background:linear-gradient(#789980,#365f4f 75%); border:1px solid #496f58 }
-.bone:before { content:""; position:absolute; width:calc(.043 * var(--m)); aspect-ratio:1; border-radius:100%; background:#cfad72; border:1px solid #65765b; left:0; top:50%; transform:translate(-40%,-50%) }
-.far { background:linear-gradient(#9daf96,#728d78); border-color:#788d77 }
-.thigh { --w:.12 } .shin { --w:.086 } .shoe { --w:.07; background:#4a5946 }
-.torso { --w:.245; border-radius:27% 33% 38% 32% / 46%; background:linear-gradient(#8ea898,#466d5a 68%,#365949) }
-.pelvis { --w:.22; min-width:calc(.11 * var(--m)); border-radius:36%; background:linear-gradient(#76947c,#45614d) }
-.shoulders { --w:.093 } .hand { --w:.052; background:#b39a70; border-color:#8b785f }
-.head { --w:.15; background:linear-gradient(#d9b27b,#b58d59); border-color:#9a7c50; border-radius:36% 53% 52% 40% / 50% }
-.neck { --w:.079 } .head:before,.neck:before,.pelvis:before,.shoulders:before { display:none }
-.upper { --w:.074 } .forearm { --w:.058 }
+.studio-layout { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto clamp(320px,57vh,610px) auto }
+#study { display:contents }
+.toolbar { grid-area:1/1 } .body-editor { grid-area:2/1 } .meters { grid-area:4/1 }
+#host,.stage { grid-area:3/1; width:100%; height:100%; border-radius:8px }
+#host { display:block; background:#c7cecf }
+.stage { position:relative; pointer-events:none; overflow:hidden }
+.stage button,.stage .pad { pointer-events:auto }
 .pad { position:absolute; z-index:2100; right:20px; bottom:18px; width:90px; height:90px; border-radius:50%; touch-action:none; cursor:grab; user-select:none;
   border:1px solid #697e65; background:linear-gradient(90deg,transparent 49%,#93a18a 50%,transparent 51%),
    linear-gradient(transparent 49%,#93a18a 50%,transparent 51%),#f9faf0c9; box-shadow:0 1px 3px #4c604124 }
