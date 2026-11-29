@@ -1,12 +1,14 @@
 ;; Read actual attachment values, before tone mapping. Left: a cutout over a
 ;; blended blue box and opaque green backing. Center: convex red and blue
 ;; shells. Right: one packed ORM image with occluded and open halves. Each
-;; part is a mesh of its own, all sharing the first's palette, so a frame
-;; can place them apart or leave some out.
+;; part is a mesh of its own, all drawing with one palette, so a frame can
+;; place them apart or leave some out. The sun casts shadows; a frame lit
+;; by the flat light casts none.
 (define-library (gpu-test forward)
   (export forward-material-check)
   (import
    (snail core base)
+   (snail core table)
    (only (snail core io) InputPort OutputPort)
    (prefix (snail shell graphics renderer) api:)
    (snail shell gpu)
@@ -23,24 +25,36 @@
    (snail shell graphics forward render)
    (snail shell graphics scene)
    (snail shell wire)
-   (snail shell graphics forward environment)
+   (only (snail shell graphics forward environment) furnace-bytes)
    (only (snail shell graphics passes) Neutral))
   (begin
     (define (camera (z F32)) (→ Camera3D)
       (camera-3d (new Vec3f (x 0.0) (y 0.0) (z z)) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                  (Parallel 2.0) 3.0))
-    (define sun (→ V3) (v3 0.0 0.0 1.0))
-    ;; One instance of each mesh, each placed by its bone.
-    (define (drawn (meshes (List MeshId)) (bones (List Mat4x4f))) (→ (List Draw))
+    (define toward (→ V3) (v3 0.0 0.0 1.0))
+    (define (part-name (i I64)) (→ String) (string-append "part-" (show i)))
+    ;; One instance of each part, each placed by its bone.
+    (define (drawn (parts (List I64)) (bones (List Mat4x4f))) (→ (List api:Draw))
       (map (lambda (pair)
-             (new Draw (mesh (● pair first)) (bones (list (● pair second))) (frames (list 0))))
-           (zip meshes bones)))
-    (define (still (meshes (List MeshId))) (→ (List Draw))
-      (drawn meshes (map (lambda (_) unit-matrix) meshes)))
-    (define (seen (env EnvironmentId) (z F32) (shadows Bool) (draws (List Draw))) (→ Scene)
-      (Scene-shadows-set (scene (camera z) 96 32 1 1.0 (Neutral) env sun draws) shadows))
-    (define (frame (gpu Gpu) (r api:Renderer) (s Scene)) (→ Bytes)
-      (api:render! r s)
+             (new api:Draw
+               (mesh (part-name (● pair first)))
+               (bones (list (● pair second)))
+               (frames (list 0))))
+           (zip parts bones)))
+    (define (still (parts (List I64))) (→ (List api:Draw))
+      (drawn parts (map (lambda (_) unit-matrix) parts)))
+    ;; The furnace's sky and no direct light, shadowed by the sun or by
+    ;; the flat light, which casts none.
+    (define (seen (z F32) (light String) (draws (List api:Draw))) (→ api:RendererFrame)
+      (api:RendererFrame-shining-set
+       (api:renderer-frame (camera z) 96 32 1 1.0 (Neutral) "sky" draws)
+       (list (new api:Shining
+               (light light)
+               (direction toward)
+               (irradiance (v3 0.0 0.0 0.0))
+               (disc 1.0)))))
+    (define (frame (gpu Gpu) (r api:Renderer) (f api:RendererFrame)) (→ Bytes)
+      (api:render! r f)
       (read-linear gpu (api:renderer-forward r)))
     (define (value (bytes Bytes) (x I64) (channel I64)) (→ F64)
       (let ((at (* 4 (+ channel (* 4 (+ (* 16 96) x))))))
@@ -61,12 +75,21 @@
              (actual (bits->f32 (i64->i32 (u32 pixels (* 4 (+ col (* w row))))))))
         (check (< (abs (- actual (/ (● p z) (● p w)))) 0.00004)
                "camera or shadow depth disagrees with the alpha-tested silhouette")))
-    (define (cutout-depths (gpu Gpu) (r Forward)) (→ Unit)
-      (let* ((cam (camera 8.0)) (depth (read-plane gpu (● r target depth) 96 32 4))
-             (p
-              (new Plane (texture (● r shadows texture)) (view (list-ref (● r shadows layers) 0))))
+    ;; The sun's cascades, which the renderer made with it.
+    (define (sun-cascades (r api:Renderer)) (→ Cascades)
+      (match (table-ref (● r directional) "sun")
+        ((Some light)
+         (match (● (api:handle-value light) cascades)
+           ((Some c) c)
+           ((None) (panic "the sun casts no shadow"))))
+        ((None) (panic "the renderer has no sun"))))
+    (define (cutout-depths (gpu Gpu) (r api:Renderer)) (→ Unit)
+      (let* ((cam (camera 8.0))
+             (depth (read-plane gpu (● (api:renderer-forward r) target depth) 96 32 4))
+             (cascades (sun-cascades r))
+             (p (new Plane (texture (● cascades texture)) (view (list-ref (● cascades layers) 0))))
              (map (read-plane gpu p 1024 1024 4))
-             (sun (list-ref (cascade-views cam sun) 0)))
+             (sun (list-ref (cascade-views cam toward 1024) 0)))
         (check-depth depth cam 96 32 -2.48 0.05)
         (check-depth depth cam 96 32 -1.52 1.05)
         (check-depth map sun 1024 1024 -2.48 0.05)
@@ -75,17 +98,16 @@
       (check (> (- (value a 48 0) (value a 48 2)) 0.20) "near red shell blends over blue")
       (check (> (- (value b 48 2) (value b 48 0)) 0.20) "blue becomes the nearer shell"))
     ;; The scene crosses a trace as bytes and comes back the same.
-    (define (occlusion (gpu Gpu)
-                       (r api:Renderer)
-                       (env EnvironmentId)
-                       (meshes (List MeshId))
-                       (ambient Bytes))
-      (→ Unit)
+    (define (occlusion (gpu Gpu) (r api:Renderer) (parts (List I64)) (ambient Bytes)) (→ Unit)
       (check (> (- (value ambient 88 0) (value ambient 72 0)) 0.80)
              "red ORM channel modulates ambient")
-      (let* ((lit (Scene-directional-set (seen env 8.0 #f (still meshes))
-                                         (list (new DirectionalLight (direction (v3 0.0 0.0 1.0))
-                                                    (irradiance (v3 2.0 2.0 2.0))))))
+      (let* ((lit (api:RendererFrame-shining-set
+                   (seen 8.0 "flat" (still parts))
+                   (list (new api:Shining
+                           (light "flat")
+                           (direction toward)
+                           (irradiance (v3 2.0 2.0 2.0))
+                           (disc 1.0)))))
              (direct (frame gpu r (deserialize (serialize lit))))
              (dark (- (value direct 72 0) (value ambient 72 0)))
              (open (- (value direct 88 0) (value ambient 88 0))))
@@ -140,14 +162,13 @@
               (< (abs (- (- (list-ref (● b second) 1) (list-ref (● a second) 1)) 3.0)) 0.001))
          "recorded group hierarchy composes transforms and shares model buffers")))
     ;; The shells placed apart by their bones: the blue one comes nearer.
-    (define (moving-painter (gpu Gpu) (r api:Renderer) (env EnvironmentId) (meshes (List MeshId)))
-      (→ Unit)
-      (painter (frame gpu r (seen env 8.0 #f (still meshes)))
-               (frame gpu r (seen env 8.0 #f
-                                  (drawn meshes (list unit-matrix unit-matrix unit-matrix
-                                                      (translated 0.0 0.0 -1.6)
-                                                      (translated 0.0 0.0 0.8)
-                                                      unit-matrix))))))
+    (define (moving-painter (gpu Gpu) (r api:Renderer) (parts (List I64))) (→ Unit)
+      (painter (frame gpu r (seen 8.0 "flat" (still parts)))
+               (frame gpu r (seen 8.0 "flat"
+                                  (drawn parts (list unit-matrix unit-matrix unit-matrix
+                                                     (translated 0.0 0.0 -1.6)
+                                                     (translated 0.0 0.0 0.8)
+                                                     unit-matrix))))))
     (record TraceText
       ((chunks (List String))
        (at I64)))
@@ -158,59 +179,59 @@
                                                    (begin
                                                      (set! (● t at) (+ i 1))
                                                      (Some (string-ref text i))))))))))
-    ;; Each part a mesh, the first's palette shared by the rest.
-    (define (part-meshes (r api:Renderer) (g Gltf)) (→ (List MeshId))
-      (let ((first (api:create-mesh! r
-                                     (Gltf-placed-set g (take (● g placed) 1))
-                                     (lambda (_) (Nil))
-                                     (None)
-                                     (None))))
-        (Cons first
-              (map (lambda (p)
-                     (api:create-mesh! r
-                                       (Gltf-placed-set g (list p))
-                                       (lambda (_) (Nil))
-                                       (Some first)
-                                       (None)))
-                   (list-drop (● g placed) 1)))))
+    ;; A renderer of each part as a mesh, all with the glTF's palette; the
+    ;; sun, which casts shadows, and the flat light; and the furnace's sky.
+    (define (parts-renderer (gpu Gpu) (recording (Option OutputPort)) (g Gltf)) (→ api:Renderer)
+      (let* ((r (api:make-renderer gpu recording))
+             (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
+             (palette (api:create-gltf-palette! r g none (None))))
+        (for-each (lambda (pair)
+                    (api:create-mesh! r
+                                      (part-name (● pair second))
+                                      (Gltf-placed-set g (list (● pair first)))
+                                      none palette (None))
+                    (unit))
+                  (zip (● g placed) (iota (length (● g placed)))))
+        (api:create-directional-light! r "sun" (Some 1024))
+        (api:create-directional-light! r "flat" (None))
+        (api:create-sky! r "sky" furnace-bytes)
+        r))
     ;; A frame without the opaque and masked parts shows the blended box
-    ;; through where the cutout was; a renderer replaying the trace of
+    ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
     (define (selected-parts (gpu Gpu) (g Gltf)) (→ Unit)
       (let* ((trace (new TraceText (chunks (Nil)) (at 0)))
              (out (new OutputPort
                     (write-string (lambda (s) (set! (● trace chunks) (Cons s (● trace chunks)))))))
-             (r (api:make-renderer gpu (new api:RendererConfig (trace (Some out)))))
-             (meshes (part-meshes r g))
-             (env (api:create-environment! r (furnace-environment gpu)))
+             (r (parts-renderer gpu (Some out) g))
+             (parts (iota (length (● g placed))))
              (blend? (lambda ((p Placed)) (→ Bool)
                        (blended-material?
                         (● (list-ref (● g materials) (● p primitive material)) alpha))))
              (blended (map (lambda (pair) (● pair second))
                            (filter (lambda (pair) (blend? (● pair first)))
-                                   (zip (● g placed) meshes)))))
-        (coverage (frame gpu r (seen env 8.0 #t (still meshes))))
-        (check (> (value (frame gpu r (seen env 8.0 #t (still blended))) 24 2) 0.4)
+                                   (zip (● g placed) parts)))))
+        (coverage (frame gpu r (seen 8.0 "sun" (still parts))))
+        (check (> (value (frame gpu r (seen 8.0 "sun" (still blended))) 24 2) 0.4)
                "deselected cutout still visible")
-        (frame gpu r (seen env 8.0 #t (still meshes)))
+        (frame gpu r (seen 8.0 "sun" (still parts)))
         (api:release-renderer! r)
-        (let ((replay (api:make-renderer gpu (new api:RendererConfig (trace (None))))))
-          ((● replay replay) (trace-source trace) (None))
+        (let ((replay (api:make-renderer gpu (None))))
+          (api:replay! replay (trace-source trace) (None))
           (coverage (read-linear gpu (api:renderer-forward replay)))
-          (cutout-depths gpu (api:renderer-forward replay))
+          (cutout-depths gpu replay)
           (api:release-renderer! replay))))
     (define (forward-material-check (gpu Gpu) (resources Resources)) (→ String)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
-             (r (api:make-renderer gpu (new api:RendererConfig (trace (None)))))
-             (meshes (part-meshes r model))
-             (env (api:create-environment! r (furnace-environment gpu)))
-             (initial (frame gpu r (seen env 8.0 #t (still meshes))))
-             (_ (cutout-depths gpu (api:renderer-forward r)))
-             (reverse (frame gpu r (seen env -8.0 #f (still meshes)))))
+             (r (parts-renderer gpu (None) model))
+             (parts (iota (length (● model placed))))
+             (initial (frame gpu r (seen 8.0 "sun" (still parts))))
+             (_ (cutout-depths gpu r))
+             (reverse (frame gpu r (seen -8.0 "flat" (still parts)))))
         (coverage initial)
         (painter initial reverse)
-        (occlusion gpu r env meshes initial)
-        (moving-painter gpu r env meshes)
+        (occlusion gpu r parts initial)
+        (moving-painter gpu r parts)
         (api:release-renderer! r)
         (selected-parts gpu model)
         (check-scene-graph model)

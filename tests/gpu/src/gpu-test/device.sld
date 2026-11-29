@@ -18,10 +18,9 @@
    (snail shell graphics raster)
    (only (snail shell graphics gltf) default-material)
    (only (snail shell graphics forward scene) MaterialFrame)
-   (only (snail shell graphics forward environment) furnace-environment)
+   (only (snail shell graphics forward environment) furnace-bytes)
    (only (snail shell graphics still) read-rgba)
    (only (snail shell game rigid-body) v3)
-   (snail shell graphics scene)
    (prefix (snail shell graphics renderer) api:)
    (snail shell graphics passes)
    (snail shell graphics scan)
@@ -201,21 +200,21 @@
                  1.0))
 
     (define (scene-frame (gpu Gpu) (curve Tone)) (→ Bytes)
-      (let* ((r (api:make-renderer gpu (new api:RendererConfig (trace (None)))))
-             (tile (api:create-mesh! r
-                                     (shape-gltf (Tile) (list default-material) 0)
-                                     (lambda (_) (Nil))
-                                     (None)
-                                     (None)))
-             (env (api:create-environment! r (furnace-environment gpu))))
-        (api:set-mesh-frames! r tile (list (list (look 1.0 0.0 0.0 1.0) (look 1.0 1.0 1.0 0.0))))
-        (api:render! r
-                     (Scene-shadows-set
-                      (scene (looking-down 0.0) 4 4 1 0.6 curve env (v3 0.0 1.0 0.0)
-                             (list (new Draw (mesh tile)
-                                        (bones (list (tile-at -0.5) (tile-at 0.5)))
-                                        (frames (list 0 1)))))
-                      #f))
+      (let* ((r (api:make-renderer gpu (None)))
+             (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
+             (tile (shape-gltf (Tile) (list default-material) 0))
+             (palette (api:create-gltf-palette! r
+                                                tile
+                                                none
+                                                (Some
+                                                 (list (list (look 1.0 0.0 0.0 1.0)
+                                                             (look 1.0 1.0 1.0 0.0)))))))
+        (api:create-mesh! r "tile" tile none palette (None))
+        (api:create-sky! r "sky" furnace-bytes)
+        (api:render! r (api:renderer-frame (looking-down 0.0) 4 4 1 0.6 curve "sky"
+                                           (list (new api:Draw (mesh "tile")
+                                                      (bones (list (tile-at -0.5) (tile-at 0.5)))
+                                                      (frames (list 0 1))))))
         (let ((read (subarray (read-rgba gpu (api:renderer-output r) 4 4) 0 16)))
           (api:release-renderer! r)
           read)))

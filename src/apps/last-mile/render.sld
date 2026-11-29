@@ -41,27 +41,12 @@
    (snail shell game humanoid)
    (snail shell game pedestrian)
    (snail shell game scenery)
+   (only (snail shell graphics mesh) Box)
    (snail shell graphics forward lights)
    (apps last-mile district)
    (apps last-mile city)
    (apps last-mile game))
   (begin
-    ;; What the renderer keeps for the streets: the meshes of the cast, each
-    ;; drawn as one instance a vehicle, lamp, mark or person; the sets of a
-    ;; car's lamps, brake off and on, for the taxi and for traffic; the
-    ;; city's fixtures; and the light the street is shown in.
-    (record Meshes
-      ((taxi MeshId)
-       (car MeshId)
-       (brake MeshId)
-       (marker MeshId)
-       (crew MeshId)))
-    (record Lamps
-      ((taxi LightsId)
-       (taxi-braking LightsId)
-       (car LightsId)
-       (car-braking LightsId)
-       (fixtures LightsId)))
     ;; Where everything the cast draws is this frame: each car's mount, the
     ;; taxi's first; each car's brake lamps; the stand's marks; and each
     ;; person's joints.
@@ -77,10 +62,6 @@
        (marks (List Mat4x4f))
        (sector I64)
        (actor Humanoid)
-       (meshes Meshes)
-       (lamps Lamps)
-       (minute I64)
-       (sky EnvironmentId)
        (forward-renderer api:Renderer)
        (poses Poses)
        (time F64)
@@ -303,46 +284,61 @@
 
     (define (street-samples (g Graphics)) (→ I32) (if (= (● g samples) 4) 4 1))
 
-    ;; A mesh of its own, drawn with its own materials.
-    (define (mesh (r api:Renderer) (read (Fn (List String) → (List Bytes))) (g Gltf)) (→ MeshId)
-      (api:create-mesh! r g read (None) (None)))
-    (define (cast-meshes (r api:Renderer)
-                         (read (Fn (List String) → (List Bytes)))
-                         (models (List Bytes))
-                         (people Rigged))
-      (→ Meshes)
-      (new Meshes
-        (taxi (mesh r read (lit-car (read-gltf (list-ref models 0) "./") #t)))
-        (car (mesh r read (lit-car (read-gltf (list-ref models 1) "./") #f)))
-        (brake (mesh r read (brake-model blank-model)))
-        (marker (mesh r read (with-shapes blank-model
-                                          (list (Item-glow-set
-                                                 (item (Box) (xyz 0.0 0.0 0.0) (xyz 1.0 1.0 1.0) 0.0
-                                                       (rgb 255 187 45))
-                                                 2.4)))))
-        (crew (api:create-mesh! r
-                                (● people model)
-                                read
-                                (None)
-                                (Some (pack-skin (list (● people binding))))))))
+    ;; The cast's meshes, each drawn as one instance a vehicle, lamp, mark
+    ;; or person.
+    (define (cast-meshes! (r api:Renderer)
+                          (read (Fn (List String) → (List Bytes)))
+                          (models (List Bytes))
+                          (people Rigged))
+      (→ Unit)
+      (api:create-gltf-mesh! r "taxi" (lit-car (read-gltf (list-ref models 0) "./") #t) read (None))
+      (api:create-gltf-mesh! r "car" (lit-car (read-gltf (list-ref models 1) "./") #f) read (None))
+      (api:create-gltf-mesh! r "brake" (brake-model blank-model) read (None))
+      (api:create-gltf-mesh! r "marker"
+                             (with-shapes blank-model
+                                          (list (piece (Box) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
+                                                       (new Vec3f (x 1.0) (y 1.0) (z 1.0))
+                                                       (rgb 255 187 45) 2.4)))
+                             read (None))
+      (api:create-gltf-mesh! r
+                             "crew"
+                             (● people model)
+                             read
+                             (Some (pack-skin (list (● people binding)))))
+      (unit))
     ;; Each kind of car's lamps where the car stands at the origin, brake
     ;; off and on, and the city's fixtures.
-    (define (lamp-sets (r api:Renderer) (streets Streets)) (→ Lamps)
-      (let ((lamps (lambda ((taxi Bool) (brake Bool)) (→ LightsId)
-                     (api:create-moving-lights! r (car-lights unit-matrix taxi brake)))))
-        (new Lamps
-          (taxi (lamps #t #f))
-          (taxi-braking (lamps #t #t))
-          (car (lamps #f #f))
-          (car-braking (lamps #f #t))
-          (fixtures (api:create-fixtures! r (● streets lights))))))
-    (define (make-renderer (gpu Gpu) (renderer api:Renderer)
+    (define (lamp-sets! (r api:Renderer) (streets Streets)) (→ Unit)
+      (let ((lamps (lambda ((name String) (taxi Bool) (brake Bool)) (→ Unit)
+                     (api:create-light-set! r name (api:Moving (car-lights unit-matrix taxi brake)))
+                     (unit))))
+        (lamps "taxi" #t #f)
+        (lamps "taxi-braking" #t #t)
+        (lamps "car" #f #f)
+        (lamps "car-braking" #f #t)
+        (api:create-light-set! r "fixtures" (api:Fixtures (● streets lights)))
+        (unit)))
+    (define (sky-name (period I64)) (→ String) (string-append "sky-" (show period)))
+    ;; The cast, its lamps and the city's fixtures, the sun, which casts
+    ;; shadows, and the sky of each time of day, drawn for as long as the
+    ;; page lives.
+    (define (cast! (r api:Renderer)
+                   (read (Fn (List String) → (List Bytes)))
+                   (models (List Bytes))
+                   (streets Streets) (people Rigged))
+      (→ Unit)
+      (cast-meshes! r read models people)
+      (lamp-sets! r streets)
+      (api:create-directional-light! r "sun" (Some 1024))
+      (for-each (lambda (p) (api:create-sky! r (sky-name p) (daylight-bytes p)) (unit)) (iota 4)))
+    (define (make-renderer (r api:Renderer)
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
                            (streets Streets) (g Area) (s Shift)) (→ Renderer)
                            (let* ((w (● s game))
                                   (people (read-rigged-gltf (list-ref models 2) "./" read))
                                   (actor (crew people))
                                   (marked (zone-stand w)) (marks (zone-poses g marked)))
+                             (cast! r read models streets people)
                              (new Renderer
                                (ground g)
                                (streets streets)
@@ -350,20 +346,13 @@
                                (marked-stand marked)
                                (sector (● g center))
                                (actor actor)
-                               (meshes (cast-meshes renderer read models people))
-                               (lamps (lamp-sets renderer streets))
-                               (minute (clock-minute w))
-                               (sky (api:create-environment! renderer
-                                                             (daylight gpu
-                                                                       (sky-period
-                                                                        (clock-minute w)))))
                                (poses (world-poses g actor marks s s 1.0 0.0))
                                (time -1.0)
                                (rig (None))
-                               (forward-renderer renderer))))
+                               (forward-renderer r))))
     ;; A new stand's marks, or the stand's in a new area, whose sectors are
-    ;; the ones it marks; and the light of a new period of the day.
-    (define (refresh! (r Renderer) (gpu Gpu) (w Game)) (→ Unit)
+    ;; the ones it marks.
+    (define (refresh! (r Renderer) (w Game)) (→ Unit)
       (unless (= (● r sector) (● r ground center))
         (set! (● r sector) (● r ground center))
         (set! (● r marked-stand) -2))
@@ -371,14 +360,7 @@
         (unless (= id (● r marked-stand))
           (set! (● r marks) (zone-poses (● r ground) id))
           (set! (● r marked-stand) id)
-          (set! (● r time) -1.0)))
-      (let ((minute (clock-minute w)))
-        (unless (= (sky-period minute) (sky-period (● r minute)))
-          (api:delete-environment! (● r forward-renderer) (● r sky))
-          (set! (● r sky)
-                (api:create-environment! (● r forward-renderer)
-                                         (daylight gpu (sky-period minute)))))
-        (set! (● r minute) minute)))
+          (set! (● r time) -1.0))))
     ;; The camera owns a world-space focus, its velocity and an orbit heading.
     ;; Integrate a critically damped spring exactly for each presentation interval.
     (record Chase
@@ -454,29 +436,39 @@
         (camera! r b h (aboard? (● s game driver)) 0.0 0.28 0 aspect)))
     ;; What the cast draws: each mesh's instances, a person's bones its root
     ;; then its joints, which are already in the world.
-    (define (cast-draws (m Meshes) (p Poses)) (→ (List Draw))
-      (let ((drawn (lambda ((mesh MeshId) (bones (List Mat4x4f)) (k I64)) (→ Draw)
-                     (new Draw (mesh mesh) (bones bones) (frames (map (lambda (_) 0) (iota k)))))))
-        (list (drawn (● m taxi) (take (● p cars) 1) 1)
-              (drawn (● m car) (list-drop (● p cars) 1) (- (length (● p cars)) 1))
-              (drawn (● m brake) (● p brakes) (length (● p brakes)))
-              (drawn (● m marker) (● p marks) (length (● p marks)))
-              (drawn (● m crew)
+    (define (cast-draws (p Poses)) (→ (List api:Draw))
+      (let ((drawn (lambda ((mesh String) (bones (List Mat4x4f)) (k I64)) (→ api:Draw)
+                     (new api:Draw
+                       (mesh mesh)
+                       (bones bones)
+                       (frames (map (lambda (_) 0) (iota k)))))))
+        (list (drawn "taxi" (take (● p cars) 1) 1)
+              (drawn "car" (list-drop (● p cars) 1) (- (length (● p cars)) 1))
+              (drawn "brake" (● p brakes) (length (● p brakes)))
+              (drawn "marker" (● p marks) (length (● p marks)))
+              (drawn "crew"
                      (concatenate (map (lambda (joints) (Cons unit-matrix joints)) (● p people)))
                      (length (● p people))))))
-    (define (street-draws (r Renderer)) (→ (List Draw))
-      (map (lambda (mesh) (new Draw (mesh mesh) (bones (list unit-matrix)) (frames (list 0))))
-           (Cons (● r streets city) (nearby-sectors (● r streets) (● r ground)))))
+    (define (street-draws (r Renderer)) (→ (List api:Draw))
+      (map (lambda (mesh) (new api:Draw (mesh mesh) (bones (list unit-matrix)) (frames (list 0))))
+           (Cons "city" (nearby-sectors (● r streets) (● r ground)))))
     ;; The city's fixtures, and each car's lamps where its mount puts them.
-    (define (lamp-draws (l Lamps) (s Shift) (cars (List Mat4x4f))) (→ (List LightDraw))
-      (Cons (new LightDraw (lights (● l fixtures)) (transform unit-matrix))
+    (define (lamp-draws (s Shift) (cars (List Mat4x4f))) (→ (List api:PlacedLights))
+      (Cons (new api:PlacedLights (lights "fixtures") (transform unit-matrix))
             (map-indexed (lambda (i m)
-                           (new LightDraw
-                             (lights (if (= i 0)
-                                         (if (braking? s i) (● l taxi-braking) (● l taxi))
-                                         (if (braking? s i) (● l car-braking) (● l car))))
+                           (new api:PlacedLights
+                             (lights (string-append (if (= i 0) "taxi" "car")
+                                                    (if (braking? s i) "-braking" "")))
                              (transform m)))
                          cars)))
+    ;; The sun of the time of day, where it stands at this minute.
+    (define (street-light (minute I64)) (→ api:Shining)
+      (let ((d (daylight (sky-period minute))))
+        (new api:Shining
+          (light "sun")
+          (direction (street-sun minute))
+          (irradiance (● d color))
+          (disc (● d disc)))))
     (define (draw! (r Renderer)
                    (gpu Gpu)
                    (before Shift)
@@ -489,7 +481,7 @@
       ;; The last frame's work finishes before this one's is queued, so at
       ;; most one frame waits on the device, and the simulation of this frame
       ;; ran while the device drew the last.
-      (refresh! r gpu (● now game))
+      (refresh! r (● now game))
       (let* ((w (● now game))
              (canvas ((● gpu current-texture)))
              (width (● canvas width))
@@ -514,16 +506,18 @@
                              t
                              (* (* 0.001 (i64->f64 tick-ms)) (max 0.0 (- time 1.0)))))
           (set! (● r time) time))
-        (let ((frame (scene (Camera3D-scene-time-set camera (f64->f32 (* time 0.05)))
-                            width
-                            height
-                            (street-samples settings)
-                            (street-exposure (clock-minute w))
-                            (Photographic)
-                            (● r sky)
-                            (street-sun (clock-minute w))
-                            (append (street-draws r) (cast-draws (● r meshes) (● r poses))))))
+        (let ((frame (api:renderer-frame (Camera3D-scene-time-set camera (f64->f32 (* time 0.05)))
+                                         width
+                                         height
+                                         (street-samples settings)
+                                         (street-exposure (clock-minute w))
+                                         (Photographic)
+                                         (sky-name (sky-period (clock-minute w)))
+                                         (append (street-draws r) (cast-draws (● r poses))))))
           (api:present-render! (● r forward-renderer)
-                               (Scene-lights-set frame
-                                                 (lamp-draws (● r lamps) now (● r poses cars)))
+                               (api:RendererFrame-lights-set
+                                (api:RendererFrame-shining-set frame
+                                                               (list
+                                                                (street-light (clock-minute w))))
+                                (lamp-draws now (● r poses cars)))
                                canvas))))))

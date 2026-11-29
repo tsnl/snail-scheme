@@ -1,18 +1,22 @@
 ;; A forward frame has four passes: directional shadow maps, opaque camera
 ;; depth, direct and environment lighting into HDR, and display conversion.
 (define-library (snail shell graphics forward render)
-  (export Forward
+  (export ForwardDevice
+          make-forward-device
+          release-forward-device
+          Forward
           make-forward
-          draw-forward
+          release-forward
           resize-forward
           retone-forward!
+          draw-forward
           set-directional-lights!
           BoundMaterial bind-palette rebase-palette! release-materials
           Instanced
-          Ground
+          Cascades make-cascades release-cascades cascade-side
+          KeyLight
           write-bones! write-records! write-frames! write-influences!
-          release-forward release-forward-context
-          DirectionalLight
+          Beam
           cascade-views
           Lighting
           Shading
@@ -36,15 +40,16 @@
          BlendedMaterial
          blended-material?)
    (snail shell graphics forward scene)
-   (snail shell graphics forward environment)
+   (only (snail shell graphics forward environment) Sky make-brdf)
    (snail shell graphics forward frame)
    (snail shell graphics forward shaders))
   (begin
     (enum Shading (MetallicRoughness) (BlinnPhong) (deriving Serialize Deserialize))
-    (record DirectionalLight
+    ;; A directional light that casts no shadow: toward it, and its
+    ;; irradiance.
+    (record Beam
       ((direction V3)
-       (irradiance V3))
-      (deriving Serialize Deserialize))
+       (irradiance V3)))
     (record Lighting
       ((near-map Mat4x4f)
        (mid-map Mat4x4f)
@@ -91,12 +96,8 @@
        (first I32)
        (count I32)
        (roots (List Mat4x4f))))
-    ;; The ground field a frame's ground materials read, and where it lies.
-    (record Ground
-      ((plane Plane)
-       (frame GpuBuffer)))
     ;; The lighting group is made again only when what it binds changes: the
-    ;; environment, the light grid or the ground field.
+    ;; sky, the key light's cascades or the light grid.
     (record Lit
       ((key String)
        (group GpuBindGroup)))
@@ -108,28 +109,27 @@
        (multi (Option Plane))
        (post Post)
        (output Plane)))
-    (record Forward
+
+    ;; ---- The device ----
+
+    ;; What every renderer on a device shares and never changes: the shader
+    ;; module, its layouts and pipelines, those for 4x MSAA made the first
+    ;; time a frame asks for them, the shadow inspector, the BRDF table,
+    ;; the image and material bound where a draw has none, and the texel of
+    ;; cascades bound when a frame's key light casts no shadows.
+    (record ForwardDevice
       ((gpu Gpu)
        (module GpuShaderModule)
        (layouts (List GpuPipelineLayout))
-       (placements Placements)
-       (camera View)
-       (shadow-cameras (List View))
-       (shadows Shadows)
        (depth-1x DepthPipelines)
-       (pipes Pipelines)
-       (shading Shading)
-       (inspect I32)
+       (pipes-1x Pipelines)
+       (pipes-4x (Option Pipelines))
        (inspector GpuComputePipeline)
-       (target Targets)
-       (frame GpuBuffer)
-       (sources GpuBuffer)
-       (directions I64)
        (ibl-sampler GpuSampler)
        (lut Plane)
        (blank BoundMaterial)
        (blank-images SceneImages)
-       (lit (Option Lit))))
+       (unshadowed Cascades)))
     (define camera-shape (→ (Shape Camera3D)) (shape))
     (define light-shape (→ (Shape Lighting)) (shape))
     (define (uniform (gpu Gpu) (name String) (size I64)) (→ GpuBuffer)
@@ -147,8 +147,6 @@
              (material (list (UniformBinding) (FilterSampler) (FloatTexture) (FloatTexture)
                              (FloatTexture) (FloatTexture) (FloatTexture)))
              (light (list (UniformBinding) (DepthArray) (CubeTexture) (FloatTexture) (FilterSampler)
-                          (UniformBinding)
-                          (FloatTexture)
                           (UniformBinding)
                           (UniformBinding)
                           (UnfilterableTexture))))
@@ -194,8 +192,6 @@
                                     (mask (pipe "depth/cutout" #t (CullNone))))))
     (define (pipelines (gpu Gpu) (module GpuShaderModule) (ls (List GpuPipelineLayout))
                        (one DepthPipelines) (samples I32)) (→ Pipelines)
-                       (unless (or (= samples 1) (= samples 4))
-                         (panic "raster samples must be 1 or 4"))
                        (let ((pipe (lambda ((name String)
                                             (vertex String)
                                             (fragment String)
@@ -232,6 +228,90 @@
                            (back (pipe "transparent-back" "mesh_vertex" "shade" (CullFront) #t))
                            (front (pipe "transparent-front" "mesh_vertex" "shade" (CullBack) #t))
                            (sky (pipe "sky" "background_vertex" "background" (CullNone) #f)))))
+    (define (make-forward-device (gpu Gpu)) (→ ForwardDevice)
+      (let* ((module ((● gpu create-shader-module)
+                      (new ShaderModuleDescriptor (label "forward/material")
+                           (code (string-append (declarations camera-shape)
+                                                (declarations frame-shape)
+                                                (declarations influence-shape)
+                                                (declarations material-shape)
+                                                (declarations light-shape)
+                                                forward-shader
+                                                water-shader)))))
+             (ls (layouts gpu)) (one (depth-pipelines gpu module ls 1))
+             (p (pipelines gpu module ls one 1))
+             (blank (blank-images gpu)))
+        (new ForwardDevice
+          (gpu gpu)
+          (module module)
+          (layouts ls)
+          (depth-1x one)
+          (pipes-1x p)
+          (pipes-4x (None))
+          (inspector (compute-kernel gpu module "shadow" "inspect_cascade"))
+          (ibl-sampler ((● gpu create-sampler)
+                        (new SamplerDescriptor
+                          (label "ibl/clamp")
+                          (mag-filter (Linear))
+                          (min-filter (Linear))
+                          (mipmap-filter (Linear))
+                          (address (ClampToEdge)))))
+          (lut (make-brdf gpu))
+          (blank (bind-material gpu blank (● p color) default-material 0))
+          (blank-images blank)
+          (unshadowed (make-cascades gpu 1)))))
+    ;; The pipelines for `samples`, 1 or 4.
+    (define (pipes-for! (d ForwardDevice) (samples I32)) (→ Pipelines)
+      (cond
+       ((= samples 1) (● d pipes-1x))
+       ((= samples 4)
+        (match (● d pipes-4x)
+          ((Some p) p)
+          ((None) (let ((p (pipelines (● d gpu) (● d module) (● d layouts) (● d depth-1x) 4)))
+                    (set! (● d pipes-4x) (Some p))
+                    p))))
+       (else (panic "raster samples must be 1 or 4"))))
+    (define (release-depth (gpu Gpu) (p DepthPipelines)) (→ Unit)
+      (for-each (lambda (pipe) ((● gpu destroy) (PipelineObject pipe)))
+                (list (● p solid) (● p two-sided) (● p mask))))
+    (define (release-pipes (gpu Gpu) (p Pipelines) (samples I32)) (→ Unit)
+      ;; The 1x depth pipelines are the device's, whatever the sample count.
+      (unless (= samples 1) (release-depth gpu (● p depth)))
+      (for-each (lambda (pipe) ((● gpu destroy) (PipelineObject pipe)))
+                (list (● p color) (● p back) (● p front) (● p sky))))
+    (define (release-forward-device (d ForwardDevice)) (→ Unit)
+      (let ((gpu (● d gpu)))
+        (release-pipes gpu (● d pipes-1x) 1)
+        (match (● d pipes-4x) ((Some p) (release-pipes gpu p 4)) ((None) (unit)))
+        (release-depth gpu (● d depth-1x))
+        (release-materials gpu (list->array (list (● d blank))))
+        (release-scene-images gpu (● d blank-images))
+        (release-cascades gpu (● d unshadowed))
+        (release-plane gpu (● d lut))
+        (for-each (lambda (layout) ((● gpu destroy) (PipelineLayoutObject layout))) (● d layouts))
+        (for-each (lambda (obj) ((● gpu destroy) obj))
+                  (list (ComputePipelineObject (● d inspector))
+                        (ModuleObject (● d module))
+                        (SamplerObject (● d ibl-sampler))))))
+
+    ;; ---- A renderer's context ----
+
+    ;; What one renderer draws with on the device's pipelines: its
+    ;; placements, the views of its camera and of the key light's three
+    ;; cascades, its targets, its frame's lighting and directional lights,
+    ;; and the lighting group it last bound.
+    (record Forward
+      ((device ForwardDevice)
+       (placements Placements)
+       (camera View)
+       (shadow-cameras (List View))
+       (shading Shading)
+       (inspect I32)
+       (target Targets)
+       (frame GpuBuffer)
+       (sources GpuBuffer)
+       (directions I64)
+       (lit (Option Lit))))
     (define (make-view (gpu Gpu) (pipe GpuRenderPipeline) (placements Placements)) (→ View)
       (let ((b (uniform gpu "forward/view" (stride camera-shape))))
         (new View (buffer b) (group (view-group gpu pipe b placements)))))
@@ -242,6 +322,33 @@
                    (BufferEntry 1 (● p bones buffer) 0 0)
                    (BufferEntry 2 (● p frames buffer) 0 0)
                    (BufferEntry 3 (● p influences buffer) 0 0))))
+    ;; A context of 1x1 targets, which its first frame sizes.
+    (define (make-forward (d ForwardDevice) (curve Tone)) (→ Forward)
+      (let* ((gpu (● d gpu)) (placements (make-placements gpu)) (solid (● d depth-1x solid)))
+        (new Forward
+          (device d)
+          (placements placements)
+          (camera (make-view gpu solid placements))
+          (shadow-cameras (map (lambda (_) (make-view gpu solid placements)) (iota 3)))
+          (shading (MetallicRoughness)) (inspect -1)
+          (target (targets gpu (make-post gpu (Rgba8Unorm) 1 1 curve) 1 1 1))
+          (frame (uniform gpu "forward/lights" (stride light-shape)))
+          (sources (uniform gpu "forward/sources" 96))
+          (directions 0)
+          (lit (None)))))
+    (define (release-forward (r Forward)) (→ Unit)
+      (let ((gpu (● r device gpu)))
+        (release-placements gpu (● r placements))
+        (release-targets gpu (● r target))
+        (release-post gpu (● r target post))
+        (for-each (lambda (v) ((● gpu destroy) (BufferObject (● v buffer)))
+                          ((● gpu destroy) (BindGroupObject (● v group))))
+                  (Cons (● r camera) (● r shadow-cameras)))
+        (match (● r lit)
+          ((Some kept) ((● gpu destroy) (BindGroupObject (● kept group))))
+          ((None) (unit)))
+        (for-each (lambda (b) ((● gpu destroy) (BufferObject b)))
+                  (list (● r frame) (● r sources)))))
 
     ;; ---- Placements ----
 
@@ -273,26 +380,34 @@
             (Some b))))
     ;; A buffer grown rebinds the four views; the records are a vertex buffer
     ;; and bound per pass.
-    (define (rebind-views! (gpu Gpu) (r Forward)) (→ Unit)
-      (for-each (lambda (v)
-                  ((● gpu destroy) (BindGroupObject (● v group)))
-                  (set! (● v group)
-                        (view-group gpu (● r depth-1x solid) (● v buffer) (● r placements))))
-                (Cons (● r camera) (● r shadow-cameras))))
-    (define (write-bones! (gpu Gpu) (r Forward) (bytes Bytes)) (→ Unit)
-      (match (fitted gpu (● r placements bones) "forward/bones" (Storage) bytes)
-        ((Some b) (set! (● r placements bones) b) (rebind-views! gpu r))
+    (define (rebind-views! (r Forward)) (→ Unit)
+      (let ((gpu (● r device gpu)))
+        (for-each (lambda (v)
+                    ((● gpu destroy) (BindGroupObject (● v group)))
+                    (set! (● v group)
+                          (view-group gpu
+                                      (● r device depth-1x solid)
+                                      (● v buffer)
+                                      (● r placements))))
+                  (Cons (● r camera) (● r shadow-cameras)))))
+    (define (write-bones! (r Forward) (bytes Bytes)) (→ Unit)
+      (match (fitted (● r device gpu) (● r placements bones) "forward/bones" (Storage) bytes)
+        ((Some b) (set! (● r placements bones) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-frames! (gpu Gpu) (r Forward) (bytes Bytes)) (→ Unit)
-      (match (fitted gpu (● r placements frames) "forward/frames" (Storage) bytes)
-        ((Some b) (set! (● r placements frames) b) (rebind-views! gpu r))
+    (define (write-frames! (r Forward) (bytes Bytes)) (→ Unit)
+      (match (fitted (● r device gpu) (● r placements frames) "forward/frames" (Storage) bytes)
+        ((Some b) (set! (● r placements frames) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-influences! (gpu Gpu) (r Forward) (bytes Bytes)) (→ Unit)
-      (match (fitted gpu (● r placements influences) "forward/influences" (Storage) bytes)
-        ((Some b) (set! (● r placements influences) b) (rebind-views! gpu r))
+    (define (write-influences! (r Forward) (bytes Bytes)) (→ Unit)
+      (match (fitted (● r device gpu)
+                     (● r placements influences)
+                     "forward/influences"
+                     (Storage)
+                     bytes)
+        ((Some b) (set! (● r placements influences) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-records! (gpu Gpu) (r Forward) (bytes Bytes)) (→ Unit)
-      (match (fitted gpu (● r placements records) "forward/records" (Vertex) bytes)
+    (define (write-records! (r Forward) (bytes Bytes)) (→ Unit)
+      (match (fitted (● r device gpu) (● r placements records) "forward/records" (Vertex) bytes)
         ((Some b) (set! (● r placements records) b))
         ((None) (unit))))
 
@@ -318,25 +433,36 @@
                               (map-entry images 5 (● m emissive-texture))
                               (map-entry images 6 (● m occlusion-texture))))))
         (new BoundMaterial (group bg) (uniform b) (alpha (● m alpha)) (both (● m double-sided)))))
-    ;; A palette's materials, each a bind group, made once when the palette
-    ;; is, its frames beginning at `bases`, one a material.
-    (define (bind-palette (gpu Gpu) (r Forward) (palette Palette) (bases (List I64)))
+    ;; A palette's materials, each a bind group, its frames beginning at
+    ;; `bases`, one a material, in the renderer's frame table.
+    (define (bind-palette (d ForwardDevice) (palette Palette) (bases (List I64)))
       (→ (Array BoundMaterial))
       (list->array (map (lambda (pair)
-                          (bind-material gpu (● palette images) (● r pipes color) (● pair first)
+                          (bind-material (● d gpu)
+                                         (● palette images)
+                                         (● d pipes-1x color)
+                                         (● pair first)
                                          (● pair second)))
                         (zip (● palette materials) bases))))
-    ;; The same materials after the frames moved: their uniforms rewritten.
+    ;; The same materials after the frame table moved: their uniforms
+    ;; rewritten with where their frames now begin.
     (define (rebase-palette! (gpu Gpu)
                              (bound (Array BoundMaterial))
                              (palette Palette)
                              (bases (List I64)))
       (→ Unit)
-      (for-each (lambda (i)
-                  ((● gpu write-buffer) (● (array-ref bound i) uniform) 0
-                   (pod-bytes material-shape (surface-material (list-ref (● palette materials) i)
-                                                               (list-ref bases i)))))
-                (iota (array-length bound))))
+      (for-each (lambda (pair)
+                  ((● gpu write-buffer) (● (array-ref bound (● pair first)) uniform) 0
+                   (pod-bytes material-shape
+                              (surface-material (● pair second first) (● pair second second)))))
+                (map-indexed (lambda (i pair) (new Pair (first i) (second pair)))
+                             (zip (● palette materials) bases))))
+    (define (release-materials (gpu Gpu) (mats (Array BoundMaterial))) (→ Unit)
+      (for-each (lambda (m) ((● gpu destroy) (BindGroupObject (● m group)))
+                        ((● gpu destroy) (BufferObject (● m uniform)))) (array->list mats)))
+
+    ;; ---- Targets ----
+
     (define (multi-plane (gpu Gpu) (name String) (fmt TextureFormat) (samples I32) (w I32) (h I32))
       (→ Plane)
       (let ((t ((● gpu create-multisample-texture)
@@ -354,167 +480,34 @@
            (multi (if (= samples 1)
                       (None)
                       (Some (multi-plane gpu "forward/msaa" (Rgba16Float) samples w h))))))
-    ;; What a frame's lighting group binds besides the renderer's own: the
-    ;; environment, the light grid and the ground field.
-    (define (lighting-group (gpu Gpu) (r Forward) (env Environment) (grid Plane) (ground Ground))
-      (→ GpuBindGroup)
-      (group gpu (● r pipes color) 2 "forward/lighting"
-             (list (BufferEntry 0 (● r frame) 0 0) (TextureEntry 1 (● r shadows view))
-                   (TextureEntry 2 (● env cube view))
-                   (TextureEntry 3 (● r lut view))
-                   (SamplerEntry 4 (● r ibl-sampler))
-                   (BufferEntry 5 (● env diffuse) 0 0)
-                   (TextureEntry 6 (● ground plane view))
-                   (BufferEntry 7 (● ground frame) 0 0)
-                   (BufferEntry 8 (● r sources) 0 0)
-                   (TextureEntry 9 (● grid view)))))
-    ;; The frame's lighting group: the one kept, when it binds the same
-    ;; textures, or one made for these.
-    (define (lit! (gpu Gpu) (r Forward) (env Environment) (grid Plane) (ground Ground))
-      (→ GpuBindGroup)
-      (let ((key (string-join (map (lambda (t) (show (● t id)))
-                                   (list (● env cube texture)
-                                         (● grid texture)
-                                         (● ground plane texture)
-                                         (● r shadows texture)))
-                              " ")))
-        (match (● r lit)
-          ((Some kept)
-           (if (string=? (● kept key) key) (● kept group) (relit! gpu r key env grid ground)))
-          ((None) (relit! gpu r key env grid ground)))))
-    (define (relit! (gpu Gpu)
-                    (r Forward)
-                    (key String)
-                    (env Environment)
-                    (grid Plane)
-                    (ground Ground))
-      (→ GpuBindGroup)
-      (let ((g (lighting-group gpu r env grid ground)))
-        (match (● r lit)
-          ((Some old) ((● gpu destroy) (BindGroupObject (● old group))))
-          ((None) (unit)))
-        (set! (● r lit) (Some (new Lit (key key) (group g))))
-        g))
-    ;; A renderer's forward context: pipelines, views, placements, shadow
-    ;; maps and targets, which every model it draws shares.
-    (define (make-forward (gpu Gpu) (w I32) (h I32) (samples I32) (curve Tone)) (→ Forward)
-      (let* ((module ((● gpu create-shader-module)
-                      (new ShaderModuleDescriptor (label "forward/material")
-                           (code (string-append (declarations camera-shape)
-                                                (declarations frame-shape)
-                                                (declarations influence-shape)
-                                                (declarations material-shape)
-                                                (declarations light-shape)
-                                                forward-shader
-                                                ground-layer-shader
-                                                water-shader)))))
-             (ls (layouts gpu)) (one (depth-pipelines gpu module ls 1))
-             (placements (make-placements gpu))
-             (p (pipelines gpu module ls one samples))
-             (blank (blank-images gpu))
-             (samp ((● gpu create-sampler)
-                    (new SamplerDescriptor
-                      (label "ibl/clamp")
-                      (mag-filter (Linear))
-                      (min-filter (Linear))
-                      (mipmap-filter (Linear))
-                      (address (ClampToEdge))))))
-        (new Forward
-          (gpu gpu)
-          (module module)
-          (layouts ls)
-          (placements placements)
-          (camera (make-view gpu (● one solid) placements))
-          (shadow-cameras (map (lambda (_) (make-view gpu (● one solid) placements)) (iota 3)))
-          (shadows (shadow-maps gpu 1))
-          (depth-1x one) (pipes p) (shading (MetallicRoughness)) (inspect -1)
-          (inspector (compute-kernel gpu module "shadow" "inspect_cascade"))
-          (target (targets gpu (make-post gpu (Rgba8Unorm) w h curve) w h samples))
-          (frame (uniform gpu "forward/lights" (stride light-shape)))
-          (sources (uniform gpu "forward/sources" 96))
-          (directions 0)
-          (ibl-sampler samp)
-          (lut (make-brdf gpu))
-          (blank (bind-material gpu blank (● p color) default-material 0))
-          (blank-images blank)
-          (lit (None)))))
-    (define (release-materials (gpu Gpu) (mats (Array BoundMaterial))) (→ Unit)
-      (for-each (lambda (m) ((● gpu destroy) (BindGroupObject (● m group)))
-                        ((● gpu destroy) (BufferObject (● m uniform)))) (array->list mats)))
-    (define (f4 (p V3) (w F64)) (→ Vec4f)
-      (new Vec4f
-        (x (f64->f32 (● p x)))
-        (y (f64->f32 (● p y)))
-        (z (f64->f32 (● p z)))
-        (w (f64->f32 w))))
-    (define (set-directional-lights! (gpu Gpu) (r Forward) (directions (List DirectionalLight)))
-      (→ Unit)
-      (when (> (length directions) 3) (panic "too many directional lights"))
-      (unless (null? directions)
-        ((● gpu write-buffer) (● r sources) 0 (pack (ann (shape) (Shape Vec4f))
-                                                    (concatenate (map (lambda (l)
-                                                                        (list
-                                                                         (f4 (● l direction) 0.0)
-                                                                         (f4 (● l irradiance) 0.0)))
-                                                                      directions)))))
-      (set! (● r directions) (length directions)))
-    (define (release-depth (gpu Gpu) (p DepthPipelines)) (→ Unit)
-      (for-each (lambda (pipe) ((● gpu destroy) (PipelineObject pipe)))
-                (list (● p solid) (● p two-sided) (● p mask))))
-    (define (release-pipes (gpu Gpu) (p Pipelines) (samples I32)) (→ Unit)
-      ;; The renderer owns its 1× set for its entire lifetime, including when the camera uses 4×.
-      (unless (= samples 1) (release-depth gpu (● p depth)))
-      (for-each (lambda (pipe) ((● gpu destroy) (PipelineObject pipe)))
-                (list (● p color) (● p back) (● p front) (● p sky))))
     (define (release-targets (gpu Gpu) (t Targets)) (→ Unit)
       (release-plane gpu (● t output))
-      (release-depth-targets gpu t))
-    (define (release-depth-targets (gpu Gpu) (t Targets)) (→ Unit)
       (release-plane gpu (● t depth))
       (match (● t multi) ((Some p) (release-plane gpu p)) ((None) (unit))))
-    (define (resize-forward (gpu Gpu) (r Forward) (w I32) (h I32) (samples I32)) (→ Forward)
-      (let ((t (● r target)))
+    (define (resize-forward (r Forward) (w I32) (h I32) (samples I32)) (→ Forward)
+      (let ((t (● r target)) (gpu (● r device gpu)))
         (unless (and (= w (● t w)) (= h (● t h)) (= samples (● t samples)))
           (unless (or (= samples 1) (= samples 4)) (panic "raster samples must be 1 or 4"))
           (release-targets gpu t)
-          (unless (= samples (● t samples))
-            (release-pipes gpu (● r pipes) (● t samples))
-            (set! (● r pipes) (pipelines gpu (● r module) (● r layouts) (● r depth-1x) samples)))
-          (set! (● r target) (targets gpu (resize-post gpu (● t post) w h) w h samples))) r))
+          (set! (● r target) (targets gpu (resize-post gpu (● t post) w h) w h samples)))
+        r))
     ;; The same targets under another tone curve.
-    (define (retone-forward! (gpu Gpu) (r Forward) (curve Tone)) (→ Unit)
-      (let ((t (● r target)))
+    (define (retone-forward! (r Forward) (curve Tone)) (→ Unit)
+      (let ((t (● r target)) (gpu (● r device gpu)))
         (release-post gpu (● t post))
         (set! (● t post) (make-post gpu (Rgba8Unorm) (● t w) (● t h) curve))))
-    (define (as-v3 (p Vec4f)) (→ V3) (v3 (f32->f64 (● p x)) (f32->f64 (● p y)) (f32->f64 (● p z))))
-    (define (gpu-point (p V3)) (→ Vec3f)
-      (new Vec3f (x (f64->f32 (● p x))) (y (f64->f32 (● p y))) (z (f64->f32 (● p z)))))
-    (define (shadow-camera (cam Camera3D) (sun V3) (distance F64) (radius F64)) (→ Camera3D)
-      (let* ((center (v+ (as-v3 (● cam eye)) (scaled (as-v3 (● cam forward)) distance)))
-             (right (unit-vector
-                     (cross (if (> (abs (● sun y)) 0.999) (v3 0.0 0.0 -1.0) (v3 0.0 1.0 0.0)) sun)))
-             (up (cross sun right)) (texel (/ (* 2.0 radius) 1024.0))
-             (snap (lambda ((axis V3)) (→ V3) (let ((x (dot center axis)))
-                                                (scaled axis (- (* texel (round (/ x texel))) x)))))
-             (target (v+ center (v+ (snap right) (snap up)))))
-        (camera-3d (gpu-point (v+ target (scaled sun (max 80.0 (* radius 2.0))))) (gpu-point target)
-                   (Parallel (* radius 2.0)) 1.0)))
-    (define (cascade-views (cam Camera3D) (sun V3)) (→ (List Camera3D))
-      (map (lambda (split) (shadow-camera cam sun (● split first) (● split second)))
-           (list (new Pair (first 7.0) (second 19.0)) (new Pair (first 28.0) (second 58.0))
-                 (new Pair (first 91.0) (second 178.0)))))
-    ;; ---- Shadow maps ----
 
-    ;; The sun's three cascades, `side` texels square, and views of them
-    ;; together and of each. A frame that casts no shadows binds a single
-    ;; texel of each, so a renderer whose frames cast none never makes them
-    ;; full size.
-    (record Shadows
+    ;; ---- Lights ----
+
+    ;; A key light's three cascades, `side` texels square, and views of them
+    ;; together and of each. The light that casts shadows owns them.
+    (record Cascades
       ((side I32)
        (texture GpuTexture)
        (view GpuTextureView)
        (layers (List GpuTextureView))))
-    (define (shadow-maps (gpu Gpu) (side I32)) (→ Shadows)
+    (define (cascade-side (c Cascades)) (→ I32) (● c side))
+    (define (make-cascades (gpu Gpu) (side I32)) (→ Cascades)
       (let ((t ((● gpu create-texture)
                 (new TextureDescriptor
                   (label (if (= side 1) "forward/unshadowed" "shadow/cascades"))
@@ -524,20 +517,92 @@
                   (mips 1)
                   (format (Depth32Float))
                   (usage (list (TextureBinding) (RenderAttachment) (TextureCopySrc)))))))
-        (new Shadows
+        (new Cascades
           (side side)
           (texture t)
           (view (array-view gpu t))
           (layers (map (lambda (i) (layer-view gpu t (i64->i32 i))) (iota 3))))))
-    (define (release-shadows (gpu Gpu) (s Shadows)) (→ Unit)
-      (for-each (lambda (v) ((● gpu destroy) (ViewObject v))) (Cons (● s view) (● s layers)))
-      ((● gpu destroy) (TextureObject (● s texture))))
-    ;; The full cascades, made the first time a frame casts shadows; the
-    ;; lighting group then binds them in place of the texel.
-    (define (cascades! (gpu Gpu) (r Forward)) (→ Unit)
-      (when (= (● r shadows side) 1)
-        (release-shadows gpu (● r shadows))
-        (set! (● r shadows) (shadow-maps gpu 1024))))
+    (define (release-cascades (gpu Gpu) (c Cascades)) (→ Unit)
+      (for-each (lambda (v) ((● gpu destroy) (ViewObject v))) (Cons (● c view) (● c layers)))
+      ((● gpu destroy) (TextureObject (● c texture))))
+
+    ;; The frame's key light: the direction toward it, its irradiance, the
+    ;; cosine of its disc's radius in the sky, and the cascades of its
+    ;; shadows, when it casts them.
+    (record KeyLight
+      ((direction V3)
+       (color V3)
+       (disc F64)
+       (cascades (Option Cascades))))
+    (define (f4 (p V3) (w F64)) (→ Vec4f)
+      (new Vec4f
+        (x (f64->f32 (● p x)))
+        (y (f64->f32 (● p y)))
+        (z (f64->f32 (● p z)))
+        (w (f64->f32 w))))
+    ;; The frame's other directional lights, which cast no shadows.
+    (define (set-directional-lights! (r Forward) (directions (List Beam)))
+      (→ Unit)
+      (when (> (length directions) 3) (panic "too many directional lights"))
+      (unless (null? directions)
+        ((● r device gpu write-buffer) (● r sources) 0
+         (pack (ann (shape) (Shape Vec4f))
+               (concatenate
+                (map (lambda (l) (list (f4 (● l direction) 0.0) (f4 (● l irradiance) 0.0)))
+                     directions)))))
+      (set! (● r directions) (length directions)))
+    (define (as-v3 (p Vec4f)) (→ V3) (v3 (f32->f64 (● p x)) (f32->f64 (● p y)) (f32->f64 (● p z))))
+    (define (gpu-point (p V3)) (→ Vec3f)
+      (new Vec3f (x (f64->f32 (● p x))) (y (f64->f32 (● p y))) (z (f64->f32 (● p z)))))
+    ;; A cascade's camera, snapped to its texels so its shadows hold still as
+    ;; the camera moves.
+    (define (shadow-camera (cam Camera3D) (sun V3) (side I32) (distance F64) (radius F64))
+      (→ Camera3D)
+      (let* ((center (v+ (as-v3 (● cam eye)) (scaled (as-v3 (● cam forward)) distance)))
+             (right (unit-vector
+                     (cross (if (> (abs (● sun y)) 0.999) (v3 0.0 0.0 -1.0) (v3 0.0 1.0 0.0)) sun)))
+             (up (cross sun right)) (texel (/ (* 2.0 radius) (i32->f64 side)))
+             (snap (lambda ((axis V3)) (→ V3) (let ((x (dot center axis)))
+                                                (scaled axis (- (* texel (round (/ x texel))) x)))))
+             (target (v+ center (v+ (snap right) (snap up)))))
+        (camera-3d (gpu-point (v+ target (scaled sun (max 80.0 (* radius 2.0))))) (gpu-point target)
+                   (Parallel (* radius 2.0)) 1.0)))
+    (define (cascade-views (cam Camera3D) (sun V3) (side I32)) (→ (List Camera3D))
+      (map (lambda (split) (shadow-camera cam sun side (● split first) (● split second)))
+           (list (new Pair (first 7.0) (second 19.0)) (new Pair (first 28.0) (second 58.0))
+                 (new Pair (first 91.0) (second 178.0)))))
+    ;; What a frame's lighting group binds besides the renderer's own: the
+    ;; sky, the key light's cascades and the light grid.
+    (define (lighting-group (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ GpuBindGroup)
+      (let ((d (● r device)))
+        (group (● d gpu) (● d pipes-1x color) 2 "forward/lighting"
+               (list (BufferEntry 0 (● r frame) 0 0) (TextureEntry 1 (● cascades view))
+                     (TextureEntry 2 (● sky cube view))
+                     (TextureEntry 3 (● d lut view))
+                     (SamplerEntry 4 (● d ibl-sampler))
+                     (BufferEntry 5 (● sky diffuse) 0 0)
+                     (BufferEntry 6 (● r sources) 0 0)
+                     (TextureEntry 7 (● grid view))))))
+    ;; The frame's lighting group: the one kept, when it binds the same
+    ;; textures, or one made for these.
+    (define (lit! (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ GpuBindGroup)
+      (let ((key (string-join (map (lambda (t) (show (● t id)))
+                                   (list (● sky cube texture)
+                                         (● grid texture)
+                                         (● cascades texture)))
+                              " ")))
+        (match (● r lit)
+          ((Some kept)
+           (if (string=? (● kept key) key) (● kept group) (relit! r key sky cascades grid)))
+          ((None) (relit! r key sky cascades grid)))))
+    (define (relit! (r Forward) (key String) (sky Sky) (cascades Cascades) (grid Plane))
+      (→ GpuBindGroup)
+      (let ((g (lighting-group r sky cascades grid)))
+        (match (● r lit)
+          ((Some old) ((● r device gpu destroy) (BindGroupObject (● old group))))
+          ((None) (unit)))
+        (set! (● r lit) (Some (new Lit (key key) (group g))))
+        g))
 
     ;; ---- Drawing ----
 
@@ -638,7 +703,8 @@
                         (draws (List Instanced))
                         (lighting GpuBindGroup))
       (→ Unit)
-      (let* ((t (● r target)) (hdr (● t post targets light-view)) (p (● r pipes))
+      (let* ((t (● r target)) (hdr (● t post targets light-view))
+             (p (pipes-for! (● r device) (● t samples)))
              (pass (begin-forward-pass gpu encoder hdr (● t multi)
                                        (new Color (red 0.0) (green 0.0) (blue 0.0) (alpha 1.0))
                                        (Some (new DepthAttachment
@@ -648,7 +714,7 @@
         ((● gpu set-bind-group) pass 0 (● r camera group))
         ((● gpu set-bind-group) pass 2 lighting)
         ((● gpu set-pipeline) pass (● p sky))
-        ((● gpu set-bind-group) pass 1 (● r blank group))
+        ((● gpu set-bind-group) pass 1 (● r device blank group))
         ((● gpu draw) pass 3 1 0 0)
         ((● gpu set-pipeline) pass (● p color))
         (draw-opaque gpu pass r draws (lambda (m) ((● gpu set-bind-group) pass 1 (● m group))))
@@ -668,98 +734,73 @@
                   (back-to-front draws (● cam eye)))
         ((● gpu end-pass) pass)))
     ;; A diagnostic copies the chosen cascade into the same owned output.
-    (define (draw-inspector (gpu Gpu) (encoder GpuCommandEncoder) (r Forward)) (→ Unit)
-      (let* ((t (● r target)) (p (● r inspector))
+    (define (draw-inspector (gpu Gpu) (encoder GpuCommandEncoder) (r Forward) (cascades Cascades))
+      (→ Unit)
+      (let* ((t (● r target)) (p (● r device inspector))
              (g (kernel-group gpu p 0 "shadow/inspect"
-                              (list (TextureEntry 4 (● r shadows view))
+                              (list (TextureEntry 4 (● cascades view))
                                     (TextureEntry 5 (● t output view))
                                     (BufferEntry 6 (● r frame) 0 0))))
              (pass ((● gpu begin-compute-pass) encoder)))
         ((● gpu set-compute-pipeline) pass p) ((● gpu set-compute-bind-group) pass 0 g)
         (dispatch-texels gpu pass (● t w) (● t h)) ((● gpu end-compute-pass) pass)
         ((● gpu destroy) (BindGroupObject g))))
-    ;; A frame: the shadow cascades and the camera's depth of the frame's
-    ;; opaque draws, then its colors under the environment, the light grid,
-    ;; whose local lights shade it when `local` holds, and the ground field.
-    (define (draw-forward (gpu Gpu)
-                          (encoder GpuCommandEncoder)
+    ;; The cascades of the key light's shadows, the frame's opaque draws
+    ;; seen from each, when it casts them.
+    (define (draw-cascades (gpu Gpu) (encoder GpuCommandEncoder) (r Forward) (cams (List Camera3D))
+                           (cascades Cascades) (draws (List Instanced)))
+      (→ Unit)
+      (for-each (lambda (i)
+                  (let ((v (list-ref (● r shadow-cameras) i)))
+                    ((● gpu write-buffer) (● v buffer) 0 (pod-bytes camera-shape (list-ref cams i)))
+                    (draw-depth gpu
+                                r
+                                encoder
+                                (list-ref (● cascades layers) i)
+                                v
+                                (● r device depth-1x)
+                                draws)))
+                (iota 3)))
+    ;; A frame: the key light's shadow cascades and the camera's depth of
+    ;; the frame's opaque draws, then its colors under the sky and the light
+    ;; grid, whose local lights shade it when `local` holds.
+    (define (draw-forward (encoder GpuCommandEncoder)
                           (r Forward)
                           (draws (List Instanced))
-                          (env Environment)
+                          (sky Sky)
+                          (key KeyLight)
                           (grid Plane)
                           (local Bool)
-                          (ground Ground)
                           (cam Camera3D)
-                          (exposure F32)
-                          (shadows Bool))
+                          (exposure F32))
       (→ Plane)
-      (let* ((sun (● env sun))
-             (cams (cascade-views cam sun))
+      (let* ((gpu (● r device gpu))
+             (cascades (match (● key cascades) ((Some c) c) ((None) (● r device unshadowed))))
+             (cams (cascade-views cam (● key direction) (● cascades side)))
              (matrix (lambda ((i I64)) (→ Mat4x4f) (● (list-ref cams i) view-projection)))
+             (shadows (match (● key cascades) ((Some _) #t) ((None) #f)))
              (frame (new Lighting
                       (near-map (matrix 0))
                       (mid-map (matrix 1))
                       (far-map (matrix 2))
-                      (sun (f4 sun (● env disc)))
-                      (key (f4 (● env color) (f32->f64 exposure)))
+                      (sun (f4 (● key direction) (● key disc)))
+                      (key (f4 (● key color) (f32->f64 exposure)))
                       (splits (new Vec4f (x 14.0) (y 46.0) (z 140.0) (w (if shadows 1.0 0.0))))
                       (counts (new Vec4f
                                 (x (i64->f32 (● r directions)))
                                 (y (if local 1.0 0.0))
                                 (z (match (● r shading) ((BlinnPhong) 1.0) (_ 0.0)))
                                 (w (i32->f32 (● r inspect))))))))
+        (when (and (>= (● r inspect) 0) (not shadows))
+          (panic "a frame inspects a cascade its key light lacks"))
         ((● gpu write-buffer) (● r frame) 0 (pod-bytes light-shape frame))
         ((● gpu write-buffer) (● r camera buffer) 0 (pod-bytes camera-shape cam))
-        (when (or shadows (>= (● r inspect) 0))
-          (cascades! gpu r)
-          (for-each (lambda (i)
-                      (let ((v (list-ref (● r shadow-cameras) i)))
-                        ((● gpu write-buffer)
-                         (● v buffer)
-                         0
-                         (pod-bytes camera-shape (list-ref cams i)))
-                        (draw-depth gpu
-                                    r
-                                    encoder
-                                    (list-ref (● r shadows layers) i)
-                                    v
-                                    (● r depth-1x)
-                                    draws)))
-                    (iota 3)))
+        (when shadows (draw-cascades gpu encoder r cams cascades draws))
         (if (>= (● r inspect) 0)
-            (draw-inspector gpu encoder r)
+            (draw-inspector gpu encoder r cascades)
             (begin
-              (draw-depth gpu
-                          r
-                          encoder
-                          (● r target depth view)
-                          (● r camera)
-                          (● r pipes depth)
-                          draws)
-              (draw-color gpu r encoder cam draws (lit! gpu r env grid ground))
+              (draw-depth gpu r encoder (● r target depth view) (● r camera)
+                          (● (pipes-for! (● r device) (● r target samples)) depth) draws)
+              (draw-color gpu r encoder cam draws (lit! r sky cascades grid))
               (draw-post gpu encoder (● r target output view) (● r target post))))
-        (● r target output)))
-    (define (release-forward (gpu Gpu) (r Forward)) (→ Unit)
-      (release-plane gpu (● r target output)) (release-forward-context gpu r))
-    ;; A renderer may keep the last completed color image after deleting the model.
-    (define (release-forward-context (gpu Gpu) (r Forward)) (→ Unit)
-      (release-pipes gpu (● r pipes) (● r target samples)) (release-depth gpu (● r depth-1x))
-      (release-placements gpu (● r placements))
-      (release-depth-targets gpu (● r target)) (release-post gpu (● r target post))
-      (release-plane gpu (● r lut))
-      (release-shadows gpu (● r shadows))
-      (for-each (lambda (v) ((● gpu destroy) (BufferObject (● v buffer)))
-                        ((● gpu destroy) (BindGroupObject (● v group))))
-                (Cons (● r camera) (● r shadow-cameras)))
-      (release-materials gpu (list->array (list (● r blank))))
-      (release-scene-images gpu (● r blank-images))
-      (match (● r lit)
-        ((Some kept) ((● gpu destroy) (BindGroupObject (● kept group))))
-        ((None) (unit)))
-      (for-each (lambda (layout) ((● gpu destroy) (PipelineLayoutObject layout))) (● r layouts))
-      (for-each (lambda (obj) ((● gpu destroy) obj))
-                (list (ComputePipelineObject (● r inspector))
-                      (ModuleObject (● r module))
-                      (BufferObject (● r frame))
-                      (BufferObject (● r sources))
-                      (SamplerObject (● r ibl-sampler)))))))
+        (● r target output)))))

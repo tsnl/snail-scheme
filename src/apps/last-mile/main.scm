@@ -7,7 +7,6 @@
  (snail core table)
  (snail shell fetch)
  (only (snail shell files) FilePicker)
- (only (snail shell graphics api-trace) RendererConfig)
  (snail shell graphics renderer page)
  (snail shell static-resource)
  (snail shell png)
@@ -239,7 +238,7 @@
       ((Some bytes) bytes)
       ((None) (panic (string-append "city catalog is missing " name))))))
 
-(define (drive-city (config RendererConfig) (clock Clock)
+(define (drive-city (recording (Option OutputPort)) (clock Clock)
                     (events Events)
                     (gpu Gpu)
                     (dom Dom)
@@ -250,9 +249,9 @@
          (assets (fold-left table-remove files bands))
          (file (lambda (name) (city-file assets name)))
          (read (lambda ((paths (List String))) (→ (List Bytes)) (map file paths)))
-         (renderer (api:make-renderer gpu config))
-         (streets (make-streets renderer read (read-gltf (file "horizon.glb") "./")))
-         (atlas (load-streets! streets renderer (map (lambda (name) (city-file files name)) bands)
+         (r (api:make-renderer gpu recording))
+         (streets (make-streets r read (read-gltf (file "horizon.glb") "./")))
+         (atlas (load-streets! streets r (map (lambda (name) (city-file files name)) bands)
                                (lambda (done total)
                                  (when (= (modulo done 16) 0)
                                    (show-preparation! loading done total)
@@ -266,7 +265,7 @@
     (warm-traffic! g sedan (list-ref (● w cars) 0))
     (match (attempt-reading
             (lambda ()
-              (make-renderer gpu renderer read models streets g w)))
+              (make-renderer r read models streets g w)))
       ((Ok renderer) (play events gpu dom renderer hud g roads w storage))
       ((Err why) (write-line out why) (panic why)))))
 
@@ -276,7 +275,7 @@
   (let ((loading (loading-screen dom)))
     (match (city-files fetch store loading)
       ((Ok files)
-       (drive-city (page-renderer-config fetch picker)
+       (drive-city (page-recording fetch picker)
                    clock
                    events
                    gpu

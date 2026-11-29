@@ -48,7 +48,10 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   numbers and booleans remain unboxed. Keep ordinary compiler passes pure
   by convention: nothing checks it. Every value may be shared,
   and the Wasm engine's collector reclaims it: there are no linear types,
-  reference counts, finalizers or borrows, and no ownership pass.
+  reference counts, finalizers or borrows, and no ownership pass. GPU
+  objects are the exception the collector cannot free: a program disposes
+  of a renderer resource with `dispose!`, which leaves a tombstone
+  (`src/snail/shell/graphics/renderer.sld`).
 - A top-level `(define name value)` is a cached thunk: its initializer runs
   at most once, on the first read, performs nothing, and every read
   shares the result. `(define (name parameter ...) ...)` is shorthand for

@@ -32,7 +32,7 @@
  (snail shell graphics renderer page)
  (snail shell graphics forward render)
  (only (snail shell graphics passes) Filmic)
- (only (snail shell game rigid-body) V3)
+ (only (snail shell game rigid-body) V3 v3)
  (snail shell graphics fly))
 
 
@@ -101,19 +101,24 @@
 
 ;; ---- The view ----
 
-;; The scene shown, the light it is shown in and the sun's direction in
-;; it, and the shadow cascade inspected, or -1.
+;; A sky and the key light it is lit by, named "sun".
+(record Lighting
+  ((sky (api:Handle api:Sky))
+   (key api:Shining)))
+;; The scene shown, the light it is shown in, which the viewer disposes of
+;; when a view no longer shows them, the shadow cascade inspected, or -1,
+;; and how many views came before, which names the next view's resources.
 (record View
-  ((mesh MeshId)
-   (sky EnvironmentId)
-   (sun V3)
-   (cascade I32)))
+  ((mesh (api:Handle api:MeshResource))
+   (lighting Lighting)
+   (cascade I32)
+   (count I64)))
 
 ;; The page's events, each answered with the next view. The view, the
 ;; fly, the settings and the frame count are what change from one event
 ;; to the next; what the loop reaches the page through, and how it saves
 ;; the settings, it is handed once.
-(define (view-loop (gpu Gpu) (renderer api:Renderer)
+(define (view-loop (gpu Gpu) (r api:Renderer)
                    (dom Dom)
                    (picker FilePicker)
                    (events Events)
@@ -135,7 +140,7 @@
           ;; refresh after it.
           ((● gpu work-done))
           (let* ((fly (flown fly elapsed))
-                 (_ (drawn gpu renderer shown fly settings)))
+                 (_ (drawn gpu r shown fly settings)))
             ((● events report-ready))
             (loop (Some shown) fly settings (timed out timing elapsed))))
          ((None)
@@ -162,7 +167,7 @@
           (loop view fly changed timing))
          ((None) (loop view (steered fly input) settings timing))))
       ((FilesEvent _)
-       (match (opened gpu renderer
+       (match (opened r
                       dom
                       fetch
                       out
@@ -177,23 +182,25 @@
       (_ (loop view fly settings timing)))))
 
 (define (drawn (gpu Gpu)
-               (renderer api:Renderer)
+               (r api:Renderer)
                (view View)
                (fly Fly)
                (settings Settings))
   (→ Unit)
   (let* ((surface ((● gpu current-texture))) (w (● surface width)) (h (● surface height))
-         (frame (scene (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
-                       (i64->i32 (● settings samples))
-                       (fly-exposure fly)
-                       (Filmic)
-                       (● view sky)
-                       (● view sun)
-                       (list (new Draw
-                               (mesh (● view mesh))
-                               (bones (list identity-bone))
-                               (frames (list 0)))))))
-    (api:present-render! renderer (Scene-cascade-set frame (● view cascade)) surface)))
+         (frame (api:renderer-frame (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
+                                    (i64->i32 (● settings samples))
+                                    (fly-exposure fly)
+                                    (Filmic)
+                                    (api:handle-name (● view lighting sky))
+                                    (list (new api:Draw (mesh (api:handle-name (● view mesh)))
+                                               (bones (list identity-bone))
+                                               (frames (list 0)))))))
+    (api:present-render! r
+                         (api:RendererFrame-cascade-set
+                          (api:RendererFrame-shining-set frame (list (● view lighting key)))
+                          (● view cascade))
+                         surface)))
 
 (define (timed (out OutputPort) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
@@ -210,7 +217,7 @@
 ;; cannot be shown. The loop waits here, so one choice is read at a time,
 ;; and one that arrives meanwhile is read next. Shown, the page says the
 ;; settings unless they are the first ones, which a visit may have saved.
-(define (opened (gpu Gpu) (renderer api:Renderer)
+(define (opened (r api:Renderer)
                 (dom Dom)
                 (fetch Fetch)
                 (out OutputPort)
@@ -221,47 +228,61 @@
                 (eye (Option (List F64))))
   (→ (Pair (Option View) Fly))
   ((● dom set-text) ((● dom document-root)) "Loading…")
-  (match (attempt-reading (lambda () (chosen gpu renderer fetch out view files)))
+  (match (attempt-reading (lambda () (chosen r fetch out view files)))
     ((Ok replacing)
      ((● dom set-text) ((● dom document-root))
       (if (string=? (described settings) (described first-settings))
           ""
           (described settings)))
-     (let ((sky (lit-by gpu renderer view (● replacing second))))
-       (match (● replacing first)
-         ((Some h)
-          (match view ((Some old) (api:delete-mesh! renderer (● old mesh))) (_ (unit)))
-          (let* ((bounds (api:mesh-bounds renderer h))
-                 (over (Fly-stops-set (fly-over (● bounds first) (● bounds second)) (● fly stops))))
-            (new Pair
-              (first
-               (Some (new View (mesh h) (sky (● sky first)) (sun (● sky second)) (cascade -1))))
-              (second (match eye ((Some pos) (fly-at over pos)) (_ over))))))
-         ((None)
-          (new Pair
-            (first (within view
-                           (lambda (v)
-                             (View-sun-set (View-sky-set v (● sky first)) (● sky second)))))
-            (second fly))))))
+     (let ((next (replaced r view (● replacing first) (● replacing second))))
+       (new Pair
+         (first (Some next))
+         (second (match (● replacing first)
+                   ((Some mesh) (let* ((bounds (api:mesh-bounds mesh))
+                                       (over
+                                        (Fly-stops-set (fly-over (● bounds first) (● bounds second))
+                                                       (● fly stops))))
+                                  (match eye ((Some pos) (fly-at over pos)) (_ over))))
+                   ((None) fly))))))
     ((Err why)
      (say dom out why)
      (new Pair (first view) (second fly)))))
 
-;; The light a view is shown in, and its sun: the one chosen, in place of
-;; the view's; or the view's own; or daylight, for the first view.
-(define (lit-by (gpu Gpu)
-                (renderer api:Renderer)
-                (view (Option View))
-                (chosen (Option Environment)))
-  (→ (Pair EnvironmentId V3))
-  (match (new Pair (first chosen) (second view))
-    ((Pair (Some env) old)
-     (match old ((Some v) (api:delete-environment! renderer (● v sky))) ((None) (unit)))
-     (new Pair (first (api:create-environment! renderer env)) (second (● env sun))))
-    ((Pair (None) (Some v)) (new Pair (first (● v sky)) (second (● v sun))))
-    ((Pair (None) (None))
-     (let ((env (daylight gpu 1)))
-       (new Pair (first (api:create-environment! renderer env)) (second (● env sun)))))))
+;; The view of the files chosen: the mesh among them, or the view's; in
+;; the light among them, or the view's, or daylight for the first view.
+;; What the old view showed that the new one does not is disposed of.
+(define (replaced (r api:Renderer)
+                  (view (Option View))
+                  (mesh (Option (api:Handle api:MeshResource)))
+                  (lighting (Option Lighting)))
+  (→ View)
+  (match view
+    ((Some old)
+     (match mesh ((Some _) (api:dispose! r (● old mesh))) ((None) (unit)))
+     (match lighting ((Some _) (api:dispose! r (● old lighting sky))) ((None) (unit)))
+     (new View
+       (mesh (match mesh ((Some h) h) ((None) (● old mesh))))
+       (lighting (match lighting ((Some l) l) ((None) (● old lighting))))
+       (cascade (match mesh ((Some _) -1) ((None) (● old cascade))))
+       (count (+ 1 (● old count)))))
+    ((None)
+     (match mesh
+       ((Some h)
+        (new View (mesh h) (lighting (match lighting ((Some l) l) ((None) (daylit r)))) (cascade -1)
+             (count 1)))
+       ((None) (panic "a light with no view to light"))))))
+
+;; The high sun's sky and key light.
+(define (daylit (r api:Renderer)) (→ Lighting)
+  (let ((d (daylight 1)))
+    (new Lighting
+      (sky (api:create-sky! r "sky" (daylight-bytes 1)))
+      (key (new api:Shining (light "sun") (direction (● d direction)) (irradiance (● d color))
+                (disc (● d disc)))))))
+;; What the next view's resources are named, apart from the view's own,
+;; which are still drawn until they are replaced.
+(define (fresh (view (Option View)) (what String)) (→ String)
+  (match view ((Some v) (string-append what " " (show (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
 (define (say (dom Dom) (out OutputPort) (message String)) (→ Unit)
@@ -273,13 +294,12 @@
 ;; a light with no view to light. The light's file is read before the
 ;; scene is loaded, and nothing after the scene refuses, so files refused
 ;; leave nothing on the device.
-(define (chosen (gpu Gpu)
-                (renderer api:Renderer)
+(define (chosen (r api:Renderer)
                 (fetch Fetch)
                 (out OutputPort)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option MeshId) (Option Environment)))
+  (→ (Pair (Option (api:Handle api:MeshResource)) (Option Lighting)))
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -289,11 +309,16 @@
                           (radiance path (list-ref (read fetch files path (list path)) 0)))))
            (scene (within model
                           (lambda (path)
-                            (loaded-scene renderer out (lambda ((paths (List String)))
-                                                         (→ (List Bytes))
-                                                         (read fetch files path paths))
+                            (loaded-scene r (fresh view "scene") out (lambda ((paths (List String)))
+                                                                       (→ (List Bytes))
+                                                                       (read fetch
+                                                                             files
+                                                                             path
+                                                                             paths))
                                           path)))))
-      (new Pair (first scene) (second (within hdr (lambda (hdr) (hdr-light gpu hdr))))))))
+      (new Pair
+        (first scene)
+        (second (within hdr (lambda (hdr) (hdr-light r (fresh view "sky") hdr))))))))
 
 ;; The bytes of the paths that the file at `top` names, fetched together.
 (define (read (fetch Fetch) (files (List Chosen)) (top String) (paths (List String)))
@@ -338,7 +363,12 @@
     ((Ok hdr) hdr)
     ((Err why) (unreadable (string-append name ": " why)))))
 
-(define (hdr-light (gpu Gpu) (hdr Hdr)) (→ Environment) (import-hdr gpu hdr))
+;; A panorama's light, which has no key light of its own.
+(define (hdr-light (r api:Renderer) (name String) (hdr Hdr)) (→ Lighting)
+  (new Lighting
+    (sky (api:create-sky! r name (hdr-bytes hdr)))
+    (key (new api:Shining (light "sun") (direction (v3 0.0 1.0 0.0)) (irradiance (v3 0.0 0.0 0.0))
+              (disc 1.0)))))
 
 ;; The paths of the files with one of the suffixes, in any case.
 (define (ending (files (List Chosen)) (suffixes (List String))) (→ (List String))
@@ -373,21 +403,22 @@
 
 
 ;; A scene, and a line saying how large it is.
-(define (loaded-scene (renderer api:Renderer) (out OutputPort)
-                      (read (Fn (List String) → (List Bytes))) (path String)) (→ MeshId)
-                      (let* ((h (api:create-scene-node! renderer read (ModelNode path)))
-                             (n (api:mesh-counts renderer h))
-                             (bounds (api:mesh-bounds renderer h)))
-                        (write-line out
-                                    (string-append "scene: "
-                                                   (show (● n first))
-                                                   " vertices, "
-                                                   (show (● n second))
-                                                   " triangles, from "
-                                                   (string-join (map show (● bounds first)) " ")
-                                                   " to "
-                                                   (string-join (map show (● bounds second)) " ")))
-                        h))
+(define (loaded-scene (r api:Renderer) (name String) (out OutputPort)
+                      (read (Fn (List String) → (List Bytes))) (path String))
+  (→ (api:Handle api:MeshResource))
+  (let* ((h (api:create-scene-mesh! r name read (ModelNode path)))
+         (n (api:mesh-counts h))
+         (bounds (api:mesh-bounds h)))
+    (write-line out
+                (string-append "scene: "
+                               (show (● n first))
+                               " vertices, "
+                               (show (● n second))
+                               " triangles, from "
+                               (string-join (map show (● bounds first)) " ")
+                               " to "
+                               (string-join (map show (● bounds second)) " ")))
+    h))
 
 ;; ---- The page ----
 
@@ -419,13 +450,14 @@
                 (settings Settings)
                 (save (Fn Settings → Unit)))
   (→ Unit)
-  (let* ((renderer (api:make-renderer gpu (page-renderer-config fetch picker)))
+  (let* ((r (api:make-renderer gpu (page-recording fetch picker)))
+         (_ (api:create-directional-light! r "sun" (Some 1024)))
          (outside (fly-over (list -1.0 -1.0 -1.0) (list 1.0 1.0 1.0)))
          (address ((● fetch page-address))))
     (match (match (query-files address)
              ((Nil) (new Pair (first (None)) (second outside)))
              (files
-              (opened gpu renderer
+              (opened r
                       dom
                       fetch
                       out
@@ -435,4 +467,4 @@
                       files
                       (query-eye address))))
       ((Pair view fly)
-       (view-loop gpu renderer dom picker events fetch out save view fly settings)))))
+       (view-loop gpu r dom picker events fetch out save view fly settings)))))

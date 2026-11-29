@@ -9,7 +9,7 @@
  (snail shell wire)
  (only (snail core io) Clock)
  (only (snail shell dom) Dom)
- (only (snail shell gpu) Gpu)
+ (only (snail shell gpu) Gpu RenderPassDescriptor ColorAttachment Clear Color view-of)
  (only (snail shell page) Events)
  (only (snail shell page) PageStorage))
 
@@ -38,16 +38,25 @@
      (new Counter (count (● counter count)) (hovered action) (leaving? (● counter leaving?))))
     (_ counter)))
 
-(define (draw (counter Counter)) (→ Frame)
-  (new Frame
-    (camera (new Camera
-              (eye (new Vec3 (x 4.0) (y 4.0) (z 4.0)))
-              (target (new Vec3 (x 0.0) (y 0.0) (z 0.0)))
-              (projection (Perspective 0.8))))
-    (light (new Light (direction (new Vec3 (x 0.3) (y 1.0) (z 0.5))) (sun 0.8) (ambient 0.3)))
-    (background (rgb 16 20 28))
-    (motion 1.0)
-    (batches (Nil))))
+;; A frame clears the canvas: the check counts the frames the page submits.
+(define (cleared (gpu Gpu)) (→ Unit)
+  ((● gpu request-device))
+  (let* ((canvas ((● gpu current-texture)))
+         (encoder ((● gpu create-command-encoder)))
+         (pass ((● gpu begin-render-pass) encoder
+                (new RenderPassDescriptor
+                  (colors (list (Some (new ColorAttachment
+                                        (view (view-of gpu (● canvas texture) 1))
+                                        (resolve (None))
+                                        (load (Clear (new Color
+                                                       (red 0.06)
+                                                       (green 0.08)
+                                                       (blue 0.11)
+                                                       (alpha 1.0))))
+                                        (store #t)))))
+                  (depth (None))))))
+    ((● gpu end-pass) pass)
+    ((● gpu submit) (list ((● gpu finish) encoder)))))
 
 (define (panels (counter Counter)) (→ (List Panel))
   (list (new Panel (key "counter") (place (At (TopLeft) 0))
@@ -57,12 +66,12 @@
                                     (button "trap" "Trap" 2))
                               (if (● counter leaving?) (list (button "leave" "Leave" 3)) (Nil)))))))
 
-(define (counter (gpu Gpu)) (→ (SceneHandler Counter Frames))
+(define (counter (gpu Gpu)) (→ (SceneHandler Counter Unit))
   (new SceneHandler
     (initialize (lambda (seed width height) (counting 0)))
     (update step)
-    (start start-frames)
-    (draw (lambda (counter frames) (draw-frame gpu (draw counter) frames)))
+    (start (lambda () (unit)))
+    (draw (lambda (counter drawn) (cleared gpu)))
     (hud panels)
     (image-url (lambda (drawing image) ""))
     (save (lambda (counter) (serialize (new Save (count (● counter count))))))

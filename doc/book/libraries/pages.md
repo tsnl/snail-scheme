@@ -35,9 +35,8 @@ eight, and `run-scene` runs one. Time is an input, so the state decides how
 its simulation advances, and a save may be much smaller than the state: a
 record of how to rebuild it.
 
-A scene draws through its `Gpu`, itself or as a 3D `Frame` of mesh `Item`s
-in batches, which `draw-frame` draws with the forward renderer
-(`(snail shell graphics batches)`), as Siegework does. `recognize` turns pointer
+A scene draws through its `Gpu`, as Siegework does with the forward
+renderer, and its `Camera` says where it is seen from. `recognize` turns pointer
 events into `Gesture`s (tap, drag, pinch), and `pointer-ray`,
 `screen-axes` and `ground-point` map the pointer into the scene. The HUD is
 changed through the page's document only where it differs after each input,

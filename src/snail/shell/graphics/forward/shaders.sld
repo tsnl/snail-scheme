@@ -12,8 +12,5 @@
                                             (first "unpack-shader")
                                             (second (link-file "unpack.wgsl.scm")))
                                           (new Pair
-                                            (first "ground-layer-shader")
-                                            (second (link-file "ground-layer.wgsl.scm")))
-                                          (new Pair
                                             (first "water-shader")
                                             (second (link-file "water.wgsl.scm")))))))

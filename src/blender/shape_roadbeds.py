@@ -25,7 +25,6 @@ def shape_road(road, markers):
         name = slot.material.name + " • roadbed"
         mat = bpy.data.materials.get(name) or slot.material.copy()
         mat.name = name
-        mat["snailGroundLayer"] = True
         slot.material = mat
     pools = []
     for j, (i, lateral) in enumerate(HOLLOWS[road.name]):

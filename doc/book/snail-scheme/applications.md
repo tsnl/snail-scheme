@@ -80,9 +80,9 @@ picture: an atlas composes the pictures it needs into pages
 motion, heading and moment, and `src/lpc` uses it for the Liberated Pixel
 Cup character art.
 
-Siegework builds a 3D `Frame` from batches of mesh items, which
-`draw-frame` draws, keeping in its `Frames` each batch's items until the
-batch's version changes. Each item also carries where it was, and moves
+Siegework builds a 3D `Frame` from batches of mesh items, which its
+drawing (`(apps siegework draw)`) turns into the renderer's frames,
+keeping each batch's items until the batch's version changes. Each item also carries where it was, and moves
 toward where it is as the frame's motion goes from 0 to 1. Items are
 matte, lit by the sun and the ambient light, and glow from 0, lit, to 1,
 their own color. Batches are solid or translucent; newly explored ground

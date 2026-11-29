@@ -1,11 +1,13 @@
 (define-library (snail shell graphics forward environment)
-  (export Environment
-          Environment-sun-set
-          make-environment
+  (export Sky
+          make-sky
+          release-sky
+          daylight-bytes
+          furnace-bytes
+          hdr-bytes
+          Daylight
           daylight
-          furnace-environment
-          release-environment
-          make-brdf import-hdr)
+          make-brdf)
   (import
    (snail core base)
    (snail shell math)
@@ -17,15 +19,13 @@
    (snail shell graphics forward skies)
    (only (snail shell graphics environment) Hdr))
   (begin
-    (record Environment
+    ;; A sky, as baked: its first 144 bytes the nine spherical harmonics of
+    ;; its diffuse light, then its specular cube, six levels prefiltered.
+    (record Sky
       ((baked Bytes)
        (cube Plane)
-       (diffuse GpuBuffer)
-       (sun V3)
-       (color V3)
-       (disc F64)))
-    (define (make-environment (gpu Gpu) (bytes Bytes) (sun V3) (color V3) (disc F64))
-      (→ Environment)
+       (diffuse GpuBuffer)))
+    (define (make-sky (gpu Gpu) (bytes Bytes)) (→ Sky)
       (unless (= (array-length bytes) 65664) (panic "invalid baked environment"))
       (let* ((texture ((● gpu create-texture) (new TextureDescriptor (label "ibl/specular")
                                                    (width 32)
@@ -53,16 +53,27 @@
                                           (subarray bytes at (+ at stride)))))
                         (iota 6))
               (loop (+ level 1) (quotient side 2) (+ start (* 6 stride))))))
-        (new Environment (baked bytes) (cube (new Plane (texture texture) (view view)))
-             (diffuse (uniform-buffer gpu "ibl/diffuse" (subarray bytes 0 144)))
-             (sun sun) (color color) (disc disc))))
-    (define (daylight (gpu Gpu) (id I64)) (→ Environment)
-      (make-environment gpu (case id ((0) morning) ((1) high-sun) ((2) golden-hour) (else moonrise))
-                        (key-direction id) (key-color id) (if (= id 3) 0.997 0.99985)))
-    (define (furnace-environment (gpu Gpu)) (→ Environment)
-      (make-environment gpu white-sky (v3 0.0 1.0 0.0) (v3 0.0 0.0 0.0) 1.0))
-    (define (release-environment (gpu Gpu) (env Environment)) (→ Unit)
-      (release-plane gpu (● env cube)) ((● gpu destroy) (BufferObject (● env diffuse))))
+        (new Sky (baked bytes) (cube (new Plane (texture texture) (view view)))
+             (diffuse (uniform-buffer gpu "ibl/diffuse" (subarray bytes 0 144))))))
+    ;; The baked sky of one of the four times of day: morning, high sun,
+    ;; golden hour and moonrise.
+    (define (daylight-bytes (id I64)) (→ Bytes)
+      (case id ((0) morning) ((1) high-sun) ((2) golden-hour) (else moonrise)))
+    ;; The key light of a time of day: the direction toward it, its
+    ;; irradiance, and the cosine of its disc's radius in the sky.
+    (record Daylight
+      ((direction V3)
+       (color V3)
+       (disc F64)))
+    (define (daylight (id I64)) (→ Daylight)
+      (new Daylight
+        (direction (key-direction id))
+        (color (key-color id))
+        (disc (if (= id 3) 0.997 0.99985))))
+    ;; A baked sky of unit radiance everywhere.
+    (define furnace-bytes (→ Bytes) white-sky)
+    (define (release-sky (gpu Gpu) (sky Sky)) (→ Unit)
+      (release-plane gpu (● sky cube)) ((● gpu destroy) (BufferObject (● sky diffuse))))
     (define (make-brdf (gpu Gpu)) (→ Plane)
       (let ((p (make-plane gpu
                            "ibl/brdf"
@@ -96,7 +107,8 @@
                                    (iota n))
                                   (run (+ x n) (+ cursor (+ 1 (if repeat 1 n))))))))))) (iota h))
         pixels))
-    (define (import-hdr (gpu Gpu) (hdr Hdr)) (→ Environment)
+    ;; A Radiance panorama baked as a sky.
+    (define (hdr-bytes (hdr Hdr)) (→ Bytes)
       (let* ((b (decode-rows hdr)) (w (● hdr width)) (h (● hdr height))
              (sample (lambda ((d V3)) (→ V3)
                        (let* ((u (+ 0.5 (/ (atan2 (● d z) (● d x)) (* 2.0 pi))))
@@ -110,4 +122,4 @@
                                      (i64->f64 (byte b (+ i 1)))
                                      (i64->f64 (byte b (+ i 2))))
                                  k)))))
-        (make-environment gpu (bake-environment sample) (v3 0.0 1.0 0.0) (v3 0.0 0.0 0.0) 1.0)))))
+        (bake-environment sample)))))
