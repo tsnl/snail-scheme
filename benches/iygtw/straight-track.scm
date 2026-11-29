@@ -9,7 +9,8 @@
  (snail shell game rigid-body)
  (snail shell game stride)
  (apps iygtw walking body)
- (only (apps iygtw walking network) TiltHistory tilt-history tilt-rates! dense-tanh)
+ (only (apps iygtw walking network) TiltHistory tilt-history tilt-rates! dense-tanh
+       Steering steering joystick-population joystick-weights)
  (apps iygtw walking control)
  (apps iygtw walking corpus)
  (apps iygtw walking pose))
@@ -45,13 +46,13 @@
 
 (define (requested-joint (j I64)) (→ I64)
   (case j ((17) 0) ((18) 5) ((19) 9) (else j)))
+(define (physical-point (j I64) (lift V3)) (→ V3)
+  (case j ((17) (observed 0)) ((18) (v+ (observed 11) lift)) (else (v+ (observed 14) lift))))
 (define (compared-points (c Cycle) (phase F64)) (→ (Array V3))
   (let* ((v (magnitude (horizontal (observed 3))))
          (visible (body-markers c phase (min 1.0 (+ 0.24 (* 1.2 v)))))
          (lift (v3 0.0 (ankle-height (● c body)) 0.0)))
-    (array-generate 20 (lambda (j)
-                         (case j ((17) (observed 0)) ((18) (v+ (observed 11) lift))
-                               ((19) (v+ (observed 14) lift)) (else (array-ref visible j)))))))
+    (array-generate 20 (lambda (j) (if (< j 17) (array-ref visible j) (physical-point j lift))))))
 
 ;; Only the visible skeleton contributes to the 17-joint RMS. Both physical
 ;; ankle proxies and the physical pelvis are also eligible to set the maximum.
@@ -67,12 +68,16 @@
           (else (set! (● e physical) (max (● e physical) d))))))
 (define (coordinates (v V3)) (→ (List String))
   (map f64->string (list (● v x) (● v y) (● v z))))
-(define (draw-point (out OutputPort) (tick I64) (j I64) (wanted V3) (actual V3)) (→ Unit)
-  (write-line out (string-join (append (list (show tick) (show j))
-                                       (append (coordinates wanted) (coordinates actual))) "\t")))
+(define (draw-point (out OutputPort) (tick I64) (j I64) (wanted V3) (actual V3) (contacts String))
+  (→ Unit)
+  (write-line out (string-append (string-join (append (list (show tick) (show j))
+                                                      (append (coordinates wanted)
+                                                              (coordinates actual)))
+                                              "\t")
+                                 contacts)))
 
 (define (measure! (out OutputPort) (e Errors) (clip Cycle) (pose F64) (target Cycle)
-                  (at F64) (origin V3) (frame I64) (trace Bool))
+                  (at F64) (origin V3) (frame I64) (trace Bool) (contacts String))
   (→ Unit)
   (let* ((points (compared-points clip pose))
          (wanted (array-generate 17 (lambda (j) (v+ origin (marker target at j)))))
@@ -81,7 +86,7 @@
                 (let ((want (array-ref wanted (requested-joint j)))
                       (actual (array-ref points j)))
                   (observe! e j frame (v- actual want) root)
-                  (when trace (draw-point out frame j want actual))))
+                  (when trace (draw-point out frame j want actual contacts))))
               (iota 20))))
 
 ;; ---- Straight-line reference controller ----
@@ -89,7 +94,8 @@
 ;; Each contact label locks the sole to the ground through Rapier's existing
 ;; support model. After liftoff ease into the moving reference ankle over
 ;; three reference samples; only the swing limb follows a kinematic target.
-(enum Controller (Joystick) (RecordedContacts) (KeepSupport) (Residual ((weights (Array F64)))))
+(enum Controller (Joystick) (RecordedContacts) (KeepSupport) (Residual ((weights (Array F64))))
+      (Playable ((weights (Array F64)))))
 (define (controller (name String)) (→ Controller)
   (cond ((string=? name "joystick") (Joystick)) ((string=? name "reference") (RecordedContacts))
         ((string=? name "keep-support") (KeepSupport)) (else (panic "unknown walking controller"))))
@@ -167,23 +173,36 @@
 
 ;; ---- Warm start, then one pass through the complete source ----
 
-(define (warm! (c Cycle) (base (Array F64)) (labels Bytes)) (→ (Pair I64 F64))
-  (let* ((offset (* contact-bytes (● c take)))
-         (start (/ (i64->f64 (uint-le labels offset 2)) 65536.0)))
-    (start! 6 0.75 c start)
-    (let loop ((tick 0) (phase start))
-      (if (or (= tick warmup) (not (upright?))) (new Pair (first tick) (second phase))
-          (loop (+ tick 1) (move! base c phase 0.0 (● c speed)))))))
+(define (reset-at-source! (c Cycle) (labels Bytes)) (→ F64)
+  (let ((p (/ (i64->f64 (uint-le labels (* contact-bytes (● c take)) 2)) 65536.0)))
+    (start! 6 0.75 c p)
+    p))
+(define (warm! (c Cycle) (base (Array F64)) (p F64) (actor (Option Steering))) (→ (Pair I64 F64))
+  (let loop ((tick 0) (phase p))
+    (if (or (= tick warmup) (not (upright?))) (new Pair (first tick) (second phase))
+        (loop (+ tick 1) (steer! actor base c phase 0.0 (● c speed))))))
 
-(define (result (out OutputPort) (c Cycle) (e Errors) (warm I64) (frames I64)) (→ Unit)
+(define (result (out OutputPort)
+                (c Cycle)
+                (e Errors)
+                (warm I64)
+                (frames I64)
+                (contacts (Option I64)))
+  (→ Unit)
   (write-line out (string-join
-                   (list (show (● c take)) (show warm) (show frames) (if (upright?) "0" "1")
-                         (f64->string (● e joint)) (show (● e tick)) (show (● e marker))
-                         (f64->string (● e physical)) (f64->string (● e root))
-                         (f64->string (● e relative)) (f64->string (● e later))
-                         (f64->string (if (= frames 0) 0.0
-                                          (sqrt (/ (● e squares) (i64->f64 (* 17 frames)))))))
+                   (append (list (show (● c take)) (show warm) (show frames) (if (upright?) "0" "1")
+                                 (f64->string (● e joint)) (show (● e tick)) (show (● e marker))
+                                 (f64->string (● e physical)) (f64->string (● e root))
+                                 (f64->string (● e relative)) (f64->string (● e later))
+                                 (f64->string (if (= frames 0) 0.0
+                                                  (sqrt
+                                                   (/ (● e squares) (i64->f64 (* 17 frames)))))))
+                           (match contacts ((Some n) (list (show n))) (_ (list))))
                    "\t")))
+
+(define (fresh-errors) (→ Errors)
+  (new Errors (peak 0.0) (later 0.0) (joint 0.0) (tick 0) (marker 0)
+       (physical 0.0) (root 0.0) (relative 0.0) (squares 0.0)))
 
 (define (walk (out OutputPort)
               (c Cycle)
@@ -195,20 +214,13 @@
   (→ Unit)
   (let* ((guided (match mode ((Joystick) #f) (_ #t)))
          (labels (● tracks labels))
-         (start (warm! c base labels)) (history (tilt-history))
+         (start (warm! c base (reset-at-source! c labels) (None))) (history (tilt-history))
          (origin (horizontal (observed 0)))
          (contact (+ (* contact-bytes (● c take)) 2))
-         (e (new Errors
-              (peak 0.0)
-              (later 0.0)
-              (joint 0.0)
-              (tick 0)
-              (marker 0)
-              (physical 0.0)
-              (root 0.0) (relative 0.0) (squares 0.0))))
+         (e (fresh-errors)))
     (let loop ((frame 0) (phase (● start second)))
       (if (or (= frame frame-count) (not (upright?)))
-          (unless trace (result out c e (● start first) frame))
+          (unless trace (result out c e (● start first) frame (None)))
           (let* ((index (+ (* 5 slot) (quotient frame 32)))
                  (at (/ (i64->f64 (modulo frame 32)) 32.0))
                  (local (array-ref (● tracks local cycles) index))
@@ -237,8 +249,79 @@
                         at
                         origin
                         frame
-                        trace)
+                        trace "")
               (loop (+ frame 1) q)))))))
+
+;; ---- Full-clip supervision for the playable joystick actor ----
+
+(define (window-at (world Corpus) (slot I64) (frame I64)) (→ Cycle)
+  (array-ref (● world cycles) (+ (* 5 slot) (quotient frame 32))))
+(define (sample-phase (frame I64)) (→ F64) (/ (i64->f64 (modulo frame 32)) 32.0))
+(define (source-root (world Corpus) (slot I64) (frame I64)) (→ V3)
+  (marker (window-at world slot frame) (sample-phase frame) 0))
+;; Average over a half-second neighbourhood so the stick follows travel without steering
+;; into every lateral pelvis oscillation. Endpoint differences use the actual elapsed time.
+(define (source-stick (world Corpus) (slot I64) (frame I64)) (→ V3)
+  (let* ((a (max 0 (- frame 8))) (b (min (- frame-count 1) (+ frame 8)))
+         (delta (horizontal (v- (source-root world slot b) (source-root world slot a)))))
+    (scaled delta (/ 1.0 (max (seconds (- b a)) (/ (magnitude delta) 1.6))))))
+
+(define (target-contact (labels Bytes) (at I64)) (→ I64) (if (= (uint-le labels at 1) 0) 1 0))
+(define (contact-columns (labels Bytes) (at I64)) (→ String)
+  (string-append "\t"
+                 (string-join
+                  (map show (list (target-contact labels at) (target-contact labels (+ at 1))
+                                  (f64->i64 (stride-state 17)) (f64->i64 (stride-state 18))))
+                  "\t")))
+(define (missed-contacts (labels Bytes) (at I64)) (→ I64)
+  (define (miss (side I64)) (→ I64)
+    (if (= (target-contact labels (+ at side)) (f64->i64 (stride-state (+ 17 side)))) 0 1))
+  (+ (miss 0) (miss 1)))
+(define (measure-physics! (e Errors) (world Cycle) (p F64) (origin V3) (lift V3) (frame I64))
+  (→ Unit)
+  (for-each (lambda (j)
+              (let ((want (v+ origin (marker world p (requested-joint j)))))
+                (observe! e j frame (v- (physical-point j lift) want) origin)))
+            (list 17 18 19)))
+
+(define (fit-result (out OutputPort) (c Cycle) (e Errors) (warm I64) (frames I64) (misses I64))
+  (→ Unit)
+  (write-line out
+              (string-join (list (show (● c take)) (show warm) (show frames) (if (upright?) "0" "1")
+                                 (f64->string (● e physical))
+                                 (f64->string (● e root))
+                                 (show misses))
+                           "\t")))
+
+(define (playable-walk (out OutputPort) (c Cycle) (tracks Tracks) (slot I64) (base (Array F64))
+                       (weights (Array F64)) (fit Bool) (trace Bool))
+  (→ Unit)
+  (let* ((labels (● tracks labels))
+         (p (reset-at-source! c labels))
+         (actor (Some (steering weights)))
+         (start (warm! c base p actor)) (origin (horizontal (observed 0)))
+         (world (● tracks world)) (contact (+ 2 (* contact-bytes (● c take))))
+         (lift (v3 0.0 (ankle-height (● c body)) 0.0)) (e (fresh-errors)))
+    (let loop ((frame 0) (phase (● start second)) (misses 0))
+      (if (or (= frame frame-count) (not (upright?)))
+          (unless trace (if fit (fit-result out c e (● start first) frame misses)
+                            (result out c e (● start first) frame (Some misses))))
+          (let* ((target (window-at world slot frame)) (at (sample-phase frame))
+                 (offset (+ contact (* 2 frame))) (stick (source-stick world slot frame))
+                 (q (if (= frame 0) phase (steer! actor base c phase (● stick x) (● stick z)))))
+            (unless (= (● c take) (● target take)) (panic "stride and target recordings disagree"))
+            (if fit (measure-physics! e target at origin lift frame)
+                (measure! out
+                          e
+                          c
+                          q
+                          target
+                          at
+                          origin
+                          frame
+                          trace
+                          (if trace (contact-columns labels offset) "")))
+            (loop (+ frame 1) q (+ misses (missed-contacts labels offset))))))))
 
 (define (main (args Arguments) (r Resources) (fs Fs) (out OutputPort)) (→ Unit)
   (define (read (file String)) (→ Corpus) (decode-corpus (read-bytes fs file)))
@@ -252,8 +335,8 @@
                       (world (read truth))
                       (labels (read-bytes fs contacts))))
             (base (generalist-gains r))
-            (net? (string=? family "residual")) (data (read-bytes fs gains))
-            (w (if net? base (decode-gains data)))
+            (net? (string=? family "residual")) (playable (string=? family "playable"))
+            (data (read-bytes fs gains)) (w (if (or net? playable) base (decode-gains data)))
             (train (string=? mode "train")) (trace (not (or train (string=? mode "held"))))
             (begin-index (if train 0 (● clips training)))
             (end-index (if train (● clips training) (array-length all))))
@@ -264,8 +347,15 @@
                  (list (● tracks local) (● tracks world)))
        (for-each (lambda (i) (ground-sample! 6 i 0.0)) (iota 625))
        (write-line out
-                   (if trace "frame\tjoint\ttarget_x\ttarget_y\ttarget_z\tbody_x\tbody_y\tbody_z"
-                       "take\twarmup_ticks\tframes\tfell\tjoint_peak_m\tpeak_frame\tpeak_joint\tphysical_ankle_peak_m\tpelvis_peak_m\troot_relative_peak_m\tlater_peak_m\tjoint_rms_m"))
+                   (cond
+                    (trace (string-append
+                            "frame\tjoint\ttarget_x\ttarget_y\ttarget_z\tbody_x\tbody_y\tbody_z"
+                            (if playable "\ttarget_right\ttarget_left\tbody_right\tbody_left" "")))
+                    ((and playable train)
+                     "take\twarmup_ticks\tframes\tfell\tphysical_ankle_peak_m\tpelvis_peak_m\twrong_contacts")
+                    (else (string-append
+                           "take\twarmup_ticks\tframes\tfell\tjoint_peak_m\tpeak_frame\tpeak_joint\tphysical_ankle_peak_m\tpelvis_peak_m\troot_relative_peak_m\tlater_peak_m\tjoint_rms_m"
+                           (if playable "\twrong_contacts" "")))))
        (let ((id (if trace
                      (match (string->i64 mode)
                        ((Some n) n)
@@ -279,9 +369,15 @@
                      (unless (<= (* contact-bytes (+ 1 (● c take)))
                                  (array-length (● tracks labels)))
                        (panic "missing contact labels"))
-                     (walk out c tracks i base w policy trace))
+                     (match policy
+                       ((Playable weights) (playable-walk out c tracks i base weights train trace))
+                       (_ (walk out c tracks i base w policy trace))))
                    (loop (+ i 1) (or found selected))))))
-         (for-each report (if net? (residuals data train) (list (controller family)))))))
+         (for-each report (cond (playable (map (lambda (v) (Playable v))
+                                               (if train
+                                                   (joystick-population data)
+                                                   (list (joystick-weights data)))))
+                                (net? (residuals data train)) (else (list (controller family))))))))
     (_
      (panic
-      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support|residual train|held|TAKE"))))
+      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support|residual|playable train|held|TAKE"))))

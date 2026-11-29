@@ -34,6 +34,31 @@ On matched scenarios the neural policy completed 61 trials where feedback fell a
 
 ![Typical and worst joystick trials with the feedback and neural walkers, terrain height and ground velocity](neural-joystick.png)
 
+## Tracking a complete walk before training independent commands
+
+Can the playable actor follow one five-second straight walk frame by frame? The tracking trial gives it the recorded gait and an ordinary two-axis stick command derived from the pelvis trajectory. A half-second moving difference smooths the command, with speed capped at the game's 1.6 m/s. The actor runs its own two-second warm-up. Scoring aligns horizontal origins once and compares all 150 source frames on the recording's clock. The physical targets are the pelvis, two ankle proxies and two planted-foot flags. The 17 rendered markers provide a separate check on what a player sees. Every candidate uses the production 22 → 16 → 4 network, its own phase and tilt history, and the game's Rapier simulation. Straight tracking uses the standard body on flat ground. The independent-command trials vary body proportions and terrain.
+
+We trained three seeds for each of two orders. Each has 32 full-reference batches covering all 768 training takes and 32 independent-command batches drawn from the CMU and Kimodo training pools. The latter introduce turns and stops on Willowbank, then pushes and reversals. **Tracking-first** uses 16, 8, 5 and 3 reference batches in successive blocks of 16 updates. **Interleaved** uses eight in each block. The two orders share initial weights, batches, commands, search directions and optimizer settings, totalling 18,432 candidate rollouts apiece per seed. A **reference-only** run completes the 32 straight batches and stops there. The recorded contacts and world-space targets enter the score. The actor receives the same gait features and joystick inputs available in play.
+
+The reference loss adds the largest pelvis and ankle position errors in metres, 0.6 times the fraction of incorrect foot-contact decisions, an 8-point fall penalty and up to 6 points for missed duration. Batch cost averages the mean and the worst quarter. Each group selects its final checkpoint by falls, lost frames, maximum error and worst-decile error on 128 validation walks. Joystick validation breaks ties. The second set of 128 test walks comes from the separately generated confirmation cohort.
+
+| Policy | Worst error on 128 test walks | Worst error on 128 confirmation walks | Worst physical pelvis error on first set | Falls in 1,536 map trials | Worst map velocity error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shipped joystick | 2.79 m | 2.95 m | 2.25 m | 235 | 9.55 m/s |
+| Reference only, seed 23 | 1.38 m | 1.36 m | 0.33 m | 317 | 9.17 m/s |
+| Interleaved, seed 23 | 1.32 m | 1.24 m | 0.39 m | 295 | 7.78 m/s |
+| Tracking first, seed 89 | 1.66 m | 1.75 m | 0.62 m | 195 | 8.11 m/s |
+
+All four completed every straight test walk. The maximum includes every rendered marker, the physical pelvis and both ankle proxies. Interleaving gave the smallest maximum on both straight sets. Tracking-first gave the fewest map falls. In High Meadow trial 218 the interleaved walker ran downhill and lost balance while tracking-first stayed upright. Trial 404 showed the opposite failure. The displayed map velocities compare the requested and measured motion on exactly the same trials. [Map replays](tracking-first-maps.png)
+
+![Rendered body and recorded skeleton at the same instants in three held-out straight walks](tracking-first.png)
+
+On take 544, the reference's right forefoot reaches forward while the tracking-first walker's is still behind. Their separation peaks at 1.66 m at 4.93 s. The recorded right-foot landings at 2.07 s and 3.67 s occur at 2.37 s and 3.97 s in the simulation. Every policy accumulated the same number of contact mismatches **on each take**, 51.2% of foot-frames across the first set and 49.2% across the confirmation set. The contact plot shows the game clock assigning the same support intervals to different weights. The four learned actions control foot placement and pelvic acceleration. Stance duration is set by the procedural phase clock. Giving a tracker direct timing control is the next experiment this comparison motivates. [Animated comparisons](tracking-first.webp)
+
+![Reference and simulated stance intervals for the right and left feet in take 544](tracking-first-contacts.png)
+
+Run `bash benches/iygtw/kimodo/reproduce-tracking-first.sh` to regenerate the inputs, train the three seeds, replay the selected models and verify the hashes. An existing straight-walk data directory can be passed as the first argument and a separate output directory as the second. The selected reference-only and tracking-first actors are in `benches/iygtw/reference-only-actor.bin` and `benches/iygtw/tracking-first-actor.bin`. The browser still uses its published weights.
+
 ## Does a local heightmap help walking?
 
 On the three held-out Willowbank patches, **the two foot-lane probes won all three paired training runs** on falls and worst velocity error. The experiment added 25 ground heights to the playable network. Sample centers form a 2 × 2 m square at 0.5 m spacing, centered below the pelvis and oriented to its yaw. Each sample reads the same collision triangles as the feet. The input is height above or below the center, clipped to ±0.75 m and multiplied by four. The half-metre spacing interpolates a survey sampled every metre. Robot-centric elevation maps have helped quadruped locomotion on difficult terrain. [Miki et al., Learning robust perceptive locomotion](https://leggedrobotics.github.io/rl-perceptiveloco/).
@@ -100,6 +125,18 @@ Each command sequence contains a turn and a stop. Each row averages three comman
 The `styles` command measures the physical pelvis and ankles of each training reference on flat ground. The walker stayed up for all 40 five-second trials, once at each recording’s own pace and once at a common 0.90 m/s. At the common command its pelvis averaged 0.98 m in the everyday walk and 0.81 m in the stealth walk. Ankle and pelvis RMS was 3.9 cm and 11.1 cm respectively. The stealth walk at its original 0.40 m/s remains the weakest of the four playable styles, with 21.2 cm RMS despite recovering the crouched height. Arms and hand trajectories come from retargeting, so they do not enter this learned-style metric.
 
 ## Motion corpus
+
+### The 17 markers and real-video labels
+
+The game projects CMU ASF/AMC or Kimodo SOMA landmarks onto a common 17-point rig. It contains a pelvis, upper trunk and head top, plus bilateral shoulders, elbows, wrists, hips, knees, ankles and forefeet. The packer reconstructs CMU bone endpoints, and maps SOMA's neck and a head-top offset into the same slots. Ground-relative height and horizontal pelvis-relative positions are stored in metres. Each take is scaled to a right thigh-plus-shin length of 0.831416 m.
+
+Training strides from 16 CMU walks had right thigh-to-leg ratios of 47.95–50.09%. Across the 768 Kimodo walks the range was 50.63–50.69%. Shoulder-to-wrist chain length divided by leg length ranged from 57.30–61.16% for CMU and 65.22–65.31% for Kimodo. These are measurements of our packed landmarks, so endpoint definitions matter. The five independent 0.85–1.15 body multipliers in gameplay provide controlled perturbations. Human population frequencies and correlations would require further measurements.
+
+SMPL represents a skinned 3D body with learned shape parameters, pose-dependent deformations and joint locations derived from body shape. Sapiens' public pose checkpoints provide **2D image landmarks**. The original COCO-17 head has twelve limb landmarks in common by name with our rig. Its remaining five points mark the nose, eyes and ears. Our five additional sites are the pelvis, trunk, head top and forefeet. Matching integer indices would therefore mislabel joints. The original whole-body and Sapiens2 308-point heads also label feet. [SMPL](https://smpl.is.tue.mpg.de/) · [Original Sapiens pose models](https://github.com/facebookresearch/sapiens/blob/main/docs/POSE_README.md) · [Sapiens2 landmarks](https://github.com/facebookresearch/sapiens2/blob/main/docs/POSE.md)
+
+For real video, a proposed ingestion path would fit SMPL to confidence-weighted image landmarks over a sequence, sharing one shape per subject and allowing pose to change per frame. Calibrated views or a known scale would anchor world translation and dimensions. The 3D fit could then supply consistently defined game sites, with separate checks for limb lengths and foot motion during stance. This experiment uses the packed 3D recordings for supervision. [SMPLify fitting method](https://smplify.is.tue.mpg.de/)
+
+### Carnegie Mellon recordings
 
 Twenty Carnegie Mellon recordings provide the human training references. Four further takes from session 08 provide the original evaluation set. The source includes straight walking, veering, turning, stealthy and jaunty walking, and a heavy gait. Each take contributes one complete stride. Each stride has 32 phases and 17 pelvis, torso and limb markers. The entire real reference corpus occupies 78,540 bytes. Each session's ASF file supplies a calibrated bone hierarchy, joint axes and lengths. The packer applies the AMC joint rotations and normalizes hip-to-ankle length to 0.831416 m. That scale comes from the original DeepMimic rig's 0.421546 m thigh and 0.409870 m shin. It then aligns right-foot stance and selects a complete cycle with a small seam. The playable mannequin draws these measured landmarks. [CMU motion database](http://mocap.cs.cmu.edu/) · [DeepMimic character definition](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Motion credits](../play/iygtw/CREDITS.txt).
 
