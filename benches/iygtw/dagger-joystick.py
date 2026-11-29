@@ -13,7 +13,7 @@ import numpy as np
 
 game = importlib.import_module("neural-joystick")
 walk = game.walk
-FRESH_SEEDS = (734017, 843191)
+FRESH_SEEDS = (901303, 1152787)
 
 
 def examples(model, bank, seed, folder, round_id):
@@ -136,6 +136,7 @@ if __name__ == "__main__":
     with (folder / "writer.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         model = aggregate(args.rl_run.resolve(), folder)
+        game.ablation(folder, model, args.rl_run.resolve() / "validation.bin")
         results = confirm(args.rl_run.resolve(), args.prospective.resolve(), folder, model)
         replays(folder, results, model)
         print(json.dumps(results, indent=2))

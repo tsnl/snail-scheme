@@ -3,6 +3,7 @@ import importlib
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -74,6 +75,24 @@ class StraightWalk(unittest.TestCase):
         self.assertEqual(staged[48:], shuffled[48:])
         for i in range(48):
             self.assertEqual({j//256 for j in batches[i]}, {i//16})
+
+    def test_joystick_training_draws_cover_every_synthetic_walk(self):
+        def record(subject, take):
+            return struct.pack("<2H", subject, take) + bytes(study.pack.RECORD_BYTES-4)
+        real = b"".join(record(7, i) for i in range(16))
+        synthetic = b"".join(record(0, i+1) for i in range(768))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "validation.bin").write_bytes(study.pack.packed_corpus(real+synthetic, record(8, 1)))
+            dagger.game.training_banks(folder)
+            visits = []
+            for i in range(64):
+                fit, _ = study.pack.corpus_splits((folder / f"batch-{i:02}.bin").read_bytes())
+                ids = study.pack.recording_ids(fit)
+                self.assertEqual([s for s, _ in ids], [7]*12+[0]*12)
+                visits.extend(ids)
+            self.assertEqual(sorted(t for s, t in visits if not s), list(range(1, 769)))
+            self.assertEqual([visits.count((7, i)) for i in range(16)], [48]*16)
 
     def test_joystick_imitation_gradient_through_both_layers(self):
         rng = np.random.default_rng(23)
