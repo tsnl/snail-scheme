@@ -7,14 +7,14 @@
 (define-library (snail shell syntax)
   (export
    Syntax
-   ListSyntax
-   SymbolSyntax
-   IntegerSyntax
-   FloatSyntax
-   StringSyntax
-   CharSyntax
-   BooleanSyntax
-   BytesSyntax
+   List-Syntax
+   Symbol-Syntax
+   Integer-Syntax
+   Float-Syntax
+   String-Syntax
+   Char-Syntax
+   Boolean-Syntax
+   Bytes-Syntax
    form
    library-syntax
    linked-files
@@ -31,19 +31,19 @@
     ;; A float keeps the text the reader would read, with a point or an
     ;; exponent, as the compiler's literals do.
     (enum Syntax
-      (ListSyntax ((items (List Syntax))))
-      (SymbolSyntax ((name String)))
-      (IntegerSyntax ((value I64)))
-      (FloatSyntax ((text String)))
-      (StringSyntax ((value String)))
-      (CharSyntax ((value Char)))
-      (BooleanSyntax ((value Bool)))
-      (BytesSyntax ((value Bytes))))
+      (List-Syntax ((items (List Syntax))))
+      (Symbol-Syntax ((name String)))
+      (Integer-Syntax ((value I64)))
+      (Float-Syntax ((text String)))
+      (String-Syntax ((value String)))
+      (Char-Syntax ((value Char)))
+      (Boolean-Syntax ((value Bool)))
+      (Bytes-Syntax ((value Bytes))))
 
     ;; `(head item ...)`.
 
     (define (form (head String) (items (List Syntax))) (→ Syntax)
-      (ListSyntax (Cons (SymbolSyntax head) items)))
+      (List-Syntax (Cons (Symbol-Syntax head) items)))
 
     ;; The form a recipe returns: `(define-library (name ...) (export ...)
     ;; (import (library ...) ...) (begin definition ...))`.
@@ -53,10 +53,10 @@
                             (imports (List (List String)))
                             (definitions (List Syntax)))
       (→ Syntax)
-      (let ((library-name (lambda (parts) (ListSyntax (map SymbolSyntax parts)))))
+      (let ((library-name (lambda (parts) (List-Syntax (map Symbol-Syntax parts)))))
         (form "define-library"
               (list (library-name name)
-                    (form "export" (map SymbolSyntax exports))
+                    (form "export" (map Symbol-Syntax exports))
                     (form "import" (map library-name imports))
                     (form "begin" definitions)))))
 
@@ -69,21 +69,21 @@
 
     (define (linked-files (name String) (files (List (Pair String String)))) (→ Syntax)
       (form "define"
-            (list (SymbolSyntax name)
+            (list (Symbol-Syntax name)
                   (form "→"
                         (list (form "List"
                                     (list (form "Pair"
-                                                (list (SymbolSyntax "String")
-                                                      (SymbolSyntax "Resource")))))))
+                                                (list (Symbol-Syntax "String")
+                                                      (Symbol-Syntax "Resource")))))))
                   (form "list"
                         (map (lambda (file)
                                (form "new"
-                                     (list (SymbolSyntax "Pair")
-                                           (form "first" (list (StringSyntax (● file first))))
+                                     (list (Symbol-Syntax "Pair")
+                                           (form "first" (list (String-Syntax (● file first))))
                                            (form "second"
                                                  (list (form "link-file"
                                                              (list
-                                                              (StringSyntax (● file second)))))))))
+                                                              (String-Syntax (● file second)))))))))
                              files)))))
 
     ;; ---- Encoding ----
@@ -111,17 +111,17 @@
 
     (define (encode (syntax Syntax) (pieces (List Bytes))) (→ (List Bytes))
       (match syntax
-        ((ListSyntax items)
+        ((List-Syntax items)
          (fold-left (lambda (pieces item) (encode item pieces))
                     (Cons (counted 0 (length items)) pieces)
                     items))
-        ((SymbolSyntax name) (Cons (text-piece 1 name) pieces))
-        ((IntegerSyntax value) (Cons (text-piece 2 (i64->string value)) pieces))
-        ((FloatSyntax text) (Cons (text-piece 2 text) pieces))
-        ((StringSyntax value) (Cons (text-piece 3 value) pieces))
-        ((CharSyntax c) (Cons (counted 4 (char->integer c)) pieces))
-        ((BooleanSyntax value) (Cons (list->array (list (i32->u8 (if value 6 5)))) pieces))
-        ((BytesSyntax bytes) (Cons bytes (Cons (counted 7 (array-length bytes)) pieces)))))
+        ((Symbol-Syntax name) (Cons (text-piece 1 name) pieces))
+        ((Integer-Syntax value) (Cons (text-piece 2 (i64->string value)) pieces))
+        ((Float-Syntax text) (Cons (text-piece 2 text) pieces))
+        ((String-Syntax value) (Cons (text-piece 3 value) pieces))
+        ((Char-Syntax c) (Cons (counted 4 (char->integer c)) pieces))
+        ((Boolean-Syntax value) (Cons (list->array (list (i32->u8 (if value 6 5)))) pieces))
+        ((Bytes-Syntax bytes) (Cons bytes (Cons (counted 7 (array-length bytes)) pieces)))))
 
     ;; A tag and one count.
 

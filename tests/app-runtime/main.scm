@@ -9,9 +9,9 @@
  (snail shell wire)
  (only (snail core io) Clock)
  (only (snail shell dom) Dom)
- (only (snail shell gpu) Gpu RenderPassDescriptor ColorAttachment Clear Color view-of)
+ (only (snail shell gpu) Gpu Render-Pass-Descriptor Color-Attachment Clear Color view-of)
  (only (snail shell page) Events)
- (only (snail shell page) PageStorage))
+ (only (snail shell page) Page-Storage))
 
 (record Counter
   ((count I64)
@@ -29,7 +29,7 @@
 ;; button; the HUD shows the action of the button under the pointer.
 (define (step (counter Counter) (input Input)) (→ Counter)
   (match input
-    ((KeyDown _ _) (counting (+ (● counter count) 1)))
+    ((Key-Down _ _) (counting (+ (● counter count) 1)))
     ((Press 1 _) (counting (+ (● counter count) 1)))
     ((Press 2 _) (panic "a deliberate update trap"))
     ((Press 3 _)
@@ -44,8 +44,8 @@
   (let* ((canvas ((● gpu current-texture)))
          (encoder ((● gpu create-command-encoder)))
          (pass ((● gpu begin-render-pass) encoder
-                (new RenderPassDescriptor
-                  (colors (list (Some (new ColorAttachment
+                (new Render-Pass-Descriptor
+                  (colors (list (Some (new Color-Attachment
                                         (view (view-of gpu (● canvas texture) 1))
                                         (resolve (None))
                                         (load (Clear (new Color
@@ -59,15 +59,15 @@
     ((● gpu submit) (list ((● gpu finish) encoder)))))
 
 (define (panels (counter Counter)) (→ (List Panel))
-  (list (new Panel (key "counter") (place (At (TopLeft) 0))
+  (list (new Panel (key "counter") (place (At (Top-Left) 0))
              (widgets (append (list (label "count" (i64->string (● counter count)))
                                     (label "hovered" (show (● counter hovered)))
                                     (button "add" "Add" 1)
                                     (button "trap" "Trap" 2))
                               (if (● counter leaving?) (list (button "leave" "Leave" 3)) (Nil)))))))
 
-(define (counter (gpu Gpu)) (→ (SceneHandler Counter Unit))
-  (new SceneHandler
+(define (counter (gpu Gpu)) (→ (Scene-Handler Counter Unit))
+  (new Scene-Handler
     (initialize (lambda (seed width height) (counting 0)))
     (update step)
     (start (lambda () (unit)))
@@ -77,7 +77,7 @@
     (save (lambda (counter) (serialize (new Save (count (● counter count))))))
     (restore (lambda (bytes) (counting (● (ann (deserialize bytes) Save) count))))))
 
-(define (main (gpu Gpu) (dom Dom) (events Events) (storage PageStorage))
+(define (main (gpu Gpu) (dom Dom) (events Events) (storage Page-Storage))
   (→ Unit)
   ;; A task keeps what it closed over across its waits.
   (let ((marker 17))

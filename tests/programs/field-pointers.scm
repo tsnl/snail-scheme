@@ -23,7 +23,7 @@
   (let ((select (lambda (record) (● record x))))
     (select point)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; Both child fields refer to independently mutable objects.
   (let ((scene (new Scene (position (new Point (x 1) (y 2))) (target (new Point (x 3) (y 4))))))

@@ -20,7 +20,7 @@ A callback does what it was made with. This function adds output around
 an action:
 
 ```scheme
-(define (announce (out OutputPort) (action (Fn → A))) (→ A) (∀ (A))
+(define (announce (out Output-Port) (action (Fn → A))) (→ A) (∀ (A))
   (write-line out "calling")
   (action))
 ```

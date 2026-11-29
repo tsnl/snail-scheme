@@ -19,7 +19,7 @@
 ;; training renderer's steps alone.
 (import
  (snail core base)
- (only (snail core io) Host Arguments Fs OutputPort command-line read-bytes write-line)
+ (only (snail core io) Host Arguments Fs Output-Port command-line read-bytes write-line)
  (only (snail shell resource) Resources read-resource)
  (only (snail shell math) log)
  (snail shell gpu)
@@ -64,12 +64,12 @@
 ;; ---- Views ----
 
 ;; `count` of the images, evenly through them.
-(define (evenly (images (List ColmapImage)) (count I64)) (→ (List ColmapImage))
+(define (evenly (images (List Colmap-Image)) (count I64)) (→ (List Colmap-Image))
   (let ((step (max 1 (quotient (length images) count))))
     (map (lambda (k) (list-ref images (* k step)))
          (iota (min count (quotient (+ (length images) (- step 1)) step))))))
 
-(define (camera-of (cameras (List ColmapCamera)) (image ColmapImage)) (→ ColmapCamera)
+(define (camera-of (cameras (List Colmap-Camera)) (image Colmap-Image)) (→ Colmap-Camera)
   (match (find (lambda (camera) (= (● camera id) (● image camera))) cameras)
     ((Some camera) camera)
     ((None) (panic (string-append "compare: no camera for " (● image name))))))
@@ -77,7 +77,7 @@
 ;; The quad path's camera at a photograph's pose. COLMAP's rotation rows
 ;; are right, down and forward; the view's are right, up and backward, so
 ;; its second and third rows and translations are COLMAP's negated.
-(define (pose-camera (image ColmapImage) (camera ColmapCamera)) (→ SplatCamera)
+(define (pose-camera (image Colmap-Image) (camera Colmap-Camera)) (→ Splat-Camera)
   (let* ((r (image-rotation image))
          (t (● image translation))
          (sign (lambda (i) (if (= i 0) 1.0 -1.0)))
@@ -88,7 +88,7 @@
                      (z (f64->f32 (* -1.0 (list-ref r (+ 6 j)))))
                      (w 0.0))))
          (eye (image-center image)))
-    (new SplatCamera
+    (new Splat-Camera
       (view (new Mat4x4f
               (x (column 0))
               (y (column 1))
@@ -117,8 +117,8 @@
 
 ;; The target, and the buffer its image is read back through.
 (record Target
-  ((texture GpuTexture)
-   (readback GpuBuffer)
+  ((texture Gpu-Texture)
+   (readback Gpu-Buffer)
    (width I64)
    (height I64)
    (pitch I64)))
@@ -126,26 +126,26 @@
 (define (target-of (gpu Gpu) (width I64) (height I64)) (→ Target)
   (let ((pitch (* 256 (quotient (+ (* 4 width) 255) 256))))
     (new Target
-      (texture ((● gpu create-texture) (new TextureDescriptor
+      (texture ((● gpu create-texture) (new Texture-Descriptor
                                          (label "compare")
                                          (width (i64->i32 width))
                                          (height (i64->i32 height))
                                          (layers 1)
                                          (mips 1)
-                                         (format (Rgba8Unorm))
-                                         (usage (list (RenderAttachment) (TextureCopySrc))))))
-      (readback ((● gpu create-buffer) (new BufferDescriptor
+                                         (format (Rgba8-Unorm))
+                                         (usage (list (Render-Attachment) (Texture-Copy-Src))))))
+      (readback ((● gpu create-buffer) (new Buffer-Descriptor
                                          (label "compare/readback")
                                          (size (i64->i32 (* pitch height)))
-                                         (usage (list (MapRead) (CopyDst))))))
+                                         (usage (list (Map-Read) (Copy-Dst))))))
       (width width)
       (height height)
       (pitch pitch))))
 
 ;; The splats drawn as quads, and by the training renderer.
 
-(define (quads (gpu Gpu) (splats Splats) (camera SplatCamera) (target Target)) (→ Drawn)
-  (let* ((queries ((● gpu create-query-set) (new QuerySetDescriptor (label "quads") (count 4))))
+(define (quads (gpu Gpu) (splats Splats) (camera Splat-Camera) (target Target)) (→ Drawn)
+  (let* ((queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "quads") (count 4))))
          (encoder ((● gpu create-command-encoder)))
          (compute ((● gpu begin-timed-compute-pass) encoder (writes queries 0))))
     (sort-splats gpu compute splats camera)
@@ -155,8 +155,8 @@
       ((● gpu end-pass) pass))
     (timed-frame gpu encoder queries target)))
 
-(define (tiles (gpu Gpu) (view SplatView) (camera SplatCamera) (target Target)) (→ Drawn)
-  (let* ((queries ((● gpu create-query-set) (new QuerySetDescriptor (label "tiles") (count 4))))
+(define (tiles (gpu Gpu) (view Splat-View) (camera Splat-Camera) (target Target)) (→ Drawn)
+  (let* ((queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "tiles") (count 4))))
          (encoder ((● gpu create-command-encoder)))
          (compute ((● gpu begin-timed-compute-pass) encoder (writes queries 0))))
     (write-view-camera gpu view camera)
@@ -167,12 +167,12 @@
       ((● gpu end-pass) pass))
     (timed-frame gpu encoder queries target)))
 
-(define (writes (queries GpuQuerySet) (k I32)) (→ TimestampWrites)
-  (new TimestampWrites (query-set queries) (beginning k) (end (+ k 1))))
+(define (writes (queries Gpu-Query-Set) (k I32)) (→ Timestamp-Writes)
+  (new Timestamp-Writes (query-set queries) (beginning k) (end (+ k 1))))
 
-(define (cleared (gpu Gpu) (target Target)) (→ RenderPassDescriptor)
-  (new RenderPassDescriptor
-    (colors (list (Some (new ColorAttachment
+(define (cleared (gpu Gpu) (target Target)) (→ Render-Pass-Descriptor)
+  (new Render-Pass-Descriptor
+    (colors (list (Some (new Color-Attachment
                           (resolve (None))
                           (view (view-of gpu (● target texture) 1))
                           (load (Clear (new Color (red 0.0) (green 0.0) (blue 0.0) (alpha 1.0))))
@@ -181,7 +181,10 @@
 
 ;; The frame's image copied out, the encoder submitted, and the times and
 ;; the image read.
-(define (timed-frame (gpu Gpu) (encoder GpuCommandEncoder) (queries GpuQuerySet) (target Target))
+(define (timed-frame (gpu Gpu)
+                     (encoder Gpu-Command-Encoder)
+                     (queries Gpu-Query-Set)
+                     (target Target))
   (→ Drawn)
   ((● gpu copy-texture-to-buffer) encoder
    (whole-texture (● target texture))
@@ -191,7 +194,7 @@
    (i64->i32 (● target width))
    (i64->i32 (● target height)))
   (let ((times (submit-timed gpu encoder queries 4)))
-    ((● gpu destroy) (QuerySetObject queries))
+    ((● gpu destroy) (Query-Set-Object queries))
     (new Drawn
       (compute (elapsed-seconds times 0 1))
       (draw (elapsed-seconds times 2 3))
@@ -230,7 +233,7 @@
 ;; photograph is the target's size.
 (record Pose
   ((name String)
-   (camera SplatCamera)
+   (camera Splat-Camera)
    (photo (Option Bytes))))
 
 ;; A file of the scene, by its path in it.
@@ -248,7 +251,7 @@
      (if (and (= (i32->i64 (● image width)) (● target width))
               (= (i32->i64 (● image height)) (● target height)))
          (Some (read-back gpu image target))
-         (begin ((● gpu destroy) (TextureObject (● image texture))) (None))))
+         (begin ((● gpu destroy) (Texture-Object (● image texture))) (None))))
     ((None) (panic (string-append "compare: " path " is no image")))))
 
 (define (read-back (gpu Gpu) (image Image) (target Target)) (→ Bytes)
@@ -261,7 +264,7 @@
      (● image width)
      (● image height))
     ((● gpu submit) (list ((● gpu finish) encoder)))
-    ((● gpu destroy) (TextureObject (● image texture)))
+    ((● gpu destroy) (Texture-Object (● image texture)))
     ((● gpu read-buffer)
      (● target readback)
      0
@@ -289,8 +292,8 @@
 ;; Each view drawn both ways, after drawing both once, and the medians
 ;; and means; with `profile`, the training renderer's twelve slowest
 ;; steps.
-(define (compare (out OutputPort) (gpu Gpu) (splats Splats)
-                 (view SplatView)
+(define (compare (out Output-Port) (gpu Gpu) (splats Splats)
+                 (view Splat-View)
                  (poses (List Pose))
                  (target Target)
                  (profile Bool))
@@ -328,10 +331,10 @@
 ;; One view drawn both ways, and its line written: each renderer's
 ;; compute and render passes in milliseconds, the PSNRs, and the tile
 ;; entries binning asked for.
-(define (compared (out OutputPort)
+(define (compared (out Output-Port)
                   (gpu Gpu)
                   (splats Splats)
-                  (view SplatView)
+                  (view Splat-View)
                   (pose Pose)
                   (target Target))
   (→ Compared)
@@ -359,7 +362,7 @@
 
 ;; The training renderer's steps timed one pass each, as `profile-program`
 ;; does: their count and total, and the twelve slowest.
-(define (profiled (out OutputPort) (gpu Gpu) (view SplatView)) (→ Unit)
+(define (profiled (out Output-Port) (gpu Gpu) (view Splat-View)) (→ Unit)
   (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                           (profile-program gpu (● view program)))))
     (write-line out (string-append "tiles profiled: "
@@ -409,7 +412,7 @@
                    0)))
     (quotient (+ (* width (● camera height)) (quotient (● camera width) 2)) (● camera width))))
 
-(define (main (arguments Arguments) (fs Fs) (resources Resources) (out OutputPort) (host Host))
+(define (main (arguments Arguments) (fs Fs) (resources Resources) (out Output-Port) (host Host))
   (→ Unit)
   (let ((gpu (host-gpu host)))
     ((● gpu request-device))
@@ -417,7 +420,7 @@
            (width (number arguments "width" 1237))
            (target (target-of gpu width (height-at resources width)))
            (poses (poses-of arguments resources gpu target))
-           (splats (make-splats gpu "compare" (Rgba8Unorm) (● cloud count) 1)))
+           (splats (make-splats gpu "compare" (Rgba8-Unorm) (● cloud count) 1)))
       (write-cloud gpu splats 0 cloud)
       (write-line out (string-append (show (● cloud count))
                                      " gaussians, "
@@ -425,7 +428,7 @@
                                      "x"
                                      (show (● target height))))
       (let ((view (make-splat-view gpu splats
-                                   (Rgba8Unorm)
+                                   (Rgba8-Unorm)
                                    (● target width)
                                    (● target height)
                                    (* 4 (● cloud count)))))

@@ -15,7 +15,7 @@
                (+ n 1)))
            (lambda (n resume) (+ 100 (resume (* n 10))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (display out
            (with-prompt telling
                         (lambda () (run with-prompt))

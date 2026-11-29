@@ -9,7 +9,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail shell compiler read) Loc Syntax Form Ident Atom DString compile-error read-text))
+   (only (snail shell compiler read) Loc Syntax Form Ident Atom D-String compile-error read-text))
   (begin
 
     ;; ---- Discovery ----
@@ -19,7 +19,7 @@
 
     (define (declared? (fs Fs) (root String)) (→ Bool)
       (match (file-status fs (manifest root))
-        ((Err (NotFound)) #f)
+        ((Err (Not-Found)) #f)
         (_ #t)))
 
     ;; Prefer the nearest declaration. Remember the first src/ on the way
@@ -71,7 +71,7 @@
 
     (define (read-base (fs Fs) (root String) (path String)) (→ (Option String))
       (match (read-text-file fs path 1048576)
-        ((Err (ReadFailed (NotFound)))
+        ((Err (Read-Failed (Not-Found)))
          (match (source-directory fs root)
            ((Some _) (None))
            ((None) (compile-error (file-loc path) "base workspace needs a manifest or src/"))))
@@ -86,7 +86,7 @@
       (→ (Option String))
       (match clauses
         ((Nil) (None))
-        ((Cons (Form (Cons (Ident "extends" _ _) (Cons (Atom (DString path) at) (Nil))) _) (Nil))
+        ((Cons (Form (Cons (Ident "extends" _ _) (Cons (Atom (D-String path) at) (Nil))) _) (Nil))
          (when (or (string=? path "") (member? #\null (string->list path)))
            (compile-error at "extends needs a nonempty local path without NUL"))
          (Some (physical-directory fs root path (Nil) at)))
@@ -120,7 +120,7 @@
           ((Ok status)
            (match (● status kind)
              ((Directory) path)
-             ((SymbolicLink)
+             ((Symbolic-Link)
               (when (member? path links)
                 (compile-error loc (string-append "symbolic link cycle at " path)))
               (match (read-symbolic-link fs path)
@@ -133,7 +133,7 @@
     (define (source-directory (fs Fs) (root String)) (→ (Option String))
       (let ((src (string-append root "/src")))
         (match (followed-status fs src)
-          ((Err (NotFound)) (None))
+          ((Err (Not-Found)) (None))
           ((Err error) (compile-error (file-loc src) (show error)))
           ((Ok status) (match (● status kind)
                          ((Directory) (Some src))
@@ -160,7 +160,7 @@
 
     (define (check-entry (fs Fs) (left String) (right String)) (→ Unit)
       (match (file-status fs right)
-        ((Err (NotFound)) (unit))
+        ((Err (Not-Found)) (unit))
         ((Err error) (compile-error (file-loc right) (show error)))
         ((Ok b)
          (match (file-status fs left)

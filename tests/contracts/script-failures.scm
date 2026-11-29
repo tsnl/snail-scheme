@@ -54,9 +54,9 @@
          "  (lambda ((fs Fs))\n"
          "    (library-syntax (list \"generated\" \"flag\") (list \"value\") (list (list \"snail\" \"core\" \"base\"))\n"
          "      (list (form \"define\" (list (form \"value\" (Nil))\n"
-         "        (form \"→\" (list (SymbolSyntax \"String\")))\n"
+         "        (form \"→\" (list (Symbol-Syntax \"String\")))\n"
          "          (if (string=? (read-file fs \"" project "/flag.txt\") \"valid\")\n"
-         "            (StringSyntax \"ok\") (SymbolSyntax \"unknown-generated-name\"))))))))"))
+         "            (String-Syntax \"ok\") (Symbol-Syntax \"unknown-generated-name\"))))))))"))
   (succeeded (build c project) "the producer's build")
   (let ((published (link-target c (string-append project "/build/main"))))
     (expect (same-names? (inventory c project) (list published "main"))
@@ -76,8 +76,8 @@
 (define (main (arguments Arguments)
               (fs Fs)
               (processes Processes)
-              (environment ProcessEnvironment)
-              (out OutputPort))
+              (environment Process-Environment)
+              (out Output-Port))
   (→ Unit)
   (let* ((c (context arguments fs processes environment))
          (project (scratch c "failures-workspace")))

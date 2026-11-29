@@ -9,7 +9,7 @@
  (only (snail shell http exchange) Response)
  (embedded client))
 
-(define (main (out OutputPort) (resources Resources)) (→ Unit)
+(define (main (out Output-Port) (resources Resources)) (→ Unit)
   (let* ((files (client-files)) (serve (static-resource-service resources files)))
     (for-each
      (lambda (file)

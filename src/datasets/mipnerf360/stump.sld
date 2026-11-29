@@ -6,10 +6,10 @@
 (generate-library (datasets mipnerf360 stump)
                   (import
                    (snail core base)
-                   (only (snail core io) Fs ProcessEnvironment)
+                   (only (snail core io) Fs Process-Environment)
                    (only (snail shell web) Web)
                    (datasets mipnerf360))
-                  (lambda ((fs Fs) (web Web) (environment ProcessEnvironment))
+                  (lambda ((fs Fs) (web Web) (environment Process-Environment))
                     (scene-library fs web environment
                                    (list "datasets" "mipnerf360" "stump")
                                    "stump"

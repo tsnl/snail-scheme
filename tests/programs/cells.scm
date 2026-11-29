@@ -22,7 +22,7 @@
   ((home Point)
    (last Point)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; ANCHOR_END: counter
 

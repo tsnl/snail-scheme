@@ -3,7 +3,7 @@
  (snail core io)
  (prefix (sample geometry) geo:))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let ((temporary (new geo:Point (x 1) (y 0))) (other (new geo:Point (x 2) (y 0))))
     (display out (geo:distance-squared (new geo:Point (x 0) (y 0)) (new geo:Point (x 3) (y 4))))

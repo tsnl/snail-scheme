@@ -13,21 +13,22 @@
 
 (define (recorded) (→ String)
   (let* ((w (new Written (lines (Nil))))
-         (sink (new OutputPort (write-string (lambda (s) (set! (● w lines) (Cons s (● w lines)))))))
+         (sink
+          (new Output-Port (write-string (lambda (s) (set! (● w lines) (Cons s (● w lines)))))))
          (bytes (array-generate 24579 (lambda (i) (i32->u8 (i64->i32 (remainder i 251)))))))
     (write-entry! sink "resource" bytes)
     (write-entry! sink "frame" (array))
     (string-concatenate (reverse (● w lines)))))
 
-(define (source (text String) (cursor Cursor)) (→ InputPort)
-  (new InputPort (read-char (lambda ()
-                              (let ((i (● cursor at)))
-                                (if (= i (string-length text)) (None)
-                                    (begin
-                                      (set! (● cursor at) (+ i 1))
-                                      (Some (string-ref text i)))))))))
+(define (source (text String) (cursor Cursor)) (→ Input-Port)
+  (new Input-Port (read-char (lambda ()
+                               (let ((i (● cursor at)))
+                                 (if (= i (string-length text)) (None)
+                                     (begin
+                                       (set! (● cursor at) (+ i 1))
+                                       (Some (string-ref text i)))))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((text (recorded)) (cursor (new Cursor (at 0))) (in (source text cursor))
          (each (lambda ((e Entry)) (→ Unit)
                  (write-line out (string-append (● e kind) " " (show (array-length (● e bytes)))))

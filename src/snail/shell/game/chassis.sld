@@ -5,12 +5,12 @@
           drive
           road-chassis
           chassis-body
-          CarStep
+          Car-Step
           car-step
           step-cars!
           step-traffic!
           warm-traffic!
-          WalkerStep
+          Walker-Step
           walker-step
           walker-body
           walker-height
@@ -31,17 +31,17 @@
       (new Drive (pedal pedal) (wheel wheel) (brake brake)))
     (define chassis-clearance (→ F64) 0.60)
     (define up (→ V3) (v3 0.0 1.0 0.0))
-    (define (nose (b RigidBody)) (→ V3) (rotated (● b orientation) (v3 0.0 0.0 -1.0)))
+    (define (nose (b Rigid-Body)) (→ V3) (rotated (● b orientation) (v3 0.0 0.0 -1.0)))
     (define (flat (v V3)) (→ XZ) (xz (● v x) (● v z)))
-    (record RoadPatch
+    (record Road-Patch
       ((point V3)
        (normal V3)
        (walls (List Footprint))))
-    (define (road-patch (g Area) (p XZ) (walls (List Footprint))) (→ RoadPatch)
+    (define (road-patch (g Area) (p XZ) (walls (List Footprint))) (→ Road-Patch)
       (let ((gx (area-slope g p (xz 1.0 0.0) 1.6)) (gz (area-slope g p (xz 0.0 1.0) 2.3)))
-        (new RoadPatch (point (v3 (● p x) (area-height g p) (● p z)))
+        (new Road-Patch (point (v3 (● p x) (area-height g p) (● p z)))
              (normal (unit-vector (v3 (negate gx) 1.0 (negate gz)))) (walls walls))))
-    (define (road-chassis (g Area) (size CarDimensions) (b Body) (mass F64)) (→ RigidBody)
+    (define (road-chassis (g Area) (size Car-Dimensions) (b Body) (mass F64)) (→ Rigid-Body)
       (let* ((road (road-patch g (● b position) (Nil))) (n (● road normal))
              (tilt (rotation (cross up n) (+ 1.0 (● n y))))
              (q (compose-rotation tilt (around-y (negate (● b heading)))))
@@ -54,26 +54,26 @@
                                          (● v z))
                                      mass))
         c))
-    (define (chassis-body (c RigidBody)) (→ Body)
+    (define (chassis-body (c Rigid-Body)) (→ Body)
       (let ((f (nose c)))
         (new Body (position (flat (● c center))) (heading (atan2 (● f x) (negate (● f z))))
              (velocity (flat (velocity c))))))
-    (record CarStep
-      ((body RigidBody)
-       (road RoadPatch)
+    (record Car-Step
+      ((body Rigid-Body)
+       (road Road-Patch)
        (drive Drive)))
-    (define (car-step (g Area) (b RigidBody) (control Drive) (walls (List Footprint))) (→ CarStep)
-      (new CarStep (body b) (road (road-patch g (flat (● b center)) walls)) (drive control)))
+    (define (car-step (g Area) (b Rigid-Body) (control Drive) (walls (List Footprint))) (→ Car-Step)
+      (new Car-Step (body b) (road (road-patch g (flat (● b center)) walls)) (drive control)))
     ;; A standing person's contact volume extends from shoes to shoulders.
     ;; Until a moving vehicle touches it the walker remains under foot control.
     (define walker-height (→ F64) 0.82)
-    (record WalkerStep
-      ((body RigidBody)
-       (road RoadPatch)
+    (record Walker-Step
+      ((body Rigid-Body)
+       (road Road-Patch)
        (active Bool)))
-    (define (walker-body (b RigidBody) (heading F64)) (→ Body)
+    (define (walker-body (b Rigid-Body) (heading F64)) (→ Body)
       (new Body (position (flat (● b center))) (velocity (flat (velocity b))) (heading heading)))
-    (define (walker-step (g Area) (b Body) (motion (Option RigidBody))) (→ WalkerStep)
+    (define (walker-step (g Area) (b Body) (motion (Option Rigid-Body))) (→ Walker-Step)
       (let* ((p (● b position)) (road (road-patch g p (area-solids g p 3.0)))
              (physical (match motion ((Some c) (copy-rigid c))
                               (_ (let ((c (box-body 72.0 (v3 0.55 1.64 0.42)
@@ -82,7 +82,7 @@
                                    (set! (● c momentum)
                                          (scaled (v3 (● b velocity x) 0.0 (● b velocity z)) 72.0))
                                    c)))))
-        (new WalkerStep (body physical) (road road) (active (match motion ((Some _) #t) (_ #f))))))
+        (new Walker-Step (body physical) (road road) (active (match motion ((Some _) #t) (_ #f))))))
 
     ;; ---- Rapier traffic ----
 
@@ -102,7 +102,7 @@
     (extern walker-active "snail.core.support" "snail:traffic/walker-active" (Fn I64 → I32))
     (extern end-traffic "snail.core.support" "snail:traffic/end" (Fn → Unit))
 
-    (define (stage-body (b RigidBody) (road RoadPatch)) (→ I64)
+    (define (stage-body (b Rigid-Body) (road Road-Patch)) (→ I64)
       (for-each (lambda (w) (add-wall (● w west) (● w north) (● w east) (● w south)))
                 (● road walls))
       (let ((c (● b center)) (q (● b orientation)) (p (● b momentum)) (l (● b angular))
@@ -113,13 +113,13 @@
 
     (define (body-vector (id I64) (i I64)) (→ V3)
       (v3 (body-value id i) (body-value id (+ i 1)) (body-value id (+ i 2))))
-    (define (read-body! (id I64) (b RigidBody)) (→ Unit)
+    (define (read-body! (id I64) (b Rigid-Body)) (→ Unit)
       (set! (● b center) (body-vector id 0))
       (set! (● b orientation) (new Rotation (axis (body-vector id 3)) (w (body-value id 6))))
       (set! (● b momentum) (body-vector id 7))
       (set! (● b angular) (body-vector id 10)))
 
-    (define (stage-car (size CarDimensions) (s CarStep) (dt F64)) (→ (Fn → Unit))
+    (define (stage-car (size Car-Dimensions) (s Car-Step) (dt F64)) (→ (Fn → Unit))
       (let* ((b (● s body)) (road (● s road)) (p (● road point)) (n (● road normal))
              (id (stage-body b road)) (control (● s drive)) (nose-axis (nose b))
              (f (unit-vector (v- nose-axis (scaled n (dot nose-axis n)))))
@@ -133,7 +133,7 @@
                  (i64->i32 (if (or (● control brake) (= (● control pedal) 0.0)) 1 0)))
         (lambda () (read-body! id b))))
 
-    (define (stage-walker (index I64) (s WalkerStep)) (→ (Fn → Unit))
+    (define (stage-walker (index I64) (s Walker-Step)) (→ (Fn → Unit))
       (let* ((b (● s body)) (road (● s road)) (p (● road point)) (n (● road normal))
              (id (stage-body b road)))
         (add-walker id (● p x) (● p y) (● p z) (● n x) (● n y) (● n z)
@@ -145,14 +145,14 @@
 
     ;; Exercise the first vehicle/pedestrian contact while the level loads.
     ;; Both bodies are disposable, including when the real cab came from a save.
-    (define (warm-traffic! (g Area) (size CarDimensions) (cab RigidBody)) (→ Unit)
+    (define (warm-traffic! (g Area) (size Car-Dimensions) (cab Rigid-Body)) (→ Unit)
       (let ((car (car-step g (copy-rigid cab) (drive 1.0 0.0 #f) (Nil)))
             (walker (walker-step g (chassis-body cab) (None))))
         (step-traffic! size (list car) (list walker) 0.05)))
 
-    (define (step-cars! (size CarDimensions) (cars (List CarStep)) (seconds F64)) (→ Unit)
+    (define (step-cars! (size Car-Dimensions) (cars (List Car-Step)) (seconds F64)) (→ Unit)
       (step-traffic! size cars (Nil) seconds))
-    (define (step-traffic! (size CarDimensions) (cars (List CarStep)) (people (List WalkerStep))
+    (define (step-traffic! (size Car-Dimensions) (cars (List Car-Step)) (people (List Walker-Step))
                            (seconds F64)) (→ Unit)
                            (when (> seconds 0.0)
                              (begin-traffic (● size width)

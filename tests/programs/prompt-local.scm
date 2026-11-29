@@ -39,7 +39,7 @@
                    (None))
                  (lambda (item resume) (Some item)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (repr (collect (lambda (emit) (for-each emit (list "a" "b" "c"))))))
   (write-line out (repr (nested)))
   (write-line out

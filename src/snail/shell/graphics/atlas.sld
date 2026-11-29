@@ -93,9 +93,9 @@
       ((name String)
        (size I32)
        (pages I32)
-       (texture GpuTexture)
-       (pipeline GpuRenderPipeline)
-       (sources (Table (Pair GpuTexture GpuTextureView)))
+       (texture Gpu-Texture)
+       (pipeline Gpu-Render-Pipeline)
+       (sources (Table (Pair Gpu-Texture Gpu-Texture-View)))
        (page I32)
        (x I32)
        (y I32)
@@ -107,17 +107,17 @@
         (name name)
         (size size)
         (pages pages)
-        (texture ((● gpu create-texture) (new TextureDescriptor
+        (texture ((● gpu create-texture) (new Texture-Descriptor
                                            (label (string-append "atlas/" name))
                                            (width size)
                                            (height size)
                                            (layers pages)
                                            (mips 1)
-                                           (format (Rgba8Unorm))
-                                           (usage (list (TextureBinding)
-                                                        (TextureCopySrc)
-                                                        (TextureCopyDst)
-                                                        (RenderAttachment))))))
+                                           (format (Rgba8-Unorm))
+                                           (usage (list (Texture-Binding)
+                                                        (Texture-Copy-Src)
+                                                        (Texture-Copy-Dst)
+                                                        (Render-Attachment))))))
         (pipeline (compose-pipeline gpu))
         (sources (empty-table))
         (page 0)
@@ -180,7 +180,7 @@
 
     (define (atlas-pictures (gpu Gpu)
                             (atlas Atlas)
-                            (encoder GpuCommandEncoder)
+                            (encoder Gpu-Command-Encoder)
                             (pictures (List Picture)))
       (→ Atlas)
       (match (next-picture atlas pictures)
@@ -189,7 +189,10 @@
     (define (next-picture (atlas Atlas) (pictures (List Picture))) (→ (Option Picture))
       (find (lambda (picture) (not (composed? atlas picture))) pictures))
     ;; True when making room for this picture cleared all pages.
-    (define (compose-picture! (gpu Gpu) (atlas Atlas) (encoder GpuCommandEncoder) (picture Picture))
+    (define (compose-picture! (gpu Gpu)
+                              (atlas Atlas)
+                              (encoder Gpu-Command-Encoder)
+                              (picture Picture))
       (→ (Pair Bool Atlas))
       (match (placed atlas picture)
         ((Some next)
@@ -200,11 +203,11 @@
                   ((None) (panic (string-append "picture larger than atlas " (● atlas name))))))))
     (define (release-atlas (gpu Gpu) (atlas Atlas)) (→ Unit)
       (for-each (lambda (image)
-                  ((● gpu destroy) (ViewObject (● image second)))
-                  ((● gpu destroy) (TextureObject (● image first))))
+                  ((● gpu destroy) (View-Object (● image second)))
+                  ((● gpu destroy) (Texture-Object (● image first))))
                 (table-values (● atlas sources)))
-      ((● gpu destroy) (TextureObject (● atlas texture)))
-      ((● gpu destroy) (PipelineObject (● atlas pipeline))))
+      ((● gpu destroy) (Texture-Object (● atlas texture)))
+      ((● gpu destroy) (Pipeline-Object (● atlas pipeline))))
     (define (composed? (atlas Atlas) (picture Picture)) (→ Bool)
       (match (atlas-slot atlas (● picture key))
         ((Some slot) (= (● slot version) (● picture version)))
@@ -235,7 +238,7 @@
     ;; answered keeps the sources decoded; the buffers go at the submit.
 
     (define (compose (gpu Gpu)
-                     (encoder GpuCommandEncoder)
+                     (encoder Gpu-Command-Encoder)
                      (atlas Atlas)
                      (picture Picture)
                      (clear? Bool))
@@ -251,8 +254,8 @@
                       (when (or clear? (not (null? on-page)))
                         (page-pass gpu encoder atlas page swaps instances on-page clear?))))
                   (map i64->i32 (iota (i32->i64 (● atlas pages)))))
-        ((● gpu destroy) (BufferObject swaps))
-        ((● gpu destroy) (BufferObject instances))
+        ((● gpu destroy) (Buffer-Object swaps))
+        ((● gpu destroy) (Buffer-Object instances))
         atlas))
 
     ;; The atlas with each layer's source decoded.
@@ -269,7 +272,7 @@
                  atlas
                  layers))
 
-    (define (decoded-view (gpu Gpu) (layer Placed)) (→ (Pair GpuTexture GpuTextureView))
+    (define (decoded-view (gpu Gpu) (layer Placed)) (→ (Pair Gpu-Texture Gpu-Texture-View))
       (match ((● gpu decode-image) ((● layer source bytes)))
         ((Some image)
          (new Pair (first (● image texture)) (second (view-of gpu (● image texture) 1))))
@@ -325,18 +328,18 @@
       (map-indexed (lambda (index layer) (new Pair (first (i64->i32 index)) (second layer)))
                    layers))
 
-    (define (page-pass (gpu Gpu) (encoder GpuCommandEncoder)
+    (define (page-pass (gpu Gpu) (encoder Gpu-Command-Encoder)
                        (atlas Atlas)
                        (page I32)
-                       (swaps GpuBuffer)
-                       (instances GpuBuffer)
+                       (swaps Gpu-Buffer)
+                       (instances Gpu-Buffer)
                        (layers (List (Pair I32 Placed)))
                        (clear? Bool))
       (→ Unit)
       (let* ((target (layer-view gpu (● atlas texture) page))
              (pass ((● gpu begin-render-pass) encoder
-                    (new RenderPassDescriptor
-                      (colors (list (Some (new ColorAttachment (resolve (None))
+                    (new Render-Pass-Descriptor
+                      (colors (list (Some (new Color-Attachment (resolve (None))
                                                (view target)
                                                (load (if clear?
                                                          (Clear (new Color
@@ -351,60 +354,60 @@
         ((● gpu set-vertex-buffer) pass 0 instances 0)
         (for-each (lambda (indexed) (draw-layer gpu pass atlas swaps indexed)) layers)
         ((● gpu end-pass) pass)
-        ((● gpu destroy) (ViewObject target))))
+        ((● gpu destroy) (View-Object target))))
 
     ;; A layer's draw, with its source and the swaps bound in a group that
     ;; goes once set: the pass holds what it binds.
 
-    (define (draw-layer (gpu Gpu) (pass GpuRenderPass)
+    (define (draw-layer (gpu Gpu) (pass Gpu-Render-Pass)
                         (atlas Atlas)
-                        (swaps GpuBuffer)
+                        (swaps Gpu-Buffer)
                         (indexed (Pair I32 Placed)))
       (→ Unit)
       (let ((group ((● gpu create-bind-group)
-                    (new BindGroupDescriptor
+                    (new Bind-Group-Descriptor
                       (label (string-append "atlas/" (● atlas name) "/source"))
-                      (pipeline (RenderPipeline (● atlas pipeline)))
+                      (pipeline (Render-Pipeline (● atlas pipeline)))
                       (group 0)
-                      (entries (list (TextureEntry 0
-                                                   (source-view atlas
-                                                                (● indexed
-                                                                   second
-                                                                   source)))
-                                     (BufferEntry 1 swaps 0 0)))))))
+                      (entries (list (Texture-Entry 0
+                                                    (source-view atlas
+                                                                 (● indexed
+                                                                    second
+                                                                    source)))
+                                     (Buffer-Entry 1 swaps 0 0)))))))
         ((● gpu set-bind-group) pass 0 group)
         ((● gpu draw) pass 4 1 0 (● indexed first))
-        ((● gpu destroy) (BindGroupObject group))))
+        ((● gpu destroy) (Bind-Group-Object group))))
 
-    (define (source-view (atlas Atlas) (source Source)) (→ GpuTextureView)
+    (define (source-view (atlas Atlas) (source Source)) (→ Gpu-Texture-View)
       (match (table-ref (● atlas sources) (show (● source key)))
         ((Some view) (● view second))
         ((None) (panic "atlas: a source was not decoded"))))
 
-    (define (compose-pipeline (gpu Gpu)) (→ GpuRenderPipeline)
+    (define (compose-pipeline (gpu Gpu)) (→ Gpu-Render-Pipeline)
       ((● gpu create-render-pipeline)
-       (new RenderPipelineDescriptor
+       (new Render-Pipeline-Descriptor
          (label "atlas/compose")
          (module ((● gpu create-shader-module)
-                  (new ShaderModuleDescriptor
+                  (new Shader-Module-Descriptor
                     (label "atlas")
                     (code atlas-shader))))
          (vertex-entry "piece_vertex")
-         (buffers (list (vertex-layout piece-shape (PerInstance) 0)))
-         (fragment (Some (new FragmentState
+         (buffers (list (vertex-layout piece-shape (Per-Instance) 0)))
+         (fragment (Some (new Fragment-State
                            (entry "piece_fragment")
                            (targets
                             (list
-                             (Some (new ColorTarget
-                                     (format (Rgba8Unorm))
+                             (Some (new Color-Target
+                                     (format (Rgba8-Unorm))
                                      (blend (Some over)))))))))
-         (topology (TriangleStrip))
-         (cull (CullNone))
+         (topology (Triangle-Strip))
+         (cull (Cull-None))
          (depth (None)))))
 
     ;; Storage needs a binding of at least one entry.
 
-    (define (swap-buffer (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ GpuBuffer)
+    (define (swap-buffer (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ Gpu-Buffer)
       (let ((pairs (map (lambda (swap) (new Vec2i (x (● swap first)) (y (● swap second))))
                         (concatenate (map (lambda (layer) (● layer swaps)) layers)))))
         (filled-buffer gpu atlas
@@ -412,19 +415,19 @@
                        (pack swap-shape (if (null? pairs) (list (new Vec2i (x 0) (y 0))) pairs))
                        (Storage))))
 
-    (define (piece-buffer (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ GpuBuffer)
+    (define (piece-buffer (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ Gpu-Buffer)
       (filled-buffer gpu atlas
                      "pieces"
                      (pack piece-shape (map (lambda (layer) (● layer piece)) layers))
                      (Vertex)))
 
-    (define (filled-buffer (gpu Gpu) (atlas Atlas) (part String) (bytes Bytes) (usage BufferUsage))
-      (→ GpuBuffer)
-      (let ((buffer ((● gpu create-buffer) (new BufferDescriptor
+    (define (filled-buffer (gpu Gpu) (atlas Atlas) (part String) (bytes Bytes) (usage Buffer-Usage))
+      (→ Gpu-Buffer)
+      (let ((buffer ((● gpu create-buffer) (new Buffer-Descriptor
                                              (label
                                               (string-append "atlas/" (● atlas name) "/" part))
                                              (size (i64->i32 (array-length bytes)))
-                                             (usage (list usage (CopyDst)))))))
+                                             (usage (list usage (Copy-Dst)))))))
         ((● gpu write-buffer) buffer 0 bytes)
         buffer))
 
@@ -441,16 +444,16 @@
          (let* ((width (● region width))
                 (height (● region height))
                 (row (* 256 (quotient (+ (* 4 width) 255) 256)))
-                (buffer ((● gpu create-buffer) (new BufferDescriptor
+                (buffer ((● gpu create-buffer) (new Buffer-Descriptor
                                                  (label
                                                   (string-append "atlas/"
                                                                  (● atlas name)
                                                                  "/readback"))
                                                  (size (* row height))
-                                                 (usage (list (MapRead) (CopyDst))))))
+                                                 (usage (list (Map-Read) (Copy-Dst))))))
                 (encoder ((● gpu create-command-encoder))))
            ((● gpu copy-texture-to-buffer) encoder
-            (new TextureCopy
+            (new Texture-Copy
               (texture (● atlas texture))
               (mip 0)
               (x (+ (● slot x) (● region x)))
@@ -463,7 +466,7 @@
             height)
            ((● gpu submit) (list ((● gpu finish) encoder)))
            (let ((bytes ((● gpu read-buffer) buffer 0 (* row height))))
-             ((● gpu destroy) (BufferObject buffer))
+             ((● gpu destroy) (Buffer-Object buffer))
              (png-data-url (rgba->png width height (unpadded bytes row width height))))))))
 
     (define (unpadded (bytes Bytes) (row I32) (width I32) (height I32)) (→ Bytes)

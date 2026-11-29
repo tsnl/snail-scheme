@@ -17,13 +17,13 @@
     (define (read-plane (gpu Gpu) (target Plane) (width I32) (height I32) (texel-size I64))
       (→ Bytes)
       (read-region gpu (whole-texture (● target texture)) width height texel-size))
-    (define (read-region (gpu Gpu) (source TextureCopy) (width I32) (height I32) (texel-size I64))
+    (define (read-region (gpu Gpu) (source Texture-Copy) (width I32) (height I32) (texel-size I64))
       (→ Bytes)
       (let* ((row (* texel-size (i32->i64 width))) (h (i32->i64 height))
              (pitch (* 256 (quotient (+ row 255) 256))) (size (i64->i32 (* pitch h)))
              (buffer
-              ((● gpu create-buffer) (new BufferDescriptor (label "still/readback") (size size)
-                                          (usage (list (CopyDst) (MapRead))))))
+              ((● gpu create-buffer) (new Buffer-Descriptor (label "still/readback") (size size)
+                                          (usage (list (Copy-Dst) (Map-Read))))))
              (encoder ((● gpu create-command-encoder))))
         ((● gpu copy-texture-to-buffer)
          encoder
@@ -36,7 +36,7 @@
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let* ((padded ((● gpu read-buffer) buffer 0 size))
                (pixels (make-array (* row h) (i32->u8 0))))
-          ((● gpu destroy) (BufferObject buffer))
+          ((● gpu destroy) (Buffer-Object buffer))
           (for-each (lambda (y) (array-copy! pixels (* y row) padded (* y pitch) row)) (iota h))
           pixels)))
 

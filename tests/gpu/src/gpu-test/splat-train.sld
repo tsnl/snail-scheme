@@ -24,7 +24,7 @@
    (gpu-test splat-fit))
   (begin
 
-    (define (splat-checks (gpu Gpu) (out OutputPort)) (→ Unit)
+    (define (splat-checks (gpu Gpu) (out Output-Port)) (→ Unit)
       (write-line out (string-append "splat forward: " (splat-forward-check gpu)))
       (write-line out (string-append "shared fill: " (show (shared-fill gpu))))
       (write-line out (string-append "splat tile ranges: " (splat-tile-ranges gpu)))
@@ -34,7 +34,7 @@
 
     ;; These two runs exhaust SwiftShader's pool of 8,192 stacks for workgroups
     ;; with barriers (#856). The browser runs the other checks. Dawn runs all of them.
-    (define (training-checks (gpu Gpu) (out OutputPort)) (→ Unit)
+    (define (training-checks (gpu Gpu) (out Output-Port)) (→ Unit)
       (write-line out (string-append "splat gradients: " (splat-gradient-check gpu)))
       (write-line out (string-append "splat fit: " (splat-fit-check gpu))))
 

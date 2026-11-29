@@ -7,14 +7,14 @@
 ;;
 ;; - Host, to make a capability later or not at all, as a program that
 ;;   draws makes its `Gpu` ((snail shell gpu));
-;; - Arguments and ProcessEnvironment, what the program was started with;
-;; - OutputPort, standard output;
+;; - Arguments and Process-Environment, what the program was started with;
+;; - Output-Port, standard output;
 ;; - Clock, the monotonic clock;
 ;; - Resources, the files the program links;
 ;;
 ;; and the local machine's:
 ;;
-;; - InputPort, standard input;
+;; - Input-Port, standard input;
 ;; - Fs, the file system;
 ;; - Files, whole-file reads that wait as a task;
 ;; - Processes, child processes;
@@ -64,10 +64,10 @@
     (define (provide-arguments) (→ Arguments)
       (host-arguments root))
 
-    (define (provide-environment) (→ ProcessEnvironment)
+    (define (provide-environment) (→ Process-Environment)
       (host-environment root))
 
-    (define (provide-output-port) (→ OutputPort)
+    (define (provide-output-port) (→ Output-Port)
       (standard-output root))
 
     (define (provide-clock) (→ Clock)
@@ -79,7 +79,7 @@
 
     ;; ---- The local machine ----
 
-    (define (provide-input-port) (→ InputPort)
+    (define (provide-input-port) (→ Input-Port)
       (standard-input root))
 
     (define (provide-fs) (→ Fs)

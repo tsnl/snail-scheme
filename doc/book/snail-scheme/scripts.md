@@ -79,7 +79,7 @@ math functions, Unicode tables and float printing, have moved into
 `snail-scheme` code.
 
 Code meant for several targets asks only for the capabilities it uses. A
-library that writes text takes an `OutputPort`, not "Node", so any target
+library that writes text takes an `Output-Port`, not "Node", so any target
 that provides one can run it. A capability's library declares the type and
 the function that makes the host's; whether a target provides it belongs to
 the target.
@@ -100,8 +100,8 @@ library that asks only for these runs anywhere.
 | Portable capability | Library | On Node | In a page |
 | --- | --- | --- | --- |
 | `Host` | `(snail core io)` | makes any capability below | makes any capability below |
-| `Arguments`, `ProcessEnvironment` | `(snail core io)` | the command line, variables and working directory | none, and no working directory |
-| `OutputPort` | `(snail core io)` | standard output | the console |
+| `Arguments`, `Process-Environment` | `(snail core io)` | the command line, variables and working directory | none, and no working directory |
+| `Output-Port` | `(snail core io)` | standard output | the console |
 | `Clock` | `(snail core io)` | the monotonic clock | the monotonic clock |
 | `Resources` | `(snail shell resource)` | files beside the module | files fetched beside the module |
 
@@ -112,7 +112,7 @@ Node adds the local machine:
 
 | Node's capability | Library |
 | --- | --- |
-| `InputPort` | `(snail core io)`, standard input |
+| `Input-Port` | `(snail core io)`, standard input |
 | `Fs` | `(snail core io)` |
 | `Files` | `(snail shell async-files)` |
 | `Processes`, `Signals` | `(snail shell process)` |
@@ -123,11 +123,11 @@ A page adds itself:
 
 | The page's capability | Library |
 | --- | --- |
-| `Events`, `PageStorage` | `(snail shell page)` |
+| `Events`, `Page-Storage` | `(snail shell page)` |
 | `Gpu` | `(snail shell gpu)` |
 | `Dom` | `(snail shell dom)` |
 | `Fetch` | `(snail shell fetch)` |
-| `FilePicker` | `(snail shell files)` |
+| `File-Picker` | `(snail shell files)` |
 
 A program on Node that draws asks for the `Host` and makes its `Gpu` from
 it, with `host-gpu`, so one that draws nothing links no device

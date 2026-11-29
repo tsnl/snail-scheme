@@ -9,7 +9,7 @@
   (import
    (snail core base)
    (snail core table)
-   (only (snail core io) InputPort OutputPort)
+   (only (snail core io) Input-Port Output-Port)
    (prefix (snail shell graphics renderer) api:)
    (snail shell gpu)
    (snail shell resource)
@@ -28,7 +28,7 @@
    (only (snail shell graphics forward environment) furnace-bytes)
    (only (snail shell graphics passes) Neutral))
   (begin
-    (define (camera (z F32)) (→ Camera3D)
+    (define (camera (z F32)) (→ Camera-3D)
       (camera-3d (new Vec3f (x 0.0) (y 0.0) (z z)) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                  (Parallel 2.0) 3.0))
     (define toward (→ V3) (v3 0.0 0.0 1.0))
@@ -45,15 +45,15 @@
       (drawn parts (map (lambda (_) unit-matrix) parts)))
     ;; The furnace's sky and no direct light, shadowed by the sun or by
     ;; the flat light, which casts none.
-    (define (seen (z F32) (light String) (draws (List api:Draw))) (→ api:RendererFrame)
-      (api:RendererFrame-shining-set
+    (define (seen (z F32) (light String) (draws (List api:Draw))) (→ api:Renderer-Frame)
+      (api:Renderer-Frame-shining-set
        (api:renderer-frame (camera z) 96 32 1 1.0 (Neutral) "sky" draws)
        (list (new api:Shining
                (light light)
                (direction toward)
                (irradiance (v3 0.0 0.0 0.0))
                (disc 1.0)))))
-    (define (frame (gpu Gpu) (r api:Renderer) (f api:RendererFrame)) (→ Bytes)
+    (define (frame (gpu Gpu) (r api:Renderer) (f api:Renderer-Frame)) (→ Bytes)
       (api:render! r f)
       (read-linear gpu (api:renderer-forward r)))
     (define (value (bytes Bytes) (x I64) (channel I64)) (→ F64)
@@ -67,7 +67,7 @@
              "hole reveals blue over zero-alpha opaque green"))
     ;; Project the same opaque backing and leaf-covered point into the camera
     ;; and cascade zero. A BLEND caster or a solid card produces the wrong Z.
-    (define (check-depth (pixels Bytes) (view Camera3D) (w I64) (h I64) (x F32) (z F32)) (→ Unit)
+    (define (check-depth (pixels Bytes) (view Camera-3D) (w I64) (h I64) (x F32) (z F32)) (→ Unit)
       (let* ((p (product-column (● view view-projection) (v4 x 0.0 z 1.0)))
              (nx (/ (● p x) (● p w))) (ny (/ (● p y) (● p w)))
              (col (f32->i64 (* (+ nx 1.0) (* 0.5 (i64->f32 w)))))
@@ -101,7 +101,7 @@
     (define (occlusion (gpu Gpu) (r api:Renderer) (parts (List I64)) (ambient Bytes)) (→ Unit)
       (check (> (- (value ambient 88 0) (value ambient 72 0)) 0.80)
              "red ORM channel modulates ambient")
-      (let* ((lit (api:RendererFrame-shining-set
+      (let* ((lit (api:Renderer-Frame-shining-set
                    (seen 8.0 "flat" (still parts))
                    (list (new api:Shining
                            (light "flat")
@@ -119,15 +119,15 @@
                                 "test/float"
                                 1
                                 2
-                                (Rgba16Float)
-                                (list (TextureBinding) (TextureCopyDst))))
+                                (Rgba16-Float)
+                                (list (Texture-Binding) (Texture-Copy-Dst))))
              (output (make-plane gpu
                                  "test/bgra"
                                  3
                                  4
-                                 (Bgra8Unorm)
-                                 (list (RenderAttachment) (TextureCopySrc))))
-             (blit (make-compositor gpu (Bgra8Unorm))) (encoder ((● gpu create-command-encoder)))
+                                 (Bgra8-Unorm)
+                                 (list (Render-Attachment) (Texture-Copy-Src))))
+             (blit (make-compositor gpu (Bgra8-Unorm))) (encoder ((● gpu create-command-encoder)))
              (pixels (map (lambda (n) (i32->u8 (i64->i32 n)))
                           (list 0 60 0 52 0 56 0 60 0 0 0 60 0 0 0 60))))
         ((● gpu write-texture) (whole-texture (● input texture)) 8 1 2 (list->array pixels))
@@ -146,9 +146,9 @@
       (new Mat4x4f (x (● unit-matrix x)) (y (● unit-matrix y))
            (z (● unit-matrix z)) (w (v4 x y z 1.0))))
     (define (check-scene-graph (g Gltf)) (→ Unit)
-      (let* ((child (ModelNode "box.gltf"))
-             (root (GroupNode (translated 4.0 0.0 0.0)
-                              (list child (GroupNode (translated 0.0 3.0 0.0) (list child)))))
+      (let* ((child (Model-Node "box.gltf"))
+             (root (Group-Node (translated 4.0 0.0 0.0)
+                               (list child (Group-Node (translated 0.0 3.0 0.0) (list child)))))
              (reads (make-array 1 (ann 0 I64)))
              (copies (scene-geometry (deserialize (serialize root))
                                      (lambda (path)
@@ -169,19 +169,19 @@
                                                      (translated 0.0 0.0 -1.6)
                                                      (translated 0.0 0.0 0.8)
                                                      unit-matrix))))))
-    (record TraceText
+    (record Trace-Text
       ((chunks (List String))
        (at I64)))
-    (define (trace-source (t TraceText)) (→ InputPort)
+    (define (trace-source (t Trace-Text)) (→ Input-Port)
       (let ((text (string-concatenate (reverse (● t chunks)))))
-        (new InputPort (read-char (lambda () (let ((i (● t at)))
-                                               (if (= i (string-length text)) (None)
-                                                   (begin
-                                                     (set! (● t at) (+ i 1))
-                                                     (Some (string-ref text i))))))))))
+        (new Input-Port (read-char (lambda () (let ((i (● t at)))
+                                                (if (= i (string-length text)) (None)
+                                                    (begin
+                                                      (set! (● t at) (+ i 1))
+                                                      (Some (string-ref text i))))))))))
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
-    (define (parts-renderer (gpu Gpu) (recording (Option OutputPort)) (g Gltf)) (→ api:Renderer)
+    (define (parts-renderer (gpu Gpu) (recording (Option Output-Port)) (g Gltf)) (→ api:Renderer)
       (let* ((r (api:make-renderer gpu recording))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (api:create-gltf-palette! r g none (None))))
@@ -200,8 +200,8 @@
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
     (define (selected-parts (gpu Gpu) (g Gltf)) (→ Unit)
-      (let* ((trace (new TraceText (chunks (Nil)) (at 0)))
-             (out (new OutputPort
+      (let* ((trace (new Trace-Text (chunks (Nil)) (at 0)))
+             (out (new Output-Port
                     (write-string (lambda (s) (set! (● trace chunks) (Cons s (● trace chunks)))))))
              (r (parts-renderer gpu (Some out) g))
              (parts (iota (length (● g placed))))

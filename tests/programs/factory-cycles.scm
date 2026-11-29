@@ -20,7 +20,7 @@
     (array-set! (● node children) 0 (Some node))
     node))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((first (ring)) (second (ring)))
     (set! (● first value) 9)
     (match (● first next)

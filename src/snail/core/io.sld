@@ -11,8 +11,8 @@
    Host
    unsafe-host
    call-with-input-file call-with-output-file
-   InputPort
-   OutputPort
+   Input-Port
+   Output-Port
    standard-input
    standard-output
    write-char
@@ -29,27 +29,27 @@
    write-file
    write-bytes
    file-exists?
-   TextError
-   ReadFailed
-   NotRegularFile
-   TooLong
-   NotText
-   ChangedWhileRead
+   Text-Error
+   Read-Failed
+   Not-Regular-File
+   Too-Long
+   Not-Text
+   Changed-While-Read
    read-text-file
    write-text-file
-   WriteMode CreateNew ReplaceExisting CreateOrReplace
-   FileError
-   NotFound
-   AlreadyExists
-   NotADirectory
-   PermissionDenied
-   OtherError
-   FileKind
-   RegularFile
+   Write-Mode Create-New Replace-Existing Create-Or-Replace
+   File-Error
+   Not-Found
+   Already-Exists
+   Not-A-Directory
+   Permission-Denied
+   Other-Error
+   File-Kind
+   Regular-File
    Directory
-   SymbolicLink
-   OtherKind
-   FileStatus
+   Symbolic-Link
+   Other-Kind
+   File-Status
    make-directory
    make-directories
    rename-file
@@ -67,7 +67,7 @@
    Arguments
    host-arguments
    command-line
-   ProcessEnvironment
+   Process-Environment
    host-environment)
   (import
    (snail core base))
@@ -84,29 +84,29 @@
     ;; a capability by its type, or the `Host` itself, to make one later or
     ;; not at all.
     (enum Host
-      (TheHost))
+      (The-Host))
 
     (define (unsafe-host) (→ Host)
-      (TheHost))
+      (The-Host))
 
     ;; ---- Ports ----
 
     ;; A port is the one function that reads or writes it, so a program
     ;; makes its own with `new`: one that keeps what is written, or writes
     ;; it to two ports.
-    (record InputPort
+    (record Input-Port
       ((read-char (Fn → (Option Char)))))
 
-    (record OutputPort
+    (record Output-Port
       ((write-string (Fn String → Unit))))
 
     ;; Standard input and output.
 
-    (define (standard-input (host Host)) (→ InputPort)
-      (new InputPort (read-char read-standard-char)))
+    (define (standard-input (host Host)) (→ Input-Port)
+      (new Input-Port (read-char read-standard-char)))
 
-    (define (standard-output (host Host)) (→ OutputPort)
-      (new OutputPort (write-string write-standard-string)))
+    (define (standard-output (host Host)) (→ Output-Port)
+      (new Output-Port (write-string write-standard-string)))
 
     ;; The runtime reserves -3 for borrowed stdin and -2 for borrowed stdout.
     ;; Reading stdin flushes pending stdout first. Only the foreign boundary
@@ -123,7 +123,7 @@
     ;; The next line of the current input without its newline, or None at the
     ;; end of input.
 
-    (define (read-line (in InputPort)) (→ (Option String))
+    (define (read-line (in Input-Port)) (→ (Option String))
       (let loop ((chars (Nil)))
         (match ((● in read-char))
           ((None) (if (null? chars) (None) (Some (list->string (reverse chars)))))
@@ -134,19 +134,19 @@
 
     ;; ---- Text output ----
 
-    (define (write-char (out OutputPort) (char Char)) (→ Unit)
+    (define (write-char (out Output-Port) (char Char)) (→ Unit)
       ((● out write-string) (make-string 1 char)))
 
-    (define (newline (out OutputPort)) (→ Unit)
+    (define (newline (out Output-Port)) (→ Unit)
       ((● out write-string) "\n"))
 
-    (define (write-line (out OutputPort) (text String)) (→ Unit)
+    (define (write-line (out Output-Port) (text String)) (→ Unit)
       ((● out write-string) (string-append text "\n")))
 
-    (define (display (out OutputPort) (value T)) (→ Unit) (∀ (T)) (⊨ (Show T))
+    (define (display (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Show T))
       ((● out write-string) (show value)))
 
-    (define (write (out OutputPort) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
+    (define (write (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
       ((● out write-string) (repr value)))
 
     ;; ---- Files ----
@@ -154,15 +154,15 @@
     ;; The host's file system. It holds nothing: a function given one may
     ;; read and write the host's files, and one given none cannot.
     (enum Fs
-      (HostFs))
+      (Host-Fs))
 
     (define (host-fs (host Host)) (→ Fs)
-      (HostFs))
+      (Host-Fs))
 
     ;; Each of the runtime's operations receives its complete path. Ports
     ;; are runtime handles; a closed port must not be used again. The path
     ;; operations after them answer a nonnegative result or the negative
-    ;; code of a FileError (path-result). What one finds besides, a
+    ;; code of a File-Error (path-result). What one finds besides, a
     ;; directory's names, a link's target or a status's numbers, waits for
     ;; the reads that follow it (reply-character, status-size and
     ;; status-modified) until the next. One that takes two paths takes them
@@ -250,18 +250,19 @@
       (= (support-path-exists path) 1))
 
     ;; The callback borrows a text port for one sequential pass through a file.
-    (define (call-with-input-file (fs Fs) (path String) (body (Fn InputPort → A))) (→ A) (∀ (A))
+    (define (call-with-input-file (fs Fs) (path String) (body (Fn Input-Port → A))) (→ A) (∀ (A))
       (let* ((handle (support-open-input path))
-             (port (new InputPort (read-char (lambda ()
-                                               (let ((code (support-port-read handle)))
-                                                 (if (= code -1)
-                                                     (None)
-                                                     (Some (i32->char code))))))))
+             (port (new Input-Port (read-char (lambda ()
+                                                (let ((code (support-port-read handle)))
+                                                  (if (= code -1)
+                                                      (None)
+                                                      (Some (i32->char code))))))))
              (result (body port)))
         (support-port-close handle) result))
-    (define (call-with-output-file (fs Fs) (path String) (body (Fn OutputPort → A))) (→ A) (∀ (A))
+    (define (call-with-output-file (fs Fs) (path String) (body (Fn Output-Port → A))) (→ A) (∀ (A))
       (let* ((handle (support-open-output path))
-             (port (new OutputPort (write-string (lambda (text) (support-port-write handle text)))))
+             (port
+              (new Output-Port (write-string (lambda (text) (support-port-write handle text)))))
              (result (body port)))
         (support-port-close handle) result))
 
@@ -354,49 +355,49 @@
     ;; Why a path operation failed. A kind is here because a program acts
     ;; on it: a missing path is made or skipped, a name already taken is
     ;; replaced by another, a path through a file is gone, and a refusal is
-    ;; answered as one. Every other failure is OtherError, as is every path
+    ;; answered as one. Every other failure is Other-Error, as is every path
     ;; operation on a host with no filesystem, such as a page.
-    (enum FileError
-      (NotFound)
-      (AlreadyExists)
-      (NotADirectory)
-      (PermissionDenied)
-      (OtherError))
+    (enum File-Error
+      (Not-Found)
+      (Already-Exists)
+      (Not-A-Directory)
+      (Permission-Denied)
+      (Other-Error))
 
-    (instance (Show FileError)
-      (define (show (error FileError)) (→ String)
+    (instance (Show File-Error)
+      (define (show (error File-Error)) (→ String)
         (match error
-          ((NotFound) "no such file or directory")
-          ((AlreadyExists) "it already exists")
-          ((NotADirectory) "not a directory")
-          ((PermissionDenied) "permission denied")
-          ((OtherError) "the operation failed"))))
+          ((Not-Found) "no such file or directory")
+          ((Already-Exists) "it already exists")
+          ((Not-A-Directory) "not a directory")
+          ((Permission-Denied) "permission denied")
+          ((Other-Error) "the operation failed"))))
 
-    (enum FileKind
-      (RegularFile)
+    (enum File-Kind
+      (Regular-File)
       (Directory)
-      (SymbolicLink)
-      (OtherKind))
+      (Symbolic-Link)
+      (Other-Kind))
 
     ;; What is at a path: its kind, its size in bytes, and when its
     ;; contents last changed, in nanoseconds since the Unix epoch.
-    (record FileStatus
-      ((kind FileKind)
+    (record File-Status
+      ((kind File-Kind)
        (size I64)
        (modified I64)))
 
     ;; A code as the runtime answers it. crates/snail-scheme-support/src/paths.rs gives
-    ;; each FileError its number, in this order.
+    ;; each File-Error its number, in this order.
 
-    (define (path-result (code I32)) (→ (Result I32 FileError))
+    (define (path-result (code I32)) (→ (Result I32 File-Error))
       (case code
-        ((-1) (Err (NotFound)))
-        ((-2) (Err (AlreadyExists)))
-        ((-3) (Err (NotADirectory)))
-        ((-4) (Err (PermissionDenied)))
-        (else (if (< code 0) (Err (OtherError)) (Ok code)))))
+        ((-1) (Err (Not-Found)))
+        ((-2) (Err (Already-Exists)))
+        ((-3) (Err (Not-A-Directory)))
+        ((-4) (Err (Permission-Denied)))
+        (else (if (< code 0) (Err (Other-Error)) (Ok code)))))
 
-    (define (path-done (code I32)) (→ (Result Unit FileError))
+    (define (path-done (code I32)) (→ (Result Unit File-Error))
       (match (path-result code)
         ((Ok _) (Ok (unit)))
         ((Err error) (Err error))))
@@ -406,35 +407,35 @@
 
     ;; Makes one directory, whose parent must exist.
 
-    (define (make-directory (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (make-directory (fs Fs) (path String)) (→ (Result Unit File-Error))
       (path-done (support-path-make-directory path)))
 
     ;; Makes the directory and each missing parent. A directory already there
-    ;; is success; anything else there is AlreadyExists.
+    ;; is success; anything else there is Already-Exists.
 
-    (define (make-directories (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (make-directories (fs Fs) (path String)) (→ (Result Unit File-Error))
       (match (make-directory fs path)
-        ((Err (NotFound)) (make-with-parents fs path))
+        ((Err (Not-Found)) (make-with-parents fs path))
         (made (directory-there fs path made))))
 
     ;; The last directory is made once its parents are, and may be there by
     ;; then: a trailing or doubled slash names a parent twice, as `a/b` and
     ;; `a/b/`, and another process may have made it meanwhile.
 
-    (define (make-with-parents (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (make-with-parents (fs Fs) (path String)) (→ (Result Unit File-Error))
       (match (parent-path path)
         ((Some parent) (match (make-directories fs parent)
                          ((Ok _) (directory-there fs path (make-directory fs path)))
                          (failed failed)))
-        ((None) (Err (NotFound)))))
+        ((None) (Err (Not-Found)))))
 
-    ;; What making the directory at `path` answered, with AlreadyExists
+    ;; What making the directory at `path` answered, with Already-Exists
     ;; made a success when what is there is a directory.
 
-    (define (directory-there (fs Fs) (path String) (made (Result Unit FileError)))
-      (→ (Result Unit FileError))
+    (define (directory-there (fs Fs) (path String) (made (Result Unit File-Error)))
+      (→ (Result Unit File-Error))
       (match made
-        ((Err (AlreadyExists)) (if (directory? fs path) (Ok (unit)) made))
+        ((Err (Already-Exists)) (if (directory? fs path) (Ok (unit)) made))
         (_ made)))
 
     ;; The path up to its last separator, if that leaves a name.
@@ -456,23 +457,23 @@
     ;; there at once, so a reader of `to` sees the old file or the new one
     ;; and never neither: this is how a writer publishes a complete file.
 
-    (define (rename-file (fs Fs) (from String) (to String)) (→ (Result Unit FileError))
+    (define (rename-file (fs Fs) (from String) (to String)) (→ (Result Unit File-Error))
       (path-done (support-path-rename (path-pair from to))))
 
     ;; Removes a file or a symbolic link, never a directory.
 
-    (define (remove-file (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (remove-file (fs Fs) (path String)) (→ (Result Unit File-Error))
       (path-done (support-path-remove-file path)))
 
     ;; Removes an empty directory.
 
-    (define (remove-directory (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (remove-directory (fs Fs) (path String)) (→ (Result Unit File-Error))
       (path-done (support-path-remove-directory path)))
 
     ;; Removes what is at `path` and, if it is a directory, everything in it
     ;; first. A symbolic link is removed, never followed.
 
-    (define (remove-tree (fs Fs) (path String)) (→ (Result Unit FileError))
+    (define (remove-tree (fs Fs) (path String)) (→ (Result Unit File-Error))
       (match (file-status fs path)
         ((Ok status) (match (● status kind)
                        ((Directory) (match (list-directory fs path)
@@ -482,7 +483,7 @@
         ((Err error) (Err error))))
 
     (define (remove-entries (fs Fs) (directory String) (names (List String)))
-      (→ (Result Unit FileError))
+      (→ (Result Unit File-Error))
       (match names
         ((Nil) (remove-directory fs directory))
         ((Cons name rest) (match (remove-tree fs (string-append directory "/" name))
@@ -492,7 +493,7 @@
     ;; The names in a directory, without "." and "..", in the order of
     ;; their scalars, whatever order the host keeps them in.
 
-    (define (list-directory (fs Fs) (path String)) (→ (Result (List String) FileError))
+    (define (list-directory (fs Fs) (path String)) (→ (Result (List String) File-Error))
       (match (path-result (support-path-list path))
         ((Ok 0) (Ok (Nil)))
         ((Ok count) (Ok (reply-names fs count)))
@@ -514,46 +515,46 @@
       (string-generate (i32->i64 count)
                        (lambda (index) (support-reply-character (i64->i32 index)))))
 
-    ;; The status of the path itself: a symbolic link is a SymbolicLink,
+    ;; The status of the path itself: a symbolic link is a Symbolic-Link,
     ;; whatever it names.
 
-    (define (file-status (fs Fs) (path String)) (→ (Result FileStatus FileError))
+    (define (file-status (fs Fs) (path String)) (→ (Result File-Status File-Error))
       (status-result fs (support-path-status path)))
 
     ;; The status of what a read of `path` finds, following each symbolic
-    ;; link to the file it names, so never a SymbolicLink. A link that names
-    ;; nothing is NotFound here, though file-status finds the link.
+    ;; link to the file it names, so never a Symbolic-Link. A link that names
+    ;; nothing is Not-Found here, though file-status finds the link.
 
-    (define (followed-status (fs Fs) (path String)) (→ (Result FileStatus FileError))
+    (define (followed-status (fs Fs) (path String)) (→ (Result File-Status File-Error))
       (status-result fs (support-path-followed-status path)))
 
-    (define (status-result (fs Fs) (code I32)) (→ (Result FileStatus FileError))
+    (define (status-result (fs Fs) (code I32)) (→ (Result File-Status File-Error))
       (match (path-result code)
         ((Ok kind)
-         (Ok (new FileStatus
+         (Ok (new File-Status
                (kind (file-kind kind))
                (size (support-status-size))
                (modified (support-status-modified)))))
         ((Err error) (Err error))))
 
-    (define (file-kind (code I32)) (→ FileKind)
+    (define (file-kind (code I32)) (→ File-Kind)
       (case code
-        ((0) (RegularFile))
+        ((0) (Regular-File))
         ((1) (Directory))
-        ((2) (SymbolicLink))
-        (else (OtherKind))))
+        ((2) (Symbolic-Link))
+        (else (Other-Kind))))
 
     ;; Makes `path` a symbolic link to `target`, in `ln -s` order. The
     ;; target is kept as given: a relative one is read from the link's own
     ;; directory.
 
     (define (make-symbolic-link (fs Fs) (target String) (path String))
-      (→ (Result Unit FileError))
+      (→ (Result Unit File-Error))
       (path-done (support-path-make-link (path-pair target path))))
 
-    ;; A symbolic link's target. A path that is not a link is OtherError.
+    ;; A symbolic link's target. A path that is not a link is Other-Error.
 
-    (define (read-symbolic-link (fs Fs) (path String)) (→ (Result String FileError))
+    (define (read-symbolic-link (fs Fs) (path String)) (→ (Result String File-Error))
       (match (path-result (support-path-read-link path))
         ((Ok count) (Ok (reply-text fs count)))
         ((Err error) (Err error))))
@@ -563,7 +564,7 @@
     ;; where the two would lie on different file systems.
 
     (define (make-hard-link (fs Fs) (existing String) (path String))
-      (→ (Result Unit FileError))
+      (→ (Result Unit File-Error))
       (path-done (support-path-hard-link (path-pair existing path))))
 
     ;; ---- Whole texts ----
@@ -572,22 +573,22 @@
     ;; opened or read, or it is not a regular file, or the file holds more
     ;; bytes than the limit, or bytes that are not UTF-8, or it changed
     ;; while it was read.
-    (enum TextError
-      (ReadFailed
-       ((error FileError)))
-      (NotRegularFile)
-      (TooLong)
-      (NotText)
-      (ChangedWhileRead))
+    (enum Text-Error
+      (Read-Failed
+       ((error File-Error)))
+      (Not-Regular-File)
+      (Too-Long)
+      (Not-Text)
+      (Changed-While-Read))
 
-    (instance (Show TextError)
-      (define (show (error TextError)) (→ String)
+    (instance (Show Text-Error)
+      (define (show (error Text-Error)) (→ String)
         (match error
-          ((ReadFailed error) (show error))
-          ((NotRegularFile) "not a regular file")
-          ((TooLong) "the file is too long")
-          ((NotText) "the file is not UTF-8 text")
-          ((ChangedWhileRead) "the file changed while it was read"))))
+          ((Read-Failed error) (show error))
+          ((Not-Regular-File) "not a regular file")
+          ((Too-Long) "the file is too long")
+          ((Not-Text) "the file is not UTF-8 text")
+          ((Changed-While-Read) "the file changed while it was read"))))
 
     ;; The text of the regular file at `path`, if it holds at most `limit`
     ;; bytes of UTF-8. The path must name the file itself: a symbolic link
@@ -595,34 +596,34 @@
     ;; length and modification time while it was read. Unlike read-file,
     ;; each failure is a value, so a service can answer it.
     ;; crates/snail-scheme-support/src/paths.rs numbers the refusals after
-    ;; FileError's codes.
+    ;; File-Error's codes.
 
-    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String TextError))
+    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String Text-Error))
       (let ((code (support-path-read-text limit path)))
         (case code
-          ((-6) (Err (NotRegularFile)))
-          ((-7) (Err (TooLong)))
-          ((-8) (Err (NotText)))
-          ((-9) (Err (ChangedWhileRead)))
+          ((-6) (Err (Not-Regular-File)))
+          ((-7) (Err (Too-Long)))
+          ((-8) (Err (Not-Text)))
+          ((-9) (Err (Changed-While-Read)))
           (else (match (path-result code)
                   ((Ok count) (Ok (reply-text fs count)))
-                  ((Err error) (Err (ReadFailed error))))))))
+                  ((Err error) (Err (Read-Failed error))))))))
 
     ;; Writes are whole values, with an explicit policy for the leaf path.
-    ;; CreateNew refuses every existing leaf, including a dangling symlink.
-    ;; ReplaceExisting never creates a file; CreateOrReplace permits either.
-    (enum WriteMode (CreateNew) (ReplaceExisting) (CreateOrReplace))
+    ;; Create-New refuses every existing leaf, including a dangling symlink.
+    ;; Replace-Existing never creates a file; Create-Or-Replace permits either.
+    (enum Write-Mode (Create-New) (Replace-Existing) (Create-Or-Replace))
 
-    (define (write-mode-code (mode WriteMode)) (→ I32)
-      (match mode ((CreateNew) 0) ((ReplaceExisting) 1) ((CreateOrReplace) 2)))
+    (define (write-mode-code (mode Write-Mode)) (→ I32)
+      (match mode ((Create-New) 0) ((Replace-Existing) 1) ((Create-Or-Replace) 2)))
 
     ;; A failure is a value. The path is staged before the text, separated
     ;; by NUL, so a path holding NUL fails before the scalar service runs.
 
-    (define (write-text-file (fs Fs) (path String) (text String) (mode WriteMode))
-      (→ (Result Unit FileError))
+    (define (write-text-file (fs Fs) (path String) (text String) (mode Write-Mode))
+      (→ (Result Unit File-Error))
       (match (string-index path #\null)
-        ((Some _) (Err (OtherError)))
+        ((Some _) (Err (Other-Error)))
         ((None)
          (path-done (support-path-write-text (write-mode-code mode) (path-pair path text))))))
 
@@ -681,12 +682,12 @@
     ;; with no filesystem, such as a page, has none. It never changes
     ;; while the program runs. A record of the two functions that read it,
     ;; so a test makes its own.
-    (record ProcessEnvironment
+    (record Process-Environment
       ((variable (Fn String → (Option String)))
        (directory (Fn → (Option String)))))
 
-    (define (host-environment (host Host)) (→ ProcessEnvironment)
-      (new ProcessEnvironment (variable host-variable) (directory host-directory)))
+    (define (host-environment (host Host)) (→ Process-Environment)
+      (new Process-Environment (variable host-variable) (directory host-directory)))
 
     (extern variable-length
             "snail.core.support"

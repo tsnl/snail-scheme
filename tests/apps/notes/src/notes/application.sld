@@ -177,7 +177,7 @@
                (list (Element "input"
                               (list (Attr "id" "draft")
                                     (Attr "placeholder" "A note")
-                                    (StringProperty "value" (● model draft))
+                                    (String-Property "value" (● model draft))
                                     (On "input"
                                         (list (Value))
                                         (Allow)
@@ -251,8 +251,8 @@
                 (Chords (list (new Chord (key "Escape") (modifiers 0))))
                 (lambda (event) (Typed "")))))
 
-    (define (notes) (→ (InterfaceHandler Notes Message))
-      (new InterfaceHandler
+    (define (notes) (→ (Interface-Handler Notes Message))
+      (new Interface-Handler
         (initialize start)
         (update update)
         (view view)

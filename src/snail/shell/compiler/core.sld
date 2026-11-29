@@ -5,10 +5,10 @@
 (define-library (snail shell compiler core)
   (export
    Type
-   TCon
-   TFun
-   TVar
-   TRigid
+   T-Con
+   T-Fun
+   T-Var
+   T-Rigid
    unchecked
    Constraint
    Scheme
@@ -33,9 +33,9 @@
    builtin-types
    core-keywords
    Evidence
-   EvInstance
-   EvParam
-   EvHole
+   Ev-Instance
+   Ev-Param
+   Ev-Hole
    Expr
    Term
    Lit
@@ -44,31 +44,31 @@
    App
    New
    Initializer
-   FieldRead
-   FieldWrite
+   Field-Read
+   Field-Write
    If
    Let
-   YieldLet
-   AfterCall
+   Yield-Let
+   After-Call
    Unwind
-   ResumeAt
-   ResumeRoutine
+   Resume-At
+   Resume-Routine
    after-body
    Seq
    Match
    Ann
-   BoxAny
+   Box-Any
    Downcast
    Clause
    Pattern
-   PWild
-   PVar
-   PLit
-   PCon
+   P-Wild
+   P-Var
+   P-Lit
+   P-Con
    lambda-expr?
    expr-references
    expr-children
-   DataType
+   Data-Type
    Case
    Field
    Class
@@ -129,7 +129,7 @@
 
     ;; ---- Types ----
 
-    ;; `TCon` names a builtin or declared type by its unique name. `TFun` is
+    ;; `T-Con` names a builtin or declared type by its unique name. `T-Fun` is
     ;; the one callable type: a closure that may be called any number of
     ;; times. A `with-prompt`'s `resume` is one too; the backend panics if it
     ;; is called a second time. A function's type says nothing of what
@@ -137,21 +137,21 @@
     ;; handed, and suspends to a prompt it can name.
     ;; Metavariables exist only inside the checker, which binds their cells.
     (enum Type
-      (TCon
+      (T-Con
        ((name String)
         (args (List Type))))
-      (TFun
+      (T-Fun
        ((params (List Type))
         (result Type)))
-      (TVar
+      (T-Var
        ((id I64)))
-      (TRigid
+      (T-Rigid
        ((name String))))
 
     ;; The type of an expression the checker has not yet seen. The checker
     ;; rebuilds every expression, so no later pass meets it.
 
-    (define unchecked (→ Type) (TCon "unchecked" (Nil)))
+    (define unchecked (→ Type) (T-Con "unchecked" (Nil)))
 
     (record Constraint
       ((class String)
@@ -210,7 +210,7 @@
             (new Pair (first "Unit") (second 0))
             (new Pair (first "String") (second 0))
             (new Pair (first "Array") (second 1))
-            (new Pair (first "ConstantArray") (second 1))
+            (new Pair (first "Constant-Array") (second 1))
             (new Pair (first "Prompt") (second 2))
             (new Pair (first "Fn") (second 0))))
 
@@ -253,17 +253,17 @@
 
     (define (optional-any-type? (type Type)) (→ Bool)
       (match type
-        ((TCon "snail.core.base:Option" (Cons (TCon "Any" (Nil)) (Nil))) #t)
+        ((T-Con "snail.core.base:Option" (Cons (T-Con "Any" (Nil)) (Nil))) #t)
         (_ #f)))
 
     (define (type->string (type Type)) (→ String)
       (match type
-        ((TFun params result)
+        ((T-Fun params result)
          (string-append "(Fn" (types->string params) " → " (type->string result) ")"))
-        ((TCon name (Nil)) (short-name name))
-        ((TCon name args) (string-append "(" (short-name name) (types->string args) ")"))
-        ((TVar id) (string-append "?" (i64->string id)))
-        ((TRigid name) name)))
+        ((T-Con name (Nil)) (short-name name))
+        ((T-Con name args) (string-append "(" (short-name name) (types->string args) ")"))
+        ((T-Var id) (string-append "?" (i64->string id)))
+        ((T-Rigid name) name)))
 
     (define (types->string (types (List Type))) (→ String)
       (string-concatenate (map (lambda (type) (string-append " " (type->string type))) types)))
@@ -273,17 +273,17 @@
 
     (define (never-type? (type Type)) (→ Bool)
       (match type
-        ((TCon "snail.core.base:Never" (Nil)) #t)
+        ((T-Con "snail.core.base:Never" (Nil)) #t)
         (_ #f)))
 
     (define (string-type? (type Type)) (→ Bool)
       (match type
-        ((TCon "String" (Nil)) #t)
+        ((T-Con "String" (Nil)) #t)
         (_ #f)))
 
     (define (bytes-type? (type Type)) (→ Bool)
       (match type
-        ((TCon "Array" (Cons (TCon "U8" (Nil)) (Nil))) #t)
+        ((T-Con "Array" (Cons (T-Con "U8" (Nil)) (Nil))) #t)
         (_ #f)))
 
     (define (buffer-type? (type Type)) (→ Bool)
@@ -303,8 +303,8 @@
     (define (type-capacity-left (type Type) (remaining I64)) (→ I64)
       (if (<= remaining 0) -1
           (match type
-            ((TCon _ args) (types-capacity-left args (- remaining 1)))
-            ((TFun params result) (types-capacity-left (Cons result params) (- remaining 1)))
+            ((T-Con _ args) (types-capacity-left args (- remaining 1)))
+            ((T-Fun params result) (types-capacity-left (Cons result params) (- remaining 1)))
             (_ (- remaining 1)))))
 
     (define (types-capacity-left (types (List Type)) (remaining I64)) (→ I64)
@@ -316,32 +316,32 @@
 
     (define (type-key (type Type)) (→ String)
       (match type
-        ((TCon name (Nil)) name)
-        ((TCon name args) (string-append name "<" (string-join (map type-key args) ",") ">"))
-        ((TFun params result)
+        ((T-Con name (Nil)) name)
+        ((T-Con name args) (string-append name "<" (string-join (map type-key args) ",") ">"))
+        ((T-Fun params result)
          (string-append "fn<" (string-join (map type-key params) ",") "->" (type-key result) ">"))
-        ((TRigid name) name)
-        ((TVar id) (string-append "?" (i64->string id)))))
+        ((T-Rigid name) name)
+        ((T-Var id) (string-append "?" (i64->string id)))))
 
     ;; Structural equality of types without bound metavariables.
 
     (define (type=? (a Type) (b Type)) (→ Bool)
       (match a
-        ((TCon name args)
+        ((T-Con name args)
          (match b
-           ((TCon other others) (and (string=? name other) (types=? args others)))
+           ((T-Con other others) (and (string=? name other) (types=? args others)))
            (_ #f)))
-        ((TFun params result)
+        ((T-Fun params result)
          (match b
-           ((TFun others other-result) (and (types=? params others) (type=? result other-result)))
+           ((T-Fun others other-result) (and (types=? params others) (type=? result other-result)))
            (_ #f)))
-        ((TVar id)
+        ((T-Var id)
          (match b
-           ((TVar other) (= id other))
+           ((T-Var other) (= id other))
            (_ #f)))
-        ((TRigid name)
+        ((T-Rigid name)
          (match b
-           ((TRigid other) (string=? name other))
+           ((T-Rigid other) (string=? name other))
            (_ #f)))))
 
     (define (types=? (as (List Type)) (bs (List Type))) (→ Bool)
@@ -375,14 +375,14 @@
 
     (define (substitute (substitution Substitution) (type Type)) (→ Type)
       (match type
-        ((TRigid name)
+        ((T-Rigid name)
          (match (assoc-ref substitution name)
            ((Some replacement) replacement)
            ((None) type)))
-        ((TCon name args) (TCon name (map (lambda (arg) (substitute substitution arg)) args)))
-        ((TFun params result)
-         (TFun (map (lambda (param) (substitute substitution param)) params)
-               (substitute substitution result)))
+        ((T-Con name args) (T-Con name (map (lambda (arg) (substitute substitution arg)) args)))
+        ((T-Fun params result)
+         (T-Fun (map (lambda (param) (substitute substitution param)) params)
+                (substitute substitution result)))
         (_ type)))
 
     (define (substitute-constraint (substitution Substitution) (constraint Constraint))
@@ -398,13 +398,13 @@
     ;; enclosing definition's own requirement at `index`. Holes exist only
     ;; while checking.
     (enum Evidence
-      (EvInstance
+      (Ev-Instance
        ((instance String)
         (types (List Type))
         (subs (List Evidence))))
-      (EvParam
+      (Ev-Param
        ((index I64)))
-      (EvHole
+      (Ev-Hole
        ((id I64))))
 
     ;; ---- Expressions ----
@@ -439,11 +439,11 @@
       ;; Checking records the field each resolves to in the solution, and
       ;; zonking makes a read a call of the field's accessor and a write a
       ;; call of its writer, so neither survives checking.
-      (FieldRead
+      (Field-Read
        ((record Expr)
         (label String)
         (resolution (Option I64))))
-      (FieldWrite
+      (Field-Write
        ((record Expr)
         (label String)
         (value Expr)
@@ -457,10 +457,10 @@
         (value Expr)
         (body Expr)))
       ;; Preparation marks bindings whose value can yield.
-      (YieldLet
+      (Yield-Let
        ((name String)
         (value Expr)
-        (after AfterCall)))
+        (after After-Call)))
       (Seq
        ((first Expr)
         (rest Expr)))
@@ -470,26 +470,26 @@
       (Ann
        ((expr Expr)
         (type Type)))
-      (BoxAny ((expr Expr)))
+      (Box-Any ((expr Expr)))
       (Downcast
        ((expr Expr)
         (target Type))))
 
     ;; A call that only unwinds has an ordinary body on success. A resumable
     ;; call also needs an entry to that body with its live locals restored.
-    (enum AfterCall
+    (enum After-Call
       (Unwind ((body Expr)))
-      (ResumeAt ((routine ResumeRoutine))))
+      (Resume-At ((routine Resume-Routine))))
 
-    (record ResumeRoutine
+    (record Resume-Routine
       ((argument Type)
        (captures (List (Pair String Type)))
        (body Expr)))
 
-    (define (after-body (after AfterCall)) (→ Expr)
+    (define (after-body (after After-Call)) (→ Expr)
       (match after
         ((Unwind body) body)
-        ((ResumeAt routine) (● routine body))))
+        ((Resume-At routine) (● routine body))))
 
     (record Initializer
       ((slot I64)
@@ -501,15 +501,15 @@
        (body Expr)))
 
     (enum Pattern
-      (PWild
+      (P-Wild
        ((type Type)))
-      (PVar
+      (P-Var
        ((name String)
         (type Type)))
-      (PLit
+      (P-Lit
        ((value Datum)
         (type Type)))
-      (PCon
+      (P-Con
        ((constructor String)
         (args (List Pattern))
         (type Type))))
@@ -529,15 +529,15 @@
         ((Lambda _ body) (list body))
         ((App callee args) (Cons callee args))
         ((New callee fields) (Cons callee (map (lambda (field) (● field value)) fields)))
-        ((FieldRead record _ _) (list record))
-        ((FieldWrite record _ value _) (list record value))
+        ((Field-Read record _ _) (list record))
+        ((Field-Write record _ value _) (list record value))
         ((If test then otherwise) (list test then otherwise))
         ((Let _ value body) (list value body))
-        ((YieldLet _ value after) (list value (after-body after)))
+        ((Yield-Let _ value after) (list value (after-body after)))
         ((Seq first rest) (list first rest))
         ((Match scrutinee clauses) (Cons scrutinee (map (lambda (record) (● record body)) clauses)))
         ((Ann inner _) (list inner))
-        ((BoxAny inner) (list inner))
+        ((Box-Any inner) (list inner))
         ((Downcast inner _) (list inner))))
 
     ;; Every name an expression refers to, once each, in order of first
@@ -564,7 +564,7 @@
     ;; ---- Declared entities ----
 
     ;; A record is a data type with one case named after it.
-    (record DataType
+    (record Data-Type
       ((name String)
        (params (List String))
        (cases (List Case))
@@ -609,20 +609,20 @@
     (define (match-type (vars (List String)) (pattern Type) (type Type) (bindings Substitution))
       (→ (Option Substitution))
       (match pattern
-        ((TRigid name)
+        ((T-Rigid name)
          (if (member? name vars)
              (match (assoc-ref bindings name)
                ((None) (Some (Cons (new Pair (first name) (second type)) bindings)))
                ((Some bound) (if (type=? bound type) (Some bindings) (None))))
              (if (type=? pattern type) (Some bindings) (None))))
-        ((TCon name args)
+        ((T-Con name args)
          (match type
-           ((TCon other others)
+           ((T-Con other others)
             (if (string=? name other) (match-types vars args others bindings) (None)))
            (_ (None))))
-        ((TFun params result)
+        ((T-Fun params result)
          (match type
-           ((TFun others other-result)
+           ((T-Fun others other-result)
             (match-types vars (Cons result params) (Cons other-result others) bindings))
            (_ (None))))
         (_ (None))))
@@ -746,7 +746,7 @@
     ;; program's items divide into one run per library.
     (record Program
       ((values (Table Value))
-       (types (Table DataType))
+       (types (Table Data-Type))
        (classes (Table Class))
        (instances (Table (List Instance)))
        (items (List Item))
@@ -767,7 +767,7 @@
     ;; Types and classes are looked up by names the expander resolved, so
     ;; each lookup succeeds.
 
-    (define (program-type (program Program) (name String)) (→ DataType)
+    (define (program-type (program Program) (name String)) (→ Data-Type)
       (match (table-ref (● program types) name)
         ((Some data) data)
         ((None) (panic (string-append "internal error: no type " name)))))
@@ -797,10 +797,10 @@
 
     (define (head-overlaps? (a Type) (b Type)) (→ Bool)
       (match a
-        ((TCon name args)
+        ((T-Con name args)
          (match b
-           ((TCon other others) (and (string=? name other) (heads-overlap? args others)))
-           ((TRigid _) #t)
+           ((T-Con other others) (and (string=? name other) (heads-overlap? args others)))
+           ((T-Rigid _) #t)
            (_ #f)))
         (_ #t)))
 
@@ -810,7 +810,7 @@
     (define (program-with-value (program Program) (name String) (value Value)) (→ Program)
       (Program-values-set program (table-set (● program values) name value)))
 
-    (define (program-with-type (program Program) (data DataType)) (→ Program)
+    (define (program-with-type (program Program) (data Data-Type)) (→ Program)
       (Program-types-set program (table-set (● program types) (● data name) data)))
 
     (define (program-with-class (program Program) (class Class)) (→ Program)
@@ -916,11 +916,11 @@
                          (visiting (List String)))
       (→ String)
       (match type
-        ((TRigid name)
+        ((T-Rigid name)
          (match (list-index (lambda (param) (string=? param name)) params)
            ((Some index) (string-append "#" (i64->string (+ index 1))))
            ((None) "#?")))
-        ((TCon name args)
+        ((T-Con name args)
          (string-append name "<"
                         (string-concatenate (map (lambda (arg)
                                                    (string-append
@@ -934,7 +934,7 @@
                             (string-concatenate
                              (map (lambda (case) (case-schema program case visiting))
                                   (● (program-type program name) cases))))))
-        ((TFun arguments result)
+        ((T-Fun arguments result)
          (string-append "Fn("
                         (string-join (map (lambda (argument)
                                             (type-schema program argument params visiting))
@@ -1114,19 +1114,19 @@
       ;; layouts remain identical.
       (define (identity-fixture (label String) (field Type)) (→ Program)
         (program-with-type empty-program
-                           (new DataType (name "test:Payload") (params (Nil))
+                           (new Data-Type (name "test:Payload") (params (Nil))
                                 (cases
                                  (list (new Case (name "test:Payload") (type "test:Payload") (tag 0)
                                             (fields (list (new Field (name label) (type field)))))))
                                 (enum? #f))))
 
       (define (test-type-identities) (→ Unit)
-        (let* ((i64 (TCon "I64" (Nil))) (payload (TCon "test:Payload" (Nil)))
-               (callback (TFun (list payload) payload))
+        (let* ((i64 (T-Con "I64" (Nil))) (payload (T-Con "test:Payload" (Nil)))
+               (callback (T-Fun (list payload) payload))
                (old (identity-fixture "before" i64))
                (changed (identity-fixture "after" i64))
-               (thunk (identity-fixture "call" (TFun (Nil) i64)))
-               (function (identity-fixture "call" (TFun (list i64) i64))))
+               (thunk (identity-fixture "call" (T-Fun (Nil) i64)))
+               (function (identity-fixture "call" (T-Fun (list i64) i64))))
           (expect (= (any-type-id old callback) (any-type-id changed callback)) #f)
           (expect (= (any-type-id thunk callback) (any-type-id function callback)) #f)))
 

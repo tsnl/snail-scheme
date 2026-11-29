@@ -38,7 +38,7 @@ as they were is a convention, which a name ending in `!` breaks out loud
 ([values](values.md#mutable-records)). Two things follow.
 
 - A capability that is a record is no exception. A function handed an
-  `OutputPort` can write its field, and so change what the port does for
+  `Output-Port` can write its field, and so change what the port does for
   everyone who holds it. Code that minds hands over a port it made for the
   purpose.
 - A top-level value that is a mutable record is state every importer can
@@ -57,10 +57,10 @@ panic, loop forever, or stop at a `suspend`.
 writes it, and `write-line` takes the port it writes to:
 
 ```scheme
-(record OutputPort
+(record Output-Port
   ((write-string (Fn String → Unit))))
 
-(define (write-line (out OutputPort) (text String)) (→ Unit)
+(define (write-line (out Output-Port) (text String)) (→ Unit)
   ((● out write-string) (string-append text "\n")))
 ```
 
@@ -69,7 +69,7 @@ text)` calls the port's own function, and `write-line` is an ordinary
 function built on it. Nothing stands between a caller and a capability's
 operations but the record: an operation is declared once, as a field.
 
-A function that should print takes an `OutputPort`. One that takes none
+A function that should print takes an `Output-Port`. One that takes none
 cannot print, whatever it calls, unless something it is given can. A
 capability is kept in a record, captured by a closure, handed to a task
 and passed down like any other value.
@@ -79,8 +79,8 @@ The standard libraries' capabilities:
 | Capability | Library | What holding one allows |
 | --- | --- | --- |
 | `Host` | `(snail core io)` | making any of the host's capabilities |
-| `Arguments`, `ProcessEnvironment` | `(snail core io)` | reading what the program was started with |
-| `OutputPort`, `InputPort` | `(snail core io)` | writing text; reading it |
+| `Arguments`, `Process-Environment` | `(snail core io)` | reading what the program was started with |
+| `Output-Port`, `Input-Port` | `(snail core io)` | writing text; reading it |
 | `Fs` | `(snail core io)` | the host's file system |
 | `Clock` | `(snail core io)` | the monotonic clock |
 | `Resources` | `(snail shell resource)` | reading the files a program links |
@@ -88,11 +88,11 @@ The standard libraries' capabilities:
 | `Processes`, `Signals` | `(snail shell process)` | child processes; termination signals |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
 | `Web` | `(snail shell web)` | the files at URLs, a part at a time |
-| `Events`, `PageStorage` | `(snail shell page)` | a page's input; its saved state |
+| `Events`, `Page-Storage` | `(snail shell page)` | a page's input; its saved state |
 | `Gpu` | `(snail shell gpu)` | the WebGPU device |
 | `Dom` | `(snail shell dom)` | a document |
 | `Fetch` | `(snail shell fetch)` | requests to a server |
-| `FilePicker` | `(snail shell files)` | the files a user chooses |
+| `File-Picker` | `(snail shell files)` | the files a user chooses |
 
 Each library decides what its capability is. Most are records of their
 operations, each a function, so that another implementation is another
@@ -123,7 +123,7 @@ A program's entry is its `main`, and the parameters of `main` are what the
 program asks for:
 
 ```scheme
-(define (main (out OutputPort) (fs Fs)) (→ Unit)
+(define (main (out Output-Port) (fs Fs)) (→ Unit)
   (write-line out (read-file fs "greeting.txt")))
 ```
 
@@ -132,7 +132,7 @@ target is a library, `(snail target node)` for one. A target **provides**
 a type by exporting a function of no parameters that answers it:
 
 ```scheme
-(define (provide-output-port) (→ OutputPort)
+(define (provide-output-port) (→ Output-Port)
   (standard-output root))
 ```
 
@@ -145,9 +145,9 @@ A program names each thing it needs, and gets nothing it did not name.
 
 | Target | Provides |
 | --- | --- |
-| both | `Host`, `Arguments`, `ProcessEnvironment`, `OutputPort`, `Clock`, `Resources` |
-| `node` | `InputPort`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
-| `browser` | `Events`, `PageStorage`, `Gpu`, `Dom`, `Fetch`, `FilePicker` |
+| both | `Host`, `Arguments`, `Process-Environment`, `Output-Port`, `Clock`, `Resources` |
+| `node` | `Input-Port`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
+| `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
 type the target provides is supplied, and the rest are the host's
@@ -163,7 +163,7 @@ A `Host` is the ability to make the host's capabilities. Every function
 that makes one takes it:
 
 ```scheme
-(standard-output host)     ; OutputPort
+(standard-output host)     ; Output-Port
 (host-fs host)             ; Fs
 (host-gpu host)            ; Gpu
 (page-dom host events)     ; Dom
@@ -180,7 +180,7 @@ nothing links no device
 ([scripts](scripts.md#targets-and-capabilities)):
 
 ```scheme
-(define (main (host Host) (out OutputPort)) (→ Unit)
+(define (main (host Host) (out Output-Port)) (→ Unit)
   (let ((gpu (host-gpu host)))
     ...))
 ```

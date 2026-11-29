@@ -14,8 +14,8 @@
 
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define sedan
-  (→ CarDimensions)
-  (new CarDimensions (wheelbase 2.376) (width 1.875) (length 4.6)))
+  (→ Car-Dimensions)
+  (new Car-Dimensions (wheelbase 2.376) (width 1.875) (length 4.6)))
 
 (define (collisions) (→ Unit)
   (let* ((walls (list (footprint 2.0 0.0 0.2 8.0)))
@@ -34,28 +34,29 @@
     (check (= (trace-distance (xz 0.0 9.0) (xz 0.0 1.0) 4.0 walls) 4.0) "parallel paint shot")))
 
 (define (boarding) (→ Unit)
-  (let* ((car (body (xz 0.0 0.0) pi)) (right (door-point car sedan (PassengerDoor)))
-         (left (door-point car sedan (DriverDoor)))
+  (let* ((car (body (xz 0.0 0.0) pi)) (right (door-point car sedan (Passenger-Door)))
+         (left (door-point car sedan (Driver-Door)))
          (obstacle (list (footprint (● right x) (● right z) 0.4 0.4)))
-         (r (AtDoor (body (xz -2.4 0.0) 0.0))))
+         (r (At-Door (body (xz -2.4 0.0) 0.0))))
     (check (and (< (● right x) -1.0) (> (● left x) 1.0))
            "doors failed to rotate with reversing car")
-    (check (and (not (door-clear? car sedan (PassengerDoor) obstacle))
-                (door-clear? car sedan (DriverDoor) obstacle)
-                (aboard? (leave-seat (Aboard) car sedan (PassengerDoor) obstacle)))
+    (check (and (not (door-clear? car sedan (Passenger-Door) obstacle))
+                (door-clear? car sedan (Driver-Door) obstacle)
+                (aboard? (leave-seat (Aboard) car sedan (Passenger-Door) obstacle)))
            "wrong or obstructed exit")
-    (check (match (advance-rider r car sedan (PassengerDoor) obstacle 0.05) ((AtDoor _) #t) (_ #f))
-           "boarded through obstruction")
+    (check
+     (match (advance-rider r car sedan (Passenger-Door) obstacle 0.05) ((At-Door _) #t) (_ #f))
+     "boarded through obstruction")
     (let ((moved (body (xz 0.0 -2.0) pi)))
       (let loop ((at r) (ticks 0))
         (unless (aboard? at)
           (check (< ticks 90) "did not board after car repositioned")
-          (loop (advance-rider at moved sedan (PassengerDoor) obstacle 0.05) (+ ticks 1)))))
+          (loop (advance-rider at moved sedan (Passenger-Door) obstacle 0.05) (+ ticks 1)))))
     ;; Starting across the chassis requires walking around an end.
-    (let loop ((at (AtDoor (body right pi))) (ticks 0))
+    (let loop ((at (At-Door (body right pi))) (ticks 0))
       (unless (aboard? at)
         (check (< ticks 100) "no walking route around car")
-        (loop (advance-rider at car sedan (DriverDoor) (Nil) 0.05) (+ ticks 1))))))
+        (loop (advance-rider at car sedan (Driver-Door) (Nil) 0.05) (+ ticks 1))))))
 
 (define (bicycles) (→ Unit)
   (let* ((b (body (xz 0.0 0.0) 0.0)) (v (bicycle-step b sedan 0.3 5.0 (Nil) 0.1))
@@ -116,7 +117,7 @@
 (define (chained-impacts (g Area)) (→ Unit)
   ;; Start in midair with 20 cm between bumpers. A glancing hit must turn
   ;; the rear car and carry momentum through both cars ahead of it.
-  (let* ((car (lambda ((x F64) (z F64)) (→ RigidBody)
+  (let* ((car (lambda ((x F64) (z F64)) (→ Rigid-Body)
                 (box-body 1500.0 (v3 1.875 1.42 4.6) (v3 x 8.0 z) (around-y 0.0))))
          (rear (car 0.0 0.0)) (middle (car 1.3 -4.8)) (front (car 1.3 -9.6))
          (cars (map (lambda (b) (car-step g b (drive 0.0 0.0 #f) (Nil))) (list rear middle front))))
@@ -182,7 +183,7 @@
                                 (xz 0.75 -0.75) (xz 2.0 1.0)))))
             (list (xz 8.0 0.0) (xz 20.0 -2.0) (xz 16.0 -3.5) (xz 0.0 0.0))))
 
-(define (main (out OutputPort) (fs Fs)) (→ Unit)
+(define (main (out Output-Port) (fs Fs)) (→ Unit)
   (collisions)
   (boarding)
   (bicycles)

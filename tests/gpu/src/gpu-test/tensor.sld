@@ -16,10 +16,10 @@
    (snail core table)
    (only (snail shell gpu)
          Gpu
-         BufferDescriptor
+         Buffer-Descriptor
          Storage
-         CopySrc
-         CopyDst)
+         Copy-Src
+         Copy-Dst)
    (only (snail shell math) sin half-bits)
    (rename (snail shell tensor)
            (exp tensor-exp)
@@ -31,7 +31,7 @@
    (snail shell tensor adam))
   (begin
 
-    (define (tensor-checks (gpu Gpu) (out OutputPort)) (→ Unit)
+    (define (tensor-checks (gpu Gpu) (out Output-Port)) (→ Unit)
       (write-line out (string-append "tensor: " (tensor-agreement gpu)))
       (write-line out (string-append "fused tensor: " (fused-agreement gpu)))
       (write-line out (string-append "profiled: " (profiled-steps gpu)))
@@ -262,10 +262,10 @@
     ;; to it reads back.
     (define (bound-param (gpu Gpu)) (→ String)
       (let* ((a (param "a" (list 4) (Signed)))
-             (buffer ((● gpu create-buffer) (new BufferDescriptor
+             (buffer ((● gpu create-buffer) (new Buffer-Descriptor
                                               (label "caller's a")
                                               (size 16)
-                                              (usage (list (Storage) (CopySrc) (CopyDst))))))
+                                              (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
              (given (bound nothing-given a buffer))
              (program (lower-with gpu "bound"
                                   (list (+ a a))

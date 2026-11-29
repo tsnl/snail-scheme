@@ -325,9 +325,10 @@
                         (list "credits")
                         (list (list "snail" "core" "base") (list "lpc" "credits"))
                         (list (form "define"
-                                    (list (SymbolSyntax "credits")
+                                    (list (Symbol-Syntax "credits")
                                           (form "→"
-                                                (list (form "List" (list (SymbolSyntax "Credit")))))
+                                                (list
+                                                 (form "List" (list (Symbol-Syntax "Credit")))))
                                           (form "list"
                                                 (map credit-syntax
                                                      (merged
@@ -337,16 +338,16 @@
     ;; `(new Credit (title "...") ... (sources (list "..." ...)) ...)`.
     (define (credit-syntax (credit Credit)) (→ Syntax)
       (form "new"
-            (list (SymbolSyntax "Credit")
-                  (form "title" (list (StringSyntax (● credit title))))
-                  (form "pack" (list (StringSyntax (● credit pack))))
-                  (form "authors" (list (StringSyntax (● credit authors))))
-                  (form "licenses" (list (StringSyntax (● credit licenses))))
-                  (form "changes" (list (StringSyntax (● credit changes))))
+            (list (Symbol-Syntax "Credit")
+                  (form "title" (list (String-Syntax (● credit title))))
+                  (form "pack" (list (String-Syntax (● credit pack))))
+                  (form "authors" (list (String-Syntax (● credit authors))))
+                  (form "licenses" (list (String-Syntax (● credit licenses))))
+                  (form "changes" (list (String-Syntax (● credit changes))))
                   (form "sources" (list (strings-syntax (● credit sources))))
                   (form "sheets" (list (strings-syntax (● credit sheets)))))))
 
     (define (strings-syntax (texts (List String))) (→ Syntax)
-      (form "list" (map (lambda (text) (StringSyntax text)) texts)))
+      (form "list" (map (lambda (text) (String-Syntax text)) texts)))
 
     ))

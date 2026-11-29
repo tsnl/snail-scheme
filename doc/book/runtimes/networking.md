@@ -14,7 +14,7 @@ remaining work.
 ## `snail-scheme` API
 
 Import `(snail shell socket)` and hand a `Tcp` or `Udp` to the code using it: every operation is a field of one, called as `((● tcp listen) endpoint)`.
-Every operation returns `Result` with a `SocketError` whose `code` is a string
+Every operation returns `Result` with a `Socket-Error` whose `code` is a string
 such as `"EBADF"`, `"EINVAL"` or a native network error code. Nothing
 cancels a waiting task: it resumes when its operation settles. When the run
 ends, the host aborts the operations still outstanding, and the tasks
@@ -48,7 +48,7 @@ UDP operations are:
 
 | Operation | Success value |
 | --- | --- |
-| `bind endpoint` | `UdpSocket`; `(● socket port)` is the actual bound port. |
+| `bind endpoint` | `Udp-Socket`; `(● socket port)` is the actual bound port. |
 | `send socket peer bytes` | `I32` count of the entire datagram accepted locally, including zero; never a partial prefix. |
 | `receive socket maximum` | `Datagram` with an `Endpoint` peer and immutable bytes. |
 | `close-udp socket` | `Unit`. |
@@ -61,7 +61,7 @@ selects a free port; a send to port 0 fails with `EINVAL` before it reaches
 the host. UDP does not guarantee
 delivery, order or uniqueness.
 
-`Listener`, `Connection` and `UdpSocket` carry an opaque `Any` token belonging to the
+`Listener`, `Connection` and `Udp-Socket` carry an opaque `Any` token belonging to the
 `Tcp` or `Udp` that made them. They are reusable values that stay within their instance. Closing
 revokes all aliases; closing the same native token again succeeds. Native
 token types stay private to the library. Another capability's token reaching
@@ -250,7 +250,7 @@ delivery protocol and retains no managed wrapper.
 `(snail shell process)` provides `Processes`: child processes with
 their standard streams piped to the program. Import it and hand a
 `Processes` to the code using it. Every operation returns `Result` with a
-`ProcessError` whose `code` is a string such as `"EBADF"` or a native error
+`Process-Error` whose `code` is a string such as `"EBADF"` or a native error
 code. As for sockets, nothing cancels a waiting task.
 
 | Operation | Success value |
@@ -263,7 +263,7 @@ code. As for sockets, nothing cancels a waiting task.
 | `wait-exit process` | `(Exited code)`, or `(Signaled name)` with the signal's name, such as `"SIGTERM"`. |
 | `close-process process` | `Unit`. |
 | `run (Command …) input` | `(Captured exit stdout stderr)`, once the command has run to its end with `input`, a `Bytes`, as its standard input. |
-| `exec (Command …)` | Nothing: the command replaces the program. It returns a `ProcessError`, not a `Result`, and only when the command could not start. |
+| `exec (Command …)` | Nothing: the command replaces the program. It returns a `Process-Error`, not a `Result`, and only when the command could not start. |
 
 A `Command`'s program is found on `PATH` when it has no slash, as execvp
 finds it: in the first entry holding a regular file the process may

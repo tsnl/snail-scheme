@@ -50,7 +50,7 @@
 
 (define (f32-text (x F32)) (→ String) (f64->string (f32->f64 x)))
 
-(define (show-cloud (out OutputPort) (cloud Cloud)) (→ Unit)
+(define (show-cloud (out Output-Port) (cloud Cloud)) (→ Unit)
   (let ((g (cloud-gaussian cloud 1)) (text (lambda (xs) (string-join (map f32-text xs) " "))))
     (write-line out (string-append "count: " (show (● cloud count))))
     (write-line out
@@ -114,7 +114,7 @@
 
 ;; The file written, by its size and its header's first lines, and read
 ;; back: the second of its two gaussians is the third row.
-(define (written (out OutputPort)) (→ Unit)
+(define (written (out Output-Port)) (→ Unit)
   (let ((file (write-ply (trained))))
     (write-line out (string-append "written: " (show (array-length file)) " bytes"))
     (match (read-ply file 3)
@@ -128,7 +128,7 @@
                                                    " "))))
       ((Err message) (write-line out message)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (match (read-ply file 3)
     ((Ok cloud) (show-cloud out cloud))
     ((Err message) (write-line out message)))

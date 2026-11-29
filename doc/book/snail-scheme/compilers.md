@@ -116,7 +116,7 @@ A function's type has no row: types unify, and nothing is subsumed. What
 a function may reach of the host is in its parameters, and the checker
 tracks nothing about what a call does.
 
-Explicit `(Any value)` and `(downcast T boxed)` become `BoxAny` and
+Explicit `(Any value)` and `(downcast T boxed)` become `Box-Any` and
 `Downcast` terms. Packaging preserves type identity; extraction returns `Some`
 only for the requested type, and `None` on mismatch. Neither inserts conversions
 at unrelated boundaries.
@@ -332,7 +332,7 @@ stack ever miss a cycle.
 The compiler cannot start a producer. A pass that needs a producer's output
 it was not given stops the compile (`stop` in
 `(snail shell compiler read)`) with `(Requested request)`, where the
-`CompilerRequest` is `(GenerateInput key)`. The compile's prompt answers
+`Compiler-Request` is `(Generate-Input key)`. The compile's prompt answers
 `Never`, so nothing after it runs and its yields save no frames. No
 signature on the way from the request to an entry point says so, and each
 entry point takes it with `compiling`, which turns the compile into a

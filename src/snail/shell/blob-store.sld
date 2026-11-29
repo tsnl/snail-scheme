@@ -5,7 +5,7 @@
   (export
    blob-part-size
    blob-directory
-   BlobPart
+   Blob-Part
    blob-parts
    store-file!
    put-blob!
@@ -19,17 +19,17 @@
 
     ;; ---- Publishing ----
 
-    (define (stored-part? (fs Fs) (root String) (part BlobPart)) (→ Bool)
+    (define (stored-part? (fs Fs) (root String) (part Blob-Part)) (→ Bool)
       (match (file-status fs (string-append root "/" (● part path)))
         ((Ok status) (match (● status kind)
-                       ((RegularFile) (= (● status size) (● part size))) (_ #f)))
+                       ((Regular-File) (= (● status size) (● part size))) (_ #f)))
         ((Err _) #f)))
 
     (define (scratch-directory (fs Fs) (root String) (n I64)) (→ (Result String String))
       (let ((path (string-append root "/.writing-" (show n))))
         (match (make-directory fs path)
           ((Ok _) (Ok path))
-          ((Err (AlreadyExists)) (scratch-directory fs root (+ n 1)))
+          ((Err (Already-Exists)) (scratch-directory fs root (+ n 1)))
           ((Err why) (Err (string-append "cannot make " path ": " (show why)))))))
 
     (define (with-scratch (fs Fs) (root String) (write (Fn String → (Result String String))))
@@ -45,7 +45,7 @@
                        ((Err why)
                         (Err (string-append "cannot clean " scratch ": " (show why)))))))))))
 
-    (define (publish-parts! (fs Fs) (root String) (scratch String) (parts (List BlobPart)))
+    (define (publish-parts! (fs Fs) (root String) (scratch String) (parts (List Blob-Part)))
       (→ (Result Unit String))
       (match parts
         ((Nil) (Ok (unit)))
@@ -99,7 +99,7 @@
         ((Err why) (Err (string-append path ": " (show why))))
         ((Ok status)
          (match (● status kind)
-           ((RegularFile)
+           ((Regular-File)
             (with-scratch fs root (lambda (s) (ingest-file! fs root s path size expected))))
            (_ (Err (string-append "expected a regular file at " path)))))))
 
@@ -115,7 +115,7 @@
                     (Ok digest))
                    (else (store-source! fs root path size expected)))))))
 
-    (define (stage-bytes! (fs Fs) (scratch String) (bytes Bytes) (part BlobPart)) (→ Unit)
+    (define (stage-bytes! (fs Fs) (scratch String) (bytes Bytes) (part Blob-Part)) (→ Unit)
       (let ((offset (● part offset)) (n (● part size)))
         (stage! fs
                 scratch

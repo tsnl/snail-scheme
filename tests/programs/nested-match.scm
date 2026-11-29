@@ -27,7 +27,7 @@
     (#t "yes")
     (#f "no")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (for-each (lambda (text) (write-line out text))
             (list (describe (None))
                   (describe (Some (None)))

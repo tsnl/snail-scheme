@@ -1,7 +1,7 @@
 ;; The files a page's user chose, as host/browser/files.mjs keeps them: a
 ;; picker opens without waiting, and the latest choice, dropped or
 ;; picked, is listed as one string read a scalar at a time. (snail shell files page) makes its
-;; `FilePicker` over these.
+;; `File-Picker` over these.
 (define-library (snail runtime browser files)
   (export
    open-download write-download

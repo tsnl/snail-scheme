@@ -181,7 +181,7 @@
   (let* ((wall (list (footprint 0.0 -1.0 20.0 0.2)))
          (b (Body-velocity-set (body (xz 0.0 -0.43) 1.30)
                                (offset (xz 0.0 0.0) (forward 1.30) 8.0)))
-         (dim (new CarDimensions (wheelbase 1.08) (width 0.52) (length 1.76)))
+         (dim (new Car-Dimensions (wheelbase 1.08) (width 0.52) (length 1.76)))
          (hit (bicycle-contact b dim 0.0 8.0 wall 0.12)))
     (check (and (> (● hit bike velocity x) 7.0) (> (abs (● hit lost z)) 1.0)
                 (not (fallen? (rider-response (● v ground) (mounted-rider) b hit #f))))
@@ -212,12 +212,12 @@
            "camera-relative travel, dog, or parked bicycle followed the wrong actor")
     (check (and (= (distance (● (player-body ran) position) (● (player-body saved) position)) 0.0)
                 (= (distance (● saved bike position) home) 0.0)
-                (match (● (use-bicycle v saved) travel) ((OnFoot _) #t) (_ #f)))
+                (match (● (use-bicycle v saved) travel) ((On-Foot _) #t) (_ #f)))
            "using the bicycle from across the road moved it")
     (let* ((beside (start-ride v)) (at (xz -8.82 38.0))
            (fence (begin (set! (● beside bike) (body at 0.0)) (use-bicycle v beside))))
       (check
-       (and (match (● fence travel) ((GettingOff w _) (> (● w body position x) (● at x))) (_ #f))
+       (and (match (● fence travel) ((Getting-Off w _) (> (● w body position x) (● at x))) (_ #f))
             (not (nearby-bicycle? v beside (walker (xz -9.85 38.0) 0.0))))
        "the courier must use the clear side and cannot reach the bike through the fence"))
     (let ((mounted (ticks v (use-bicycle v parked) 26 0.0 #f #f #f)))
@@ -227,7 +227,7 @@
     (let* ((riding (ticks v start 52 0.0 #t #f #f)) (braking (use-bicycle v riding)))
       (check (and (match (● braking travel) ((Slowing) #t) (_ #f))
                   (match (● (use-bicycle v braking) travel) ((Astride) #t) (_ #f))
-                  (match (● (ticks v braking 120 0.0 #f #f #f) travel) ((OnFoot _) #t) (_ #f)))
+                  (match (● (ticks v braking 120 0.0 #f #f #f) travel) ((On-Foot _) #t) (_ #f)))
              "a moving rider must brake before planting a foot"))))
 (define (stride-contacts (v Valley)) (→ Unit)
   (let* ((g (● v ground)) (p (● (start-ride v) bike position)) (w (walker p 0.0))
@@ -284,7 +284,7 @@
       (check (and (= (length (● reset soil ruts)) 2) (= (● loaded soil tick) 1))
              "reset or reload erased the marked ground"))))
 
-(define (main (out OutputPort) (fs Fs)) (→ Unit)
+(define (main (out Output-Port) (fs Fs)) (→ Unit)
   (let ((file
          (lambda (name) (read-bytes fs (string-append "src/apps/iygtw/main.resources/" name)))))
     (let ((v (Valley-basins-set

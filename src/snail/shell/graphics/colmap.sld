@@ -12,9 +12,9 @@
 ;; SIMPLE_PINHOLE and PINHOLE.
 (define-library (snail shell graphics colmap)
   (export
-   ColmapCamera
-   ColmapImage
-   ColmapPoint
+   Colmap-Camera
+   Colmap-Image
+   Colmap-Point
    read-cameras
    read-images
    read-points
@@ -31,7 +31,7 @@
 
     ;; A camera's pixels and its pinhole: focal lengths and principal
     ;; point in pixels, pixel (x, y) centered at (x + 0.5, y + 0.5).
-    (record ColmapCamera
+    (record Colmap-Camera
       ((id I64)
        (width I64)
        (height I64)
@@ -42,14 +42,14 @@
 
     ;; An image's pose, its rotation w x y z and translation, the camera
     ;; it was taken with, and its file's name.
-    (record ColmapImage
+    (record Colmap-Image
       ((id I64)
        (rotation (List F64))
        (translation (List F64))
        (camera I64)
        (name String)))
 
-    (record ColmapPoint
+    (record Colmap-Point
       ((position (List F64))
        (color (List F64))))
 
@@ -99,10 +99,10 @@
     ;; ---- Cameras ----
 
     ;; id, model, width and height, then the model's parameters.
-    (define (read-cameras (bytes Bytes)) (→ (Result (List ColmapCamera) String))
+    (define (read-cameras (bytes Bytes)) (→ (Result (List Colmap-Camera) String))
       (records bytes "cameras.bin" (lambda (at) (camera-at bytes at))))
 
-    (define (camera-at (bytes Bytes) (at I64)) (→ (Result (Pair ColmapCamera I64) String))
+    (define (camera-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Camera I64) String))
       (if (not (fits? bytes at 24))
           (Err "cameras.bin: truncated")
           (let ((model (i32-at bytes (+ at 4))))
@@ -119,12 +119,12 @@
 
     ;; A pinhole's `count` parameters, as fx fy cx cy.
     (define (pinhole (bytes Bytes) (at I64) (count I64) (focal (Fn (List F64) → (List F64))))
-      (→ (Result (Pair ColmapCamera I64) String))
+      (→ (Result (Pair Colmap-Camera I64) String))
       (if (not (fits? bytes (+ at 24) (* 8 count)))
           (Err "cameras.bin: truncated")
           (let ((p (focal (f64s-at bytes (+ at 24) count))))
             (Ok (new Pair
-                  (first (new ColmapCamera
+                  (first (new Colmap-Camera
                            (id (i32-at bytes at))
                            (width (integer-at bytes (+ at 8) 8))
                            (height (integer-at bytes (+ at 16) 8))
@@ -138,10 +138,10 @@
 
     ;; id, rotation, translation, camera id, a name ended by a 0 byte, and
     ;; the image's 2D points, 24 bytes each, which training does not use.
-    (define (read-images (bytes Bytes)) (→ (Result (List ColmapImage) String))
+    (define (read-images (bytes Bytes)) (→ (Result (List Colmap-Image) String))
       (records bytes "images.bin" (lambda (at) (image-at bytes at))))
 
-    (define (image-at (bytes Bytes) (at I64)) (→ (Result (Pair ColmapImage I64) String))
+    (define (image-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Image I64) String))
       (match (if (fits? bytes at 64) (name-end bytes (+ at 64)) (None))
         ((Some end)
          (if (not (fits? bytes (+ end 1) 8))
@@ -150,7 +150,7 @@
                (if (> next (array-length bytes))
                    (Err "images.bin: truncated")
                    (Ok (new Pair
-                         (first (new ColmapImage
+                         (first (new Colmap-Image
                                   (id (i32-at bytes at))
                                   (rotation (f64s-at bytes (+ at 4) 4))
                                   (translation (f64s-at bytes (+ at 36) 3))
@@ -169,7 +169,7 @@
             (else (name-end bytes (+ at 1)))))
 
     ;; R's rows from a pose's quaternion w x y z, as COLMAP's qvec2rotmat.
-    (define (image-rotation (image ColmapImage)) (→ (List F64))
+    (define (image-rotation (image Colmap-Image)) (→ (List F64))
       (let* ((q (● image rotation))
              (w (list-ref q 0))
              (x (list-ref q 1))
@@ -186,7 +186,7 @@
               (- 1.0 (* 2.0 (+ (* x x) (* y y)))))))
 
     ;; Where a pose's camera stands: -R^T t.
-    (define (image-center (image ColmapImage)) (→ (List F64))
+    (define (image-center (image Colmap-Image)) (→ (List F64))
       (let ((r (image-rotation image)) (t (● image translation)))
         (map (lambda (j)
                (negate (fold-left +
@@ -199,7 +199,7 @@
     ;; of its own: the mean of what the cameras call up, each the opposite
     ;; of its rotation's second row, since a camera's y runs down; and the
     ;; frame's own -y for no poses, or for poses that agree on none.
-    (define (poses-up (images (List ColmapImage))) (→ (List F64))
+    (define (poses-up (images (List Colmap-Image))) (→ (List F64))
       (let* ((downs (map (lambda (image) (take (list-tail (image-rotation image) 3) 3)) images))
              (sum (map (lambda (axis)
                          (fold-left - 0.0 (map (lambda (down) (list-ref down axis)) downs)))
@@ -214,10 +214,10 @@
     ;; pinhole is scaled across as their width is and down as their height
     ;; is. Scaled down as their width is, the camera would put bicycle's
     ;; views up to a sixth of a pixel off its photographs.
-    (define (camera-sized (camera ColmapCamera) (width I64) (height I64)) (→ ColmapCamera)
+    (define (camera-sized (camera Colmap-Camera) (width I64) (height I64)) (→ Colmap-Camera)
       (let ((across (/ (i64->f64 width) (i64->f64 (● camera width))))
             (down (/ (i64->f64 height) (i64->f64 (● camera height)))))
-        (new ColmapCamera
+        (new Colmap-Camera
           (id (● camera id))
           (width width)
           (height height)
@@ -228,7 +228,7 @@
 
     ;; The 16 floats of splat training's camera param: R's rows, t, then
     ;; fx, fy, cx and cy.
-    (define (camera-values (camera ColmapCamera) (image ColmapImage)) (→ (List F64))
+    (define (camera-values (camera Colmap-Camera) (image Colmap-Image)) (→ (List F64))
       (append (image-rotation image)
               (append (● image translation)
                       (list (● camera fx) (● camera fy) (● camera cx) (● camera cy)))))
@@ -237,17 +237,17 @@
 
     ;; id, position, color, error, then a track of 8 bytes an image that
     ;; sees the point, which training does not use.
-    (define (read-points (bytes Bytes)) (→ (Result (List ColmapPoint) String))
+    (define (read-points (bytes Bytes)) (→ (Result (List Colmap-Point) String))
       (records bytes "points3D.bin" (lambda (at) (point-at bytes at))))
 
-    (define (point-at (bytes Bytes) (at I64)) (→ (Result (Pair ColmapPoint I64) String))
+    (define (point-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Point I64) String))
       (if (not (fits? bytes at 51))
           (Err "points3D.bin: truncated")
           (let ((next (+ (+ at 51) (* 8 (integer-at bytes (+ at 43) 8)))))
             (if (> next (array-length bytes))
                 (Err "points3D.bin: truncated")
                 (Ok (new Pair
-                      (first (new ColmapPoint
+                      (first (new Colmap-Point
                                (position (f64s-at bytes (+ at 8) 3))
                                (color (map (lambda (k)
                                              (/ (i64->f64 (byte-at bytes (+ at (+ 32 k)))) 255.0))

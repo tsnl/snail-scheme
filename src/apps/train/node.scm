@@ -13,7 +13,7 @@
 ;; while a step trains.
 (import
  (snail core base)
- (only (snail core io) Host Arguments Fs command-line write-bytes write-line OutputPort Clock)
+ (only (snail core io) Host Arguments Fs command-line write-bytes write-line Output-Port Clock)
  (only (snail shell resource) Resources)
  (only (snail shell gpu) host-gpu)
  (only (snail shell graphics ply) write-ply)
@@ -26,7 +26,7 @@
               (resources Resources)
               (fs Fs)
               (clock Clock)
-              (out OutputPort))
+              (out Output-Port))
   (→ Unit)
   (let ((gpu (host-gpu host)))
     ((● gpu request-device))

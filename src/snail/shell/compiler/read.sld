@@ -11,14 +11,14 @@
   (export
    Loc
    Datum
-   DInt
-   DFloat
-   DString
-   DChar
-   DBytes
-   DConstants
-   DBool
-   DUnit
+   D-Int
+   D-Float
+   D-String
+   D-Char
+   D-Bytes
+   D-Constants
+   D-Bool
+   D-Unit
    Syntax
    Atom
    Ident
@@ -29,13 +29,13 @@
    datum->string
    syntax->string
    compile-error
-   SourceDiagnostic
+   Source-Diagnostic
    diagnostic->string
    Diagnostics
    diagnostics->list
    diagnostics->string
-   CompilerRequest
-   GenerateInput
+   Compiler-Request
+   Generate-Input
    Stop
    Failed
    Requested
@@ -51,25 +51,25 @@
    source-text
    Atmosphere
    Whitespace
-   LineComment
-   BlockComment
-   DatumComment
+   Line-Comment
+   Block-Comment
+   Datum-Comment
    atmosphere-at
    Lexeme
-   ListOpen
-   ListClose
-   QuoteMark
-   BytesOpen
-   StringLexeme
-   CharacterLexeme
-   TokenLexeme
-   EndOfText
+   List-Open
+   List-Close
+   Quote-Mark
+   Bytes-Open
+   String-Lexeme
+   Character-Lexeme
+   Token-Lexeme
+   End-Of-Text
    lexeme-at
-   BooleanToken
-   IntegerToken
-   FloatToken
-   NameToken
-   InvalidToken
+   Boolean-Token
+   Integer-Token
+   Float-Token
+   Name-Token
+   Invalid-Token
    token-kind)
   (import
    (snail core base))
@@ -84,17 +84,17 @@
 
     ;; A literal. A float keeps its text, which only the backend interprets.
     (enum Datum
-      (DInt ((value I64)))
-      (DFloat ((text String)))
-      (DString ((value String)))
-      (DChar ((value Char)))
-      (DBytes ((value Bytes)))
-      (DBool ((value Bool)))
-      (DUnit)
+      (D-Int ((value I64)))
+      (D-Float ((text String)))
+      (D-String ((value String)))
+      (D-Char ((value Char)))
+      (D-Bytes ((value Bytes)))
+      (D-Bool ((value Bool)))
+      (D-Unit)
       ;; A constant array's elements, all literals of the scalar type
       ;; `element` names. Only the expander makes one, from
       ;; `(constant-array TYPE (VALUE ...))`; the reader never does.
-      (DConstants ((element String) (values (List Datum)))))
+      (D-Constants ((element String) (values (List Datum)))))
 
     ;; An identifier a macro template introduces carries a mark: a key unique
     ;; to the expansion, the template's identifier, and the number of the
@@ -125,19 +125,19 @@
 
     (define (datum->string (datum Datum)) (→ String)
       (match datum
-        ((DInt value) (i64->string value))
-        ((DFloat text) text)
-        ((DString value) (string-literal value))
-        ((DChar value) (string-append "#\\" (list->string (list value))))
-        ((DBytes value)
+        ((D-Int value) (i64->string value))
+        ((D-Float text) text)
+        ((D-String value) (string-literal value))
+        ((D-Char value) (string-append "#\\" (list->string (list value))))
+        ((D-Bytes value)
          (string-append "#u8("
                         (string-join (map (lambda (byte) (i64->string (i32->i64 (u8->i32 byte))))
                                           (array->list value))
                                      " ")
                         ")"))
-        ((DBool value) (if value "#t" "#f"))
-        ((DUnit) "(unit)")
-        ((DConstants element values)
+        ((D-Bool value) (if value "#t" "#f"))
+        ((D-Unit) "(unit)")
+        ((D-Constants element values)
          (string-append "(constant-array " element " ("
                         (string-join (map datum->string values) " ") "))"))))
 
@@ -157,16 +157,16 @@
 
     (define (datum=? (a Datum) (b Datum)) (→ Bool)
       (match a
-        ((DInt x) (match b ((DInt y) (= x y)) (_ #f)))
-        ((DFloat x) (match b ((DFloat y) (string=? x y)) (_ #f)))
-        ((DString x) (match b ((DString y) (string=? x y)) (_ #f)))
-        ((DChar x) (match b ((DChar y) (char=? x y)) (_ #f)))
-        ((DBytes x) (match b ((DBytes y) (bytes=? x y)) (_ #f)))
-        ((DBool x) (match b ((DBool y) (eq-bool? x y)) (_ #f)))
-        ((DUnit) (match b ((DUnit) #t) (_ #f)))
-        ((DConstants element values)
+        ((D-Int x) (match b ((D-Int y) (= x y)) (_ #f)))
+        ((D-Float x) (match b ((D-Float y) (string=? x y)) (_ #f)))
+        ((D-String x) (match b ((D-String y) (string=? x y)) (_ #f)))
+        ((D-Char x) (match b ((D-Char y) (char=? x y)) (_ #f)))
+        ((D-Bytes x) (match b ((D-Bytes y) (bytes=? x y)) (_ #f)))
+        ((D-Bool x) (match b ((D-Bool y) (eq-bool? x y)) (_ #f)))
+        ((D-Unit) (match b ((D-Unit) #t) (_ #f)))
+        ((D-Constants element values)
          (match b
-           ((DConstants other others)
+           ((D-Constants other others)
             (and (string=? element other)
                  (= (length values) (length others))
                  (every? (lambda (pair) (datum=? (● pair first) (● pair second)))
@@ -195,13 +195,13 @@
 
     ;; ---- Source failures ----
 
-    (record SourceDiagnostic
+    (record Source-Diagnostic
       ((loc Loc)
        (message String)))
 
     ;; A diagnostic as a person reads it: where, then what.
 
-    (define (diagnostic->string (diagnostic SourceDiagnostic)) (→ String)
+    (define (diagnostic->string (diagnostic Source-Diagnostic)) (→ String)
       (string-append (loc->string (● diagnostic loc))
                      ": "
                      (● diagnostic message)))
@@ -209,10 +209,10 @@
     ;; What a failed compile found wrong, which is never nothing: the first
     ;; diagnostic, then the rest in order.
     (record Diagnostics
-      ((first SourceDiagnostic)
-       (more (List SourceDiagnostic))))
+      ((first Source-Diagnostic)
+       (more (List Source-Diagnostic))))
 
-    (define (diagnostics->list (diagnostics Diagnostics)) (→ (List SourceDiagnostic))
+    (define (diagnostics->list (diagnostics Diagnostics)) (→ (List Source-Diagnostic))
       (Cons (● diagnostics first) (● diagnostics more)))
 
     ;; The diagnostics a line each.
@@ -227,13 +227,13 @@
 
     (define (compile-error (loc Loc) (message String)) (→ A) (∀ (A))
       (stop (Failed (new Diagnostics
-                      (first (new SourceDiagnostic (loc loc) (message message)))
+                      (first (new Source-Diagnostic (loc loc) (message message)))
                       (more (Nil))))))
 
     ;; What a compile asks its caller for when it was not supplied it: the
     ;; output of the producer printed under `key`.
-    (enum CompilerRequest
-      (GenerateInput ((key String))))
+    (enum Compiler-Request
+      (Generate-Input ((key String))))
 
     ;; Why a compile stops, short of its result: the source is wrong, or it
     ;; needs an input it was not supplied. `Failed` carries the one
@@ -241,7 +241,7 @@
     ;; its items before it stopped.
     (enum Stop
       (Failed ((diagnostics Diagnostics)))
-      (Requested ((request CompilerRequest))))
+      (Requested ((request Compiler-Request))))
 
     ;; The compile's prompt. Nothing resumes a suspension to it, so stopping
     ;; saves no frames: it only unwinds.
@@ -270,7 +270,7 @@
 
     ;; Fails the compile with `found`, unless it is empty.
 
-    (define (fail-if-found (found (List SourceDiagnostic))) (→ Unit)
+    (define (fail-if-found (found (List Source-Diagnostic))) (→ Unit)
       (match found
         ((Nil) (unit))
         ((Cons first more) (stop (Failed (new Diagnostics (first first) (more more)))))))
@@ -278,13 +278,13 @@
     ;; The diagnostics by file, then line, then column, the order a reader
     ;; meets them; ones at the same place keep their order.
 
-    (define (in-source-order (diagnostics (List SourceDiagnostic))) (→ (List SourceDiagnostic))
+    (define (in-source-order (diagnostics (List Source-Diagnostic))) (→ (List Source-Diagnostic))
       (fold-left (lambda (sorted diagnostic) (insert-in-order diagnostic sorted))
                  (Nil)
                  diagnostics))
 
-    (define (insert-in-order (diagnostic SourceDiagnostic) (sorted (List SourceDiagnostic)))
-      (→ (List SourceDiagnostic))
+    (define (insert-in-order (diagnostic Source-Diagnostic) (sorted (List Source-Diagnostic)))
+      (→ (List Source-Diagnostic))
       (match sorted
         ((Cons first rest)
          (if (loc<? (● diagnostic loc) (● first loc))
@@ -371,21 +371,21 @@
     ;; it, which the reader reads in order to skip it.
     (enum Atmosphere
       (Whitespace)
-      (LineComment)
-      (BlockComment ((closed Bool)))
-      (DatumComment))
+      (Line-Comment)
+      (Block-Comment ((closed Bool)))
+      (Datum-Comment))
 
     ;; What starts a datum. A list closes with the bracket that opened it. A
     ;; token is any other text up to a delimiter; `token-kind` says what it is.
     (enum Lexeme
-      (ListOpen ((close Char)))
-      (ListClose ((close Char)))
-      (QuoteMark)
-      (BytesOpen)
-      (StringLexeme ((closed Bool)))
-      (CharacterLexeme)
-      (TokenLexeme)
-      (EndOfText))
+      (List-Open ((close Char)))
+      (List-Close ((close Char)))
+      (Quote-Mark)
+      (Bytes-Open)
+      (String-Lexeme ((closed Bool)))
+      (Character-Lexeme)
+      (Token-Lexeme)
+      (End-Of-Text))
 
     ;; The atmosphere at `index` and the index after it, if any starts there.
 
@@ -395,11 +395,11 @@
               ((char-whitespace? c)
                (Some (new Pair (first (Whitespace)) (second (whitespace-end source index)))))
               ((char=? c #\;)
-               (Some (new Pair (first (LineComment)) (second (line-end source index)))))
+               (Some (new Pair (first (Line-Comment)) (second (line-end source index)))))
               ((and (char=? c #\#) (char-is? source (+ index 1) #\|))
                (Some (block-comment source (+ index 2) 1)))
               ((and (char=? c #\#) (char-is? source (+ index 1) #\;))
-               (Some (new Pair (first (DatumComment)) (second (+ index 2)))))
+               (Some (new Pair (first (Datum-Comment)) (second (+ index 2)))))
               (else (None)))))
 
     (define (whitespace-end (source Source) (index I64)) (→ I64)
@@ -417,8 +417,8 @@
     ;; Block comments nest.
 
     (define (block-comment (source Source) (index I64) (depth I64)) (→ (Pair Atmosphere I64))
-      (cond ((= depth 0) (new Pair (first (BlockComment #t)) (second index)))
-            ((at-end? source index) (new Pair (first (BlockComment #f)) (second index)))
+      (cond ((= depth 0) (new Pair (first (Block-Comment #t)) (second index)))
+            ((at-end? source index) (new Pair (first (Block-Comment #f)) (second index)))
             ((and (char-is? source index #\|) (char-is? source (+ index 1) #\#))
              (block-comment source (+ index 2) (- depth 1)))
             ((and (char-is? source index #\#) (char-is? source (+ index 1) #\|))
@@ -430,22 +430,22 @@
 
     (define (lexeme-at (source Source) (index I64)) (→ (Pair Lexeme I64))
       (let ((c (peek source index)) (next (+ index 1)))
-        (cond ((at-end? source index) (new Pair (first (EndOfText)) (second index)))
-              ((char=? c #\() (new Pair (first (ListOpen #\))) (second next)))
-              ((char=? c #\[) (new Pair (first (ListOpen #\])) (second next)))
-              ((or (char=? c #\)) (char=? c #\])) (new Pair (first (ListClose c)) (second next)))
+        (cond ((at-end? source index) (new Pair (first (End-Of-Text)) (second index)))
+              ((char=? c #\() (new Pair (first (List-Open #\))) (second next)))
+              ((char=? c #\[) (new Pair (first (List-Open #\])) (second next)))
+              ((or (char=? c #\)) (char=? c #\])) (new Pair (first (List-Close c)) (second next)))
               ((char=? c #\") (string-lexeme source next))
-              ((char=? c #\') (new Pair (first (QuoteMark)) (second next)))
+              ((char=? c #\') (new Pair (first (Quote-Mark)) (second next)))
               ((and (char=? c #\#) (char-is? source next #\\))
-               (new Pair (first (CharacterLexeme)) (second (character-end source (+ index 2)))))
-              ((bytes-opening? source index) (new Pair (first (BytesOpen)) (second (+ index 4))))
-              (else (new Pair (first (TokenLexeme)) (second (token-end source index)))))))
+               (new Pair (first (Character-Lexeme)) (second (character-end source (+ index 2)))))
+              ((bytes-opening? source index) (new Pair (first (Bytes-Open)) (second (+ index 4))))
+              (else (new Pair (first (Token-Lexeme)) (second (token-end source index)))))))
 
     ;; A string runs to the first quote that a backslash does not escape.
 
     (define (string-lexeme (source Source) (index I64)) (→ (Pair Lexeme I64))
-      (cond ((at-end? source index) (new Pair (first (StringLexeme #f)) (second index)))
-            ((char-is? source index #\") (new Pair (first (StringLexeme #t)) (second (+ index 1))))
+      (cond ((at-end? source index) (new Pair (first (String-Lexeme #f)) (second index)))
+            ((char-is? source index #\") (new Pair (first (String-Lexeme #t)) (second (+ index 1))))
             ((char-is? source index #\\)
              (string-lexeme source (min (+ index 2) (array-length (● source chars)))))
             (else (string-lexeme source (+ index 1)))))
@@ -473,9 +473,9 @@
 
     (define (skip-atmosphere (source Source) (index I64)) (→ I64)
       (match (atmosphere-at source index)
-        ((Some (Pair (BlockComment #f) end))
+        ((Some (Pair (Block-Comment #f) end))
          (compile-error (source-loc source end) "unterminated block comment"))
-        ((Some (Pair (DatumComment) end))
+        ((Some (Pair (Datum-Comment) end))
          (skip-atmosphere source (● (read-datum source end) second)))
         ((Some (Pair _ end)) (skip-atmosphere source end))
         ((None) index)))
@@ -492,22 +492,22 @@
       (→ (Pair Syntax I64))
       (let ((loc (source-loc source start)) (end (● lexeme second)))
         (match (● lexeme first)
-          ((EndOfText) (compile-error loc "expected a datum before the end of the file"))
-          ((ListOpen close) (read-list source end close loc (Nil)))
-          ((ListClose _) (compile-error loc "unexpected closing parenthesis"))
-          ((StringLexeme closed)
+          ((End-Of-Text) (compile-error loc "expected a datum before the end of the file"))
+          ((List-Open close) (read-list source end close loc (Nil)))
+          ((List-Close _) (compile-error loc "unexpected closing parenthesis"))
+          ((String-Lexeme closed)
            (if closed
                (new Pair
-                 (first (Atom (DString (string-value source (+ start 1) (- end 1) loc)) loc))
+                 (first (Atom (D-String (string-value source (+ start 1) (- end 1) loc)) loc))
                  (second end))
                (compile-error loc "unterminated string")))
-          ((QuoteMark) (read-quote source end loc))
-          ((CharacterLexeme)
+          ((Quote-Mark) (read-quote source end loc))
+          ((Character-Lexeme)
            (new Pair
-             (first (Atom (DChar (character-value source (+ start 2) end loc)) loc))
+             (first (Atom (D-Char (character-value source (+ start 2) end loc)) loc))
              (second end)))
-          ((BytesOpen) (read-bytes source end loc (Nil)))
-          ((TokenLexeme)
+          ((Bytes-Open) (read-bytes source end loc (Nil)))
+          ((Token-Lexeme)
            (new Pair (first (token-syntax (source-text source start end) loc)) (second end))))))
 
     ;; The bytes of `#u8(...)`, each an integer from 0 to 255. Images make
@@ -521,7 +521,7 @@
              (next (● chunk second)))
         (if (< (array-length bytes) byte-chunk)
             (new Pair
-              (first (Atom (DBytes (array-concatenate (reverse (Cons bytes chunks)))) loc))
+              (first (Atom (D-Bytes (array-concatenate (reverse (Cons bytes chunks)))) loc))
               (second next))
             (read-bytes source next loc (Cons bytes chunks)))))
 
@@ -561,8 +561,8 @@
       (→ (Pair Syntax I64))
       (let* ((start (skip-atmosphere source index)) (lexeme (lexeme-at source start)))
         (match (● lexeme first)
-          ((EndOfText) (compile-error loc "unclosed list"))
-          ((ListClose c)
+          ((End-Of-Text) (compile-error loc "unclosed list"))
+          ((List-Close c)
            (if (char=? c close)
                (new Pair (first (Form (reverse items) loc)) (second (● lexeme second)))
                (compile-error (source-loc source start) "mismatched closing parenthesis")))
@@ -652,49 +652,49 @@
     ;; ---- Tokens ----
 
     ;; What the reader makes of a token's text.
-    (enum TokenKind
-      (BooleanToken ((value Bool)))
-      (IntegerToken)
-      (FloatToken)
-      (NameToken)
-      (InvalidToken ((problem String))))
+    (enum Token-Kind
+      (Boolean-Token ((value Bool)))
+      (Integer-Token)
+      (Float-Token)
+      (Name-Token)
+      (Invalid-Token ((problem String))))
 
-    (define (token-kind (text String)) (→ TokenKind)
-      (cond ((or (string=? text "#t") (string=? text "#true")) (BooleanToken #t))
-            ((or (string=? text "#f") (string=? text "#false")) (BooleanToken #f))
-            ((string=? text ".") (InvalidToken "dotted lists are not part of snail-scheme"))
+    (define (token-kind (text String)) (→ Token-Kind)
+      (cond ((or (string=? text "#t") (string=? text "#true")) (Boolean-Token #t))
+            ((or (string=? text "#f") (string=? text "#false")) (Boolean-Token #f))
+            ((string=? text ".") (Invalid-Token "dotted lists are not part of snail-scheme"))
             ((char=? (string-ref text 0) #\#)
-             (InvalidToken (string-append "unsupported syntax " text)))
+             (Invalid-Token (string-append "unsupported syntax " text)))
             (else (number-kind text))))
 
     (define (token-syntax (text String) (loc Loc)) (→ Syntax)
       (match (token-kind text)
-        ((BooleanToken value) (Atom (DBool value) loc))
-        ((IntegerToken) (Atom (integer-datum text loc) loc))
-        ((FloatToken) (Atom (DFloat text) loc))
-        ((NameToken) (Ident text (None) loc))
-        ((InvalidToken problem) (compile-error loc problem))))
+        ((Boolean-Token value) (Atom (D-Bool value) loc))
+        ((Integer-Token) (Atom (integer-datum text loc) loc))
+        ((Float-Token) (Atom (D-Float text) loc))
+        ((Name-Token) (Ident text (None) loc))
+        ((Invalid-Token problem) (compile-error loc problem))))
 
     ;; ---- Numbers ----
 
     ;; An optionally signed decimal integer, or a decimal float with a point
     ;; or an exponent. Any other text is a name.
 
-    (define (number-kind (text String)) (→ TokenKind)
+    (define (number-kind (text String)) (→ Token-Kind)
       (let* ((signed (or (char=? (string-ref text 0) #\-) (char=? (string-ref text 0) #\+)))
              (digits (if signed (substring text 1 (string-length text)) text)))
-        (cond ((= (string-length digits) 0) (NameToken))
+        (cond ((= (string-length digits) 0) (Name-Token))
               ((not (or (char-numeric? (string-ref digits 0)) (char=? (string-ref digits 0) #\.)))
-               (NameToken))
-              ((every? char-numeric? (string->list digits)) (IntegerToken))
-              ((float-text? digits) (FloatToken))
-              (else (NameToken)))))
+               (Name-Token))
+              ((every? char-numeric? (string->list digits)) (Integer-Token))
+              ((float-text? digits) (Float-Token))
+              (else (Name-Token)))))
 
     ;; An integer must fit in 64 bits.
 
     (define (integer-datum (text String) (loc Loc)) (→ Datum)
       (match (string->i64 text)
-        ((Some value) (DInt value))
+        ((Some value) (D-Int value))
         ((None) (compile-error loc (string-append "the literal " text " does not fit I64")))))
 
     (define (float-text? (text String)) (→ Bool)
@@ -763,10 +763,10 @@
           ((4)
            (let ((code (decode-count bytes next loc)))
              (new Pair
-               (first (Atom (DChar (scalar (● code first) loc)) loc))
+               (first (Atom (D-Char (scalar (● code first) loc)) loc))
                (second (● code second)))))
-          ((5) (new Pair (first (Atom (DBool #f) loc)) (second next)))
-          ((6) (new Pair (first (Atom (DBool #t) loc)) (second next)))
+          ((5) (new Pair (first (Atom (D-Bool #f) loc)) (second next)))
+          ((6) (new Pair (first (Atom (D-Bool #t) loc)) (second next)))
           ((7) (decode-bytes bytes next loc))
           (else (malformed loc "an unknown tag")))))
 
@@ -796,14 +796,14 @@
       (case tag
         ((1) (Ident text (None) loc))
         ((2) (Atom (generated-number text loc) loc))
-        (else (Atom (DString text) loc))))
+        (else (Atom (D-String text) loc))))
 
     (define (decode-bytes (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64))
       (let* ((count (decode-count bytes index loc))
              (start (● count second))
              (end (+ start (● count first))))
         (if (<= end (array-length bytes))
-            (new Pair (first (Atom (DBytes (subarray bytes start end)) loc)) (second end))
+            (new Pair (first (Atom (D-Bytes (subarray bytes start end)) loc)) (second end))
             (malformed loc "it ends early"))))
 
     ;; Seven bits to a byte, low bits first. Five bytes bound a count well
@@ -827,9 +827,9 @@
           (malformed loc "a code is not a Unicode scalar")))
 
     (define (generated-number (text String) (loc Loc)) (→ Datum)
-      (match (if (= (string-length text) 0) (NameToken) (number-kind text))
-        ((IntegerToken) (integer-datum text loc))
-        ((FloatToken) (DFloat text))
+      (match (if (= (string-length text) 0) (Name-Token) (number-kind text))
+        ((Integer-Token) (integer-datum text loc))
+        ((Float-Token) (D-Float text))
         (_ (malformed loc (string-append "the number " text " does not read as one")))))
 
     (define (malformed (loc Loc) (problem String)) (→ A) (∀ (A))
@@ -899,7 +899,7 @@
       (define test-source-diagnostic
         (lambda () (expect (compiling (lambda () (read-text "😀 )" "λ😀.sld")))
                            (Err (Failed (new Diagnostics
-                                          (first (new SourceDiagnostic
+                                          (first (new Source-Diagnostic
                                                    (loc
                                                     (new Loc (file "λ😀.sld") (line 1) (column 3)))
                                                    (message "unexpected closing parenthesis")))
@@ -912,14 +912,14 @@
       (define test-recovering
         (lambda () (expect (compiling (lambda () (recovering (lambda () (read-text ")" "t.sld")))))
                            (Ok (Err (new Diagnostics
-                                      (first (new SourceDiagnostic
+                                      (first (new Source-Diagnostic
                                                (loc (new Loc (file "t.sld") (line 1) (column 1)))
                                                (message "unexpected closing parenthesis")))
                                       (more (Nil))))))
                 (expect (compiling
                          (lambda ()
-                           (recovering (lambda () (stop (Requested (GenerateInput "k")))))))
-                        (Err (Requested (GenerateInput "k"))))))
+                           (recovering (lambda () (stop (Requested (Generate-Input "k")))))))
+                        (Err (Requested (Generate-Input "k"))))))
 
       ;; (f "λ" -7 1.5 #\a #t #u8(0 200)), with a two-byte count for λ.
       (define test-decode-syntax

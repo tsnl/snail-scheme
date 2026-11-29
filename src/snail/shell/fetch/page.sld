@@ -74,11 +74,11 @@
 
     ;; ---- Immutable static resources ----
 
-    (define (page-static-resources (host Host)) (→ StaticResources)
-      (new StaticResources (read page-static-file)))
+    (define (page-static-resources (host Host)) (→ Static-Resources)
+      (new Static-Resources (read page-static-file)))
 
-    (define (page-static-file (catalog String) (file StaticFile) (progress (Fn I64 → Unit)))
-      (→ (Result StaticBody String))
+    (define (page-static-file (catalog String) (file Static-File) (progress (Fn I64 → Unit)))
+      (→ (Result Static-Body String))
       (let ((id (ticket)))
         (host-request-url (string->utf8 catalog))
         (host-start-static id (i64->i32 (● file size)) (string->utf8 (● file digest)))
@@ -86,7 +86,7 @@
         (await (list id))
         (let ((source (host-finish-request id)))
           (if (< source 0) (Err (host-reply))
-              (Ok (new StaticBody
+              (Ok (new Static-Body
                     (cached (= source 1))
                     (bytes (array-generate (● file size)
                                            (lambda (i) (host-reply-byte (i64->i32 i)))))))))))
@@ -105,15 +105,15 @@
     ;; NUL between each. The wait answers -1 once the stream is closed, and
     ;; otherwise leaves the next event's kind and data, a NUL between them.
 
-    (define (page-stream-next (stream Stream)) (→ (Option StreamEvent))
+    (define (page-stream-next (stream Stream)) (→ (Option Stream-Event))
       (let ((count (through-host (lambda (ticket) (host-stream-start ticket (● stream id)))
                                  host-stream-finish)))
         (if (< count 0) (None) (Some (stream-event (host-reply))))))
 
-    (define (stream-event (text String)) (→ StreamEvent)
+    (define (stream-event (text String)) (→ Stream-Event)
       (match (string-index text #\null)
         ((Some end)
-         (new StreamEvent
+         (new Stream-Event
            (kind (substring text 0 end))
            (data (substring text (+ end 1) (string-length text)))))
         ((None) (panic "internal error: a stream's event has no kind"))))

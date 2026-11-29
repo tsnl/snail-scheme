@@ -2,7 +2,7 @@
  (snail core base)
  (snail core io))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (for-each (lambda (number)
               (let ((char (integer->char number)))
                 (write-line out (string-append (show (char-whitespace? char)) " "

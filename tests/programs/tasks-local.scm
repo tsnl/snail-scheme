@@ -3,12 +3,12 @@
  (snail core io)
  (snail shell task))
 
-(record TaskValue
+(record Task-Value
   ((value I64)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
-  (let ((cell (new TaskValue (value 0))))
+  (let ((cell (new Task-Value (value 0))))
     (dispatch
      (lambda ()
        (set! (● cell value) 42)

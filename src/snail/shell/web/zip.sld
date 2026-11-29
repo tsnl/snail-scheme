@@ -2,7 +2,7 @@
 ;; machine's cache: what a generated library's recipe fetches, as a
 ;; dataset's does ((datasets mipnerf360)).
 ;;
-;; A `WebZip` names an archive by its URL and pins it by the SHA-256 of
+;; A `Web-Zip` names an archive by its URL and pins it by the SHA-256 of
 ;; its end: its directory and the records after it, which give every
 ;; member's name, length, CRC-32 and place. The pin is what makes caching
 ;; correct, whatever the server does later: an archive whose end has
@@ -27,7 +27,7 @@
 ;; fetching it again.
 (define-library (snail shell web zip)
   (export
-   WebZip
+   Web-Zip
    machine-cache
    zip-members)
   (import
@@ -43,7 +43,7 @@
     ;; ---- Archives ----
 
     ;; An archive's URL, and the SHA-256 of its end, in lowercase hex.
-    (record WebZip
+    (record Web-Zip
       ((url String)
        (end String)))
 
@@ -54,13 +54,13 @@
 
     ;; ---- The cache ----
 
-    (define (machine-cache (environment ProcessEnvironment)) (→ String)
+    (define (machine-cache (environment Process-Environment)) (→ String)
       (match ((● environment variable) "XDG_CACHE_HOME")
         ((Some home)
          (if (string=? home "") (home-cache environment) (string-append home "/snail-scheme")))
         ((None) (home-cache environment))))
 
-    (define (home-cache (environment ProcessEnvironment)) (→ String)
+    (define (home-cache (environment Process-Environment)) (→ String)
       (match ((● environment variable) "HOME")
         ((Some home) (string-append home "/.cache/snail-scheme"))
         ((None) (panic "there is no HOME to keep the machine's cache in"))))
@@ -83,10 +83,10 @@
       (let ((folder (string-append stem (show n))))
         (match (make-directory fs folder)
           ((Ok _) folder)
-          ((Err (AlreadyExists)) (fresh-folder fs stem (+ n 1)))
+          ((Err (Already-Exists)) (fresh-folder fs stem (+ n 1)))
           ((Err error) (panic (string-append "cannot make " folder ": " (show error)))))))
 
-    (define (expect-done (result (Result Unit FileError)) (why String)) (→ Unit)
+    (define (expect-done (result (Result Unit File-Error)) (why String)) (→ Unit)
       (match result
         ((Ok _) (unit))
         ((Err error) (panic (string-append why ": " (show error))))))
@@ -102,7 +102,7 @@
     ;; The archive's end, the cache's while it has the pinned digest, or
     ;; else the web's, which must.
 
-    (define (archive-end (fs Fs) (web Web) (archive WebZip) (path String)) (→ Bytes)
+    (define (archive-end (fs Fs) (web Web) (archive Web-Zip) (path String)) (→ Bytes)
       (let ((store (string-append (parent path) "/store")))
         (match (cached-end fs archive path store)
           ((Some end) end)
@@ -115,7 +115,7 @@
                                              ", not the pinned "
                                              (● archive end))))))))))
 
-    (define (cached-end (fs Fs) (archive WebZip) (path String) (store String)) (→ (Option Bytes))
+    (define (cached-end (fs Fs) (archive Web-Zip) (path String) (store String)) (→ (Option Bytes))
       (match (match (read-text-file fs (string-append path ".size") 32)
                ((Ok text) (match (string->i64 text)
                             ((Some n) (read-blob fs store (● archive end) n)) ((None) (None))))
@@ -136,17 +136,17 @@
             (parsed (put-blob! fs store end))
             (keep! fs (string-append path ".size") (string->utf8 (show (array-length end))))
             (match (remove-file fs path)
-              ((Err (NotFound)) (unit))
+              ((Err (Not-Found)) (unit))
               (result
                (expect-done result (string-append "cannot remove old archive end " path)))))))
 
-    (define (pinned (archive WebZip) (end Bytes)) (→ (Option Bytes))
+    (define (pinned (archive Web-Zip) (end Bytes)) (→ (Option Bytes))
       (if (string=? (bytes->hex (sha256 end)) (● archive end)) (Some end) (None)))
 
     ;; The archive's last bytes say where its directory starts, and its
     ;; end runs from there.
 
-    (define (fetched-end (web Web) (archive WebZip)) (→ Bytes)
+    (define (fetched-end (web Web) (archive Web-Zip)) (→ Bytes)
       (let* ((url (● archive url))
              (size (parsed ((● web size) url)))
              (tail (one-part web url (max 0 (- size end-bytes)) (min size end-bytes)))
@@ -158,7 +158,7 @@
 
     ;; The members the end's directory holds.
 
-    (define (archive-entries (end Bytes)) (→ (List ZipEntry))
+    (define (archive-entries (end Bytes)) (→ (List Zip-Entry))
       (let ((directory (parsed (zip-directory end))))
         (parsed (zip-entries (subarray end 0 (● directory size)) (● directory start)))))
 
@@ -170,7 +170,7 @@
 
     (define (zip-members (fs Fs) (web Web)
                          (cache String)
-                         (archive WebZip)
+                         (archive Web-Zip)
                          (wanted (Fn String → Bool)))
       (→ (List (Pair String String)))
       (let* ((root (string-append cache "/zip/" (● archive end)))
@@ -185,7 +185,7 @@
         (map (lambda (entry) (new Pair (first (● entry name)) (second (member-path root entry))))
              entries)))
 
-    (define (folder? (entry ZipEntry)) (→ Bool)
+    (define (folder? (entry Zip-Entry)) (→ Bool)
       (let ((name (● entry name)))
         (and (> (string-length name) 0) (char=? (string-ref name (- (string-length name) 1)) #\/))))
 
@@ -193,7 +193,7 @@
     ;; name must stay there: no empty part, no `.` or `..`, and not
     ;; absolute.
 
-    (define (member-path (root String) (entry ZipEntry)) (→ String)
+    (define (member-path (root String) (entry Zip-Entry)) (→ String)
       (let ((name (● entry name)))
         (when (any? (lambda (part) (member? part (list "" "." "..")))
                     (split-name name))
@@ -209,15 +209,15 @@
     ;; A member is kept once its file has the member's length: it is
     ;; written whole or not at all.
 
-    (define (kept? (fs Fs) (root String) (entry ZipEntry)) (→ Bool)
+    (define (kept? (fs Fs) (root String) (entry Zip-Entry)) (→ Bool)
       (match (file-status fs (member-path root entry))
         ((Ok status) (= (● status size) (● entry size)))
         ((Err _) #f)))
 
     (define (keep-members! (fs Fs) (web Web)
-                           (archive WebZip)
+                           (archive Web-Zip)
                            (root String)
-                           (entries (List ZipEntry)))
+                           (entries (List Zip-Entry)))
       (→ Unit)
       (unless (null? entries)
         (let ((batch (take entries 8)))

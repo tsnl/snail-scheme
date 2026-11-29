@@ -101,7 +101,7 @@
     ;; Crossing vehicles have a stable right of way by list order. Every
     ;; driver yields to traffic ahead in its lane and respects all car bodies.
     (define (drive-with-traffic (roads Roads) (m Motor) (cab Body) (feet (List XZ))
-                                (bodies (List Body)) (i I64) (size CarDimensions) (dt F64))
+                                (bodies (List Body)) (i I64) (size Car-Dimensions) (dt F64))
       (→ Motor)
       (let* ((b (list-ref bodies i)) (others (append (take bodies i) (list-drop bodies (+ i 1)))))
         (let* ((ahead (filter (lambda (o) (> (cos (- (● b heading) (● o heading))) 0.80))

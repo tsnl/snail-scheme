@@ -26,11 +26,11 @@ nodes.
 | `Map` | A typed expression, a value or a small tile, at each element of its leading axes |
 | `Reduce` | A typed expression summed, or its maximum or minimum taken, over trailing axes |
 | `Place` | A gradient placed at a view's addresses |
-| `Gather`, `ScatterAdd` | Rows by `u32` index, and their adjoint |
+| `Gather`, `Scatter-Add` | Rows by `u32` index, and their adjoint |
 | `Concat` | Views joined along an axis; `stack` joins them along a new one |
-| `Sort`, `PrefixSum` | `u32` keys and values sorted stably, all or as many as a count says; an exclusive prefix sum |
+| `Sort`, `Prefix-Sum` | `u32` keys and values sorted stably, all or as many as a count says; an exclusive prefix sum |
 | `Compact` | The rows whose flag is not 0: their indices packed to the front, which rows are below their count, and the count |
-| `CustomKind` | Kernels a library writes in WGSL, with their own adjoint |
+| `Custom-Kind` | Kernels a library writes in WGSL, with their own adjoint |
 
 A map's body is an `Expr`: `Load k`, argument k's element at the map's
 index; a `Literal`; or `Apply`, one of 34 operations (`Op`) on others. Each
@@ -268,7 +268,7 @@ kernel apart from the choice. A reduction computes its body as it combines it: a
 thread an output element when its span is at most 256 elements, and in
 levels otherwise, a workgroup combining each part of 4,096 elements in
 shared memory, the first level computing the body, until one part is left.
-A float `ScatterAdd` adds with a compare-and-swap loop. Sorts and prefix
+A float `Scatter-Add` adds with a compare-and-swap loop. Sorts and prefix
 sums run on the `radix-sort` and `scan` middleware ([the WebGPU
 design](plan.md#scans-sorts-and-gaussian-splats)). Every dispatch is in one
 compute pass, so each sees the writes of those before it, and dispatches of

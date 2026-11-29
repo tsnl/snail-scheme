@@ -1,10 +1,10 @@
 ;; A publisher serves resources.json and immutable objects beside it. The
 ;; application chooses which named files to acquire and owns its loading UI.
 (define-library (snail shell static-resource)
-  (export StaticFile
-          StaticBody
-          StaticResources
-          StaticProgress
+  (export Static-File
+          Static-Body
+          Static-Resources
+          Static-Progress
           resource-digest?
           fetch-catalog
           acquire-files)
@@ -19,7 +19,7 @@
 
     ;; ---- The published catalog ----
 
-    (record StaticFile
+    (record Static-File
       ((name String)
        (digest String)
        (size I64)))
@@ -27,16 +27,16 @@
     (define (resource-digest? (text String)) (→ Bool)
       (blob-digest? text))
 
-    (define (catalog-entry (name String) (value Json)) (→ (Result StaticFile String))
+    (define (catalog-entry (name String) (value Json)) (→ (Result Static-File String))
       (match (list (json-member value "sha256") (json-member value "size"))
-        ((Cons (Some (JsonString digest)) (Cons (Some (JsonInteger size)) (Nil)))
+        ((Cons (Some (Json-String digest)) (Cons (Some (Json-Integer size)) (Nil)))
          (if (and (resource-digest? digest) (>= size 0) (<= size 2147483647))
-             (Ok (new StaticFile (name name) (digest digest) (size size)))
+             (Ok (new Static-File (name name) (digest digest) (size size)))
              (Err (string-append "invalid digest or byte length for " name))))
         (_ (Err (string-append "missing digest or byte length for " name)))))
 
     (define (catalog-files (members (List (Pair String Json))))
-      (→ (Result (List StaticFile) String))
+      (→ (Result (List Static-File) String))
       (let loop ((left members) (files (Nil)) (names (empty-table)) (sizes (empty-table)))
         (match left
           ((Nil) (Ok (reverse files)))
@@ -51,35 +51,35 @@
                     (else (loop rest (Cons file files) (table-set names name #t)
                                 (table-set sizes (● file digest) (● file size)))))))))))
 
-    (define (fetch-catalog (fetch Fetch) (url String)) (→ (Result (List StaticFile) String))
+    (define (fetch-catalog (fetch Fetch) (url String)) (→ (Result (List Static-File) String))
       (match ((● fetch request) "GET" url (Nil) "")
         ((Err why) (Err why))
         ((Ok reply)
          (if (and (>= (● reply status) 200) (< (● reply status) 300))
              (match (string->json (● reply body))
-               ((Some (JsonObject members)) (catalog-files members))
+               ((Some (Json-Object members)) (catalog-files members))
                (_ (Err (string-append "invalid static resource catalog at " url))))
              (Err (string-append "HTTP " (show (● reply status)) " fetching " url))))))
 
     ;; ---- Acquiring files ----
 
-    (record StaticBody
+    (record Static-Body
       ((bytes Bytes)
        (cached Bool)))
 
     ;; read receives the catalog URL, a file, and the count of decoded body
     ;; bytes received so far. Its result has passed the size and digest checks.
-    (record StaticResources
-      ((read (Fn String StaticFile (Fn I64 → Unit) → (Result StaticBody String)))))
+    (record Static-Resources
+      ((read (Fn String Static-File (Fn I64 → Unit) → (Result Static-Body String)))))
 
-    (record StaticProgress
+    (record Static-Progress
       ((downloaded I64)
        (cached I64)
        (total I64)))
 
     ;; Keep request order. Two names for one digest share both its transfer and
     ;; its byte array. Large catalogs can contain thousands of such aliases.
-    (define (distinct-files (files (List StaticFile))) (→ (List StaticFile))
+    (define (distinct-files (files (List Static-File))) (→ (List Static-File))
       (let loop ((left files) (seen (empty-table)) (kept (Nil)))
         (match left
           ((Nil) (reverse kept))
@@ -88,21 +88,21 @@
              (if (table-contains? seen digest) (loop rest seen kept)
                  (loop rest (table-set seen digest #t) (Cons file kept))))))))
 
-    (define (named-bytes (files (List StaticFile)) (objects (Table Bytes))) (→ (Table Bytes))
+    (define (named-bytes (files (List Static-File)) (objects (Table Bytes))) (→ (Table Bytes))
       (fold-left (lambda (by-name f)
                    (match (table-ref objects (● f digest))
                      ((Some bytes) (table-set by-name (● f name) bytes))
                      ((None) (panic "acquired object missing"))))
                  (empty-table) files))
 
-    (define (acquire-files (store StaticResources) (catalog String) (files (List StaticFile))
-                           (progress (Fn StaticProgress → Unit)))
+    (define (acquire-files (store Static-Resources) (catalog String) (files (List Static-File))
+                           (progress (Fn Static-Progress → Unit)))
       (→ (Result (Table Bytes) String))
       (let* ((unique (distinct-files files))
              (total (fold-left (lambda (n f) (+ n (● f size))) 0 unique))
              (report (lambda (net local)
                        (progress
-                        (new StaticProgress (downloaded net) (cached local) (total total))))))
+                        (new Static-Progress (downloaded net) (cached local) (total total))))))
         (report 0 0)
         (let loop ((left unique) (objects (empty-table)) (net 0) (local 0))
           (match left

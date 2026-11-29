@@ -55,16 +55,16 @@
    Max
    Min
    Less
-   LessEqual
+   Less-Equal
    Greater
-   GreaterEqual
+   Greater-Equal
    Equal
-   NotEqual
-   BitAnd
-   BitOr
-   BitXor
-   ShiftLeft
-   ShiftRight
+   Not-Equal
+   Bit-And
+   Bit-Or
+   Bit-Xor
+   Shift-Left
+   Shift-Right
    Select
    Convert
    Bitcast
@@ -98,11 +98,11 @@
    Place
    Gather
    Concat
-   ScatterAdd
+   Scatter-Add
    Sort
-   PrefixSum
+   Prefix-Sum
    Compact
-   CustomKind
+   Custom-Kind
    Node
    View
    View-accessor-set
@@ -269,16 +269,16 @@
       (Max)
       (Min)
       (Less)
-      (LessEqual)
+      (Less-Equal)
       (Greater)
-      (GreaterEqual)
+      (Greater-Equal)
       (Equal)
-      (NotEqual)
-      (BitAnd)
-      (BitOr)
-      (BitXor)
-      (ShiftLeft)
-      (ShiftRight)
+      (Not-Equal)
+      (Bit-And)
+      (Bit-Or)
+      (Bit-Xor)
+      (Shift-Left)
+      (Shift-Right)
       (Select)
       (Convert ((to Etype)))
       (Bitcast ((to Etype)))
@@ -307,16 +307,16 @@
         ((Max) "max")
         ((Min) "min")
         ((Less) "lt")
-        ((LessEqual) "le")
+        ((Less-Equal) "le")
         ((Greater) "gt")
-        ((GreaterEqual) "ge")
+        ((Greater-Equal) "ge")
         ((Equal) "eq")
-        ((NotEqual) "ne")
-        ((BitAnd) "and")
-        ((BitOr) "or")
-        ((BitXor) "xor")
-        ((ShiftLeft) "shl")
-        ((ShiftRight) "shr")
+        ((Not-Equal) "ne")
+        ((Bit-And) "and")
+        ((Bit-Or) "or")
+        ((Bit-Xor) "xor")
+        ((Shift-Left) "shl")
+        ((Shift-Right) "shr")
         ((Select) "select")
         ((Convert to) (string-append "convert " (etype-wgsl to)))
         ((Bitcast to) (string-append "bitcast " (etype-wgsl to)))
@@ -436,11 +436,11 @@
     ;; and a large matrix product is a sum of products; a `Place` writes its
     ;; argument into zeros at the addresses an accessor gives, the adjoint
     ;; of seeing a port through that accessor; a `Gather` takes the rows of
-    ;; its first argument at the indices of its second; a `ScatterAdd` adds
+    ;; its first argument at the indices of its second; a `Scatter-Add` adds
     ;; each row of its first argument to row `index` of `rows` zero rows; a
     ;; `Concat` joins its arguments along an axis; a `Sort` sorts u32 keys
     ;; and values on their low `bits` bits, stably, all of them or as many
-    ;; as a third argument counts; a `PrefixSum` replaces each u32 number
+    ;; as a third argument counts; a `Prefix-Sum` replaces each u32 number
     ;; by the sum of those before it; a `Compact` packs the rows whose
     ;; flag, its first argument, is not 0, given its second, the flags'
     ;; exclusive sums: port `ids` holds their indices in order and 0 past
@@ -454,12 +454,12 @@
       (Reduce ((op Reduction) (span (List I64)) (body Expr)))
       (Place ((accessor Accessor)))
       (Gather)
-      (ScatterAdd ((rows I64)))
+      (Scatter-Add ((rows I64)))
       (Concat ((axis I64)))
       (Sort ((bits I64)))
-      (PrefixSum)
+      (Prefix-Sum)
       (Compact)
-      (CustomKind ((custom Custom))))
+      (Custom-Kind ((custom Custom))))
 
     (define (kind-text (kind Kind)) (→ String)
       (match kind
@@ -475,12 +475,12 @@
                         (expr-text body)))
         ((Place accessor) (string-append "place " (accessor-text accessor)))
         ((Gather) "gather")
-        ((ScatterAdd rows) (string-append "scatter-add " (show rows)))
+        ((Scatter-Add rows) (string-append "scatter-add " (show rows)))
         ((Concat axis) (string-append "concat " (show axis)))
         ((Sort bits) (string-append "sort " (show bits)))
-        ((PrefixSum) "scan")
+        ((Prefix-Sum) "scan")
         ((Compact) "compact")
-        ((CustomKind c) (string-append "custom " (● c name)))))
+        ((Custom-Kind c) (string-append "custom " (● c name)))))
 
     ;; A port: what one buffer of a node holds.
     (record Port
@@ -761,11 +761,11 @@
     (define (minimum (a View) (b View)) (→ View) (binary (Min) a b))
     (define (power (a View) (b View)) (→ View) (binary (Pow) a b))
     (define (less (a View) (b View)) (→ View) (binary (Less) a b))
-    (define (less-equal (a View) (b View)) (→ View) (binary (LessEqual) a b))
+    (define (less-equal (a View) (b View)) (→ View) (binary (Less-Equal) a b))
     (define (greater (a View) (b View)) (→ View) (binary (Greater) a b))
-    (define (greater-equal (a View) (b View)) (→ View) (binary (GreaterEqual) a b))
+    (define (greater-equal (a View) (b View)) (→ View) (binary (Greater-Equal) a b))
     (define (equal (a View) (b View)) (→ View) (binary (Equal) a b))
-    (define (not-equal (a View) (b View)) (→ View) (binary (NotEqual) a b))
+    (define (not-equal (a View) (b View)) (→ View) (binary (Not-Equal) a b))
     (define (convert (a View) (to Etype)) (→ View) (unary (Convert to) a))
     (define (bitcast (a View) (to Etype)) (→ View) (unary (Bitcast to) a))
 
@@ -989,7 +989,7 @@
 
     ;; Each row i of `source` added to row `indices[i]` of `rows` zero rows.
     (define (scatter-add (source View) (indices View) (rows I64)) (→ View)
-      (single (ScatterAdd rows)
+      (single (Scatter-Add rows)
               (list source indices)
               (Cons rows (list-tail (shape-of source) 1))
               (etype-of source)))
@@ -1085,7 +1085,7 @@
 
     ;; Each u32 number replaced by the sum of those before it.
     (define (exclusive-scan (a View)) (→ View)
-      (single (PrefixSum) (list a) (shape-of a) (Unsigned)))
+      (single (Prefix-Sum) (list a) (shape-of a) (Unsigned)))
 
     ;; ---- Filters ----
 
@@ -1134,7 +1134,9 @@
     ;; not a whole port's buffer in order is copied into one first.
     (define (custom (c Custom) (args (List View)) (ports (List Port))) (→ (List View))
       (let ((n
-             (node (CustomKind c) (map (lambda (a) (if (whole-buffer? a) a (copy a))) args) ports)))
+             (node (Custom-Kind c)
+                   (map (lambda (a) (if (whole-buffer? a) a (copy a))) args)
+                   ports)))
         (map (lambda (port) (node-view n (● port name))) ports)))
 
     ;; ---- Order ----

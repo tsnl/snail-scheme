@@ -2,11 +2,11 @@
 (define-library (apps last-mile district)
   (export Destination
           stop-kind-id
-          StopKind
+          Stop-Kind
           Collect
           Deliver
-          ReturnToCab
-          OffDuty
+          Return-To-Cab
+          Off-Duty
           Stand
           stand-radius
           stands
@@ -18,12 +18,12 @@
    (snail core base)
    (snail shell game physics))
   (begin
-    (enum StopKind (Collect) (Deliver) (ReturnToCab) (OffDuty))
-    (define (stop-kind-id (k StopKind)) (→ I64)
-      (match k ((Collect) 0) ((Deliver) 1) ((ReturnToCab) 2) ((OffDuty) 3)))
+    (enum Stop-Kind (Collect) (Deliver) (Return-To-Cab) (Off-Duty))
+    (define (stop-kind-id (k Stop-Kind)) (→ I64)
+      (match k ((Collect) 0) ((Deliver) 1) ((Return-To-Cab) 2) ((Off-Duty) 3)))
     (record Destination
       ((dispatch I64)
-       (kind StopKind)
+       (kind Stop-Kind)
        (point XZ)))
     (define stand-radius (→ F64) 5.5)
     (record Stand

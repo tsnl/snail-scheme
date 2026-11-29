@@ -29,16 +29,16 @@
 
     ;; The closure resolves this instance's linker symbol when the resource
     ;; is read. Constructing it does not fetch the file.
-    (record LinkedResource
+    (record Linked-Resource
       ((handle (Fn → I32))))
 
-    (type Resource LinkedResource)
+    (type Resource Linked-Resource)
 
     ;; Constructor identifiers keep their definition scope, so the template
     ;; constructs a Resource where the user cannot name its constructor.
     (define-syntax link-file
       (syntax-rules ()
-        ((_ path) (new LinkedResource (handle (lambda () (link-handle path)))))))
+        ((_ path) (new Linked-Resource (handle (lambda () (link-handle path)))))))
 
     ;; ---- Reading ----
 

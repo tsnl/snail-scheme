@@ -19,24 +19,24 @@
 
     ;; Binary lines are bounded so a large mesh never becomes one JSON string.
     (define part-size (→ I64) 24576)
-    (define (write-block! (out OutputPort) (bytes Bytes)) (→ Unit)
+    (define (write-block! (out Output-Port) (bytes Bytes)) (→ Unit)
       (let loop ((at 0))
         (when (< at (array-length bytes))
           (let ((end (min (array-length bytes) (+ at part-size))))
             (write-line out (string-append "\"" (base64-text (subarray bytes at end)) "\""))
             (loop end)))))
-    (define (write-entry! (out OutputPort) (kind String) (bytes Bytes)) (→ Unit)
+    (define (write-entry! (out Output-Port) (kind String) (bytes Bytes)) (→ Unit)
       (write-line out
-                  (json->string (JsonObject (list (new Pair (first "v") (second (JsonInteger 2)))
-                                                  (new Pair
-                                                    (first "entry")
-                                                    (second (JsonString kind)))
-                                                  (new Pair (first "bytes")
-                                                       (second
-                                                        (JsonInteger (array-length bytes))))))))
+                  (json->string (Json-Object (list (new Pair (first "v") (second (Json-Integer 2)))
+                                                   (new Pair
+                                                     (first "entry")
+                                                     (second (Json-String kind)))
+                                                   (new Pair (first "bytes")
+                                                        (second
+                                                         (Json-Integer (array-length bytes))))))))
       (write-block! out bytes))
 
-    (define (read-part (in InputPort) (n I64)) (→ Bytes)
+    (define (read-part (in Input-Port) (n I64)) (→ Bytes)
       (match (read-line in)
         ((None) (panic "truncated recording block"))
         ((Some line)
@@ -48,7 +48,7 @@
              (unless (= n (array-length part)) (panic "recording block size mismatch"))
              part)))))
     ;; Allocate the joined block only after every promised chunk has arrived.
-    (define (read-block (in InputPort) (size I64)) (→ Bytes)
+    (define (read-block (in Input-Port) (size I64)) (→ Bytes)
       (unless (and (>= size 0) (<= size 2147483647)) (panic "invalid recording block size"))
       (if (<= size part-size) (if (= size 0) (array) (read-part in size))
           (let loop ((left size) (parts (ann (Nil) (List Bytes))))
@@ -65,18 +65,18 @@
       (match (json-member json key)
         ((Some v) v)
         ((None) (panic (string-append "a recording entry lacks " key)))))
-    (define (read-entry (in InputPort) (header String)) (→ Entry)
+    (define (read-entry (in Input-Port) (header String)) (→ Entry)
       (match (string->json header)
         ((Some object)
-         (unless (match (member object "v") ((JsonInteger 2) #t) (_ #f))
+         (unless (match (member object "v") ((Json-Integer 2) #t) (_ #f))
            (panic "unsupported recording version"))
          (match (new Pair (first (member object "entry")) (second (member object "bytes")))
-           ((Pair (JsonString kind) (JsonInteger size))
+           ((Pair (Json-String kind) (Json-Integer size))
             (new Entry (kind kind) (bytes (read-block in size))))
            (_ (panic "invalid recording entry header"))))
         ((None) (panic "invalid recording entry header"))))
     ;; Each entry in turn, up to `limit` of them; how many were read.
-    (define (read-entries! (in InputPort) (limit (Option I64)) (each (Fn Entry → Unit))) (→ I64)
+    (define (read-entries! (in Input-Port) (limit (Option I64)) (each (Fn Entry → Unit))) (→ I64)
       (match limit ((Some n) (when (< n 0) (panic "negative recording limit"))) (_ (unit)))
       (let loop ((count 0))
         (if (match limit ((Some n) (= count n)) (_ #f))

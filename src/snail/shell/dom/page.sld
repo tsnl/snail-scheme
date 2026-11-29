@@ -101,11 +101,11 @@
                (Fired (new Listener (id ((● events event-field) 0))) (fired-event events)))
               ((= kind woken-kind) (Woken))
               ((= kind hidden-kind) (Hidden))
-              ((= kind save-kind) (SaveRequested))
+              ((= kind save-kind) (Save-Requested))
               (else (page-delivery events)))))
 
     ;; A frame-driven page can read the current listener payload after a
-    ;; HudEvent. Read it before polling the page queue again.
+    ;; Hud-Event. Read it before polling the page queue again.
     (define (fired-event (events Events)) (→ Event)
       (new Event (value (host-reply (host-event-text 0)))
            (key (host-reply (host-event-text 1)))

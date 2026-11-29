@@ -5,17 +5,17 @@
 (record Radius
   ((value I64)))
 (enum Shape (Circle ((radius Radius))) (Empty))
-(record LinkData
+(record Link-Data
   ((value I64)
    (next (Option Chain))))
-(enum Chain (Link ((data LinkData))) (End))
+(enum Chain (Link ((data Link-Data))) (End))
 
 (define (cycle) (→ Chain)
-  (let* ((data (new LinkData (value 3) (next (None)))) (link (Link data)))
+  (let* ((data (new Link-Data (value 3) (next (None)))) (link (Link data)))
     (set! (● data next) (Some link))
     link))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((circle (Circle (new Radius (value 4)))) (alias circle))
     (match alias
       ((Circle radius) (set! (● radius value) 9))

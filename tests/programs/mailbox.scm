@@ -13,13 +13,13 @@
   (yield)
   (mailbox-post mailbox (string-append name " 2")))
 
-(define (consume (out OutputPort) (mailbox (Mailbox String)) (count I64))
+(define (consume (out Output-Port) (mailbox (Mailbox String)) (count I64))
   (→ Unit)
   (when (> count 0)
     (write-line out (string-append "received " (mailbox-receive mailbox)))
     (consume out mailbox (- count 1))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let ((mailbox (make-mailbox)))
     (dispatch (lambda () (consume out mailbox 4)))

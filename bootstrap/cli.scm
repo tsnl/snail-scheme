@@ -45,11 +45,11 @@
   "usage: snail-scheme build|run --target node|browser [--release] FILE [ARGUMENT ...]")
 
 (define (request (fs Fs)
-                 (environment ProcessEnvironment)
+                 (environment Process-Environment)
                  (tools Tools)
                  (action String)
                  (arguments (List String)))
-  (→ ScriptJob)
+  (→ Script-Job)
   (let ((run? (cond ((string=? action "build") #f)
                     ((string=? action "run") #t)
                     (else (panic (usage))))))
@@ -57,7 +57,7 @@
       ((Pair (Some flags) rest) (script-request fs environment tools run? flags rest))
       ((Pair (None) _) (panic (usage))))))
 
-(define (tools-of (environment ProcessEnvironment)
+(define (tools-of (environment Process-Environment)
                   (root String)
                   (runtime String)
                   (toolchain String))
@@ -74,15 +74,15 @@
 ;; ---- Scripts ----
 
 ;; The flags every building command takes, parsed here alone.
-(record BuildFlags
+(record Build-Flags
   ((platform Platform)
    (mode Mode)))
 
 ;; A script to build, and to run when `run?`, with its arguments.
-(record ScriptJob
+(record Script-Job
   ((tools Tools)
    (run? Bool)
-   (flags BuildFlags)
+   (flags Build-Flags)
    (script Script)
    (arguments (List String))))
 
@@ -90,13 +90,13 @@
 ;; --target is among them.
 
 (define (build-flags (arguments (List String)) (platform (Option Platform)) (mode Mode))
-  (→ (Pair (Option BuildFlags) (List String)))
+  (→ (Pair (Option Build-Flags) (List String)))
   (match arguments
     ((Cons "--target" (Cons name rest)) (build-flags rest (Some (platform-named name)) mode))
     ((Cons "--release" rest) (build-flags rest platform (Release)))
     (_ (new Pair
          (first (match platform
-                  ((Some platform) (Some (new BuildFlags (platform platform) (mode mode))))
+                  ((Some platform) (Some (new Build-Flags (platform platform) (mode mode))))
                   ((None) (None))))
          (second arguments)))))
 
@@ -106,15 +106,15 @@
         (else (panic (string-append "unknown target " name ": expected node or browser")))))
 
 (define (script-request (fs Fs)
-                        (environment ProcessEnvironment)
+                        (environment Process-Environment)
                         (tools Tools)
                         (run? Bool)
-                        (flags BuildFlags)
+                        (flags Build-Flags)
                         (arguments (List String)))
-  (→ ScriptJob)
+  (→ Script-Job)
   (match arguments
     ((Cons file rest)
-     (new ScriptJob
+     (new Script-Job
        (tools tools)
        (run? run?)
        (flags flags)
@@ -122,7 +122,7 @@
        (arguments rest)))
     ((Nil) (panic (usage)))))
 
-(define (build-job (processes Processes) (fs Fs) (clock Clock) (job ScriptJob)) (→ String)
+(define (build-job (processes Processes) (fs Fs) (clock Clock) (job Script-Job)) (→ String)
   (build-script processes
                 fs
                 clock
@@ -134,7 +134,7 @@
 ;; The script built, then this process, replaced by its program on Node.
 ;; A page has nothing to run here, so it is refused before it is built.
 
-(define (run-script (processes Processes) (fs Fs) (clock Clock) (job ScriptJob)) (→ Unit)
+(define (run-script (processes Processes) (fs Fs) (clock Clock) (job Script-Job)) (→ Unit)
   (let ((tools (● job tools)))
     (match (● (● job flags) platform)
       ((Node) (become processes (● tools node)
@@ -144,7 +144,7 @@
                                         (● job arguments))))))
       ((Browser) (panic "a page is not run here: build it, then serve its output")))))
 
-(define (built-program (processes Processes) (fs Fs) (clock Clock) (job ScriptJob))
+(define (built-program (processes Processes) (fs Fs) (clock Clock) (job Script-Job))
   (→ String)
   (string-append (build-job processes fs clock job)
                  "/"
@@ -161,8 +161,8 @@
 
 (define (print-wat
          (fs Fs)
-         (environment ProcessEnvironment)
-         (out OutputPort)
+         (environment Process-Environment)
+         (out Output-Port)
          (tools Tools)
          (arguments (List String)))
   (→ Unit)
@@ -173,10 +173,10 @@
 
 (define (print-script-wat
          (fs Fs)
-         (environment ProcessEnvironment)
-         (out OutputPort)
+         (environment Process-Environment)
+         (out Output-Port)
          (tools Tools)
-         (flags BuildFlags)
+         (flags Build-Flags)
          (file String))
   (→ Unit)
   (let ((script (script-at fs environment file)))
@@ -196,37 +196,37 @@
 
 ;; What `format` reads and where it answers: standard input to standard
 ;; output, or files, each reported or rewritten if formatting changes it.
-(enum FormatInput
-  (StandardInput)
-  (CheckFiles ((paths (List String))))
-  (WriteFiles ((paths (List String)))))
+(enum Format-Input
+  (Standard-Input)
+  (Check-Files ((paths (List String))))
+  (Write-Files ((paths (List String)))))
 
-(record FormatRequest
+(record Format-Request
   ((width I64)
-   (input FormatInput)))
+   (input Format-Input)))
 
-(define (format-request (arguments (List String))) (→ FormatRequest)
+(define (format-request (arguments (List String))) (→ Format-Request)
   (match arguments
     ((Cons "--width" (Cons columns rest))
      (match (string->i64 columns)
        ((Some width)
-        (if (> width 0) (new FormatRequest (width width) (input (format-input rest))) (bad-width)))
+        (if (> width 0) (new Format-Request (width width) (input (format-input rest))) (bad-width)))
        ((None) (bad-width))))
-    (_ (new FormatRequest (width format-width) (input (format-input arguments))))))
+    (_ (new Format-Request (width format-width) (input (format-input arguments))))))
 
-(define (bad-width) (→ FormatRequest)
+(define (bad-width) (→ Format-Request)
   (panic "snail-scheme format: --width takes a positive number of columns"))
 
-(define (format-input (arguments (List String))) (→ FormatInput)
+(define (format-input (arguments (List String))) (→ Format-Input)
   (match arguments
-    ((Nil) (StandardInput))
-    ((Cons "--check" (Cons path rest)) (CheckFiles (Cons path rest)))
-    ((Cons "--write" (Cons path rest)) (WriteFiles (Cons path rest)))
+    ((Nil) (Standard-Input))
+    ((Cons "--check" (Cons path rest)) (Check-Files (Cons path rest)))
+    ((Cons "--write" (Cons path rest)) (Write-Files (Cons path rest)))
     (_ (panic "usage: snail-scheme format [--width COLUMNS] [--write|--check FILE ...]"))))
 
 ;; Scalars, not lines, so the end of input invents no final newline.
 
-(define (read-input (in InputPort)) (→ String)
+(define (read-input (in Input-Port)) (→ String)
   (let loop ((characters (Nil)))
     (match ((● in read-char))
       ((None) (list->string (reverse characters)))
@@ -258,12 +258,12 @@
      (panic (string-join (map (lambda (path) (string-append path ": needs formatting")) changed)
                          "\n")))))
 
-(define (format-command (fs Fs) (in InputPort) (out OutputPort) (request FormatRequest))
+(define (format-command (fs Fs) (in Input-Port) (out Output-Port) (request Format-Request))
   (→ Unit)
   (match (● request input)
-    ((StandardInput) ((● out write-string) (format-source (read-input in) (● request width))))
-    ((CheckFiles paths) (check-files fs (● request width) paths))
-    ((WriteFiles paths) (format-files fs (● request width) #t paths) (unit))))
+    ((Standard-Input) ((● out write-string) (format-source (read-input in) (● request width))))
+    ((Check-Files paths) (check-files fs (● request width) paths))
+    ((Write-Files paths) (format-files fs (● request width) #t paths) (unit))))
 
 ;; ---- The invocation ----
 
@@ -273,8 +273,8 @@
          (processes Processes)
          (fs Fs)
          (clock Clock)
-         (out OutputPort)
-         (job ScriptJob))
+         (out Output-Port)
+         (job Script-Job))
   (→ Unit)
   (if (● job run?)
       (run-script processes fs clock job)
@@ -287,12 +287,12 @@
 
 (define (main
          (invoked Arguments)
-         (environment ProcessEnvironment)
+         (environment Process-Environment)
          (processes Processes)
          (fs Fs)
          (clock Clock)
-         (in InputPort)
-         (out OutputPort))
+         (in Input-Port)
+         (out Output-Port))
   (→ Unit)
   (match (command-line invoked)
     ((Cons _ (Cons _ (Cons _ (Cons _ (Cons "compile" arguments)))))

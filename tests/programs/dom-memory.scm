@@ -44,7 +44,7 @@
                      "] "
                      (show (● keys id))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (define result (→ (Pair String Document)) (with-memory-dom (Nil) (lambda (dom) (build dom))))
   (define removed (→ Document)

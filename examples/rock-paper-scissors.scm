@@ -52,7 +52,7 @@
     ((Tie) "You tied")
     ((Loss) "You lost")))
 
-(define (read-action (in InputPort) (out OutputPort)) (→ (Option Action))
+(define (read-action (in Input-Port) (out Output-Port)) (→ (Option Action))
   (let loop ((attempt 1))
     (display out
              (string-append "[" (show attempt) "] Choose: rock (r), paper (p), or scissors (s): "))
@@ -65,12 +65,12 @@
           (write-line out "Invalid choice, try again")
           (loop (+ attempt 1))))))))
 
-(define (report-turn (out OutputPort) (player Action) (computer Action)) (→ Unit)
+(define (report-turn (out Output-Port) (player Action) (computer Action)) (→ Unit)
   (write-line out (string-append "You chose: " (show player)))
   (write-line out (string-append "Computer chose: " (show computer)))
   (write-line out (string-append "Outcome: " (outcome->string (compute-outcome player computer)))))
 
-(define (main (in InputPort) (out OutputPort)) (→ Unit)
+(define (main (in Input-Port) (out Output-Port)) (→ Unit)
   (let loop ((game 1)
              (rng (make-random 42)))
     (write-line out (string-append "Game " (show game)))

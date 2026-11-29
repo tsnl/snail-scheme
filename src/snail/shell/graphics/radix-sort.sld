@@ -6,7 +6,7 @@
 ;; values there, stably, into another pair of buffers, which the next
 ;; pass reads. The sort is stable: equal keys keep their values' order.
 ;;
-;;   (let* ((lane (new SortLane (keys keys) (values values)))
+;;   (let* ((lane (new Sort-Lane (keys keys) (values values)))
 ;;          (sorter (make-sorter gpu "depths" lane lane count 32 (None))))
 ;;     (dispatch-sort gpu pass sorter) ; in a pass from begin-compute-pass
 ;;     ...)
@@ -29,8 +29,8 @@
 ;; of wall time each.
 (define-library (snail shell graphics radix-sort)
   (export
-   SortPass
-   SortLane
+   Sort-Pass
+   Sort-Lane
    Sorter
    make-sorter
    dispatch-sort
@@ -47,34 +47,34 @@
 
     ;; Which digit a pass sorts by, and the most keys the sorter sorts, as
     ;; its uniform tells the shader.
-    (record SortPass
+    (record Sort-Pass
       ((shift I32)
        (capacity I32))
       (deriving Pod))
 
-    (define pass-shape (→ (Shape SortPass)) (shape))
+    (define pass-shape (→ (Shape Sort-Pass)) (shape))
 
     ;; The keys a sorter given no count of its own sorts, all it holds, as
     ;; its count buffer tells the shader.
-    (record SortCount
+    (record Sort-Count
       ((count I32))
       (deriving Pod))
 
-    (define count-shape (→ (Shape SortCount)) (shape))
+    (define count-shape (→ (Shape Sort-Count)) (shape))
 
     (define sort-code (→ String) (string-append (declarations pass-shape) radix-sort-shader))
 
     ;; Keys and their values, side by side.
-    (record SortLane
-      ((keys GpuBuffer)
-       (values GpuBuffer)))
+    (record Sort-Lane
+      ((keys Gpu-Buffer)
+       (values Gpu-Buffer)))
 
     ;; A pass's uniform and its bind groups: counting its input's digits,
     ;; and scattering its input to its output.
     (record Step
-      ((uniform GpuBuffer)
-       (count-group GpuBindGroup)
-       (scatter-group GpuBindGroup)))
+      ((uniform Gpu-Buffer)
+       (count-group Gpu-Bind-Group)
+       (scatter-group Gpu-Bind-Group)))
 
     ;; The shader and its pipelines, a step a pass, the counts by digit and
     ;; run and their scan, and the spare lane the passes alternate with the
@@ -82,14 +82,14 @@
     ;; keys sorted, whether the sorter made it, and the workgroups a pass
     ;; takes.
     (record Sorter
-      ((module GpuShaderModule)
-       (count-pipeline GpuComputePipeline)
-       (scatter-pipeline GpuComputePipeline)
+      ((module Gpu-Shader-Module)
+       (count-pipeline Gpu-Compute-Pipeline)
+       (scatter-pipeline Gpu-Compute-Pipeline)
        (steps (List Step))
-       (counts GpuBuffer)
+       (counts Gpu-Buffer)
        (scan Scan)
-       (spare (Option SortLane))
-       (counting GpuBuffer)
+       (spare (Option Sort-Lane))
+       (counting Gpu-Buffer)
        (own-count Bool)
        (groups I64)))
 
@@ -110,11 +110,11 @@
     ;; spare lane two words a key.
 
     (define (make-sorter (gpu Gpu) (label String)
-                         (from SortLane)
-                         (to SortLane)
+                         (from Sort-Lane)
+                         (to Sort-Lane)
                          (count I64)
                          (key-bits I64)
-                         (counted (Option GpuBuffer)))
+                         (counted (Option Gpu-Buffer)))
       (→ Sorter)
       (let ((passes (quotient key-bits 8)))
         (unless (and (any? (lambda (bits) (= bits key-bits)) (list 8 16 24 32)) (> count 0))
@@ -122,14 +122,14 @@
         (when (and (= (remainder passes 2) 1) (shares-a-buffer? from to))
           (panic "radix-sort: a sorter sorts in place only 16 or 32 bits"))
         (let* ((module ((● gpu create-shader-module)
-                        (new ShaderModuleDescriptor
+                        (new Shader-Module-Descriptor
                           (label "radix-sort")
                           (code sort-code))))
                (groups (min (tiles count 256) most-groups))
                (counts (u32-buffer gpu (string-append label "/counts") (* 256 groups)))
                (spare (if (= passes 1)
                           (None)
-                          (Some (new SortLane
+                          (Some (new Sort-Lane
                                   (keys (u32-buffer gpu (string-append label "/keys") count))
                                   (values
                                    (u32-buffer gpu (string-append label "/values") count))))))
@@ -163,39 +163,40 @@
 
     ;; Whether two lanes share a buffer, so that a pass from one to the
     ;; other would write what it reads.
-    (define (shares-a-buffer? (a SortLane) (b SortLane)) (→ Bool)
+    (define (shares-a-buffer? (a Sort-Lane) (b Sort-Lane)) (→ Bool)
       (let ((ids (lambda (lane) (list (● lane keys id) (● lane values id)))))
         (any? (lambda (id) (member? id (ids b))) (ids a))))
 
-    (define (count-buffer (gpu Gpu) (label String) (count I64)) (→ GpuBuffer)
+    (define (count-buffer (gpu Gpu) (label String) (count I64)) (→ Gpu-Buffer)
       (let ((buffer (u32-buffer gpu (string-append label "/count") 1)))
         ((● gpu write-buffer)
          buffer
          0
-         (pod-bytes count-shape (new SortCount (count (i64->i32 count)))))
+         (pod-bytes count-shape (new Sort-Count (count (i64->i32 count)))))
         buffer))
 
-    (define (sort-pipeline (gpu Gpu) (module GpuShaderModule) (entry String))
-      (→ GpuComputePipeline)
-      ((● gpu create-compute-pipeline) (new ComputePipelineDescriptor
+    (define (sort-pipeline (gpu Gpu) (module Gpu-Shader-Module) (entry String))
+      (→ Gpu-Compute-Pipeline)
+      ((● gpu create-compute-pipeline) (new Compute-Pipeline-Descriptor
                                          (label (string-append "radix-sort/" entry))
                                          (module module)
                                          (entry entry))))
 
-    (define (u32-buffer (gpu Gpu) (label String) (count I64)) (→ GpuBuffer)
-      ((● gpu create-buffer) (new BufferDescriptor
+    (define (u32-buffer (gpu Gpu) (label String) (count I64)) (→ Gpu-Buffer)
+      ((● gpu create-buffer) (new Buffer-Descriptor
                                (label label)
                                (size (i64->i32 (* 4 count)))
-                               (usage (list (Storage) (CopySrc) (CopyDst))))))
+                               (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    (define (pass-uniform (gpu Gpu) (label String) (shift I64) (count I64)) (→ GpuBuffer)
-      (let ((uniform ((● gpu create-buffer) (new BufferDescriptor
+    (define (pass-uniform (gpu Gpu) (label String) (shift I64) (count I64)) (→ Gpu-Buffer)
+      (let ((uniform ((● gpu create-buffer) (new Buffer-Descriptor
                                               (label (string-append label "/pass"))
                                               (size 16)
-                                              (usage (list (Uniform) (CopyDst)))))))
+                                              (usage (list (Uniform) (Copy-Dst)))))))
         ((● gpu write-buffer) uniform
          0
-         (pod-bytes pass-shape (new SortPass (shift (i64->i32 shift)) (capacity (i64->i32 count)))))
+         (pod-bytes pass-shape
+                    (new Sort-Pass (shift (i64->i32 shift)) (capacity (i64->i32 count)))))
         uniform))
 
     ;; A pass from the lane `from` to the lane `to`.
@@ -203,35 +204,35 @@
     (define (step (gpu Gpu)
                   (label String)
                   (sorter Sorter)
-                  (uniform GpuBuffer)
-                  (from SortLane)
-                  (to SortLane))
+                  (uniform Gpu-Buffer)
+                  (from Sort-Lane)
+                  (to Sort-Lane))
       (→ Step)
       (new Step
         (uniform uniform)
         (count-group (sort-group gpu label
                                  (● sorter count-pipeline)
-                                 (list (BufferEntry 0 uniform 0 0)
-                                       (BufferEntry 1 (● from keys) 0 0)
-                                       (BufferEntry 3 (● sorter counts) 0 0)
-                                       (BufferEntry 6 (● sorter counting) 0 0))))
+                                 (list (Buffer-Entry 0 uniform 0 0)
+                                       (Buffer-Entry 1 (● from keys) 0 0)
+                                       (Buffer-Entry 3 (● sorter counts) 0 0)
+                                       (Buffer-Entry 6 (● sorter counting) 0 0))))
         (scatter-group (sort-group gpu label
                                    (● sorter scatter-pipeline)
-                                   (list (BufferEntry 0 uniform 0 0)
-                                         (BufferEntry 1 (● from keys) 0 0)
-                                         (BufferEntry 2 (● from values) 0 0)
-                                         (BufferEntry 3 (● sorter counts) 0 0)
-                                         (BufferEntry 4 (● to keys) 0 0)
-                                         (BufferEntry 5 (● to values) 0 0)
-                                         (BufferEntry 6 (● sorter counting) 0 0))))))
+                                   (list (Buffer-Entry 0 uniform 0 0)
+                                         (Buffer-Entry 1 (● from keys) 0 0)
+                                         (Buffer-Entry 2 (● from values) 0 0)
+                                         (Buffer-Entry 3 (● sorter counts) 0 0)
+                                         (Buffer-Entry 4 (● to keys) 0 0)
+                                         (Buffer-Entry 5 (● to values) 0 0)
+                                         (Buffer-Entry 6 (● sorter counting) 0 0))))))
 
     (define (sort-group (gpu Gpu) (label String)
-                        (pipeline GpuComputePipeline)
-                        (entries (List BindGroupEntry)))
-      (→ GpuBindGroup)
-      ((● gpu create-bind-group) (new BindGroupDescriptor
+                        (pipeline Gpu-Compute-Pipeline)
+                        (entries (List Bind-Group-Entry)))
+      (→ Gpu-Bind-Group)
+      ((● gpu create-bind-group) (new Bind-Group-Descriptor
                                    (label (string-append "radix-sort/" label))
-                                   (pipeline (ComputePipeline pipeline))
+                                   (pipeline (Compute-Pipeline pipeline))
                                    (group 0)
                                    (entries entries))))
 
@@ -239,7 +240,7 @@
 
     ;; Each pass: count, scan the counts, scatter.
 
-    (define (dispatch-sort (gpu Gpu) (pass GpuComputePass) (sorter Sorter)) (→ Unit)
+    (define (dispatch-sort (gpu Gpu) (pass Gpu-Compute-Pass) (sorter Sorter)) (→ Unit)
       (for-each (lambda (step)
                   (dispatch-blocks gpu pass (● sorter count-pipeline) (● step count-group) sorter)
                   (dispatch-scan gpu pass (● sorter scan))
@@ -250,9 +251,9 @@
                                    sorter))
                 (● sorter steps)))
 
-    (define (dispatch-blocks (gpu Gpu) (pass GpuComputePass)
-                             (pipeline GpuComputePipeline)
-                             (group GpuBindGroup)
+    (define (dispatch-blocks (gpu Gpu) (pass Gpu-Compute-Pass)
+                             (pipeline Gpu-Compute-Pipeline)
+                             (group Gpu-Bind-Group)
                              (sorter Sorter))
       (→ Unit)
       ((● gpu set-compute-pipeline) pass pipeline)
@@ -264,20 +265,20 @@
     (define (release-sorter (gpu Gpu) (sorter Sorter)) (→ Unit)
       (release-scan gpu (● sorter scan))
       (for-each (lambda (step)
-                  ((● gpu destroy) (BufferObject (● step uniform)))
-                  ((● gpu destroy) (BindGroupObject (● step count-group)))
-                  ((● gpu destroy) (BindGroupObject (● step scatter-group))))
+                  ((● gpu destroy) (Buffer-Object (● step uniform)))
+                  ((● gpu destroy) (Bind-Group-Object (● step count-group)))
+                  ((● gpu destroy) (Bind-Group-Object (● step scatter-group))))
                 (● sorter steps))
-      (when (● sorter own-count) ((● gpu destroy) (BufferObject (● sorter counting))))
+      (when (● sorter own-count) ((● gpu destroy) (Buffer-Object (● sorter counting))))
       (match (● sorter spare)
         ((Some lane)
-         ((● gpu destroy) (BufferObject (● lane keys)))
-         ((● gpu destroy) (BufferObject (● lane values))))
+         ((● gpu destroy) (Buffer-Object (● lane keys)))
+         ((● gpu destroy) (Buffer-Object (● lane values))))
         ((None) (unit)))
       (for-each (lambda (object) ((● gpu destroy) object))
-                (list (BufferObject (● sorter counts))
-                      (ComputePipelineObject (● sorter count-pipeline))
-                      (ComputePipelineObject (● sorter scatter-pipeline))
-                      (ModuleObject (● sorter module)))))
+                (list (Buffer-Object (● sorter counts))
+                      (Compute-Pipeline-Object (● sorter count-pipeline))
+                      (Compute-Pipeline-Object (● sorter scatter-pipeline))
+                      (Module-Object (● sorter module)))))
 
     ))

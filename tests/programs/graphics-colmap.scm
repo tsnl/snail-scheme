@@ -68,7 +68,7 @@
 
 (define (numbers (values (List F64))) (→ String) (string-join (map f64->string values) " "))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (match (read-cameras cameras)
     ((Ok read)
      (for-each (lambda (c)
@@ -135,7 +135,7 @@
 
 ;; ---- Refusals ----
 
-(define (refusal (result (Result (List ColmapCamera) String))) (→ String)
+(define (refusal (result (Result (List Colmap-Camera) String))) (→ String)
   (match result
     ((Ok _) "read")
     ((Err why) why)))

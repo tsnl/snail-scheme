@@ -14,7 +14,7 @@
             (and (< end (string-length query))
                  (trace-query? (substring query (+ end 1) (string-length query)))))))
     ;; Where the page's renderer records, when its address asks it to.
-    (define (page-recording (fetch Fetch) (files FilePicker)) (→ (Option OutputPort))
+    (define (page-recording (fetch Fetch) (files File-Picker)) (→ (Option Output-Port))
       (let* ((url ((● fetch page-address)))
              (base (match (string-index url #\#) ((Some n) (substring url 0 n)) (_ url)))
              (on (match (string-index base #\?)

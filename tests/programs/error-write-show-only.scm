@@ -9,6 +9,6 @@
   (define (show (value Presented)) (→ String)
     "presentation"))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write out (new Presented))
   (unit))

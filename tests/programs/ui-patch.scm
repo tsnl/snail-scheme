@@ -39,7 +39,7 @@
                               (if (= step 0) (list (Attr "class" "first")) (Nil))
                               (list (Text (if (= step 0) "zero" "one")))))
                  (if (>= step 2) (Element "em" (Nil) (list (Text "tail"))) (Text "tail"))
-                 (Element "input" (if (= step 0) (list (FlagProperty "disabled" #t)) (Nil)) (Nil))
+                 (Element "input" (if (= step 0) (list (Flag-Property "disabled" #t)) (Nil)) (Nil))
                  (Element "ul" (Nil) (map item (items step))))))
 
 (define (items (step I64)) (→ (List String))
@@ -51,7 +51,7 @@
 (define (item (name String)) (→ (Html Msg))
   (Element "li" (list (Keyed name)) (list (Text name))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (dispatch
    (lambda ()
      (let ((result (with-memory-dom (list (Fire "next" "click" no-event)

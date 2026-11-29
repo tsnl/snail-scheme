@@ -25,7 +25,7 @@
                                 (fallback Syntax))
       (→ (List Syntax))
       (list (form "define"
-                  (list (form name (list (form "key" (list (SymbolSyntax "String")))))
+                  (list (form name (list (form "key" (list (Symbol-Syntax "String")))))
                         (form "→" (list result))
                         (form "cond"
                               (append (map lookup-clause entries)
@@ -33,8 +33,8 @@
 
     ;; `((string=? key "K") VALUE)`.
     (define (lookup-clause (entry (Pair String Syntax))) (→ Syntax)
-      (ListSyntax
-       (list (form "string=?" (list (SymbolSyntax "key") (StringSyntax (● entry first))))
+      (List-Syntax
+       (list (form "string=?" (list (Symbol-Syntax "key") (String-Syntax (● entry first))))
              (● entry second))))
 
     ;; ---- Images ----
@@ -48,7 +48,7 @@
                       (list "art")
                       (list (list "snail" "core" "base") (list "snail" "shell" "graphics" "atlas"))
                       (append
-                       (lookup-definitions "art" (form "Option" (list (SymbolSyntax "Source")))
+                       (lookup-definitions "art" (form "Option" (list (Symbol-Syntax "Source")))
                                            (map-indexed
                                             (lambda (index path) (art-entry first-key index path))
                                             paths)
@@ -62,22 +62,22 @@
       (new Pair (first path)
            (second (form "Some"
                          (list (form "new"
-                                     (list (SymbolSyntax "Source")
+                                     (list (Symbol-Syntax "Source")
                                            (form "key"
-                                                 (list (IntegerSyntax (+ (i32->i64 first-key)
-                                                                         index))))
+                                                 (list (Integer-Syntax (+ (i32->i64 first-key)
+                                                                          index))))
                                            (form "bytes" (list (image-name index))))))))))
 
     (define (image-name (index I64)) (→ Syntax)
-      (SymbolSyntax (string-append "image-" (show index))))
+      (Symbol-Syntax (string-append "image-" (show index))))
 
     ;; An image is a thunk of its bytes, so they are copied out of their
     ;; data segment only when the host asks for them.
     (define (image-definitions (fs Fs) (index I64) (path String)) (→ (List Syntax))
       (list (form "define"
-                  (list (ListSyntax (list (image-name index)))
-                        (form "→" (list (SymbolSyntax "Bytes")))
-                        (BytesSyntax (read-bytes fs path))))))
+                  (list (List-Syntax (list (image-name index)))
+                        (form "→" (list (Symbol-Syntax "Bytes")))
+                        (Bytes-Syntax (read-bytes fs path))))))
 
     ;; ---- Palettes ----
 
@@ -88,7 +88,7 @@
     (define (ramps-library (name (List String)) (json Bytes)) (→ Syntax)
       (library-syntax name (list "ramp") (list (list "snail" "core" "base"))
                       (lookup-definitions "ramp"
-                                          (form "List" (list (SymbolSyntax "I32")))
+                                          (form "List" (list (Symbol-Syntax "I32")))
                                           (map ramp-entry (json-ramps (palette-text json)))
                                           (form "Nil" (Nil)))))
 
@@ -101,7 +101,8 @@
     (define (ramp-entry (ramp (Pair String (List I32)))) (→ (Pair String Syntax))
       (new Pair (first (● ramp first))
            (second (form "list"
-                         (map (lambda (color) (IntegerSyntax (i32->i64 color))) (● ramp second))))))
+                         (map (lambda (color) (Integer-Syntax (i32->i64 color)))
+                              (● ramp second))))))
 
     ;; The quoted strings of the file in order: each key is followed by its
     ;; colors, so a string that is not a color starts the next ramp.

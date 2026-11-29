@@ -7,7 +7,7 @@
  (snail shell graphics pod))
 
 ;; An F32 after a vec3f shares its 16 bytes; the next vec4f aligns to 16.
-(record Sun-light
+(record Sun-Light
   ((direction Vec3f)
    (intensity F32)
    (color Vec4f))
@@ -17,7 +17,7 @@
 ;; The nested type and the field use their WGSL spellings in the declaration.
 (record Scene
   ((count I32)
-   (sun Sun-light)
+   (sun Sun-Light)
    (exposure-bias F32))
   (deriving Pod))
 
@@ -40,7 +40,7 @@
                     (● layout fields))
                " "))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   ((● out write-string) (declarations scene-shape))
   (write-line out (string-append "scene: size "
                                  (show (● scene-shape layout size))
@@ -57,7 +57,7 @@
                                              (show (● attribute location))
                                              " at "
                                              (show (● attribute offset)))))
-            (● (vertex-layout vertex-shape (PerVertex) 0) attributes))
+            (● (vertex-layout vertex-shape (Per-Vertex) 0) attributes))
   (write-line out (bytes-text (pack vertex-shape (list (new Vertex
                                                          (position
                                                           (new Vec3f (x 1.0) (y 2.0) (z -1.0)))
@@ -65,7 +65,7 @@
                                                          (material 258))))))
   (write-line out (show (array-length (pod-bytes scene-shape (new Scene
                                                                (count 1)
-                                                               (sun (new Sun-light
+                                                               (sun (new Sun-Light
                                                                       (direction (new Vec3f
                                                                                    (x 0.0)
                                                                                    (y 1.0)

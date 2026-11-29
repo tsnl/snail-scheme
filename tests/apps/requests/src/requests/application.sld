@@ -104,7 +104,7 @@
 
     ;; The page runs over the save itself, so a page started again has no
     ;; request outstanding.
-    (define (run-requests (dom Dom) (fetch Fetch) (events Events) (storage PageStorage))
+    (define (run-requests (dom Dom) (fetch Fetch) (events Events) (storage Page-Storage))
       (→ Unit)
       (run-page events storage (lambda () (new Save (display (Showing "idle")) (clicks 0)))
                 serialize
@@ -116,7 +116,7 @@
              (dom Dom)
              (fetch Fetch)
              (events Events)
-             (storage PageStorage)
+             (storage Page-Storage)
              (saved Save)
              (checkpoint (Fn Save → Unit)))
       (→ Unit)

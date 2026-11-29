@@ -43,9 +43,9 @@
    (snail shell graphics gltf)
    (only (snail shell graphics animation) v4)
    (only (snail shell game rigid-body) V3 v3)
-   (only (snail shell graphics raster) Camera3D camera-3d Pinhole Parallel)
+   (only (snail shell graphics raster) Camera-3D camera-3d Pinhole Parallel)
    (only (snail shell graphics passes) Neutral)
-   (only (snail shell graphics forward scene) MaterialFrame)
+   (only (snail shell graphics forward scene) Material-Frame)
    (only (snail shell graphics forward bake) bake-environment)
    (prefix (snail shell graphics renderer) api:))
   (begin
@@ -126,20 +126,20 @@
     ;; together.
     (record Shapes
       ((paints I64)
-       (palette (api:Handle api:PaletteResource))
-       (meshes (List (api:Handle api:MeshResource)))))
+       (palette (api:Handle api:Palette-Resource))
+       (meshes (List (api:Handle api:Mesh-Resource)))))
     ;; The recording asked for; the renderer, made with the first frame; the
     ;; sky baked for a background and an ambient light; the paints seen, by
     ;; key and in order; the shapes; and the batches kept.
     (record Drawing
-      ((recording (Option OutputPort))
+      ((recording (Option Output-Port))
        (renderer (Option api:Renderer))
        (sky (Option (Pair (Pair I32 F32) (api:Handle api:Sky))))
        (paints (Table I64))
        (seen (List Paint))
        (shapes (Option Shapes))
        (kept (List Kept))))
-    (define (start-drawing (recording (Option OutputPort))) (→ Drawing)
+    (define (start-drawing (recording (Option Output-Port))) (→ Drawing)
       (new Drawing
         (recording recording)
         (renderer (None))
@@ -221,21 +221,21 @@
          (max 1 (min levels (f64->i64 (round (* (f32->f64 o) (i64->f64 levels)))))))))
     (define (channel (color I32) (shift I32)) (→ F32)
       (/ (i32->f32 (i32-and (i32-shift-right/logical color shift) 255)) 255.0))
-    (define (look (p Paint) (opacity F32)) (→ MaterialFrame)
+    (define (look (p Paint) (opacity F32)) (→ Material-Frame)
       (let ((c (● p color)))
-        (new MaterialFrame
+        (new Material-Frame
           (tint (v4 (channel c 16) (channel c 8) (channel c 0) opacity))
           (region (v4 0.0 0.0 1.0 1.0))
           (light (v4 (● p glow) 0.0 0.0 0.0)))))
     ;; Every paint opaque, then at each opacity: paint p at level l is frame
     ;; l·P + p, P being how many paints there are.
-    (define (looks (paints (List Paint))) (→ (List MaterialFrame))
+    (define (looks (paints (List Paint))) (→ (List Material-Frame))
       (concatenate (map (lambda (l)
                           (map
                            (lambda (p) (look p (if (= l 0) 1.0 (/ (i64->f32 l) (i64->f32 levels)))))
                            paints))
                         (iota (+ 1 levels)))))
-    (define (matte (alpha AlphaMode) (both Bool)) (→ Material)
+    (define (matte (alpha Alpha-Mode) (both Bool)) (→ Material)
       (new Material
         (occlusion-texture -1)
         (occlusion-strength 1.0)
@@ -251,14 +251,14 @@
         (water #f) (subsurface 0.0) (diffuse-transmission 0.0) (fiber-anisotropy 0.0)))
     (define materials
       (→ (List Material))
-      (list (matte (OpaqueMaterial) #t) (matte (BlendedMaterial) #f)))
+      (list (matte (Opaque-Material) #t) (matte (Blended-Material) #f)))
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
       (string-append (show shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
     (define (make-shapes (r api:Renderer) (paints (List Paint))) (→ Shapes)
       (let* ((table (looks paints))
              (palette
-              (api:create-palette! r (new api:PaletteSource (materials materials) (images (Nil))
+              (api:create-palette! r (new api:Palette-Source (materials materials) (images (Nil))
                                           (frames (list table table)))))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (meshes (concatenate
@@ -333,7 +333,7 @@
                  (frames (map (lambda (it) (+ base (● it paint))) (● pair second)))))
              (● k shapes))))
     (define (vec3f (v Vec3)) (→ Vec3f) (new Vec3f (x (● v x)) (y (● v y)) (z (● v z))))
-    (define (frame-camera (frame Frame) (width I32) (height I32)) (→ Camera3D)
+    (define (frame-camera (frame Frame) (width I32) (height I32)) (→ Camera-3D)
       (let ((view (● frame camera)))
         (camera-3d (vec3f (● view eye))
                    (vec3f (● view target))
@@ -342,11 +342,11 @@
                      ((Orthographic height) (Parallel (f32->f64 height))))
                    (/ (i32->f64 width) (i32->f64 (max 1 height))))))
     ;; The renderer's frame of a view, its batches kept or placed again.
-    (define (renderer-frame! (d Drawing) (frame Frame) (w I32) (h I32)) (→ api:RendererFrame)
+    (define (renderer-frame! (d Drawing) (frame Frame) (w I32) (h I32)) (→ api:Renderer-Frame)
       (let* ((kept (map (lambda (batch) (kept! d batch)) (● frame batches)))
              (paints (length (● d seen))))
         (set! (● d kept) kept)
-        (api:RendererFrame-shining-set
+        (api:Renderer-Frame-shining-set
          (api:renderer-frame (frame-camera frame w h) w h 1 1.0 (Neutral) "sky"
                              (concatenate (map (lambda (pair)
                                                  (batch-draws (● pair second)

@@ -88,7 +88,7 @@
 (define (cell-text (cell Cell)) (→ String)
   (string-append (show (● cell x)) "." (show (● cell y))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let ()
     (define start (new Played (world (new-world 3)) (journal (Nil))))

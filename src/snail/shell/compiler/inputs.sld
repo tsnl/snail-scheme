@@ -37,11 +37,11 @@
     ;; after the call runs: the entry point's boundary takes the request
     ;; and hands it to its caller.
 
-    (define (request-input (request CompilerRequest)) (→ A) (∀ (A))
+    (define (request-input (request Compiler-Request)) (→ A) (∀ (A))
       (stop (Requested request)))
 
     (define (quoted (text String)) (→ String)
-      (datum->string (DString text)))
+      (datum->string (D-String text)))
 
     ;; ---- Producer programs ----
 
@@ -66,7 +66,7 @@
         (if (file-exists? fs output)
             (read-bytes fs output)
             (begin (print-producer fs (string-append directory "/" key ".scm") loading forms)
-                   (request-input (GenerateInput key))))))
+                   (request-input (Generate-Input key))))))
 
     ;; Prints the producer `forms` as the program at `path`, beginning with
     ;; the libraries `loading` when it was reached.
@@ -106,7 +106,7 @@
 
     (define (loading-key (key Syntax)) (→ String)
       (match key
-        ((Atom (DString text) _) text)
+        ((Atom (D-String text) _) text)
         (_ (compile-error (syntax-loc key) "expected a library key string"))))
 
     )

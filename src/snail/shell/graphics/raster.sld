@@ -1,15 +1,15 @@
-;; What every rasterizing pass shares: cameras, whose uniform the shaders
-;; read as `Camera3D`, and `Plane`, a texture with the view passes draw to
-;; and read.
+;; What every rasterizing pass shares: cameras, `Camera-3D`, whose uniform
+;; the shaders read as the struct `Camera3D`, and `Plane`, a texture with the
+;; view passes draw to and read.
 (define-library (snail shell graphics raster)
   (export
    Lens
    Pinhole
-   PinholeRange
+   Pinhole-Range
    Parallel
-   Camera3D
-   Camera3D-view-projection-set Camera3D-inverse-set
-   Camera3D-scene-time-set
+   Camera-3D
+   Camera-3D-view-projection-set Camera-3D-inverse-set
+   Camera-3D-scene-time-set
    camera-3d
    Plane
    make-plane
@@ -28,12 +28,12 @@
     ;; world units a parallel one shows up the screen.
     (enum Lens
       (Pinhole ((fov F64)))
-      (PinholeRange ((fov F64) (near F64) (far F64)))
+      (Pinhole-Range ((fov F64) (near F64) (far F64)))
       (Parallel ((height F64))))
 
     ;; The view-projection and its inverse, the eye with 1 in w for a
     ;; parallel lens, the direction it looks, and the scene's time.
-    (record Camera3D
+    (record Camera-3D
       ((view-projection Mat4x4f)
        (inverse Mat4x4f)
        (eye Vec4f)
@@ -44,7 +44,7 @@
     ;; Matrices here are 16 numbers, column by column.
 
     (define (camera-3d (eye Vec3f) (target Vec3f) (lens Lens) (aspect F64))
-      (→ Camera3D)
+      (→ Camera-3D)
       (let* ((e (vec eye))
              (forward (normalized (minus (vec target) e)))
              (projection (projected lens aspect (length-of (minus (vec target) e))))
@@ -54,7 +54,7 @@
                              (y (f64->f32 (list-ref forward 1)))
                              (z (f64->f32 (list-ref forward 2)))
                              (w 0.0))))
-        (new Camera3D
+        (new Camera-3D
           (view-projection (matrix vp))
           (inverse (matrix (multiply (● view second) (● projection second))))
           (scene-time 0.0)
@@ -98,7 +98,7 @@
     (define (projected (lens Lens) (aspect F64) (distance F64)) (→ (Pair (List F64) (List F64)))
       (match lens
         ((Pinhole fov) (perspective fov aspect 0.1 500.0))
-        ((PinholeRange fov near far) (perspective fov aspect near far))
+        ((Pinhole-Range fov near far) (perspective fov aspect near far))
         ((Parallel height)
          (let* ((y (/ 2.0 height))
                 (x (/ y aspect))
@@ -166,16 +166,16 @@
     ;; A target and the view the passes draw to and read. The two are made
     ;; together and let go together, so no view outlives its texture.
     (record Plane
-      ((texture GpuTexture)
-       (view GpuTextureView)))
+      ((texture Gpu-Texture)
+       (view Gpu-Texture-View)))
 
     (define (make-plane (gpu Gpu) (label String)
                         (width I32)
                         (height I32)
-                        (format TextureFormat)
-                        (usage (List TextureUsage)))
+                        (format Texture-Format)
+                        (usage (List Texture-Usage)))
       (→ Plane)
-      (let ((texture ((● gpu create-texture) (new TextureDescriptor
+      (let ((texture ((● gpu create-texture) (new Texture-Descriptor
                                                (label label)
                                                (width (max 1 width))
                                                (height (max 1 height))
@@ -186,5 +186,5 @@
         (new Plane (texture texture) (view (view-of gpu texture 1)))))
 
     (define (release-plane (gpu Gpu) (plane Plane)) (→ Unit)
-      ((● gpu destroy) (ViewObject (● plane view)))
-      ((● gpu destroy) (TextureObject (● plane texture))))))
+      ((● gpu destroy) (View-Object (● plane view)))
+      ((● gpu destroy) (Texture-Object (● plane texture))))))

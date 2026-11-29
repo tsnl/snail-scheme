@@ -6,7 +6,7 @@ Scalars are `U8`, `I32`, `I64`, `F32`, `F64`, `Bool`, `Char` and `Unit`.
 `Any` explicitly packages an eligible value; `downcast` attempts to recover its
 exact type ([explicit Any](#explicit-any)).
 `String` is a sequence of Unicode scalars. `(Array T)` has a fixed runtime
-length and mutable elements. Besides it there is only `(ConstantArray T)`, a
+length and mutable elements. Besides it there is only `(Constant-Array T)`, a
 table of scalars nothing can write ([below](#constant-arrays)); there is no
 `MutArray`, type-level lengths or dependent types.
 Primitives occupy unboxed slots; records, enum cases and nested arrays occupy
@@ -87,14 +87,14 @@ not decide its exported definitions' types.
 
 `(constant-array TYPE (VALUE ...))` is a table of literals of a scalar type,
 `U8`, `I32`, `I64`, `Bool` or `Char`, each checked against it
-where it is written. Its type is `(ConstantArray TYPE)`, which has no setter,
+where it is written. Its type is `(Constant-Array TYPE)`, which has no setter,
 so the table is built once in its module, when a use first reaches it, and
 every use shares it. `constant-array-ref` and `constant-array-length` read
 it as `array-ref` and `array-length` read an array, and
 `constant-array->array` copies it into an array of its own.
 
 ```scheme
-(define powers (→ (ConstantArray I32)) (constant-array I32 (1 10 100 1000)))
+(define powers (→ (Constant-Array I32)) (constant-array I32 (1 10 100 1000)))
 (constant-array-ref powers 2) ; 100
 ```
 
@@ -240,7 +240,7 @@ Arithmetic and comparison are the classes `Num`, `Ord`, `Integral` and
 
 `Repr` is a class with one type parameter: `(Repr T)` supplies
 `(repr value) → String`. `(snail core io)`'s `write` prints that
-representation to an `OutputPort`. Records and enums can generate instances
+representation to an `Output-Port`. Records and enums can generate instances
 with `(deriving Repr)`; see [ports](../libraries/core.md#ports).
 
 ## What a call may do

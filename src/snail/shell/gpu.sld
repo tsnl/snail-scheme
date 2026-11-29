@@ -29,96 +29,96 @@
 (define-library (snail shell gpu)
   (export
    Gpu
-   GpuPipelineLayout
-   PipelineLayoutObject
-   BindingKind
-   UniformBinding
-   ReadStorage
-   FilterSampler
-   FloatTexture
-   CubeTexture
-   DepthArray
-   UnfilterableTexture
+   Gpu-Pipeline-Layout
+   Pipeline-Layout-Object
+   Binding-Kind
+   Uniform-Binding
+   Read-Storage
+   Filter-Sampler
+   Float-Texture
+   Cube-Texture
+   Depth-Array
+   Unfilterable-Texture
    layout-binding-fields
-   GpuBuffer
-   GpuTexture
-   GpuTextureView
-   GpuSampler
-   GpuShaderModule
-   GpuRenderPipeline
-   GpuComputePipeline
-   GpuPipeline
-   RenderPipeline
-   ComputePipeline
-   GpuBindGroup
-   GpuCommandEncoder
-   GpuRenderPass
-   GpuComputePass
-   GpuCommandBuffer
-   GpuQuerySet
-   GpuObject
-   BufferObject
-   TextureObject
-   ViewObject
-   SamplerObject
-   ModuleObject
-   PipelineObject
-   ComputePipelineObject
-   BindGroupObject
-   QuerySetObject
+   Gpu-Buffer
+   Gpu-Texture
+   Gpu-Texture-View
+   Gpu-Sampler
+   Gpu-Shader-Module
+   Gpu-Render-Pipeline
+   Gpu-Compute-Pipeline
+   Gpu-Pipeline
+   Render-Pipeline
+   Compute-Pipeline
+   Gpu-Bind-Group
+   Gpu-Command-Encoder
+   Gpu-Render-Pass
+   Gpu-Compute-Pass
+   Gpu-Command-Buffer
+   Gpu-Query-Set
+   Gpu-Object
+   Buffer-Object
+   Texture-Object
+   View-Object
+   Sampler-Object
+   Module-Object
+   Pipeline-Object
+   Compute-Pipeline-Object
+   Bind-Group-Object
+   Query-Set-Object
    Image
-   DeviceInfo
-   BufferUsage
-   MapRead
-   CopySrc
-   CopyDst
+   Device-Info
+   Buffer-Usage
+   Map-Read
+   Copy-Src
+   Copy-Dst
    Index
    Vertex
    Uniform
    Storage
    Indirect
-   QueryResolve
-   BufferDescriptor
-   QuerySetDescriptor
-   TimestampWrites
-   TextureFormat
-   R8Unorm
-   Rg8Unorm
-   Rgba8Unorm
-   Rgba8UnormSrgb
-   Bgra8Unorm
-   Bgra8UnormSrgb
-   R32Uint
-   Rgba32Uint
-   Rg16Float
-   R32Float
-   Rg32Uint
-   Rgba16Float
-   Rgba32Float
-   Rg11b10Ufloat
-   Depth24Plus
-   Depth32Float
+   Query-Resolve
+   Buffer-Descriptor
+   Query-Set-Descriptor
+   Timestamp-Writes
+   Texture-Format
+   R8-Unorm
+   Rg8-Unorm
+   Rgba8-Unorm
+   Rgba8-Unorm-Srgb
+   Bgra8-Unorm
+   Bgra8-Unorm-Srgb
+   R32-Uint
+   Rgba32-Uint
+   Rg16-Float
+   R32-Float
+   Rg32-Uint
+   Rgba16-Float
+   Rgba32-Float
+   Rg11b10-Ufloat
+   Depth24-Plus
+   Depth32-Float
    texture-format-name
    texture-format-named
-   TextureUsage
-   TextureCopySrc
-   TextureCopyDst
-   TextureBinding
-   StorageBinding
-   RenderAttachment
-   TextureDescriptor
-   TextureCopy
+   Texture-Usage
+   Texture-Copy-Src
+   Texture-Copy-Dst
+   Texture-Binding
+   Storage-Binding
+   Render-Attachment
+   Texture-Descriptor
+   Texture-Copy
    whole-texture
-   FilterMode
+   Filter-Mode
    Nearest
    Linear
-   AddressMode
-   ClampToEdge
+   Address-Mode
+   Clamp-To-Edge
    Repeat
-   MirrorRepeat
-   SamplerDescriptor
-   ShaderModuleDescriptor
-   VertexFormat
+   Mirror-Repeat
+   Sampler-Descriptor
+   Shader-Module-Descriptor
+   Vertex-Format
    Float32
    Float32x2
    Float32x3
@@ -131,82 +131,82 @@
    Sint32x2
    Sint32x4
    Unorm8x4
-   VertexAttribute
-   VertexStep
-   PerVertex
-   PerInstance
-   VertexBufferLayout
-   BlendFactor
+   Vertex-Attribute
+   Vertex-Step
+   Per-Vertex
+   Per-Instance
+   Vertex-Buffer-Layout
+   Blend-Factor
    Zero
    One
    Src
-   OneMinusSrc
-   SrcAlpha
-   OneMinusSrcAlpha
+   One-Minus-Src
+   Src-Alpha
+   One-Minus-Src-Alpha
    Dst
-   OneMinusDst
-   DstAlpha
-   OneMinusDstAlpha
-   BlendOperation
+   One-Minus-Dst
+   Dst-Alpha
+   One-Minus-Dst-Alpha
+   Blend-Operation
    Add
    Subtract
-   ReverseSubtract
+   Reverse-Subtract
    Min
    Max
-   BlendComponent
+   Blend-Component
    Blend
    over
-   ColorTarget
-   FragmentState
+   Color-Target
+   Fragment-State
    Topology
-   PointList
-   LineList
-   LineStrip
-   TriangleList
-   TriangleStrip
-   CullMode
-   CullNone
-   CullFront
-   CullBack
-   CompareFunction
-   CompareNever
-   CompareLess
-   CompareEqual
-   CompareLessEqual
-   CompareGreater
-   CompareNotEqual
-   CompareGreaterEqual
-   CompareAlways
-   DepthState
-   RenderPipelineDescriptor
-   ComputePipelineDescriptor
-   ViewDimension
-   View2d
-   View2dArray
-   ViewCube
-   TextureViewDescriptor
+   Point-List
+   Line-List
+   Line-Strip
+   Triangle-List
+   Triangle-Strip
+   Cull-Mode
+   Cull-None
+   Cull-Front
+   Cull-Back
+   Compare-Function
+   Compare-Never
+   Compare-Less
+   Compare-Equal
+   Compare-Less-Equal
+   Compare-Greater
+   Compare-Not-Equal
+   Compare-Greater-Equal
+   Compare-Always
+   Depth-State
+   Render-Pipeline-Descriptor
+   Compute-Pipeline-Descriptor
+   View-Dimension
+   View-2d
+   View-2d-Array
+   View-Cube
+   Texture-View-Descriptor
    view-of
    layer-view
    array-view
-   BindGroupEntry
-   BufferEntry
-   TextureEntry
-   SamplerEntry
-   BindGroupDescriptor
+   Bind-Group-Entry
+   Buffer-Entry
+   Texture-Entry
+   Sampler-Entry
+   Bind-Group-Descriptor
    Color
-   ColorLoad
+   Color-Load
    Clear
    Keep
-   DepthLoad
-   ClearDepth
-   KeepDepth
-   ReadOnlyDepth
-   ColorAttachment
-   DepthAttachment
-   RenderPassDescriptor
-   IndexFormat
-   Uint16Index
-   Uint32Index
+   Depth-Load
+   Clear-Depth
+   Keep-Depth
+   Read-Only-Depth
+   Color-Attachment
+   Depth-Attachment
+   Render-Pass-Descriptor
+   Index-Format
+   Uint16-Index
+   Uint32-Index
    submit-timed
    elapsed-seconds
    Field
@@ -239,246 +239,246 @@
 
     ;; Each handle is the id of an object the host holds.
 
-    (record GpuPipelineLayout
+    (record Gpu-Pipeline-Layout
       ((id I32)))
     ;; Groups list their bindings in numeric order. Uniform and read-only
     ;; storage buffers may be read by either graphics stage, as a vertex
     ;; stage reads an instance's bones. Sampled textures belong to fragments.
-    (enum BindingKind
-      (UniformBinding)
-      (FilterSampler)
-      (FloatTexture)
-      (CubeTexture)
-      (DepthArray)
-      (UnfilterableTexture)
-      (ReadStorage))
-    (define (binding-code (kind BindingKind)) (→ I32)
-      (match kind ((UniformBinding) 0) ((FilterSampler) 1) ((FloatTexture) 2)
-             ((CubeTexture) 3) ((DepthArray) 4) ((UnfilterableTexture) 5) ((ReadStorage) 6)))
-    (define (layout-binding-fields (label String) (groups (List (List BindingKind))))
+    (enum Binding-Kind
+      (Uniform-Binding)
+      (Filter-Sampler)
+      (Float-Texture)
+      (Cube-Texture)
+      (Depth-Array)
+      (Unfilterable-Texture)
+      (Read-Storage))
+    (define (binding-code (kind Binding-Kind)) (→ I32)
+      (match kind ((Uniform-Binding) 0) ((Filter-Sampler) 1) ((Float-Texture) 2)
+             ((Cube-Texture) 3) ((Depth-Array) 4) ((Unfilterable-Texture) 5) ((Read-Storage) 6)))
+    (define (layout-binding-fields (label String) (groups (List (List Binding-Kind))))
       (→ (List Field))
       (Cons (Text label) (counted groups (lambda (bindings)
                                            (counted bindings
                                                     (lambda (binding)
                                                       (list (word (binding-code binding)))))))))
-    (record GpuBuffer
+    (record Gpu-Buffer
       ((id I32)))
 
-    (record GpuTexture
+    (record Gpu-Texture
       ((id I32)))
 
-    (record GpuTextureView
+    (record Gpu-Texture-View
       ((id I32)))
 
-    (record GpuSampler
+    (record Gpu-Sampler
       ((id I32)))
 
-    (record GpuShaderModule
+    (record Gpu-Shader-Module
       ((id I32)))
 
-    (record GpuRenderPipeline
+    (record Gpu-Render-Pipeline
       ((id I32)))
 
-    (record GpuComputePipeline
+    (record Gpu-Compute-Pipeline
       ((id I32)))
 
     ;; A pipeline of either kind, whose layout a bind group takes.
-    (enum GpuPipeline
-      (RenderPipeline ((pipeline GpuRenderPipeline)))
-      (ComputePipeline ((pipeline GpuComputePipeline))))
+    (enum Gpu-Pipeline
+      (Render-Pipeline ((pipeline Gpu-Render-Pipeline)))
+      (Compute-Pipeline ((pipeline Gpu-Compute-Pipeline))))
 
-    (record GpuBindGroup
+    (record Gpu-Bind-Group
       ((id I32)))
 
-    (record GpuCommandEncoder
+    (record Gpu-Command-Encoder
       ((id I32)))
 
-    (record GpuRenderPass
+    (record Gpu-Render-Pass
       ((id I32)))
 
-    (record GpuComputePass
+    (record Gpu-Compute-Pass
       ((id I32)))
 
-    (record GpuCommandBuffer
+    (record Gpu-Command-Buffer
       ((id I32)))
 
-    (record GpuQuerySet
+    (record Gpu-Query-Set
       ((id I32)))
 
     ;; What `destroy` lets go.
-    (enum GpuObject
-      (PipelineLayoutObject ((layout GpuPipelineLayout)))
-      (BufferObject ((buffer GpuBuffer)))
-      (TextureObject ((texture GpuTexture)))
-      (ViewObject ((view GpuTextureView)))
-      (SamplerObject ((sampler GpuSampler)))
-      (ModuleObject ((module GpuShaderModule)))
-      (PipelineObject ((pipeline GpuRenderPipeline)))
-      (ComputePipelineObject ((pipeline GpuComputePipeline)))
-      (BindGroupObject ((group GpuBindGroup)))
-      (QuerySetObject ((query-set GpuQuerySet))))
+    (enum Gpu-Object
+      (Pipeline-Layout-Object ((layout Gpu-Pipeline-Layout)))
+      (Buffer-Object ((buffer Gpu-Buffer)))
+      (Texture-Object ((texture Gpu-Texture)))
+      (View-Object ((view Gpu-Texture-View)))
+      (Sampler-Object ((sampler Gpu-Sampler)))
+      (Module-Object ((module Gpu-Shader-Module)))
+      (Pipeline-Object ((pipeline Gpu-Render-Pipeline)))
+      (Compute-Pipeline-Object ((pipeline Gpu-Compute-Pipeline)))
+      (Bind-Group-Object ((group Gpu-Bind-Group)))
+      (Query-Set-Object ((query-set Gpu-Query-Set))))
 
     ;; A decoded image: an rgba8unorm texture of its size.
     (record Image
-      ((texture GpuTexture)
+      ((texture Gpu-Texture)
        (width I32)
        (height I32)))
 
     ;; The device a program was given: the canvas's preferred format, and
     ;; the optional features it has beyond the baseline.
-    (record DeviceInfo
-      ((format TextureFormat)
+    (record Device-Info
+      ((format Texture-Format)
        (features (List String))
        (storage-binding-size I32)))
 
     ;; ---- Buffers ----
 
-    (enum BufferUsage
-      (MapRead)
-      (CopySrc)
-      (CopyDst)
+    (enum Buffer-Usage
+      (Map-Read)
+      (Copy-Src)
+      (Copy-Dst)
       (Index)
       (Vertex)
       (Uniform)
       (Storage)
       (Indirect)
-      (QueryResolve))
+      (Query-Resolve))
 
     ;; A label names an object in WebGPU's messages.
-    (record BufferDescriptor
+    (record Buffer-Descriptor
       ((label String)
        (size I32)
-       (usage (List BufferUsage))))
+       (usage (List Buffer-Usage))))
 
     ;; GPUBufferUsage's bits.
 
-    (define (buffer-usage-bit (usage BufferUsage)) (→ I32)
+    (define (buffer-usage-bit (usage Buffer-Usage)) (→ I32)
       (match usage
-        ((MapRead) 1)
-        ((CopySrc) 4)
-        ((CopyDst) 8)
+        ((Map-Read) 1)
+        ((Copy-Src) 4)
+        ((Copy-Dst) 8)
         ((Index) 16)
         ((Vertex) 32)
         ((Uniform) 64)
         ((Storage) 128)
         ((Indirect) 256)
-        ((QueryResolve) 512)))
+        ((Query-Resolve) 512)))
 
-    (define (buffer-usage-bits (usages (List BufferUsage))) (→ I32)
+    (define (buffer-usage-bits (usages (List Buffer-Usage))) (→ I32)
       (fold-left i32-or 0 (map buffer-usage-bit usages)))
 
     ;; ---- Textures ----
 
-    (enum TextureFormat
-      (R8Unorm)
-      (Rg8Unorm)
-      (Rgba8Unorm)
-      (Rgba8UnormSrgb)
-      (Bgra8Unorm)
-      (Bgra8UnormSrgb)
-      (R32Uint)
-      (Rgba32Uint)
-      (Rg16Float)
-      (R32Float)
-      (Rg32Uint)
-      (Rgba16Float)
-      (Rgba32Float)
-      (Rg11b10Ufloat)
-      (Depth24Plus)
-      (Depth32Float))
+    (enum Texture-Format
+      (R8-Unorm)
+      (Rg8-Unorm)
+      (Rgba8-Unorm)
+      (Rgba8-Unorm-Srgb)
+      (Bgra8-Unorm)
+      (Bgra8-Unorm-Srgb)
+      (R32-Uint)
+      (Rgba32-Uint)
+      (Rg16-Float)
+      (R32-Float)
+      (Rg32-Uint)
+      (Rgba16-Float)
+      (Rgba32-Float)
+      (Rg11b10-Ufloat)
+      (Depth24-Plus)
+      (Depth32-Float))
 
-    (define (texture-format-name (format TextureFormat)) (→ String)
+    (define (texture-format-name (format Texture-Format)) (→ String)
       (match format
-        ((R8Unorm) "r8unorm")
-        ((Rg8Unorm) "rg8unorm")
-        ((Rgba8Unorm) "rgba8unorm")
-        ((Rgba8UnormSrgb) "rgba8unorm-srgb")
-        ((Bgra8Unorm) "bgra8unorm")
-        ((Bgra8UnormSrgb) "bgra8unorm-srgb")
-        ((R32Uint) "r32uint")
-        ((Rgba32Uint) "rgba32uint")
-        ((Rg16Float) "rg16float")
-        ((R32Float) "r32float")
-        ((Rg32Uint) "rg32uint")
-        ((Rgba16Float) "rgba16float")
-        ((Rgba32Float) "rgba32float")
-        ((Rg11b10Ufloat) "rg11b10ufloat")
-        ((Depth24Plus) "depth24plus")
-        ((Depth32Float) "depth32float")))
+        ((R8-Unorm) "r8unorm")
+        ((Rg8-Unorm) "rg8unorm")
+        ((Rgba8-Unorm) "rgba8unorm")
+        ((Rgba8-Unorm-Srgb) "rgba8unorm-srgb")
+        ((Bgra8-Unorm) "bgra8unorm")
+        ((Bgra8-Unorm-Srgb) "bgra8unorm-srgb")
+        ((R32-Uint) "r32uint")
+        ((Rgba32-Uint) "rgba32uint")
+        ((Rg16-Float) "rg16float")
+        ((R32-Float) "r32float")
+        ((Rg32-Uint) "rg32uint")
+        ((Rgba16-Float) "rgba16float")
+        ((Rgba32-Float) "rgba32float")
+        ((Rg11b10-Ufloat) "rg11b10ufloat")
+        ((Depth24-Plus) "depth24plus")
+        ((Depth32-Float) "depth32float")))
 
     ;; The canvas's preferred format is one of the two WebGPU allows.
 
-    (define (texture-format-named (name String)) (→ TextureFormat)
-      (cond ((string=? name "bgra8unorm") (Bgra8Unorm))
-            ((string=? name "rgba8unorm") (Rgba8Unorm))
+    (define (texture-format-named (name String)) (→ Texture-Format)
+      (cond ((string=? name "bgra8unorm") (Bgra8-Unorm))
+            ((string=? name "rgba8unorm") (Rgba8-Unorm))
             (else (panic (string-append "gpu: unexpected canvas format " name)))))
 
-    (enum TextureUsage
-      (TextureCopySrc)
-      (TextureCopyDst)
-      (TextureBinding)
-      (StorageBinding)
-      (RenderAttachment))
+    (enum Texture-Usage
+      (Texture-Copy-Src)
+      (Texture-Copy-Dst)
+      (Texture-Binding)
+      (Storage-Binding)
+      (Render-Attachment))
 
     ;; GPUTextureUsage's bits.
 
-    (define (texture-usage-bit (usage TextureUsage)) (→ I32)
+    (define (texture-usage-bit (usage Texture-Usage)) (→ I32)
       (match usage
-        ((TextureCopySrc) 1)
-        ((TextureCopyDst) 2)
-        ((TextureBinding) 4)
-        ((StorageBinding) 8)
-        ((RenderAttachment) 16)))
+        ((Texture-Copy-Src) 1)
+        ((Texture-Copy-Dst) 2)
+        ((Texture-Binding) 4)
+        ((Storage-Binding) 8)
+        ((Render-Attachment) 16)))
 
-    (define (texture-usage-bits (usages (List TextureUsage))) (→ I32)
+    (define (texture-usage-bits (usages (List Texture-Usage))) (→ I32)
       (fold-left i32-or 0 (map texture-usage-bit usages)))
 
     ;; A 2D texture of `layers` layers, each with `mips` levels.
-    (record TextureDescriptor
+    (record Texture-Descriptor
       ((label String)
        (width I32)
        (height I32)
        (layers I32)
        (mips I32)
-       (format TextureFormat)
-       (usage (List TextureUsage))))
+       (format Texture-Format)
+       (usage (List Texture-Usage))))
 
     ;; Where a copy starts in a texture: a level, a corner and a layer.
-    (record TextureCopy
-      ((texture GpuTexture)
+    (record Texture-Copy
+      ((texture Gpu-Texture)
        (mip I32)
        (x I32)
        (y I32)
        (layer I32)))
 
-    (define (whole-texture (texture GpuTexture)) (→ TextureCopy)
-      (new TextureCopy (texture texture) (mip 0) (x 0) (y 0) (layer 0)))
+    (define (whole-texture (texture Gpu-Texture)) (→ Texture-Copy)
+      (new Texture-Copy (texture texture) (mip 0) (x 0) (y 0) (layer 0)))
 
     ;; ---- Samplers and shaders ----
 
-    (enum FilterMode
+    (enum Filter-Mode
       (Nearest)
       (Linear))
 
-    (enum AddressMode
-      (ClampToEdge)
+    (enum Address-Mode
+      (Clamp-To-Edge)
       (Repeat)
-      (MirrorRepeat))
+      (Mirror-Repeat))
 
-    (record SamplerDescriptor
+    (record Sampler-Descriptor
       ((label String)
-       (mag-filter FilterMode)
-       (min-filter FilterMode)
-       (mipmap-filter FilterMode)
-       (address AddressMode)))
+       (mag-filter Filter-Mode)
+       (min-filter Filter-Mode)
+       (mipmap-filter Filter-Mode)
+       (address Address-Mode)))
 
-    (record ShaderModuleDescriptor
+    (record Shader-Module-Descriptor
       ((label String)
        (code String)))
 
     ;; ---- Render pipelines ----
 
-    (enum VertexFormat
+    (enum Vertex-Format
       (Float32)
       (Float32x2)
       (Float32x3)
@@ -492,123 +492,126 @@
       (Sint32x4)
       (Unorm8x4))
 
-    (record VertexAttribute
-      ((format VertexFormat)
+    (record Vertex-Attribute
+      ((format Vertex-Format)
        (offset I32)
        (location I32)))
 
-    (enum VertexStep
-      (PerVertex)
-      (PerInstance))
+    (enum Vertex-Step
+      (Per-Vertex)
+      (Per-Instance))
 
-    (record VertexBufferLayout
+    (record Vertex-Buffer-Layout
       ((stride I32)
-       (step VertexStep)
-       (attributes (List VertexAttribute))))
+       (step Vertex-Step)
+       (attributes (List Vertex-Attribute))))
 
-    (enum BlendFactor
+    (enum Blend-Factor
       (Zero)
       (One)
       (Src)
-      (OneMinusSrc)
-      (SrcAlpha)
-      (OneMinusSrcAlpha)
+      (One-Minus-Src)
+      (Src-Alpha)
+      (One-Minus-Src-Alpha)
       (Dst)
-      (OneMinusDst)
-      (DstAlpha)
-      (OneMinusDstAlpha))
+      (One-Minus-Dst)
+      (Dst-Alpha)
+      (One-Minus-Dst-Alpha))
 
-    (enum BlendOperation
+    (enum Blend-Operation
       (Add)
       (Subtract)
-      (ReverseSubtract)
+      (Reverse-Subtract)
       (Min)
       (Max))
 
-    (record BlendComponent
-      ((operation BlendOperation)
-       (source BlendFactor)
-       (destination BlendFactor)))
+    (record Blend-Component
+      ((operation Blend-Operation)
+       (source Blend-Factor)
+       (destination Blend-Factor)))
 
     (record Blend
-      ((color BlendComponent)
-       (alpha BlendComponent)))
+      ((color Blend-Component)
+       (alpha Blend-Component)))
 
     ;; The usual blend of a translucent color over what is there.
     (define over
       (new Blend
-        (color (new BlendComponent
+        (color (new Blend-Component
                  (operation (Add))
-                 (source (SrcAlpha))
-                 (destination (OneMinusSrcAlpha))))
+                 (source (Src-Alpha))
+                 (destination (One-Minus-Src-Alpha))))
         (alpha
-         (new BlendComponent (operation (Add)) (source (One)) (destination (OneMinusSrcAlpha))))))
+         (new Blend-Component
+           (operation (Add))
+           (source (One))
+           (destination (One-Minus-Src-Alpha))))))
 
-    (record ColorTarget
-      ((format TextureFormat)
+    (record Color-Target
+      ((format Texture-Format)
        (blend (Option Blend))))
 
     ;; A target that is None leaves its location without one, as WebGPU's
     ;; null target does: the shader's output there is dropped.
-    (record FragmentState
+    (record Fragment-State
       ((entry String)
-       (targets (List (Option ColorTarget)))))
+       (targets (List (Option Color-Target)))))
 
     (enum Topology
-      (PointList)
-      (LineList)
-      (LineStrip)
-      (TriangleList)
-      (TriangleStrip))
+      (Point-List)
+      (Line-List)
+      (Line-Strip)
+      (Triangle-List)
+      (Triangle-Strip))
 
-    (enum CullMode
-      (CullNone)
-      (CullFront)
-      (CullBack))
+    (enum Cull-Mode
+      (Cull-None)
+      (Cull-Front)
+      (Cull-Back))
 
-    (enum CompareFunction
-      (CompareNever)
-      (CompareLess)
-      (CompareEqual)
-      (CompareLessEqual)
-      (CompareGreater)
-      (CompareNotEqual)
-      (CompareGreaterEqual)
-      (CompareAlways))
+    (enum Compare-Function
+      (Compare-Never)
+      (Compare-Less)
+      (Compare-Equal)
+      (Compare-Less-Equal)
+      (Compare-Greater)
+      (Compare-Not-Equal)
+      (Compare-Greater-Equal)
+      (Compare-Always))
 
-    (record DepthState
-      ((format TextureFormat)
+    (record Depth-State
+      ((format Texture-Format)
        (write Bool)
-       (compare CompareFunction)))
+       (compare Compare-Function)))
 
     ;; A pipeline's layout is WebGPU's "auto": its bind groups are made
     ;; against it, by group index.
-    (record RenderPipelineDescriptor
+    (record Render-Pipeline-Descriptor
       ((label String)
-       (module GpuShaderModule)
+       (module Gpu-Shader-Module)
        (vertex-entry String)
-       (buffers (List VertexBufferLayout))
-       (fragment (Option FragmentState))
+       (buffers (List Vertex-Buffer-Layout))
+       (fragment (Option Fragment-State))
        (topology Topology)
-       (cull CullMode)
-       (depth (Option DepthState))))
+       (cull Cull-Mode)
+       (depth (Option Depth-State))))
 
     ;; A compute pipeline: its module's entry point, with an "auto" layout.
-    (record ComputePipelineDescriptor
+    (record Compute-Pipeline-Descriptor
       ((label String)
-       (module GpuShaderModule)
+       (module Gpu-Shader-Module)
        (entry String)))
 
     ;; ---- Bind groups ----
 
-    (enum ViewDimension
-      (View2d)
-      (View2dArray) (ViewCube))
+    (enum View-Dimension
+      (View-2d)
+      (View-2d-Array) (View-Cube))
 
     ;; A view of some of a texture's levels and layers; `layers` 0 is every
     ;; layer from `base-layer` on.
-    (record TextureViewDescriptor
-      ((dimension ViewDimension)
+    (record Texture-View-Descriptor
+      ((dimension View-Dimension)
        (base-mip I32)
        (mips I32)
        (base-layer I32)
@@ -616,10 +619,10 @@
 
     ;; A view of the first `mips` levels of layer 0.
 
-    (define (view-of (gpu Gpu) (texture GpuTexture) (mips I32)) (→ GpuTextureView)
+    (define (view-of (gpu Gpu) (texture Gpu-Texture) (mips I32)) (→ Gpu-Texture-View)
       ((● gpu create-view) texture
-       (new TextureViewDescriptor
-         (dimension (View2d))
+       (new Texture-View-Descriptor
+         (dimension (View-2d))
          (base-mip 0)
          (mips mips)
          (base-layer 0)
@@ -627,35 +630,35 @@
 
     ;; A texture's whole array, at its first level.
 
-    (define (array-view (gpu Gpu) (texture GpuTexture)) (→ GpuTextureView)
+    (define (array-view (gpu Gpu) (texture Gpu-Texture)) (→ Gpu-Texture-View)
       ((● gpu create-view) texture
-       (new TextureViewDescriptor
-         (dimension (View2dArray))
+       (new Texture-View-Descriptor
+         (dimension (View-2d-Array))
          (base-mip 0)
          (mips 1)
          (base-layer 0)
          (layers 0))))
 
-    (define (layer-view (gpu Gpu) (texture GpuTexture) (layer I32)) (→ GpuTextureView)
+    (define (layer-view (gpu Gpu) (texture Gpu-Texture) (layer I32)) (→ Gpu-Texture-View)
       ((● gpu create-view) texture
-       (new TextureViewDescriptor
-         (dimension (View2d))
+       (new Texture-View-Descriptor
+         (dimension (View-2d))
          (base-mip 0)
          (mips 1)
          (base-layer layer)
          (layers 1))))
 
     ;; A buffer's size 0 binds the rest of it.
-    (enum BindGroupEntry
-      (BufferEntry ((binding I32) (buffer GpuBuffer) (offset I32) (size I32)))
-      (TextureEntry ((binding I32) (view GpuTextureView)))
-      (SamplerEntry ((binding I32) (sampler GpuSampler))))
+    (enum Bind-Group-Entry
+      (Buffer-Entry ((binding I32) (buffer Gpu-Buffer) (offset I32) (size I32)))
+      (Texture-Entry ((binding I32) (view Gpu-Texture-View)))
+      (Sampler-Entry ((binding I32) (sampler Gpu-Sampler))))
 
-    (record BindGroupDescriptor
+    (record Bind-Group-Descriptor
       ((label String)
-       (pipeline GpuPipeline)
+       (pipeline Gpu-Pipeline)
        (group I32)
-       (entries (List BindGroupEntry))))
+       (entries (List Bind-Group-Entry))))
 
     ;; ---- Render passes ----
 
@@ -665,83 +668,83 @@
        (blue F64)
        (alpha F64)))
 
-    (enum ColorLoad
+    (enum Color-Load
       (Clear ((color Color)))
       (Keep))
 
     ;; A read-only depth attachment neither loads nor stores, and its
     ;; attachment's `store` is ignored: the pass tests against it and may
     ;; sample it as a texture too.
-    (enum DepthLoad
-      (ClearDepth ((depth F64)))
-      (KeepDepth)
-      (ReadOnlyDepth))
+    (enum Depth-Load
+      (Clear-Depth ((depth F64)))
+      (Keep-Depth)
+      (Read-Only-Depth))
 
-    (record ColorAttachment
-      ((resolve (Option GpuTextureView))
-       (view GpuTextureView)
-       (load ColorLoad)
+    (record Color-Attachment
+      ((resolve (Option Gpu-Texture-View))
+       (view Gpu-Texture-View)
+       (load Color-Load)
        (store Bool)))
 
-    (record DepthAttachment
-      ((view GpuTextureView)
-       (load DepthLoad)
+    (record Depth-Attachment
+      ((view Gpu-Texture-View)
+       (load Depth-Load)
        (store Bool)))
 
     ;; A color attachment that is None leaves its location empty, matching
     ;; a pipeline's None target there.
-    (record RenderPassDescriptor
-      ((colors (List (Option ColorAttachment)))
-       (depth (Option DepthAttachment))))
+    (record Render-Pass-Descriptor
+      ((colors (List (Option Color-Attachment)))
+       (depth (Option Depth-Attachment))))
 
-    (enum IndexFormat
-      (Uint16Index)
-      (Uint32Index))
+    (enum Index-Format
+      (Uint16-Index)
+      (Uint32-Index))
 
     ;; ---- Timestamps ----
 
     ;; A set of `count` timestamps, WebGPU's query set of type "timestamp",
-    ;; which needs the device's `timestamp-query` feature (DeviceInfo's
+    ;; which needs the device's `timestamp-query` feature (Device-Info's
     ;; `features`). A pass begun with timestamp writes, WebGPU's
     ;; `timestampWrites`, writes the device's time in nanoseconds into
     ;; query `beginning` as it starts and into `end` as it ends;
     ;; `resolve-query-set` copies queries into a buffer made with
-    ;; `QueryResolve`, eight bytes each, an unsigned count little-endian.
+    ;; `Query-Resolve`, eight bytes each, an unsigned count little-endian.
     ;; Only the difference of two times from one device means anything, and
     ;; a host may round them: browsers do, to 100 microseconds, unless their
     ;; WebGPU developer features are on.
-    (record QuerySetDescriptor
+    (record Query-Set-Descriptor
       ((label String)
        (count I32)))
 
-    (record TimestampWrites
-      ((query-set GpuQuerySet)
+    (record Timestamp-Writes
+      ((query-set Gpu-Query-Set)
        (beginning I32)
        (end I32)))
 
     ;; Submits the encoder with queries 0 to `count` resolved after its
     ;; commands, and reads their times back, eight bytes each.
     (define (submit-timed (gpu Gpu)
-                          (encoder GpuCommandEncoder)
-                          (queries GpuQuerySet)
+                          (encoder Gpu-Command-Encoder)
+                          (queries Gpu-Query-Set)
                           (count I32))
       (→ Bytes)
       (let ((resolved ((● gpu create-buffer)
-                       (new BufferDescriptor
+                       (new Buffer-Descriptor
                          (label "timestamps")
                          (size (* 8 count))
-                         (usage (list (QueryResolve) (CopySrc))))))
+                         (usage (list (Query-Resolve) (Copy-Src))))))
             (readback ((● gpu create-buffer)
-                       (new BufferDescriptor
+                       (new Buffer-Descriptor
                          (label "timestamps/readback")
                          (size (* 8 count))
-                         (usage (list (MapRead) (CopyDst)))))))
+                         (usage (list (Map-Read) (Copy-Dst)))))))
         ((● gpu resolve-query-set) encoder queries 0 count resolved 0)
         ((● gpu copy-buffer-to-buffer) encoder resolved 0 readback 0 (* 8 count))
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let ((times ((● gpu read-buffer) readback 0 (* 8 count))))
-          ((● gpu destroy) (BufferObject resolved))
-          ((● gpu destroy) (BufferObject readback))
+          ((● gpu destroy) (Buffer-Object resolved))
+          ((● gpu destroy) (Buffer-Object readback))
           times)))
 
     ;; The seconds from query `beginning` to query `end` of the times read.
@@ -763,60 +766,60 @@
     ;; copied, and the texels. `decode-image` decodes an encoded image into
     ;; a texture of its own, or nothing when the bytes are no image the
     ;; host decodes. `read-buffer` waits until the buffer, made with
-    ;; `MapRead`, can be read, and answers the bytes asked for.
+    ;; `Map-Read`, can be read, and answers the bytes asked for.
     ;; `current-texture` is the canvas's texture for this frame, sized to
     ;; the canvas's pixels on the screen, and its size. The timed ways of
     ;; beginning a pass take the timestamp writes WebGPU's pass descriptor
     ;; may hold.
     (record Gpu
-      ((request-device (Fn → DeviceInfo))
-       (create-buffer (Fn BufferDescriptor → GpuBuffer))
-       (write-buffer (Fn GpuBuffer I32 Bytes → Unit))
-       (read-buffer (Fn GpuBuffer I32 I32 → Bytes))
-       (create-multisample-texture (Fn I32 TextureDescriptor → GpuTexture))
-       (create-layout (Fn String (List (List BindingKind)) → GpuPipelineLayout))
+      ((request-device (Fn → Device-Info))
+       (create-buffer (Fn Buffer-Descriptor → Gpu-Buffer))
+       (write-buffer (Fn Gpu-Buffer I32 Bytes → Unit))
+       (read-buffer (Fn Gpu-Buffer I32 I32 → Bytes))
+       (create-multisample-texture (Fn I32 Texture-Descriptor → Gpu-Texture))
+       (create-layout (Fn String (List (List Binding-Kind)) → Gpu-Pipeline-Layout))
        (create-raster-pipeline
-        (Fn GpuPipelineLayout I32 RenderPipelineDescriptor → GpuRenderPipeline))
-       (create-texture (Fn TextureDescriptor → GpuTexture))
-       (create-view (Fn GpuTexture TextureViewDescriptor → GpuTextureView))
-       (write-texture (Fn TextureCopy I32 I32 I32 Bytes → Unit))
+        (Fn Gpu-Pipeline-Layout I32 Render-Pipeline-Descriptor → Gpu-Render-Pipeline))
+       (create-texture (Fn Texture-Descriptor → Gpu-Texture))
+       (create-view (Fn Gpu-Texture Texture-View-Descriptor → Gpu-Texture-View))
+       (write-texture (Fn Texture-Copy I32 I32 I32 Bytes → Unit))
        (decode-image (Fn Bytes → (Option Image)))
-       (create-sampler (Fn SamplerDescriptor → GpuSampler))
-       (create-shader-module (Fn ShaderModuleDescriptor → GpuShaderModule))
-       (create-render-pipeline (Fn RenderPipelineDescriptor → GpuRenderPipeline))
-       (create-bind-group (Fn BindGroupDescriptor → GpuBindGroup))
-       (create-command-encoder (Fn → GpuCommandEncoder))
-       (copy-buffer-to-buffer (Fn GpuCommandEncoder GpuBuffer I32 GpuBuffer I32 I32 → Unit))
+       (create-sampler (Fn Sampler-Descriptor → Gpu-Sampler))
+       (create-shader-module (Fn Shader-Module-Descriptor → Gpu-Shader-Module))
+       (create-render-pipeline (Fn Render-Pipeline-Descriptor → Gpu-Render-Pipeline))
+       (create-bind-group (Fn Bind-Group-Descriptor → Gpu-Bind-Group))
+       (create-command-encoder (Fn → Gpu-Command-Encoder))
+       (copy-buffer-to-buffer (Fn Gpu-Command-Encoder Gpu-Buffer I32 Gpu-Buffer I32 I32 → Unit))
        (copy-texture-to-buffer
-        (Fn GpuCommandEncoder TextureCopy GpuBuffer I32 I32 I32 I32 → Unit))
-       (copy-texture-to-texture (Fn GpuCommandEncoder TextureCopy TextureCopy I32 I32 → Unit))
-       (begin-render-pass (Fn GpuCommandEncoder RenderPassDescriptor → GpuRenderPass))
-       (set-pipeline (Fn GpuRenderPass GpuRenderPipeline → Unit))
-       (set-bind-group (Fn GpuRenderPass I32 GpuBindGroup → Unit))
-       (set-vertex-buffer (Fn GpuRenderPass I32 GpuBuffer I32 → Unit))
-       (set-index-buffer (Fn GpuRenderPass GpuBuffer IndexFormat I32 → Unit))
-       (set-scissor-rect (Fn GpuRenderPass I32 I32 I32 I32 → Unit))
-       (draw (Fn GpuRenderPass I32 I32 I32 I32 → Unit))
-       (draw-indexed (Fn GpuRenderPass I32 I32 I32 I32 I32 → Unit))
-       (draw-indexed-indirect (Fn GpuRenderPass GpuBuffer I32 → Unit))
-       (end-pass (Fn GpuRenderPass → Unit))
-       (create-compute-pipeline (Fn ComputePipelineDescriptor → GpuComputePipeline))
-       (begin-compute-pass (Fn GpuCommandEncoder → GpuComputePass))
-       (begin-timed-compute-pass (Fn GpuCommandEncoder TimestampWrites → GpuComputePass))
+        (Fn Gpu-Command-Encoder Texture-Copy Gpu-Buffer I32 I32 I32 I32 → Unit))
+       (copy-texture-to-texture (Fn Gpu-Command-Encoder Texture-Copy Texture-Copy I32 I32 → Unit))
+       (begin-render-pass (Fn Gpu-Command-Encoder Render-Pass-Descriptor → Gpu-Render-Pass))
+       (set-pipeline (Fn Gpu-Render-Pass Gpu-Render-Pipeline → Unit))
+       (set-bind-group (Fn Gpu-Render-Pass I32 Gpu-Bind-Group → Unit))
+       (set-vertex-buffer (Fn Gpu-Render-Pass I32 Gpu-Buffer I32 → Unit))
+       (set-index-buffer (Fn Gpu-Render-Pass Gpu-Buffer Index-Format I32 → Unit))
+       (set-scissor-rect (Fn Gpu-Render-Pass I32 I32 I32 I32 → Unit))
+       (draw (Fn Gpu-Render-Pass I32 I32 I32 I32 → Unit))
+       (draw-indexed (Fn Gpu-Render-Pass I32 I32 I32 I32 I32 → Unit))
+       (draw-indexed-indirect (Fn Gpu-Render-Pass Gpu-Buffer I32 → Unit))
+       (end-pass (Fn Gpu-Render-Pass → Unit))
+       (create-compute-pipeline (Fn Compute-Pipeline-Descriptor → Gpu-Compute-Pipeline))
+       (begin-compute-pass (Fn Gpu-Command-Encoder → Gpu-Compute-Pass))
+       (begin-timed-compute-pass (Fn Gpu-Command-Encoder Timestamp-Writes → Gpu-Compute-Pass))
        (begin-timed-render-pass
-        (Fn GpuCommandEncoder RenderPassDescriptor TimestampWrites → GpuRenderPass))
-       (create-query-set (Fn QuerySetDescriptor → GpuQuerySet))
-       (resolve-query-set (Fn GpuCommandEncoder GpuQuerySet I32 I32 GpuBuffer I32 → Unit))
-       (set-compute-pipeline (Fn GpuComputePass GpuComputePipeline → Unit))
-       (set-compute-bind-group (Fn GpuComputePass I32 GpuBindGroup → Unit))
-       (dispatch-workgroups (Fn GpuComputePass I32 I32 I32 → Unit))
-       (dispatch-workgroups-indirect (Fn GpuComputePass GpuBuffer I32 → Unit))
-       (end-compute-pass (Fn GpuComputePass → Unit))
-       (finish (Fn GpuCommandEncoder → GpuCommandBuffer))
-       (submit (Fn (List GpuCommandBuffer) → Unit))
+        (Fn Gpu-Command-Encoder Render-Pass-Descriptor Timestamp-Writes → Gpu-Render-Pass))
+       (create-query-set (Fn Query-Set-Descriptor → Gpu-Query-Set))
+       (resolve-query-set (Fn Gpu-Command-Encoder Gpu-Query-Set I32 I32 Gpu-Buffer I32 → Unit))
+       (set-compute-pipeline (Fn Gpu-Compute-Pass Gpu-Compute-Pipeline → Unit))
+       (set-compute-bind-group (Fn Gpu-Compute-Pass I32 Gpu-Bind-Group → Unit))
+       (dispatch-workgroups (Fn Gpu-Compute-Pass I32 I32 I32 → Unit))
+       (dispatch-workgroups-indirect (Fn Gpu-Compute-Pass Gpu-Buffer I32 → Unit))
+       (end-compute-pass (Fn Gpu-Compute-Pass → Unit))
+       (finish (Fn Gpu-Command-Encoder → Gpu-Command-Buffer))
+       (submit (Fn (List Gpu-Command-Buffer) → Unit))
        (work-done (Fn → Unit))
        (current-texture (Fn → Image))
-       (destroy (Fn GpuObject → Unit))))
+       (destroy (Fn Gpu-Object → Unit))))
 
     ;; ---- Descriptors as fields ----
 
@@ -886,14 +889,14 @@
 
     ;; Size, usage.
 
-    (define (buffer-fields (descriptor BufferDescriptor)) (→ (List Field))
+    (define (buffer-fields (descriptor Buffer-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label))
             (word (● descriptor size))
             (word (buffer-usage-bits (● descriptor usage)))))
 
     ;; Width, height, layers, levels, format, usage.
 
-    (define (texture-fields (descriptor TextureDescriptor)) (→ (List Field))
+    (define (texture-fields (descriptor Texture-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label))
             (word (● descriptor width))
             (word (● descriptor height))
@@ -902,21 +905,21 @@
             (Text (texture-format-name (● descriptor format)))
             (word (texture-usage-bits (● descriptor usage)))))
 
-    (define (filter-name (mode FilterMode)) (→ String)
+    (define (filter-name (mode Filter-Mode)) (→ String)
       (match mode
         ((Nearest) "nearest")
         ((Linear) "linear")))
 
-    (define (address-name (mode AddressMode)) (→ String)
+    (define (address-name (mode Address-Mode)) (→ String)
       (match mode
-        ((ClampToEdge) "clamp-to-edge")
+        ((Clamp-To-Edge) "clamp-to-edge")
         ((Repeat) "repeat")
-        ((MirrorRepeat) "mirror-repeat")))
+        ((Mirror-Repeat) "mirror-repeat")))
 
     ;; Magnification, minification and mipmap filters, and the address mode
     ;; across and down.
 
-    (define (sampler-fields (descriptor SamplerDescriptor)) (→ (List Field))
+    (define (sampler-fields (descriptor Sampler-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label))
             (Text (filter-name (● descriptor mag-filter)))
             (Text (filter-name (● descriptor min-filter)))
@@ -925,10 +928,10 @@
 
     ;; The WGSL code.
 
-    (define (module-fields (descriptor ShaderModuleDescriptor)) (→ (List Field))
+    (define (module-fields (descriptor Shader-Module-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label)) (Text (● descriptor code))))
 
-    (define (vertex-format-name (format VertexFormat)) (→ String)
+    (define (vertex-format-name (format Vertex-Format)) (→ String)
       (match format
         ((Float32) "float32")
         ((Float32x2) "float32x2")
@@ -950,41 +953,41 @@
 
     ;; Stride, step mode, then each attribute's format, offset and location.
 
-    (define (layout-fields (layout VertexBufferLayout)) (→ (List Field))
+    (define (layout-fields (layout Vertex-Buffer-Layout)) (→ (List Field))
       (Cons (word (● layout stride))
             (Cons (Text (match (● layout step)
-                          ((PerVertex) "vertex")
-                          ((PerInstance) "instance")))
+                          ((Per-Vertex) "vertex")
+                          ((Per-Instance) "instance")))
                   (counted (● layout attributes)
                            (lambda (attribute)
                              (list (Text (vertex-format-name (● attribute format)))
                                    (word (● attribute offset))
                                    (word (● attribute location))))))))
 
-    (define (factor-name (factor BlendFactor)) (→ String)
+    (define (factor-name (factor Blend-Factor)) (→ String)
       (match factor
         ((Zero) "zero")
         ((One) "one")
         ((Src) "src")
-        ((OneMinusSrc) "one-minus-src")
-        ((SrcAlpha) "src-alpha")
-        ((OneMinusSrcAlpha) "one-minus-src-alpha")
+        ((One-Minus-Src) "one-minus-src")
+        ((Src-Alpha) "src-alpha")
+        ((One-Minus-Src-Alpha) "one-minus-src-alpha")
         ((Dst) "dst")
-        ((OneMinusDst) "one-minus-dst")
-        ((DstAlpha) "dst-alpha")
-        ((OneMinusDstAlpha) "one-minus-dst-alpha")))
+        ((One-Minus-Dst) "one-minus-dst")
+        ((Dst-Alpha) "dst-alpha")
+        ((One-Minus-Dst-Alpha) "one-minus-dst-alpha")))
 
-    (define (operation-name (operation BlendOperation)) (→ String)
+    (define (operation-name (operation Blend-Operation)) (→ String)
       (match operation
         ((Add) "add")
         ((Subtract) "subtract")
-        ((ReverseSubtract) "reverse-subtract")
+        ((Reverse-Subtract) "reverse-subtract")
         ((Min) "min")
         ((Max) "max")))
 
     ;; Operation, source factor, destination factor.
 
-    (define (component-fields (component BlendComponent)) (→ (List Field))
+    (define (component-fields (component Blend-Component)) (→ (List Field))
       (list (Text (operation-name (● component operation)))
             (Text (factor-name (● component source)))
             (Text (factor-name (● component destination)))))
@@ -993,12 +996,12 @@
 
     ;; A target is a word, 1 when present, before its fields.
 
-    (define (optional-target-fields (target (Option ColorTarget))) (→ (List Field))
+    (define (optional-target-fields (target (Option Color-Target))) (→ (List Field))
       (match target
         ((Some target) (Cons (flag #t) (target-fields target)))
         ((None) (list (flag #f)))))
 
-    (define (target-fields (target ColorTarget)) (→ (List Field))
+    (define (target-fields (target Color-Target)) (→ (List Field))
       (Cons (Text (texture-format-name (● target format)))
             (match (● target blend)
               ((Some blend)
@@ -1009,34 +1012,34 @@
 
     (define (topology-name (topology Topology)) (→ String)
       (match topology
-        ((PointList) "point-list")
-        ((LineList) "line-list")
-        ((LineStrip) "line-strip")
-        ((TriangleList) "triangle-list")
-        ((TriangleStrip) "triangle-strip")))
+        ((Point-List) "point-list")
+        ((Line-List) "line-list")
+        ((Line-Strip) "line-strip")
+        ((Triangle-List) "triangle-list")
+        ((Triangle-Strip) "triangle-strip")))
 
-    (define (cull-name (cull CullMode)) (→ String)
+    (define (cull-name (cull Cull-Mode)) (→ String)
       (match cull
-        ((CullNone) "none")
-        ((CullFront) "front")
-        ((CullBack) "back")))
+        ((Cull-None) "none")
+        ((Cull-Front) "front")
+        ((Cull-Back) "back")))
 
-    (define (compare-name (compare CompareFunction)) (→ String)
+    (define (compare-name (compare Compare-Function)) (→ String)
       (match compare
-        ((CompareNever) "never")
-        ((CompareLess) "less")
-        ((CompareEqual) "equal")
-        ((CompareLessEqual) "less-equal")
-        ((CompareGreater) "greater")
-        ((CompareNotEqual) "not-equal")
-        ((CompareGreaterEqual) "greater-equal")
-        ((CompareAlways) "always")))
+        ((Compare-Never) "never")
+        ((Compare-Less) "less")
+        ((Compare-Equal) "equal")
+        ((Compare-Less-Equal) "less-equal")
+        ((Compare-Greater) "greater")
+        ((Compare-Not-Equal) "not-equal")
+        ((Compare-Greater-Equal) "greater-equal")
+        ((Compare-Always) "always")))
 
     ;; The module, the vertex entry and buffers, the fragment stage if any
     ;; (entry, targets), topology, cull mode, and the depth state if any
     ;; (format, whether it writes, compare). Its layout is "auto".
 
-    (define (pipeline-fields (descriptor RenderPipelineDescriptor)) (→ (List Field))
+    (define (pipeline-fields (descriptor Render-Pipeline-Descriptor)) (→ (List Field))
       (concatenate
        (list (list (Text (● descriptor label))
                    (word (● (● descriptor module) id))
@@ -1060,23 +1063,23 @@
 
     ;; The module and its entry point.
 
-    (define (compute-pipeline-fields (descriptor ComputePipelineDescriptor)) (→ (List Field))
+    (define (compute-pipeline-fields (descriptor Compute-Pipeline-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label))
             (word (● (● descriptor module) id))
             (Text (● descriptor entry))))
 
-    (define (query-set-fields (descriptor QuerySetDescriptor)) (→ (List Field))
+    (define (query-set-fields (descriptor Query-Set-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label)) (word (● descriptor count))))
 
-    (define (view-dimension-name (dimension ViewDimension)) (→ String)
+    (define (view-dimension-name (dimension View-Dimension)) (→ String)
       (match dimension
-        ((View2d) "2d")
-        ((View2dArray) "2d-array") ((ViewCube) "cube")))
+        ((View-2d) "2d")
+        ((View-2d-Array) "2d-array") ((View-Cube) "cube")))
 
     ;; Dimension, first level and count, first layer and count (0 for the
     ;; rest). A view has no label.
 
-    (define (view-fields (descriptor TextureViewDescriptor)) (→ (List Field))
+    (define (view-fields (descriptor Texture-View-Descriptor)) (→ (List Field))
       (list (Text (view-dimension-name (● descriptor dimension)))
             (word (● descriptor base-mip))
             (word (● descriptor mips))
@@ -1086,21 +1089,21 @@
     ;; Binding, then 0 with buffer, offset and size (0 for the rest), 1 with
     ;; a view, or 2 with a sampler.
 
-    (define (entry-fields (entry BindGroupEntry)) (→ (List Field))
+    (define (entry-fields (entry Bind-Group-Entry)) (→ (List Field))
       (match entry
-        ((BufferEntry binding buffer offset size)
+        ((Buffer-Entry binding buffer offset size)
          (list (word binding) (word 0) (word (● buffer id)) (word offset) (word size)))
-        ((TextureEntry binding view) (list (word binding) (word 1) (word (● view id))))
-        ((SamplerEntry binding sampler) (list (word binding) (word 2) (word (● sampler id))))))
+        ((Texture-Entry binding view) (list (word binding) (word 1) (word (● view id))))
+        ((Sampler-Entry binding sampler) (list (word binding) (word 2) (word (● sampler id))))))
 
     ;; The pipeline whose layout it takes, the group's index, and its
     ;; entries.
 
-    (define (bind-group-fields (descriptor BindGroupDescriptor)) (→ (List Field))
+    (define (bind-group-fields (descriptor Bind-Group-Descriptor)) (→ (List Field))
       (Cons (Text (● descriptor label))
             (Cons (word (match (● descriptor pipeline)
-                          ((RenderPipeline pipeline) (● pipeline id))
-                          ((ComputePipeline pipeline) (● pipeline id))))
+                          ((Render-Pipeline pipeline) (● pipeline id))
+                          ((Compute-Pipeline pipeline) (● pipeline id))))
                   (Cons (word (● descriptor group))
                         (counted (● descriptor entries) entry-fields)))))
 
@@ -1121,26 +1124,26 @@
       (new Gpu
         (request-device requested)
         (create-buffer
-         (lambda (descriptor) (new GpuBuffer (id (made 0 (buffer-fields descriptor))))))
+         (lambda (descriptor) (new Gpu-Buffer (id (made 0 (buffer-fields descriptor))))))
         (write-buffer
          (lambda (buffer offset bytes) (host-write-buffer (● buffer id) offset bytes)))
         (read-buffer (lambda (buffer offset size) (read-bytes (● buffer id) offset size)))
         (create-multisample-texture (lambda (samples desc)
-                                      (new GpuTexture
+                                      (new Gpu-Texture
                                         (id (made 8 (Cons (word samples) (texture-fields desc)))))))
         (create-layout (lambda (label groups)
-                         (new GpuPipelineLayout
+                         (new Gpu-Pipeline-Layout
                            (id (made 9 (layout-binding-fields label groups))))))
         (create-raster-pipeline (lambda (layout samples desc)
-                                  (new GpuRenderPipeline (id (made 10 (Cons (word (● layout id))
-                                                                            (Cons (word samples)
-                                                                                  (pipeline-fields
-                                                                                   desc))))))))
+                                  (new Gpu-Render-Pipeline (id (made 10 (Cons (word (● layout id))
+                                                                              (Cons (word samples)
+                                                                                    (pipeline-fields
+                                                                                     desc))))))))
         (create-texture
-         (lambda (descriptor) (new GpuTexture (id (made 1 (texture-fields descriptor))))))
+         (lambda (descriptor) (new Gpu-Texture (id (made 1 (texture-fields descriptor))))))
         (create-view
          (lambda (texture descriptor)
-           (new GpuTextureView
+           (new Gpu-Texture-View
              (id (host-create-view (● texture id) (fields-bytes (view-fields descriptor)))))))
         (write-texture
          (lambda (copy bytes-per-row width height bytes)
@@ -1155,15 +1158,15 @@
                                bytes)))
         (decode-image decoded)
         (create-sampler
-         (lambda (descriptor) (new GpuSampler (id (made 2 (sampler-fields descriptor))))))
+         (lambda (descriptor) (new Gpu-Sampler (id (made 2 (sampler-fields descriptor))))))
         (create-shader-module
-         (lambda (descriptor) (new GpuShaderModule (id (made 3 (module-fields descriptor))))))
+         (lambda (descriptor) (new Gpu-Shader-Module (id (made 3 (module-fields descriptor))))))
         (create-render-pipeline
          (lambda (descriptor)
-           (new GpuRenderPipeline (id (made 4 (pipeline-fields descriptor))))))
+           (new Gpu-Render-Pipeline (id (made 4 (pipeline-fields descriptor))))))
         (create-bind-group
-         (lambda (descriptor) (new GpuBindGroup (id (made 5 (bind-group-fields descriptor))))))
-        (create-command-encoder (lambda () (new GpuCommandEncoder (id (host-encoder)))))
+         (lambda (descriptor) (new Gpu-Bind-Group (id (made 5 (bind-group-fields descriptor))))))
+        (create-command-encoder (lambda () (new Gpu-Command-Encoder (id (host-encoder)))))
         (copy-buffer-to-buffer
          (lambda (encoder source source-offset destination destination-offset size)
            (host-copy-buffer (● encoder id)
@@ -1203,7 +1206,7 @@
         (begin-render-pass
          (lambda (encoder descriptor)
            (attachments descriptor)
-           (new GpuRenderPass (id (host-begin-pass (● encoder id))))))
+           (new Gpu-Render-Pass (id (host-begin-pass (● encoder id))))))
         (set-pipeline
          (lambda (pass pipeline) (host-set-pipeline (● pass id) (● pipeline id))))
         (set-bind-group
@@ -1216,8 +1219,8 @@
            (host-set-index-buffer (● pass id)
                                   (● buffer id)
                                   (match format
-                                    ((Uint16Index) 0)
-                                    ((Uint32Index) 1))
+                                    ((Uint16-Index) 0)
+                                    ((Uint32-Index) 1))
                                   offset)))
         (set-scissor-rect
          (lambda (pass x y width height) (host-set-scissor (● pass id) x y width height)))
@@ -1238,20 +1241,20 @@
         (end-pass (lambda (pass) (host-end-pass (● pass id))))
         (create-compute-pipeline
          (lambda (descriptor)
-           (new GpuComputePipeline (id (made 6 (compute-pipeline-fields descriptor))))))
+           (new Gpu-Compute-Pipeline (id (made 6 (compute-pipeline-fields descriptor))))))
         (begin-compute-pass
-         (lambda (encoder) (new GpuComputePass (id (host-begin-compute (● encoder id))))))
+         (lambda (encoder) (new Gpu-Compute-Pass (id (host-begin-compute (● encoder id))))))
         (begin-timed-compute-pass
          (lambda (encoder writes)
            (timestamp-writes writes)
-           (new GpuComputePass (id (host-begin-compute (● encoder id))))))
+           (new Gpu-Compute-Pass (id (host-begin-compute (● encoder id))))))
         (begin-timed-render-pass
          (lambda (encoder descriptor writes)
            (attachments descriptor)
            (timestamp-writes writes)
-           (new GpuRenderPass (id (host-begin-pass (● encoder id))))))
+           (new Gpu-Render-Pass (id (host-begin-pass (● encoder id))))))
         (create-query-set
-         (lambda (descriptor) (new GpuQuerySet (id (made 7 (query-set-fields descriptor))))))
+         (lambda (descriptor) (new Gpu-Query-Set (id (made 7 (query-set-fields descriptor))))))
         (resolve-query-set
          (lambda (encoder query-set first count buffer offset)
            (host-resolve-queries (● encoder id)
@@ -1270,14 +1273,14 @@
          (lambda (pass buffer offset) (host-dispatch-indirect (● pass id) (● buffer id) offset)))
         (end-compute-pass (lambda (pass) (host-end-compute (● pass id))))
         (finish
-         (lambda (encoder) (new GpuCommandBuffer (id (host-finish (● encoder id))))))
+         (lambda (encoder) (new Gpu-Command-Buffer (id (host-finish (● encoder id))))))
         (submit submitted)
         (work-done (lambda () (through-host host-start-done host-finish-done) (unit)))
         (current-texture
          (lambda ()
            (let ((id (host-current-texture)))
              (new Image
-               (texture (new GpuTexture (id id)))
+               (texture (new Gpu-Texture (id id)))
                (width (host-current-width))
                (height (host-current-height))))))
         (destroy (lambda (object) (host-destroy (object-id object))))))
@@ -1290,22 +1293,22 @@
     (define (made (kind I32) (fields (List Field))) (→ I32)
       (host-create kind (fields-bytes fields)))
 
-    (define (object-id (object GpuObject)) (→ I32)
+    (define (object-id (object Gpu-Object)) (→ I32)
       (match object
-        ((PipelineLayoutObject layout) (● layout id))
-        ((BufferObject buffer) (● buffer id))
-        ((TextureObject texture) (● texture id))
-        ((ViewObject view) (● view id))
-        ((SamplerObject sampler) (● sampler id))
-        ((ModuleObject module) (● module id))
-        ((PipelineObject pipeline) (● pipeline id))
-        ((ComputePipelineObject pipeline) (● pipeline id))
-        ((BindGroupObject group) (● group id))
-        ((QuerySetObject query-set) (● query-set id))))
+        ((Pipeline-Layout-Object layout) (● layout id))
+        ((Buffer-Object buffer) (● buffer id))
+        ((Texture-Object texture) (● texture id))
+        ((View-Object view) (● view id))
+        ((Sampler-Object sampler) (● sampler id))
+        ((Module-Object module) (● module id))
+        ((Pipeline-Object pipeline) (● pipeline id))
+        ((Compute-Pipeline-Object pipeline) (● pipeline id))
+        ((Bind-Group-Object group) (● group id))
+        ((Query-Set-Object query-set) (● query-set id))))
 
     ;; Each command buffer is queued, then the queue submitted.
 
-    (define (submitted (buffers (List GpuCommandBuffer))) (→ Unit)
+    (define (submitted (buffers (List Gpu-Command-Buffer))) (→ Unit)
       (for-each (lambda (buffer) (host-queue-buffer (● buffer id))) buffers)
       (host-submit))
 
@@ -1313,7 +1316,7 @@
 
     ;; Each attachment is its view, its load and its store, in one call.
 
-    (define (attachments (descriptor RenderPassDescriptor)) (→ Unit)
+    (define (attachments (descriptor Render-Pass-Descriptor)) (→ Unit)
       (for-each (lambda (attachment)
                   (match attachment
                     ((Some attachment) (color-attachment attachment))
@@ -1323,7 +1326,7 @@
         ((Some attachment) (depth-attachment attachment))
         ((None) (unit))))
 
-    (define (color-attachment (attachment ColorAttachment)) (→ Unit)
+    (define (color-attachment (attachment Color-Attachment)) (→ Unit)
       (let ((view (● attachment view id)) (store (store-flag (● attachment store)))
             (resolve (match (● attachment resolve) ((Some v) (● v id)) ((None) 0))))
         (match (● attachment load)
@@ -1337,17 +1340,17 @@
                             store resolve))
           ((Keep) (host-pass-color view 0 0.0 0.0 0.0 0.0 store resolve)))))
 
-    (define (depth-attachment (attachment DepthAttachment)) (→ Unit)
+    (define (depth-attachment (attachment Depth-Attachment)) (→ Unit)
       (let ((view (● attachment view id)) (store (store-flag (● attachment store))))
         (match (● attachment load)
-          ((ClearDepth depth) (host-pass-depth view 1 depth store))
-          ((KeepDepth) (host-pass-depth view 0 0.0 store))
-          ((ReadOnlyDepth) (host-pass-depth view 2 0.0 store)))))
+          ((Clear-Depth depth) (host-pass-depth view 1 depth store))
+          ((Keep-Depth) (host-pass-depth view 0 0.0 store))
+          ((Read-Only-Depth) (host-pass-depth view 2 0.0 store)))))
 
     (define (store-flag (store Bool)) (→ I32) (if store 1 0))
 
     ;; A pass's timestamp writes, in one call before it begins.
-    (define (timestamp-writes (writes TimestampWrites)) (→ Unit)
+    (define (timestamp-writes (writes Timestamp-Writes)) (→ Unit)
       (host-pass-timestamps (● writes query-set id) (● writes beginning) (● writes end)))
 
     ;; ---- Requesting the device ----
@@ -1356,11 +1359,11 @@
     ;; optional ones it has (host/browser/gpu.mjs); it has told why it has
     ;; no device.
 
-    (define (requested) (→ DeviceInfo)
+    (define (requested) (→ Device-Info)
       (let ((status (through-host host-start-device host-finish-device)))
         (unless (= status 0)
           (panic "gpu: this host has no WebGPU device with the baseline features"))
-        (new DeviceInfo
+        (new Device-Info
           (format (texture-format-named (reply (host-device-format))))
           (features (words (reply (host-device-features))))
           (storage-binding-size (host-storage-binding-size)))))
@@ -1393,17 +1396,17 @@
     (define (decoded (bytes Bytes)) (→ (Option Image))
       (let ((width (through-host (lambda (ticket)
                                    (host-start-decode ticket
-                                                      (texture-usage-bits (list (TextureBinding)
-                                                                                (TextureCopySrc)
-                                                                                (TextureCopyDst)
-                                                                                (RenderAttachment)))
+                                                      (texture-usage-bits (list (Texture-Binding)
+                                                                                (Texture-Copy-Src)
+                                                                                (Texture-Copy-Dst)
+                                                                                (Render-Attachment)))
                                                       bytes))
                                  host-finish-decode)))
         (if (= width 0)
             (None)
             (let ((height (host-decoded-height)))
               (Some (new Image
-                      (texture (new GpuTexture (id (host-keep-decoded))))
+                      (texture (new Gpu-Texture (id (host-keep-decoded))))
                       (width width)
                       (height height)))))))
 

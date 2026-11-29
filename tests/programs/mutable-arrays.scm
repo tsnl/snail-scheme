@@ -5,7 +5,7 @@
 (record Box
   ((value I64)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((items (array-generate 9 (lambda (index) index))) (alias items))
     (write out (array->list alias)) (newline out)
     (array-set! alias 0 90)

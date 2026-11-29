@@ -22,7 +22,7 @@
   (define g (lambda (z) (+ y z)))
   (g 1))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let ((counter (new Counter (count 0))))
     (display out (my-or #f (t)))

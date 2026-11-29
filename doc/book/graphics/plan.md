@@ -1,6 +1,6 @@
 # WebGPU design
 
-Games and tools describe what a frame draws with Snail Scheme `RendererFrame` values, naming the resources the renderer made: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its resources and frames. [Scene graphs, rendering and replay](rasterizer.md).
+Games and tools describe what a frame draws with Snail Scheme `Renderer-Frame` values, naming the resources the renderer made: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its resources and frames. [Scene graphs, rendering and replay](rasterizer.md).
 
 The renderer implements that interface on top of the `Gpu` capability. This chapter describes the device operations. [GPU library reference](../libraries/gpu.md).
 
@@ -19,8 +19,8 @@ descriptors, each a field of the `Gpu`:
        (frame ((● gpu current-texture)))
        (pass ((● gpu begin-render-pass)
               encoder
-              (new RenderPassDescriptor
-                (colors (list (Some (new ColorAttachment
+              (new Render-Pass-Descriptor
+                (colors (list (Some (new Color-Attachment
                                 (view (view-of gpu (● frame texture) 1))
                                 (resolve (None))
                                 (load (Clear (new Color (red 0.0) (green 0.0) (blue 0.0) (alpha 1.0))))
@@ -86,7 +86,7 @@ It is WebGPU itself, without bookkeeping:
   Buffer and texture contents cross as `Bytes`, which the host hands to
   WebGPU as a view of the program's memory, without a copy. A pipeline's
   layout is WebGPU's `"auto"`, so a bind group is made against a pipeline,
-  render or compute (`GpuPipeline`), and a group index.
+  render or compute (`Gpu-Pipeline`), and a group index.
 
 An earlier version kept books on the program's behalf: objects found by a
 resource path each frame, ended at `submit`, evicted under a memory budget
@@ -104,9 +104,10 @@ same 16 bytes; the struct declarations it needs; and, for a vertex buffer,
 `vertex-layout`'s attributes. `pack` writes a list of values at the
 shape's stride, and `pod-bytes` one value. `derive-pod` is a macro beside
 the class, as the other derivations are; a deriving macro receives each
-field's type, so a shape needs no value. Derived record and field names
-use underscores in WGSL wherever their Scheme names have hyphens. For
-example, shaders refer to the record `Paint-uniform` as `Paint_uniform`.
+field's type, so a shape needs no value. A derived struct is named as its
+record is without the hyphens, so shaders refer to the record
+`Paint-Uniform` as `PaintUniform`; a hyphen in a field's name becomes an
+underscore in WGSL, `exposure-bias` as `exposure_bias`.
 
 A shader is a file of forms, one per WGSL construct, which
 `shader-library` prints when its recipe runs; its header in
@@ -356,7 +357,7 @@ CI is, the checks run on lavapipe. `host/native/gpu.mjs` hands Dawn to the same
 program on Node makes the `Gpu` itself, as `tests/gpu/node.scm` does:
 
 ```scheme
-(define (main (host Host) (out OutputPort)) (→ Unit)
+(define (main (host Host) (out Output-Port)) (→ Unit)
   (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
     (write-line out (string-append "format: " (texture-format-name (● info format))))
     (device-checks gpu out)

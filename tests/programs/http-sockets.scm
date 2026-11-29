@@ -6,7 +6,7 @@
  (snail shell http)
  (snail shell http exchange))
 
-(define (require (result (Result T SocketError))) (→ T) (∀ (T))
+(define (require (result (Result T Socket-Error))) (→ T) (∀ (T))
   (match result ((Ok value) value) ((Err error) (panic (● error code)))))
 
 (define (ascii (text String)) (→ Bytes)
@@ -38,7 +38,7 @@
         (headers (list (new Header (name "Content-Type") (value "text/plain"))))
         (body (● request body)))))
 
-(define (main (tcp Tcp) (out OutputPort)) (→ Unit)
+(define (main (tcp Tcp) (out Output-Port)) (→ Unit)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

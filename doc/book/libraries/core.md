@@ -59,8 +59,8 @@ its own on Chez.
 
 ## `(snail core io)`
 
-The capabilities a program starts with: `Host`, `InputPort`, `OutputPort`,
-`Fs`, `Clock`, `Arguments` and `ProcessEnvironment`. A port, a clock, the
+The capabilities a program starts with: `Host`, `Input-Port`, `Output-Port`,
+`Fs`, `Clock`, `Arguments` and `Process-Environment`. A port, a clock, the
 arguments and the environment are records of functions, which a program may
 make for itself, to keep what is written or to fix the time. `Fs` holds
 nothing: having it is the permission to use the host's file system. The
@@ -74,8 +74,8 @@ target does and nothing else should
 
 ### Ports
 
-An `InputPort` is a record of `(read-char) → (Option Char)`, and an
-`OutputPort` of `(write-string text) → Unit`. Every reading and writing
+An `Input-Port` is a record of `(read-char) → (Option Char)`, and an
+`Output-Port` of `(write-string text) → Unit`. Every reading and writing
 function takes its port first, so a function reads and writes only the
 ports it was given, and a program chooses another stream by passing another
 port ([making one's own](../snail-scheme/capabilities.md#making-ones-own)).
@@ -88,7 +88,7 @@ kept. Reading standard input first flushes pending standard output, so a
 prompt appears before the program waits.
 
 ```scheme
-(let ((empty (new InputPort (read-char (lambda () (None))))))
+(let ((empty (new Input-Port (read-char (lambda () (None))))))
   (write out (read-line empty))) ; prints (None)
 ```
 
@@ -98,7 +98,7 @@ An output port receives whole strings. One a program makes can collect
 them, drop them, or forward them:
 
 ```scheme
-(let ((bracketed (new OutputPort
+(let ((bracketed (new Output-Port
                    (write-string (lambda (text)
                                    ((● out write-string) (string-append "[" text "]")))))))
   (write bracketed (Some "hello"))) ; prints [(Some "hello")]
@@ -149,7 +149,7 @@ notation, and a `Show` instance alone gives no `Repr`.
 Every file operation takes an `Fs` first, `(read-file fs path)`, which the
 Node target provides; the table below leaves it out. Each path operation
 answers a `Result`, so a failure a program can act on is a value: `(Err
-(NotFound))` for a missing path, `(Err (AlreadyExists))` for a name already
+(Not-Found))` for a missing path, `(Err (Already-Exists))` for a name already
 taken. `read-file`, `write-file`, `read-bytes` and `write-bytes` fail the
 program instead; `read-text-file` and `write-text-file` are the
 counterparts for a service, which must answer each failure.
@@ -162,22 +162,22 @@ counterparts for a service, which must answer each failure.
 | `(remove-file path)`, `(remove-directory path)` | A file or symbolic link; an empty directory. |
 | `(remove-tree path)` | What is at `path` and everything in it, never following a link. |
 | `(list-directory path)` | The names in a directory, without `.` and `..`, in scalar order whatever the host's order. |
-| `(file-status path)` | A `FileStatus`: the `FileKind` (`RegularFile`, `Directory`, `SymbolicLink` or `OtherKind`), the size in bytes and the modification time in nanoseconds since the Unix epoch, without following a link. |
-| `(followed-status path)` | The `FileStatus` of what a read of `path` finds, following each link, so never `SymbolicLink`; a link to nothing is `NotFound`. |
+| `(file-status path)` | A `File-Status`: the `File-Kind` (`Regular-File`, `Directory`, `Symbolic-Link` or `Other-Kind`), the size in bytes and the modification time in nanoseconds since the Unix epoch, without following a link. |
+| `(followed-status path)` | The `File-Status` of what a read of `path` finds, following each link, so never `Symbolic-Link`; a link to nothing is `Not-Found`. |
 | `(make-symbolic-link target path)`, `(read-symbolic-link path)` | A link and its target, kept as given. |
 | `(make-hard-link existing path)` | Another name for a file, which is not copied; it fails across file systems. |
-| `(read-text-file path limit)` | The text of the regular file at `path`, if it holds at most `limit` bytes of UTF-8, as one version of the file: its length and modification time stayed the same while it was read. A link is not followed. Else a `TextError`: `ReadFailed` with a `FileError`, `NotRegularFile`, `TooLong`, `NotText` or `ChangedWhileRead`. |
-| `(write-text-file path text mode)` | The whole text, by a `WriteMode`: `CreateNew` refuses an existing leaf, even a dangling link; `ReplaceExisting` refuses a missing file; `CreateOrReplace` takes either. |
+| `(read-text-file path limit)` | The text of the regular file at `path`, if it holds at most `limit` bytes of UTF-8, as one version of the file: its length and modification time stayed the same while it was read. A link is not followed. Else a `Text-Error`: `Read-Failed` with a `File-Error`, `Not-Regular-File`, `Too-Long`, `Not-Text` or `Changed-While-Read`. |
+| `(write-text-file path text mode)` | The whole text, by a `Write-Mode`: `Create-New` refuses an existing leaf, even a dangling link; `Replace-Existing` refuses a missing file; `Create-Or-Replace` takes either. |
 
-A `FileError` is `NotFound`, `AlreadyExists`, `NotADirectory` (a path
-through a file), `PermissionDenied` or `OtherError`, and `show` describes
+A `File-Error` is `Not-Found`, `Already-Exists`, `Not-A-Directory` (a path
+through a file), `Permission-Denied` or `Other-Error`, and `show` describes
 it. Each kind is one some program acts on; every other failure, such as
-removing a directory that is not empty, is `OtherError`. The runtime does
+removing a directory that is not empty, is `Other-Error`. The runtime does
 each operation through WASI preview1
 (`crates/snail-scheme-support/src/paths.rs`). WASI has no file modes or
 owners, and Rust exposes its device and inode numbers only as unstable API,
-so a `FileStatus` holds none of these. A page has no preopened directory,
-so every path operation there fails with `OtherError`.
+so a `File-Status` holds none of these. A page has no preopened directory,
+so every path operation there fails with `Other-Error`.
 
 ### The clock, arguments and environment
 
@@ -186,7 +186,7 @@ monotonic clock, from an origin the host chooses, so only differences mean
 anything.
 
 `(command-line arguments)` lists what the program was started with.
-`((● environment variable) name)` is a variable of the `ProcessEnvironment`
+`((● environment variable) name)` is a variable of the `Process-Environment`
 the program started with, or `None` when it is unset, and
 `((● environment directory))` the working directory, against which a
 relative path resolves, or `None` on a host with no file system. The host's

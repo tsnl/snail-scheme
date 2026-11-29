@@ -36,19 +36,19 @@
    (only (snail shell highlight)
          Class
          Comment
-         StringLiteral
-         CharacterLiteral
-         NumberLiteral
-         BooleanLiteral
+         String-Literal
+         Character-Literal
+         Number-Literal
+         Boolean-Literal
          Keyword
-         TypeName
-         DefinedName
+         Type-Name
+         Defined-Name
          Token
          highlight-tokens
          highlight-range)
    (only (snail shell compiler read)
          Loc
-         SourceDiagnostic
+         Source-Diagnostic
          diagnostics->list
          diagnostic->string)
    (only (snail shell compiler core)
@@ -80,7 +80,7 @@
       (Malformed)
       (Ended))
 
-    (define (read-message (in InputPort)) (→ Incoming)
+    (define (read-message (in Input-Port)) (→ Incoming)
       (match (read-headers in (None))
         ((None) (Ended))
         ((Some length)
@@ -91,7 +91,7 @@
     ;; The Content-Length, once the blank line after the headers is read,
     ;; or None if the input ends first. Each header line ends in CR LF.
 
-    (define (read-headers (in InputPort) (length (Option I64))) (→ (Option I64))
+    (define (read-headers (in Input-Port) (length (Option I64))) (→ (Option I64))
       (match (read-line in)
         ((None) (None))
         ((Some line)
@@ -116,7 +116,7 @@
 
     ;; Characters until their UTF-8 encoding is `length` bytes long.
 
-    (define (read-body (in InputPort) (length I64)) (→ String)
+    (define (read-body (in Input-Port) (length I64)) (→ String)
       (let loop ((left length) (chars (Nil)))
         (if (<= left 0)
             (list->string (reverse chars))
@@ -131,35 +131,35 @@
               ((< code 65536) 3)
               (else 4))))
 
-    (define (write-message (out OutputPort) (json Json)) (→ Unit)
+    (define (write-message (out Output-Port) (json Json)) (→ Unit)
       (let ((text (json->string json)))
         ((● out write-string) (string-append "Content-Length: "
                                              (show (array-length (string->utf8 text)))
                                              "\r\n\r\n"
                                              text))))
 
-    (define (respond (out OutputPort) (id Json) (result Json)) (→ Unit)
-      (write-message out (object (list (field "jsonrpc" (JsonString "2.0"))
+    (define (respond (out Output-Port) (id Json) (result Json)) (→ Unit)
+      (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
                                        (field "id" id)
                                        (field "result" result)))))
 
-    (define (refuse (out OutputPort) (id Json) (code I64) (message String)) (→ Unit)
+    (define (refuse (out Output-Port) (id Json) (code I64) (message String)) (→ Unit)
       (write-message out
-                     (object (list (field "jsonrpc" (JsonString "2.0"))
+                     (object (list (field "jsonrpc" (Json-String "2.0"))
                                    (field "id" id)
-                                   (field "error" (object (list (field "code" (JsonInteger code))
+                                   (field "error" (object (list (field "code" (Json-Integer code))
                                                                 (field "message"
-                                                                       (JsonString message)))))))))
+                                                                       (Json-String message)))))))))
 
-    (define (notify (out OutputPort) (method String) (params Json)) (→ Unit)
-      (write-message out (object (list (field "jsonrpc" (JsonString "2.0"))
-                                       (field "method" (JsonString method))
+    (define (notify (out Output-Port) (method String) (params Json)) (→ Unit)
+      (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
+                                       (field "method" (Json-String method))
                                        (field "params" params)))))
 
     ;; ---- JSON ----
 
     (define (object (members (List (Pair String Json)))) (→ Json)
-      (JsonObject members))
+      (Json-Object members))
 
     (define (field (name String) (value Json)) (→ (Pair String Json))
       (new Pair (first name) (second value)))
@@ -174,12 +174,12 @@
 
     (define (text-at (json Json) (path (List String))) (→ (Option String))
       (match (member-at json path)
-        ((Some (JsonString text)) (Some text))
+        ((Some (Json-String text)) (Some text))
         (_ (None))))
 
     (define (integer-at (json Json) (path (List String))) (→ I64)
       (match (member-at json path)
-        ((Some (JsonInteger value)) value)
+        ((Some (Json-Integer value)) value)
         (_ 0)))
 
     ;; ---- Text ----
@@ -293,7 +293,7 @@
       (let loop ((at 0) (line 0) (units 0))
         (cond ((or (>= at index) (>= at (array-length chars)))
                (object
-                (list (field "line" (JsonInteger line)) (field "character" (JsonInteger units)))))
+                (list (field "line" (Json-Integer line)) (field "character" (Json-Integer units)))))
               ((char=? (array-ref chars at) #\newline) (loop (+ at 1) (+ line 1) 0))
               (else (loop (+ at 1) line (+ units (code-units (array-ref chars at))))))))
 
@@ -333,12 +333,12 @@
 
     (define (failure-reports (fs Fs) (document String) (failure Failure)) (→ (List Report))
       (match failure
-        ((CompileFailure diagnostics)
+        ((Compile-Failure diagnostics)
          (map (lambda (diagnostic) (diagnostic-report fs document diagnostic))
               (diagnostics->list diagnostics)))
-        ((BuildFailure message) (list (whole-report document message)))))
+        ((Build-Failure message) (list (whole-report document message)))))
 
-    (define (diagnostic-report (fs Fs) (document String) (diagnostic SourceDiagnostic))
+    (define (diagnostic-report (fs Fs) (document String) (diagnostic Source-Diagnostic))
       (→ Report)
       (let* ((loc (● diagnostic loc)) (file (● loc file)))
         (cond ((or (= (string-length file) 0) (not (file-exists? fs file)))
@@ -365,7 +365,7 @@
     ;; reported.
 
     (define (publish (fs Fs)
-                     (out OutputPort)
+                     (out Output-Port)
                      (documents (List Document))
                      (before (List String))
                      (reports (List Report)))
@@ -380,25 +380,25 @@
         files))
 
     (define (publish-file (fs Fs)
-                          (out OutputPort)
+                          (out Output-Port)
                           (documents (List Document))
                           (file String)
                           (reports (List Report)))
       (→ Unit)
       (let ((text (match (document-text fs documents file) ((Some text) text) ((None) ""))))
         (notify out "textDocument/publishDiagnostics"
-                (object (list (field "uri" (JsonString (path->uri file)))
+                (object (list (field "uri" (Json-String (path->uri file)))
                               (field "diagnostics"
-                                     (JsonArray (map (lambda (report) (report->json text report))
-                                                     reports))))))))
+                                     (Json-Array (map (lambda (report) (report->json text report))
+                                                      reports))))))))
 
     (define (report->json (text String) (report Report)) (→ Json)
       (object (list (field "range" (match (● report loc)
                                      ((Some loc) (loc-range text loc))
                                      ((None) (range (string->array text) 0 0))))
-                    (field "severity" (JsonInteger 1))
-                    (field "source" (JsonString "snail-scheme"))
-                    (field "message" (JsonString (● report message))))))
+                    (field "severity" (Json-Integer 1))
+                    (field "source" (Json-String "snail-scheme"))
+                    (field "message" (Json-String (● report message))))))
 
     ;; ---- Names ----
 
@@ -491,8 +491,8 @@
     (define (serve-language (processes Processes)
                             (fs Fs)
                             (clock Clock)
-                            (in InputPort)
-                            (out OutputPort)
+                            (in Input-Port)
+                            (out Output-Port)
                             (tools Tools))
       (→ Unit)
       (serve processes
@@ -506,14 +506,14 @@
     (define (serve (processes Processes)
                    (fs Fs)
                    (clock Clock)
-                   (in InputPort)
-                   (out OutputPort)
+                   (in Input-Port)
+                   (out Output-Port)
                    (server Server))
       (→ Unit)
       (match (read-message in)
         ((Ended) (unit))
         ((Malformed)
-         (refuse out (JsonNull) -32700 "the message is not JSON")
+         (refuse out (Json-Null) -32700 "the message is not JSON")
          (serve processes fs clock in out server))
         ((Message json)
          (let ((next (receive processes fs clock out server json)))
@@ -526,18 +526,19 @@
     (define (receive (processes Processes)
                 (fs Fs)
               (clock Clock)
-              (out OutputPort)
+              (out Output-Port)
               (server Server)
               (json Json))
       (→ Server)
-      (let ((params (match (json-member json "params") ((Some params) params) ((None) (JsonNull)))))
+      (let ((params
+             (match (json-member json "params") ((Some params) params) ((None) (Json-Null)))))
         (match (new Pair (first (json-member json "id")) (second (text-at json (list "method"))))
           ((Pair (Some id) (Some method)) (request fs out server id method params))
           ((Pair (None) (Some method)) (notified processes fs clock out server method params))
           (_ server))))
 
     (define (request (fs Fs)
-                     (out OutputPort)
+                     (out Output-Port)
                      (server Server)
                      (id Json)
                      (method String)
@@ -546,7 +547,7 @@
       (cond ((string=? method "initialize")
              (respond out id capabilities)
              (Server-workspace-set server (opened-folder params)))
-            ((string=? method "shutdown") (respond out id (JsonNull)) server)
+            ((string=? method "shutdown") (respond out id (Json-Null)) server)
             ((string=? method "textDocument/formatting")
              (respond out id (formatting server params))
              server)
@@ -565,7 +566,7 @@
     (define (notified (processes Processes)
                       (fs Fs)
                       (clock Clock)
-                      (out OutputPort)
+                      (out Output-Port)
                       (server Server)
                       (method String)
                       (params Json))
@@ -591,23 +592,23 @@
       (object
        (list (field "capabilities"
                     (object (list (field "textDocumentSync"
-                                         (object (list (field "openClose" (JsonBool #t))
-                                                       (field "change" (JsonInteger 1))
-                                                       (field "save" (JsonBool #t)))))
-                                  (field "documentFormattingProvider" (JsonBool #t))
-                                  (field "hoverProvider" (JsonBool #t))
-                                  (field "definitionProvider" (JsonBool #t))
+                                         (object (list (field "openClose" (Json-Bool #t))
+                                                       (field "change" (Json-Integer 1))
+                                                       (field "save" (Json-Bool #t)))))
+                                  (field "documentFormattingProvider" (Json-Bool #t))
+                                  (field "hoverProvider" (Json-Bool #t))
+                                  (field "definitionProvider" (Json-Bool #t))
                                   (field "semanticTokensProvider"
                                          (object (list (field "legend" legend)
-                                                       (field "full" (JsonBool #t))))))))
-             (field "serverInfo" (object (list (field "name" (JsonString "snail-scheme"))))))))
+                                                       (field "full" (Json-Bool #t))))))))
+             (field "serverInfo" (object (list (field "name" (Json-String "snail-scheme"))))))))
 
     ;; The folder opened: the first workspace folder, the root URI, or the
     ;; root path, the protocol's names for it from newest to oldest.
 
     (define (opened-folder (params Json)) (→ (Option String))
       (match (member-at params (list "workspaceFolders"))
-        ((Some (JsonArray (Cons folder _)))
+        ((Some (Json-Array (Cons folder _)))
          (match (text-at folder (list "uri")) ((Some uri) (uri->path uri)) ((None) (None))))
         (_
          (match (text-at params (list "rootUri"))
@@ -616,7 +617,7 @@
 
     (define (changed-text (params Json)) (→ (Option String))
       (match (member-at params (list "contentChanges"))
-        ((Some (JsonArray changes))
+        ((Some (Json-Array changes))
          (match (reverse changes)
            ((Cons change _) (text-at change (list "text")))
            ((Nil) (None))))
@@ -647,10 +648,10 @@
     ;; What a document is checked as: a script, for the platform it is
     ;; built for, or a library of a workspace, by its name.
     (enum Check
-      (ScriptCheck
+      (Script-Check
        ((script Script)
         (platform Platform)))
-      (LibraryCheck
+      (Library-Check
        ((workspace String)
         (name (List String)))))
 
@@ -667,10 +668,10 @@
 
     (define (check-in-workspace (fs Fs) (script Script)) (→ (Option Check))
       (let* ((path (● script file)) (root (● script workspace)) (src (string-append root "/src/")))
-        (cond ((has-suffix? path ".scm") (Some (ScriptCheck script (platform-beside fs path))))
+        (cond ((has-suffix? path ".scm") (Some (Script-Check script (platform-beside fs path))))
               ((and (has-suffix? path ".sld") (has-prefix? path src))
-               (Some (LibraryCheck root (split-name (substring path (string-length src)
-                                                               (- (string-length path) 4))))))
+               (Some (Library-Check root (split-name (substring path (string-length src)
+                                                                (- (string-length path) 4))))))
               (else (None)))))
 
     (define (platform-beside (fs Fs) (path String)) (→ Platform)
@@ -709,9 +710,9 @@
         ((None) (new Pair (first (Nil)) (second (None))))
         ((Some check)
          (match (match check
-                  ((ScriptCheck script platform)
+                  ((Script-Check script platform)
                    (check-script processes fs clock tools script platform))
-                  ((LibraryCheck owner name)
+                  ((Library-Check owner name)
                    (check-library processes fs clock tools owner name)))
            ((Ok typed) (new Pair (first (Nil)) (second (Some typed))))
            ((Err failure) (new Pair (first (failure-reports fs path failure)) (second (None))))))))
@@ -724,7 +725,7 @@
              (processes Processes)
              (fs Fs)
              (clock Clock)
-             (out OutputPort)
+             (out Output-Port)
              (server Server))
       (→ Server)
       (match (● server workspace)
@@ -775,12 +776,12 @@
         ((Some document)
          (let* ((text (● document text)) (formatted (format-source text format-width)))
            (if (string=? text formatted)
-               (JsonArray (Nil))
-               (JsonArray
+               (Json-Array (Nil))
+               (Json-Array
                 (list (object (list (field "range"
                                            (range (string->array text) 0 (string-length text)))
-                                    (field "newText" (JsonString formatted)))))))))
-        ((None) (JsonNull))))
+                                    (field "newText" (Json-String formatted)))))))))
+        ((None) (Json-Null))))
 
     (define (requested-use (server Server) (params Json)) (→ (Option Use))
       (match (requested server params)
@@ -802,9 +803,9 @@
          (let ((name (● use name)))
            (object
             (list (field "contents"
-                         (object (list (field "kind" (JsonString "markdown"))
+                         (object (list (field "kind" (Json-String "markdown"))
                                        (field "value"
-                                              (JsonString
+                                              (Json-String
                                                (string-append "```snail\n" (source-name name) " : "
                                                               (type->string (● use type)) "\n```"
                                                               (if (string=? (name-owner name) "")
@@ -812,7 +813,7 @@
                                                                   (string-append "\n\nfrom `"
                                                                                  (name-owner name)
                                                                                  "`"))))))))))))
-        ((None) (JsonNull))))
+        ((None) (Json-Null))))
 
     (define (definition (fs Fs) (server Server) (params Json)) (→ Json)
       (match (requested-use server params)
@@ -821,11 +822,11 @@
            ((Some loc)
             (match (document-text fs (● server documents) (● loc file))
               ((Some text)
-               (object (list (field "uri" (JsonString (path->uri (● loc file))))
+               (object (list (field "uri" (Json-String (path->uri (● loc file))))
                              (field "range" (name-range text loc (source-name (● use name)))))))
-              ((None) (JsonNull))))
-           ((None) (JsonNull))))
-        ((None) (JsonNull))))
+              ((None) (Json-Null))))
+           ((None) (Json-Null))))
+        ((None) (Json-Null))))
 
     ;; A binding's point is the form that binds the name; the editor marks
     ;; the name itself, the first token in the form that is written as it.
@@ -860,21 +861,21 @@
 
     (define legend (→ Json)
       (object (list (field "tokenTypes"
-                           (JsonArray (map JsonString
-                                           (list "comment" "string" "number" "keyword" "type"
-                                                 "function"))))
-                    (field "tokenModifiers" (JsonArray (list (JsonString "declaration")))))))
+                           (Json-Array (map Json-String
+                                            (list "comment" "string" "number" "keyword" "type"
+                                                  "function"))))
+                    (field "tokenModifiers" (Json-Array (list (Json-String "declaration")))))))
 
     (define (token-type (class Class)) (→ (Option I64))
       (match class
         ((Comment) (Some 0))
-        ((StringLiteral) (Some 1))
-        ((CharacterLiteral) (Some 1))
-        ((NumberLiteral) (Some 2))
-        ((BooleanLiteral) (Some 3))
+        ((String-Literal) (Some 1))
+        ((Character-Literal) (Some 1))
+        ((Number-Literal) (Some 2))
+        ((Boolean-Literal) (Some 3))
         ((Keyword) (Some 3))
-        ((TypeName) (Some 4))
-        ((DefinedName) (Some 5))
+        ((Type-Name) (Some 4))
+        ((Defined-Name) (Some 5))
         (_ (None))))
 
     ;; A token's piece on one line, since a client need not take a token
@@ -898,8 +899,9 @@
       (match (requested server params)
         ((Some document)
          (object
-          (list (field "data" (JsonArray (map JsonInteger (encoded (spans (● document text)))))))))
-        ((None) (JsonNull))))
+          (list
+           (field "data" (Json-Array (map Json-Integer (encoded (spans (● document text)))))))))
+        ((None) (Json-Null))))
 
     ;; The tokens tile the text, so walking each one's characters in turn
     ;; keeps the cursor at the next one's start; a token with no colour
@@ -929,7 +931,7 @@
     (define (token-spans (chars (Array Char)) (start Cursor) (token Token))
       (→ (Pair Cursor (List Span)))
       (let ((type (token-type (● token class)))
-            (modifiers (match (● token class) ((DefinedName) 1) (_ 0))))
+            (modifiers (match (● token class) ((Defined-Name) 1) (_ 0))))
         (let loop ((from start) (cursor start) (out (Nil)))
           (let ((piece (lambda () (spanned from cursor type modifiers out))))
             (cond

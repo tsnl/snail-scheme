@@ -13,7 +13,7 @@
 (define script
   (→ String)
   (string-append "(import (snail core base) (snail core io) (tools greeting))\n"
-                 "(define (main (arguments Arguments) (out OutputPort)) (→ Unit)\n"
+                 "(define (main (arguments Arguments) (out Output-Port)) (→ Unit)\n"
                  "  (write-line out (greeting))\n"
                  "  (match (command-line arguments)\n"
                  "    ((Cons _ rest) (for-each (lambda (argument) (write-line out argument)) rest))\n"
@@ -52,14 +52,15 @@
        "a Node build is an npm package around one linked module, named for the script")
       (expect-text (json->string (manifest c generation))
                    (json->string
-                    (JsonObject (list (field "name" (JsonString "main"))
-                                      (field "private" (JsonBool #t))
-                                      (field "scripts"
-                                             (JsonObject
-                                              (list (field "start" (JsonString "node main.mjs")))))
-                                      (field "bin"
-                                             (JsonObject
-                                              (list (field "main" (JsonString "main.mjs"))))))))
+                    (Json-Object (list (field "name" (Json-String "main"))
+                                       (field "private" (Json-Bool #t))
+                                       (field "scripts"
+                                              (Json-Object
+                                               (list
+                                                (field "start" (Json-String "node main.mjs")))))
+                                       (field "bin"
+                                              (Json-Object
+                                               (list (field "main" (Json-String "main.mjs"))))))))
                    "which npm starts, whose one command runs the module, and which depends on nothing")
       (let ((ran (succeeded
                   (snail c (list "run" "--target" "node" "apps/hello/main.scm" "one" "two words")
@@ -91,7 +92,7 @@
 (define (drawing (c Context) (workspace String)) (→ Unit)
   (put! c (string-append workspace "/apps/drawing/main.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell gpu)) "
-                       "(define (main (out OutputPort)) (→ Unit) (write-line out \"no device asked for\"))"))
+                       "(define (main (out Output-Port)) (→ Unit) (write-line out \"no device asked for\"))"))
   (succeeded (snail c (list "build" "--target" "node" "apps/drawing/main.scm") workspace)
              "build drawing")
   (let* ((output (string-append workspace "/build/apps/drawing/main"))
@@ -159,8 +160,8 @@
 (define (main (arguments Arguments)
               (fs Fs)
               (processes Processes)
-              (environment ProcessEnvironment)
-              (out OutputPort))
+              (environment Process-Environment)
+              (out Output-Port))
   (→ Unit)
   (let* ((c (context arguments fs processes environment))
          (workspace (scratch c "scripts")))
@@ -184,7 +185,7 @@
 
 (define (member-of (json Json) (name String)) (→ Json)
   (match json
-    ((JsonObject fields)
+    ((Json-Object fields)
      (match (find (lambda (field) (string=? (● field first) name)) fields)
        ((Some found) (● found second))
        ((None) (panic (string-append "no " name " in the manifest")))))

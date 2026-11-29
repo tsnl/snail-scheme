@@ -7,5 +7,5 @@
 
 (define b (→ I64) (+ a 1))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (show a)))

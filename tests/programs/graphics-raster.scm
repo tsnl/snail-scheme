@@ -12,7 +12,7 @@
     (list (f32->f64 (● v x)) (f32->f64 (● v y)) (f32->f64 (● v z)) (f32->f64 (● v w)))))
 
 ;; The largest entry of inverse × view-projection − identity.
-(define (error-of (camera Camera3D)) (→ F64)
+(define (error-of (camera Camera-3D)) (→ F64)
   (fold-left max
              0.0
              (map (lambda (index)
@@ -28,7 +28,7 @@
                       (abs (- sum (if (= c r) 1.0 0.0)))))
                   (iota 16))))
 
-(define (camera (lens Lens)) (→ Camera3D)
+(define (camera (lens Lens)) (→ Camera-3D)
   (camera-3d (new Vec3f (x 3.0) (y 9.0) (z 6.0)) (new Vec3f (x 1.0) (y 0.0) (z -2.0)) lens 1.5))
 
 ;; On the optical axis, clip z/w must still be less than one at 20 km.
@@ -37,7 +37,7 @@
      (- (f32->f64 (● m w w)) (* metres (f32->f64 (● m z w))))))
 
 (define (horizon-in-range?) (→ Bool)
-  (let* ((lens (PinholeRange 1.0 0.35 32000.0))
+  (let* ((lens (Pinhole-Range 1.0 0.35 32000.0))
          (view (camera-3d (new Vec3f (x 0.0) (y 0.0) (z 0.0)) (new Vec3f (x 0.0) (y 0.0) (z -1.0))
                           lens 1.0))
          (m (● view view-projection)))
@@ -45,7 +45,7 @@
          (< (axial-depth m 20000.0) 1.0)
          (> (axial-depth m 64000.0) 1.0))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (string-append "20 km horizon in range: " (show (horizon-in-range?))))
   (write-line out (string-append "pinhole inverse within 1e-4: "
                                  (show (< (error-of (camera (Pinhole 0.8))) 0.0001))))

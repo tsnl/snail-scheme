@@ -15,24 +15,24 @@
    Pregnant
    builds
    Head
-   HumanMale
-   HumanFemale
-   HumanMaleElderly
-   HumanFemaleElderly
-   OrcMale
-   OrcFemale
-   LizardMale
-   LizardFemale
-   WolfMale
-   WolfFemale
+   Human-Male
+   Human-Female
+   Human-Male-Elderly
+   Human-Female-Elderly
+   Orc-Male
+   Orc-Female
+   Lizard-Male
+   Lizard-Female
+   Wolf-Male
+   Wolf-Female
    Boarman
    Minotaur
    heads
    Skin
    skins
-   HairStyle
+   Hair-Style
    hair-styles
-   HairColor
+   Hair-Color
    hair-colors
    Dye
    dyes
@@ -42,7 +42,7 @@
    Blouse
    Tunic
    Tanktop
-   ScoopShirt
+   Scoop-Shirt
    Sleeveless
    Overalls
    Tabard
@@ -81,11 +81,11 @@
       ((name String))
       (deriving Serialize Deserialize))
 
-    (record HairStyle
+    (record Hair-Style
       ((name String))
       (deriving Serialize Deserialize))
 
-    (record HairColor
+    (record Hair-Color
       ((name String))
       (deriving Serialize Deserialize))
 
@@ -117,8 +117,8 @@
                  "taupe"
                  "zombie_green")))
 
-    (define hair-styles (→ (List HairStyle))
-      (map (lambda (name) (new HairStyle (name name)))
+    (define hair-styles (→ (List Hair-Style))
+      (map (lambda (name) (new Hair-Style (name name)))
            (list "afro"
                  "balding"
                  "bangs_bun"
@@ -165,8 +165,8 @@
                  "twists_fade"
                  "twists_straight")))
 
-    (define hair-colors (→ (List HairColor))
-      (map (lambda (name) (new HairColor (name name)))
+    (define hair-colors (→ (List Hair-Color))
+      (map (lambda (name) (new Hair-Color (name name)))
            (list "ash"
                  "black"
                  "blonde"
@@ -242,46 +242,46 @@
         ((Pregnant) "pregnant")))
 
     (enum Head
-      (HumanMale)
-      (HumanFemale)
-      (HumanMaleElderly)
-      (HumanFemaleElderly)
-      (OrcMale)
-      (OrcFemale)
-      (LizardMale)
-      (LizardFemale)
-      (WolfMale)
-      (WolfFemale)
+      (Human-Male)
+      (Human-Female)
+      (Human-Male-Elderly)
+      (Human-Female-Elderly)
+      (Orc-Male)
+      (Orc-Female)
+      (Lizard-Male)
+      (Lizard-Female)
+      (Wolf-Male)
+      (Wolf-Female)
       (Boarman)
       (Minotaur)
       (deriving Serialize Deserialize))
 
     (define heads (→ (List Head))
-      (list (HumanMale)
-            (HumanFemale)
-            (HumanMaleElderly)
-            (HumanFemaleElderly)
-            (OrcMale)
-            (OrcFemale)
-            (LizardMale)
-            (LizardFemale)
-            (WolfMale) (WolfFemale) (Boarman) (Minotaur)))
+      (list (Human-Male)
+            (Human-Female)
+            (Human-Male-Elderly)
+            (Human-Female-Elderly)
+            (Orc-Male)
+            (Orc-Female)
+            (Lizard-Male)
+            (Lizard-Female)
+            (Wolf-Male) (Wolf-Female) (Boarman) (Minotaur)))
 
     ;; A head's folder, and the skin ramp its walking sheet is drawn in.
     ;; The pack recolors heads only for its smaller sheets, so the walking
     ;; rows are recolored here by swapping one ramp for another.
     (define (head-folder (head Head)) (→ (Pair String String))
       (match head
-        ((HumanMale) (new Pair (first "human_male") (second "light")))
-        ((HumanFemale) (new Pair (first "human_female") (second "light")))
-        ((HumanMaleElderly) (new Pair (first "human_male_elderly") (second "light")))
-        ((HumanFemaleElderly) (new Pair (first "human_female_elderly") (second "light")))
-        ((OrcMale) (new Pair (first "orc_male") (second "green")))
-        ((OrcFemale) (new Pair (first "orc_female") (second "green")))
-        ((LizardMale) (new Pair (first "lizard_male") (second "green")))
-        ((LizardFemale) (new Pair (first "lizard_female") (second "green")))
-        ((WolfMale) (new Pair (first "wolf_male") (second "fur_brown")))
-        ((WolfFemale) (new Pair (first "wolf_female") (second "fur_brown")))
+        ((Human-Male) (new Pair (first "human_male") (second "light")))
+        ((Human-Female) (new Pair (first "human_female") (second "light")))
+        ((Human-Male-Elderly) (new Pair (first "human_male_elderly") (second "light")))
+        ((Human-Female-Elderly) (new Pair (first "human_female_elderly") (second "light")))
+        ((Orc-Male) (new Pair (first "orc_male") (second "green")))
+        ((Orc-Female) (new Pair (first "orc_female") (second "green")))
+        ((Lizard-Male) (new Pair (first "lizard_male") (second "green")))
+        ((Lizard-Female) (new Pair (first "lizard_female") (second "green")))
+        ((Wolf-Male) (new Pair (first "wolf_male") (second "fur_brown")))
+        ((Wolf-Female) (new Pair (first "wolf_female") (second "fur_brown")))
         ((Boarman) (new Pair (first "boarman") (second "fur_brown")))
         ((Minotaur) (new Pair (first "minotaur") (second "fur_tan")))))
 
@@ -315,7 +315,7 @@
 
     ;; Hair is drawn for male heads and female heads; female and pregnant
     ;; bodies wear the female cut.
-    (define (hair-sheet (build Build) (style HairStyle) (color HairColor)) (→ Sheet)
+    (define (hair-sheet (build Build) (style Hair-Style) (color Hair-Color)) (→ Sheet)
       (let ((cut (match build ((Female) "female") ((Pregnant) "female") (_ "male"))))
         (universal (string-append "src/lpc/lpc-hair/hair/"
                                   (● style name)
@@ -333,7 +333,7 @@
       (Blouse)
       (Tunic)
       (Tanktop)
-      (ScoopShirt)
+      (Scoop-Shirt)
       (Sleeveless)
       (Overalls)
       (Tabard)
@@ -351,7 +351,7 @@
             (Blouse)
             (Tunic)
             (Tanktop)
-            (ScoopShirt)
+            (Scoop-Shirt)
             (Sleeveless)
             (Overalls)
             (Tabard)
@@ -389,7 +389,7 @@
         ((Blouse) (new Pair (first "torso/clothes/blouse") (second (list (Female)))))
         ((Tunic) (new Pair (first "torso/clothes/tunic") (second (list (Female)))))
         ((Tanktop) (new Pair (first "torso/clothes/tanktop") (second (list (Female) (Pregnant)))))
-        ((ScoopShirt)
+        ((Scoop-Shirt)
          (new Pair (first "torso/clothes/scoop_shirt") (second (list (Female) (Pregnant)))))
         ((Sleeveless)
          (new Pair (first "torso/clothes/sleeveless") (second (list (Female) (Pregnant)))))

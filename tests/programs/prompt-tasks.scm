@@ -15,7 +15,7 @@
                  (Nil))
                (lambda (value resume) (Cons value (resume (unit))))))
 
-(define (worker (out OutputPort) (name String) (items (List I64))) (→ Unit)
+(define (worker (out Output-Port) (name String) (items (List I64))) (→ Unit)
   ;; `for-each` knows nothing of tasks, and its callback sleeps.
   (for-each (lambda (item)
               (sleep item)
@@ -31,7 +31,7 @@
                                               (yield)
                                               (suspend yielding 2)))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (dispatch (lambda () (worker out "first" (list 1 200))))
   (dispatch (lambda () (worker out "second" (list 20 40))))
   (write-line out "main returns")

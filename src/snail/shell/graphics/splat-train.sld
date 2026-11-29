@@ -694,8 +694,8 @@
                2)))
 
     (define (bit-and-shifted (words View) (shift I64)) (→ View)
-      (binary (BitAnd)
-              (binary (ShiftRight) words (fill (i64->f64 shift) (Nil) (Unsigned)))
+      (binary (Bit-And)
+              (binary (Shift-Right) words (fill (i64->f64 shift) (Nil) (Unsigned)))
               (fill 255.0 (Nil) (Unsigned))))
 
     ))

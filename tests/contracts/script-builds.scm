@@ -13,7 +13,7 @@
 (define source
   (→ String)
   (string-append "(import (snail core base) (snail core io) (greeting))\n"
-                 "(define (main (out OutputPort)) (→ Unit) (display out (greeting)))\n"))
+                 "(define (main (out Output-Port)) (→ Unit) (display out (greeting)))\n"))
 
 (record Project
   ((c Context)
@@ -38,7 +38,7 @@
 (define (modes (p Project)) (→ Unit)
   (put! (● p c) (in p "mode.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell build-mode))\n"
-                       "(define (main (out OutputPort)) (→ Unit) (write-line out (show debug-build?)))"))
+                       "(define (main (out Output-Port)) (→ Unit) (write-line out (show debug-build?)))"))
   (for-each (lambda (mode)
               (let ((ran (snail (● p c)
                                 (append (Cons "run" (● mode first))
@@ -162,8 +162,8 @@
 (define (main (arguments Arguments)
               (fs Fs)
               (processes Processes)
-              (environment ProcessEnvironment)
-              (out OutputPort))
+              (environment Process-Environment)
+              (out Output-Port))
   (→ Unit)
   (let* ((c (context arguments fs processes environment))
          (p (new Project (c c) (root (scratch c "workspace")))))
@@ -181,7 +181,7 @@
 
 (define (member-of (json Json) (name String)) (→ (Option Json))
   (match json
-    ((JsonObject members)
+    ((Json-Object members)
      (match (find (lambda (member) (string=? (● member first) name)) members)
        ((Some found) (Some (● found second)))
        ((None) (None))))
@@ -189,7 +189,7 @@
 
 (define (string-member? (json Json) (name String) (wanted String)) (→ Bool)
   (match (member-of json name)
-    ((Some (JsonString value)) (string=? value wanted))
+    ((Some (Json-String value)) (string=? value wanted))
     (_ #f)))
 
 (define (some? (value (Option Json))) (→ Bool)

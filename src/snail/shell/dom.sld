@@ -40,7 +40,7 @@
    Fired
    Woken
    Hidden
-   SaveRequested
+   Save-Requested
    Closed
    control-key
    shift-key
@@ -157,7 +157,7 @@
               (event Event)))
       (Woken)
       (Hidden)
-      (SaveRequested)
+      (Save-Requested)
       (Closed))
 
     ;; ---- Measuring ----

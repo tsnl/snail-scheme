@@ -16,7 +16,7 @@
 
 (define (nan) (→ F64) (sqrt -1.0))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (display out (overflow))
   (newline out)
   (display out (multiply))

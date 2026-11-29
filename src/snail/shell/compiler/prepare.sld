@@ -110,7 +110,7 @@
 
     (define (never-answered? (prompt Type)) (→ Bool)
       (match prompt
-        ((TCon "Prompt" (Cons _ (Cons answer (Nil)))) (never-type? answer))
+        ((T-Con "Prompt" (Cons _ (Cons answer (Nil)))) (never-type? answer))
         (_ #f)))
 
     ;; Whether something may resume a suspension to `label`.
@@ -119,7 +119,7 @@
       (cond ((string=? label "?abort") #f)
             ((string=? label "?resume") #t)
             (else (match (table-ref (● declarations types) label)
-                    ((Some (TFun _ prompt)) (not (never-answered? prompt)))
+                    ((Some (T-Fun _ prompt)) (not (never-answered? prompt)))
                     (_ #t)))))
 
     ;; ---- Flows ----
@@ -218,7 +218,7 @@
 
     (define (primitive-flow (name String) (type Type)) (→ Flow)
       (match type
-        ((TFun params _)
+        ((T-Fun params _)
          (if (string=? name "prim:suspend")
              (To (list (unnamed-prompt (list-ref params 0))))
              (either (map (lambda (param) (Applying (type-key param)))
@@ -227,7 +227,7 @@
 
     (define (function-type? (type Type)) (→ Bool)
       (match type
-        ((TFun _ _) #t)
+        ((T-Fun _ _) #t)
         (_ #f)))
 
     ;; ---- Suspensions ----
@@ -328,8 +328,8 @@
     (define (resume-read-equations (name String) (type Type) (flow Flow)) (→ (List Equation))
       (if (string=? name "prim:with-prompt")
           (match type
-            ((TFun (Cons (TCon "Prompt" (Cons _ (Cons answer (Nil)))) _) result)
-             (list (typed-equation (TFun (list answer) result) flow)))
+            ((T-Fun (Cons (T-Con "Prompt" (Cons _ (Cons answer (Nil)))) _) result)
+             (list (typed-equation (T-Fun (list answer) result) flow)))
             (_ (panic "internal error: with-prompt takes a prompt")))
           (Nil)))
 
@@ -345,8 +345,8 @@
         ((Ann inner _) (resume-equations known expr inner args))
         ((Var "prim:with-prompt" _ _)
          (match (● (list-ref args 0) type)
-           ((TCon "Prompt" (Cons _ (Cons answer (Nil))))
-            (list (typed-equation (TFun (list answer) (● expr type))
+           ((T-Con "Prompt" (Cons _ (Cons answer (Nil))))
+            (list (typed-equation (T-Fun (list answer) (● expr type))
                                   (delimited-flow known args))))
            (_ (panic "internal error: a prompt has the Prompt type"))))
         (_ (Nil))))
@@ -458,7 +458,7 @@
     (define (holds-yield-point? (suspensions Suspensions) (expr Expr)) (→ Bool)
       (match (● expr term)
         ((Lambda _ _) #f)
-        ((YieldLet _ _ _) #t)
+        ((Yield-Let _ _ _) #t)
         ((Let _ value body)
          (or (not (null? (yields suspensions value))) (holds-yield-point? suspensions body)))
         (_ (any? (lambda (child) (holds-yield-point? suspensions child)) (expr-children expr)))))
@@ -483,8 +483,8 @@
 
     (define (skip-pattern (found Captures) (pattern Pattern)) (→ Captures)
       (match pattern
-        ((PVar name _) (skip-local found name))
-        ((PCon _ fields _) (fold-left skip-pattern found fields))
+        ((P-Var name _) (skip-local found name))
+        ((P-Con _ fields _) (fold-left skip-pattern found fields))
         (_ found)))
 
     ;; A following resume routine has already computed its inputs. Reading
@@ -495,11 +495,11 @@
           ((Var name _ _) (if (local? known name) (read-local found name (● expr type)) found))
           ((Lambda params body) (read (fold-left skip-local found params) body))
           ((Let name value body) (read (read (skip-local found name) value) body))
-          ((YieldLet name value after)
+          ((Yield-Let name value after)
            (let ((found (read (skip-local found name) value)))
              (match after
                ((Unwind body) (read found body))
-               ((ResumeAt routine)
+               ((Resume-At routine)
                 (fold-left
                  (lambda (found input) (read-local found (● input first) (● input second)))
                  found (● routine captures))))))
@@ -510,19 +510,22 @@
           (_ (fold-left read found (expr-children expr))))))
 
     (define (resume-routine (known Known) (name String) (argument Type) (body Expr))
-      (→ ResumeRoutine)
+      (→ Resume-Routine)
       (let* ((found (new Captures (seen (table-set (empty-table) name #t)) (locals (Nil))))
              (inputs (capture-reads known found body)))
-        (new ResumeRoutine (argument argument) (captures (reverse (● inputs locals))) (body body))))
+        (new Resume-Routine
+          (argument argument)
+          (captures (reverse (● inputs locals)))
+          (body body))))
 
     (define (binding (suspensions Suspensions) (name String) (value Expr) (body Expr)) (→ Term)
       (let ((labels (yields suspensions value)))
         (cond ((null? labels) (Let name value body))
               ((may-resume? suspensions labels)
-               (YieldLet name value
-                         (ResumeAt
-                          (resume-routine (● suspensions known) name (● value type) body))))
-              (else (YieldLet name value (Unwind body))))))
+               (Yield-Let name value
+                          (Resume-At
+                           (resume-routine (● suspensions known) name (● value type) body))))
+              (else (Yield-Let name value (Unwind body))))))
 
     ;; ---- A-normal form ----
 
@@ -580,15 +583,15 @@
                              suspensions
                              scrutinee
                              (lambda (scrutinee) (rebuild (Match scrutinee clauses))))))
-          ((FieldRead _ _ _) (panic "internal error: field selection survived checking"))
-          ((FieldWrite _ _ _ _) (panic "internal error: field selection survived checking"))
+          ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
+          ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
           ((New _ _) (panic "internal error: named construction survived checking"))
           ((Ann inner type)
            (threading count ((inner (normal suspensions inner)))
                       (new Pair (first (rebuild (Ann inner type))) (second count))))
-          ((BoxAny inner)
+          ((Box-Any inner)
            (threading count ((inner (normal suspensions inner)))
-                      (named count suspensions inner (lambda (inner) (rebuild (BoxAny inner))))))
+                      (named count suspensions inner (lambda (inner) (rebuild (Box-Any inner))))))
           ((Downcast inner target)
            (threading count ((inner (normal suspensions inner)))
                       (named count
@@ -738,13 +741,13 @@
     (begin
       (define test-prepare
         (lambda ()
-          (define i64 (TCon "I64" (Nil)))
+          (define i64 (T-Con "I64" (Nil)))
 
-          (define bool (TCon "Bool" (Nil)))
+          (define bool (T-Con "Bool" (Nil)))
 
-          (define unit-type (TCon "Unit" (Nil)))
+          (define unit-type (T-Con "Unit" (Nil)))
 
-          (define never (TCon "snail.core.base:Never" (Nil)))
+          (define never (T-Con "snail.core.base:Never" (Nil)))
 
           (define loc (new Loc (file "control") (line 1) (column 1)))
 
@@ -752,46 +755,46 @@
 
           (define local (lambda (name type) (expr (Var name (Nil) (Nil)) type)))
 
-          (define number (lambda (n) (expr (Lit (DInt n)) i64)))
+          (define number (lambda (n) (expr (Lit (D-Int n)) i64)))
 
-          (define function-result (lambda (type) (match type ((TFun _ result) result) (_ i64))))
+          (define function-result (lambda (type) (match type ((T-Fun _ result) result) (_ i64))))
 
           (define call
             (lambda (callee args) (expr (App callee args) (function-result (● callee type)))))
 
           (define thunk
-            (lambda (body) (expr (Lambda (Nil) body) (TFun (Nil) (● body type)))))
+            (lambda (body) (expr (Lambda (Nil) body) (T-Fun (Nil) (● body type)))))
 
           ;; `t:f` and `t:predicate` suspend, to a prompt something resumes;
           ;; `t:g` and `t:add` never do.
-          (define f (local "t:f" (TFun (list i64) i64)))
+          (define f (local "t:f" (T-Fun (list i64) i64)))
 
-          (define g (local "t:g" (TFun (list i64) i64)))
+          (define g (local "t:g" (T-Fun (list i64) i64)))
 
-          (define predicate (local "t:predicate" (TFun (list) bool)))
+          (define predicate (local "t:predicate" (T-Fun (list) bool)))
 
-          (define add (local "t:add" (TFun (list i64 i64) i64)))
+          (define add (local "t:add" (T-Fun (list i64 i64) i64)))
 
           ;; A prompt a top-level value holds, and reads of it.
-          (define stopping-type (TCon "Prompt" (list i64 never)))
+          (define stopping-type (T-Con "Prompt" (list i64 never)))
 
-          (define pausing-type (TCon "Prompt" (list i64 unit-type)))
+          (define pausing-type (T-Con "Prompt" (list i64 unit-type)))
 
-          (define stopping (call (local "t:stopping" (TFun (Nil) stopping-type)) (Nil)))
+          (define stopping (call (local "t:stopping" (T-Fun (Nil) stopping-type)) (Nil)))
 
-          (define pausing (call (local "t:pausing" (TFun (Nil) pausing-type)) (Nil)))
+          (define pausing (call (local "t:pausing" (T-Fun (Nil) pausing-type)) (Nil)))
 
           (define suspend
             (lambda (prompt)
               (call (local "prim:suspend"
-                           (TFun (list (● prompt type) i64)
-                                 (match (● prompt type)
-                                   ((TCon _ (Cons _ (Cons answer (Nil)))) answer))))
+                           (T-Fun (list (● prompt type) i64)
+                                  (match (● prompt type)
+                                    ((T-Con _ (Cons _ (Cons answer (Nil)))) answer))))
                     (list prompt (number 1)))))
 
           (define with-prompt
             (lambda (prompt body handler)
-              (expr (App (local "prim:with-prompt" (TFun (Nil) i64))
+              (expr (App (local "prim:with-prompt" (T-Fun (Nil) i64))
                          (list prompt body handler))
                     i64)))
 
@@ -800,16 +803,16 @@
               (program (program-with-value
                         (program-with-value empty-program
                                             "prim:suspend"
-                                            (Primitive (mono-scheme (TFun (Nil) i64))))
+                                            (Primitive (mono-scheme (T-Fun (Nil) i64))))
                         "prim:with-prompt"
-                        (Primitive (mono-scheme (TFun (Nil) i64)))))
+                        (Primitive (mono-scheme (T-Fun (Nil) i64)))))
               (types (fold-left (lambda (types entry)
                                   (table-set types (● entry first) (● (● entry second) type)))
                                 (table-set (table-set (empty-table)
                                                       "t:stopping"
-                                                      (TFun (Nil) stopping-type))
+                                                      (T-Fun (Nil) stopping-type))
                                            "t:pausing"
-                                           (TFun (Nil) pausing-type))
+                                           (T-Fun (Nil) pausing-type))
                                 (list (new Pair (first "t:f") (second f))
                                       (new Pair (first "t:g") (second g))
                                       (new Pair (first "t:predicate") (second predicate))
@@ -830,7 +833,7 @@
 
           (define shape
             (lambda (expr) (match (● expr term)
-                             ((Lit (DInt n)) (i64->string n))
+                             ((Lit (D-Int n)) (i64->string n))
                              ((Var name _ _) (short-name name))
                              ((Lambda params body) (string-append "(lambda " (shape body) ")"))
                              ((App callee args)
@@ -847,7 +850,7 @@
                                              ")"))
                              ((Let name value body)
                               (string-append "(let " name " " (shape value) " " (shape body) ")"))
-                             ((YieldLet name value after)
+                             ((Yield-Let name value after)
                               (string-append "(yield "
                                              name
                                              " "
@@ -878,8 +881,8 @@
           (define test-delimited
             (lambda ()
               (let ((handler (expr (Lambda (list "value.1" "resume.1") (number 0))
-                                   (TFun (list i64 (TFun (list never) i64))
-                                         i64))))
+                                   (T-Fun (list i64 (T-Fun (list never) i64))
+                                          i64))))
                 (expect
                  (yields suspensions (with-prompt stopping (thunk (suspend stopping)) handler))
                  (Nil))
@@ -916,21 +919,21 @@
                          (new Definition
                            (name name)
                            (value (expr (Lambda params body)
-                                        (TFun (map (lambda (param) i64) params)
-                                              (● body type)))))))
-                     (callback (TFun (Nil) i64))
+                                        (T-Fun (map (lambda (param) i64) params)
+                                               (● body type)))))))
+                     (callback (T-Fun (Nil) i64))
                      (handler (expr (Lambda (list "value.1" "resume.1") (number 0))
-                                    (TFun (list i64 (TFun (list unit-type) i64))
-                                          i64)))
+                                    (T-Fun (list i64 (T-Fun (list unit-type) i64))
+                                           i64)))
                      ;; A top-level value that is a prompt of its own.
                      (own-prompt
                       (lambda (name type)
                         (new Definition
                           (name name)
                           (value (call (local "prim:cached-thunk"
-                                              (TFun (list (TFun (Nil) type)) (TFun (Nil) type)))
+                                              (T-Fun (list (T-Fun (Nil) type)) (T-Fun (Nil) type)))
                                        (list (thunk (call (local "prim:make-prompt"
-                                                                 (TFun (Nil) type))
+                                                                 (T-Fun (Nil) type))
                                                           (Nil)))))))))
                      (definitions
                        (list (own-prompt "t:pausing" pausing-type)

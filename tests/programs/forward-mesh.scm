@@ -10,7 +10,7 @@
         (list -1.0 0.0 0.0) (list 0.0 -1.0 0.0) (list 0.0 0.0 top) (list 0.0 0.0 -1.0)))
 (define faces (→ (List I64))
   (list 0 1 4  1 2 4  2 3 4  3 0 4  1 0 5  2 1 5  3 2 5  0 3 5))
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((vertices (points 1.0))
          (seams (map (lambda (i) (list-ref vertices i)) faces))
          (separate (map (lambda (v) (Cons (+ 8.0 (list-ref v 0)) (list-tail v 1))) vertices)))

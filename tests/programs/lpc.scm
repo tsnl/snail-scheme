@@ -14,7 +14,7 @@
 (define (missing (fs Fs) (paths (List String))) (→ (List String))
   (filter (lambda (path) (not (file-exists? fs path))) paths))
 
-(define (report (fs Fs) (out OutputPort) (title String) (paths (List String))) (→ Unit)
+(define (report (fs Fs) (out Output-Port) (title String) (paths (List String))) (→ Unit)
   (write-line out (string-append title
                                  ": "
                                  (show (length paths))
@@ -26,7 +26,8 @@
 (define (outfit) (→ Outfit)
   (new Outfit
     (hair
-     (Some (new Hair (style (new HairStyle (name "bob"))) (color (new HairColor (name "ginger"))))))
+     (Some
+      (new Hair (style (new Hair-Style (name "bob"))) (color (new Hair-Color (name "ginger"))))))
     (torso (Some (new Worn (garment (Longsleeve)) (dye (new Dye (name "teal"))))))
     (legs (Some (new Worn (garment (Pants)) (dye (new Dye (name "navy"))))))
     (feet (Some (new Worn (garment (Shoes)) (dye (new Dye (name "brown"))))))))
@@ -45,7 +46,7 @@
 (define (cell-text (cell Rect)) (→ String)
   (string-append "cell at " (show (● cell x)) "," (show (● cell y))))
 
-(define (main (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (fs Fs) (out Output-Port)) (→ Unit)
 
   (report fs out "bodies"
           (concatenate
@@ -70,13 +71,14 @@
                                    (list (Male) (Female))))
                             hair-styles)))
   (write-line out
-              (string-append "female: " (describe (dress (Female) (HumanFemale) (olive) (outfit)))))
+              (string-append "female: "
+                             (describe (dress (Female) (Human-Female) (olive) (outfit)))))
   (write-line out
               (string-append "male in navy pants: "
-                             (describe (dress (Male) (HumanMale) (olive) (outfit)))))
+                             (describe (dress (Male) (Human-Male) (olive) (outfit)))))
   (write-line out (string-append "male in green pants: "
                                  (describe (dress (Male)
-                                                  (HumanMale)
+                                                  (Human-Male)
                                                   (olive)
                                                   (new Outfit (hair (None))
                                                        (torso (None))
@@ -87,7 +89,7 @@
                                                        (feet (None)))))))
   (write-line out (string-append "shoes on the torso: "
                                  (describe (dress (Female)
-                                                  (HumanFemale)
+                                                  (Human-Female)
                                                   (olive)
                                                   (new Outfit (hair (None))
                                                        (torso (Some (new Worn
@@ -96,7 +98,7 @@
                                                                        (new Dye (name "brown"))))))
                                                        (legs (None))
                                                        (feet (None)))))))
-  (match (dress (Female) (HumanFemale) (olive) (outfit))
+  (match (dress (Female) (Human-Female) (olive) (outfit))
     ((Some who)
      (for-each (lambda (sheet)
                  (write-line out (string-append "  "
@@ -108,7 +110,7 @@
      (write-line out (string-append "same character, same fingerprint: "
                                     (if (same-fingerprint? (Some who)
                                                            (dress (Female)
-                                                                  (HumanFemale)
+                                                                  (Human-Female)
                                                                   (olive)
                                                                   (outfit)))
                                         "yes"
@@ -116,7 +118,7 @@
      (write-line out (string-append "another skin, another fingerprint: "
                                     (if (same-fingerprint? (Some who)
                                                            (dress (Female)
-                                                                  (HumanFemale)
+                                                                  (Human-Female)
                                                                   (new Skin (name "light"))
                                                                   (outfit)))
                                         "no"

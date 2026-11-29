@@ -57,7 +57,7 @@
            (Nil)
            (list (Element "input"
                           (list (Attr "id" "draft")
-                                (StringProperty "value" (● model draft))
+                                (String-Property "value" (● model draft))
                                 (On "input"
                                     (list (Value))
                                     (Allow)
@@ -83,7 +83,7 @@
                                 (On "click" (Nil) (Allow) (lambda (event) (Remove (● item id)))))
                           (list (Text "x"))))))
 
-(define (checkpoint (out OutputPort) (model Model)) (→ Unit)
+(define (checkpoint (out Output-Port) (model Model)) (→ Unit)
   (write-line out (string-append "checkpoint: "
                                  (string-join
                                   (map (lambda (record) (● record text)) (● model items))
@@ -108,7 +108,7 @@
         (clicked "reverse")
         (clicked "remove-1")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (dispatch
    (lambda ()
      (let ((result

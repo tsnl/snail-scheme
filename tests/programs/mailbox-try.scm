@@ -11,7 +11,7 @@
     ((Some message) message)
     ((None) "none")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((mailbox (make-mailbox)))
     (write-line out (tried mailbox))
     (mailbox-post mailbox "first")

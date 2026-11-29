@@ -14,7 +14,7 @@
    host-events
    hidden-kind
    save-kind
-   PageStorage
+   Page-Storage
    host-storage
    load-save
    read-saved
@@ -61,7 +61,7 @@
     ;; ---- Storage ----
 
     ;; One save slot. A store answers whether the transaction committed.
-    (record PageStorage
+    (record Page-Storage
       ((read-setting (Fn String I32 → I32))
        (write-setting (Fn String I32 → Unit))
        (load-count (Fn → I32))
@@ -69,8 +69,8 @@
        (store-save (Fn Bytes → Bool))))
 
     ;; The page's saved state, through the browser host.
-    (define (host-storage (host Host)) (→ PageStorage)
-      (new PageStorage
+    (define (host-storage (host Host)) (→ Page-Storage)
+      (new Page-Storage
         (read-setting (lambda (name fallback) (host-read-setting fallback (string->utf8 name))))
         (write-setting (lambda (name value) (host-write-setting value (string->utf8 name))))
         (load-count (lambda () (through-host host-start-load host-finish-load)))
@@ -79,7 +79,7 @@
                       (= 1 (through-host (lambda (ticket) (host-start-store ticket bytes))
                                          host-finish-store))))))
 
-    (define (load-save (storage PageStorage)) (→ (Option Bytes))
+    (define (load-save (storage Page-Storage)) (→ (Option Bytes))
       (let ((count ((● storage load-count))))
         (if (< count 0)
             (None)
@@ -88,7 +88,7 @@
                              (lambda (index) ((● storage loaded-byte) (i64->i32 index))))))))
 
     ;; A manual Load returns the decoded value only when the whole save is readable.
-    (define (read-saved (storage PageStorage) (read (Fn Bytes → (Result S String))))
+    (define (read-saved (storage Page-Storage) (read (Fn Bytes → (Result S String))))
       (→ (Result S String)) (∀ (S))
       (match (load-save storage)
         ((None) (Err "No saved game available."))
@@ -105,7 +105,7 @@
     ;; one, which a loop calls when the page is hidden or the host's timer
     ;; asks: five seconds after the boot or the last save.
 
-    (define (run-page (events Events) (storage PageStorage) (initialize (Fn → S))
+    (define (run-page (events Events) (storage Page-Storage) (initialize (Fn → S))
                       (encode (Fn S → Bytes))
                       (decode (Fn Bytes → S))
                       (run (Fn S (Fn S → Unit) → Unit)))

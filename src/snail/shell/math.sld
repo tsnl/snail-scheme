@@ -245,7 +245,7 @@
     (define (two-over-pi (index I64)) (→ F64)
       (if (< index 0) 0.0 (i32->f64 (constant-array-ref two-over-pi-digits index))))
 
-    (define two-over-pi-digits (→ (ConstantArray I32))
+    (define two-over-pi-digits (→ (Constant-Array I32))
       (constant-array I32
                       (10680707 7228996
                                 1387004

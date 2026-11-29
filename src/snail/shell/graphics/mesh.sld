@@ -17,8 +17,8 @@
    geometry
    all-meshes
    mesh-index
-   MeshVertex
-   ShapeData
+   Mesh-Vertex
+   Shape-Data
    shape-data
    shape-gltf)
   (import
@@ -62,7 +62,7 @@
     ;; Faces have their own vertices, so shading stays flat; texture
     ;; coordinates project the unit cell onto a face's main plane, top up on
     ;; upright faces.
-    (record MeshVertex
+    (record Mesh-Vertex
       ((position Vec3f)
        (normal Vec3f)
        (uv Vec2f))
@@ -70,7 +70,7 @@
 
     ;; A shape's vertices and the triangles over them.
     (record Geometry
-      ((vertices (List MeshVertex))
+      ((vertices (List Mesh-Vertex))
        (indices (List I32))))
 
     (define (point (x F64) (y F64) (z F64)) (→ Vec3f)
@@ -92,7 +92,7 @@
              (normal (cross (minus (list-ref corners 1) a) (minus (list-ref corners 2) a))))
         (new Geometry
           (vertices (map (lambda (corner)
-                           (new MeshVertex
+                           (new Mesh-Vertex
                              (position corner)
                              (normal normal)
                              (uv (projected normal corner))))
@@ -216,7 +216,7 @@
 
     ;; ---- As glTF ----
 
-    (define vertex-shape (→ (Shape MeshVertex)) (shape))
+    (define vertex-shape (→ (Shape Mesh-Vertex)) (shape))
     (define index-shape (→ (Shape I32)) (shape))
 
     (define (attribute (at I64) (step I64) (width I64) (component I64) (count I64)) (→ Attribute)
@@ -230,16 +230,16 @@
 
     ;; A shape's vertices then its indices, placed from `start` in a glTF's
     ;; buffer, and the primitive that draws them with material `material`.
-    (record ShapeData
+    (record Shape-Data
       ((bytes Bytes)
        (primitive Primitive)))
 
-    (define (shape-data (mesh Mesh) (start I64) (material I64)) (→ ShapeData)
+    (define (shape-data (mesh Mesh) (start I64) (material I64)) (→ Shape-Data)
       (let* ((g (geometry mesh))
              (v (pack vertex-shape (● g vertices)))
              (n (length (● g vertices)))
              (normals (● (list-ref (● vertex-shape layout fields) 1) offset)))
-        (new ShapeData
+        (new Shape-Data
           (bytes (array-append v (pack index-shape (● g indices))))
           (primitive (new Primitive
                        (positions (attribute start (stride vertex-shape) 3 5126 n))
@@ -261,7 +261,7 @@
     (define (shape-gltf (mesh Mesh) (materials (List Material)) (material I64)) (→ Gltf)
       (let ((d (shape-data mesh 0 material)))
         (new Gltf
-          (buffers (list (new Buffer (source (DataSource (● d bytes))) (start 0)
+          (buffers (list (new Buffer (source (Data-Source (● d bytes))) (start 0)
                               (length (array-length (● d bytes))))))
           (size (array-length (● d bytes)))
           (images (Nil))

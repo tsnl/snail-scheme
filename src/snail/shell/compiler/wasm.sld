@@ -163,7 +163,7 @@
        (declared (List String))
        (exports (List Wat))
        (data (List Wat))
-       (resume-code (Table FrameCode))
+       (resume-code (Table Frame-Code))
        (lambdas (Table Wat))
        (helpers (Table String))))
 
@@ -343,7 +343,7 @@
 
     (define (rep (m Module) (type Type)) (→ Rep)
       (match type
-        ((TCon name args)
+        ((T-Con name args)
          (case name
            (("U8" "I32" "Bool" "Char" "Unit") (Scalar "i32"))
            (("I64") (Scalar "i64"))
@@ -352,10 +352,10 @@
            (("String") (Reference (array-type m (Scalar "i32"))))
            (("Any") (Reference (any-type m)))
            (("Prompt") (Reference (prompt-type m)))
-           (("Array" "ConstantArray")
+           (("Array" "Constant-Array")
             (Reference (array-type m (element-rep m (first-type args)))))
            (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type m type))))))
-        ((TFun params result)
+        ((T-Fun params result)
          (Reference
           (closure-type m (map (lambda (param) (rep m param)) params) (rep m result))))
         (_ (panic (string-append "internal error: not a ground type: " (type-key type))))))
@@ -369,7 +369,7 @@
 
     (define (element-rep (m Module) (type Type)) (→ Rep)
       (match type
-        ((TCon "U8" (Nil)) (Scalar "i8"))
+        ((T-Con "U8" (Nil)) (Scalar "i8"))
         (_ (rep m type))))
 
     (define (array-get (array String)) (→ String)
@@ -433,13 +433,13 @@
 
     (define (function-signature (m Module) (type Type)) (→ (Pair (List Rep) Rep))
       (match type
-        ((TFun params result)
+        ((T-Fun params result)
          (new Pair
            (first (map (lambda (param) (rep m param)) params))
            (second (rep m result))))
         (_ (panic "internal error: not a function type"))))
 
-    (define (data-type-of (m Module) (name String)) (→ DataType)
+    (define (data-type-of (m Module) (name String)) (→ Data-Type)
       (program-type (program-of m) name))
 
     (define (tag-enum? (m Module) (name String)) (→ Bool)
@@ -449,7 +449,7 @@
 
     (define (case-field-types (m Module) (type Type) (case Case)) (→ (List Type))
       (match type
-        ((TCon name args)
+        ((T-Con name args)
          (let ((substitution (zip (● (data-type-of m name) params) args)))
            (map (lambda (field) (substitute substitution (● field type))) (● case fields))))
         (_ (panic "internal error: not a data type"))))
@@ -461,7 +461,7 @@
 
     (define (type-name (type Type)) (→ String)
       (match type
-        ((TCon name _) name)
+        ((T-Con name _) name)
         (_ (panic "internal error: not a named type"))))
 
     ;; A record is one GC struct. An enum is a base struct holding the tag,
@@ -524,7 +524,7 @@
     ;; aliases of the incoming closure and its code.
     ;; Fresh function and control-frame contexts inherit none of those facts.
     ;; `exit` is where a yield leaves the code being emitted (see Control).
-    (record FnState
+    (record Fn-State
       ((locals (List Local))
        (access (Table Wat))
        (reps (Table Rep))
@@ -532,9 +532,9 @@
 
     (record Fn
       ((module Module)
-       (state FnState)
+       (state Fn-State)
        (self (Option Self))
-       (entry (Option LoopEntry))
+       (entry (Option Loop-Entry))
        (exit (Option Exit))))
 
     (record Self
@@ -543,7 +543,7 @@
 
     ;; A direct tail call can branch back to this entry after rebinding its
     ;; parameters. Only entries reached this way need a Wasm loop.
-    (record LoopEntry
+    (record Loop-Entry
       ((code String)
        (params (List Local))
        (used Bool)))
@@ -551,14 +551,14 @@
     (define (with-entry (fn Fn) (name String) (params (List String)) (reps (List Rep))) (→ Fn)
       (let ((slots (map (lambda (p) (new Local (name (wasm-id (● p first))) (rep (● p second))))
                         (zip params reps))))
-        (Fn-entry-set fn (Some (new LoopEntry (code name) (params slots) (used #f))))))
+        (Fn-entry-set fn (Some (new Loop-Entry (code name) (params slots) (used #f))))))
 
     ;; Context replacements share this function's output builder while
     ;; changing only immutable control metadata.
     (define (new-fn (m Module)) (→ Fn)
       (new Fn
         (module m)
-        (state (new FnState (locals (Nil)) (access (empty-table)) (reps (empty-table)) (names 0)))
+        (state (new Fn-State (locals (Nil)) (access (empty-table)) (reps (empty-table)) (names 0)))
         (self (None))
         (entry (None))
         (exit (None))))
@@ -615,7 +615,7 @@
       (let* ((captures (length (● (● fn state) locals))) (code (emit fn body #t))
              (locals (● (● fn state) locals)))
         (match (● fn entry)
-          ((Some (LoopEntry _ _ #t))
+          ((Some (Loop-Entry _ _ #t))
            (let ((body-locals (take locals (- (length locals) captures))))
              (list (wat* "loop" (append (list (Word "$recur") (wat "result" (rep->wat result)))
                                         (fold-right clear-loop-root code body-locals))))))
@@ -674,7 +674,7 @@
         ((Ann inner _) (emit-cached-thunk! m name inner))
         ((Lambda (Nil) (Expr (Lit _) _ _)) (emit-function! m name thunk))
         ((Lambda (Nil) body)
-         (let* ((fn (Fn-exit-set (new-fn m) (Some (ToBlock "$initializer" (● body type)))))
+         (let* ((fn (Fn-exit-set (new-fn m) (Some (To-Block "$initializer" (● body type)))))
                 (result (rep m (● body type)))
                 (state (wasm-id (string-append name "%state")))
                 (slot (wasm-id (string-append name "%value")))
@@ -750,15 +750,15 @@
                         (wat* "then" then-code)
                         (wat* "else" else-code)))))
           ((Let name value body) (emit-let fn name value body tail?))
-          ((YieldLet name value after) (emit-yield-let fn name value after tail?))
+          ((Yield-Let name value after) (emit-yield-let fn name value after tail?))
           ((Seq first rest)
            (let ((first-code (emit1 fn first)))
              (Cons (wat "drop" first-code) (emit fn rest tail?))))
           ((Match scrutinee clauses) (emit-match fn expr scrutinee clauses tail?))
-          ((BoxAny inner) (list (to-any (● fn module) (● inner type) (emit1 fn inner))))
+          ((Box-Any inner) (list (to-any (● fn module) (● inner type) (emit1 fn inner))))
           ((Downcast inner target) (list (emit-downcast fn inner target (● expr type))))
-          ((FieldRead _ _ _) (panic "internal error: field selection survived checking"))
-          ((FieldWrite _ _ _ _) (panic "internal error: field selection survived checking"))
+          ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
+          ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
           ((New _ _) (panic "internal error: named construction survived checking"))
           ((Ann inner _) (emit fn inner tail?)))))
 
@@ -777,14 +777,14 @@
 
     (define (literal (fn Fn) (value Datum) (type Type)) (→ Wat)
       (match value
-        ((DBool true?) (wat "i32.const" (int (if true? 1 0))))
-        ((DChar c) (wat "i32.const" (int (char->integer c))))
-        ((DString text) (string-literal (● fn module) text))
-        ((DBytes bytes) (bytes-literal (● fn module) bytes))
-        ((DUnit) (wat "i32.const" (int 0)))
-        ((DConstants element values) (constant-array-literal (● fn module) element values))
-        ((DInt n) (wat (string-append (rep-key (fn-rep fn type)) ".const") (int n)))
-        ((DFloat text)
+        ((D-Bool true?) (wat "i32.const" (int (if true? 1 0))))
+        ((D-Char c) (wat "i32.const" (int (char->integer c))))
+        ((D-String text) (string-literal (● fn module) text))
+        ((D-Bytes bytes) (bytes-literal (● fn module) bytes))
+        ((D-Unit) (wat "i32.const" (int 0)))
+        ((D-Constants element values) (constant-array-literal (● fn module) element values))
+        ((D-Int n) (wat (string-append (rep-key (fn-rep fn type)) ".const") (int n)))
+        ((D-Float text)
          (wat (string-append (rep-key (fn-rep fn type)) ".const") (Word (float-text text))))))
 
     ;; WAT needs a digit before a decimal point, as in `0.5` or `-0.5`.
@@ -847,7 +847,7 @@
     ;; The table of `count` elements whose bytes are `data`.
 
     (define (integer-table (m Module) (element String) (data String) (count I64)) (→ Wat)
-      (let* ((array (array-type m (element-rep m (TCon element (Nil)))))
+      (let* ((array (array-type m (element-rep m (T-Con element (Nil)))))
              (key (string-append element ":" data))
              (segment (keyed-id "constants" key))
              (global (keyed-id "table" key)))
@@ -887,9 +887,9 @@
 
     (define (table-integer (value Datum)) (→ I64)
       (match value
-        ((DInt n) n)
-        ((DBool b) (if b 1 0))
-        ((DChar c) (char->integer c))
+        ((D-Int n) n)
+        ((D-Bool b) (if b 1 0))
+        ((D-Char c) (char->integer c))
         (_ (panic "internal error: an integer table holds integers"))))
 
     (define (low-word (n I64)) (→ I64)
@@ -966,7 +966,7 @@
 
     (define (function-value (m Module) (name String) (type Type)) (→ Wat)
       (match type
-        ((TFun params result)
+        ((T-Fun params result)
          (let* ((names
                  (map (lambda (index) (string-append "argument." (i64->string index)))
                       (iota (length params))))
@@ -1169,7 +1169,7 @@
     ;; in the old activation. Reverse stores implement parallel assignment
     ;; even when arguments swap places or one reads another's side effects.
     ;; An immutable parameter passed back to its own slot can stay there.
-    (define (repeat-call (entry LoopEntry) (args (List Wat)) (call Wat)) (→ (List Wat))
+    (define (repeat-call (entry Loop-Entry) (args (List Wat)) (call Wat)) (→ (List Wat))
       (let ((moves (filter (lambda (move) (not (wat=? (● move second)
                                                       (wat "local.get" (id (● move first name))))))
                            (zip (● entry params) args))))
@@ -1344,8 +1344,8 @@
     ;; values; conversions copy their character data.
     (define (sequence-element (type Type)) (→ Type)
       (match type
-        ((TCon "String" _) (TCon "Char" (Nil)))
-        ((TCon _ (Cons element (Nil))) element)
+        ((T-Con "String" _) (T-Con "Char" (Nil)))
+        ((T-Con _ (Cons element (Nil))) element)
         (_ (panic "internal error: not a sequence"))))
 
     (define (sequence-type (m Module) (type Type)) (→ String)
@@ -1475,7 +1475,7 @@
     (define (host-call (m Module) (import Import) (type Type) (args (List Wat)))
       (→ (List Wat))
       (match type
-        ((TFun params result)
+        ((T-Fun params result)
          (let* ((function-id (import-wat! m
                                           import
                                           (map nonnull (host-params m params))
@@ -1507,7 +1507,7 @@
 
     (define (unit-type? (function-type Type)) (→ Bool)
       (match function-type
-        ((TFun _ (TCon "Unit" (Nil))) #t)
+        ((T-Fun _ (T-Con "Unit" (Nil))) #t)
         (_ #f)))
 
     ;; A function the module imports from the host or another module.
@@ -1588,7 +1588,7 @@
 
     (define (exposed-function (m Module) (name String) (type Type)) (→ String)
       (match type
-        ((TFun params result) (handover-wrapper! m name params result))
+        ((T-Fun params result) (handover-wrapper! m name params result))
         (_ (panic "internal error: exposed value is not a function"))))
 
     (define (handover-wrapper!
@@ -1636,7 +1636,7 @@
 
     (define (unit-result? (type Type)) (→ Bool)
       (match type
-        ((TCon "Unit" (Nil)) #t)
+        ((T-Con "Unit" (Nil)) #t)
         (_ #f)))
 
     ;; A host entry starts with no yield in flight. Nothing between a
@@ -1706,12 +1706,12 @@
     (define (pattern-code (fn Fn) (pattern Pattern) (value Wat) (fail String))
       (→ (List Wat))
       (match pattern
-        ((PWild _) (Nil))
-        ((PVar name type)
+        ((P-Wild _) (Nil))
+        ((P-Var name type)
          (list (wat "local.set" (id (declare-local! fn name (fn-rep fn type))) value)))
-        ((PLit literal-value type)
+        ((P-Lit literal-value type)
          (list (wat "br_if" (id fail) (literal-differs fn literal-value type value))))
-        ((PCon constructor args type)
+        ((P-Con constructor args type)
          (constructor-pattern-code fn constructor args type value fail))))
 
     (define (literal-differs (fn Fn) (literal-value Datum) (type Type) (scrutinee Wat))
@@ -1764,7 +1764,7 @@
 
     (define (wild? (pattern Pattern)) (→ Bool)
       (match pattern
-        ((PWild _) #t)
+        ((P-Wild _) #t)
         (_ #f)))
 
     ;; Patterns read each selected field once. A nested pattern follows the
@@ -1790,7 +1790,7 @@
              (fail String))
       (→ (List Wat))
       (match arg
-        ((PVar _ _) (pattern-code fn arg field fail))
+        ((P-Var _ _) (pattern-code fn arg field fail))
         (_ (let ((temp (declare-temp! fn (fn-rep fn type))))
              (Cons (wat "local.set" (id temp) field)
                    (pattern-code fn arg (wat "local.get" (id temp)) fail))))))
@@ -1896,16 +1896,16 @@
     ;; function returns null to the runner, for the boxed value it would
     ;; have returned.
     (enum Exit
-      (ToCaller
+      (To-Caller
        ((result Type)))
-      (ToBlock
+      (To-Block
        ((label String)
         (result Type)))
-      (ToRunner))
+      (To-Runner))
 
     (define (function-exit (type Type)) (→ (Option Exit))
       (match type
-        ((TFun _ result) (Some (ToCaller result)))
+        ((T-Fun _ result) (Some (To-Caller result)))
         (_ (panic "internal error: not a function type"))))
 
     (define (yield-type (m Module)) (→ String)
@@ -1947,7 +1947,7 @@
     ;; return runs the body directly. On a resumable yield its frame refers
     ;; to the shared entry for this site. Inside a join the next such entry
     ;; ends the current routine; the runner tail-calls it on success.
-    (define (emit-yield-let (fn Fn) (name String) (value Expr) (after AfterCall) (tail? Bool))
+    (define (emit-yield-let (fn Fn) (name String) (value Expr) (after After-Call) (tail? Bool))
       (→ (List Wat))
       (let* ((code (emit-let-value fn value))
              (local (declare-local! fn name (fn-rep fn (● value type)))))
@@ -1956,9 +1956,9 @@
                 ((Unwind body)
                  (Cons (wat "if" (yielding? (● fn module)) (wat "then" (leave fn)))
                        (emit fn body tail?)))
-                ((ResumeAt routine)
+                ((Resume-At routine)
                  (match (● fn exit)
-                   ((Some (ToRunner)) (continue-in-frame fn name routine))
+                   ((Some (To-Runner)) (continue-in-frame fn name routine))
                    (_ (let ((test (yield-test fn (frame fn name routine))))
                         (append test (emit fn (● routine body) tail?))))))))))
 
@@ -1968,7 +1968,7 @@
                    (yielding? m)
                    (wat "then" (wat "call" (id (push-helper m)) saved) exit)))))
 
-    (define (continue-in-frame (fn Fn) (name String) (routine ResumeRoutine))
+    (define (continue-in-frame (fn Fn) (name String) (routine Resume-Routine))
       (→ (List Wat))
       (let* ((m (● fn module)) (base (frame-type m))
              (temp (declare-temp! fn (Reference base)))
@@ -1988,15 +1988,15 @@
             (wat* "block"
                   (Cons (id label)
                         (Cons (wat "result" (rep->wat (fn-rep fn type)))
-                              (emit (Fn-exit-set fn (Some (ToBlock label type))) value #f)))))
+                              (emit (Fn-exit-set fn (Some (To-Block label type))) value #f)))))
           (emit1 fn value)))
 
     (define (leave (fn Fn)) (→ Wat)
       (match (● fn exit)
-        ((Some (ToCaller result)) (wat "return" (default-value (rep (● fn module) result))))
-        ((Some (ToBlock label result))
+        ((Some (To-Caller result)) (wat "return" (default-value (rep (● fn module) result))))
+        ((Some (To-Block label result))
          (wat "br" (id label) (default-value (rep (● fn module) result))))
-        ((Some (ToRunner)) (wat "return" (wat "ref.null" (Word "any"))))
+        ((Some (To-Runner)) (wat "return" (wat "ref.null" (Word "any"))))
         ((None) (panic "internal error: a yield outside any function"))))
 
     ;; ---- Frames ----
@@ -2049,18 +2049,18 @@
 
     ;; Each suspension saves its own values. All visits to the same prepared
     ;; routine in a specialized definition share the frame type and function.
-    (record FrameCode
+    (record Frame-Code
       ((type String)
        (join String)))
 
-    (define (frame (fn Fn) (name String) (routine ResumeRoutine)) (→ Wat)
+    (define (frame (fn Fn) (name String) (routine Resume-Routine)) (→ Wat)
       (let* ((m (● fn module)) (code (frame-code! m name routine)))
         (wat* "struct.new"
               (append (list (id (● code type)) (wat "ref.func" (id (● code join))))
                       (map (lambda (input) (variable fn (● input first) (● input second)))
                            (● routine captures))))))
 
-    (define (frame-code! (m Module) (name String) (routine ResumeRoutine)) (→ FrameCode)
+    (define (frame-code! (m Module) (name String) (routine Resume-Routine)) (→ Frame-Code)
       (match (table-ref (● m resume-code) name)
         ((Some code) code)
         ((None)
@@ -2068,14 +2068,14 @@
            (put! (● m resume-code) name code)
            code))))
 
-    (define (emit-frame-code! (m Module) (name String) (routine ResumeRoutine)) (→ FrameCode)
+    (define (emit-frame-code! (m Module) (name String) (routine Resume-Routine)) (→ Frame-Code)
       (let* ((entries (map (lambda (input)
                              (new Pair (first (● input first)) (second (rep m (● input second)))))
                            (● routine captures)))
              (type (capture-type m (frame-type m) (map (lambda (entry) (● entry second)) entries)))
              (join
-              (emit-join! (Fn-exit-set (new-fn m) (Some (ToRunner))) name routine entries type)))
-        (new FrameCode (type type) (join join))))
+              (emit-join! (Fn-exit-set (new-fn m) (Some (To-Runner))) name routine entries type)))
+        (new Frame-Code (type type) (join join))))
 
     ;; A let's body as a function of its frame and its boxed value: it
     ;; loads the frame's locals and binds the value, runs the body, which a
@@ -2087,7 +2087,7 @@
 
     (define (emit-join! (join Fn)
                         (name String)
-                        (routine ResumeRoutine)
+                        (routine Resume-Routine)
                         (entries (List (Pair String Rep)))
                         (type String))
       (→ String)
@@ -2167,7 +2167,7 @@
 
     (define (prompt-types (type Type)) (→ (Pair Type Type))
       (match type
-        ((TCon "Prompt" (Cons value (Cons answer (Nil))))
+        ((T-Con "Prompt" (Cons value (Cons answer (Nil))))
          (new Pair (first value) (second answer)))
         (_ (panic "internal error: a prompt has the Prompt type"))))
 
@@ -2878,7 +2878,7 @@
     ;; stage reserves four bytes per slot: count+1 safely holds either layout.
 
     (define (stage-helper (m Module) (bytes? Bool)) (→ String)
-      (let ((type (if bytes? (TCon "Array" (list (TCon "U8" (Nil)))) (TCon "String" (Nil))))
+      (let ((type (if bytes? (T-Con "Array" (list (T-Con "U8" (Nil)))) (T-Con "String" (Nil))))
             (stage (import! m
                             (new Import (module "snail.core.support") (symbol "snail:io/stage"))
                             (list (Scalar "i32"))
@@ -3153,16 +3153,16 @@
       (define (test-resume-sharing)
         (let* ((prepared (prepare-program (check-program empty-program)))
                (m (new-module (● prepared declarations) (● prepared suspensions)))
-               (type (TCon "I64" (Nil)))
+               (type (T-Con "I64" (Nil)))
                (body (new Expr (term (Var "answer.1" (Nil) (Nil))) (type type) (loc no-loc)))
-               (routine (new ResumeRoutine (argument type) (captures (Nil)) (body body)))
+               (routine (new Resume-Routine (argument type) (captures (Nil)) (body body)))
                (first (frame-code! m "answer.1" routine)))
           (expect (eq? first (frame-code! m "answer.1" routine)) #t)))
 
       (define (test-loop-arguments)
         (let* ((names (list "$a" "$b" "$same"))
                (slots (map (lambda (name) (new Local (name name) (rep (Scalar "i64")))) names))
-               (entry (new LoopEntry (code "$f") (params slots) (used #f))))
+               (entry (new Loop-Entry (code "$f") (params slots) (used #f))))
           (expect (map wat->text
                        (repeat-call entry (list (wat "local.get" (Word "$b"))
                                                 (wat "local.get" (Word "$a"))
@@ -3174,7 +3174,7 @@
 
       (define (test-managed-loop-argument)
         (let* ((slot (new Local (name "$items") (rep (Reference "$list"))))
-               (entry (new LoopEntry (code "$walk") (params (list slot)) (used #f)))
+               (entry (new Loop-Entry (code "$walk") (params (list slot)) (used #f)))
                (rest (wat "local.get" (Word "$rest")))
                (call (wat "return_call" (Word "$walk") rest)))
           (expect (map wat->text (repeat-call entry (list rest) call)) (list (wat->text call)))

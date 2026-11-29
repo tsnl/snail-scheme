@@ -34,7 +34,7 @@
 
 (define (copy) (→ (List Shape)) (ann (deserialize (serialize (shapes))) (List Shape)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (display out (array-length (bytes)))
   (newline out)
   (display out (tree-sum (ann (deserialize (bytes)) (Tree I64))))

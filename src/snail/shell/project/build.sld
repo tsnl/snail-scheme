@@ -19,8 +19,8 @@
    Debug
    Release
    Failure
-   CompileFailure
-   BuildFailure
+   Compile-Failure
+   Build-Failure
    failure->string
    program-name
    Platform
@@ -47,7 +47,7 @@
          compiling
          Failed
          Requested
-         GenerateInput
+         Generate-Input
          Diagnostics
          diagnostics->string)
    (only (snail shell compiler expand) digested-file)
@@ -111,7 +111,7 @@
        (workspace String)))
 
     ;; The script at `path`, taken from the working directory if relative.
-    (define (script-at (fs Fs) (environment ProcessEnvironment) (path String)) (→ Script)
+    (define (script-at (fs Fs) (environment Process-Environment) (path String)) (→ Script)
       (script-file fs (from-working-directory environment path)))
 
     ;; The script at an absolute path.
@@ -132,7 +132,7 @@
 
     ;; A path made absolute against the working directory.
 
-    (define (from-working-directory (environment ProcessEnvironment) (path String)) (→ String)
+    (define (from-working-directory (environment Process-Environment) (path String)) (→ String)
       (if (and (> (string-length path) 0) (char=? (string-ref path 0) #\/))
           path
           (string-append (match ((● environment directory))
@@ -312,13 +312,13 @@
     ;; point, or a failure of the build's own work, which names a file or a
     ;; command.
     (enum Failure
-      (CompileFailure ((diagnostics Diagnostics)))
-      (BuildFailure ((message String))))
+      (Compile-Failure ((diagnostics Diagnostics)))
+      (Build-Failure ((message String))))
 
     (define (failure->string (failure Failure)) (→ String)
       (match failure
-        ((CompileFailure diagnostics) (diagnostics->string diagnostics))
-        ((BuildFailure message) message)))
+        ((Compile-Failure diagnostics) (diagnostics->string diagnostics))
+        ((Build-Failure message) message)))
 
     ;; A build stops at the first failure it meets, and nothing after the
     ;; failure runs: nothing resumes a suspension to the build's prompt, so
@@ -329,7 +329,7 @@
       (absurd (suspend failing failure)))
 
     (define (fail-build (message String)) (→ A) (∀ (A))
-      (stop-build (BuildFailure message)))
+      (stop-build (Build-Failure message)))
 
     (define (attempt (work (Fn → T))) (→ (Result T Failure)) (∀ (T))
       (with-prompt failing (lambda () (Ok (work))) (lambda (failure resume) (Err failure))))
@@ -342,8 +342,8 @@
       (∀ (T))
       (match (compiling work)
         ((Ok value) value)
-        ((Err (Failed diagnostics)) (stop-build (CompileFailure diagnostics)))
-        ((Err (Requested (GenerateInput key)))
+        ((Err (Failed diagnostics)) (stop-build (Compile-Failure diagnostics)))
+        ((Err (Requested (Generate-Input key)))
          (fail-build (string-append "internal error: a compile asked for the producer " key)))))
 
     ;; ---- Builders ----
@@ -554,7 +554,7 @@
                           (directories (List String))
                           (working String)
                           (output String))
-      (→ (List LinkedFile))
+      (→ (List Linked-File))
       (let ((program (producing processes fs builder working directories
                                 (lambda ()
                                   (source->wat fs directories
@@ -571,7 +571,7 @@
 
     ;; The whole program fused with its runtime into one module.
 
-    (define (linked-program (processes Processes) (fs Fs) (builder Builder) (program WholeProgram))
+    (define (linked-program (processes Processes) (fs Fs) (builder Builder) (program Whole-Program))
       (→ Bytes)
       (match (link (● program text)
                    (read-bytes fs (program-runtime processes builder (● program libraries))))
@@ -626,13 +626,13 @@
     ;; The files `links` names, in the workspace's store and under
     ;; `directory`'s store/: a program's generation, or a producer's scratch.
 
-    (define (place-links (fs Fs) (builder Builder) (directory String) (links (List LinkedFile)))
+    (define (place-links (fs Fs) (builder Builder) (directory String) (links (List Linked-File)))
       (→ Unit)
       (for-each (lambda (link) (place-link fs (workspace-store builder) directory link))
                 (delete-duplicates (lambda (a b) (string=? (● a digest) (● b digest))) links))
       (remember-digests fs builder links (base-name directory)))
 
-    (define (place-link (fs Fs) (store String) (directory String) (link LinkedFile)) (→ Unit)
+    (define (place-link (fs Fs) (store String) (directory String) (link Linked-File)) (→ Unit)
       (match (store-file! fs store (● link path) (● link size) (Some (● link digest)))
         ((Err why) (fail-build (string-append "the linked file " (● link path) ": " why)))
         ((Ok digest)
@@ -648,7 +648,7 @@
     ;; native and browser bundles serve the same resources.json and object URLs.
     ;; The script need not import any of the files it publishes.
     (define (publish-resources (fs Fs) (builder Builder) (target Target) (output String))
-      (→ (List LinkedFile))
+      (→ (List Linked-File))
       (let ((root (string-append (● builder workspace) "/" (● target name) ".resources")))
         (match (status-kind fs root)
           ((None) (Nil))
@@ -658,26 +658,26 @@
                   (members (map (lambda (file) (catalog-member root file)) files)))
              (write-file fs
                          (string-append output "/resources.json")
-                         (json->string (JsonObject members)))
+                         (json->string (Json-Object members)))
              files))
           (_ (fail-build (string-append "resource catalog must be a directory: " root))))))
 
-    (define (catalog-member (root String) (file LinkedFile)) (→ (Pair String Json))
+    (define (catalog-member (root String) (file Linked-File)) (→ (Pair String Json))
       (let* ((path (● file path))
              (name (substring path (+ (string-length root) 1) (string-length path)))
-             (digest (new Pair (first "sha256") (second (JsonString (● file digest)))))
-             (size (new Pair (first "size") (second (JsonInteger (● file size))))))
-        (new Pair (first name) (second (JsonObject (list digest size))))))
+             (digest (new Pair (first "sha256") (second (Json-String (● file digest)))))
+             (size (new Pair (first "size") (second (Json-Integer (● file size))))))
+        (new Pair (first name) (second (Json-Object (list digest size))))))
 
-    (define (catalog-files (fs Fs) (known (Table LinkedFile)) (directory String))
-      (→ (List LinkedFile))
+    (define (catalog-files (fs Fs) (known (Table Linked-File)) (directory String))
+      (→ (List Linked-File))
       (concatenate
        (map (lambda (name)
               (let ((path (string-append directory "/" name)))
                 (match (file-status fs path)
                   ((Ok status)
                    (match (● status kind)
-                     ((RegularFile) (list (digested-file fs known path status)))
+                     ((Regular-File) (list (digested-file fs known path status)))
                      ((Directory) (catalog-files fs known path))
                      (_ (fail-build (string-append "resource must be a regular file: " path)))))
                   ((Err why) (fail-build (string-append "cannot read " path ": " (show why)))))))
@@ -695,7 +695,7 @@
     (define (digests-path (builder Builder)) (→ String)
       (string-append (workspace-store builder) "/digests"))
 
-    (define (known-digests (fs Fs) (builder Builder)) (→ (List LinkedFile))
+    (define (known-digests (fs Fs) (builder Builder)) (→ (List Linked-File))
       (match (read-text-file fs (digests-path builder) 1073741824)
         ((Ok text)
          (fold-left (lambda (files line)
@@ -723,14 +723,14 @@
 
     ;; A line's fields, the path the rest of the line, spaces and all.
 
-    (define (digest-line (fields (List String))) (→ (Option LinkedFile))
+    (define (digest-line (fields (List String))) (→ (Option Linked-File))
       (match fields
         ((Cons digest (Cons size (Cons modified (Cons first rest))))
          (match (string->i64 size)
            ((Some size)
             (match (string->i64 modified)
               ((Some modified)
-               (Some (new LinkedFile
+               (Some (new Linked-File
                        (digest digest)
                        (path (string-join (Cons first rest) " "))
                        (size size)
@@ -742,7 +742,7 @@
     ;; The list with `links` in it, written when one is new. A path with a
     ;; newline in it is not kept.
 
-    (define (remember-digests (fs Fs) (builder Builder) (links (List LinkedFile)) (token String))
+    (define (remember-digests (fs Fs) (builder Builder) (links (List Linked-File)) (token String))
       (→ Unit)
       (let* ((table (by-path (empty-table) (known-digests fs builder)))
              (fresh (filter (lambda (link) (new-digest? table link)) links)))
@@ -752,10 +752,10 @@
             (write-file fs writing (digests-text (by-path table fresh)))
             (expect-done (rename-file fs writing path) (string-append "cannot write " path))))))
 
-    (define (by-path (table (Table LinkedFile)) (files (List LinkedFile))) (→ (Table LinkedFile))
+    (define (by-path (table (Table Linked-File)) (files (List Linked-File))) (→ (Table Linked-File))
       (fold-left (lambda (table file) (table-set table (● file path) file)) table files))
 
-    (define (new-digest? (table (Table LinkedFile)) (link LinkedFile)) (→ Bool)
+    (define (new-digest? (table (Table Linked-File)) (link Linked-File)) (→ Bool)
       (and (match (string-index (● link path) #\newline) ((Some _) #f) ((None) #t))
            (match (table-ref table (● link path))
              ((Some known)
@@ -764,7 +764,7 @@
                         (= (● known modified) (● link modified)))))
              ((None) #t))))
 
-    (define (digests-text (table (Table LinkedFile))) (→ String)
+    (define (digests-text (table (Table Linked-File))) (→ String)
       (string-join (map (lambda (file)
                           (string-join (list (● file digest)
                                              (show (● file size))
@@ -825,8 +825,8 @@
       (∀ (T))
       (match (compiling work)
         ((Ok value) value)
-        ((Err (Failed diagnostics)) (stop-build (CompileFailure diagnostics)))
-        ((Err (Requested (GenerateInput key)))
+        ((Err (Failed diagnostics)) (stop-build (Compile-Failure diagnostics)))
+        ((Err (Requested (Generate-Input key)))
          (produce processes fs builder working directories key)
          (producing processes fs builder working directories work))))
 
@@ -933,7 +933,7 @@
                          ""
                          "process.removeAllListeners('warning');"
                          (string-append "const program = join(import.meta.dirname, "
-                                        (json->string (JsonString (program-name name)))
+                                        (json->string (Json-String (program-name name)))
                                         ");")
                          "import('./host/native/run-snail.mjs').then(({start}) => start(program, process.argv.slice(2)));"
                          "")
@@ -945,28 +945,28 @@
 
     (define (node-manifest (fs Fs) (root String) (name String) (libraries (List String))) (→ Json)
       (let ((command (base-name name)))
-        (JsonObject
-         (append (list (new Pair (first "name") (second (JsonString command)))
-                       (new Pair (first "private") (second (JsonBool #t)))
+        (Json-Object
+         (append (list (new Pair (first "name") (second (Json-String command)))
+                       (new Pair (first "private") (second (Json-Bool #t)))
                        (new Pair
                          (first "scripts")
-                         (second (JsonObject (list (new Pair
-                                                     (first "start")
-                                                     (second (JsonString "node main.mjs")))))))
+                         (second (Json-Object (list (new Pair
+                                                      (first "start")
+                                                      (second (Json-String "node main.mjs")))))))
                        (new Pair
                          (first "bin")
-                         (second (JsonObject (list (new Pair
-                                                     (first command)
-                                                     (second (JsonString "main.mjs"))))))))
+                         (second (Json-Object (list (new Pair
+                                                      (first command)
+                                                      (second (Json-String "main.mjs"))))))))
                  (if (member? "snail.runtime.gpu" libraries)
                      (list (new Pair
                              (first "dependencies")
-                             (second (JsonObject (map (lambda (package)
-                                                        (new Pair
-                                                          (first package)
-                                                          (second
-                                                           (pinned-version fs root package))))
-                                                      (list "webgpu" "@napi-rs/canvas"))))))
+                             (second (Json-Object (map (lambda (package)
+                                                         (new Pair
+                                                           (first package)
+                                                           (second
+                                                            (pinned-version fs root package))))
+                                                       (list "webgpu" "@napi-rs/canvas"))))))
                      (Nil))))))
 
     ;; The version of `package` the repository's package.json pins, which
@@ -978,7 +978,7 @@
                          ((Ok text) (string->json text))
                          ((Err _) (None)))))
         (match (member-of (member-of manifest "dependencies") package)
-          ((Some (JsonString version)) (JsonString version))
+          ((Some (Json-String version)) (Json-String version))
           (_ (fail-build (string-append path " pins no version of " package))))))
 
     (define (member-of (value (Option Json)) (name String)) (→ (Option Json))
@@ -1043,7 +1043,7 @@
 
     (define (prepare-browser-page (fs Fs) (directory String) (program String)) (→ Unit)
       (let ((path (string-append directory "/index.html")))
-        (when (kind-is? fs path (RegularFile))
+        (when (kind-is? fs path (Regular-File))
           (match (utf8->string (read-bytes fs path))
             ((Err _) (unit))
             ((Ok text) (write-file fs path (with-web-app text program)))))))
@@ -1098,12 +1098,12 @@
                       (fail-build
                        (string-append "public file conflicts with a build artifact: " from)))
                     (match (status-kind fs from)
-                      ((Some (SymbolicLink))
+                      ((Some (Symbolic-Link))
                        (fail-build (string-append "public files cannot be symbolic links: " from)))
                       ((Some (Directory))
                        (make-directory fs to)
                        (copy-public fs from to (Nil)))
-                      ((Some (RegularFile))
+                      ((Some (Regular-File))
                        (copy-into fs from to (string-append "cannot copy " from)))
                       (_ (fail-build (string-append
                                       "public entry must be a regular file or directory: "
@@ -1122,7 +1122,7 @@
       (let* ((build (string-append (● builder workspace) "/build"))
              (output (string-append build "/" name))
              (beside (directory-part output)))
-        (when (kind-is? fs build (SymbolicLink))
+        (when (kind-is? fs build (Symbolic-Link))
           (fail-build (string-append "the build directory cannot be a symbolic link: " build)))
         (expect-done (make-directories fs beside) (string-append "cannot make " beside))
         (check-output fs output name)
@@ -1140,7 +1140,7 @@
       (let ((directory (string-append stem (show token) suffix)))
         (match (make-directory fs directory)
           ((Ok _) directory)
-          ((Err (AlreadyExists)) (fresh-directory fs stem suffix (+ token 1)))
+          ((Err (Already-Exists)) (fresh-directory fs stem suffix (+ token 1)))
           ((Err error) (fail-build (string-append "cannot make " directory ": " (show error)))))))
 
     ;; An output is replaced only when it is a link to a generation beside
@@ -1149,7 +1149,7 @@
     (define (check-output (fs Fs) (output String) (name String)) (→ Unit)
       (match (status-kind fs output)
         ((None) (unit))
-        ((Some (SymbolicLink))
+        ((Some (Symbolic-Link))
          (let ((marker (string-append output "/.snail-target")))
            (unless (and (match (read-symbolic-link fs output)
                           ((Ok link) (and (starts-with? link ".snail-")
@@ -1157,7 +1157,7 @@
                                             ((Some _) #f)
                                             ((None) #t))))
                           ((Err _) #f))
-                        (kind-is? fs marker (RegularFile))
+                        (kind-is? fs marker (Regular-File))
                         (string=? (read-file fs marker) name))
              (unmanaged output))))
         ((Some _) (unmanaged output))))
@@ -1194,16 +1194,16 @@
     ;; The kind of what is at `path`, not following a link, or None when
     ;; nothing is.
 
-    (define (status-kind (fs Fs) (path String)) (→ (Option FileKind))
+    (define (status-kind (fs Fs) (path String)) (→ (Option File-Kind))
       (match (file-status fs path)
         ((Ok status) (Some (● status kind)))
         ((Err _) (None))))
 
-    (define (kind-is? (fs Fs) (path String) (kind FileKind)) (→ Bool)
+    (define (kind-is? (fs Fs) (path String) (kind File-Kind)) (→ Bool)
       (match (new Pair (first (status-kind fs path)) (second kind))
-        ((Pair (Some (RegularFile)) (RegularFile)) #t)
+        ((Pair (Some (Regular-File)) (Regular-File)) #t)
         ((Pair (Some (Directory)) (Directory)) #t)
-        ((Pair (Some (SymbolicLink)) (SymbolicLink)) #t)
+        ((Pair (Some (Symbolic-Link)) (Symbolic-Link)) #t)
         (_ #f)))
 
     (define (exists? (fs Fs) (path String)) (→ Bool)
@@ -1219,12 +1219,12 @@
     ;; Copies a file's bytes to `to`, making its directory first.
 
     (define (copy-into (fs Fs) (from String) (to String) (failure String)) (→ Unit)
-      (unless (kind-is? fs from (RegularFile))
+      (unless (kind-is? fs from (Regular-File))
         (fail-build (string-append failure ": there is no file at " from)))
       (expect-done (make-directories fs (directory-part to)) failure)
       (write-bytes fs to (read-bytes fs from)))
 
-    (define (expect-done (result (Result T FileError)) (failure String))
+    (define (expect-done (result (Result T File-Error)) (failure String))
       (→ Unit)
       (∀ (T))
       (match result

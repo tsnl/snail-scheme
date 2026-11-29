@@ -3,12 +3,12 @@
           make-hud
           show!
           loading-screen
-          RideKey
-          SaveRide
-          LoadRide
-          SetSamples
-          AdjustDisplay
-          FocusControl
+          Ride-Key
+          Save-Ride
+          Load-Ride
+          Set-Samples
+          Adjust-Display
+          Focus-Control
           focus-control!
           start-sound!
           bell!
@@ -16,7 +16,7 @@
   (import
    (snail core base)
    (only (snail core io) Clock)
-   (only (snail shell page) PageStorage)
+   (only (snail shell page) Page-Storage)
    (snail shell game display)
    (snail shell dom)
    (prefix (snail shell ui) ui:)
@@ -31,7 +31,7 @@
     (define (mib (bytes I64)) (→ String)
       (let ((n (quotient (* bytes 10) 1048576)))
         (string-append (show (quotient n 10)) "." (show (remainder n 10)))))
-    (define (download-view (s StaticProgress)) (→ (ui:Html Unit))
+    (define (download-view (s Static-Progress)) (→ (ui:Html Unit))
       (let* ((done (+ (● s downloaded) (● s cached))) (total (● s total))
              (detail (string-append (mib done) " / " (mib total) " MiB"
                                     (if (> (● s cached) 0)
@@ -47,30 +47,30 @@
                           (ui:Element "span"
                                       (list (ui:Attr "class" "download-size"))
                                       (list (ui:Text detail)))))))
-    (define (loading-screen (d Dom)) (→ (Fn StaticProgress → Unit))
+    (define (loading-screen (d Dom)) (→ (Fn Static-Progress → Unit))
       (let ((root (ui:render-root d ((● d document-root)))))
-        (define (progress (state StaticProgress))
+        (define (progress (state Static-Progress))
           (→ Unit)
           (ui:render! root (list (download-view state))))
-        (progress (new StaticProgress (downloaded 0) (cached 0) (total 0))) progress))
+        (progress (new Static-Progress (downloaded 0) (cached 0) (total 0))) progress))
 
-    (enum HudAction
-      (AdjustDisplay ((change DisplayChange)))
-      (RideKey ((key I32)))
-      (SaveRide)
-      (LoadRide)
-      (SetSamples ((samples I32)))
-      (FocusControl ((id String))))
+    (enum Hud-Action
+      (Adjust-Display ((change Display-Change)))
+      (Ride-Key ((key I32)))
+      (Save-Ride)
+      (Load-Ride)
+      (Set-Samples ((samples I32)))
+      (Focus-Control ((id String))))
     (record Hud
-      ((view (ui:Root HudAction))
-       (display GameDisplay)
+      ((view (ui:Root Hud-Action))
+       (display Game-Display)
        (paused Bool)
        (save-status String)
        (hub-url String)
        (bell-url String)
        (hub (Option Node))
        (bell (Option Node))))
-    (define (make-hud (d Dom) (clock Clock) (storage PageStorage) (hub Bytes) (bell Bytes)) (→ Hud)
+    (define (make-hud (d Dom) (clock Clock) (storage Page-Storage) (hub Bytes) (bell Bytes)) (→ Hud)
       (new Hud
         (view (ui:render-root d ((● d document-root))))
         (display (game-display clock storage))
@@ -83,50 +83,50 @@
     (define (focus-control! (d Dom) (id String)) (→ Unit)
       (match ((● d element-by-id) id) ((Some node) ((● d focus-node) node)) (_ (unit))))
     (define (chord (key String) (mods I32)) (→ Chord) (new Chord (key key) (modifiers mods)))
-    (define (sample-picker (samples I32)) (→ (ui:Html HudAction))
+    (define (sample-picker (samples I32)) (→ (ui:Html Hud-Action))
       (let* ((keys (Chords (list (chord "Tab" shift-key) (chord "p" 0) (chord "Escape" 0))))
              (keydown (ui:On "keydown" (list (Key)) keys (lambda (e)
                                                            (if (string=? (● e key) "Tab")
-                                                               (FocusControl "ride-reset")
-                                                               (RideKey 112)))))
+                                                               (Focus-Control "ride-reset")
+                                                               (Ride-Key 112)))))
              (change (ui:On "change" (list (Value)) (Allow)
-                            (lambda (e) (SetSamples (if (string=? (● e value) "4") 4 1)))))
+                            (lambda (e) (Set-Samples (if (string=? (● e value) "4") 4 1)))))
              (options (map (lambda (n)
-                             (ui:Element "option" (list (ui:FlagProperty "selected" (= n samples)))
+                             (ui:Element "option" (list (ui:Flag-Property "selected" (= n samples)))
                                          (list (ui:Text (show n))))) (list 1 4)))
              (field (list (ui:Attr "class" "msaa") (ui:Attr "id" "ride-samples") change keydown)))
         (ui:Element "label" (list (ui:Attr "class" "setting"))
                     (list (ui:Element "span" (Nil) (list (ui:Text "Raster samples (MSAA)")))
                           (ui:Element "select" field options)))))
-    (define (pause-actions) (→ (ui:Html HudAction))
+    (define (pause-actions) (→ (ui:Html Hud-Action))
       (let ((wrap (ui:On "keydown" (list (Key)) (Chords (list (chord "Tab" 0)))
-                         (lambda (_) (FocusControl "ride-samples")))))
+                         (lambda (_) (Focus-Control "ride-samples")))))
         (ui:Element "div" (list (ui:Attr "class" "pause-actions"))
                     (list (button "resume"
-                                  (RideKey 112)
+                                  (Ride-Key 112)
                                   "Resume ride"
                                   (list (ui:Attr "id" "ride-resume")))
-                          (button "save-game" (SaveRide) "Save game" (Nil))
-                          (button "load-game" (LoadRide) "Load game" (Nil))
+                          (button "save-game" (Save-Ride) "Save game" (Nil))
+                          (button "load-game" (Load-Ride) "Load game" (Nil))
                           (button "reset"
-                                  (RideKey 114)
+                                  (Ride-Key 114)
                                   "Reset to Lantern Row"
                                   (list (ui:Attr "id" "ride-reset") wrap))))))
-    (define (pause-panel (samples I32) (paused Bool) (display GameDisplay) (status String))
-      (→ (ui:Html HudAction))
+    (define (pause-panel (samples I32) (paused Bool) (display Game-Display) (status String))
+      (→ (ui:Html Hud-Action))
       (let* ((dialog (list (ui:Attr "class" "pause-screen")
                            (ui:Attr "role" "dialog")
                            (ui:Attr "aria-modal" "true")
                            (ui:Attr "aria-label" "Ride paused")
-                           (ui:FlagProperty "hidden" (not paused))))
+                           (ui:Flag-Property "hidden" (not paused))))
              (title (ui:Element "h2" (Nil) (list (ui:Text "Ride paused"))))
              (legend (ui:Element "legend" (Nil) (list (ui:Text "Rendering"))))
              (settings (ui:Element "fieldset"
                                    (Nil)
                                    (append (list legend (sample-picker samples))
                                            (display-settings display
-                                                             (lambda (a) (AdjustDisplay a))
-                                                             (RideKey 112)))))
+                                                             (lambda (a) (Adjust-Display a))
+                                                             (Ride-Key 112)))))
              (panel (ui:Element "div"
                                 (list (ui:Attr "class" "pause-panel"))
                                 (list title settings (pause-actions)
@@ -141,13 +141,13 @@
 
     (define (surface-reading (v Valley) (s Ride) (speed F64)) (→ String)
       (match (● s travel)
-        ((GettingOff _ _) "Getting off")
-        ((GettingOn _ _) "Getting on")
+        ((Getting-Off _ _) "Getting off")
+        ((Getting-On _ _) "Getting on")
         ((Slowing) "Braking to get off")
-        ((OnFoot _) (cond
-                     ((> speed 2.7) "Running")
-                     ((> speed 0.15) "Walking")
-                     (else "On foot")))
+        ((On-Foot _) (cond
+                      ((> speed 2.7) "Running")
+                      ((> speed 0.15) "Walking")
+                      (else "On foot")))
         (_ (cond ((can-remount? (● s rider)) "E · Get back on")
                  ((fallen? (● s rider)) "Taking a tumble")
                  ((< (signed-speed (● s bike)) -0.06) "Walking bike back")
@@ -157,9 +157,9 @@
         ((Astride) (cond ((can-remount? (● s rider)) "Get back on · F")
                          ((fallen? (● s rider)) "") (else "Get off · F")))
         ((Slowing) "Cancel stop · F")
-        ((OnFoot w) (if (nearby-bicycle? v s w) "Ride · F" ""))
+        ((On-Foot w) (if (nearby-bicycle? v s w) "Ride · F" ""))
         (_ "")))
-    (define (waymark (v Valley) (s Ride)) (→ (ui:Html HudAction))
+    (define (waymark (v Valley) (s Ride)) (→ (ui:Html Hud-Action))
       (let* ((speed (pace (player-body s))) (name (place-at v (● (player-body s) position)))
              (title (ui:Element "h1" (list (ui:Attr "class" "place")) (list (ui:Text name))))
              (surface (ui:Element "span"
@@ -173,26 +173,26 @@
               (ui:Element "div" (list (ui:Attr "class" "readings")) (list surface pace-display))))
         (ui:Element "section" (list (ui:Attr "class" "waymark")) (list title readings))))
     (define (button (class String)
-                    (action HudAction)
+                    (action Hud-Action)
                     (label String)
-                    (attributes (List (ui:Attribute HudAction))))
-      (→ (ui:Html HudAction))
+                    (attributes (List (ui:Attribute Hud-Action))))
+      (→ (ui:Html Hud-Action))
       (ui:Element "button" (append (list (ui:Attr "class" class)
                                          (ui:On "click" (Nil) (Allow) (lambda (_) action)))
                                    attributes)
                   (list (ui:Text label))))
-    (define (ride-buttons (v Valley) (s Ride) (paused Bool)) (→ (ui:Html HudAction))
+    (define (ride-buttons (v Valley) (s Ride) (paused Bool)) (→ (ui:Html Hud-Action))
       (let ((action (bicycle-action v s)))
         (ui:Element "nav" (list (ui:Attr "class" "options") (ui:Attr "aria-label" "Ride settings"))
                     (list (button "bicycle"
-                                  (RideKey 102)
+                                  (Ride-Key 102)
                                   action
-                                  (list (ui:FlagProperty "hidden" (string=? action ""))))
+                                  (list (ui:Flag-Property "hidden" (string=? action ""))))
                           (button "light"
-                                  (RideKey 108)
+                                  (Ride-Key 108)
                                   (light-name (● s light))
                                   (list (ui:Attr "title" "Change time of day (L)")))
-                          (button "pause" (RideKey 112) (if paused "Resume" "Pause")
+                          (button "pause" (Ride-Key 112) (if paused "Resume" "Pause")
                                   (list (ui:Attr "id" "ride-pause")
                                         (ui:Attr "aria-haspopup" "dialog")))))))
     (define (show! (d Dom) (h Hud) (v Valley) (s Ride) (paused Bool)) (→ Unit)

@@ -12,7 +12,7 @@
    constant-array
    extern
    expose
-   Any U8 I32 I64 F32 F64 Bool Char Unit String Array ConstantArray Bytes Fn
+   Any U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
    let* letrec cond case when unless and or do
@@ -660,13 +660,13 @@
 
     ;; Local cursors give generation a sequential input without exposing
     ;; mutable storage outside these conversions.
-    (record (ListCursor A)
+    (record (List-Cursor A)
       ((remaining (List A))))
 
     (define (list->array (items (List T)))
       (→ (Array T))
       (∀ (T))
-      (let ((cursor (new ListCursor (remaining items))))
+      (let ((cursor (new List-Cursor (remaining items))))
         (array-generate (length items)
                         (lambda (index)
                           (match (● cursor remaining)
@@ -677,14 +677,14 @@
                              (panic
                               "list->array: too few items")))))))
 
-    (record (ArrayCursor A)
+    (record (Array-Cursor A)
       ((arrays (List (Array A)))
        (offset I64)))
 
     (define (array-concatenate (arrays (List (Array T))))
       (→ (Array T))
       (∀ (T))
-      (let ((cursor (new ArrayCursor (arrays arrays) (offset 0))))
+      (let ((cursor (new Array-Cursor (arrays arrays) (offset 0))))
         (array-generate
          (fold-left
           (lambda (total items) (+ total (array-length items)))

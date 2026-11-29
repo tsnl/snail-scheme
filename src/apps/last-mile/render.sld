@@ -26,7 +26,7 @@
          product-column)
    (snail shell graphics gltf animation)
    (snail shell graphics gltf)
-   (only (snail shell graphics raster) camera-3d PinholeRange Camera3D Camera3D-scene-time-set)
+   (only (snail shell graphics raster) camera-3d Pinhole-Range Camera-3D Camera-3D-scene-time-set)
    (snail shell graphics forward scene)
    (only (snail shell graphics passes) Photographic)
    (snail shell graphics forward environment)
@@ -135,7 +135,7 @@
                                                     0.47)))))
     (define (basis-column (v rigid:V3) (scale F64)) (→ Vec4f)
       (column (● v x) (● v y) (● v z) scale))
-    (define (body-mount (a rigid:RigidBody) (b rigid:RigidBody) (t F64) (side F64) (lift F64)
+    (define (body-mount (a rigid:Rigid-Body) (b rigid:Rigid-Body) (t F64) (side F64) (lift F64)
                         (sx F64) (sy F64) (sz F64)) (→ Mat4x4f)
                         (let* ((delta (rigid:v- (● b center) (● a center)))
                                (f (if (> (rigid:squared delta) 324.0) 1.0 t))
@@ -392,7 +392,7 @@
              (heading heading)
              (boom length)))))
     (define (camera! (r Renderer) (b Body) (h F64) (seated Bool) (yaw F64) (pitch F64)
-                     (elapsed I32) (aspect F64)) (→ Camera3D)
+                     (elapsed I32) (aspect F64)) (→ Camera-3D)
                      (let* ((g (● r ground)) (p (● b position)) (dt (* 0.001 (i32->f64 elapsed)))
                             (v (● b velocity))
                             (lead (if seated 0.18 0.0))
@@ -422,7 +422,7 @@
                           (x (f64->f32 (● at x)))
                           (y (f64->f32 (+ y 1.38)))
                           (z (f64->f32 (● at z))))
-                        (PinholeRange 1.0 0.35 32000.0) aspect)))
+                        (Pinhole-Range 1.0 0.35 32000.0) aspect)))
     (define (reset-view! (r Renderer)) (→ Unit) (set! (● r rig) (None)) (set! (● r time) -1.0))
     (define (render-resolution (r Renderer)) (→ String)
       (let ((size (api:renderer-size (● r forward-renderer))))
@@ -431,7 +431,7 @@
             (string-append (show (● size first)) "×" (show (● size second)) " · "
                            (show (● (api:renderer-forward (● r forward-renderer)) target samples))
                            "× MSAA"))))
-    (define (street-camera (r Renderer) (s Shift) (aspect F64)) (→ Camera3D)
+    (define (street-camera (r Renderer) (s Shift) (aspect F64)) (→ Camera-3D)
       (let* ((b (carrier (● s game))) (h (area-height (● r ground) (● b position))))
         (camera! r b h (aboard? (● s game driver)) 0.0 0.28 0 aspect)))
     ;; What the cast draws: each mesh's instances, a person's bones its root
@@ -453,10 +453,10 @@
       (map (lambda (mesh) (new api:Draw (mesh mesh) (bones (list unit-matrix)) (frames (list 0))))
            (Cons "city" (nearby-sectors (● r streets) (● r ground)))))
     ;; The city's fixtures, and each car's lamps where its mount puts them.
-    (define (lamp-draws (s Shift) (cars (List Mat4x4f))) (→ (List api:PlacedLights))
-      (Cons (new api:PlacedLights (lights "fixtures") (transform unit-matrix))
+    (define (lamp-draws (s Shift) (cars (List Mat4x4f))) (→ (List api:Placed-Lights))
+      (Cons (new api:Placed-Lights (lights "fixtures") (transform unit-matrix))
             (map-indexed (lambda (i m)
-                           (new api:PlacedLights
+                           (new api:Placed-Lights
                              (lights (string-append (if (= i 0) "taxi" "car")
                                                     (if (braking? s i) "-braking" "")))
                              (transform m)))
@@ -506,7 +506,7 @@
                              t
                              (* (* 0.001 (i64->f64 tick-ms)) (max 0.0 (- time 1.0)))))
           (set! (● r time) time))
-        (let ((frame (api:renderer-frame (Camera3D-scene-time-set camera (f64->f32 (* time 0.05)))
+        (let ((frame (api:renderer-frame (Camera-3D-scene-time-set camera (f64->f32 (* time 0.05)))
                                          width
                                          height
                                          (street-samples settings)
@@ -515,9 +515,9 @@
                                          (sky-name (sky-period (clock-minute w)))
                                          (append (street-draws r) (cast-draws (● r poses))))))
           (api:present-render! (● r forward-renderer)
-                               (api:RendererFrame-lights-set
-                                (api:RendererFrame-shining-set frame
-                                                               (list
-                                                                (street-light (clock-minute w))))
+                               (api:Renderer-Frame-lights-set
+                                (api:Renderer-Frame-shining-set frame
+                                                                (list
+                                                                 (street-light (clock-minute w))))
                                 (lamp-draws now (● r poses cars)))
                                canvas))))))

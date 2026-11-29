@@ -26,7 +26,7 @@
    (snail shell graphics gltf animation)
    (snail shell graphics animation)
    (only (snail shell graphics pod) Vec2f Vec3f Vec4f Mat4x4f)
-   (only (snail shell graphics raster) camera-3d PinholeRange Camera3D Camera3D-scene-time-set)
+   (only (snail shell graphics raster) camera-3d Pinhole-Range Camera-3D Camera-3D-scene-time-set)
    (snail shell graphics forward environment)
    (snail shell graphics forward scene)
    (snail shell graphics forward render)
@@ -275,7 +275,7 @@
                      (boom F64)
                      (dt F64)
                      (aspect F64))
-      (→ Camera3D)
+      (→ Camera-3D)
       (let* ((g (● r ground)) (p (● b position)) (v (● b velocity))
              (target
               (v3 (+ (● p x) (* 0.14 (● v x))) (ground-height g p) (+ (● p z) (* 0.14 (● v z)))))
@@ -296,7 +296,7 @@
                           (max (+ 0.32 (ground-height g eye)) (+ (+ y 1.33) (* boom (sin pitch))))
                           (● eye z))
                    (point (● at x) (+ y look-height) (● at z))
-                   (PinholeRange 0.91 0.12 1800.0)
+                   (Pinhole-Range 0.91 0.12 1800.0)
                    aspect)))
 
     ;; ---- Forward rendering ----
@@ -366,7 +366,7 @@
                                                 (palette (● r actors) (● r ground) before s t)))
                                    (frames (list 0))))
                           (sun (daylight (● s light)))
-                          (frame (api:renderer-frame (Camera3D-scene-time-set cam (f64->f32 time))
+                          (frame (api:renderer-frame (Camera-3D-scene-time-set cam (f64->f32 time))
                                                      w
                                                      h
                                                      (samples-of s)
@@ -375,7 +375,7 @@
                                                      (sky-name (● s light))
                                                      (list stage))))
                      (api:present-render! (● r forward-renderer)
-                                          (api:RendererFrame-shining-set
+                                          (api:Renderer-Frame-shining-set
                                            frame
                                            (list (new api:Shining
                                                    (light "sun")

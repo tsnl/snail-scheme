@@ -26,7 +26,7 @@
     (define (new-gps)
       (→ Gps)
       (new Gps
-        (target (new Destination (dispatch -1) (kind (OffDuty)) (point (xz 0.0 0.0))))
+        (target (new Destination (dispatch -1) (kind (Off-Duty)) (point (xz 0.0 0.0))))
         (path (Nil))
         (revision 0)
         (last-tick -50)))
@@ -49,7 +49,7 @@
         (when (or changed (>= (- tick (● gps last-tick)) 16))
           (let* ((path (● gps path)) (near (remaining r p path))
                  (replan (or changed (and (> (● near first) 32.0) (> (distance p goal) 28.0))))
-                 (next (cond ((match (● target kind) ((OffDuty) #t) (_ #f)) (Nil))
+                 (next (cond ((match (● target kind) ((Off-Duty) #t) (_ #f)) (Nil))
                              (replan (road-route r (nearest-road r p) (nearest-road r goal)))
                              (else (● near second)))))
             (when (or replan
@@ -67,8 +67,8 @@
                                     (route-length r (Cons b bs)))))
                (_ straight))))
     (define (guidance (gps Gps) (r Roads) (p XZ)) (→ String)
-      (cond ((match (● gps target kind) ((OffDuty) #t) (_ #f)) "Waiting for dispatch")
-            ((match (● gps target kind) ((ReturnToCab) #t) (_ #f)) "Return to your cab")
+      (cond ((match (● gps target kind) ((Off-Duty) #t) (_ #f)) "Waiting for dispatch")
+            ((match (● gps target kind) ((Return-To-Cab) #t) (_ #f)) "Return to your cab")
             ((< (distance p (● gps target point)) 28.0) "Pull up to the marked curb")
             ((null? (● gps path)) "No connected road found")
             (else (next-turn r (● gps path) p))))

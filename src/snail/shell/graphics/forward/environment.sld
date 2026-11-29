@@ -24,18 +24,18 @@
     (record Sky
       ((baked Bytes)
        (cube Plane)
-       (diffuse GpuBuffer)))
+       (diffuse Gpu-Buffer)))
     (define (make-sky (gpu Gpu) (bytes Bytes)) (→ Sky)
       (unless (= (array-length bytes) 65664) (panic "invalid baked environment"))
-      (let* ((texture ((● gpu create-texture) (new TextureDescriptor (label "ibl/specular")
+      (let* ((texture ((● gpu create-texture) (new Texture-Descriptor (label "ibl/specular")
                                                    (width 32)
                                                    (height 32)
                                                    (layers 6)
                                                    (mips 6)
-                                                   (format (Rgba16Float))
+                                                   (format (Rgba16-Float))
                                                    (usage
-                                                    (list (TextureBinding) (TextureCopyDst))))))
-             (view ((● gpu create-view) texture (new TextureViewDescriptor (dimension (ViewCube))
+                                                    (list (Texture-Binding) (Texture-Copy-Dst))))))
+             (view ((● gpu create-view) texture (new Texture-View-Descriptor (dimension (View-Cube))
                                                      (base-layer 0)
                                                      (layers 6)
                                                      (base-mip 0)
@@ -45,7 +45,7 @@
             (let ((stride (* 8 (* side side))))
               (for-each (lambda (face) (let ((at (+ start (* face stride))))
                                          ((● gpu write-texture)
-                                          (new TextureCopy (texture texture) (mip (i64->i32 level))
+                                          (new Texture-Copy (texture texture) (mip (i64->i32 level))
                                                (x 0) (y 0) (layer (i64->i32 face)))
                                           (i64->i32 (* 8 side))
                                           (i64->i32 side)
@@ -73,14 +73,14 @@
     ;; A baked sky of unit radiance everywhere.
     (define furnace-bytes (→ Bytes) white-sky)
     (define (release-sky (gpu Gpu) (sky Sky)) (→ Unit)
-      (release-plane gpu (● sky cube)) ((● gpu destroy) (BufferObject (● sky diffuse))))
+      (release-plane gpu (● sky cube)) ((● gpu destroy) (Buffer-Object (● sky diffuse))))
     (define (make-brdf (gpu Gpu)) (→ Plane)
       (let ((p (make-plane gpu
                            "ibl/brdf"
                            32
                            32
-                           (Rgba16Float)
-                           (list (TextureBinding) (TextureCopyDst)))))
+                           (Rgba16-Float)
+                           (list (Texture-Binding) (Texture-Copy-Dst)))))
         ((● gpu write-texture) (whole-texture (● p texture)) 256 32 32 brdf-lut) p))
 
     ;; A dropped RGBE panorama is decoded once and passed through the bake used by the producer.

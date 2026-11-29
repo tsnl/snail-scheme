@@ -1,7 +1,7 @@
 ;; The ground keeps wheel passages in world coordinates. The physics clock also
 ;; ages the water and the ruts, so a paused or saved ride keeps the same road.
 (define-library (apps iygtw soil)
-  (export Basin read-basins Rut PoolWake Soil fresh-soil wheel-at pool-cover pool-level
+  (export Basin read-basins Rut Pool-Wake Soil fresh-soil wheel-at pool-cover pool-level
           rut-life rut-depth wetness press-wheels rest-ground clear-wheel-contact)
   (import
    (snail core base)
@@ -27,7 +27,7 @@
        (b XZ)
        (born I64)
        (load F64)) (deriving Serialize Deserialize))
-    (record PoolWake
+    (record Pool-Wake
       ((index I64)
        (tick I64)
        (loss F64)
@@ -35,7 +35,7 @@
     (record Soil
       ((tick I64)
        (ruts (List Rut))
-       (wakes (List PoolWake))
+       (wakes (List Pool-Wake))
        (front (Option XZ))
        (rear (Option XZ)))
       (deriving Serialize Deserialize))
@@ -47,7 +47,7 @@
       (let ((x (/ (- (● p x) (● b at x)) (● b rx)))
             (z (/ (- (● p z) (● b at z)) (● b rz))))
         (max 0.0 (- 1.0 (+ (* x x) (* z z))))))
-    (define (pool-level (w (Option PoolWake)) (tick I64)) (→ F64)
+    (define (pool-level (w (Option Pool-Wake)) (tick I64)) (→ F64)
       (match w
         ((Some wake) (- 1.0 (* (● wake loss) (exp (* -0.002 (i64->f64 (- tick (● wake tick))))))))
         (_ 1.0)))
@@ -96,7 +96,7 @@
                                               (Cons (new Rut (a a) (b to) (born tick) (load load))
                                                     ruts)))))))
     (define (splash (basins (List Basin)) (s Soil) (p XZ) (travel F64) (tick I64))
-      (→ (List PoolWake))
+      (→ (List Pool-Wake))
       (let loop ((bs basins) (i 0) (wakes (● s wakes)))
         (match bs ((Nil) wakes)
                ((Cons b rest)
@@ -108,7 +108,7 @@
                                            (* 0.19 (* cover travel))))))
                         (loop rest
                               (+ i 1)
-                              (Cons (new PoolWake (index i) (tick tick) (loss loss) (at p))
+                              (Cons (new Pool-Wake (index i) (tick tick) (loss loss) (at p))
                                     (filter (lambda (w) (not (= (● w index) i))) wakes))))))))))
     (define (weathered-ruts (s Soil) (tick I64)) (→ (List Rut))
       (if (= (modulo tick 100) 0)

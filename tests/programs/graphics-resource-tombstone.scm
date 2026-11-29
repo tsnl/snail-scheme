@@ -14,7 +14,7 @@
  (only (snail shell graphics forward environment) furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
-(define (dangling (gpu Gpu) (out OutputPort)) (→ Unit)
+(define (dangling (gpu Gpu) (out Output-Port)) (→ Unit)
   (let* ((r (api:make-renderer gpu (None)))
          (box (api:create-gltf-mesh! r "box" (shape-gltf (Box) (list default-material) 0)
                                      (lambda (_) (Nil)) (None))))
@@ -32,6 +32,6 @@
                                                (frames (list 0))))))
     (write-line out "not reached")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (with-recorded-gpu (lambda (gpu) (dangling gpu out)))
   (unit))

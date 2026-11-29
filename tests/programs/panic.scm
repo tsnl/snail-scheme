@@ -7,7 +7,7 @@
     ((Cons item _) item)
     ((Nil) (panic "head of an empty list"))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (write-line out "start")
   (display out (head (ann (Nil) (List I64))))

@@ -26,7 +26,7 @@
           (loop (+ tick 1))))
       (- (now) start))))
 
-(define (main (out OutputPort) (resources Resources) (clock Clock)) (→ Unit)
+(define (main (out Output-Port) (resources Resources) (clock Clock)) (→ Unit)
   (let* ((atlas (read-atlas (read-resources resources city-bands)))
          (r (read-roads (read-resource resources streets-model)))
          (g (open-area atlas (● (new-world) game cab position))))

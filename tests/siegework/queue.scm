@@ -12,7 +12,7 @@
 (define (run (world World) (ticks I64)) (→ World)
   (if (= ticks 0) world (run (advance world) (- ticks 1))))
 
-(define (order (out OutputPort) (world World) (action Action)) (→ World)
+(define (order (out Output-Port) (world World) (action Action)) (→ World)
   (match (act world action)
     ((Ok world) world)
     ((Err rejection)
@@ -20,8 +20,8 @@
 
 (define (owner-text (world World) (owner Owner)) (→ String)
   (match owner
-    ((OfHub) "hub slot")
-    ((OfBuilding b)
+    ((Of-Hub) "hub slot")
+    ((Of-Building b)
      (string-append (kind-name (● b kind))
                     " "
                     (show (● (● b cell) x))
@@ -37,14 +37,14 @@
                    (show (● work duration))
                    (if (● task active) " active" ""))))
 
-(define (report (out OutputPort) (world World)) (→ Unit)
+(define (report (out Output-Port) (world World)) (→ Unit)
   (write-line out
               (string-append "tick " (show (● world tick)) ", energy " (show (● world energy))
                              ", slots " (show (● (● world hub) slots)) ": "
                              (string-join (map (lambda (task) (task-text world task)) (tasks world))
                                           "; "))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let ()
     (define world (new-world 3))

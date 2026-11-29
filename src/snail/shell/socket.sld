@@ -15,9 +15,9 @@
    Endpoint endpoint Endpoint-address Endpoint-port
    Listener
    Connection
-   UdpSocket
+   Udp-Socket
    Datagram
-   SocketError)
+   Socket-Error)
   (import
    (snail core base)
    (only (snail core io) Host)
@@ -29,22 +29,22 @@
 
     ;; An IPv4 address, its four octets in one number from 0 to 2^32 - 1,
     ;; most significant first, and a port from 0 to 65535.
-    (record Ipv4Endpoint
+    (record Ipv4-Endpoint
       ((address I64)
        (port I32)))
 
-    (type Endpoint Ipv4Endpoint)
+    (type Endpoint Ipv4-Endpoint)
 
     ;; The Endpoint for dotted IPv4 text and a port, or EINVAL, the code a
     ;; host gives an address it cannot use.
 
-    (define (endpoint (address String) (port I32)) (→ (Result Endpoint SocketError))
+    (define (endpoint (address String) (port I32)) (→ (Result Endpoint Socket-Error))
       (match (ipv4-address address)
         ((Some octets)
          (if (and (>= port 0) (<= port 65535))
-             (Ok (new Ipv4Endpoint (address octets) (port port)))
-             (Err (new SocketError (code "EINVAL")))))
-        ((None) (Err (new SocketError (code "EINVAL"))))))
+             (Ok (new Ipv4-Endpoint (address octets) (port port)))
+             (Err (new Socket-Error (code "EINVAL")))))
+        ((None) (Err (new Socket-Error (code "EINVAL"))))))
 
     ;; Four decimal octets from 0 to 255 between dots, none with a leading
     ;; zero, as Node's isIPv4 reads an address.
@@ -100,7 +100,7 @@
     (record Connection
       ((token Any)))
 
-    (record UdpSocket
+    (record Udp-Socket
       ((token Any)
        (port I32)))
 
@@ -108,18 +108,18 @@
       ((peer Endpoint)
        (bytes Bytes)))
 
-    (record SocketError
+    (record Socket-Error
       ((code String)))
 
     (record Tcp
-      ((listen (Fn Endpoint → (Result Listener SocketError)))
-       (connect (Fn Endpoint → (Result Connection SocketError)))
-       (accept (Fn Listener → (Result Connection SocketError)))
-       (read (Fn Connection I32 → (Result (Option Bytes) SocketError)))
-       (write (Fn Connection Bytes → (Result I32 SocketError)))
-       (finish-connection (Fn Connection I32 → (Result Unit SocketError)))
-       (close-listener (Fn Listener → (Result Unit SocketError)))
-       (close-connection (Fn Connection → (Result Unit SocketError)))))
+      ((listen (Fn Endpoint → (Result Listener Socket-Error)))
+       (connect (Fn Endpoint → (Result Connection Socket-Error)))
+       (accept (Fn Listener → (Result Connection Socket-Error)))
+       (read (Fn Connection I32 → (Result (Option Bytes) Socket-Error)))
+       (write (Fn Connection Bytes → (Result I32 Socket-Error)))
+       (finish-connection (Fn Connection I32 → (Result Unit Socket-Error)))
+       (close-listener (Fn Listener → (Result Unit Socket-Error)))
+       (close-connection (Fn Connection → (Result Unit Socket-Error)))))
 
     ;; Node's TCP sockets.
     (define (host-tcp (host Host)) (→ Tcp)
@@ -145,7 +145,7 @@
                     (native (lambda (ticket)
                               (host-start-read ticket (connection-handle connection) maximum))
                             held-read)
-                    (Err (new SocketError (code "EINVAL"))))))
+                    (Err (new Socket-Error (code "EINVAL"))))))
         (write (lambda (connection bytes)
                  (native (lambda (ticket)
                            (host-start-write ticket (connection-handle connection) bytes))
@@ -158,17 +158,17 @@
                                                        (connection-handle connection)
                                                        grace))
                        done)
-               (Err (new SocketError (code "EINVAL"))))))
+               (Err (new Socket-Error (code "EINVAL"))))))
         (close-listener (lambda (listener)
                           (answered (host-close-tcp (listener-handle listener)) done)))
         (close-connection (lambda (connection)
                             (answered (host-close-tcp (connection-handle connection)) done)))))
 
     (record Udp
-      ((bind (Fn Endpoint → (Result UdpSocket SocketError)))
-       (send (Fn UdpSocket Endpoint Bytes → (Result I32 SocketError)))
-       (receive (Fn UdpSocket I32 → (Result Datagram SocketError)))
-       (close-udp (Fn UdpSocket → (Result Unit SocketError)))))
+      ((bind (Fn Endpoint → (Result Udp-Socket Socket-Error)))
+       (send (Fn Udp-Socket Endpoint Bytes → (Result I32 Socket-Error)))
+       (receive (Fn Udp-Socket I32 → (Result Datagram Socket-Error)))
+       (close-udp (Fn Udp-Socket → (Result Unit Socket-Error)))))
 
     ;; Node's UDP sockets.
     (define (host-udp (host Host)) (→ Udp)
@@ -181,9 +181,9 @@
                                            datagram-queue))
                         bound)))
         (send (lambda (socket peer bytes)
-                (cond ((= (Endpoint-port peer) 0) (Err (new SocketError (code "EINVAL"))))
+                (cond ((= (Endpoint-port peer) 0) (Err (new Socket-Error (code "EINVAL"))))
                       ((> (array-length bytes) (i32->i64 datagram-limit))
-                       (Err (new SocketError (code "EMSGSIZE"))))
+                       (Err (new Socket-Error (code "EMSGSIZE"))))
                       (else (native (lambda (ticket)
                                       (host-start-send ticket
                                                        (udp-handle socket)
@@ -198,7 +198,7 @@
                                       held-datagram)
                          ((Ok datagram) datagram)
                          ((Err error) (Err error)))
-                       (Err (new SocketError (code "EINVAL"))))))
+                       (Err (new Socket-Error (code "EINVAL"))))))
         (close-udp (lambda (socket)
                      (answered (host-close-udp (udp-handle socket)) done)))))
 
@@ -206,30 +206,30 @@
 
     ;; These types are private to the native binding. A mock token reaching
     ;; that binding crosses as handle 0, which the host refuses with EBADF.
-    (record NativeListener
+    (record Native-Listener
       ((handle I32)))
 
-    (record NativeConnection
+    (record Native-Connection
       ((handle I32)))
 
-    (record NativeUdpSocket
+    (record Native-Udp-Socket
       ((handle I32)))
 
     (define (listener-handle (listener Listener)) (→ I32)
       (let ((token (● listener token)))
-        (match (downcast NativeListener token)
+        (match (downcast Native-Listener token)
           ((Some native) (● native handle))
           ((None) 0))))
 
     (define (connection-handle (connection Connection)) (→ I32)
       (let ((token (● connection token)))
-        (match (downcast NativeConnection token)
+        (match (downcast Native-Connection token)
           ((Some native) (● native handle))
           ((None) 0))))
 
-    (define (udp-handle (socket UdpSocket)) (→ I32)
+    (define (udp-handle (socket Udp-Socket)) (→ I32)
       (let ((token (● socket token)))
-        (match (downcast NativeUdpSocket token)
+        (match (downcast Native-Udp-Socket token)
           ((Some native) (● native handle))
           ((None) 0))))
 
@@ -245,7 +245,7 @@
     ;; ticket, and `success` reads its answer when it did not fail.
 
     (define (native (start (Fn I64 → Unit)) (success (Fn I32 → T)))
-      (→ (Result T SocketError))
+      (→ (Result T Socket-Error))
       (∀ (T))
       (through-host start (lambda (ticket) (answered (host-finish ticket) success))))
 
@@ -253,9 +253,9 @@
     ;; ((snail runtime native socket) has the table); a failure holds its
     ;; code. A handle in an answer is the shell's from then on.
 
-    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T SocketError)) (∀ (T))
+    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T Socket-Error)) (∀ (T))
       (if (< answer 0)
-          (Err (new SocketError (code (held-text 0))))
+          (Err (new Socket-Error (code (held-text 0))))
           (Ok (success answer))))
 
     (define (held-bytes (position I32)) (→ Bytes)
@@ -269,13 +269,15 @@
                        (lambda (index) (i32->char (host-held-byte position (i64->i32 index))))))
 
     (define (listening (handle I32)) (→ Listener)
-      (new Listener (token (Any (new NativeListener (handle handle)))) (port (host-held-number))))
+      (new Listener (token (Any (new Native-Listener (handle handle)))) (port (host-held-number))))
 
     (define (connected (handle I32)) (→ Connection)
-      (new Connection (token (Any (new NativeConnection (handle handle))))))
+      (new Connection (token (Any (new Native-Connection (handle handle))))))
 
-    (define (bound (handle I32)) (→ UdpSocket)
-      (new UdpSocket (token (Any (new NativeUdpSocket (handle handle)))) (port (host-held-number))))
+    (define (bound (handle I32)) (→ Udp-Socket)
+      (new Udp-Socket
+        (token (Any (new Native-Udp-Socket (handle handle))))
+        (port (host-held-number))))
 
     (define (held-read (answer I32)) (→ (Option Bytes))
       (if (= answer 0) (None) (Some (held-bytes 0))))
@@ -283,7 +285,7 @@
     ;; Node names a datagram's sender by its dotted text, which `endpoint`
     ;; parses as it would any other.
 
-    (define (held-datagram (_ I32)) (→ (Result Datagram SocketError))
+    (define (held-datagram (_ I32)) (→ (Result Datagram Socket-Error))
       (match (endpoint (held-text 0) (host-held-number))
         ((Ok peer) (Ok (new Datagram (peer peer) (bytes (held-bytes 1)))))
         ((Err error) (Err error))))
