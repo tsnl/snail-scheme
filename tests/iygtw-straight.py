@@ -14,9 +14,27 @@ study = importlib.import_module("straight-study")
 
 curriculum = importlib.import_module("walk-curriculum")
 dagger = importlib.import_module("dagger-joystick")
+tracking = importlib.import_module("tracking-first")
 
 
 class StraightWalk(unittest.TestCase):
+    def test_tracking_first_changes_only_the_order_of_the_paired_batches(self):
+        interleaved, first = (tracking.schedule(a) for a in tracking.ARMS)
+        for plan, counts in ((interleaved, [8]*4), (first, [16, 8, 5, 3])):
+            self.assertEqual([b for b in plan if b < 32], tracking.schedule("reference-only"))
+            self.assertEqual([b for b in plan if b >= 32], list(range(32, 64)))
+            self.assertEqual([sum(b < 32 for b in plan[i:i+16]) for i in range(0, 64, 16)], counts)
+
+    def test_stopping_early_cannot_hide_a_large_reference_miss(self):
+        good = dict(fell=0, warmup_ticks=60, frames=150, pelvis_peak_m=0.1,
+                    physical_ankle_peak_m=0.2, wrong_contacts=0)
+        reference = tracking.reference_cost([good]*24)
+        missed = tracking.reference_cost([good]*23+[dict(good, physical_ankle_peak_m=2.0, wrong_contacts=150)])
+        fallen = tracking.reference_cost([good]*23+[dict(good, fell=1, frames=0, warmup_ticks=5,
+                                                       pelvis_peak_m=0, physical_ankle_peak_m=0)])
+        self.assertGreater(missed, reference)
+        self.assertGreater(fallen, missed)
+
     def test_world_target_keeps_pelvis_sway_and_yaw(self):
         local = np.zeros((3, 3, 3))
         local[:, :, 1] = 0.9

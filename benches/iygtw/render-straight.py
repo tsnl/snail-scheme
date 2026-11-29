@@ -82,6 +82,33 @@ def panel(size, record, tick, bounds, marked=None):
     return image
 
 
+def contact_plot(study, output, take, policies):
+    series = []
+    for i, name in policies.items():
+        with (study / f"replay-{i:03}-{take}.tsv").open() as stream:
+            rows = [r for r in csv.DictReader(stream, delimiter="\t") if r["joint"] == "0"]
+        series.append((name, "body", rows))
+    series.insert(0, ("Reference", "target", max((rows for _, _, rows in series), key=len)))
+    image = Image.new("RGB", (969, 92+48*len(series)), PAPER)
+    draw = ImageDraw.Draw(image)
+    text(draw, (14, 9), f"When each foot is planted  /  take {take}", 23)
+    text(draw, (14, 41), "Filled intervals show stance. Each sample lasts 1/30 s.", 14, MUTED)
+    for i, (name, prefix, rows) in enumerate(series):
+        y = 69 + 48*i
+        text(draw, (15, y+7), name, 15)
+        for j, side in enumerate(("right", "left")):
+            top = y+17*j
+            text(draw, (153, top), side.capitalize(), 12, MUTED)
+            draw.rectangle((197, top+2, 946, top+14), fill=GRID)
+            for row in rows:
+                x = 197+5*int(row["frame"])
+                fill = (TARGET if prefix == "target" else BODY) if row[prefix+"_"+side] == "1" else PAPER
+                draw.rectangle((x, top+2, x+4, top+14), fill=fill)
+    for sec in range(6):
+        text(draw, (193+150*sec, image.height-21), f"{sec}s", 12, MUTED)
+    image.save(output.with_name(output.stem+"-contacts.png"))
+
+
 def layout(study, output):
     result = json.loads((study / "results.json").read_text())
     if "panels" in result:
@@ -91,6 +118,8 @@ def layout(study, output):
                          (result["guided"], "Contact-aware")])
         titles = {"typical": "Typical contact-aware walk", "worst": "Largest selected-policy error",
                   "guided": "Largest contact-aware error"}
+    if "contact_take" in result:
+        contact_plot(study, output, result["contact_take"], policies)
     cases = []
     for key, row in result["review"].items():
         take = int(row["take"])
