@@ -536,10 +536,11 @@
       (let ((clips (list-tail (array->list (● c cycles)) (● c training))))
         (new Pool (real (list->array (filter (lambda (v) (> (● v subject) 0)) clips)))
              (generated (list->array (filter (lambda (v) (= (● v subject) 0)) clips)))))))
-(define (neural-trial (pool Pool) (i I64) (seed I64) (stage I64) (held Bool)) (→ Trial)
+(define (neural-trial (pool Pool) (i I64) (seed I64) (stage I64) (held Bool) (sample Bool))
+  (→ Trial)
   (let* ((clips (if (= (modulo i 2) 0) (● pool real) (● pool generated)))
-         (index (if held (modulo (quotient i 2) (array-length clips))
-                    (random-below (make-random (+ seed (* 17449 i))) (array-length clips))))
+         (index (if sample (random-below (make-random (+ seed (* 17449 i))) (array-length clips))
+                    (modulo (quotient i 2) (array-length clips))))
          (b (if held (list-ref (test-bodies) (modulo (quotient i 9) 9))
                 (if (= stage 0) standard-body (sample-body (+ seed (* 8489 i))))))
          (clip (fit-cycle (array-ref clips index) b))
@@ -567,7 +568,7 @@
          (pool (neural-pool c fit)))
     (define (gains (t Trial)) (→ (Array F64)) (conditioned-gains base response (● t cycle body) #f))
     (if (string=? mode "pose")
-        (let ((t (neural-trial pool count seed stage #t)))
+        (let ((t (neural-trial pool count seed stage #t #f)))
           (unless (and (= (length families) 1) (>= count 0))
             (panic "expected one policy and trial ID"))
           (write-line out
@@ -579,7 +580,8 @@
                           (reverses? stage count)
                           (PoseTrace out))
           (unit))
-        (let ((cases (map (lambda (i) (neural-trial pool i seed stage (not fit))) (iota count))))
+        (let ((cases
+               (map (lambda (i) (neural-trial pool i seed stage (not fit) labels)) (iota count))))
           (unless (and (or fit (string=? mode "held")) (> count 0) (>= stage 0) (<= stage 3))
             (panic "expected train or held, stage 0..3 and a positive count"))
           (unless labels (write-line out

@@ -16,7 +16,7 @@ walk = importlib.import_module("walk-curriculum")
 pack, root = walk.pack, walk.study.ROOT
 simulator = root / "build/benches/iygtw/train-joystick/main.mjs"
 HIDDEN, INPUTS, ACTIONS, PARAMS = 16, 22, 4, 436
-DIRECTIONS, BATCH, SIGMA = 6, 18, 0.012
+DIRECTIONS, BATCH, SIGMA = 6, 24, 0.012
 SEEDS, CHECKS = (23, 53, 89), (0, 16, 32, 48, 64)
 VALIDATION_SEED, TEST_SEEDS = 14479, (290183, 609241)
 
@@ -32,6 +32,23 @@ def references(data, output):
         syn_fit, syn_held = pack.corpus_splits((data / "data" / (split+".bin")).read_bytes())
         payload = pack.packed_corpus(real_fit + syn_fit, real_held + syn_held)
         (output / (split+".bin")).write_bytes(payload)
+
+
+def training_banks(folder):
+    """Pair a permutation of all 768 Kimodo sources with 48 shuffled passes through the 16 human takes."""
+    fit, held = pack.corpus_splits((folder / "validation.bin").read_bytes())
+    records = [fit[i:i+pack.RECORD_BYTES] for i in range(0, len(fit), pack.RECORD_BYTES)]
+    ids = pack.recording_ids(fit)
+    real = [r for r, (subject, _) in zip(records, ids, strict=True) if subject]
+    synthetic = [r for r, (subject, _) in zip(records, ids, strict=True) if not subject]
+    if (len(real), len(synthetic), len(set(ids))) != (16, 768, 784):
+        raise ValueError("expected 16 unique human and 768 unique synthetic training references")
+    rng = np.random.default_rng(314159)
+    motion = rng.permutation(len(synthetic)).reshape(64, BATCH//2)
+    human = np.concatenate([rng.permutation(len(real)) for _ in range(48)]).reshape(64, BATCH//2)
+    for i, (m, h) in enumerate(zip(motion, human, strict=True)):
+        chosen = b"".join(real[j] for j in h) + b"".join(synthetic[j] for j in m)
+        (folder / f"batch-{i:02}.bin").write_bytes(pack.packed_corpus(chosen, held[:pack.RECORD_BYTES]))
 
 
 def initialize(seed):
@@ -116,7 +133,12 @@ def train(seed, folder):
         scenarios = 1069 + 17449*i
         direction = (2*rng.integers(2, size=(DIRECTIONS, PARAMS))-1).astype("<f4")
         (w + SIGMA*np.stack((direction, -direction), axis=1)).astype("<f4").tofile(output / "population.bin")
-        rows, _ = simulate(folder / "validation.bin", output / "population.bin", "train", stage, scenarios, BATCH)
+        bank = folder / f"batch-{i:02}.bin"
+        rows, _ = simulate(bank, output / "population.bin", "train", stage, scenarios, BATCH)
+        ids = pack.recording_ids(pack.corpus_splits(bank.read_bytes())[0])
+        order = [f"{s}/{t}" for pair in zip(ids[:BATCH//2], ids[BATCH//2:], strict=True) for s, t in pair]
+        if [r["clip"] for r in rows] != order * (2*DIRECTIONS):
+            raise ValueError("joystick perturbations used different references from the scheduled batch")
         values = np.array([cost(rows[j:j+BATCH]) for j in range(0, len(rows), BATCH)]).reshape(-1, 2)
         slope = np.clip((values[:, 0]-values[:, 1])/(2*SIGMA), -12, 12)
         np.mean(slope[:, None]*direction, axis=0).astype("<f4").tofile(output / "gradient.bin")
@@ -127,18 +149,24 @@ def train(seed, folder):
         records.append(dict(step=i+1, stage=stage, scenario_seed=scenarios, trials=len(rows),
                             ticks=sum(int(r["steps"]) for r in rows), cost=float(values.mean()),
                             references=[r["clip"] for r in rows[:BATCH]]))
-    step = min(checkpoints, key=lambda j: (rank(checkpoints[j]), j))
+    expected, _ = pack.corpus_splits((folder / "validation.bin").read_bytes())
+    visited = [r for update in records for r in update["references"]]
+    if (set(visited) != {f"{subject}/{take}" for subject, take in pack.recording_ids(expected)}
+            or sum(r.startswith("0/") for r in visited) != 768):
+        raise ValueError("the simulator did not visit every synthetic training source exactly once")
+    # Only the final iterate has visited every reference. Validation selects among full passes.
+    step = CHECKS[-1]
     result = dict(seed=seed, step=step, validation=checkpoints[step])
     walk.write_json(output / "training.json", dict(**result, checkpoints=checkpoints, updates=records))
     return result
 
 
-def ablation(folder, model):
+def ablation(folder, model, bank):
     zero = folder / "zero.bin"
     zero.write_bytes(bytes(4*PARAMS))
     results = {}
     for name, network in (("trained", model), ("zero", zero)):
-        rows, _ = simulate(folder / "validation.bin", network, "held", 0, 32117, 24)
+        rows, _ = simulate(bank, network, "held", 0, 32117, 24)
         results[name] = dict(falls=sum(int(r["fell"]) for r in rows),
                              median_velocity_error=float(np.median([float(r["velocity_mean"]) for r in rows])))
     walk.write_json(folder / "ablation.json", results)
@@ -146,6 +174,7 @@ def ablation(folder, model):
 
 def run(data, folder, workers):
     references(data, folder)
+    training_banks(folder)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         runs = list(pool.map(lambda s: train(s, folder), SEEDS))
     selected = min(runs, key=lambda r: (rank(r["validation"]), r["seed"]))
@@ -154,7 +183,7 @@ def run(data, folder, workers):
     (folder / "joystick-mlp.bin").write_bytes(weights)
     walk.write_json(folder / "selection.json", dict(selected=selected, runs=runs,
                     sha256=hashlib.sha256(weights).hexdigest()))
-    ablation(folder, model)
+    ablation(folder, model, folder / "validation.bin")
     results = {}
     for tag, policy in (("feedback", "feedback"), ("neural", model)):
         results[tag] = {}

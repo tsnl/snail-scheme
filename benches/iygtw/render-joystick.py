@@ -56,6 +56,7 @@ def panel(size, record, tick, direction):
     arrow(draw, (w-55, 62), velocity[:2], paint.TARGET)
     arrow(draw, (w-55, 62), velocity[2:], paint.BODY)
     error = math.dist(velocity[:2], velocity[2:])
+    draw.rectangle((w-89, h-20, w-27, h-3), fill=paint.PAPER)
     paint.text(draw, (w-86, h-19), f"{error:.2f} m/s", 12)
     return im
 
