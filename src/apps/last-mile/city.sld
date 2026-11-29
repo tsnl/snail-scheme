@@ -14,10 +14,10 @@
    (snail shell game atlas)
    (snail shell game terrain))
   (begin
-    ;; The city's meshes, each held, and its fixtures.
+    ;; The city's meshes and its fixtures.
     (record Streets
-      ((city (Counted MeshResource))
-       (sectors (Table (Counted MeshResource)))
+      ((city (Handle MeshResource))
+       (sectors (Table (Handle MeshResource)))
        (lights (List Punctual))))
     ;; The horizon, drawn with the city's palette, before any sector is.
     (define (make-streets (m ResourceManager)
@@ -30,7 +30,7 @@
         (lights (Nil))))
     (define (sector-name (id I64)) (→ String) (string-append "sector-" (show id)))
     ;; The horizon and every sector, as a pack names them.
-    (define (street-meshes (streets Streets)) (→ (List (Pair String (Counted MeshResource))))
+    (define (street-meshes (streets Streets)) (→ (List (Pair String (Handle MeshResource))))
       (Cons (entry "city" (● streets city))
             (map (lambda (name) (entry name (match (table-ref (● streets sectors) name)
                                               ((Some mesh) mesh)
@@ -149,7 +149,7 @@
                      (filter (lambda (at) (= (u8->i32 (array-ref d (+ at 6))) 0)) offsets)))))))
     ;; A sector's parts, its materials the city palette's first.
     (define (sector-mesh (streets Streets) (m ResourceManager) (parts (List Placed)) (bytes Bytes))
-      (→ (Counted MeshResource))
+      (→ (Handle MeshResource))
       (make-mesh m
                  (new Gltf
                    (buffers (list (new Buffer
@@ -161,7 +161,7 @@
                    (materials paints)
                    (placed parts))
                  (lambda (_) (Nil))
-                 (● streets city value palette)
+                 (● (handle-value (● streets city)) palette)
                  (None)))
     (define (load-streets! (streets Streets) (m ResourceManager) (files (List Bytes))
                            (progress (Fn I64 I64 → Unit))) (→ Atlas)

@@ -305,8 +305,8 @@
     (define (samples-of (ride Ride)) (→ I32) (if (= (● ride samples) 4) 4 1))
     ;; The valley's one pack: the village, rider and dog as one skinned
     ;; mesh, the sun, which casts shadows, and the sky of each time of day,
-    ;; which the renderer holds from then on.
-    (define (valley-pack (m ResourceManager) (stage (Counted MeshResource)))
+    ;; drawn for as long as the page lives.
+    (define (valley-pack (m ResourceManager) (stage (Handle MeshResource)))
       (→ ResourcePack)
       (resource-pack (list (entry "stage" stage)) (Nil)
                      (list (entry "sun" (make-directional-light m (Some 1024))))
@@ -332,7 +332,6 @@
               (gltf-mesh m all read (Some (pack-skin (list (● rider binding) (● dog binding))))))
              (pack (valley-pack m stage))
              (renderer (api:make-renderer m pack 1)))
-        (release-pack! pack)
         (new Renderer
           (ground ground)
           (actors a)

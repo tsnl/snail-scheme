@@ -1,0 +1,2 @@
+the box's renderer holds the manager
+snail: a mesh cannot be freed while a renderer holds its manager

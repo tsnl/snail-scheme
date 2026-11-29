@@ -52,20 +52,21 @@ A `ResourceManager` keeps what every renderer on a device shares, the pipelines,
 - `make-light-set` keeps `Fixtures`, binned into the ground grid for as long as frames place the same ones, or `Moving` lights a frame places with one transform, such as a car's lamps.
 - `make-directional-light` makes a directional light, and the cascades of its shadows when they are asked for. `make-sky-resource` keeps a baked sky.
 
-Each resource is counted explicitly: its maker holds it, `retain!` adds a holder and `release!` lets one go, and the last release frees its GPU objects. These are the only counted values: the collector frees everything else, but not device memory. A mesh retains its palette. A renderer retains everything its pack names for as long as it lives, and its pack never changes. To draw with other resources, make a renderer of their pack, then release the old renderer: what both packs name survives. `release-resource-manager!` panics if any resource outlives it.
+Resources are made whole and never change: the one write a resource ever sees is `free!`, by the program that made it, which lets its GPU objects go. Every holder names a resource through the same shared handle, which `free!` turns into a tombstone. Any later use of it fails, saying what was freed, and handles are never reused, so a dangling one always finds its tombstone. A mesh made with a palette of its own frees it with itself. A renderer holds its manager locked from when it is made until it is released, and resolves every name in its pack when it is made. `free!` fails while the manager is locked, so a renderer never meets a tombstone in a frame. To draw with other resources, make them, release the old renderer, free what the new pack does not name, then make the new renderer. `release-resource-manager!` panics if any resource outlives it.
 
 ```scheme
 (let* ((sky (make-sky-resource m (daylight-bytes 1)))
        (r (make-renderer m (resource-pack (list (entry "scene" mesh)) (Nil)
-                                          (list (entry "sun" sun)) (list (entry "sky" sky)) (Nil))
+                                          (list (entry "sun" sun)) (list (entry "sky" sky)))
                          1)))
-  (release! sky)                         ; the renderer holds it now
-  (render! r frame))
+  (render! r frame)
+  (release-renderer! r)
+  (free-pack! m (● r pack)))             ; the program made them all for this pack
 ```
 
 `render!` draws a `RendererFrame`: the camera, size, MSAA samples, exposure and tone curve; the sky; the directional lights shining, each named with its direction and irradiance, the one casting shadows the key light; the shading and the cascade to inspect; the light sets placed, each with its transform; and the draws, each a mesh by name with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. A renderer lays out its pack's material frames and skins once, when it is made, and resolves each mesh's name to its slots: its bound materials, each holding where its frames' span starts in the frame table, and where its skin's span starts in the influences. A frame's draw looks its name up once on the CPU; the GPU reads only indices and spans. It takes a count of frames in flight, which is 1 for now. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
 
-A manager made with an `OutputPort` records: each renderer it makes writes its pack's sources, what each resource was made from, and each frame it draws (`(snail shell graphics recording)`). A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. `replay` draws a recording again from any `InputPort` on another device: each pack becomes a renderer in place of the last, and each frame is drawn by it.
+A manager made with an `OutputPort` records: each renderer it makes writes its pack's sources, what each resource was made from, and each frame it draws (`(snail shell graphics recording)`). A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. `replay` draws a recording again from any `InputPort` on another device: each pack becomes a renderer in place of the last, whose resources it frees, and each frame is drawn by it.
 
 Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take the recording so far. A recording keeps every resource's source in memory. Recording stays disabled on the usual URL. The same API works offline.
 

@@ -214,14 +214,14 @@
                                   (Nil)
                                   (list (entry "sky" (make-sky-resource m furnace-bytes)))))
              (r (api:make-renderer m pack 1)))
-        (release! palette)
-        (release-pack! pack)
         (api:render! r (api:renderer-frame (looking-down 0.0) 4 4 1 0.6 curve "sky"
                                            (list (new api:Draw (mesh "tile")
                                                       (bones (list (tile-at -0.5) (tile-at 0.5)))
                                                       (frames (list 0 1))))))
         (let ((read (subarray (read-rgba gpu (api:renderer-output r) 4 4) 0 16)))
           (api:release-renderer! r)
+          (free-pack! m pack)
+          (free! m palette)
           (release-resource-manager! m)
           read)))
 

@@ -291,7 +291,7 @@
                          (read (Fn (List String) → (List Bytes)))
                          (models (List Bytes))
                          (people Rigged))
-      (→ (List (Pair String (Counted MeshResource))))
+      (→ (List (Pair String (Handle MeshResource))))
       (list
        (entry "taxi" (gltf-mesh m (lit-car (read-gltf (list-ref models 0) "./") #t) read (None)))
        (entry "car" (gltf-mesh m (lit-car (read-gltf (list-ref models 1) "./") #f) read (None)))
@@ -307,8 +307,8 @@
     ;; Each kind of car's lamps where the car stands at the origin, brake
     ;; off and on, and the city's fixtures.
     (define (lamp-sets (m ResourceManager) (streets Streets))
-      (→ (List (Pair String (Counted LightSet))))
-      (let ((lamps (lambda ((taxi Bool) (brake Bool)) (→ (Counted LightSet))
+      (→ (List (Pair String (Handle LightSet))))
+      (let ((lamps (lambda ((taxi Bool) (brake Bool)) (→ (Handle LightSet))
                      (make-light-set m (Moving (car-lights unit-matrix taxi brake))))))
         (list (entry "taxi" (lamps #t #f))
               (entry "taxi-braking" (lamps #t #t))
@@ -318,7 +318,7 @@
     (define (sky-name (period I64)) (→ String) (string-append "sky-" (show period)))
     ;; The city's one pack: its streets, its cast, their lamps and the
     ;; city's fixtures, the sun, which casts shadows, and the sky of each
-    ;; time of day. The renderer holds them all from then on.
+    ;; time of day, drawn for as long as the page lives.
     (define (city-renderer (m ResourceManager)
                            (read (Fn (List String) → (List Bytes)))
                            (models (List Bytes))
@@ -332,7 +332,6 @@
                                     (entry (sky-name p) (make-sky-resource m (daylight-bytes p))))
                                   (iota 4))))
              (r (api:make-renderer m pack 1)))
-        (release-pack! pack)
         r))
     (define (make-renderer (m ResourceManager)
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))

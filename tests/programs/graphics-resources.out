@@ -1,0 +1,4 @@
+the tile is made while the box's renderer lives
+the box is freed once its renderer is released
+the tile's renderer draws under the same sky
+nothing outlives the manager

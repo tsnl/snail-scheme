@@ -1,6 +1,7 @@
 ;; A renderer draws one `RendererFrame` at a time with the resources of one
 ;; `ResourcePack` ((snail shell graphics resources)), which it is made with
-;; and keeps unchanged until it is released. A frame is plain data naming
+;; and keeps unchanged until it is released. It holds its manager locked for
+;; as long as it lives, so nothing it draws is freed under it. A frame is plain data naming
 ;; them: the meshes drawn, each instance's bones and material frame, the
 ;; lights placed and the sky. To draw with other
 ;; resources, make a renderer of their pack and release this one.
@@ -27,6 +28,8 @@
           Shining
           render!
           present-render!
+          Replayed
+          release-replayed!
           renderer-output
           renderer-size
           renderer-forward
@@ -131,8 +134,9 @@
        (influence I64)
        (prefix I64)))
     ;; The manager and the pack; the forward context; each mesh's slots, by
-    ;; name, and every palette's bound materials; the light grid; and the
-    ;; last frame's image and size.
+    ;; name, and every palette's bound materials; each light set, each
+    ;; directional light's cascades and each sky, by name; the light grid;
+    ;; and the last frame's image and size.
     (record Renderer
       ((manager ResourceManager)
        (pack ResourcePack)
@@ -140,6 +144,9 @@
        (tone Tone)
        (meshes (Table MeshSlot))
        (bound (List (Array BoundMaterial)))
+       (lights (Table LightSet))
+       (directional (Table (Option Cascades)))
+       (skies (Table Sky))
        (grid (Option Grid))
        (image (Option Plane))
        (width I32)
@@ -147,10 +154,10 @@
 
     ;; Each palette's frames end to end, each material's after the one
     ;; before; a material's first frame is its base.
-    (define (frame-layout (palettes (List (Counted PaletteResource)))) (→ (List (List I64)))
+    (define (frame-layout (palettes (List (Handle PaletteResource)))) (→ (List (List I64)))
       (reverse
        (● (fold-left (lambda (acc p)
-                       (let ((tables (● p value palette frames)))
+                       (let ((tables (● (handle-value p) palette frames)))
                          (new Pair
                            (first (+ (● acc first) (length (concatenate tables))))
                            (second (Cons (reverse (● (fold-left (lambda (b t)
@@ -175,13 +182,14 @@
       (let* ((palettes (pack-palettes (● r pack))) (bases (frame-layout palettes)))
         (write-frames! (● r forward)
                        (pack frame-shape
-                             (concatenate (map (lambda (p) (concatenate (● p value palette frames)))
-                                               palettes))))
+                             (concatenate
+                              (map (lambda (p) (concatenate (● (handle-value p) palette frames)))
+                                   palettes))))
         (map (lambda (pair)
                (new Pair
                  (first (● pair first id))
                  (second (bind-palette (● r manager device)
-                                       (● pair first value palette)
+                                       (● (handle-value (● pair first)) palette)
                                        (● pair second)))))
              (zip palettes bases))))
     ;; Every skinned mesh's influences written end to end, in name order;
@@ -192,7 +200,7 @@
         (match names
           ((Nil) (write-influences! (● r forward) (array-concatenate (reverse all))) starts)
           ((Cons name rest)
-           (match (● (pack-mesh r name) value model skin)
+           (match (● (handle-value (pack-mesh r name)) model skin)
              ((Some skin)
               (loop rest
                     (+ at (● skin vertices))
@@ -210,7 +218,7 @@
                    ((Some b) (● b second))
                    ((None) (panic "a mesh's palette is not in its renderer"))))
           (frames (fold-left (lambda (low table) (min low (length table))) 9223372036854775807
-                             (● palette value palette frames)))
+                             (● (handle-value palette) palette frames)))
           (bones (+ 1 (match (● model skin) ((Some s) (● s joints)) ((None) 0))))
           (influence influence)
           (prefix (- (● model vertex-count)
@@ -221,18 +229,26 @@
         (set! (● r bound) (map (lambda (b) (● b second)) bound))
         (set! (● r meshes)
               (fold-left (lambda (table name)
-                           (table-set table name (mesh-slot (● (pack-mesh r name) value) bound
+                           (table-set table name (mesh-slot (handle-value (pack-mesh r name)) bound
                                                             (match (table-ref starts name)
                                                               ((Some at) at)
                                                               ((None) -1)))))
                          (empty-table)
                          (table-keys (● r pack meshes))))))
 
-    ;; A renderer of `pack`, which it retains until it is released, drawing
-    ;; with `in-flight` frames at once; only one is supported yet.
+    ;; A table's resources as they are, each name's once.
+    (define (values-of (table (Table (Handle T)))) (→ (Table T)) (∀ (T))
+      (fold-left
+       (lambda (out name) (table-set out name (handle-value (found table name "resource"))))
+       (empty-table)
+       (table-keys table)))
+    ;; A renderer of `pack`, drawing with `in-flight` frames at once; only
+    ;; one is supported yet. It locks the manager until it is released, and
+    ;; resolves every name its pack holds now, so a freed resource in the
+    ;; pack fails here, not in a frame.
     (define (make-renderer (m ResourceManager) (pack ResourcePack) (in-flight I64)) (→ Renderer)
       (unless (= in-flight 1) (panic "a renderer draws one frame in flight"))
-      (retain-pack! pack)
+      (lock-manager! m)
       (let ((r (new Renderer
                  (manager m)
                  (pack pack)
@@ -240,6 +256,16 @@
                  (tone (Photographic))
                  (meshes (empty-table))
                  (bound (Nil))
+                 (lights (values-of (● pack lights)))
+                 (directional (fold-left (lambda (out name)
+                                           (table-set out
+                                                      name
+                                                      (● (handle-value
+                                                          (found (● pack directional) name "light"))
+                                                         cascades)))
+                                         (empty-table)
+                                         (table-keys (● pack directional))))
+                 (skies (values-of (● pack skies)))
                  (grid (None))
                  (image (None)) (width 0) (height 0))))
         (resolve-meshes! r)
@@ -252,14 +278,14 @@
         (for-each (lambda (b) (release-materials gpu b)) (● r bound))
         (match (● r grid) ((Some g) (release-plane gpu (● g grid plane))) ((None) (unit)))
         (release-forward (● r forward))
-        (release-pack! (● r pack))
-        (set! (● r image) (None))))
+        (set! (● r image) (None))
+        (unlock-manager! (● r manager))))
 
     (define (found (table (Table T)) (name String) (what String)) (→ T) (∀ (T))
       (match (table-ref table name)
         ((Some x) x)
         ((None) (panic (string-append "the renderer's pack has no " what " named " name)))))
-    (define (pack-mesh (r Renderer) (name String)) (→ (Counted MeshResource))
+    (define (pack-mesh (r Renderer) (name String)) (→ (Handle MeshResource))
       (found (● r pack meshes) name "mesh"))
 
     ;; ---- Instances ----
@@ -333,7 +359,7 @@
       (map (lambda (p)
              (new Pair
                (first p)
-               (second (● (found (● r pack lights) (● p lights) "light set") value))))
+               (second (found (● r lights) (● p lights) "light set"))))
            placements))
     (define (fixture? (p (Pair PlacedLights LightSet))) (→ Bool)
       (match (● p second) ((Fixtures _) #t) ((Moving _) #f)))
@@ -386,10 +412,9 @@
     (define (resolved-shining (r Renderer) (shining (List Shining)))
       (→ (Pair (Option ShiningSlot) (List ShiningSlot)))
       (let* ((lit (map (lambda (s) (new ShiningSlot (shining s)
-                                        (cascades (● (found (● r pack directional)
-                                                            (● s light)
-                                                            "directional light")
-                                                     value cascades))))
+                                        (cascades (found (● r directional)
+                                                         (● s light)
+                                                         "directional light"))))
                        shining))
              (shadowed (filter (lambda (l) (match (● l cascades) ((Some _) #t) ((None) #f))) lit)))
         (unless (<= (length shadowed) 1)
@@ -445,7 +470,7 @@
         (set! (● forward shading) (● f shading))
         (let* ((draws (placed-draws r (● f draws)))
                (lights (light-inputs! r (● f lights))))
-          (draw-forward encoder forward draws (● (found (● r pack skies) (● f sky) "sky") value) key
+          (draw-forward encoder forward draws (found (● r skies) (● f sky) "sky") key
                         (● lights first) (● lights second) (● f camera) (● f exposure)))))
     (define (completed! (r Renderer) (p Plane) (f RendererFrame)) (→ Plane)
       (set! (● r image) (Some p))
@@ -480,26 +505,34 @@
     ;; ---- Replay ----
 
     ;; A recording's entries, up to `limit` of them, drawn again: each pack
-    ;; becomes a renderer in place of the last, and each frame is drawn by
-    ;; it. The renderer of the last pack, which the caller releases.
+    ;; becomes a renderer in place of the last, whose resources are then
+    ;; freed, and each frame is drawn by it. The renderer of the last pack
+    ;; and its resources, which `release-replayed!` lets go.
+    (record Replayed
+      ((renderer Renderer)
+       (restored Restored)))
+    (define (release-replayed! (m ResourceManager) (r Replayed)) (→ Unit)
+      (release-renderer! (● r renderer))
+      (free-restored! m (● r restored)))
     (record Replaying
-      ((renderer (Option Renderer))))
-    (define (replay (m ResourceManager) (in InputPort) (limit (Option I64))) (→ (Option Renderer))
-      (let ((state (new Replaying (renderer (None)))))
+      ((last (Option Replayed))))
+    (define (replay (m ResourceManager) (in InputPort) (limit (Option I64))) (→ (Option Replayed))
+      (let ((state (new Replaying (last (None)))))
         (read-entries! in limit
                        (lambda (e)
                          (cond
                           ((string=? (● e kind) "pack")
-                           (let* ((pack (restore-pack m (deserialize (● e bytes))))
-                                  (next (make-renderer m pack 1)))
-                             (release-pack! pack)
-                             (match (● state renderer)
-                               ((Some old) (release-renderer! old))
+                           (let ((restored (restore-pack m (deserialize (● e bytes)))))
+                             (match (● state last)
+                               ((Some old) (release-replayed! m old))
                                ((None) (unit)))
-                             (set! (● state renderer) (Some next))))
+                             (set! (● state last)
+                                   (Some
+                                    (new Replayed (renderer (make-renderer m (● restored pack) 1))
+                                         (restored restored))))))
                           ((string=? (● e kind) "frame")
-                           (match (● state renderer)
-                             ((Some r) (render! r (deserialize (● e bytes))) (unit))
+                           (match (● state last)
+                             ((Some r) (render! (● r renderer) (deserialize (● e bytes))) (unit))
                              ((None) (panic "a recorded frame comes before any pack"))))
                           (else (panic (string-append "unknown recording entry: " (● e kind)))))))
-        (● state renderer)))))
+        (● state last)))))

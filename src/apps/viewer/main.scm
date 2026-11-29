@@ -102,22 +102,22 @@
 
 ;; ---- The view ----
 
-;; A sky, held, and the key light it is lit by.
+;; A sky and the key light it is lit by.
 (record Lighting
-  ((sky (Counted Sky))
+  ((sky (Handle Sky))
    (key api:Shining)))
 ;; The scene shown, the light it is shown in, the sun casting its
-;; shadows, each held by the view, the renderer of them, and the shadow
-;; cascade inspected, or -1.
+;; shadows, which the viewer frees when a view no longer shows them, the
+;; renderer of them, and the shadow cascade inspected, or -1.
 (record View
   ((renderer api:Renderer)
-   (mesh (Counted MeshResource))
+   (mesh (Handle MeshResource))
    (lighting Lighting)
-   (sun (Counted DirectionalLight))
+   (sun (Handle DirectionalLight))
    (cascade I32)))
-;; A view of what it is handed, which it holds from then on.
-(define (make-view (m ResourceManager) (mesh (Counted MeshResource)) (lighting Lighting)
-                   (sun (Counted DirectionalLight)) (cascade I32))
+;; A view of what it is handed.
+(define (make-view (m ResourceManager) (mesh (Handle MeshResource)) (lighting Lighting)
+                   (sun (Handle DirectionalLight)) (cascade I32))
   (→ View)
   (new View
     (renderer
@@ -125,11 +125,7 @@
                                          (list (entry "sky" (● lighting sky))))
                         1))
     (mesh mesh) (lighting lighting) (sun sun) (cascade cascade)))
-(define (release-view! (v View)) (→ Unit)
-  (api:release-renderer! (● v renderer))
-  (release! (● v mesh))
-  (release! (● v lighting sky))
-  (release! (● v sun)))
+(define (release-view! (v View)) (→ Unit) (api:release-renderer! (● v renderer)))
 
 ;; The page's events, each answered with the next view. The view, the
 ;; fly, the settings and the frame count are what change from one event
@@ -249,8 +245,7 @@
       (if (string=? (described settings) (described first-settings))
           ""
           (described settings)))
-     (let ((next (replaced m view (● replacing first) (lit-by m view (● replacing second)))))
-       (match view ((Some old) (release-view! old)) ((None) (unit)))
+     (let ((next (replaced m view (● replacing first) (● replacing second))))
        (new Pair
          (first (Some next))
          (second (match (● replacing first)
@@ -265,36 +260,38 @@
      (new Pair (first view) (second fly)))))
 
 ;; The view of the files chosen: the mesh among them, or the view's; in
-;; the light given; with the view's sun, or a new one for the first view.
+;; the light among them, or the view's, or daylight for the first view;
+;; with the view's sun, or a new one for the first view. The old view's
+;; renderer is released first, and what it showed that the new one does
+;; not, freed.
 (define (replaced (m ResourceManager)
                   (view (Option View))
-                  (mesh (Option (Counted MeshResource)))
-                  (lighting Lighting))
+                  (mesh (Option (Handle MeshResource)))
+                  (lighting (Option Lighting)))
   (→ View)
   (match view
     ((Some old)
+     (release-view! old)
+     (match mesh ((Some _) (free! m (● old mesh))) ((None) (unit)))
+     (match lighting ((Some _) (free! m (● old lighting sky))) ((None) (unit)))
      (make-view m
-                (match mesh ((Some h) h) ((None) (retain! (● old mesh))))
-                lighting
-                (retain! (● old sun))
+                (match mesh ((Some h) h) ((None) (● old mesh)))
+                (match lighting ((Some l) l) ((None) (● old lighting)))
+                (● old sun)
                 (match mesh ((Some _) -1) ((None) (● old cascade)))))
     ((None)
      (match mesh
-       ((Some h) (make-view m h lighting (make-directional-light m (Some 1024)) -1))
+       ((Some h) (make-view m h (match lighting ((Some l) l) ((None) (daylit m)))
+                            (make-directional-light m (Some 1024)) -1))
        ((None) (panic "a light with no view to light"))))))
 
-;; The light a view is shown in, held: the one chosen; or the view's own;
-;; or daylight, for the first view.
-(define (lit-by (m ResourceManager) (view (Option View)) (chosen (Option Lighting))) (→ Lighting)
-  (match (new Pair (first chosen) (second view))
-    ((Pair (Some l) _) l)
-    ((Pair (None) (Some v)) (retain! (● v lighting sky)) (● v lighting))
-    ((Pair (None) (None))
-     (let ((d (daylight 1)))
-       (new Lighting
-         (sky (make-sky-resource m (daylight-bytes 1)))
-         (key (new api:Shining (light "sun") (direction (● d direction)) (irradiance (● d color))
-                   (disc (● d disc)))))))))
+;; The high sun's sky and key light.
+(define (daylit (m ResourceManager)) (→ Lighting)
+  (let ((d (daylight 1)))
+    (new Lighting
+      (sky (make-sky-resource m (daylight-bytes 1)))
+      (key (new api:Shining (light "sun") (direction (● d direction)) (irradiance (● d color))
+                (disc (● d disc)))))))
 
 ;; What the page says under the view, and the console with it.
 (define (say (dom Dom) (out OutputPort) (message String)) (→ Unit)
@@ -311,7 +308,7 @@
                 (out OutputPort)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option (Counted MeshResource)) (Option Lighting)))
+  (→ (Pair (Option (Handle MeshResource)) (Option Lighting)))
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -415,7 +412,7 @@
 ;; A scene, and a line saying how large it is.
 (define (loaded-scene (m ResourceManager) (out OutputPort)
                       (read (Fn (List String) → (List Bytes))) (path String))
-  (→ (Counted MeshResource))
+  (→ (Handle MeshResource))
   (let* ((h (scene-mesh m read (ModelNode path)))
          (n (mesh-counts h))
          (bounds (mesh-bounds h)))

@@ -36,14 +36,14 @@ in a larger glTF's buffer, as `(snail shell game scenery)` does.
 
 ## `(snail shell graphics resources)`
 
-What a renderer draws with, each counted explicitly: palettes of materials
-and images, meshes, light sets, directional lights and the cascades of
-those that cast shadows, and skies, each made whole and never changed. A
-`ResourceManager`
-makes them on its device, held by their maker; `retain!` and `release!`
-add and let go of a holder, and the last release frees the GPU objects. A
-`ResourcePack` names resources by kind and name; a renderer retains what
-its pack names until it is released. A manager made with an output port
+What a renderer draws with: palettes of materials and images, meshes,
+light sets, directional lights and the cascades of those that cast
+shadows, and skies, each made whole and never changed. A `ResourceManager`
+makes them on its device; their maker frees them with `free!`, which
+leaves a tombstone any later use of the handle fails on. A
+`ResourcePack` names resources by kind and name. A renderer locks its
+manager until it is released, and nothing is freed while it is locked. A
+manager made with an output port
 keeps each resource's source, so a pack can be recorded (`pack-source`)
 and made again on another device (`restore-pack`).
 

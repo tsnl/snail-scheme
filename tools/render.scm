@@ -48,7 +48,7 @@
        (z (coordinate (list-ref xs 2)))))
     (_ (panic "camera positions need x,y,z"))))
 
-(define (read-model (m ResourceManager) (fs Fs) (path String)) (→ (Counted MeshResource))
+(define (read-model (m ResourceManager) (fs Fs) (path String)) (→ (Handle MeshResource))
   (let ((read (lambda ((paths (List String)))
                 (→ (List Bytes))
                 (map (lambda (p) (read-bytes fs p)) paths))))
@@ -135,13 +135,13 @@
        (i64->i32 (number args "cascade" -1 -1 2))))))
 
 ;; A renderer of the scene, its sky and its sun, which casts shadows unless
-;; the arguments say otherwise. The renderer holds them all from then on.
+;; the arguments say otherwise.
 (define (scene-renderer (args Arguments)
                         (fs Fs)
                         (m ResourceManager)
-                        (mesh (Counted MeshResource))
+                        (mesh (Handle MeshResource))
                         (sky SkySource))
-  (→ api:Renderer)
+  (→ Drawn)
   (let* ((shadows (setting args "shadows" "on"))
          (sun (make-directional-light m (cond ((string=? shadows "on") (Some 1024))
                                               ((string=? shadows "off") (None))
@@ -149,18 +149,22 @@
          (pack (resource-pack (list (entry "scene" mesh)) (Nil) (list (entry "sun" sun))
                               (list (entry "sky" (make-sky-resource m (sky-bytes fs sky))))))
          (r (api:make-renderer m pack 1)))
-    (release-pack! pack)
-    r))
+    (new Drawn (renderer r) (finish (lambda () (api:release-renderer! r) (free-pack! m pack))))))
 
 (define (limit-of (args Arguments)) (→ (Option I64))
   (if (string=? (setting args "commands" "") "")
       (None)
       (Some (number args "commands" 0 0 2147483647))))
 
-;; The renderer that drew the last frame: the arguments' scene's, or the
+;; The renderer that drew the last frame, and what releases it and frees
+;; what it drew.
+(record Drawn
+  ((renderer api:Renderer)
+   (finish (Fn → Unit))))
+;; What drew the last frame: the arguments' scene's renderer, or the
 ;; recording's last pack's.
 (define (drawn (args Arguments) (fs Fs) (gpu Gpu) (clock Clock) (m ResourceManager))
-  (→ (Option api:Renderer))
+  (→ (Option Drawn))
   (let ((replay (setting args "replay" ""))
         (timing (setting args "timing" ""))
         (started ((● clock monotonic-nanoseconds))))
@@ -170,18 +174,23 @@
                (mesh (read-model m fs model))
                (sky (sky-source (setting args "environment" "") (number args "minute" 1040 0 1439)))
                (f (configured-frame args (mesh-bounds mesh) sky))
-               (r (scene-renderer args fs m mesh sky)))
+               (d (scene-renderer args fs m mesh sky)))
           (when (and (>= (● f cascade) 0) (not (string=? (setting args "linear" "") "")))
             (panic "linear output needs a shaded frame"))
           (if (string=? timing "")
-              (begin (api:render! r f) (unit))
-              (benchmark gpu r f clock started fs timing))
-          (Some r))
+              (begin (api:render! (● d renderer) f) (unit))
+              (benchmark gpu (● d renderer) f clock started fs timing))
+          (Some d))
         (begin
           (unless (and (string=? (setting args "scene" "") "")
                        (string=? (setting args "environment" "") ""))
             (panic "renderer recordings contain their own meshes and lighting"))
-          (call-with-input-file fs replay (lambda (in) (api:replay m in (limit-of args))))))))
+          (match (call-with-input-file fs replay (lambda (in) (api:replay m in (limit-of args))))
+            ((Some r)
+             (Some (new Drawn
+                     (renderer (● r renderer))
+                     (finish (lambda () (api:release-replayed! m r))))))
+            ((None) (None)))))))
 
 (define (run-renderer (args Arguments) (fs Fs) (out OutputPort) (gpu Gpu) (clock Clock)
                       (port (Option OutputPort))) (→ Unit)
@@ -191,20 +200,24 @@
                              (linear (setting args "linear" ""))
                              (timing (setting args "timing" ""))
                              (size (match r
-                                     ((Some r) (api:renderer-size r))
+                                     ((Some d) (api:renderer-size (● d renderer)))
                                      ((None) (new Pair (first 0) (second 0)))))
                              (w (● size first)) (h (● size second)))
                         (match r
-                          ((Some r)
+                          ((Some d)
                            (when (and (> w 0) (string=? timing ""))
-                             (write-bytes fs
-                                          path
+                             (write-bytes fs path
                                           (rgba->png w
                                                      h
-                                                     (read-rgba gpu (api:renderer-output r) w h))))
+                                                     (read-rgba gpu
+                                                                (api:renderer-output (● d renderer))
+                                                                w
+                                                                h))))
                            (unless (string=? linear "")
-                             (write-bytes fs linear (read-linear gpu (api:renderer-forward r))))
-                           (api:release-renderer! r))
+                             (write-bytes fs
+                                          linear
+                                          (read-linear gpu (api:renderer-forward (● d renderer)))))
+                           ((● d finish)))
                           ((None) (unit)))
                         (release-resource-manager! m)
                         (write-line out (if (= w 0) "Replay stopped before the first draw."

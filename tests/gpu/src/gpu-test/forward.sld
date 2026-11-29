@@ -80,7 +80,9 @@
     (define (sun-cascades (r api:Renderer)) (→ Cascades)
       (match (table-ref (● r pack directional) "sun")
         ((Some light)
-         (match (● light value cascades) ((Some c) c) ((None) (panic "the sun casts no shadow"))))
+         (match (● (handle-value light) cascades)
+           ((Some c) c)
+           ((None) (panic "the sun casts no shadow"))))
         ((None) (panic "the pack has no sun"))))
     (define (cutout-depths (gpu Gpu) (r api:Renderer)) (→ Unit)
       (let* ((cam (camera 8.0))
@@ -179,8 +181,12 @@
                                                      (set! (● t at) (+ i 1))
                                                      (Some (string-ref text i))))))))))
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
-    ;; sun, which casts shadows, and the flat light; and the furnace's sky.
-    (define (parts-renderer (m ResourceManager) (g Gltf)) (→ api:Renderer)
+    ;; sun, which casts shadows, and the flat light; and the furnace's sky;
+    ;; and what releases the renderer and frees them all.
+    (record Parts
+      ((renderer api:Renderer)
+       (finish (Fn → Unit))))
+    (define (parts-renderer (m ResourceManager) (g Gltf)) (→ Parts)
       (let* ((none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (gltf-palette m g none (None)))
              (pack (resource-pack
@@ -197,9 +203,9 @@
                           (entry "flat" (make-directional-light m (None))))
                     (list (entry "sky" (make-sky-resource m furnace-bytes)))))
              (r (api:make-renderer m pack 1)))
-        (release! palette)
-        (release-pack! pack)
-        r))
+        (new Parts
+          (renderer r)
+          (finish (lambda () (api:release-renderer! r) (free-pack! m pack) (free! m palette))))))
     ;; A frame without the opaque and masked parts shows the blended box
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
@@ -208,7 +214,8 @@
              (out (new OutputPort
                     (write-string (lambda (s) (set! (● trace chunks) (Cons s (● trace chunks)))))))
              (m (make-resource-manager gpu (Some out)))
-             (r (parts-renderer m g))
+             (made (parts-renderer m g))
+             (r (● made renderer))
              (parts (iota (length (● g placed))))
              (blend? (lambda ((p Placed)) (→ Bool)
                        (blended-material?
@@ -220,20 +227,22 @@
         (check (> (value (frame gpu r (seen 8.0 "sun" (still blended))) 24 2) 0.4)
                "deselected cutout still visible")
         (frame gpu r (seen 8.0 "sun" (still parts)))
-        (api:release-renderer! r)
+        ((● made finish))
         (release-resource-manager! m)
         (let* ((again (make-resource-manager gpu (None)))
-               (replay (match (api:replay again (trace-source trace) (None))
-                         ((Some r) r)
-                         ((None) (panic "the recording has no pack")))))
+               (replayed (match (api:replay again (trace-source trace) (None))
+                           ((Some r) r)
+                           ((None) (panic "the recording has no pack"))))
+               (replay (● replayed renderer)))
           (coverage (read-linear gpu (api:renderer-forward replay)))
           (cutout-depths gpu replay)
-          (api:release-renderer! replay)
+          (api:release-replayed! again replayed)
           (release-resource-manager! again))))
     (define (forward-material-check (gpu Gpu) (resources Resources)) (→ String)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
              (m (make-resource-manager gpu (None)))
-             (r (parts-renderer m model))
+             (made (parts-renderer m model))
+             (r (● made renderer))
              (parts (iota (length (● model placed))))
              (initial (frame gpu r (seen 8.0 "sun" (still parts))))
              (_ (cutout-depths gpu r))
@@ -242,7 +251,7 @@
         (painter initial reverse)
         (occlusion gpu r parts initial)
         (moving-painter gpu r parts)
-        (api:release-renderer! r)
+        ((● made finish))
         (release-resource-manager! m)
         (selected-parts gpu model)
         (check-scene-graph model)
