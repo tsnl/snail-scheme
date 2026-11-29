@@ -76,8 +76,11 @@ def simulate(bank, models, mode, stage, seed, count):
     data = subprocess.check_output(["node", simulator, "neural", bank, models, mode,
                                     str(stage), str(seed), str(count)])
     rows = list(csv.DictReader(io.StringIO(data.decode()), delimiter="\t"))
-    size = 1 if models == "feedback" else Path(models).stat().st_size // (4*PARAMS)
-    if [int(r["id"]) for r in rows] != list(range(count)) * size:
+    population = 1
+    if models != "feedback":
+        size = Path(models).stat().st_size
+        population = (size-4)//(4*836) if size % 16 == 4 else size//(4*PARAMS)
+    if [int(r["id"]) for r in rows] != list(range(count)) * population:
         raise ValueError("missing or reordered joystick trials")
     for r in rows:
         if (not 1 <= int(r["steps"]) <= 240 or int(r["fell"]) not in (0, 1)
@@ -111,6 +114,39 @@ def cost(batch):
     return (np.mean(values) + walk.study.worst_percent(list(reversed(values)), 25)) / 2
 
 
+def stage_at(i):
+    return min(i//16, 2) if i < 48 else (0, 1, 2, 2)[i % 4]
+
+
+def paired_gradient(bank, output, stage, scenarios, direction, sigma):
+    rows, _ = simulate(bank, output / "population.bin", "train", stage, scenarios, BATCH)
+    ids = pack.recording_ids(pack.corpus_splits(bank.read_bytes())[0])
+    order = [f"{s}/{t}" for pair in zip(ids[:BATCH//2], ids[BATCH//2:], strict=True) for s, t in pair]
+    if [r["clip"] for r in rows] != order * (2*len(direction)):
+        raise ValueError("joystick perturbations used different references from the scheduled batch")
+    values = np.array([cost(rows[j:j+BATCH]) for j in range(0, len(rows), BATCH)]).reshape(-1, 2)
+    slope = np.clip((values[:, 0]-values[:, 1])/(2*sigma), -12, 12)
+    gradient = np.mean(slope[:, None]*direction, axis=0).astype("<f4")
+    return gradient, dict(stage=stage, scenario_seed=scenarios, trials=len(rows),
+                          ticks=sum(int(r["steps"]) for r in rows), cost=float(values.mean()), references=order)
+
+
+def adam_step(state, gradient, output, rate):
+    gradient.tofile(output / "gradient.bin")
+    state.tofile(output / "state.bin")
+    subprocess.run(["node", walk.OPTIMIZER, output / "state.bin", output / "gradient.bin",
+                    output / "next.bin", str(rate)], check=True)
+    return np.fromfile(output / "next.bin", dtype="<f4")
+
+
+def check_coverage(folder, records):
+    expected, _ = pack.corpus_splits((folder / "validation.bin").read_bytes())
+    visited = [r for update in records for r in update["references"]]
+    if (set(visited) != {f"{subject}/{take}" for subject, take in pack.recording_ids(expected)}
+            or sum(r.startswith("0/") for r in visited) != 768):
+        raise ValueError("the simulator did not visit every synthetic training source exactly once")
+
+
 def train(seed, folder):
     output = folder / f"seed-{seed}"
     output.mkdir(exist_ok=True)
@@ -129,31 +165,15 @@ def train(seed, folder):
             print(seed, i, checkpoints[i], flush=True)
         if i == 64:
             break
-        stage = min(i//16, 2) if i < 48 else (0, 1, 2, 2)[i % 4]
+        stage = stage_at(i)
         scenarios = 1069 + 17449*i
         direction = (2*rng.integers(2, size=(DIRECTIONS, PARAMS))-1).astype("<f4")
         (w + SIGMA*np.stack((direction, -direction), axis=1)).astype("<f4").tofile(output / "population.bin")
         bank = folder / f"batch-{i:02}.bin"
-        rows, _ = simulate(bank, output / "population.bin", "train", stage, scenarios, BATCH)
-        ids = pack.recording_ids(pack.corpus_splits(bank.read_bytes())[0])
-        order = [f"{s}/{t}" for pair in zip(ids[:BATCH//2], ids[BATCH//2:], strict=True) for s, t in pair]
-        if [r["clip"] for r in rows] != order * (2*DIRECTIONS):
-            raise ValueError("joystick perturbations used different references from the scheduled batch")
-        values = np.array([cost(rows[j:j+BATCH]) for j in range(0, len(rows), BATCH)]).reshape(-1, 2)
-        slope = np.clip((values[:, 0]-values[:, 1])/(2*SIGMA), -12, 12)
-        np.mean(slope[:, None]*direction, axis=0).astype("<f4").tofile(output / "gradient.bin")
-        state.tofile(output / "state.bin")
-        subprocess.run(["node", walk.OPTIMIZER, output / "state.bin", output / "gradient.bin",
-                        output / "next.bin", "1600"], check=True)
-        state = np.fromfile(output / "next.bin", dtype="<f4")
-        records.append(dict(step=i+1, stage=stage, scenario_seed=scenarios, trials=len(rows),
-                            ticks=sum(int(r["steps"]) for r in rows), cost=float(values.mean()),
-                            references=[r["clip"] for r in rows[:BATCH]]))
-    expected, _ = pack.corpus_splits((folder / "validation.bin").read_bytes())
-    visited = [r for update in records for r in update["references"]]
-    if (set(visited) != {f"{subject}/{take}" for subject, take in pack.recording_ids(expected)}
-            or sum(r.startswith("0/") for r in visited) != 768):
-        raise ValueError("the simulator did not visit every synthetic training source exactly once")
+        gradient, record = paired_gradient(bank, output, stage, scenarios, direction, SIGMA)
+        state = adam_step(state, gradient, output, 1600)
+        records.append(dict(step=i+1, **record))
+    check_coverage(folder, records)
     # Only the final iterate has visited every reference. Validation selects among full passes.
     step = CHECKS[-1]
     result = dict(seed=seed, step=step, validation=checkpoints[step])

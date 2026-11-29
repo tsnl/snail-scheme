@@ -81,6 +81,7 @@
   (Silent)
   (VelocityTrace ((port OutputPort)))
   (PoseTrace ((port OutputPort)))
+  (TerrainTrace ((port OutputPort)))
   (ActionLabels ((port OutputPort))))
 (define (write-body (out OutputPort) (c Cycle) (phase F64) (tick I64) (dx F64) (dz F64) (up Bool))
   (→ Unit)
@@ -110,6 +111,17 @@
                                                                            (/ (* drive fore)
                                                                               16.0))))
                                             "\t"))))))
+(define (terrain-steering (v (Array F64)) (out OutputPort)) (→ Steering)
+  (let ((indices (append (list 13 14) (map (lambda (i) (+ 22 i)) (iota 25)))))
+    (observed-steering v (lambda (inputs active side fore)
+                           (let ((pose (map stride-state (list 0 2 9 10)))
+                                 (request
+                                  (list (* 1.6 (array-ref inputs 2)) (* 1.6 (array-ref inputs 3))))
+                                 (heights (map (lambda (i) (array-ref inputs i)) indices)))
+                             (write-line out
+                                         (string-join
+                                          (map f64->string (append pose (append request heights)))
+                                          "\t")))))))
 (define (rollout (w (Array F64)) (t Trial) (n I64) (reverse-stick Bool) (trace (Option OutputPort)))
   (→ Score)
   (policy-rollout (None)
@@ -128,6 +140,7 @@
     (start! (● t patch) (● t mu) c (● t phase))
     (let ((model (match weights
                    ((Some v) (Some (match trace ((ActionLabels out) (labelled-steering v w out))
+                                          ((TerrainTrace out) (terrain-steering v out))
                                           (_ (steering v)))))
                    (_ (None)))))
       (let loop ((i 0) (p (● t phase)) (standing (upright?)) (reward 0.0) (error 0.0) (style 0.0)
@@ -559,6 +572,21 @@
                        (f64->string (distance (● t jx) (● t jz))) (if rev "1" "0")
                        (show (● s steps)) (if (● s fell) "1" "0"))))
     (write-line out (string-join (append fields (map f64->string values)) "\t"))))
+(define (replay-trace (out OutputPort) (mode String) (model (Option (Array F64)))) (→ Trace)
+  (if (string=? mode "pose")
+      (begin
+        (write-line out
+                    "tick\tupright\tcommand_x\tcommand_z\tvelocity_x\tvelocity_z\tjoint\tx\ty\tz\tground")
+        (PoseTrace out))
+      (let ((fields
+             (list "x" "z" "yaw" "ground" "request_side_mps" "request_fore_mps" "right" "left")))
+        (unless (match model ((Some v) (= (array-length v) 836)) (_ #f))
+          (panic "terrain trace needs an HMP1 policy"))
+        (write-line out
+                    (string-join
+                     (append fields (map (lambda (i) (string-append "h" (show i))) (iota 25)))
+                     "\t"))
+        (TerrainTrace out))))
 (define (neural-trials (out OutputPort) (c Corpus) (families (List (Option (Array F64))))
                        (base (Array F64)) (response (Array F64)) (mode String)
                        (stage I64) (seed I64) (count I64))
@@ -567,18 +595,17 @@
          (fit (or labels (string=? mode "train")))
          (pool (neural-pool c fit)))
     (define (gains (t Trial)) (→ (Array F64)) (conditioned-gains base response (● t cycle body) #f))
-    (if (string=? mode "pose")
+    (if (or (string=? mode "pose") (string=? mode "terrain"))
         (let ((t (neural-trial pool count seed stage #t #f)))
           (unless (and (= (length families) 1) (>= count 0))
             (panic "expected one policy and trial ID"))
-          (write-line out
-                      "tick\tupright\tcommand_x\tcommand_z\tvelocity_x\tvelocity_z\tjoint\tx\ty\tz\tground")
-          (policy-rollout (list-ref families 0)
-                          (gains t)
-                          t
-                          240
-                          (reverses? stage count)
-                          (PoseTrace out))
+          (let ((model (list-ref families 0)))
+            (policy-rollout model
+                            (gains t)
+                            t
+                            240
+                            (reverses? stage count)
+                            (replay-trace out mode model)))
           (unit))
         (let ((cases
                (map (lambda (i) (neural-trial pool i seed stage (not fit) labels)) (iota count))))
