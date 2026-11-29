@@ -52,7 +52,7 @@ the cold builder's synchronous behavior.
 `tests/run.scm`, a `snail-scheme` program: every program fixture, built by
 `./snail-scheme build` as a user's is and run on its host, and the host,
 build and application checks.
-A fixture `NAME.sld` must print `NAME.out`, or fail to build with each line
+A fixture `NAME.scm` must print `NAME.out`, or fail to build with each line
 of `NAME.err`. Each build has private scratch and its own output, so eight
 run at once, each a task waiting on its child processes. `./snail-scheme run
 --target node tests/run.scm ROOT NAME ...` runs only the programs named. A fixture folder with libraries of its own, as

@@ -1,4 +1,4 @@
-;; Play with ./snail-scheme run --target node examples/rock-paper-scissors.sld
+;; Play with ./snail-scheme run --target node examples/rock-paper-scissors.scm
 (import
  (snail core base)
  (snail core io)

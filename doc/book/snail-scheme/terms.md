@@ -2,7 +2,8 @@
 
 ## Programs and libraries
 
-A program is a file of `import` forms followed by declarations and definitions.
+A program is a script, a `.scm` file of `import` forms followed by
+declarations and definitions.
 Its root `main` starts runtime work. A top-level value's initializer runs
 when the value is first read, so importing a library runs nothing. A library
 uses `define-library` with `import`,

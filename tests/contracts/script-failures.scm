@@ -33,7 +33,7 @@
   (failed-with (build c project) "expected I64, found String" "a type error")
   (put! c
         (string-append project "/main.scm")
-        (text-of c (string-append (● c root) "/tests/programs/error-instance.sld")))
+        (text-of c (string-append (● c root) "/tests/programs/error-instance.scm")))
   (failed-with (build c project)
                (first-line
                 (text-of c (string-append (● c root) "/tests/programs/error-instance.err")))

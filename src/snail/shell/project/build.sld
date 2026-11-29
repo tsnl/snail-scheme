@@ -841,7 +841,7 @@
         (place-links fs builder
                      working
                      (link-program processes fs builder
-                                   (string-append working "/" key ".sld")
+                                   (string-append working "/" key ".scm")
                                    directories
                                    working
                                    program))

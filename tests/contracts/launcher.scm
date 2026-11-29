@@ -91,7 +91,7 @@
                         "")
                "chmod")
     (for-each (lambda (name) (put! c (at l name) ""))
-              (list "src/a.sld" "bootstrap/cli.sld" "host/browser/host.mjs" "host/chez/load.scm"
+              (list "src/a.sld" "bootstrap/cli.scm" "host/browser/host.mjs" "host/chez/load.scm"
                     "rust-toolchain.toml" "crates/snail-scheme-support/Cargo.toml"
                     "crates/snail-scheme-support/src/lib.rs"))))
 
@@ -107,7 +107,7 @@
                         (string-append "an edit to " input " asks again"))
                 (expect (= (build l) (+ before 1)) (string-append "once, for " input))))
             (list "src/a.sld"
-                  "bootstrap/cli.sld"
+                  "bootstrap/cli.scm"
                   "crates/snail-scheme-support/src/lib.rs"
                   "rust-toolchain.toml"
                   "host/chez/load.scm"))
