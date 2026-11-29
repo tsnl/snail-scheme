@@ -82,7 +82,7 @@ def batch_banks(source, output, batches):
 
 def rollout(bank, contacts, model, mode):
     paths = [bank.with_name(bank.name + suffix + ".bin") for suffix in ("", "-local", "-world")]
-    return subprocess.check_output(["node", study.PROGRAM, *paths, model, contacts, "residual", str(mode)])
+    return subprocess.check_output(["node", study.PROGRAM, *paths, model, contacts, "residual", str(mode), "pose-v1"])
 
 
 def trials(data, ids, count=1):

@@ -140,7 +140,7 @@ def write_gains(output, index):
 def simulate(output, index, split, mode, path):
     args = ["node", str(PROGRAM), str(output / f"{split}.bin"), str(output / f"{split}-local.bin"), str(output / f"{split}-world.bin"),
             str(gains(output, index)), str(output / "contacts.bin"),
-            FAMILIES[index // PER_FAMILY], mode]
+            FAMILIES[index // PER_FAMILY], mode, "pose-v1"]
     temporary = path.with_suffix(".part")
     with temporary.open("w") as stream:
         subprocess.run(args, check=True, cwd=ROOT, stdout=stream)

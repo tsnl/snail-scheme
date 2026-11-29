@@ -23,7 +23,8 @@
 (record Tracks
   ((local Corpus)
    (world Corpus)
-   (labels Bytes)))
+   (labels Bytes)
+   (archived Bool)))
 (record Errors
   ((peak F64)
    (later F64)
@@ -48,9 +49,10 @@
   (case j ((17) 0) ((18) 5) ((19) 9) (else j)))
 (define (physical-point (j I64) (lift V3)) (→ V3)
   (case j ((17) (observed 0)) ((18) (v+ (observed 11) lift)) (else (v+ (observed 14) lift))))
-(define (compared-points (c Cycle) (phase F64)) (→ (Array V3))
+(define (compared-points (c Cycle) (phase F64) (archived Bool)) (→ (Array V3))
   (let* ((v (magnitude (horizontal (observed 3))))
-         (visible (body-markers c phase (min 1.0 (+ 0.24 (* 1.2 v)))))
+         (activity (min 1.0 (+ 0.24 (* 1.2 v))))
+         (visible (if archived (body-markers-v1 c phase activity) (body-markers c phase activity)))
          (lift (v3 0.0 (ankle-height (● c body)) 0.0)))
     (array-generate 20 (lambda (j) (if (< j 17) (array-ref visible j) (physical-point j lift))))))
 
@@ -77,9 +79,9 @@
                                  contacts)))
 
 (define (measure! (out OutputPort) (e Errors) (clip Cycle) (pose F64) (target Cycle)
-                  (at F64) (origin V3) (frame I64) (trace Bool) (contacts String))
+                  (at F64) (origin V3) (frame I64) (trace Bool) (contacts String) (archived Bool))
   (→ Unit)
-  (let* ((points (compared-points clip pose))
+  (let* ((points (compared-points clip pose archived))
          (wanted (array-generate 17 (lambda (j) (v+ origin (marker target at j)))))
          (root (v- (array-ref points 0) (array-ref wanted 0))))
     (for-each (lambda (j)
@@ -249,7 +251,7 @@
                         at
                         origin
                         frame
-                        trace "")
+                        trace "" (● tracks archived))
               (loop (+ frame 1) q)))))))
 
 ;; ---- Full-clip supervision for the playable joystick actor ----
@@ -320,7 +322,7 @@
                           origin
                           frame
                           trace
-                          (if trace (contact-columns labels offset) "")))
+                          (if trace (contact-columns labels offset) "") (● tracks archived)))
             (loop (+ frame 1) q (+ misses (missed-contacts labels offset))))))))
 
 (define (main (args Arguments) (r Resources) (fs Fs) (out OutputPort)) (→ Unit)
@@ -328,12 +330,16 @@
   (match (list-tail (command-line args) 1)
     ((Cons bank
            (Cons local-file
-                 (Cons truth (Cons gains (Cons contacts (Cons family (Cons mode (Nil))))))))
+                 (Cons truth (Cons gains (Cons contacts (Cons family (Cons mode options)))))))
      (let* ((clips (read bank)) (all (● clips cycles))
             (tracks (new Tracks
                       (local (read local-file))
                       (world (read truth))
-                      (labels (read-bytes fs contacts))))
+                      (labels (read-bytes fs contacts))
+                      (archived (match options
+                                  ((Nil) #f)
+                                  ((Cons "pose-v1" (Nil)) #t)
+                                  (_ (panic "expected optional pose-v1"))))))
             (base (generalist-gains r))
             (net? (string=? family "residual")) (playable (string=? family "playable"))
             (data (read-bytes fs gains)) (w (if (or net? playable) base (decode-gains data)))
@@ -380,4 +386,4 @@
                                 (net? (residuals data train)) (else (list (controller family))))))))
     (_
      (panic
-      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support|residual|playable train|held|TAKE"))))
+      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support|residual|playable train|held|TAKE [pose-v1]"))))

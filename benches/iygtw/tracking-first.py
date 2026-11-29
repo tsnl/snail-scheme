@@ -89,7 +89,7 @@ def prepare(data, folder):
 
 def reference_rollout(bank, labels, model, mode):
     files = [bank.with_name(bank.name + s + ".bin") for s in ("", "-local", "-world")]
-    return subprocess.check_output(["node", study.PROGRAM, *files, model, labels, "playable", str(mode)])
+    return subprocess.check_output(["node", study.PROGRAM, *files, model, labels, "playable", str(mode), "pose-v1"])
 
 
 def reference_trials(bank, labels, model, mode, copies=1):
@@ -208,7 +208,7 @@ def command_review(folder, models, rows):
         seed, trial = episode["scenario_seed"], int(episode["id"])
         descriptions[key] = f"{trial} (seed {seed})"
         for arm in ARMS:
-            raw = terrain.trace(folder / "test.bin", models[arm], "pose", 3, seed, trial)
+            raw = terrain.trace(folder / "test.bin", models[arm], "pose-v1", 3, seed, trial)
             frames = terrain.parsed(raw)[::17]
             peak = max(np.hypot(float(f["command_x"])-float(f["velocity_x"]),
                                 float(f["command_z"])-float(f["velocity_z"])) for f in frames)

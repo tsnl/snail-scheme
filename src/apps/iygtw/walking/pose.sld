@@ -1,5 +1,5 @@
 (define-library (apps iygtw walking pose)
-  (export body-markers)
+  (export body-markers body-markers-v1)
   (import
    (snail core base)
    (snail shell math)
@@ -28,17 +28,26 @@
         (when (> drop 0.0)
           (for-each (lambda (i) (array-set! points i (v- (array-ref points i) (v3 0.0 drop 0.0))))
                     (iota 17)))))
+    ;; The captured hip, knee and ankle define the hinge plane. Carry its
+    ;; oriented normal over to the new ankle axis so moving a foot past the
+    ;; thigh cannot reverse the bend. Marker coordinates resolve millimetres.
+    (define (knee-hint (upper V3) (captured V3) (axis V3) (face V3)) (→ V3)
+      (let* ((source (unit-vector captured)) (hinge (cross source upper)))
+        (cross (if (> (squared hinge) 1e-6) hinge (cross source face)) axis)))
     ;; Two-link IK keeps both segment lengths even when the centroidal
     ;; contact point falls beyond the ankle's anatomical reach.
-    (define (fit-leg! (points (Array V3)) (hip I64) (target V3) (face V3)) (→ Unit)
+    (define (fit-leg! (points (Array V3)) (hip I64) (target V3) (face V3) (archived Bool)) (→ Unit)
       (let* ((h (array-ref points hip))
              (k (array-ref points (+ hip 1)))
              (a (array-ref points (+ hip 2)))
              (upper (v- k h)) (thigh (sqrt (squared upper))) (shin (sqrt (squared (v- a k))))
              (delta (v- target h)) (d (sqrt (squared delta)))
-             (axis (if (> d 0.000001) (scaled delta (/ 1.0 d)) (v3 0.0 -1.0 0.0)))
+             (axis (cond ((> d 0.000001) (scaled delta (/ 1.0 d)))
+                         (archived (v3 0.0 -1.0 0.0))
+                         (else (unit-vector (v- a h)))))
              (span (max 0.000001 (max (abs (- thigh shin)) (min d (+ thigh shin)))))
-             (hint (v- upper (scaled axis (dot upper axis))))
+             (hint (if archived (v- upper (scaled axis (dot upper axis)))
+                       (knee-hint upper (v- a h) axis face)))
              (forward (v- face (scaled axis (dot face axis))))
              (bend (unit-vector
                     (cond ((> (squared hint) 1e-12) hint) ((> (squared forward) 1e-12) forward)
@@ -71,6 +80,11 @@
               (v+ ankle
                   (v+ (v3 0.0 y 0.0) (scaled horizontal (sqrt (max 0.0 (- length2 (* y y)))))))))))
     (define (body-markers (c Cycle) (p F64) (activity F64)) (→ (Array V3))
+      (walking-pose c p activity #f))
+    ;; Published training studies checksum the original visible markers.
+    (define (body-markers-v1 (c Cycle) (p F64) (activity F64)) (→ (Array V3))
+      (walking-pose c p activity #t))
+    (define (walking-pose (c Cycle) (p F64) (activity F64) (archived Bool)) (→ (Array V3))
       (let* ((root (observation 0)) (up (observation 6)) (yaw (stride-state 9))
              (right (unit-vector (cross up (v3 (sin yaw) 0.0 (cos yaw))))) (face (cross right up))
              (origin (at-phase c p 1)) (lift (ankle-height (● c body))))
@@ -87,7 +101,7 @@
                              (ankle (+ hip 2))
                              (old (array-ref points ankle)) (target (array-ref targets side))
                              (raw-toe (v- (array-ref points (+ ankle 1)) old)))
-                        (fit-leg! points hip target face)
+                        (fit-leg! points hip target face archived)
                         (array-set! points (+ ankle 1) (place-toe (array-ref points ankle) raw-toe))
                         (relax-arm! points (+ 11 (* 3 side)) up activity)))
                     (iota 2))

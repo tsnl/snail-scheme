@@ -155,7 +155,7 @@ def replays(folder, models, tables):
         place = {"3": "Mill Bridge", "4": "Foxglove Farm", "5": "High Meadow"}[grid[i]["patch"]]
         review[case] = f"{trial} ({place}, seed {seed})"
         for arm, model in models.items():
-            raw = trace(folder / "test.bin", model, "pose", 3, seed, trial)
+            raw = trace(folder / "test.bin", model, "pose-v1", 3, seed, trial)
             joints = parsed(raw)
             frames = joints[::17]
             peak = max(np.hypot(float(f["command_x"])-float(f["velocity_x"]),

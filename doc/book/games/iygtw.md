@@ -59,6 +59,31 @@ On take 544, the reference's right forefoot reaches forward while the tracking-f
 
 Run `bash benches/iygtw/kimodo/reproduce-tracking-first.sh` to regenerate the inputs, train the three seeds, replay the selected models and verify the hashes. An existing straight-walk data directory can be passed as the first argument and a separate output directory as the second. The selected reference-only and tracking-first actors are in `benches/iygtw/reference-only-actor.bin` and `benches/iygtw/tracking-first-actor.bin`. The browser still uses its published weights.
 
+### What the tracking-first checkpoint learns
+
+The 768 synthetic training walks contain 115,200 frames at 30 Hz, or 64 minutes. The joystick batches also use one gait cycle from each of 16 CMU recordings by four people, about 21 seconds of unique human motion in total. They reuse strides from the synthetic training pool. The 128 synthetic validation walks, 128 test walks and 128 separately generated confirmation walks are held out. Seed 89 executed 3,761,011 control steps during candidate training, about 34.8 hours of simulated experience.
+
+Each trial contributes a cost. Both phases charge 8 for a fall and 6 times the fraction of the trial lost. The full-reference trials add peak pelvis position error, peak physical ankle position error and 0.6 times the fraction of incorrect left/right contact decisions. Independent-command trials add mean horizontal velocity error, 0.6 times its peak, twice the peak marker error and twice its RMS. The latter marker error uses seven scalars, pelvis height and the two ankle positions in body-heading coordinates. The optimizer gives equal weight to the batch mean and the mean of its six most costly trials out of 24.
+
+Snail Scheme runs the actor, the control loop and the tensor Adam update. Rust/Rapier advances the rigid body and resolves contact forces. Python and NumPy schedule batches, perturb weights, score rollouts, estimate the gradient and select checkpoints. The four outputs adjust foot placement and horizontal body acceleration. The simulation supplies no knee or hip joint torques to score for effort. Neither training objective measures expenditure or comfort.
+
+### Knee direction and foot reach
+
+Two segments of known length can reach the same ankle with different knee bends. Projecting the captured thigh against the requested ankle direction could select a backward bend as the target crossed the thigh. The walking renderer now takes the hinge plane from the captured hip, knee and ankle and uses its orientation to place the knee. Body-facing direction resolves the ambiguity of a straight reference leg at millimetre marker resolution.
+
+We replayed the tracking-first checkpoint on both straight test sets with the two solvers. We checked every source marker, physical pelvis, ankle target and contact flag for equality between runs. Across 76,800 knee samples, the original solver bent backward by more than 10° in 7,404 samples, compared with zero for the corrected solver and the references. This threshold describes forward walks. In the worst frame the original solver placed the knee 61.8° backward. The correction puts it 61.8° forward, while the time-matched reference bends only 24.4°.
+
+![Five frames of the captured, original and corrected left knee in take 4600](walking-knees.png)
+
+The contact model measures support reach from the body's centre of mass. The displayed leg reaches from its hip with its own thigh and shin lengths. Across both sets the displayed ankle missed the physical ankle target by up to 22.1 cm while the foot was marked planted. The corrected knees also came within 2° of straight in 13,423 samples, compared with 34 in the references. Matching physical contact reach to the body proportions is a separate dynamics experiment.
+
+Build the replay in the repository shell, then run the paired audit with Node, NumPy and Pillow available. It writes the per-set counts and the worst-frame contact sheet. The earlier training studies explicitly request `pose-v1` to reproduce their archived checksums.
+
+```sh
+./snail-scheme build --target node benches/iygtw/straight-track.scm
+python3 benches/iygtw/knee-audit.py build/straight-walks build/knee-audit
+```
+
 ## Commanding root speed and travel direction
 
 The command specifies horizontal pelvis velocity. For speed `s` in metres per second and ground-plane bearing `h` measured from +Z toward +X, its world components are `(s sin h, s cos h)`. The stick sets both. Its radius above the 10% dead zone maps linearly to 0–1.6 m/s, and the camera rotates the resulting vector into world space. Near a steep step or the patch edge, the controller reduces both components by the same terrain factor. The actor receives the resulting lateral and forward components in its current body frame, divided by 1.6, along with its two velocity errors. A centred stick requests zero velocity and has no travel bearing. Independently aimed view direction remains a separate gameplay capability.
