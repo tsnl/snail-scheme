@@ -21,7 +21,6 @@
    (only (snail shell graphics forward environment) furnace-bytes)
    (only (snail shell graphics still) read-rgba)
    (only (snail shell game rigid-body) v3)
-   (snail shell graphics resources)
    (prefix (snail shell graphics renderer) api:)
    (snail shell graphics passes)
    (snail shell graphics scan)
@@ -201,28 +200,23 @@
                  1.0))
 
     (define (scene-frame (gpu Gpu) (curve Tone)) (→ Bytes)
-      (let* ((m (make-resource-manager gpu (None)))
+      (let* ((r (api:make-renderer gpu (None)))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (tile (shape-gltf (Tile) (list default-material) 0))
-             (palette (gltf-palette m
-                                    tile
-                                    none
-                                    (Some
-                                     (list (list (look 1.0 0.0 0.0 1.0) (look 1.0 1.0 1.0 0.0))))))
-             (pack (resource-pack (list (entry "tile" (make-mesh m tile none palette (None))))
-                                  (Nil)
-                                  (Nil)
-                                  (list (entry "sky" (make-sky-resource m furnace-bytes)))))
-             (r (api:make-renderer m pack 1)))
+             (palette (api:create-gltf-palette! r
+                                                tile
+                                                none
+                                                (Some
+                                                 (list (list (look 1.0 0.0 0.0 1.0)
+                                                             (look 1.0 1.0 1.0 0.0)))))))
+        (api:create-mesh! r "tile" tile none palette (None))
+        (api:create-sky! r "sky" furnace-bytes)
         (api:render! r (api:renderer-frame (looking-down 0.0) 4 4 1 0.6 curve "sky"
                                            (list (new api:Draw (mesh "tile")
                                                       (bones (list (tile-at -0.5) (tile-at 0.5)))
                                                       (frames (list 0 1))))))
         (let ((read (subarray (read-rgba gpu (api:renderer-output r) 4 4) 0 16)))
           (api:release-renderer! r)
-          (free-pack! m pack)
-          (free! m palette)
-          (release-resource-manager! m)
           read)))
 
     ;; 1 to 100, squared by 64-wide workgroups, two of them, and the first

@@ -1,6 +1,6 @@
 # WebGPU design
 
-Games and tools describe what a frame draws with Snail Scheme `RendererFrame` values, naming the resources of the renderer's pack: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its packs and frames. [Scene graphs, rendering and replay](rasterizer.md).
+Games and tools describe what a frame draws with Snail Scheme `RendererFrame` values, naming the resources the renderer made: meshes, the bones and material frames of their instances, lights and cameras. One forward renderer draws every application, and can record its resources and frames. [Scene graphs, rendering and replay](rasterizer.md).
 
 The renderer implements that interface on top of the `Gpu` capability. This chapter describes the device operations. [GPU library reference](../libraries/gpu.md).
 

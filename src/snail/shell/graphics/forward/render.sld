@@ -11,7 +11,7 @@
           retone-forward!
           draw-forward
           set-directional-lights!
-          BoundMaterial bind-palette release-materials
+          BoundMaterial bind-palette rebase-palette! release-materials
           Instanced
           Cascades make-cascades release-cascades cascade-side
           KeyLight
@@ -444,6 +444,19 @@
                                          (● pair first)
                                          (● pair second)))
                         (zip (● palette materials) bases))))
+    ;; The same materials after the frame table moved: their uniforms
+    ;; rewritten with where their frames now begin.
+    (define (rebase-palette! (gpu Gpu)
+                             (bound (Array BoundMaterial))
+                             (palette Palette)
+                             (bases (List I64)))
+      (→ Unit)
+      (for-each (lambda (pair)
+                  ((● gpu write-buffer) (● (array-ref bound (● pair first)) uniform) 0
+                   (pod-bytes material-shape
+                              (surface-material (● pair second first) (● pair second second)))))
+                (map-indexed (lambda (i pair) (new Pair (first i) (second pair)))
+                             (zip (● palette materials) bases))))
     (define (release-materials (gpu Gpu) (mats (Array BoundMaterial))) (→ Unit)
       (for-each (lambda (m) ((● gpu destroy) (BindGroupObject (● m group)))
                         ((● gpu destroy) (BufferObject (● m uniform)))) (array->list mats)))

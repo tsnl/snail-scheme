@@ -115,8 +115,8 @@ Three conventions run through the shell:
 | --- | --- |
 | [`(snail shell graphics atlas)`](rendering.md#snail-shell-graphics-atlas) | Pictures composed into texture-array pages |
 | [`(snail shell graphics mesh)`](rendering.md#snail-shell-graphics-mesh) | Unit shapes, as glTF meshes |
-| [`(snail shell graphics resources)`](rendering.md#snail-shell-graphics-resources) | Counted resources, and the packs renderers are made with |
-| [`(snail shell graphics recording)`](rendering.md#snail-shell-graphics-recording) | A renderer's recording of packs and frames |
+| [`(snail shell graphics renderer)`](rendering.md#snail-shell-graphics-renderer) | The forward renderer: the resources it makes and disposes of, and its frames |
+| [`(snail shell graphics recording)`](rendering.md#snail-shell-graphics-recording) | A renderer's recording of resources and frames |
 | [`(snail shell graphics raster)`](rendering.md#snail-shell-graphics-raster) | Cameras and planes |
 | [`(snail shell graphics passes)`](rendering.md#snail-shell-graphics-passes) | The sun, tone mapping and FXAA |
 | [`(snail shell graphics fly)`](rendering.md#snail-shell-graphics-fly) | A camera that flies |

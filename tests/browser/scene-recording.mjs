@@ -40,9 +40,9 @@ try {
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
   const {trace: clip, image: rendered} = await captureFrame(browser);
   const headers = clip.trimEnd().split('\n').map(line => JSON.parse(line)).filter(line => typeof line === 'object');
-  // The pack's sources, the mesh, its palette, the sky and the sun, then
+  // What the renderer made, the palette, the mesh, the sun and the sky, then
   // each frame, the 4x MSAA one among them.
-  assert.ok(headers.some(c => c.entry === 'pack' && c.bytes > 0));
+  assert.ok(headers.some(c => c.entry === 'resource' && c.bytes > 0));
   assert.ok(headers.some(c => c.entry === 'frame' && c.bytes > 0));
   const trace = join(dir, 'viewer.jsonl');
   await writeFile(trace, clip);
@@ -53,7 +53,7 @@ try {
   await assertMatches(rendered, await readFile(png));
   // A bounded replay leaves the next header unread. An unbounded replay of
   // the same stream must actually encounter the truncated binary command.
-  await writeFile(trace, clip + '{"v":2,"entry":"pack","bytes":9}\n');
+  await writeFile(trace, clip + '{"v":2,"entry":"resource","bytes":9}\n');
   const play = count => run(cli, ['run', '--target', 'node', 'tools/render.scm', 'replay=' + trace,
     ...(count === undefined ? [] : ['commands=' + count]), 'output=' + png], {cwd: root});
   await play(headers.length);

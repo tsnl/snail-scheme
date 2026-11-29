@@ -1,4 +1,3 @@
-the tile is made while the box's renderer lives
-the box is freed once its renderer is released
-the tile's renderer draws under the same sky
-nothing outlives the manager
+drew shape 2
+drew shape 5, made after the box was disposed
+the renderer's release disposed of the tile and the sky

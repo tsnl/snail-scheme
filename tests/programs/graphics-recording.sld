@@ -15,7 +15,7 @@
   (let* ((w (new Written (lines (Nil))))
          (sink (new OutputPort (write-string (lambda (s) (set! (● w lines) (Cons s (● w lines)))))))
          (bytes (array-generate 24579 (lambda (i) (i32->u8 (i64->i32 (remainder i 251)))))))
-    (write-entry! sink "pack" bytes)
+    (write-entry! sink "resource" bytes)
     (write-entry! sink "frame" (array))
     (string-concatenate (reverse (● w lines)))))
 
@@ -31,7 +31,7 @@
   (let* ((text (recorded)) (cursor (new Cursor (at 0))) (in (source text cursor))
          (each (lambda ((e Entry)) (→ Unit)
                  (write-line out (string-append (● e kind) " " (show (array-length (● e bytes)))))
-                 (when (string=? (● e kind) "pack")
+                 (when (string=? (● e kind) "resource")
                    (let ((b (● e bytes)))
                      (unless (= (u8->i32 (array-ref b 24578)) (i64->i32 (remainder 24578 251)))
                        (panic "lost recorded bytes")))))))

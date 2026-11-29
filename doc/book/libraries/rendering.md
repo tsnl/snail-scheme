@@ -1,6 +1,6 @@
 # Rasterized graphics
 
-Games and tools draw with `(snail shell graphics renderer)`: a renderer is made with a pack of resources, each named, and draws one `RendererFrame` at a time, which names them. Every draw is of instances of a mesh, each placed by its bones and shown by a material frame. A resource manager made with an output port records each pack and frame, which `replay` draws again. The libraries below make what it draws and finish its frames. [Forward rendering and recording](../graphics/rasterizer.md).
+Games and tools draw with `(snail shell graphics renderer)`: a renderer makes resources, each under a name, disposes of them when told, and draws one `RendererFrame` at a time, which names them. Every draw is of instances of a mesh, each placed by its bones and shown by a material frame. A renderer made with an output port records each resource, disposal and frame, which `replay!` makes and draws again. The libraries below make what it draws and finish its frames. [Forward rendering and recording](../graphics/rasterizer.md).
 
 ## `(snail shell graphics atlas)`
 
@@ -29,30 +29,29 @@ The unit shapes low-poly scenes are built from (`Box`, `Pyramid`, `Prism`,
 `Sphere`, `Tile`, `Tetrahedron` and `Octahedron`), each standing on y = 0
 in the unit cell, with faces of their own vertices so they shade flat.
 `shape-gltf` makes a glTF of one shape drawn with a given material, which
-`make-mesh` uploads; `shape-data` places a shape's vertices and indices
+`create-gltf-mesh!` uploads; `shape-data` places a shape's vertices and indices
 in a larger glTF's buffer, as `(snail shell game scenery)` does.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/mesh.sld)
 
-## `(snail shell graphics resources)`
+## `(snail shell graphics renderer)`
 
-What a renderer draws with: palettes of materials and images, meshes,
-light sets, directional lights and the cascades of those that cast
-shadows, and skies, each made whole and never changed. A `ResourceManager`
-makes them on its device; their maker frees them with `free!`, which
-leaves a tombstone any later use of the handle fails on. A
-`ResourcePack` names resources by kind and name. A renderer locks its
-manager until it is released, and nothing is freed while it is locked. A
-manager made with an output port
-keeps each resource's source, so a pack can be recorded (`pack-source`)
-and made again on another device (`restore-pack`).
+The forward renderer, and what it draws with: palettes of materials and
+images, meshes, light sets, directional lights and the cascades of those
+that cast shadows, and skies, each made whole and never changed. A
+`Renderer` makes them on its device, each but a palette under a name a
+frame uses. `dispose!` lets a resource's GPU objects go and leaves a
+tombstone any later use of its handle fails on; its name may then be
+given to another. `release-renderer!` disposes of what is left. A
+renderer made with an output port records what it makes and disposes of
+and each frame, and `replay!` does them again on another device.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/resources.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/renderer.sld)
 
 ## `(snail shell graphics recording)`
 
-A renderer's recording: entries, each a kind and its bytes, a pack's
-sources or a frame, written as a JSON header line and base64 lines of at
+A renderer's recording: entries, each a kind and its bytes, a change to
+its resources or a frame, written as a JSON header line and base64 lines of at
 most 24 KiB each. `read-entries!` stops right after the last entry it
 was asked for.
 

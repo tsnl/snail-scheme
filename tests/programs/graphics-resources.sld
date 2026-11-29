@@ -1,46 +1,48 @@
-;; Renderer resources are freed explicitly. A renderer locks its manager,
-;; so a resource is freed once the renderer drawing it is released; a new
-;; renderer draws what the last left, under the same sky.
+;; One renderer makes what frames draw and disposes of it when told. A
+;; disposed mesh's name may be given to a new one, which the next frame
+;; draws; releasing the renderer disposes of what is left.
 (import
  (snail core base)
  (snail core io)
  (snail shell gpu)
  (snail shell gpu record)
+ (snail shell graphics pod)
  (snail shell graphics mesh)
  (snail shell graphics gltf)
+ (only (snail shell graphics raster) camera-3d Parallel)
+ (only (snail shell graphics animation) unit-matrix)
+ (only (snail shell graphics passes) Neutral)
  (only (snail shell graphics forward environment) furnace-bytes)
- (snail shell graphics resources)
  (prefix (snail shell graphics renderer) api:))
 
-(define (shape (m ResourceManager) (s Mesh)) (→ (Handle MeshResource))
-  (gltf-mesh m (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))
+(define (shape (r api:Renderer) (name String) (s Mesh)) (→ (api:Handle api:MeshResource))
+  (api:create-gltf-mesh! r name (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))
 
-(define (renderer (m ResourceManager) (mesh (Handle MeshResource)) (sky (Handle Sky)))
-  (→ api:Renderer)
-  (api:make-renderer m
-                     (resource-pack (list (entry "shape" mesh))
-                                    (Nil)
-                                    (Nil)
-                                    (list (entry "sky" sky)))
-                     1))
+(define (drawn (r api:Renderer)) (→ Unit)
+  (api:render! r (api:renderer-frame (camera-3d (new Vec3f (x 0.0) (y 5.0) (z 0.0))
+                                                (new Vec3f (x 0.0) (y 0.0) (z 0.0))
+                                                (Parallel 2.0)
+                                                1.0)
+                                     4 4 1 1.0 (Neutral) "sky"
+                                     (list (new api:Draw
+                                             (mesh "shape")
+                                             (bones (list unit-matrix))
+                                             (frames (list 0))))))
+  (unit))
 
 (define (swapped (gpu Gpu) (out OutputPort)) (→ Unit)
-  (let* ((m (make-resource-manager gpu (None)))
-         (sky (make-sky-resource m furnace-bytes))
-         (box (shape m (Box)))
-         (first (renderer m box sky))
-         (tile (shape m (Tile))))
-    (write-line out "the tile is made while the box's renderer lives")
-    (api:release-renderer! first)
-    (free! m box)
-    (write-line out "the box is freed once its renderer is released")
-    (let ((second (renderer m tile sky)))
-      (write-line out "the tile's renderer draws under the same sky")
-      (api:release-renderer! second))
-    (free! m tile)
-    (free! m sky)
-    (release-resource-manager! m)
-    (write-line out "nothing outlives the manager")))
+  (let* ((r (api:make-renderer gpu (None)))
+         (box (shape r "shape" (Box))))
+    (api:create-sky! r "sky" furnace-bytes)
+    (drawn r)
+    (write-line out (string-append "drew " (api:handle-name box) " " (show (api:handle-id box))))
+    (api:dispose! r box)
+    (let ((tile (shape r "shape" (Tile))))
+      (drawn r)
+      (write-line out (string-append "drew " (api:handle-name tile) " " (show (api:handle-id tile))
+                                     ", made after the box was disposed")))
+    (api:release-renderer! r)
+    (write-line out "the renderer's release disposed of the tile and the sky")))
 
 (define (main (out OutputPort)) (→ Unit)
   (with-recorded-gpu (lambda (gpu) (swapped gpu out)))

@@ -31,7 +31,6 @@
    (only (snail shell graphics passes) Photographic)
    (snail shell graphics forward environment)
    (snail shell graphics scene)
-   (snail shell graphics resources)
    (prefix (snail shell graphics renderer) api:)
    (snail shell game physics)
    (snail shell game atlas)
@@ -287,59 +286,59 @@
 
     ;; The cast's meshes, each drawn as one instance a vehicle, lamp, mark
     ;; or person.
-    (define (cast-meshes (m ResourceManager)
-                         (read (Fn (List String) → (List Bytes)))
-                         (models (List Bytes))
-                         (people Rigged))
-      (→ (List (Pair String (Handle MeshResource))))
-      (list
-       (entry "taxi" (gltf-mesh m (lit-car (read-gltf (list-ref models 0) "./") #t) read (None)))
-       (entry "car" (gltf-mesh m (lit-car (read-gltf (list-ref models 1) "./") #f) read (None)))
-       (entry "brake" (gltf-mesh m (brake-model blank-model) read (None)))
-       (entry "marker" (gltf-mesh m (with-shapes blank-model
-                                                 (list
-                                                  (piece (Box) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
-                                                         (new Vec3f (x 1.0) (y 1.0) (z 1.0))
-                                                         (rgb 255 187 45) 2.4)))
-                                  read (None)))
-       (entry "crew"
-              (gltf-mesh m (● people model) read (Some (pack-skin (list (● people binding))))))))
+    (define (cast-meshes! (r api:Renderer)
+                          (read (Fn (List String) → (List Bytes)))
+                          (models (List Bytes))
+                          (people Rigged))
+      (→ Unit)
+      (api:create-gltf-mesh! r "taxi" (lit-car (read-gltf (list-ref models 0) "./") #t) read (None))
+      (api:create-gltf-mesh! r "car" (lit-car (read-gltf (list-ref models 1) "./") #f) read (None))
+      (api:create-gltf-mesh! r "brake" (brake-model blank-model) read (None))
+      (api:create-gltf-mesh! r "marker"
+                             (with-shapes blank-model
+                                          (list (piece (Box) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
+                                                       (new Vec3f (x 1.0) (y 1.0) (z 1.0))
+                                                       (rgb 255 187 45) 2.4)))
+                             read (None))
+      (api:create-gltf-mesh! r
+                             "crew"
+                             (● people model)
+                             read
+                             (Some (pack-skin (list (● people binding)))))
+      (unit))
     ;; Each kind of car's lamps where the car stands at the origin, brake
     ;; off and on, and the city's fixtures.
-    (define (lamp-sets (m ResourceManager) (streets Streets))
-      (→ (List (Pair String (Handle LightSet))))
-      (let ((lamps (lambda ((taxi Bool) (brake Bool)) (→ (Handle LightSet))
-                     (make-light-set m (Moving (car-lights unit-matrix taxi brake))))))
-        (list (entry "taxi" (lamps #t #f))
-              (entry "taxi-braking" (lamps #t #t))
-              (entry "car" (lamps #f #f))
-              (entry "car-braking" (lamps #f #t))
-              (entry "fixtures" (make-light-set m (Fixtures (● streets lights)))))))
+    (define (lamp-sets! (r api:Renderer) (streets Streets)) (→ Unit)
+      (let ((lamps (lambda ((name String) (taxi Bool) (brake Bool)) (→ Unit)
+                     (api:create-light-set! r name (api:Moving (car-lights unit-matrix taxi brake)))
+                     (unit))))
+        (lamps "taxi" #t #f)
+        (lamps "taxi-braking" #t #t)
+        (lamps "car" #f #f)
+        (lamps "car-braking" #f #t)
+        (api:create-light-set! r "fixtures" (api:Fixtures (● streets lights)))
+        (unit)))
     (define (sky-name (period I64)) (→ String) (string-append "sky-" (show period)))
-    ;; The city's one pack: its streets, its cast, their lamps and the
-    ;; city's fixtures, the sun, which casts shadows, and the sky of each
-    ;; time of day, drawn for as long as the page lives.
-    (define (city-renderer (m ResourceManager)
-                           (read (Fn (List String) → (List Bytes)))
-                           (models (List Bytes))
-                           (streets Streets) (people Rigged))
-      (→ api:Renderer)
-      (let* ((pack
-              (resource-pack (append (street-meshes streets) (cast-meshes m read models people))
-                             (lamp-sets m streets)
-                             (list (entry "sun" (make-directional-light m (Some 1024))))
-                             (map (lambda (p)
-                                    (entry (sky-name p) (make-sky-resource m (daylight-bytes p))))
-                                  (iota 4))))
-             (r (api:make-renderer m pack 1)))
-        r))
-    (define (make-renderer (m ResourceManager)
+    ;; The cast, its lamps and the city's fixtures, the sun, which casts
+    ;; shadows, and the sky of each time of day, drawn for as long as the
+    ;; page lives.
+    (define (cast! (r api:Renderer)
+                   (read (Fn (List String) → (List Bytes)))
+                   (models (List Bytes))
+                   (streets Streets) (people Rigged))
+      (→ Unit)
+      (cast-meshes! r read models people)
+      (lamp-sets! r streets)
+      (api:create-directional-light! r "sun" (Some 1024))
+      (for-each (lambda (p) (api:create-sky! r (sky-name p) (daylight-bytes p)) (unit)) (iota 4)))
+    (define (make-renderer (r api:Renderer)
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
                            (streets Streets) (g Area) (s Shift)) (→ Renderer)
                            (let* ((w (● s game))
                                   (people (read-rigged-gltf (list-ref models 2) "./" read))
                                   (actor (crew people))
                                   (marked (zone-stand w)) (marks (zone-poses g marked)))
+                             (cast! r read models streets people)
                              (new Renderer
                                (ground g)
                                (streets streets)
@@ -350,7 +349,7 @@
                                (poses (world-poses g actor marks s s 1.0 0.0))
                                (time -1.0)
                                (rig (None))
-                               (forward-renderer (city-renderer m read models streets people)))))
+                               (forward-renderer r))))
     ;; A new stand's marks, or the stand's in a new area, whose sectors are
     ;; the ones it marks.
     (define (refresh! (r Renderer) (w Game)) (→ Unit)

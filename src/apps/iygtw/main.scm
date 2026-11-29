@@ -8,8 +8,8 @@
  (snail shell page)
  (snail shell fetch)
  (only (snail shell files) FilePicker)
- (only (snail shell graphics resources) make-resource-manager)
  (snail shell graphics renderer page)
+ (prefix (snail shell graphics renderer) api:)
  (snail shell static-resource)
  (only (snail shell dom) Dom)
  (only (snail shell dom page) fired-event)
@@ -183,7 +183,7 @@
                              (make-hud dom clock storage (file "freewheel.wav") (file "bell.wav")))
                             (s (start-ride v)))
                        (match (attempt-reading
-                               (lambda () (make-renderer gpu (make-resource-manager gpu recording) v
+                               (lambda () (make-renderer gpu (api:make-renderer gpu recording) v
                                                          (file "willowbank.glb")
                                                          (file "roadster.glb")
                                                          (file "moss.glb")

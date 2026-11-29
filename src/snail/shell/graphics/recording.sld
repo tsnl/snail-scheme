@@ -1,7 +1,8 @@
 ;; A renderer's recording: a sequence of entries, each a kind and its
-;; bytes, a resource pack's sources or a frame. An entry is a JSON header
-;; line naming its kind and size, then its bytes as base64 lines of at most
-;; 24 KiB each, so a large mesh never becomes one JSON string. A reader
+;; bytes: what a resource was made from, its disposal, or a frame. An
+;; entry is a JSON header line naming its kind and size, then its bytes as
+;; base64 lines of at most 24 KiB each, so a large mesh never becomes one
+;; JSON string. A reader
 ;; stops right after the last entry it was asked for.
 (define-library (snail shell graphics recording)
   (export Entry write-entry! read-entries!)

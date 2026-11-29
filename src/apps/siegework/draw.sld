@@ -7,10 +7,10 @@
 ;; gives its paint and its batch's opacity. A batch's items are placed
 ;; again only when its version changes.
 ;;
-;; The pack is the shapes, the sky and the sun. A frame with a paint the
-;; palette lacks makes a palette and shapes with it, releases the last
-;; renderer and frees the old shapes, then draws with a renderer of the new
-;; ones; the sky and the sun outlive the renderers they are drawn by.
+;; A frame with a paint the palette lacks disposes of the shapes and their
+;; palette and makes them again, under the same names; a new background or
+;; ambient light disposes of the sky and bakes it again. The sun lasts as
+;; long as the renderer.
 (define-library (apps siegework draw)
   (export
    Frame
@@ -47,7 +47,6 @@
    (only (snail shell graphics passes) Neutral)
    (only (snail shell graphics forward scene) MaterialFrame)
    (only (snail shell graphics forward bake) bake-environment)
-   (snail shell graphics resources)
    (prefix (snail shell graphics renderer) api:))
   (begin
 
@@ -123,32 +122,30 @@
       ((key I32)
        (version I32)
        (shapes (List (Pair I64 (List Placement))))))
-    ;; The shapes' meshes with a palette of `paints` paints, freed together.
+    ;; The shapes' meshes with a palette of `paints` paints, disposed of
+    ;; together.
     (record Shapes
       ((paints I64)
-       (palette (Handle PaletteResource))
-       (meshes (List (Pair String (Handle MeshResource))))))
-    ;; The manager; the sky baked for a background and an ambient light; the
-    ;; sun; the paints seen, by key and in order; the shapes; the renderer of
-    ;; them; and the batches kept.
+       (palette (api:Handle api:PaletteResource))
+       (meshes (List (api:Handle api:MeshResource)))))
+    ;; The recording asked for; the renderer, made with the first frame; the
+    ;; sky baked for a background and an ambient light; the paints seen, by
+    ;; key and in order; the shapes; and the batches kept.
     (record Drawing
       ((recording (Option OutputPort))
-       (manager (Option ResourceManager))
-       (sky (Option (Pair (Pair I32 F32) (Handle Sky))))
-       (sun (Option (Handle DirectionalLight)))
+       (renderer (Option api:Renderer))
+       (sky (Option (Pair (Pair I32 F32) (api:Handle api:Sky))))
        (paints (Table I64))
        (seen (List Paint))
        (shapes (Option Shapes))
-       (renderer (Option api:Renderer))
        (kept (List Kept))))
     (define (start-drawing (recording (Option OutputPort))) (→ Drawing)
       (new Drawing
         (recording recording)
-        (manager (None))
+        (renderer (None))
         (sky (None))
-        (sun (None))
         (paints (empty-table))
-        (seen (Nil)) (shapes (None)) (renderer (None)) (kept (Nil))))
+        (seen (Nil)) (shapes (None)) (kept (Nil))))
 
     ;; ---- Placing ----
 
@@ -258,27 +255,27 @@
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
       (string-append (show shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
-    (define (make-shapes (m ResourceManager) (paints (List Paint))) (→ Shapes)
+    (define (make-shapes (r api:Renderer) (paints (List Paint))) (→ Shapes)
       (let* ((table (looks paints))
              (palette
-              (make-palette-resource m (new PaletteSource (materials materials) (images (Nil))
-                                            (frames (list table table)))))
+              (api:create-palette! r (new api:PaletteSource (materials materials) (images (Nil))
+                                          (frames (list table table)))))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (meshes (concatenate
                       (map (lambda (shape)
                              (map (lambda (material)
-                                    (entry (shape-name (mesh-index shape) (= material 1))
-                                           (make-mesh m
+                                    (api:create-mesh! r
+                                                      (shape-name (mesh-index shape) (= material 1))
                                                       (shape-gltf shape materials material)
                                                       none
                                                       palette
-                                                      (None))))
+                                                      (None)))
                                   (list 0 1)))
                            all-meshes))))
         (new Shapes (paints (length paints)) (palette palette) (meshes meshes))))
-    (define (free-shapes! (m ResourceManager) (shapes Shapes)) (→ Unit)
-      (for-each (lambda (e) (free! m (● e second))) (● shapes meshes))
-      (free! m (● shapes palette)))
+    (define (dispose-shapes! (r api:Renderer) (shapes Shapes)) (→ Unit)
+      (for-each (lambda (mesh) (api:dispose! r mesh)) (● shapes meshes))
+      (api:dispose! r (● shapes palette)))
 
     ;; ---- The sky and the sun ----
 
@@ -291,17 +288,15 @@
                                (f32->f64 (channel background 0))))))
         (array-append (subarray (uniform (v3 a a a)) 0 144) (subarray sky 144 (array-length sky)))))
     ;; The drawing's sky for this background and ambient light, baked again
-    ;; only when either changes: the renderer is released, the old sky
-    ;; freed, and the next frame makes the renderer again.
-    (define (sky! (d Drawing) (m ResourceManager) (background I32) (ambient F32)) (→ Unit)
+    ;; only when either changes, the old one disposed of.
+    (define (sky! (d Drawing) (r api:Renderer) (background I32) (ambient F32)) (→ Unit)
       (unless (match (● d sky)
                 ((Some s) (and (= (● s first first) background) (= (● s first second) ambient)))
                 ((None) #f))
-        (unrender! d)
-        (match (● d sky) ((Some s) (free! m (● s second))) ((None) (unit)))
+        (match (● d sky) ((Some s) (api:dispose! r (● s second))) ((None) (unit)))
         (set! (● d sky) (Some (new Pair (first (new Pair (first background) (second ambient)))
                                    (second
-                                    (make-sky-resource m (sky-bytes background ambient))))))))
+                                    (api:create-sky! r "sky" (sky-bytes background ambient))))))))
     ;; The sun's strength is its color's; a matte surface facing it takes
     ;; that much of its own color, as π times the irradiance gives.
     (define (sunlight (light Light)) (→ api:Shining)
@@ -317,38 +312,15 @@
 
     ;; ---- Drawing ----
 
-    (define (unrender! (d Drawing)) (→ Unit)
-      (match (● d renderer) ((Some old) (api:release-renderer! old)) ((None) (unit)))
-      (set! (● d renderer) (None)))
-    (define (held (option (Option T))) (→ T) (∀ (T))
-      (match option ((Some v) v) ((None) (panic "the drawing has not started"))))
     ;; The shapes with every paint seen so far: when there are more paints,
-    ;; the renderer is released, the old shapes freed and new ones made.
-    (define (shapes! (d Drawing) (m ResourceManager)) (→ Shapes)
+    ;; the old shapes are disposed of and new ones made.
+    (define (shapes! (d Drawing) (r api:Renderer)) (→ Unit)
       (match (● d shapes)
-        ((Some s) (if (= (● s paints) (length (● d seen)))
-                      s
-                      (begin
-                        (unrender! d)
-                        (free-shapes! m s)
-                        (set! (● d shapes) (None))
-                        (shapes! d m))))
-        ((None) (let ((s (make-shapes m (reverse (● d seen)))))
-                  (set! (● d shapes) (Some s))
-                  s))))
-    ;; The renderer of the shapes, the sun and the sky.
-    (define (renderer! (d Drawing) (m ResourceManager)) (→ api:Renderer)
-      (let ((shapes (shapes! d m)))
-        (match (● d renderer)
-          ((Some r) r)
-          ((None)
-           (let ((r (api:make-renderer m (resource-pack (● shapes meshes) (Nil)
-                                                        (list (entry "sun" (held (● d sun))))
-                                                        (list
-                                                         (entry "sky" (● (held (● d sky)) second))))
-                                       1)))
-             (set! (● d renderer) (Some r))
-             r)))))
+        ((Some s) (unless (= (● s paints) (length (● d seen)))
+                    (dispose-shapes! r s)
+                    (set! (● d shapes) (None))
+                    (shapes! d r)))
+        ((None) (set! (● d shapes) (Some (make-shapes r (reverse (● d seen))))))))
     ;; Each kept batch's shapes as draws: solid ones with the opaque frames,
     ;; a translucent one with those of its opacity.
     (define (batch-draws (k Kept) (style Style) (paints I64) (motion F32)) (→ (List api:Draw))
@@ -383,18 +355,19 @@
                                                               (● frame motion)))
                                                (zip (● frame batches) kept))))
          (list (sunlight (● frame light))))))
-    ;; A view drawn onto the canvas, the first frame making the manager,
-    ;; the sun and the sky.
+    ;; A view drawn onto the canvas, the first frame making the renderer and
+    ;; the sun.
     (define (draw! (gpu Gpu) (frame Frame) (d Drawing)) (→ Drawing)
-      (let ((m (match (● d manager)
-                 ((Some m) m)
+      (let ((r (match (● d renderer)
+                 ((Some r) r)
                  ((None) ((● gpu request-device))
-                  (let ((m (make-resource-manager gpu (● d recording))))
-                    (set! (● d manager) (Some m))
-                    (set! (● d sun) (Some (make-directional-light m (None))))
-                    m))))
+                  (let ((r (api:make-renderer gpu (● d recording))))
+                    (api:create-directional-light! r "sun" (None))
+                    (set! (● d renderer) (Some r))
+                    r))))
             (canvas ((● gpu current-texture))))
-        (sky! d m (● frame background) (● frame light ambient))
+        (sky! d r (● frame background) (● frame light ambient))
         (let ((f (renderer-frame! d frame (● canvas width) (● canvas height))))
-          (api:present-render! (renderer! d m) f canvas))
+          (shapes! d r)
+          (api:present-render! r f canvas))
         d))))

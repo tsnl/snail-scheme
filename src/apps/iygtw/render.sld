@@ -6,7 +6,6 @@
    (snail shell math)
    (only (snail shell gpu) Gpu)
    (snail shell graphics scene)
-   (snail shell graphics resources)
    (prefix (snail shell graphics renderer) api:)
    (snail shell game physics)
    (snail shell game terrain)
@@ -303,18 +302,14 @@
     ;; ---- Forward rendering ----
 
     (define (samples-of (ride Ride)) (→ I32) (if (= (● ride samples) 4) 4 1))
-    ;; The valley's one pack: the village, rider and dog as one skinned
-    ;; mesh, the sun, which casts shadows, and the sky of each time of day,
-    ;; drawn for as long as the page lives.
-    (define (valley-pack (m ResourceManager) (stage (Handle MeshResource)))
-      (→ ResourcePack)
-      (resource-pack (list (entry "stage" stage)) (Nil)
-                     (list (entry "sun" (make-directional-light m (Some 1024))))
-                     (map
-                      (lambda (id) (entry (sky-name id) (make-sky-resource m (daylight-bytes id))))
-                      (iota 4))))
+    ;; The valley's lights, drawn for as long as the page lives: the sun,
+    ;; which casts shadows, and the sky of each time of day.
+    (define (light-valley! (r api:Renderer)) (→ Unit)
+      (api:create-directional-light! r "sun" (Some 1024))
+      (for-each (lambda (id) (api:create-sky! r (sky-name id) (daylight-bytes id)) (unit))
+                (iota 4)))
     (define (sky-name (id I64)) (→ String) (string-append "sky-" (show id)))
-    (define (make-renderer (gpu Gpu) (m ResourceManager)
+    (define (make-renderer (gpu Gpu) (renderer api:Renderer)
                            (valley Valley)
                            (village Bytes)
                            (bike Bytes)
@@ -328,10 +323,9 @@
              (a (actors rider dog))
              (all
               (append-gltf (append-gltf (read-gltf village "./") (● rider model)) (● dog model)))
-             (stage
-              (gltf-mesh m all read (Some (pack-skin (list (● rider binding) (● dog binding))))))
-             (pack (valley-pack m stage))
-             (renderer (api:make-renderer m pack 1)))
+             (_ (api:create-gltf-mesh! renderer "stage" all read
+                                       (Some (pack-skin (list (● rider binding) (● dog binding))))))
+             (_ (light-valley! renderer)))
         (new Renderer
           (ground ground)
           (actors a)
