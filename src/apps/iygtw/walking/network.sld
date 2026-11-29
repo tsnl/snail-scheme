@@ -4,6 +4,7 @@
           joystick-weights
           joystick-population
           saved-joystick-weights
+          local-heightmap
           steering-action!)
   (import
    (snail core base)
@@ -55,22 +56,37 @@
     (define (observed-steering (weights (Array F64)) (observe (Fn (Array F64) F64 F64 F64 → Unit)))
       (→ Steering)
       (new Steering (weights weights) (history (tilt-history)) (observe (Some observe))))
-    (define parameter-count (→ I64) 436)
+    ;; A heightmap file starts with ASCII HMP1 and contains 47→16→4 networks.
+    ;; Raw 22→16→4 populations are a multiple of 16 bytes, tagged ones have
+    ;; four bytes left over. A legacy float can never be mistaken for a tag.
     (define (joystick-population (data Bytes)) (→ (List (Array F64)))
-      (let ((size (* 4 parameter-count)))
-        (unless (and (> (array-length data) 0) (= (modulo (array-length data) size) 0))
-          (panic "expected complete 22 by 16 by 4 joystick networks"))
-        (map (lambda (i)
-               (array-generate parameter-count
-                               (lambda (j) (f32->f64 (bits->f32 (i64->i32
-                                                                 (u32 data
-                                                                      (+ (* i size) (* 4 j)))))))))
-             (iota (quotient (array-length data) size)))))
+      (define (weight (at I64)) (→ F64) (f32->f64 (bits->f32 (i64->i32 (u32 data at)))))
+      (let* ((n (array-length data)) (tagged (= (modulo n 16) 4))
+             (header (if tagged 4 0)) (parameters (if tagged 836 436))
+             (size (* 4 parameters)) (payload (- n header)))
+        (unless (and (> payload 0) (= (modulo payload size) 0)
+                     (or (not tagged) (= (u32 data 0) 827346248)))
+          (panic "expected complete raw joystick networks or an HMP1 population"))
+        (map (lambda (i) (let ((at (+ header (* i size))))
+                           (array-generate parameters (lambda (j) (weight (+ at (* 4 j)))))))
+             (iota (quotient payload size)))))
     (define (joystick-weights (data Bytes)) (→ (Array F64))
-      (unless (= (array-length data) (* 4 parameter-count)) (panic "expected one joystick network"))
+      (unless (or (= (array-length data) (* 4 436)) (= (array-length data) (+ 4 (* 4 836))))
+        (panic "expected one joystick network"))
       (list-ref (joystick-population data) 0))
     (define (saved-joystick-weights (r Resources)) (→ (Array F64))
       (joystick-weights (read-resource r (link-file "joystick-mlp.bin"))))
+
+    ;; Rows run back to front and columns left to right in the yaw frame.
+    ;; Use the same triangle interpolation and boundary clamp as a planted foot.
+    (define (local-heightmap (x F64) (z F64) (sy F64) (cy F64) (ground F64)) (→ (Array F64))
+      (define (offset (i I64)) (→ F64) (* 0.5 (i64->f64 (- i 2))))
+      (define (sample (i I64)) (→ F64)
+        (let* ((side (offset (modulo i 5))) (fore (offset (quotient i 5)))
+               (h (stride-height (+ x (+ (* cy side) (* sy fore)))
+                                 (+ z (- (* cy fore) (* sy side))))))
+          (min 3.0 (max -3.0 (* 4.0 (- h ground))))))
+      (array-generate 25 sample))
     (define (steering-action! (model Steering) (c Cycle) (p F64) (dx F64) (dz F64)) (→ (Array F64))
       (let* ((yaw (stride-state 9)) (sy (sin yaw)) (cy (cos yaw))
              (tilt-rate (tilt-rates! (● model history))) (b (● c body))
@@ -91,12 +107,15 @@
                         (terrain 0.12) (terrain -0.12)
                         (* 4.0 (- (- (stride-state 1) ground) (at-phase c p 1)))
                         (* 2.0 (- (at-phase c p 29) (at-phase c p 17)))))
-               (inputs (list->array (map (lambda (v) (min 3.0 (max -3.0 v)))
-                                         (append f
-                                                 (map (lambda (i) (body-feature b i #f))
-                                                      (iota 5))))))
-               (w (● model weights)) (hidden (dense-tanh w 0 inputs 16)))
-          (let ((command (dense-tanh w 368 hidden 4))
+               (body-inputs (list->array (map (lambda (v) (min 3.0 (max -3.0 v)))
+                                              (append f
+                                                      (map (lambda (i) (body-feature b i #f))
+                                                           (iota 5))))))
+               (w (● model weights))
+               (inputs (if (= (array-length w) 436) body-inputs
+                           (array-append body-inputs (local-heightmap x z sy cy ground))))
+               (hidden (dense-tanh w 0 inputs 16)))
+          (let ((command (dense-tanh w (* 16 (+ 1 (array-length inputs))) hidden 4))
                 (active (min 1.0 (* 4.0 (+ (+ (abs dx) (abs dz))
                                            (+ (abs (stride-state 3)) (abs (stride-state 5))))))))
             (match (● model observe)

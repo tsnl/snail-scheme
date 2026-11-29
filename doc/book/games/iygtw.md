@@ -34,6 +34,40 @@ On matched scenarios the neural policy completed 61 trials where feedback fell a
 
 ![Typical and worst joystick trials with the feedback and neural walkers, terrain height and ground velocity](neural-joystick.png)
 
+## Does a local heightmap help walking?
+
+On the three held-out Willowbank patches, **the two foot-lane probes won all three paired training runs** on falls and worst velocity error. The experiment added 25 ground heights to the playable network. Sample centers form a 2 × 2 m square at 0.5 m spacing, centered below the pelvis and oriented to its yaw. Each sample reads the same collision triangles as the feet. The input is height above or below the center, clipped to ±0.75 m and multiplied by four. The half-metre spacing interpolates a survey sampled every metre. Robot-centric elevation maps have helped quadruped locomotion on difficult terrain. [Miki et al., Learning robust perceptive locomotion](https://leggedrobotics.github.io/rl-perceptiveloco/).
+
+Both arms started with the published policy. The new input columns of the **47 → 16 → 4** network started at zero. The two-probe control masks those 25 channels throughout training. Its inference skips the zero products. On 48 mixed flat and uneven validation trials, both initial policies reproduced the published scores byte for byte. Each of three seed pairs then received the same 64 reference batches, 18,432 physical rollouts, perturbations, tensor Adam settings and analytic terrain speed limiter. The fitting data covered 768 Kimodo and 16 human training references and three map patches.
+
+We chose one complete run per arm on 432 validation trials, then evaluated all runs on the same 1,536 eight-second scenarios. These used two new joystick seeds with the original 128 reserved synthetic walks, four reserved human walks, nine body shapes and three held-out maps. The table reports the largest errors seen at a live control tick. The last row masks the selected heightmap policy's grid only during evaluation.
+
+| Controller | Falls / 1,536 | Worst velocity error | Worst physical-marker RMS |
+| --- | ---: | ---: | ---: |
+| Published two-probe policy | 248 | 8.07 m/s | 1.46 m |
+| Refit with two probes, seed 23 | 195 | 7.81 m/s | 1.03 m |
+| Refit with two probes and heightmap, seed 89 | 383 | 8.39 m/s | 1.24 m |
+| Same heightmap weights with grid masked | 168 | 9.04 m/s | 1.11 m |
+
+For seeds 23, 53 and 89, held-out falls were respectively 195, 160 and 147 with two probes, and 553, 488 and 383 with the grid. Across the two validation winners, 257 trials ended in a fall only with the grid and 69 only with two probes. High Meadow accounted for 216 grid falls and 103 two-probe falls in 512 trials. The grid adds 400 input weights to fit using three training patches. Its center sample is always zero. It leaves the effect of a different terrain encoder or a wider training distribution open.
+
+In High Meadow trial 152, both walkers took a 32 N·s shoulder impulse. After the stick centered, the grid walker spread its legs and tipped downhill. Its speed reached 8.39 m/s at 6.97 s. Its pelvis was already beyond the sampled patch's western edge, where terrain queries clamp. It fell at 7.37 s. The two-probe walker stayed upright for all eight seconds. In the ordinary Foxglove Farm replay both completed the turn. [Watch the synchronized rollouts](terrain-joystick.webp).
+
+![Synchronized physical poses around a typical turn and the largest observed velocity errors of each refit](terrain-joystick.png)
+
+The input immediately before the grid walker's peak error ranged from 65 cm below to 45 cm above the center. The two probes read −3 and +3 cm. The network could see the cross-slope and still failed to brake.
+
+![Body-aligned height samples and two foot-lane probe locations at the start, midway to the peak and just before peak error](terrain-joystick-heights.png)
+
+The walking simulator currently resolves contact against the ground height field. Willowbank also stores solid obstacle columns separately. For vaulting, climbing or reaching, signed distance to the collision geometry and its gradient at the hands, feet and chest would describe nearby surfaces at different heights. This needs matching obstacle contacts in the simulator. DIMOS uses signed distances and gradients at body markers to condition human–object interactions. [Zhao et al., Synthesizing Diverse Human Motions in 3D Indoor Scenes](https://zkf1997.github.io/DIMOS/).
+
+The recipe reuses the packed straight-walk data when present and can regenerate it from the original sources. It verifies the input splits, six fitted checkpoints, evaluations and selected replays. The renderer uses Python with Pillow 12.
+
+```sh
+bash benches/iygtw/kimodo/reproduce-terrain.sh
+python3 benches/iygtw/render-joystick.py build/terrain-walking build/terrain-walking/comparison
+```
+
 ## Training and evaluation
 
 ![The feedback walker takes a shoulder push and turns on Lantern Row](joystick-study.webp)
