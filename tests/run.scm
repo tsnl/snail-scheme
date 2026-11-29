@@ -4,7 +4,7 @@
 ;;
 ;;   ./snail-scheme run --target node tests/run.scm ROOT [NAME ...]
 ;;
-;; - A program NAME.sld of a suite must print NAME.out exactly, its standard
+;; - A program NAME.scm of a suite must print NAME.out exactly, its standard
 ;;   output and then its standard error, or fail to build with each line of
 ;;   NAME.err in its diagnostics, in order. NAME.in supplies standard input
 ;;   when present.
@@ -171,7 +171,7 @@
 
 (define (program (suite Suite) (directory String) (name String)) (→ Bool)
   (let* ((base (string-append directory "/" name))
-         (built (build suite (string-append base ".sld") "node")))
+         (built (build suite (string-append base ".scm") "node")))
     (if (exists? suite (string-append base ".err"))
         (diagnosed suite name built (read-text suite (string-append base ".err")))
         (match built
@@ -204,7 +204,7 @@
                   ((Err _) (Nil))))
          (names (list-sort string<?
                            (map (lambda (file) (substring file 0 (- (string-length file) 4)))
-                                (filter (lambda (file) (has-suffix? file ".sld")) files)))))
+                                (filter (lambda (file) (has-suffix? file ".scm")) files)))))
     (map (lambda (name) (lambda () (program suite directory name)))
          (filter (lambda (name) (or (null? selected) (member? name selected))) names))))
 
@@ -244,19 +244,19 @@
 ;; A run's status is its program's. A panic exits with 1, and a trap is 2.
 (define (exit-statuses (suite Suite)) (→ Bool)
   (let ((run (lambda ((file String)) (→ Ran) (snail suite (list "run" "--target" "node" file)))))
-    (let ((failed (run "tests/tasks/failure.sld")))
+    (let ((failed (run "tests/tasks/failure.scm")))
       (if (not (and (= (● failed status) 1) (string=? (● failed stdout) "")))
           (fail suite "command line"
                 "a fatal child panic must exit with status 1 before starting queued siblings"
                 (printed failed))
-          (let ((trapped (run "tests/programs/traps.sld")))
+          (let ((trapped (run "tests/programs/traps.scm")))
             (or (= (● trapped status) 2)
                 (fail suite "command line" "a trap must be status 2" (● trapped stderr))))))))
 
 ;; An Any's TypeId describes its type's structure: reordering an enum's
 ;; cases keeps the enum's representation and gives it a new identity.
 (define (type-id (suite Suite) (name String) (cases String)) (→ (Option String))
-  (let ((source (string-append "build/tests/type-ids/" name ".sld")))
+  (let ((source (string-append "build/tests/type-ids/" name ".scm")))
     (make-directories (● suite fs) (path suite "build/tests/type-ids"))
     (write-file (● suite fs) (path suite source)
                 (string-append "(import (snail core base))\n(enum Phase " cases ")\n"
@@ -282,7 +282,7 @@
 
 ;; The native async file provider, where io_uring is available.
 (define (async-files (suite Suite)) (→ Bool)
-  (match (build suite "tests/async-files/main.sld" "node")
+  (match (build suite "tests/async-files/main.scm" "node")
     ((Err failure) (fail suite "async files" "compile failed" failure))
     ((Ok module)
      (let ((output
@@ -299,7 +299,7 @@
 ;; the program prints, and names the line and column of broken text.
 (define (toolchain-assembler (suite Suite)) (→ Bool)
   (let ((directory "build/tests/toolchain")
-        (wat (snail suite (list "wat" "--target" "node" "examples/fibonacci.sld"))))
+        (wat (snail suite (list "wat" "--target" "node" "examples/fibonacci.scm"))))
     (make-directories (● suite fs) (path suite directory))
     (if (not (and (= (● wat status) 0) (some? (search (● wat stdout) "(func $main" 0))))
         (fail suite "toolchain assembler" "wat printed no module text" (● wat stderr))
@@ -307,7 +307,7 @@
           (write-file (● suite fs)
                       (path suite "build/tests/toolchain/fibonacci.wat")
                       (● wat stdout))
-          (match (build suite "tests/toolchain/assemble.sld" "node")
+          (match (build suite "tests/toolchain/assemble.scm" "node")
             ((Err failure) (fail suite "toolchain assembler" "compile failed" failure))
             ((Ok tool) (assembled suite tool)))))))
 
@@ -360,27 +360,27 @@
           (lambda () (book-highlighter suite))
           (fixture suite
                    "host values"
-                   "tests/host-values/main.sld"
+                   "tests/host-values/main.scm"
                    "tests/host-values/check.mjs"
                    "node")
           (fixture suite
                    "host boundary"
-                   "tests/host-boundary/main.sld"
+                   "tests/host-boundary/main.scm"
                    "tests/host-boundary/check.mjs"
                    "node")
           (fixture suite
                    "socket boundary"
-                   "tests/socket-boundary/main.sld"
+                   "tests/socket-boundary/main.scm"
                    "tests/socket-boundary/check.mjs"
                    "node")
           (fixture suite
                    "termination"
-                   "tests/termination/main.sld"
+                   "tests/termination/main.scm"
                    "tests/termination/check.mjs"
                    "node")
           (fixture suite
                    "app runtime"
-                   "tests/app-runtime/main.sld"
+                   "tests/app-runtime/main.scm"
                    "tests/app-runtime/check.mjs"
                    "browser"))
     (map (lambda (name) (contract suite name))

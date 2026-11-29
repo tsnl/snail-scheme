@@ -116,15 +116,15 @@ there are no save versions.
 
 | Module | Responsibility |
 | --- | --- |
-| [`grid.sld`](src/siegework/grid.sld) | Cells, distances, the cells a straight line crosses, the fewest closed cells joining two places, and breadth-first distance fields. |
-| [`terrain.sld`](src/siegework/terrain.sld) | The seeded land in stages: the biome, hub and nest fronts; noise fields shaped by the biome; clearings; passes so every nest can walk in; and crystal sites. |
-| [`world.sld`](src/siegework/world.sld) | The state, and what derives from it: wires, power, sight and exploration. |
-| [`colony.sld`](src/siegework/colony.sld) | Orders and their rejections, the work queue with slots and rushing, and production. |
-| [`siege.sld`](src/siegework/siege.sld) | Attacks, enemies and their routes, digging, turrets, strikes and alerts, and the outcome. |
-| [`simulation.sld`](src/siegework/simulation.sld) | `act` and `advance`, the only ways the world changes, and the journal that replays them. |
-| [`game.sld`](src/siegework/game.sld) | The camera, selection, commands, keys, gestures, dialogs and saves. |
-| [`view.sld`](src/siegework/view.sld) | The scene in the original's palette and models. |
-| [`hud.sld`](src/siegework/hud.sld) | The dock, build menu, queue, opening banner, notices and dialogs. |
+| [`grid.sld`](grid.sld) | Cells, distances, the cells a straight line crosses, the fewest closed cells joining two places, and breadth-first distance fields. |
+| [`terrain.sld`](terrain.sld) | The seeded land in stages: the biome, hub and nest fronts; noise fields shaped by the biome; clearings; passes so every nest can walk in; and crystal sites. |
+| [`world.sld`](world.sld) | The state, and what derives from it: wires, power, sight and exploration. |
+| [`colony.sld`](colony.sld) | Orders and their rejections, the work queue with slots and rushing, and production. |
+| [`siege.sld`](siege.sld) | Attacks, enemies and their routes, digging, turrets, strikes and alerts, and the outcome. |
+| [`simulation.sld`](simulation.sld) | `act` and `advance`, the only ways the world changes, and the journal that replays them. |
+| [`game.sld`](game.sld) | The camera, selection, commands, keys, gestures, dialogs and saves. |
+| [`view.sld`](view.sld) | The scene in the original's palette and models. |
+| [`hud.sld`](hud.sld) | The dock, build menu, queue, opening banner, notices and dialogs. |
 | [`public/app.css`](public/app.css) | The HUD's palette and symbols. |
 
 Time is the world's tick: periodic rules fire on multiples of their period,

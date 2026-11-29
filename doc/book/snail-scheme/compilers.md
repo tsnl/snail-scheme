@@ -36,8 +36,8 @@ literal's, is recorded in the module by the text that names it
 
 Every build compiles the whole program to one module and links it with
 the Rust scalar services, as stage 0 does the command line.
-Start with `examples/fibonacci.sld`, inspect its output with
-`./snail-scheme wat --target node examples/fibonacci.sld`, then follow the passes
+Start with `examples/fibonacci.scm`, inspect its output with
+`./snail-scheme wat --target node examples/fibonacci.scm`, then follow the passes
 below.
 
 ## The passes
@@ -290,7 +290,7 @@ The builder's provider, `generated-syntax` in
 program, since two builds with different directories may resolve the same
 recipe's imports to different libraries. It reads `KEY.syntax` from the
 compile's scratch when a producer has already written it there. Otherwise it
-prints the producer as `KEY.sld` and requests it. The producer names its
+prints the producer as `KEY.scm` and requests it. The producer names its
 recipe after its imports, `(recipe "src/sample/blob.sld")`, and a path its
 own forms write, as a `link-file` in the recipe's expression, resolves
 against that file rather than the printed copy (`written-in` in
@@ -321,7 +321,7 @@ with those libraries loading:
 
 A producer that imports, along any chain, the library it generates is then an
 import cycle, `library import cycle through sample.knot`, rather than producers
-nesting without end; `tests/programs/error-generated-cycle.sld` is that case.
+nesting without end; `tests/programs/error-generated-cycle.scm` is that case.
 The producer's key leaves the `generating` line out, since what it writes does
 not depend on the chain that reached it. The Chez driver also
 refuses a producer requested while it is being built, a backstop should the

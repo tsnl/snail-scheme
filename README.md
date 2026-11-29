@@ -35,9 +35,9 @@ upward for `snail-scheme-workspace.datum`. A workspace can extend a local
 base, and both contribute libraries under `src/`.
 
 ```sh
-./snail-scheme run --target node examples/fibonacci.sld
-./snail-scheme build --target node --release examples/fibonacci.sld
-./snail-scheme wat --target node examples/capabilities.sld
+./snail-scheme run --target node examples/fibonacci.scm
+./snail-scheme build --target node --release examples/fibonacci.scm
+./snail-scheme wat --target node examples/capabilities.scm
 ```
 
 Chez Scheme, Rust and Node 26.4 or later are required. `nix-shell` loads

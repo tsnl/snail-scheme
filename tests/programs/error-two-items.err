@@ -1,2 +1,2 @@
-error-two-items.sld:6:31: type mismatch: expected I64, found String
-error-two-items.sld:8:32: type mismatch: expected I64, found String
+error-two-items.scm:6:31: type mismatch: expected I64, found String
+error-two-items.scm:8:32: type mismatch: expected I64, found String

@@ -78,7 +78,7 @@ instructions above. Clone into your Linux home directory, such as
 From the checkout:
 
 ```sh
-./snail-scheme run --target node examples/fibonacci.sld
+./snail-scheme run --target node examples/fibonacci.scm
 ```
 
 Rustup installs the pinned Rust toolchain on first use, and Cargo fetches
