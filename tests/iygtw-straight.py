@@ -1,5 +1,6 @@
 """Check the full-source geometry and contact clock in the Kimodo training environment."""
 import importlib
+import math
 from pathlib import Path
 import struct
 import sys
@@ -15,9 +16,19 @@ study = importlib.import_module("straight-study")
 curriculum = importlib.import_module("walk-curriculum")
 dagger = importlib.import_module("dagger-joystick")
 tracking = importlib.import_module("tracking-first")
+commands = importlib.import_module("command-response")
 
 
 class StraightWalk(unittest.TestCase):
+    def test_speed_and_wrapped_travel_direction_are_measured_separately(self):
+        def velocity(speed, degrees):
+            return (speed*math.sin(math.radians(degrees)), speed*math.cos(math.radians(degrees)))
+        result = commands.settled(velocity(1.2, 359), [velocity(0.7, 1)]*30)
+        self.assertAlmostEqual(result["speed_error"], 0.5)
+        self.assertAlmostEqual(result["angle_error"], 2)
+        self.assertIsNone(commands.settled((0, 0), [(0.1, 0)]*30)["angle_error"])
+        self.assertIsNone(commands.settled((0, 1), [(0, 0)]*30)["angle_error"])
+
     def test_tracking_first_changes_only_the_order_of_the_paired_batches(self):
         interleaved, first = (tracking.schedule(a) for a in tracking.ARMS)
         for plan, counts in ((interleaved, [8]*4), (first, [16, 8, 5, 3])):

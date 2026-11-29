@@ -59,6 +59,29 @@ On take 544, the reference's right forefoot reaches forward while the tracking-f
 
 Run `bash benches/iygtw/kimodo/reproduce-tracking-first.sh` to regenerate the inputs, train the three seeds, replay the selected models and verify the hashes. An existing straight-walk data directory can be passed as the first argument and a separate output directory as the second. The selected reference-only and tracking-first actors are in `benches/iygtw/reference-only-actor.bin` and `benches/iygtw/tracking-first-actor.bin`. The browser still uses its published weights.
 
+## Commanding root speed and travel direction
+
+The command specifies horizontal pelvis velocity. For speed `s` in metres per second and ground-plane bearing `h` measured from +Z toward +X, its world components are `(s sin h, s cos h)`. The stick sets both. Its radius above the 10% dead zone maps linearly to 0–1.6 m/s, and the camera rotates the resulting vector into world space. Near a steep step or the patch edge, the controller reduces both components by the same terrain factor. The actor receives the resulting lateral and forward components in its current body frame, divided by 1.6, along with its two velocity errors. A centred stick requests zero velocity and has no travel bearing. Independently aimed view direction remains a separate gameplay capability.
+
+Random joystick training draws speed and bearing separately for each leg of a turn. Full-reference tracking uses the magnitude and direction of the smoothed recorded pelvis velocity. To measure the response independently of those training distributions, we held each of four speeds at eight compass bearings for four seconds on level ground, plus one stop from rest. Each trial resets the same standard body, initial facing, gait phase and friction. Four held-out CMU recordings give 132 trials per checkpoint. The achieved velocity is the mean horizontal root velocity over the final second. Its length gives achieved speed, and its angle to the command gives travel-direction error. A fallen trial has no settled score, and speeds under 0.05 m/s have no measured travel direction.
+
+| Policy | Worst final-second speed error | Worst final-second travel-direction error | Largest instantaneous vector error, including startup | Falls |
+| --- | ---: | ---: | ---: | ---: |
+| Shipped joystick | 0.338 m/s | 62.4° | 1.555 m/s | 0/132 |
+| Tracking-first checkpoint | 0.159 m/s | 7.1° | 1.552 m/s | 0/132 |
+
+With gait index 0 and bearing held at 0°, requested speeds of 0.4, 0.8, 1.2 and 1.6 m/s produced 0.27, 0.67, 1.15 and 1.65 m/s for the tracking-first checkpoint. At a fixed 0.8 m/s, the four cardinal directions produced 0.67 m/s each, within 7.1° of their respective bearings. In the worst shipped replay, the walker initially heads toward the slow diagonal target, then curves sideways. The tracking-first walker's worst bearing stays closer to its requested line. The turn, push and terrain trials above test a different part of the controller's operating range.
+
+![Requested and achieved root velocity across four speeds and eight bearings, with the worst heading replays](velocity-command.png)
+
+After building `benches/iygtw/train-joystick.scm` for Node, run `python3 benches/iygtw/command-response.py build/velocity-command` to reproduce the measurements and worst replays. With Pillow installed, pass `--figure path.png` to render the saved trials. For a single replay, the benchmark's `command` entry takes the corpus, checkpoint, held-out gait index, speed in mm/s and bearing in degrees.
+
+This commands 0.8 m/s toward world +X on held gait 0 and writes the root velocities and rendered joint positions at every control tick.
+
+```sh
+node build/benches/iygtw/train-joystick/main.mjs command src/apps/iygtw/walking/corpus.bin benches/iygtw/tracking-first-actor.bin 0 800 90
+```
+
 ## Does a local heightmap help walking?
 
 On the three held-out Willowbank patches, **the two foot-lane probes won all three paired training runs** on falls and worst velocity error. The experiment added 25 ground heights to the playable network. Sample centers form a 2 × 2 m square at 0.5 m spacing, centered below the pelvis and oriented to its yaw. Each sample reads the same collision triangles as the feet. The input is height above or below the center, clipped to ±0.75 m and multiplied by four. The half-metre spacing interpolates a survey sampled every metre. Robot-centric elevation maps have helped quadruped locomotion on difficult terrain. [Miki et al., Learning robust perceptive locomotion](https://leggedrobotics.github.io/rl-perceptiveloco/).
