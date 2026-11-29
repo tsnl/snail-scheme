@@ -8,15 +8,15 @@
 <header><span>If You’re Going That Way</span></header>
 <main>
   <h1>Locomotion study</h1>
-  <div id="study"><p>Loading the walker…</p></div>
-  <p class="note">Move with WASD, a gamepad or the on-screen stick. Apply a push to test the walker’s balance. <a href="./CREDITS.txt">Motion credits</a></p>
+  <div class="studio-layout"><canvas id="host" tabindex="0" aria-label="Third-person walking graybox"></canvas><div id="study"><p>Loading the walker…</p></div></div>
+  <p class="note">Move with WASD, a gamepad or the on-screen stick. Click the view to orbit with the mouse. Scroll to zoom. Esc releases the mouse. <a href="./CREDITS.txt">Credits</a></p>
 </main>
-<canvas id="host" hidden></canvas>
+
 <script type="module">
   import {startApplication} from './host.mjs';
   const study = document.querySelector('#study');
   try {
-    await startApplication({canvas: document.querySelector('#host'), overlay: study, gamepad: true});
+    await startApplication({canvas: document.querySelector('#host'), overlay: study, gamepad: true, pointerLock: true});
     document.body.dataset.ready = 'true';
   } catch (error) {
     document.body.dataset.error = String(error);

@@ -1,5 +1,5 @@
 (define-library (apps iygtw walking control)
-  (export install-patch!
+  (export patch-heights install-patch!
           start!
           move!
           steer!
@@ -22,13 +22,15 @@
    (apps iygtw walking body)
    (only (apps iygtw walk) Route))
   (begin
-    (define (install-patch! (terrain Terrain) (r Route) (slot I64)) (→ Unit)
+    (define (patch-heights (terrain Terrain) (r Route)) (→ (Array F64))
       (let ((p (● r origin)) (base (ground-height terrain (● r origin))))
-        (for-each (lambda (i)
-                    (let ((x (+ (● p x) (i64->f64 (- (modulo i 25) 12))))
-                          (z (+ (● p z) (i64->f64 (- (quotient i 25) 12)))))
-                      (ground-sample! slot i (- (ground-height terrain (xz x z)) base))))
-                  (iota 625))))
+        (array-generate 625 (lambda (i)
+                              (let ((x (+ (● p x) (i64->f64 (- (modulo i 25) 12))))
+                                    (z (+ (● p z) (i64->f64 (- (quotient i 25) 12)))))
+                                (- (ground-height terrain (xz x z)) base))))))
+    (define (install-patch! (terrain Terrain) (r Route) (slot I64)) (→ Unit)
+      (let ((heights (patch-heights terrain r)))
+        (for-each (lambda (i) (ground-sample! slot i (array-ref heights i))) (iota 625))))
     (define (start! (slot I64) (friction F64) (c Cycle) (phase F64)) (→ Unit)
       (let ((b (● c body)))
         (reset-shaped-stride! slot

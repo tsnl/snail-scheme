@@ -2,6 +2,19 @@
 
 Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-screen stick. Stick direction controls travel relative to the camera, and stick magnitude controls speed up to 1.6 m/s. Release to stop. Choose a recorded gait, switch sections of Willowbank, or apply a shoulder push while turning. **Body proportions** lets you change five measurements and apply them together. **Randomize** selects a training-range body. [Open the walking study](../play/iygtw/).
 
+The graybox uses Willowbank’s WebGPU forward renderer, GPU vertex skinning and spring-follow camera. Click the view and move the mouse to orbit, scroll to zoom, and press Esc to release the pointer. Movement follows the camera bearing. The metre-square tiles use the collision mesh’s exact elevations and triangle diagonal. The posts mark the outside of the 24 × 24 m survey.
+
+**Base mesh** switches between Blender Studio’s realistic male and female bodies during a walk. Both use their original base geometry and eyes, a clay material and a fitted 14-bone skin. The 17 live markers place the bone frames each tick. Their lengths deform the surface through the skin weights, including after changing thigh, shin, torso, arm or breadth ratios. The head marker aims the skull, which retains its native size at the shoulders. The hands inherit forearm direction. Fingers retain the source pose. The mesh selector changes appearance independently of the simulated body. [Blender Studio CC0 asset bundle](https://www.blender.org/download/demo-files/#assets)
+
+![The male base at standard proportions and the female base with edited limb lengths in the playable graybox](graybox-walker.webp)
+
+To reproduce both GLBs from the official v1.4.1 zip, run the exporter from the repository root. It checks the archive digest, fits each rest skeleton and writes normalized weights for up to four influences per vertex.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python src/blender/export_walking_bodies.py -- human-base-meshes-bundle-v1.4.1.zip
+```
+
+
 ![The playable neural walker using the jaunty gait and edited proportions on High Meadow](neural-walker-browser.webp)
 
 ## One policy for many walks

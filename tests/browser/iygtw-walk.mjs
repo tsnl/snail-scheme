@@ -12,7 +12,7 @@ const root = resolve(directory);
 const {stdout} = await promisify(execFile)(join(root, 'snail-scheme'),
   ['build', '--target', 'browser', 'src/apps/iygtw/main.scm'], {cwd: root});
 const server = await serve(stdout.trim());
-const browser = await openBrowser();
+const browser = await openBrowser({hardware: process.env.SNAIL_WEBGPU_HARDWARE === '1'});
 const read = () => browser.evaluate('Array.from(document.querySelectorAll(".meter dd"), el => el.textContent)');
 const pos = async () => (await read())[1].split('/').map(parseFloat);
 const speed = async () => parseFloat((await read())[0]);
@@ -25,7 +25,7 @@ const restart = async () => {
   await until(async () => Math.hypot(...await pos()) < 0.08, 'restart to return the pelvis to the origin');
 };
 try {
-  await browser.send('Emulation.setDeviceMetricsOverride', {width: 1080, height: 800, deviceScaleFactor: 1, mobile: false});
+  await browser.send('Emulation.setDeviceMetricsOverride', {width: 960, height: 720, deviceScaleFactor: 0.8, mobile: false});
   await browser.send('Page.addScriptToEvaluateOnNewDocument', {source:
     'window.axes = [0,0]; Object.defineProperty(navigator,"getGamepads",{value:()=>[{connected:true,axes:window.axes}]});'});
   await browser.navigate('http://127.0.0.1:' + server.address().port);
@@ -35,17 +35,31 @@ try {
     return state?.ready;
   }, 'walking study to load');
   await until(async () => await speed() > 0.6, 'demonstration to accelerate');
-  const pose = () => browser.evaluate('Array.from(document.querySelectorAll(".bone"), b => b.style.cssText).join(" ")');
-  const first = await pose();
-  assert.ok(first.includes('--r:'));
-  await until(async () => await pose() !== first, 'joints to move');
-  if (screenshot) await browser.screenshot(screenshot);
+  const rendered = async (format = 'png') => {
+    const url = await browser.evaluate(`(async () => {
+      const source = document.querySelector('#host'), sample = document.createElement('canvas');
+      sample.width = 100; sample.height = 60;
+      const ctx = sample.getContext('2d');
+      const frame = source.toDataURL('image/${format}');
+      const image = new Image(); image.src = frame; await image.decode();
+      ctx.drawImage(image, 0, 0, 100, 60);
+      const pixels = ctx.getImageData(30, 4, 40, 48).data;
+      let clay = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] > pixels[i+2] + 18 && pixels[i] > pixels[i+1] + 7) clay++;
+      }
+      return clay > 15 && frame;
+    })()`);
+    return url && Buffer.from(url.split(',')[1], 'base64');
+  };
+  const first = await until(rendered, 'skinned walker on the WebGPU canvas', 60);
+  if (screenshot) await writeFile(screenshot, first);
 
   await click('.demo');
   await restart();
-  await key('d', true);
-  await until(async () => { const [x,z] = await pos(); return x > 0.65 && z > 0.35; }, 'keyboard to move screen-right');
-  await key('d', false);
+  await key('a', true);
+  await until(async () => { const [x,z] = await pos(); return x > 0.65 && z > 0.35; }, 'keyboard to move screen-left');
+  await key('a', false);
   await until(async () => await speed() < 0.16, 'key release to stop');
   await browser.evaluate('document.querySelectorAll("select")[0].value="High Meadow"; document.querySelectorAll("select")[1].value="Jaunty"');
   await until(async () => Math.hypot(...await pos()) < 0.10, 'terrain and reference change to restart');
@@ -57,10 +71,10 @@ try {
   await mouse('mouseReleased', x, y - half*0.85, 0);
   await until(async () => await speed() < 0.16, 'pointer release to stop');
   await restart();
-  await browser.evaluate('window.axes = [-0.55,0]');
-  await until(async () => { const [x,z] = await pos(); return x < -0.3 && z < -0.2; }, 'analogue gamepad to move screen-left');
+  await browser.evaluate('window.axes = [0.55,0]');
+  await until(async () => { const [x,z] = await pos(); return x < -0.3 && z < -0.2; }, 'analogue gamepad to move screen-right');
   const stick = () => browser.evaluate('parseFloat(document.querySelector(".knob").style.getPropertyValue("--sx"))');
-  assert.ok(Math.abs((await stick()) + 0.50) < 0.01);
+  assert.ok(Math.abs((await stick()) - 0.50) < 0.01);
   await until(async () => Math.abs((await speed()) - 0.8) < 0.25, 'physical speed to settle at half stick');
   await browser.evaluate('window.axes = [0,0]');
   await until(async () => await speed() < 0.16, 'gamepad release to stop');
@@ -68,6 +82,7 @@ try {
   await until(async () => (await read())[2] === 'Pushed', 'shoulder impulse to reach the simulation');
   await until(async () => (await read())[2] === 'Upright' && await speed() < 0.16, 'walker to recover at rest');
 
+  await browser.evaluate('document.querySelectorAll("select")[2].value="Female"');
   await click('.body-editor summary');
   const ratios = () => browser.evaluate('Array.from(document.querySelectorAll(".body-field input"), s => s.valueAsNumber)');
   const breadth = () => browser.evaluate('Number(document.querySelector(".stage").style.getPropertyValue("--breadth"))');
@@ -78,10 +93,8 @@ try {
   await until(async () => (await breadth()) === 0.93, 'selected proportions to reach the walker');
   await key('w', true);
   await until(async () => await speed() > 0.50, 'the retargeted walker to accelerate');
-  if (shapedWebp) {
-    const {result} = await browser.send('Page.captureScreenshot', {format: 'webp', quality: 86, captureBeyondViewport: true});
-    await writeFile(shapedWebp, Buffer.from(result.data, 'base64'));
-  }
+  const shaped = await until(() => rendered('webp'), 'female body walking with edited proportions', 60);
+  if (shapedWebp) await writeFile(shapedWebp, shaped);
   await key('w', false);
   await restart();
   assert.equal(await breadth(), 0.93);
