@@ -4,9 +4,12 @@
  (snail shell math)
  (snail shell resource)
  (only (snail shell little-endian) uint-le)
+ (only (snail shell tensor) Float)
+ (only (snail shell tensor eval) bytes->values)
  (snail shell game rigid-body)
  (snail shell game stride)
  (apps iygtw walking body)
+ (only (apps iygtw walking network) TiltHistory tilt-history tilt-rates! dense-tanh)
  (apps iygtw walking control)
  (apps iygtw walking corpus)
  (apps iygtw walking pose))
@@ -86,10 +89,44 @@
 ;; Each contact label locks the sole to the ground through Rapier's existing
 ;; support model. After liftoff ease into the moving reference ankle over
 ;; three reference samples; only the swing limb follows a kinematic target.
-(enum Controller (Joystick) (RecordedContacts) (KeepSupport))
+(enum Controller (Joystick) (RecordedContacts) (KeepSupport) (Residual ((weights (Array F64)))))
 (define (controller (name String)) (→ Controller)
   (cond ((string=? name "joystick") (Joystick)) ((string=? name "reference") (RecordedContacts))
         ((string=? name "keep-support") (KeepSupport)) (else (panic "unknown walking controller"))))
+
+(define weights-per-network (→ I64) 122)
+(define (residuals (data Bytes) (batch Bool)) (→ (List Controller))
+  (let* ((weights (bytes->values data (Float))) (n (array-length weights)))
+    (unless (and (= (modulo (array-length data) 4) 0) (> n 0) (= (modulo n weights-per-network) 0)
+                 (or batch (= n weights-per-network)))
+      (panic "expected 122 weights per residual network"))
+    (map (lambda (i) (Residual (array-generate weights-per-network
+                                               (lambda (j)
+                                                 (array-ref weights
+                                                            (+ (* i weights-per-network) j))))))
+         (iota (quotient n weights-per-network)))))
+
+;; ---- One action per 30 Hz tick ----
+
+(define (bounded (v F64)) (→ F64) (max -2.0 (min 2.0 v)))
+;; The last two control ticks estimate the horizontal tilt rates. The foot
+;; separation and contact flags come from the current reference frame.
+(define (observations! (h TiltHistory) (c Cycle) (p F64) (labels Bytes) (off I64)
+                       (speed F64) (x F64) (z F64))
+  (→ (Array F64))
+  (let* ((ux (stride-state 6)) (uz (stride-state 8)) (rates (tilt-rates! h))
+         (inputs (list (* 1.5 (stride-state 3)) (* 1.5 (- (stride-state 5) speed))
+                       (* 3.0 ux) (* 3.0 uz)
+                       (● rates x) (● rates z)
+                       (* 2.0 (- (stride-state 0) x)) (* 2.0 (- (stride-state 2) z))
+                       (* 2.0 (- (at-phase c p 29) (at-phase c p 17)))
+                       (* 4.0 (- (stride-state 1) (at-phase c p 1)))
+                       (if (= (uint-le labels off 1) 0) 1.0 -1.0)
+                       (if (= (uint-le labels (+ off 1) 1) 0) 1.0 -1.0))))
+    (list->array (map bounded inputs))))
+(define (landing-offset (w (Array F64)) (input (Array F64))) (→ V3)
+  (let ((a (dense-tanh w 104 (dense-tanh w 0 input 8) 2)))
+    (v3 (* 0.24 (array-ref a 0)) 0.0 (* 0.24 (array-ref a 1)))))
 
 ;; A walking clip can have a run of frames with neither contact labelled.
 ;; Carry the current support through that gap until the next recorded contact.
@@ -99,27 +136,32 @@
         ((< left right) 1)
         ((<= (at-phase c p 16) (at-phase c p 28)) 0)
         (else 1)))
-(define (reference-foot! (c Cycle) (p F64) (side I64) (air I64)) (→ Unit)
+(define (reference-foot! (c Cycle) (p F64) (side I64) (air I64) (delta V3)) (→ Unit)
   (let ((k (* 3 (+ 5 (* 4 side))))
         (x (+ (stride-state 0) (/ (stride-state 3) 30.0)))
         (z (+ (stride-state 2) (/ (stride-state 5) 30.0))))
     (place-foot! side (if (= air 0) -1.0 (min 1.0 (/ (i64->f64 air) 3.0)))
-                 (+ x (at-phase c p k)) (+ z (at-phase c p (+ k 2)))
+                 (+ (+ x (at-phase c p k)) (● delta x)) (+ (+ z (at-phase c p (+ k 2))) (● delta z))
                  (max 0.0 (- (at-phase c p (+ k 1)) (ankle-height (● c body)))))))
-(define (reference-feet! (c Cycle) (p F64) (labels Bytes) (offset I64) (retain Bool)) (→ Unit)
+(define (reference-feet! (c Cycle) (p F64) (labels Bytes) (offset I64) (retain Bool) (delta V3))
+  (→ Unit)
   (let* ((right (uint-le labels offset 1)) (left (uint-le labels (+ offset 1) 1))
          (keep (if (and retain (> right 0) (> left 0)) (support-side c p right left) -1)))
-    (reference-foot! c p 0 (if (= keep 0) 0 right))
-    (reference-foot! c p 1 (if (= keep 1) 0 left))))
+    (reference-foot! c p 0 (if (= keep 0) 0 right) delta)
+    (reference-foot! c p 1 (if (= keep 1) 0 left) delta)))
 (define (reference-step! (w (Array F64)) (c Cycle) (p F64) (labels Bytes) (offset I64)
-                         (retain Bool) (velocity F64) (x F64) (z F64))
+                         (mode Controller) (history TiltHistory) (velocity F64) (x F64) (z F64))
   (→ Unit)
   (define (gain (i I64)) (→ F64) (array-ref w i))
   (let* ((kp (* 0.25 (* (gain 0) (gain 0))))
          (ax (+ (negate (* (gain 0) (stride-state 3))) (* kp (- x (stride-state 0)))))
          (az (+ (* (gain 0) (- velocity (stride-state 5))) (* kp (- z (stride-state 2)))))
          (ay (- (* (gain 1) (- (at-phase c p 1) (stride-state 1))) (* (gain 2) (stride-state 4)))))
-    (reference-feet! c p labels offset retain)
+    (let ((delta (match mode
+                   ((Residual net)
+                    (landing-offset net (observations! history c p labels offset velocity x z)))
+                   (_ (v3 0.0 0.0 0.0)))))
+      (reference-feet! c p labels offset (match mode ((RecordedContacts) #f) (_ #t)) delta))
     (support-step! ax ay az (+ (* (gain 9) ax) (* (gain 11) (at-phase c p 3)))
                    (+ (* (gain 9) az) (* (gain 11) (at-phase c p 5))) 0.0 (gain 7) (gain 8))))
 
@@ -152,9 +194,8 @@
               (mode Controller) (trace Bool))
   (→ Unit)
   (let* ((guided (match mode ((Joystick) #f) (_ #t)))
-         (retain (match mode ((KeepSupport) #t) (_ #f)))
          (labels (● tracks labels))
-         (start (warm! c base labels))
+         (start (warm! c base labels)) (history (tilt-history))
          (origin (horizontal (observed 0)))
          (contact (+ (* contact-bytes (● c take)) 2))
          (e (new Errors
@@ -181,7 +222,7 @@
                                                     at
                                                     labels
                                                     (+ contact (* 2 frame))
-                                                    retain
+                                                    mode history
                                                     speed
                                                     (● origin x)
                                                     (+ (● origin z)
@@ -211,8 +252,8 @@
                       (world (read truth))
                       (labels (read-bytes fs contacts))))
             (base (generalist-gains r))
-            (w (decode-gains (read-bytes fs gains)))
-            (policy (controller family))
+            (net? (string=? family "residual")) (data (read-bytes fs gains))
+            (w (if net? base (decode-gains data)))
             (train (string=? mode "train")) (trace (not (or train (string=? mode "held"))))
             (begin-index (if train 0 (● clips training)))
             (end-index (if train (● clips training) (array-length all))))
@@ -230,14 +271,17 @@
                        ((Some n) n)
                        (_ (panic "expected held, train or take ID")))
                      0)))
-         (let loop ((i begin-index) (found #f))
-           (if (= i end-index) (when (and trace (not found)) (panic "missing held-out take"))
-               (let* ((c (array-ref all i)) (selected (or (not trace) (= (● c take) id))))
-                 (when selected
-                   (unless (<= (* contact-bytes (+ 1 (● c take))) (array-length (● tracks labels)))
-                     (panic "missing contact labels"))
-                   (walk out c tracks i base w policy trace))
-                 (loop (+ i 1) (or found selected))))))))
+         (define (report (policy Controller)) (→ Unit)
+           (let loop ((i begin-index) (found #f))
+             (if (= i end-index) (when (and trace (not found)) (panic "missing held-out take"))
+                 (let* ((c (array-ref all i)) (selected (or (not trace) (= (● c take) id))))
+                   (when selected
+                     (unless (<= (* contact-bytes (+ 1 (● c take)))
+                                 (array-length (● tracks labels)))
+                       (panic "missing contact labels"))
+                     (walk out c tracks i base w policy trace))
+                   (loop (+ i 1) (or found selected))))))
+         (for-each report (if net? (residuals data train) (list (controller family)))))))
     (_
      (panic
-      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support train|held|TAKE"))))
+      "expected STRIDES LOCAL WORLD GAINS CONTACTS joystick|reference|keep-support|residual train|held|TAKE"))))

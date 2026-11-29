@@ -11,6 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benches/iygtw"))
 study = importlib.import_module("straight-study")
 
 
+curriculum = importlib.import_module("walk-curriculum")
+dagger = importlib.import_module("dagger-joystick")
+
+
 class StraightWalk(unittest.TestCase):
     def test_world_target_keeps_pelvis_sway_and_yaw(self):
         local = np.zeros((3, 3, 3))
@@ -51,6 +55,41 @@ class StraightWalk(unittest.TestCase):
             study.check_trial(dict(row, frames="149", fell="0"))
         with self.assertRaises(ValueError):
             study.check_trial(dict(row, joint_peak_m="nan"))
+
+    def test_contact_gap_counts_both_soles_airborne_together(self):
+        ages = np.zeros((150, 2), dtype=np.uint8)
+        ages[:7, 0] = 1
+        ages[[1, 2, 4, 5, 6, 8], 1] = 1
+        contact = bytes(study.CONTACT_BYTES + 2) + ages.tobytes()
+        self.assertEqual(curriculum.contact_gap(contact, 1), (3, 5))
+
+    def test_schedules_give_both_arms_the_same_batches(self):
+        ids = list(range(768))
+        plan = curriculum.batch_plan(ids, {i: (i, 0) for i in ids})
+        staged, shuffled = (plan[k] for k in ("staged", "shuffled"))
+        batches = plan["batches"]
+        self.assertEqual(sorted(j for i in staged[:48] for j in batches[i]), ids)
+        self.assertEqual(sorted(staged[:48]), sorted(shuffled[:48]))
+        self.assertNotEqual(staged[:48], shuffled[:48])
+        self.assertEqual(staged[48:], shuffled[48:])
+        for i in range(48):
+            self.assertEqual({j//256 for j in batches[i]}, {i//16})
+
+    def test_joystick_imitation_gradient_through_both_layers(self):
+        rng = np.random.default_rng(23)
+        w = rng.normal(0, 0.12, 436)
+        samples = rng.normal(0, 0.5, (13, 27))
+        samples[:, 22] = rng.uniform(0, 1, 13)
+        direction = rng.normal(size=436)
+        def loss(v):
+            hidden = v[:368].reshape(16, 23)
+            head = v[368:].reshape(4, 17)
+            h = np.tanh(samples[:, :22] @ hidden[:, :-1].T + hidden[:, -1])
+            action = np.tanh(h @ head[:, :-1].T + head[:, -1])
+            return np.mean((action * samples[:, 22:23] - np.clip(samples[:, 23:], -1, 1))**2)
+        slope = (loss(w + 1e-5*direction) - loss(w - 1e-5*direction))/2e-5
+        self.assertAlmostEqual(dagger.imitation_gradient(w, samples) @ direction, slope, places=6)
+
 
 
 if __name__ == "__main__":
