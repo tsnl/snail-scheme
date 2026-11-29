@@ -84,10 +84,13 @@ def panel(size, record, tick, bounds, marked=None):
 
 def layout(study, output):
     result = json.loads((study / "results.json").read_text())
-    policies = dict([(0, "Playable"), (result["joystick_refit"]["candidate"], "Joystick fit"),
-                     (result["guided"], "Contact-aware")])
-    titles = {"typical": "Typical contact-aware walk", "worst": "Largest selected-policy error",
-              "guided": "Largest contact-aware error"}
+    if "panels" in result:
+        policies, titles = dict(result["panels"]), result["titles"]
+    else:
+        policies = dict([(0, "Playable"), (result["joystick_refit"]["candidate"], "Joystick fit"),
+                         (result["guided"], "Contact-aware")])
+        titles = {"typical": "Typical contact-aware walk", "worst": "Largest selected-policy error",
+                  "guided": "Largest contact-aware error"}
     cases = []
     for key, row in result["review"].items():
         take = int(row["take"])
@@ -105,9 +108,11 @@ def layout(study, output):
     for i, (key, take, tick, joint, distance, pair, bounds) in enumerate(cases):
         y = 86 + i * section
         text(draw, (25, y), f"{titles[key]}   /   take {take}   ·   peak {distance:.2f} m", 19)
-        first = max(0, min(tick-12, 149-24))
+        focus = int(result["review"][key].get("focus_frame", tick))
+        first = max(0, min(focus-12, 149-24))
         ticks = [first+offset for offset in (0, 6, 12, 18, 24)]
-        ticks[min(range(len(ticks)), key=lambda j: abs(ticks[j]-tick))] = tick
+        if ticks[0] <= tick <= ticks[-1]:
+            ticks[min(range(len(ticks)), key=lambda j: abs(ticks[j]-tick))] = tick
         for k, (frame, label) in enumerate(zip(pair, policies.values())):
             top = y + 29 + k*(h+6)
             text(draw, (8, top+65), label, 14)

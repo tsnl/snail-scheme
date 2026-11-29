@@ -2,21 +2,43 @@
 
 Steer the walker with WASD, the arrow keys, a gamepad’s left stick or the on-screen stick. Stick direction controls travel relative to the camera, and stick magnitude controls speed up to 1.6 m/s. Release to stop. Choose a recorded gait, switch sections of Willowbank, or apply a shoulder push while turning. **Body proportions** lets you change five measurements and apply them together. **Randomize** selects a training-range body. [Open the walking study](../play/iygtw/).
 
-![The walker takes a shoulder push and turns on Lantern Row](joystick-study.webp)
+![The playable neural walker using the jaunty gait and edited proportions on High Meadow](neural-walker-browser.webp)
 
 ## One policy for many walks
 
-The game runs a 30 Hz feedback policy. Twelve shared gains occupy 48 bytes and twenty body-response weights occupy 80 bytes. The stick sets the requested velocity in the ground plane. The current capture sets cadence, pelvis height, swing clearance, stance width and torso lean. The policy chooses foot placement and support forces using the body's measured velocity and orientation. It slows down as the shoes approach a large height change or the edge of the patch. The error reported in evaluation uses the original stick command.
+The browser runs a **22 → 16 → 4 feed-forward neural network** at 30 Hz. Each layer uses tanh. Its 436 learned parameters occupy 1,744 bytes. The four outputs command lateral and fore–aft foot-placement corrections in metres and horizontal accelerations in m/s². They apply in the character's heading frame. The reference sets stride timing and clearance. The low-level controller locks a planted foot, regulates body height and orientation, and applies forces through the contact model. A quick terrain preview limits the speed near a large height change or the edge of the map. Evaluation measures the error against the player's original request.
 
-The policy reads the current tick. Gait phase carries over from the last tick, and each foot stores its planted or swinging state, current position and last liftoff position. The game passes no stack of past observations or actions. When the player changes body, a 4 × 5 matrix maps the five proportions to four adjustments in log space. These scale velocity feedback, step placement, angular balance and stance width. The equations for placing the feet and applying forces then run with those gains until the next body change.
+The inputs are the stick velocity, horizontal velocity error, vertical velocity, torso tilt, tilt rate, foot contacts, stride phase, terrain heights in two foot lanes, pelvis-height error, reference ankle separation and five body proportions. Tilt rate uses the previous two control ticks, about 67 ms of history. A restart initializes both samples from the new body. Each inference emits one action for the current tick. Four physics substeps elapse before the network reads the body again. An action-chunking policy would predict several future actions in one forward pass. [Action Chunking with Transformers](https://arxiv.org/abs/2304.13705).
 
 Rapier integrates the centroidal body in three dimensions at 120 Hz. The standard body weighs 54 kg. The two legs are massless. A planted foot can support the body within its reach, with friction and ankle moments limited at each sole. A shove acts above the centre of mass, changing both linear and angular momentum. In the air only gravity and collisions act. Inverse kinematics places the knees above the simulated feet and the upper body follows the captured markers. This reduced-order model measures balance, travel and foot placement. A full-body torque policy and independently aimed gaze are future capabilities.
 
 The ground underneath the display is the collision surface. Each course takes a 24 × 24 m patch of the Willowbank survey, sampled every metre and split into triangles. Training uses Lantern Row, Orchard Rise and Lower Fields. Evaluation uses Mill Bridge, Foxglove Farm and High Meadow. The simulation covers surfaces represented in the height survey. Walls, overhangs and climbing holds require other geometry.
 
+## Training the playable neural policy
+
+The training pool contains 768 synthetic straight walks and 16 human CMU walks. Each minibatch draws equally from the two sources. Four other human walks and 128 synthetic references supply validation. A velocity-feedback action fit initializes the network. Three independent optimization runs then perturb all 436 parameters in six positive/negative pairs per update. The same 18 scenarios score both sides of every pair in the game's Rapier simulation. Snail tensor Adam takes 64 updates per seed. The loss combines falls, time lost, peak velocity and marker errors, and typical tracking. Half the batch objective comes from the most costly quarter of trials.
+
+The first 16 updates use straight level-ground travel. The next 16 introduce turns, stops, different bodies and three training map patches. The third 16 add reversals and shoulder impulses of up to 32 N·s. The last 16 mix previously seen tasks. Validation ranks checkpoints by falls, maximum instantaneous velocity error, maximum physical-marker error, time lost and the worst 10% of velocity peaks. Seed 89 at update 64 won. Zeroing its weights caused all 24 separate flat-ground control trials to fall. The trained network completed all 24.
+
+We also tested DAgger. The network visited 49,907 live states in three rounds of training-map rollouts. The feedback controller supplied the four action labels for the body, terrain and stick at each visited state. Each round fitted both network layers to all labels collected so far. Validation falls were 7 before DAgger and 14, 10 and 13 after successive rounds, out of 216. The selection rule kept the reward-trained network. [Ross, Gordon and Bagnell on dataset aggregation](https://proceedings.mlr.press/v15/ross11a.html).
+
+The first 1,536 held-out map trials produced 168 falls for the network and 133 for feedback. For the following verification we froze selection and used two new joystick seeds, 128 new synthetic references, the four reserved CMU takes, nine body shapes and three reserved Willowbank patches. Each controller received the same 1,536 eight-second scenarios. The marker column is the worst single-tick RMS across the physical pelvis height and ankle coordinates. The velocity column is the largest horizontal command error measured at any live tick, including the fall.
+
+| Controller | Falls / 1,536 | Worst velocity error | Worst physical-marker RMS |
+| --- | ---: | ---: | ---: |
+| Feedback controller | 137 | 7.26 m/s | 1.06 m |
+| Playable neural network | 179 | 8.02 m/s | 1.10 m |
+| Network after three DAgger rounds | 151 | 8.93 m/s | 1.04 m |
+
+On matched scenarios the neural policy recovered from 54 trials where feedback fell and fell in 96 trials where feedback finished. In High Meadow trial 458, the walker took a 32 N·s push, reversed and continued down the slope. At 4.67 s the stick requested (1.19, −0.53) m/s while the neural body travelled at (−5.84, 3.32) m/s. Its torso pitched over and the rollout ended a tick later. The feedback controller also fell, eleven ticks later. The typical completed walk shows both bodies planting alternate feet through a turn. The browser's keyboard, analogue gamepad, touch stick, stop, push recovery and proportion controls also run against the neural checkpoint. [Watch the paired map replays](neural-joystick.webp).
+
+![Typical and worst joystick trials with the feedback and neural walkers, terrain height and ground velocity](neural-joystick.png)
+
 ## Training and evaluation
 
-Run these commands from the repository root in the pinned shell. The browser and the evaluation program read the same policy and step the same physics.
+![The feedback walker takes a shoulder push and turns on Lantern Row](joystick-study.webp)
+
+Run these commands from the repository root in the pinned shell. These commands reproduce the earlier gain-based policy using the same game physics.
 
 ```sh
 ./snail-scheme run --target node benches/iygtw/train-joystick.scm train 120 911 build/walk.bin
@@ -104,7 +126,7 @@ The rendered pelvis can settle by up to 10 cm times the leg scale to meet the gr
 
 ### Overnight walking results
 
-The RTX 5090 generated 32,768 five-second recordings, or 45.51 hours, in 15.99 GB. Of those, 27,711 contained a stride that passed the contact, travel and loop checks. We selected 2,048 synthetic training references alongside 20 CMU recordings. The episodes that trained the playable weights used 1,837 distinct synthetic recordings, all 20 human recordings and 9,471 distinct sets of body proportions.
+The RTX 5090 generated 32,768 five-second recordings, or 45.51 hours, in 15.99 GB. Of those, 27,711 contained a stride that passed the contact, travel and loop checks. We selected 2,048 synthetic training references alongside 20 CMU recordings. The episodes that trained the common gains and body-response weights used 1,837 distinct synthetic recordings, all 20 human recordings and 9,471 distinct sets of body proportions.
 
 Each eight-second test uses a held-out reference and map patch, a turn and a stop. Three joystick seeds, nine body configurations and shoulder impulses of 0, 18 or 32 N·s are matched across policies. Both controllers simulate the chosen body. The constant-input control replaces the five measurements in the learned gain adjustment with constants. The two error columns show the largest observed values for the five-ratio policy.
 
@@ -142,7 +164,7 @@ On the 20,088 final confirmation trials, each command family accounted for 10,04
 | Worst 10% of bounded episode losses | 2.561 m/s | 8.579 m/s | 4.584 m/s | 1,777 |
 | Constrained physical velocity peaks | 2.813 m/s | 8.216 m/s | 3.658 m/s | 1,521 |
 
-Both physical peak criteria and the mean bounded loss selected candidate 22. The worst 10% of the original return and the worst 10% of the bounded loss both selected candidate 4. Candidate 22 prevented 318 falls and introduced 216 on matched confirmation trials. Its worst eight-second error on reversals rose from 2.565 to 2.813 m/s. On the earlier 15,066 trials it reduced the worst eight-second error from 2.427 to 2.314 m/s, while its worst single tick rose from 7.714 to 8.637 m/s. The published gains power the browser. Candidate 22 is available for replay in `benches/iygtw/constrained-gains.bin`.
+Both physical peak criteria and the mean bounded loss selected candidate 22. The worst 10% of the original return and the worst 10% of the bounded loss both selected candidate 4. Candidate 22 prevented 318 falls and introduced 216 on matched confirmation trials. Its worst eight-second error on reversals rose from 2.565 to 2.813 m/s. On the earlier 15,066 trials it reduced the worst eight-second error from 2.427 to 2.314 m/s, while its worst single tick rose from 7.714 to 8.637 m/s. The published gains supply the historical feedback baseline. Candidate 22 is available for replay in `benches/iygtw/constrained-gains.bin`.
 
 Replaying CMU 08/01 with candidate 22 shows why fall time matters. It fell on tick 119, 33 ticks earlier than the published walker, and its physical peak rose from 6.564 to 6.606 m/s. Because more of the trial received the fixed post-fall score, its eight-second error improved from 2.427 to 1.827 m/s.
 
@@ -166,13 +188,13 @@ This study asks whether the walking controller can reproduce an ordinary stride 
 
 We reserved 768 complete recordings for fitting, 128 for validation, and 128 for testing. A later confirmation used 128 new recordings from a separate seed range with the weights frozen. Every run used the standard body, level ground and a fixed heading. All controllers got the same two-second moving start for each take. The starting stride phase was chosen from the initial knee and ankle pose. A single horizontal translation aligned the source pelvis at frame zero. The test compared **all 150 original frames** in world coordinates, retaining changes in cadence, body yaw and sideways pelvis motion.
 
-The playable controller repeats the stride extracted from each recording. The joystick refit uses the same controller with gains selected on this curriculum. The reference controller also receives the current full-body pose and both foot-contact labels. It steers the centroidal body along the requested line and moves the swing foot toward its recorded ankle. A planted foot supplies support through the game's Rapier model. The visible upper body draws on the supplied pose. The fourth variant keeps one sole planted across frames where Kimodo labels both feet airborne. In the training runs of the refitted reference controller, the median longest such gap was eight frames among falls and three among completed walks.
+The feedback baseline repeats the stride extracted from each recording. The joystick refit uses the same controller with gains selected on this curriculum. The reference controller also receives the current full-body pose and both foot-contact labels. It steers the centroidal body along the requested line and moves the swing foot toward its recorded ankle. A planted foot supplies support through the game's Rapier model. The visible upper body draws on the supplied pose. The fourth variant keeps one sole planted across frames where Kimodo labels both feet airborne. In the training runs of the refitted reference controller, the median longest such gap was eight frames among falls and three among completed walks.
 
 Each controller family tried the same 129 deterministic gain settings. A common 64-source training sample screened the candidates, the finalists ran on all 768 training walks, and the validation split selected the gains. Ranking used falls first, then time lost to falls, maximum world-space marker error, and the worst 10% of per-walk maxima. The peak includes the physical pelvis, physical ankle proxies and all 17 rendered joints. A fall ends the rollout and any remaining frames count as lost. The typical column is the median per-walk RMS Euclidean error over the rendered joints and measured frames.
 
 | Controller | Test falls / 128 | Test worst | Fresh falls / 128 | Fresh worst | Fresh typical |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Playable joystick | 0 | 1.46 m | 0 | 1.46 m | 19.6 cm |
+| Feedback joystick | 0 | 1.46 m | 0 | 1.46 m | 19.6 cm |
 | Joystick refit | 0 | 1.26 m | 0 | 1.24 m | 20.3 cm |
 | Full reference with recorded contacts | 13 | 3.93 m | 16 | 3.76 m | 7.6 cm |
 | Full reference with continuous support | 11 | 3.21 m | 14 | 3.14 m | 9.2 cm |
@@ -181,7 +203,7 @@ In fresh take 4568 at 3.30 seconds, the joystick refit's pelvis was 12 cm ahead 
 
 ![Rendered frames from a typical walk, the joystick refit's worst toe error, and the contact-aware controller's worst run](straight-walking.png)
 
-The experiment's selected joystick gains are in `benches/iygtw/straight-gains.bin`. A next experiment can keep the reference swing and learn when and where to plant a reachable foot from the measured pelvis motion. Both the toe-phase error and the loss of balance are visible on level ground.
+The experiment's selected joystick gains are in `benches/iygtw/straight-gains.bin`. The contact-aware controller supplies the starting point for the learned landing corrections below.
 
 ### Reproduce the straight-walk study
 
@@ -198,6 +220,32 @@ python3 benches/iygtw/render-straight.py build/straight-walks/final build/straig
 python3 benches/iygtw/render-straight.py build/straight-walks/confirmation build/straight-walks/fresh-replays
 ```
 
+### Does an easy-to-hard order help tracking?
+
+A separate **12 → 8 → 2 tanh network** learns lateral and forward landing corrections up to 24 cm for the full-reference controller. It reads the current pose cues, contact labels, pelvis motion and a two-tick estimate of tilt rate. The joystick game has to choose its own actions from player commands and a cyclic gait. This tracker receives the original pose and contact timing every frame.
+
+We sorted the 768 fitting sources by the longest run with neither foot labelled grounded, breaking ties by total airborne frames and then seeded ordering. Each third supplied 16 fixed batches of 16 walks. The staged arm visited the three thirds in order. The shuffled arm permuted those same 48 batches. Both finished with the same eight mixed batches. Three paired seeds shared the initial models, perturbation directions and 10,752 attempted five-second rollouts per run. Terminations changed the number of live frames. Each controller had the same five validation checkpoints. Rudin and colleagues studied a difficulty curriculum on quadruped terrain. Here the measured difficulty is ambiguity in the reference contact labels. [Learning to Walk in Minutes](https://proceedings.mlr.press/v164/rudin22a.html).
+
+The table gives falls and the largest observed world-space marker error among 128 walks in each column. Validation selected the staged checkpoint at update 32, before its hardest third, and the shuffled checkpoint at update 56. At equal update 56 the result varied by training seed. On the previous confirmation set the staged runs fell 4, 1 and 1 times for seeds 19, 43 and 97. The corresponding shuffled runs fell 1, 1 and 2 times. The final column uses sources generated after freezing the two selected checkpoints.
+
+| Tracker | Original test | Previous confirmation | New confirmation |
+| --- | ---: | ---: | ---: |
+| Continuous support, zero network output | 11 / 3.21 m | 14 / 3.14 m | 9 / 2.70 m |
+| Staged network | 2 / 3.76 m | 2 / 2.69 m | 5 / 3.41 m |
+| Shuffled network | 1 / 1.23 m | 1 / 0.63 m | 4 / 0.72 m |
+
+On fresh take 8266 the staged walker tipped backwards and its head ended up 3.41 m from the target at 4.57 s. The shuffled walker kept pace. On take 8300 all three controllers collapsed near the one-second mark. Median visible-joint RMS over measured frames was 10.1 cm for the starting controller, 8.7 cm for staged training and 8.8 cm for shuffled training. The observed failures on level ground are still relevant to stride quality. [Watch the fresh tracking replays](walking-curriculum.webp).
+
+![Rendered target and simulated body on typical, worst and early-termination straight walks](walking-curriculum.png)
+
+The recipe below regenerates the Kimodo data if needed, trains both tracking schedules and the playable joystick network, runs DAgger and verifies the recorded hashes. Its optional arguments name the existing straight-walk directory, the new results directory and a verified Kimodo source cache. The renderer commands use Python with Pillow 12.
+
+```sh
+bash benches/iygtw/kimodo/reproduce-curriculum.sh
+python3 benches/iygtw/render-straight.py build/walk-curriculum/prospective build/walk-curriculum/tracking
+python3 benches/iygtw/render-joystick.py build/walk-curriculum/dagger build/walk-curriculum/joystick-replays
+```
+
 ## Reproduce the generated data and walking policy
 
 From this checkout on a Linux NVIDIA machine with Nix and `uv`, one command prepares the pinned model, fetches the exact real captures, generates the motion, trains both policy variants and runs the evaluations. The final argument selects the number of five-second source recordings. The smaller run exercises the same pipeline.
@@ -208,7 +256,7 @@ bash benches/iygtw/kimodo/reproduce.sh build/overnight 32768
 cmp build/overnight/paired-32768/manifest.json benches/iygtw/kimodo/overnight-manifest.json
 ```
 
-An independent run started from the 32,768 verified source archives. It reproduced all four corpus splits, the 30 first-stage checkpoints, both playable weight files and all 60,264 held-out trial rows across four policies byte for byte. Regenerating the final five-second clip from its original seed after a machine reboot also reproduced the archive byte for byte.
+An independent run started from the 32,768 verified source archives. It reproduced all four corpus splits, the 30 first-stage checkpoints, both feedback weight files and all 60,264 held-out trial rows across four policies byte for byte. Regenerating the final five-second clip from its original seed after a machine reboot also reproduced the archive byte for byte.
 
 The generator uses Kimodo SOMA-RP v1.2 at model revision `0e3c89024d896064b6851201373f7834784a386b` and code revision `e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954`. It samples a speed, gentle turn, stride rate and initial guide pose for each recording. Sparse poses come from walking portions of three upstream example files covering four styles, everyday, sneaking, slow and uneven. A 2D path and those poses condition a fresh 50-step diffusion sample. The empty prompt uses the model's zero text embedding. Each output contains 150 frames of 77-joint positions and rotations and six contact labels. Training retargets these references to new body shapes in the simulator. [Kimodo model card](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2/tree/0e3c89024d896064b6851201373f7834784a386b) · [Guides in the pinned source](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954/kimodo/assets/demo/examples/kimodo-soma-rp).
 

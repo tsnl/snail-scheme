@@ -2,6 +2,7 @@
   (export install-patch!
           start!
           move!
+          steer!
           upright?
           style-error
           initial-gains
@@ -16,6 +17,7 @@
    (snail shell game terrain)
    (snail shell game physics)
    (snail shell game stride)
+   (apps iygtw walking network)
    (apps iygtw walking corpus)
    (apps iygtw walking body)
    (only (apps iygtw walk) Route))
@@ -68,6 +70,30 @@
     ;; At rest both feet stay planted. A push can start a recovery step even
     ;; with a centred stick. A moving character turns its torso toward travel.
     (define (move! (g (Array F64)) (c Cycle) (phase F64) (stick-x F64) (stick-z F64)) (→ F64)
+      (steer! (None) g c phase stick-x stick-z))
+    (record HorizontalAction
+      ((foot-x F64)
+       (foot-z F64)
+       (accel-x F64)
+       (accel-z F64)))
+    (define (horizontal-action! (policy (Option Steering)) (g (Array F64)) (c Cycle) (phase F64)
+                                (dx F64) (dz F64) (sy F64) (cy F64))
+      (→ HorizontalAction)
+      (match policy
+        ((Some model)
+         (let ((a (steering-action! model c phase dx dz)))
+           (define (x (i I64)) (→ F64) (+ (* cy (array-ref a i)) (* sy (array-ref a (+ i 1)))))
+           (define (z (i I64)) (→ F64) (- (* cy (array-ref a (+ i 1))) (* sy (array-ref a i))))
+           (new HorizontalAction (foot-x (* 0.90 (x 0))) (foot-z (* 0.90 (z 0)))
+                (accel-x (* 16.0 (x 2))) (accel-z (* 16.0 (z 2))))))
+        ((None)
+         (let ((vx (stride-state 3)) (vz (stride-state 5)))
+           (new HorizontalAction (foot-x (* (array-ref g 3) (- vx dx)))
+                (foot-z (* (array-ref g 3) (- vz dz))) (accel-x (* (array-ref g 0) (- dx vx)))
+                (accel-z (* (array-ref g 0) (- dz vz))))))))
+    (define (steer! (policy (Option Steering)) (g (Array F64)) (c Cycle) (phase F64)
+                    (stick-x F64) (stick-z F64))
+      (→ F64)
       (define (w (i I64)) (→ F64) (array-ref g i))
       (let* ((vx (stride-state 3)) (vz (stride-state 5)) (px (stride-state 0)) (pz (stride-state 2))
              (reach (terrain-pace stick-x stick-z))
@@ -80,15 +106,16 @@
              (yaw (stride-state 9)) (heading (if (> mag 0.03) (atan2 dx dz) yaw))
              (sy (sin yaw)) (cy (cos yaw))
              (side (at-phase c p 3)) (face (at-phase c p 5))
-             (ax (* (w 0) (- dx vx))) (az (* (w 0) (- dz vz)))
+             (action (horizontal-action! policy g c p dx dz sy cy))
+             (ax (● action accel-x)) (az (● action accel-z))
              (target-y (+ (stride-state 10) (at-phase c p 1)))
              (ay (- (* (w 1) (- target-y (stride-state 1))) (* (w 2) (stride-state 4)))))
         (define (place (i I64) (sign F64) (at F64) (ankle I64)) (→ Unit)
           (let* ((swing (if (or hold (< at 0.56)) -1.0 (/ (- at 0.56) 0.44)))
                  (width (+ (* sign (w 10)) (* (w 5) (- (at-phase c p (* 3 ankle)) (* sign 0.09)))))
                  (ahead (* (w 4) period))
-                 (tx (+ px (+ (* width cy) (+ (* ahead dx) (* (w 3) (- vx dx))))))
-                 (tz (+ pz (+ (* width (negate sy)) (+ (* ahead dz) (* (w 3) (- vz dz))))))
+                 (tx (+ px (+ (* width cy) (+ (* ahead dx) (● action foot-x)))))
+                 (tz (+ pz (+ (* width (negate sy)) (+ (* ahead dz) (● action foot-z)))))
                  (lift (if (< swing 0.0) 0.0
                            (+ (* (w 6)
                                  (max 0.0
