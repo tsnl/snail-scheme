@@ -81,6 +81,7 @@
    lambda-expr?
    expr-references
    expr-children
+   with-children
    holds-yield-point?
    Data-Type
    Case
@@ -563,6 +564,32 @@
         ((Seq first rest) (list first rest))
         ((Match scrutinee clauses)
          (Cons scrutinee (map (lambda (record) (● record body)) clauses)))))
+
+    ;; The same term over other children, given in the order
+    ;; `expr-children` lists them. A pass that rebuilds every term writes
+    ;; the cases it treats specially and leaves the rest to this.
+
+    (define (with-children (term Term) (children (List Expr))) (→ Term)
+      (match term
+        ((Lit _) term)
+        ((Var _ _ _) term)
+        ((Lambda params _) (Lambda params (list-ref children 0)))
+        ((App _ _) (App (list-ref children 0) (list-tail children 1)))
+        ((If _ _ _) (If (list-ref children 0) (list-ref children 1) (list-ref children 2)))
+        ((Let name _ _) (Let name (list-ref children 0) (list-ref children 1)))
+        ((Yield-Let name _ after)
+         (Yield-Let name (list-ref children 0) (after-with-body after (list-ref children 1))))
+        ((Seq _ _) (Seq (list-ref children 0) (list-ref children 1)))
+        ((Match _ clauses)
+         (Match (list-ref children 0)
+                (map (lambda (pair)
+                       (new Clause (pattern (● (● pair first) pattern)) (body (● pair second))))
+                     (zip clauses (list-tail children 1)))))))
+
+    (define (after-with-body (after After-Call) (body Expr)) (→ After-Call)
+      (match after
+        ((Unwind _) (Unwind body))
+        ((Resume-At routine) (Resume-At (Resume-Routine-body-set routine body)))))
 
     ;; Whether a yield inside `expr` can leave it: it holds a binding that
     ;; preparation marked. A lambda's body runs as a function of its own.
