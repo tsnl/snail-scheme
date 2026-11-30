@@ -131,8 +131,8 @@
 
 ;; The script built, then this process, replaced by its program on Node:
 ;; the package's own entry, as `node main.mjs` runs it, with the GPU host
-;; its package holds and the mode it was built in. A page has nothing to
-;; run here, so it is refused before it is built.
+;; its package holds. A page has nothing to run here, so it is refused
+;; before it is built.
 
 (define (run-script (processes Processes) (fs Fs) (clock Clock) (job Script-Job)) (→ Unit)
   (let ((tools (● job tools)))

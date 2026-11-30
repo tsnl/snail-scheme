@@ -45,7 +45,7 @@ function exiting(wasi) {
   return {getImportObject: () => imports, initialize: instance => wasi.initialize(instance)};
 }
 
-async function run(filename, arguments_, options) {
+async function run(filename, arguments_) {
   const freshWasi = () => exiting(new WASI({version: 'preview1', args: [filename, ...arguments_],
     env: {...process.env, SNAIL_CWD: process.cwd()}, preopens: {'/': '/'}}));
   const wasi = freshWasi();
@@ -64,7 +64,7 @@ async function run(filename, arguments_, options) {
                 'snail.runtime.native.socket': socketImports(() => program, tasks, tcp, udp),
                 'snail.runtime.native.process': processImports(() => program, tasks, processes, termination),
                 'snail.runtime.native.web': webImports(tasks),
-                'snail.runtime.gpu': nodeGpu(() => program, tasks, options).imports};
+                'snail.runtime.gpu': nodeGpu(() => program, tasks).imports};
   // A task waiting on a timer or a ticket is live work even when no OS
   // handle keeps Node alive.
   const keepAlive = setInterval(() => {}, 60_000);
@@ -108,15 +108,13 @@ async function loadProgram(filename, wasi, host, tasks) {
 // V8's default stack suits it; a larger young generation, which a caller
 // may give with --max-semi-space-size, helps only a program that copies
 // long lists. A run that ends without a status failed in its host.
-// `options.release` says the program is a release build's, whose GPU
-// device runs its shaders unchecked (gpu.mjs).
-export async function start(filename, arguments_, options = {}) {
+export async function start(filename, arguments_) {
   process.exitCode = 2;
   try {
     if (!filename) throw new Error('usage: run-snail.mjs MODULE.wasm [ARGUMENT ...]');
     const trace = process.env.SNAIL_TRACE;
     if (trace) startTrace();
-    process.exitCode = await run(filename, arguments_, options);
+    process.exitCode = await run(filename, arguments_);
     if (trace) await writeFile(trace, await traceFile());
   } catch (error) {
     console.error(`snail: ${error instanceof Error ? error.message : String(error)}`);
