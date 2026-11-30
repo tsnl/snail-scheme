@@ -352,7 +352,8 @@ of its own (`scripts/build-gpu`, `build/native-gpu`), and a Node build of
 a program that may ask for a device ships it in its package as
 `host/native/snail-scheme-gpu.node`
 ([a Node package](../snail-scheme/workspaces.md#a-node-package)), so the
-package runs on machines of the builder's system and architecture. It
+package runs on machines of the builder's system and architecture, which
+its `package.json` names in `os` and `cpu`. It
 loads at the program's first `request-device`, so a program that never
 asks for a device needs none. On Linux, wgpu reaches the GPU through
 Vulkan, opening the loader by name, and the loader finds the system's

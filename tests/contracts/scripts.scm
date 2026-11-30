@@ -100,6 +100,9 @@
                  "a program that may ask for a device depends on the repository's @napi-rs/canvas")
     (expect (member? "snail-scheme-gpu.node" (files c (string-append output "/host/native")))
             "and holds the GPU host built for this machine")
+    (expect (and (one-name? (member-of (manifest c output) "os"))
+                 (one-name? (member-of (manifest c output) "cpu")))
+            "and names the system and architecture it was built for")
     (expect-text (● (node c (list (string-append output "/main.mjs")) workspace) stdout)
                  "no device asked for\n"
                  "and runs without it until it asks")))
@@ -184,6 +187,12 @@
 
 (define (field (name String) (value Json)) (→ (Pair String Json))
   (Pair name value))
+
+;; A package.json field of one name, as its os and cpu are.
+(define (one-name? (json Json)) (→ Bool)
+  (match json
+    ((Json-Array (Cons (Json-String _) (Nil))) #t)
+    (_ #f)))
 
 (define (member-of (json Json) (name String)) (→ Json)
   (match json

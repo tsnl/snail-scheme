@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the GPU host's Node addon, crates/snail-scheme-gpu, for this
-# machine, and copy it to DESTINATION. The caller owns TARGET, the Cargo
+# machine, copy it to DESTINATION, and print the machine's system and
+# architecture as Node names them, such as `linux x64`. The caller owns TARGET, the Cargo
 # target directory, so Cargo caches and locks the build there.
 set -eu
 target=$1
@@ -11,10 +12,30 @@ cd "$(dirname "$0")/.."
 unset RUSTUP_TOOLCHAIN
 "${CARGO:-cargo}" build --locked --quiet --release \
   --manifest-path crates/snail-scheme-gpu/Cargo.toml --target-dir "$target"
+# Node's names for the system and architecture the addon is built for,
+# as a package's os and cpu fields take them: rustc's own, since Cargo
+# builds for it.
+platform() {
+  host=$("${RUSTC:-rustc}" -vV | sed -n 's/^host: //p')
+  case $host in
+    x86_64-*) cpu=x64 ;;
+    aarch64-*) cpu=arm64 ;;
+    *) cpu=${host%%-*} ;;
+  esac
+  case $host in
+    *-linux-*) os=linux ;;
+    *-apple-darwin) os=darwin ;;
+    *-windows-*) os=win32 ;;
+    *) os=${host#*-*-} ;;
+  esac
+  echo "$os $cpu"
+}
 # Cargo names a library for its system; Node loads any of them as .node.
+# The platform goes to standard output, for the builder.
 for built in "$target/release/libsnail_scheme_gpu.so" "$target/release/libsnail_scheme_gpu.dylib"; do
   if [ -f "$built" ]; then
     cp "$built" "$destination"
+    platform
     exit 0
   fi
 done

@@ -186,6 +186,9 @@ the caller's, as often as it likes; `write-param`, `read-param` and
 - **Sharing params**: `lower-with` and `given-by` lower programs that take
   turns on one set of params, as a training step and densification do, and
   `stash-params` and `unstash-params` carry them into a larger program.
+  A `Given` also sets how lowering sweeps a node's candidate kernels
+  (`Given-sweep-set`, `default-sweep`, `Given-candidate-set`;
+  [matrix products](../graphics/tensors.md#matrix-products)).
   `profile-program` times each step alone, and `program-memory` totals the
   bytes its buffers take, by use.
 
