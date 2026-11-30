@@ -72,13 +72,12 @@
 (expose result-bytes "result-bytes")
 (expose inspect-bytes "inspect-bytes")
 
-;; A concrete inferred entry needs no handwritten export signature.
-;; Application scaffolding relies on the same ordinary rule.
-(define inferred-entry
-  (lambda (checkpoint value)
-    (set! (● checkpoint value) (new State (value (ann value I64))))
-    (state checkpoint)))
-(expose inferred-entry "inferred")
+;; An entry that writes what the host holds: the host sees the change
+;; through the reference it kept.
+(define (replace (checkpoint Checkpoint) (value I64)) (→ State)
+  (set! (● checkpoint value) (new State (value value)))
+  (state checkpoint))
+(expose replace "replace")
 
 ;; A library's function, handed the target's clock.
 (expose later "later")

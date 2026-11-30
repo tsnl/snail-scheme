@@ -618,18 +618,17 @@
     (define (writer-name (case Case) (index I64)) (→ String)
       (string-append "%set:" (● case name) "-" (● (list-ref (● case fields) index) name)))
 
-    ;; What a unique value name denotes. A definition's scheme is its
-    ;; signature's, or none until it is inferred, and `signature` is where
-    ;; its typed header was written. Every definition is a function. An
-    ;; instance method has its class method's scheme and no signature of
-    ;; its own; a program never names one directly. A record's fields
+    ;; What a unique value name denotes, each with its scheme. A definition
+    ;; states its type where it is written, so its scheme is its
+    ;; signature's; nothing is inferred for a top-level name. Every
+    ;; definition is a function. An instance method has its class method's
+    ;; scheme; a program never names one directly. A record's fields
     ;; are read through accessors, written through writers and replaced
     ;; through replacers, which alone have a source name; an enum's fields
     ;; are read by match.
     (enum Value
       (Defined
-        ((scheme (Option Scheme))
-         (signature (Option Loc))))
+        ((scheme Scheme)))
       (Constructor
        ((case Case)
         (scheme Scheme)))
@@ -654,19 +653,16 @@
        ((import Import)
         (scheme Scheme))))
 
-    ;; The declared scheme of a value; a definition without a signature has
-    ;; none until it is inferred.
-
-    (define (value-scheme (value Value)) (→ (Option Scheme))
+    (define (value-scheme (value Value)) (→ Scheme)
       (match value
-        ((Defined scheme _) scheme)
-        ((Constructor _ scheme) (Some scheme))
-        ((Accessor _ _ scheme) (Some scheme))
-        ((Writer _ _ scheme) (Some scheme))
-        ((Replacer _ _ scheme) (Some scheme))
-        ((Method _ scheme) (Some scheme))
-        ((Primitive scheme) (Some scheme))
-        ((Foreign _ scheme) (Some scheme))))
+        ((Defined scheme) scheme)
+        ((Constructor _ scheme) scheme)
+        ((Accessor _ _ scheme) scheme)
+        ((Writer _ _ scheme) scheme)
+        ((Replacer _ _ scheme) scheme)
+        ((Method _ scheme) scheme)
+        ((Primitive scheme) scheme)
+        ((Foreign _ scheme) scheme)))
 
     ;; Definitions contain functions. Entry names the root program's
     ;; optional main, and `start`, what the host calls: main itself, or the

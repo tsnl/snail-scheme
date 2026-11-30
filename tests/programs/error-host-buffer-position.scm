@@ -5,7 +5,6 @@
 ;; so a host function may take one only last.
 (extern greet "snail.test" "greet" (Fn String I64 → Unit))
 
-(define main
-  (lambda ()
-    (greet "hello" 1)
-    (unit)))
+(define (main) (→ Unit)
+  (greet "hello" 1)
+  (unit))

@@ -6,7 +6,6 @@
   ((x I64)
    (y I64)))
 
-(define main
-  (lambda ()
-    (● (new Point (x 1) (y 2)) z)
-    (unit)))
+(define (main) (→ Unit)
+  (● (new Point (x 1) (y 2)) z)
+  (unit))

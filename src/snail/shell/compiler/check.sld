@@ -1,11 +1,13 @@
-;; Hindley-Milner checking with typeclass evidence. Each
-;; expression is rebuilt with its type; each variable records the type
-;; arguments and the evidence of its instantiation, so later passes never
-;; repeat inference or instance selection.
+;; Type checking with typeclass evidence. Every top-level definition
+;; states its type, so each is checked alone against it, and inference
+;; only fills in what a body leaves unwritten: its locals, its lambdas and
+;; the types its calls take. Each expression is rebuilt with its type; each
+;; variable records the type arguments and the evidence of its
+;; instantiation, so later passes never repeat inference or instance
+;; selection.
 (define-library (snail shell compiler check)
   (export
    Typed
-   definition-scheme
    check-program)
   (import
    (snail core base)
@@ -27,10 +29,8 @@
        (resolving (List Constraint))
        (counter I64)
        (solution Solution)
-       (schemes (Table Scheme))
        (wanted (List Wanted))
-       (waiting (List Projection))
-       (open (List String))))
+       (waiting (List Projection))))
 
     ;; A sub-check that ran under its own scope, resumed in the caller's:
     ;; everything it learned stays, every scoped field is the caller's again.
@@ -44,17 +44,16 @@
            (resolving (● outer resolving))
            (counter (● inner counter))
            (solution (● inner solution))
-           (schemes (● inner schemes))
            (wanted (● inner wanted))
-           (waiting (● inner waiting))
-           (open (● inner open))))
+           (waiting (● inner waiting))))
 
     ;; What checking has learned: each metavariable's identity to the type it
     ;; stands for, each evidence hole's to its evidence, and each field
     ;; selection's to the field it selects. A `Type` and an
     ;; `Expr` are plain data, so reading one means reading it through a
-    ;; solution. `check-library` allocates one, refines it, and zonks it away
-    ;; before returning, so neither it nor a metavariable outlives the call.
+    ;; solution. `check-definition` allocates one, refines it, and zonks it
+    ;; away before returning, so neither it nor a metavariable outlives the
+    ;; definition.
     (record Solution
       ((types (Table Type))
        (evidence (Table Evidence))
@@ -106,17 +105,11 @@
         (type Type)
         (loc Loc))))
 
-    ;; The checker's output: typed items in program order and every
-    ;; definition's scheme.
+    ;; The checker's output: the program and its items, typed, in program
+    ;; order.
     (record Typed
       ((program Program)
-       (items (List Item))
-       (schemes (Table Scheme))))
-
-    (define (definition-scheme (typed Typed) (name String)) (→ Scheme)
-      (match (table-ref (● typed schemes) name)
-        ((Some scheme) scheme)
-        ((None) (panic (string-append "internal error: no scheme for " name)))))
+       (items (List Item))))
 
     (define (solution (ck Checker)) (→ Solution)
       (● ck solution))
@@ -283,16 +276,10 @@
                          (new Pair (first (new Pair (first var) (second meta))) (second ck))))
             vars))
 
-    (define (global-scheme (ck Checker) (name String)) (→ (Option Scheme))
-      (match (table-ref (● ck schemes) name)
-        ((Some scheme) (Some scheme))
-        ((None)
-         (match (program-value (● ck program) name)
-           ((Some value)
-            (match (value-scheme value)
-              ((Some scheme) (Some scheme))
-              ((None) (None))))
-           ((None) (None))))))
+    (define (global-scheme (program Program) (name String)) (→ (Option Scheme))
+      (match (program-value program name)
+        ((Some value) (Some (value-scheme value)))
+        ((None) (None))))
 
     ;; Names are unique, so a local's type is in scope exactly where its
     ;; binding form passes the extended checker.
@@ -305,9 +292,6 @@
                  ck
                  (zip names types)))
 
-    (define (set-scheme (ck Checker) (name String) (scheme Scheme)) (→ Checker)
-      (Checker-schemes-set ck (table-set (● ck schemes) name scheme)))
-
     (define (variable-type (ck Checker) (name String) (loc Loc))
       (→ (Pair Instantiated Checker))
       (match (table-ref (● ck locals) name)
@@ -316,7 +300,7 @@
            (first (new Instantiated (type local) (types (Nil)) (evidence (Nil))))
            (second ck)))
         ((None)
-         (match (global-scheme ck name)
+         (match (global-scheme (● ck program) name)
            ((Some scheme) (instantiate ck scheme loc))
            ((None) (compile-error loc (string-append "internal error: no type for " name)))))))
 
@@ -883,9 +867,8 @@
                      (first projection)
                      (second (improve-types (wait-for-field ck projection)))))))
 
-    ;; Until its receiver's type is known, a selection keeps the types it
-    ;; mentions from being generalized; once it reads its field, it is
-    ;; ordinary inference and keeps nothing.
+    ;; Until its receiver's type is known, a selection waits; once it reads
+    ;; its field, it is ordinary inference and keeps nothing.
 
     (define (wait-for-field (ck Checker) (projection Projection)) (→ Checker)
       (Checker-waiting-set ck (Cons projection (● ck waiting))))
@@ -948,10 +931,11 @@
 
     ;; ---- Solving ----
 
-    ;; Runs once, after every item is checked: literals whose type nothing
-    ;; determined default to F64 or I64, every literal is range-checked, and
-    ;; every class constraint is solved with the givens it arose under.
-    ;; Field types are improved before and after literal defaulting.
+    ;; Runs once for a definition, after its body is checked: literals whose
+    ;; type nothing determined default to F64 or I64, every literal is
+    ;; range-checked, and every class constraint is solved with the givens
+    ;; it arose under. Field types are improved before and after literal
+    ;; defaulting.
 
     (define (solve-wanted (ck Checker)) (→ Checker)
       (let ((wanted (reverse (● ck wanted))))
@@ -1272,175 +1256,38 @@
 
     ;; ---- Definitions ----
 
-    ;; An unannotated group of mutually recursive definitions is inferred
-    ;; together and generalized over the obligations it raised, which it
-    ;; collects apart from the library's and then adds to them. Typed
-    ;; function headers are checked directly.
+    ;; A definition is checked against the type it states: its variables are
+    ;; rigid and its constraints are given, so a mismatch is reported where
+    ;; it occurs. Its obligations are then solved and its types zonked, and
+    ;; nothing of the checker is left for the next definition.
 
-    (define (check-group (ck Checker) (definitions (List Definition)))
-      (→ (Pair (List Definition) Checker))
-      (let ((outer (● ck wanted)))
-        (threading ck ((then (Checker-wanted-set (Nil)))
-                       (then (provisional-schemes definitions))
-                       (values (each infer-definition definitions))
-                       (then (improve-types))
-                       (then (generalize definitions (● ck wanted))))
-                   (new Pair
-                     (first
-                      (map (lambda (pair) (Definition-value-set (● pair first) (● pair second)))
-                           (zip definitions values)))
-                     (second
-                      (Checker-open-set (Checker-wanted-set ck (append (● ck wanted) outer))
-                                        (append (definition-names definitions)
-                                                (● ck open))))))))
-
-    (define (definition-names (definitions (List Definition))) (→ (List String))
-      (map (lambda (definition) (● definition name)) definitions))
-
-    ;; Each definition in the group starts with a monomorphic metavariable, so
-    ;; the group's members can refer to one another while it is inferred.
-
-    (define (provisional-schemes (ck Checker) (definitions (List Definition))) (→ Checker)
-      (fold-left (lambda (ck definition)
-                   (threading ck ((type (local-placeholder (● definition value))))
-                              (set-scheme ck (● definition name) (mono-scheme type))))
-                 ck definitions))
-
-    ;; An inferred definition, checked against its recursive placeholder.
-
-    (define (infer-definition (ck Checker) (definition Definition))
-      (→ (Pair Expr Checker))
-      (check-result ck (● definition value) (scheme-type ck (● definition name))))
-
-    (define (scheme-type (ck Checker) (name String)) (→ Type)
-      (match (table-ref (● ck schemes) name)
-        ((Some scheme) (● scheme type))
+    (define (check-definition (program Program) (name String) (value Expr)) (→ Expr)
+      (match (global-scheme program name)
+        ((Some scheme)
+         (let ((ck (with-givens (new-checker program) scheme)))
+           (threading ck ((then (want-closed-requirements scheme (● value loc)))
+                          (checked (check-result value (● scheme type)))
+                          (then (solve-wanted)))
+                      (let ((typed (zonk-expr (solution ck) checked)))
+                        (fail-if-found (dropped-results (Nil) typed))
+                        typed))))
         ((None) (panic (string-append "internal error: no scheme for " name)))))
 
-    ;; A metavariable becomes a quantified variable (`t1`, `t2`, ...) unless
-    ;; something that outlives the group still mentions it: another
-    ;; definition's type, a constraint of this group, a field selection
-    ;; still waiting for its receiver, or a top-level value.
+    (define (new-checker (program Program)) (→ Checker)
+      (new Checker (program program)
+           (locals (empty-table))
+           (givens (Nil))
+           (resolving (Nil))
+           (counter 0)
+           (solution empty-solution)
+           (wanted (Nil))
+           (waiting (Nil))))
 
-    (define (generalize (ck Checker)
-                        (definitions (List Definition))
-                        (wanted (List Wanted)))
-      (→ Checker)
-      (let* ((fixed (map meta-id
-                         (concatenate
-                          (list (scheme-metas ck (● ck open))
-                                (concatenate (map (lambda (want) (wanted-metas (solution ck) want))
-                                                  wanted))
-                                (waiting-metas ck)
-                                (value-metas ck definitions)))))
-             (metas (filter (lambda (meta) (not (member? (meta-id meta) fixed)))
-                            (delete-duplicates same-meta?
-                                               (scheme-metas ck (definition-names definitions)))))
-             (names (map (lambda (index) (string-append "t" (i64->string (+ index 1))))
-                         (iota (length metas))))
-             ;; Generalization binds a metavariable to a quantified name, like
-             ;; any other solution; nothing distinguishes the two afterwards.
-             (bound (fold-left (lambda (ck pair)
-                                 (bind-solved ck (● pair first) (T-Rigid (● pair second))))
-                               ck (zip metas names))))
-        (fold-left (lambda (ck name)
-                     (set-scheme ck name (new Scheme
-                                           (vars names)
-                                           (constraints (Nil))
-                                           (type
-                                            (resolve-type (solution ck) (scheme-type ck name))))))
-                   bound (definition-names definitions))))
+    ;; A generic definition is given its own requirements; one that
+    ;; quantifies nothing must meet them like any other obligation.
 
-    ;; A top-level value is kept in one slot, so it has one type: what its
-    ;; initializer leaves open, as the element of an empty list, its uses
-    ;; in its library decide together.
-
-    (define (value-metas (ck Checker) (definitions (List Definition))) (→ (List Type))
-      (scheme-metas ck (definition-names (filter (lambda (definition)
-                                                   (match (value-loc (● definition value))
-                                                     ((Some _) #t)
-                                                     ((None) #f)))
-                                                 definitions))))
-
-    ;; The metavariables the current schemes of `names` mention.
-
-    (define (scheme-metas (ck Checker) (names (List String))) (→ (List Type))
-      (concatenate (map (lambda (name) (free-metas (solution ck) (scheme-type ck name))) names)))
-
-    ;; Where a value's definition is, if `value` is one as the expander
-    ;; writes it.
-
-    (define (value-loc (value Expr)) (→ (Option Loc))
-      (match value
-        ((Expr (App (Expr (Var "prim:cached-thunk" _ _) _ _) _) _ loc) (Some loc))
-        (_ (None))))
-
-    ;; An importer's use never decides a type, so an inferred value's is
-    ;; known once its library is solved. One that states its type has no
-    ;; inferred scheme.
-
-    (define (check-value-types (ck Checker) (items (List Item))) (→ Unit)
-      (for-each (lambda (item)
-                  (match item
-                    ((Define name value)
-                     (match (new Pair
-                              (first (value-loc value))
-                              (second (table-ref (● ck schemes) name)))
-                       ((Pair (Some loc) (Some scheme))
-                        (when (has-meta? (solution ck) (● scheme type))
-                          (compile-error loc
-                                         "nothing decides this value's type; state it with (→ Type)")))
-                       (_ (unit))))
-                    (_ (unit))))
-                items))
-
-    (define (meta-id (meta Type)) (→ I64)
-      (match meta
-        ((T-Var id) id)
-        (_ -1)))
-
-    (define (waiting-metas (ck Checker)) (→ (List Type))
-      (concatenate (map (lambda (projection)
-                          (append (free-metas (solution ck) (● projection record type))
-                                  (free-metas (solution ck) (● projection result))))
-                        (● ck waiting))))
-
-    (define (wanted-metas (solution Solution) (want Wanted)) (→ (List Type))
-      (match want
-        ((Want-Class constraint _ _ _)
-         (concatenate
-          (map (lambda (type) (free-metas solution type)) (● constraint types))))
-        ((Want-Literal _ type _) (free-metas solution type))))
-
-    (define (free-metas (solution Solution) (type Type)) (→ (List Type))
-      (let ((type (prune solution type)))
-        (match type
-          ((T-Var _) (list type))
-          ((T-Con _ args) (concatenate (map (lambda (arg) (free-metas solution arg)) args)))
-          ((T-Fun params result)
-           (append (concatenate (map (lambda (param) (free-metas solution param)) params))
-                   (free-metas solution result)))
-          (_ (Nil)))))
-
-    ;; A signature's variables are rigid and its constraints are given. A
-    ;; function is checked against it directly, so a mismatch is reported
-    ;; where it occurs. The givens are scope: they hold while this
-    ;; definition is checked and no longer.
-
-    (define (check-annotated (ck Checker) (definition Definition) (scheme Scheme))
-      (→ (Pair Item Checker))
-      (within ck
-              (lambda (ck)
-                (let ((value (● definition value))
-                      (ck (Checker-givens-set ck
-                                              (if (null? (● scheme vars))
-                                                  (Nil)
-                                                  (● scheme constraints)))))
-                  (threading ck ((then (want-closed-requirements scheme (● value loc)))
-                                 (checked (check-result value (● scheme type))))
-                             (new Pair
-                               (first (Define (● definition name) checked))
-                               (second ck)))))))
+    (define (with-givens (ck Checker) (scheme Scheme)) (→ Checker)
+      (Checker-givens-set ck (if (null? (● scheme vars)) (Nil) (● scheme constraints))))
 
     (define (want-closed-requirements (ck Checker) (scheme Scheme) (loc Loc)) (→ Checker)
       (if (null? (● scheme vars))
@@ -1454,209 +1301,71 @@
     ;; provides, which `start` supplies; a main that is its own start has
     ;; no target to ask.
 
-    (define (check-entry (ck Checker) (name String) (start String) (loc Loc)) (→ Unit)
-      (match (global-scheme ck name)
-        ((Some (Scheme (Nil) (Nil) type))
-         (match (resolve-type (solution ck) type)
-           ((T-Fun params (T-Con "Unit" (Nil)))
-            (when (and (string=? name start) (not (null? params)))
-              (compile-error loc "main asks for capabilities, and this build has no target")))
-           ;; A target's `finish` takes what a main of this kind answers.
-           ((T-Fun _ (T-Con "snail.core.base:Result" (Cons (T-Con "Unit" (Nil)) _)))
-            (when (string=? name start)
-              (compile-error loc "main answers a Result, and this build has no target")))
-           (_ (compile-error loc "main must be a function returning Unit or a Result of Unit"))))
+    (define (check-entry (program Program) (name String) (start String) (loc Loc)) (→ Unit)
+      (match (global-scheme program name)
+        ((Some (Scheme (Nil) (Nil) (T-Fun params (T-Con "Unit" (Nil)))))
+         (when (and (string=? name start) (not (null? params)))
+           (compile-error loc "main asks for capabilities, and this build has no target")))
+        ;; A target's `finish` takes what a main of this kind answers.
+        ((Some (Scheme (Nil)
+                       (Nil)
+                       (T-Fun _ (T-Con "snail.core.base:Result" (Cons (T-Con "Unit" (Nil)) _)))))
+         (when (string=? name start)
+           (compile-error loc "main answers a Result, and this build has no target")))
+        ((Some (Scheme (Nil) (Nil) _))
+         (compile-error loc "main must be a function returning Unit or a Result of Unit"))
         (_ (compile-error loc "main must be a monomorphic function returning Unit"))))
 
     ;; The host may retain values, holding managed references opaquely. The
     ;; trusted host respects `snail-scheme` types. What is exposed is a
     ;; definition's code: a foreign function or a constructor has none.
 
-    (define (check-exposed (ck Checker) (name String) (loc Loc))
-      (→ Unit)
-      (match (program-value (● ck program) name)
-        ((Some (Defined _ _)) (unit))
-        (_ (compile-error loc "an exposed function must be defined")))
-      (match (global-scheme ck name)
-        ((Some (Scheme (Nil) (Nil) type))
-         (match (resolve-type (solution ck) type)
-           ((T-Fun _ _) (unit))
-           (_ (compile-error loc "an exposed function must be a monomorphic function"))))
-        (_ (compile-error loc "an exposed function must be a monomorphic function"))))
+    (define (check-exposed (program Program) (name String) (loc Loc)) (→ Unit)
+      (match (program-value program name)
+        ((Some (Defined (Scheme (Nil) (Nil) (T-Fun _ _)))) (unit))
+        ((Some (Defined _))
+         (compile-error loc "an exposed function must be a monomorphic function"))
+        (_ (compile-error loc "an exposed function must be defined"))))
 
     ;; ---- Programs ----
 
-    ;; A program is checked a library at a time, in program order, so each
-    ;; library's types are settled within it, as they must be when libraries
-    ;; are compiled apart: an unannotated value takes its type from its own
-    ;; library, never from a library that imports it.
+    ;; Each item is checked on its own, and one that fails stops nothing
+    ;; else: a definition's users need only its stated type. So one compile
+    ;; reports what every item found, in program order, and a program with
+    ;; none is typed.
 
     (define (check-program (program Program)) (→ Typed)
-      (let loop ((libraries (library-items program (program-items program)))
-                 (items (Nil))
-                 (schemes (empty-table)))
-        (match libraries
-          ((Cons library rest)
-           (let ((typed (check-library program schemes (● library second))))
-             (loop rest (append items (● typed items)) (● typed schemes))))
-          ((Nil) (new Typed (program program) (items items) (schemes schemes))))))
+      (let ((checked (map (lambda (item) (recovering (lambda () (check-item program item))))
+                          (program-items program))))
+        (fail-if-found (concatenate (map item-diagnostics checked)))
+        (new Typed (program program) (items (map checked-item checked)))))
 
-    ;; One library's items, checked after the libraries before it: `schemes`
-    ;; holds their definitions' schemes, and the result holds those and the
-    ;; new ones. Unannotated definitions are checked first, in dependency
-    ;; order; then annotated definitions and statements, which only need
-    ;; schemes. Then every constraint is solved and every type zonked.
-
-    (define (new-checker (program Program) (schemes (Table Scheme))) (→ Checker)
-      (new Checker (program program)
-           (locals (empty-table))
-           (givens (Nil))
-           (resolving (Nil))
-           (counter 0)
-           (solution empty-solution)
-           (schemes schemes)
-           (wanted (Nil))
-           (waiting (Nil))
-           (open (Nil))))
-
-    (define (check-library (program Program) (schemes (Table Scheme)) (items (List Item)))
-      (→ Typed)
-      (let ((ck (new-checker program schemes)))
-        (threading ck ((typed (check-items items))
-                       (then (solve-wanted)))
-                   (check-value-types ck items)
-                   (check-exposures ck items)
-                   (let ((zonked (map (lambda (item) (zonk-item (solution ck) item)) typed)))
-                     (check-kept-results zonked)
-                     (new Typed
-                       (program program)
-                       (items zonked)
-                       (schemes (final-schemes ck items)))))))
-
-    (define (check-exposures (ck Checker) (items (List Item))) (→ Unit)
-      (for-each (lambda (item)
-                  (match item
-                    ((Expose name _ loc) (check-exposed ck name loc))
-                    ((Entry name start loc) (check-entry ck name start loc))
-                    (_ (unit))))
-                items))
-
-    ;; Checks the definitions without signatures, a group at a time in
-    ;; dependency order, then every item with the groups' results by name.
-    ;; A group that fails defines names whose users go unchecked; a
-    ;; definition with a signature fails nothing else, since its users
-    ;; need only that. A library whose items failed stops with what each
-    ;; one found, in source order, before its constraints are solved: a
-    ;; constraint of an item that checked may mention a type a failed one
-    ;; would have decided, and would report an ambiguity that fixing the
-    ;; first error removes. So an instance error shows once the type errors
-    ;; are gone.
-
-    (define (check-items (ck Checker) (items (List Item)))
-      (→ (Pair (List Item) Checker))
-      (let* ((groups (each-recovered
-                      (new Recovered (checker ck) (values (Nil)) (found (Nil)) (failed (Nil)))
-                      group-references
-                      definition-names
-                      check-group
-                      (unannotated-groups ck items)))
-             (results (fold-left (lambda (results definition)
-                                   (table-set results (● definition name) (● definition value)))
-                                 (empty-table) (concatenate (● groups values))))
-             (checked (each-recovered (new Recovered (checker (● groups checker))
-                                           (values (Nil))
-                                           (found (● groups found))
-                                           (failed (● groups failed)))
-                                      item-references
-                                      (lambda (item) (Nil))
-                                      (lambda (ck item) (check-item ck results item))
-                                      items)))
-        (fail-if-found (in-source-order (● checked found)))
-        (new Pair (first (● checked values)) (second (● checked checker)))))
-
-    (define (group-references (definitions (List Definition))) (→ (List String))
-      (concatenate (map (lambda (definition) (expr-references (● definition value))) definitions)))
-
-    ;; A definition refers to itself too, so one whose group failed is
-    ;; not checked again.
-
-    (define (item-references (item Item)) (→ (List String))
+    (define (check-item (program Program) (item Item)) (→ Item)
       (match item
-        ((Define name value) (Cons name (expr-references value)))
-        ((Expose name _ _) (list name))
-        ((Entry name start _) (list name start))))
+        ((Define name value) (Define name (check-definition program name value)))
+        ((Expose name _ loc)
+         (check-exposed program name loc)
+         item)
+        ((Entry name start loc)
+         (check-entry program name start loc)
+         item)))
 
-    (define (unannotated-groups (ck Checker) (items (List Item))) (→ (List (List Definition)))
-      (definition-groups
-        (concatenate (map (lambda (item)
-                            (match item
-                              ((Define name value)
-                               (match (annotated-scheme (● ck program) name)
-                                 ((None) (list (new Definition (name name) (value value))))
-                                 ((Some _) (Nil))))
-                              (_ (Nil))))
-                          items))))
+    (define (item-diagnostics (checked (Result Item Diagnostics))) (→ (List Source-Diagnostic))
+      (match checked
+        ((Ok _) (Nil))
+        ((Err found) (diagnostics->list found))))
 
-    (define (check-item (ck Checker) (results (Table Expr)) (item Item))
-      (→ (Pair Item Checker))
-      (match item
-        ((Define name value)
-         (match (table-ref results name)
-           ((Some checked) (new Pair (first (Define name checked)) (second ck)))
-           ((None)
-            (match (annotated-scheme (● ck program) name)
-              ((Some scheme) (check-annotated ck (new Definition (name name) (value value)) scheme))
-              ((None) (panic "internal error: unchecked definition"))))))
-        (_ (new Pair (first item) (second ck)))))
-
-    (define (zonk-item (solution Solution) (item Item)) (→ Item)
-      (match item
-        ((Define name value) (Define name (zonk-expr solution value)))
-        (_ item)))
-
-    ;; Inferred schemes with their remaining metavariables defaulted, and the
-    ;; signatures of annotated definitions.
-
-    (define (final-schemes (ck Checker) (items (List Item))) (→ (Table Scheme))
-      (let ((defaulted (fold-left (lambda (ck name)
-                                    (match (table-ref (● ck schemes) name)
-                                      ((Some scheme)
-                                       (set-scheme ck
-                                                   name
-                                                   (new Scheme (vars (● scheme vars))
-                                                        (constraints (● scheme constraints))
-                                                        (type (zonk (solution ck)
-                                                                    (● scheme type))))))
-                                      ((None) ck)))
-                                  ck (● ck open))))
-        (● (fold-left (lambda (ck item)
-                        (match item
-                          ((Define name _)
-                           (match (annotated-scheme (● ck program) name)
-                             ((Some scheme) (set-scheme ck name scheme))
-                             ((None) ck)))
-                          (_ ck)))
-                      defaulted items) schemes)))
-
-    (define (annotated-scheme (program Program) (name String)) (→ (Option Scheme))
-      (match (program-value program name)
-        ((Some (Defined (Some scheme) _)) (Some scheme))
-        (_ (None))))
+    (define (checked-item (checked (Result Item Diagnostics))) (→ Item)
+      (match checked
+        ((Ok item) item)
+        ((Err _) (panic "internal error: a failed item outlived its diagnostics"))))
 
     ;; ---- Dropped results ----
 
     ;; A Result is an answer its caller must look at, so a body may not
     ;; drop one: a sequence's expression before its last may not be a
     ;; Result. Its types are final here, after zonking, and every drop in
-    ;; the library is reported together.
-
-    (define (check-kept-results (items (List Item))) (→ Unit)
-      (fail-if-found (fold-left (lambda (found item)
-                                  (match item
-                                    ((Define _ value) (dropped-results found value))
-                                    (_ found)))
-                                (Nil)
-                                items)))
+    ;; a definition is reported together.
 
     (define (dropped-results (found (List Source-Diagnostic)) (expr Expr))
       (→ (List Source-Diagnostic))
@@ -1674,84 +1383,6 @@
                    (_ found))
                  (expr-children expr)))
 
-    ;; ---- Recovering ----
-
-    ;; A library's items are checked past one that fails, so one compile
-    ;; reports each independent error. A failed item's step is undone: the
-    ;; checker goes on from where it was before the item, which threading
-    ;; makes exact, and records what the item found and the names it
-    ;; defines. An item that refers to one of those is not checked at all,
-    ;; since without that definition's type its errors would only echo the
-    ;; first, and the names it defines fail with it. The fold holds the
-    ;; checker, the values of the items that checked, newest first, what
-    ;; the failed ones found, and the names whose users go unchecked.
-    (record (Recovered B)
-      ((checker Checker)
-       (values (List B))
-       (found (List Source-Diagnostic))
-       (failed (List String))))
-
-    ;; `step` over each item, as `each` does, past the items that fail.
-    ;; `references` and `names` say what an item refers to and defines.
-
-    (define (each-recovered (start (Recovered B))
-                            (references (Fn A → (List String)))
-                            (names (Fn A → (List String)))
-                            (step (Fn Checker A → (Pair B Checker)))
-                            (items (List A)))
-      (→ (Recovered B))
-      (∀ (A B))
-      (let ((done (fold-left (lambda (done item) (recover done references names step item))
-                             start
-                             items)))
-        (Recovered-values-set done (reverse (● done values)))))
-
-    (define (recover (done (Recovered B))
-                     (references (Fn A → (List String)))
-                     (names (Fn A → (List String)))
-                     (step (Fn Checker A → (Pair B Checker)))
-                     (item A))
-      (→ (Recovered B))
-      (∀ (A B))
-      (let ((failed (● done failed)))
-        (if (any? (lambda (name) (member? name failed)) (references item))
-            (Recovered-failed-set done (append (names item) failed))
-            (match (recovering (lambda () (step (● done checker) item)))
-              ((Ok (Pair value ck))
-               (new Recovered
-                 (checker ck)
-                 (values (Cons value (● done values)))
-                 (found (● done found))
-                 (failed failed)))
-              ((Err found)
-               (Recovered-failed-set
-                (Recovered-found-set done (append (● done found) (diagnostics->list found)))
-                (append (names item) failed)))))))
-
-    ;; ---- Dependency order ----
-
-    ;; The definitions in groups that refer to one another, each group after
-    ;; the groups it refers to. Definitions are numbered in program order.
-
-    (define (definition-groups (definitions (List Definition))) (→ (List (List Definition)))
-      (let* ((nodes (list->array definitions))
-             (numbers (fold-left (lambda (table index)
-                                   (table-set table (● (array-ref nodes index) name) index))
-                                 (empty-table) (iota (array-length nodes)))))
-        (map (lambda (component) (map (lambda (index) (array-ref nodes index)) component))
-             (strong-components
-              (array-map (lambda (definition) (definition-edges numbers definition)) nodes)))))
-
-    ;; The numbers of the definitions `definition` refers to, in order of
-    ;; first reference.
-
-    (define (definition-edges (numbers (Table I64)) (definition Definition)) (→ (List I64))
-      (fold-right (lambda (name edges)
-                    (match (table-ref numbers name)
-                      ((Some index) (Cons index edges))
-                      ((None) edges)))
-                  (Nil) (expr-references (● definition value))))
-
     )
 
   ;; ---- Tests ----
@@ -1768,7 +1399,7 @@
       (define test-check
         (lambda ()
           (let* ((i64 (T-Con "I64" (Nil)))
-                 (made (fresh-meta (new-checker empty-program (empty-table))))
+                 (made (fresh-meta (new-checker empty-program)))
                  (meta (● made first))
                  (ck (● made second))
                  (unified (unify? ck (T-Fun (list meta) i64) (T-Fun (list i64) i64))))

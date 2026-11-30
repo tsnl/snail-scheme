@@ -9,7 +9,7 @@
  (snail shell graphics pod)
  (snail shell graphics atlas))
 
-(define two-texels
+(define two-texels (→ Bytes)
   #u8(137 80
           78
           71

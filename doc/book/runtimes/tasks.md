@@ -220,11 +220,12 @@ which reads its arguments and returns at once, awaits the ticket, and
 finishes by taking the result the host built for it:
 
 ```scheme
-(define through-host
-  (lambda (start finish) (let ((id (ticket)))
+(define (through-host (start (Fn I64 → Unit)) (finish (Fn I64 → A))) (→ A)
+  (∀ (A))
+  (let ((id (ticket)))
     (start id)
     (await (list id))
-    (finish id))))
+    (finish id)))
 ```
 
 `(snail core io)`'s standard streams and files, `(snail shell socket)`,

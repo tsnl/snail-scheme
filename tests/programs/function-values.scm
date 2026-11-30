@@ -10,10 +10,8 @@
 (define (reader (cell Cell)) (→ (Fn → I64)) (lambda () (● cell value)))
 (define (even (n I64)) (→ Bool) (if (= n 0) #t (odd (- n 1))))
 (define (odd (n I64)) (→ Bool) (if (= n 0) #f (even (- n 1))))
-;; Macro-generated immediate functions can still infer their types.
-(define inferred-even (lambda (n) (if (= n 0) #t (inferred-odd (- n 1)))))
-(define inferred-odd (lambda (n) (if (= n 0) #f (inferred-even (- n 1)))))
-(define annotated (ann (lambda (n) (+ n 1)) (Fn I64 → I64)))
+;; A definition's stated type types a lambda that annotates nothing.
+(define annotated (→ (Fn I64 → I64)) (lambda (n) (+ n 1)))
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (let* ((first (make-cell))
                           (second (make-cell))
@@ -23,8 +21,7 @@
                                    (_ (write-line out (show (read)))))
                        (write-line out (show (● second value))))))
                 (_ (write-line out (show (annotated 41))))
-                (_ (write-line out (show (even 10000))))
-                (_ (write-line out (show (inferred-even 10000)))))
+                (_ (write-line out (show (even 10000)))))
     (begin
       (define local 42)
       (write-line out (show local)))))

@@ -1,5 +1,5 @@
 (import
  (snail core base))
 
-(define f
-  (lambda (x) (+ x undefined-name)))
+(define (f (x I64)) (→ I64)
+  (+ x undefined-name))

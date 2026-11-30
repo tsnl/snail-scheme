@@ -160,9 +160,7 @@ A `main` answers `Unit`, or a `(Result Unit E)`, whose `Err` the target's
 
 An exposed function of the program asks the same way: each parameter whose
 type the target provides is supplied, and the rest are the host's
-arguments (`tests/host-boundary/main.scm`). Only a signature asks: an
-exposed function whose types are inferred is called with the host's
-arguments alone. A `generate-library` recipe that needs capabilities is a
+arguments (`tests/host-boundary/main.scm`). A `generate-library` recipe that needs capabilities is a
 `lambda` over them, and its producer's `main` asks for those
 ([macros](macros.md)).
 
