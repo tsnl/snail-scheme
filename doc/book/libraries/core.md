@@ -267,12 +267,16 @@ own channel for the working directory, `SNAIL_CWD`, reads as unset.
 
 ## `(snail core table)`
 
-Immutable tables from strings to values: `empty-table`, `table-ref` (an
-`Option`), `table-set`, `table-remove`, `table-contains?`, `table-count`,
-`table-keys` and `table-values`. A table is a Patricia trie on each key's
-64-bit FNV-1a hash, after Okasaki and Gill: an update copies the path to
-one leaf and shares the rest with the table it came from, so a pass may
-keep every version it made.
+Immutable tables. An `Int-Table` is from 64-bit integers to values:
+`empty-int-table`, `int-table-ref` (an `Option`), `int-table-set` and
+`int-table-remove`. It is a Patricia trie on the key, after Okasaki and
+Gill: an update copies the path to one leaf and shares the rest with the
+table it came from, so a pass may keep every version it made. A `Table` is
+from strings to values: `empty-table`, `table-ref`, `table-set`,
+`table-remove`, `table-contains?`, `table-count`, `table-keys` and
+`table-values`. It is an `Int-Table` keyed by each string's 64-bit FNV-1a
+hash, whose leaves hold the strings that collide, so a key that is already
+an integer, as the checker's identities are, pays for no text and no hash.
 
 The order `table-keys` lists keys in is the trie's, which stage 0's tables
 on Chez do not share, so the compiler never depends on it.

@@ -28,7 +28,6 @@
    name-owner
    substitute
    substitute-constraint
-   label-union
    builtin-types
    core-keywords
    Evidence
@@ -336,22 +335,6 @@
     (define (types=? (as (List Type)) (bs (List Type))) (→ Bool)
       (and (= (length as) (length bs))
            (every? (lambda (pair) (type=? (● pair first) (● pair second))) (zip as bs))))
-
-    ;; ---- Label sets ----
-
-    ;; A set of labels is a sorted list without duplicates, so equal sets
-    ;; print alike. Preparation keeps what a call may suspend to in one.
-
-    (define (label-insert (label String) (labels (List String))) (→ (List String))
-      (match labels
-        ((Nil) (list label))
-        ((Cons first rest)
-         (cond ((= label first) labels)
-               ((< label first) (Cons label labels))
-               (else (Cons first (label-insert label rest)))))))
-
-    (define (label-union (a (List String)) (b (List String))) (→ (List String))
-      (fold-left (lambda (labels label) (label-insert label labels)) a b))
 
     ;; ---- Substitution ----
 
@@ -1061,7 +1044,6 @@
     (begin
       (define test-core
         (lambda () (expect (short-name "snail.core.base:map") "map")
-                (expect (label-union (list "b" "d") (list "c" "a" "b")) (list "a" "b" "c" "d"))
 
                 (test-type-identities)
                 (test-references)))

@@ -57,7 +57,7 @@ Three conventions run through the shell:
 | [`(snail core base)`](core.md#snail-core-base) | The prelude: forms, numbers, `Option`, `Result`, lists, arrays, strings, prompts |
 | [`(snail core task)`](core.md#snail-core-task) | Cooperative tasks, their scheduler, waits and mailboxes |
 | [`(snail core io)`](core.md#snail-core-io) | Ports, files and directories, the clock, arguments and environment |
-| [`(snail core table)`](core.md#snail-core-table) | Immutable tables from strings to values |
+| [`(snail core table)`](core.md#snail-core-table) | Immutable tables from integers and from strings to values |
 
 ### Text and data
 

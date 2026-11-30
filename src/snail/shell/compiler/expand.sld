@@ -87,7 +87,7 @@
         (binding Binding)
         (rest Env)))
       (Top
-       ((key String)
+       ((number I64)
         (imports (Table Binding)))))
 
     (define (extend (env Env) (ident Syntax) (binding Binding)) (→ Env)
@@ -129,7 +129,7 @@
     ;; What a top level binds `key` to: its own definition, or else an
     ;; import.
 
-    (define (top-binding (cx Context) (top String) (imports (Table Binding)) (key String))
+    (define (top-binding (cx Context) (top I64) (imports (Table Binding)) (key String))
       (→ (Option Binding))
       (match (table-ref (top-definitions cx top) key)
         ((Some binding) (Some binding))
@@ -218,9 +218,9 @@
        (program Program)
        (expanded (Table Expanded))
        (counter I64)
-       (scopes (Table Env))
+       (scopes (Int-Table Env))
        (scope-count I64)
-       (tops (Table (Table Binding)))
+       (tops (Int-Table (Table Binding)))
        (top-count I64)))
 
     ;; A library loaded under its own scope, resumed in the importer's:
@@ -303,9 +303,9 @@
         (program empty-program)
         (expanded (empty-table))
         (counter 0)
-        (scopes (empty-table))
+        (scopes (empty-int-table))
         (scope-count 0)
-        (tops (empty-table))
+        (tops (empty-int-table))
         (top-count 0)))
 
     (define (expanded-program (cx Context)) (→ Expanded-Program)
@@ -334,10 +334,10 @@
         (Pair number (scope-set (Context-scope-count-set cx (+ number 1)) number env))))
 
     (define (scope-set (cx Context) (number I64) (env Env)) (→ Context)
-      (Context-scopes-set cx (table-set (● cx scopes) (i64->string number) env)))
+      (Context-scopes-set cx (int-table-set (● cx scopes) number env)))
 
     (define (scope-env (cx Context) (number I64)) (→ Env)
-      (match (table-ref (● cx scopes) (i64->string number))
+      (match (int-table-ref (● cx scopes) number)
         ((Some env) env)
         ((None) (panic "internal error: unknown scope"))))
 
@@ -345,10 +345,10 @@
 
     (define (new-top (cx Context) (imports (Table Binding))) (→ (Pair Env Context))
       (let ((number (● cx top-count)))
-        (Pair (Top (i64->string number) imports) (Context-top-count-set cx (+ number 1)))))
+        (Pair (Top number imports) (Context-top-count-set cx (+ number 1)))))
 
-    (define (top-definitions (cx Context) (top String)) (→ (Table Binding))
-      (match (table-ref (● cx tops) top)
+    (define (top-definitions (cx Context) (top I64)) (→ (Table Binding))
+      (match (int-table-ref (● cx tops) top)
         ((Some definitions) definitions)
         ((None) (empty-table))))
 
@@ -364,9 +364,9 @@
                (compile-error (syntax-loc ident)
                               (string-append "duplicate top-level definition " identifier-name)))
              (Context-tops-set cx
-                               (table-set (● cx tops)
-                                          top
-                                          (table-set definitions (ident-key ident) binding)))))
+                               (int-table-set (● cx tops)
+                                              top
+                                              (table-set definitions (ident-key ident) binding)))))
           (_ (panic "internal error: not a top level")))))
 
     ;; ---- The core library ----
