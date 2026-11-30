@@ -147,7 +147,7 @@ Three conventions run through the shell:
 | --- | --- |
 | [`(snail shell compiler)`](tools.md#snail-shell-compiler) and its passes | Source to WebAssembly text, written in `snail-scheme` |
 | [`(snail shell assembler)`](tools.md#snail-shell-assembler) | WebAssembly text to a module, and static linking, in-process |
-| [`(snail shell project build)`](tools.md#snail-shell-project-build), [`(snail shell project web-app)`](tools.md#snail-shell-project-web-app) | Builds of scripts, and a page's web-app manifest |
+| [`(snail shell project build)`](tools.md#snail-shell-project-build) | Builds of scripts, their workspaces, and a page's web-app manifest |
 | [`(snail shell lsp)`](tools.md#snail-shell-lsp) | The language server |
 | [`(snail shell format)`](tools.md#snail-shell-format) | The formatter |
 | [`(snail shell highlight)`](tools.md#snail-shell-highlight) | Source text as classified tokens, for coloring |

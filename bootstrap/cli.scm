@@ -29,7 +29,7 @@
  (snail core base)
  (snail core io)
  (snail shell project build)
- (only (snail shell project workspace) workspace-directories)
+ (only (snail shell project build) workspace-directories)
  (snail shell lsp)
  (only (snail shell format) format-source format-width)
  (only (snail shell compiler driver) compile-arguments)

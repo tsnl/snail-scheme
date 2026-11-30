@@ -107,7 +107,10 @@ locations: the compiler places every generated form at the recipe
 ([generated libraries](../snail-scheme/macros.md)). `linked-files` is the
 definition of a list of files, each by a path of its own with the linked
 file it names, as a dataset's library holds them
-([datasets](datasets.md)).
+([datasets](datasets.md)), and `files-library` the library a producer
+writes to embed a build: one whose accessor links every file of the
+build's output, by its path there
+([embedding a build](../snail-scheme/workspaces.md#embedding-a-build)).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/syntax.sld)
 
