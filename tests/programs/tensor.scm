@@ -102,6 +102,63 @@
       (show-values out "bytes"
                    (bytes->values (values->bytes (list->array (list 1.5 -2.0)) (Float)) (Float))))))
 
+;; Indices of any shape, read in order: a gather by a 2 x 2 view and by a
+;; column of a wider view, which takes no copy, and a scatter by a 2 x 2.
+(define (index-shapes (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 3 2) (Float)))
+         (i (param "i" (list 2 3) (Unsigned)))
+         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))
+                                  (new Pair
+                                    (first "i")
+                                    (second (list->array (list 2.0 1.0 0.0 1.0 2.0 2.0)))))))
+         (column (gather x (narrow i 1 1 1))))
+    (result-let* ((_ (show-values out
+                                  "gather by 2x2"
+                                  (only-value (list (gather x (narrow i 1 0 2))) inputs)))
+                  (_ (show-values out "gather by a column" (only-value (list column) inputs)))
+                  (_ (show-shape out "gather by a column" column))
+                  (_ (write-line out (string-append "gather by a column: "
+                                                    (repr (length (toposort (list column))))
+                                                    " nodes"))))
+      (show-values out
+                   "scatter by 2x2"
+                   (only-value
+                    (list (scatter-add (reshape (narrow (reshape x (list 6)) 0 0 4) (list 4 1))
+                                       (reshape (narrow (reshape i (list 6)) 0 0 4) (list 2 2))
+                                       3))
+                    inputs)))))
+
+;; Conversions, quotients, rounding and shifts as WGSL computes them: a
+;; float saturates into an integer type, at the bounds a float holds; an
+;; integer quotient by zero is the dividend; a tie rounds to even; and a
+;; shift takes its amount's low five bits.
+(define (as-wgsl (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 5) (Float)))
+         (n (param "n" (list 3) (Signed)))
+         (d (param "d" (list 3) (Signed)))
+         (inputs (inputs-of
+                  (list (new Pair (first "x") (second (list->array (list -1.5 0.5 2.5 5e9 -3e9))))
+                        (new Pair (first "n") (second (list->array (list 7.0 -7.0 -7.0))))
+                        (new Pair (first "d") (second (list->array (list 0.0 2.0 0.0))))))))
+    (result-let* ((_ (show-values out
+                                  "u32 of floats"
+                                  (only-value (list (convert x (Unsigned))) inputs)))
+                  (_ (show-values out
+                                  "i32 of floats"
+                                  (only-value (list (convert x (Signed))) inputs)))
+                  (_ (show-values out "i32 quotients" (only-value (list (/ n d)) inputs)))
+                  (_ (show-values out "rounded" (only-value (list (round x)) inputs)))
+                  (_ (show-values out
+                                  "u32 shifted left 33"
+                                  (only-value (list (binary (Shift-Left)
+                                                            (bitcast n (Unsigned))
+                                                            (fill 33.0 (Nil) (Unsigned))))
+                                              inputs))))
+      (show-values out
+                   "i32 shifted right 33"
+                   (only-value (list (binary (Shift-Right) n (fill 33.0 (Nil) (Signed))))
+                               inputs)))))
+
 ;; Floats rounded to binary16 two to a u32, low half first, and read back
 ;; by `halves`: rounding to even, the largest half, ties past it to
 ;; infinity, subnormals, and under half the smallest, zero.
@@ -324,6 +381,60 @@
                                  (repr (length (toposort (list loss))))
                                  " in the loss")))))
 
+;; Gradients the single rules once missed: a power at 0; the largest of
+;; tied elements, folded and reduced, whose gradient they share; a body
+;; of one pick, and of one pack into a 2 x 2 tile; and a matrix product
+;; inside a body, of tiles and of a row.
+(define (body-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 4 3) (Float)))
+         (p (param "p" (list 2 4) (Float)))
+         (q (param "q" (list 4 2 2) (Float)))
+         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5)))
+                                  (new Pair (first "p") (second (ramp 8 0.2 -0.7)))
+                                  (new Pair (first "q") (second (ramp 16 -0.1 0.8))))))
+         (column (narrow x 1 0 1))
+         (load (lambda (k tile) (Load k (Float) tile)))
+         (on (lambda (op a b tile) (Apply op (list a b) (Float) tile)))
+         (picked
+          (mapped (Apply (Pick (list 1)) (list (load 0 (list 3))) (Float) (Nil)) (list x) (list 4)))
+         (tile (mapped (Apply (Pack) (map (lambda (k) (load k (Nil))) (iota 4)) (Float) (list 2 2))
+                       (map (lambda (k) (reshape (narrow p 1 k 1) (list 2))) (iota 4))
+                       (list 2)))
+         (a (reshape p (list 2 2 2)))
+         (b (reshape (narrow (reshape q (list 16)) 0 0 8) (list 2 2 2)))
+         (tiles (mapped (on (Add) (on (Product) (load 0 (list 2 2)) (load 1 (list 2 2)) (list 2 2))
+                            (load 0 (list 2 2))
+                            (list 2 2))
+                        (list a b)
+                        (list 2)))
+         (row (mapped (on (Mul) (on (Product) (load 0 (list 2)) (load 1 (list 2 2)) (list 2))
+                          (load 0 (list 2))
+                          (list 2))
+                      (list (reshape p (list 4 2)) q)
+                      (list 4))))
+    (result-let* ((_ (show-values out
+                                  "power dx"
+                                  (only-value
+                                   (grad (sum-all (power (absolute x) (scalar 2.0))) (list x))
+                                   inputs)))
+                  (_ (check out "power dx" (sum-all (power (absolute x) (scalar 2.0))) x inputs))
+                  (_ (check out
+                            "tied fold dx"
+                            (sum-all (amax (broadcast-to column (list 4 3)) (list 1)))
+                            x
+                            inputs))
+                  (_ (check out
+                            "tied reduction dx"
+                            (sum-all (amax (broadcast-to column (list 4 20)) (list 1)))
+                            x
+                            inputs))
+                  (_ (check out "one pick dx" (sum-all (square picked)) x inputs))
+                  (_ (check out "one 2x2 pack dp" (sum-all (square tile)) p inputs))
+                  (_ (check out "product in a body dp" (sum-all (square tiles)) p inputs))
+                  (_ (check out "product in a body dq" (sum-all (square tiles)) q inputs))
+                  (_ (check out "row product in a body dp" (sum-all (square row)) p inputs)))
+      (check out "row product in a body dq" (sum-all (square row)) q inputs))))
+
 ;; ---- Fusion ----
 
 ;; A fused graph computes exactly what it fused, since the evaluator rounds
@@ -418,7 +529,8 @@
 ;; port, so the sum is two maps. And a chain whose every step reads the
 ;; last three times: as a tree its body triples each step, far past 256
 ;; expressions, but its distinct expressions, which lowering emits, are
-;; two a step, so it is one kernel.
+;; two a step, so it is one kernel. Fourteen steps pass the largest tree
+;; a body may be, and fuse into a few kernels, quickly.
 (define (fusion-limits (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((names (map (lambda (k) (string-append "p" (repr k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
@@ -429,10 +541,18 @@
                                  "eight params"
                                  (fold-left + (list-ref ps 0) (list-drop ps 1))
                                  inputs)))
-      (fused-line out
-                  "shared chain"
-                  (fold-left (lambda (v _) (+ (* v v) v)) (* (scalar 0.1) (list-ref ps 0)) (iota 8))
-                  inputs))))
+      (result-let* ((_ (fused-line out
+                                   "shared chain"
+                                   (fold-left (lambda (v _) (+ (* v v) v))
+                                              (* (scalar 0.1) (list-ref ps 0))
+                                              (iota 8))
+                                   inputs)))
+        (fused-line out
+                    "longer shared chain"
+                    (fold-left (lambda (v _) (+ (* v v) v))
+                               (* (scalar 0.1) (list-ref ps 0))
+                               (iota 14))
+                    inputs)))))
 
 ;; Updates whose maps read each other's values whole, as Adam's do, fused:
 ;; the map reading the others writes them too, so their ports are one
@@ -518,6 +638,8 @@
   (result-let* ((_ (constants out))
                 (_ (views out))
                 (_ (rows out))
+                (_ (index-shapes out))
+                (_ (as-wgsl out))
                 (_ (halves-line out))
                 (_ (filtered-rows out))
                 (_ (precision out))
@@ -526,6 +648,7 @@
                 (_ (rows-gradient out))
                 (_ (empty-gradients out))
                 (_ (expression-gradients out))
+                (_ (body-gradients out))
                 (_ (fusion out))
                 (_ (fusion-limits out))
                 (_ (written-ports out)))

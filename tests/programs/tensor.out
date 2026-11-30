@@ -17,6 +17,17 @@ scan: 0.0 2.0 2.0 4.0
 sorted keys: 0.0 1.0 2.0 2.0
 sorted values: 1.0 3.0 0.0 2.0
 bytes: 1.5 -2.0
+gather by 2x2: 4.0 5.0 2.0 3.0 2.0 3.0 4.0 5.0
+gather by a column: 2.0 3.0 4.0 5.0
+gather by a column: 2x2
+gather by a column: 3 nodes
+scatter by 2x2: 2.0 4.0 0.0
+u32 of floats: 0.0 0.0 2.0 4294967040.0 0.0
+i32 of floats: -1.0 0.0 2.0 2147483520.0 -2147483648.0
+i32 quotients: 7.0 -3.0 -7.0
+rounded: -2.0 0.0 2.0 5000000000.0 -3000000000.0
+u32 shifted left 33: 14.0 4294967282.0 4294967282.0
+i32 shifted right 33: 3.0 -4.0 -4.0
 halves: 1.0 -2.0 0.0999755859375 65504.0 65504.0 +inf.0 +inf.0 5.960464477539063e-8 0.0 5.960464477539063e-8 6.103515625e-5 0.333251953125 -0.0 0.0
 kept ids: 1.0 2.0 4.0 0.0 0.0 0.0
 kept live: 1.0 1.0 1.0 0.0 0.0 0.0
@@ -47,6 +58,16 @@ one map dx: agrees
 two ports, one read, dx: agrees
 two ports dx: agrees
 one map dx: 5 nodes, 4 in the loss
+power dx: -1.0 -0.8 -0.6 -0.4 -0.2 0.0 0.2 0.4 0.6 0.8 1.0 1.2
+power dx: agrees
+tied fold dx: agrees
+tied reduction dx: agrees
+one pick dx: agrees
+one 2x2 pack dp: agrees
+product in a body dp: agrees
+product in a body dq: agrees
+row product in a body dp: agrees
+row product in a body dq: agrees
 chain: 4 nodes, fused 2, the same values
 transposed: 3 nodes, fused 2, the same values
 narrowed: 3 nodes, fused 2, the same values
@@ -63,6 +84,7 @@ kept: 9 nodes, fused 6, the same values
 picked thrice: 7 nodes, fused 7, the same values
 eight params: 15 nodes, fused 10, the same values
 shared chain: 18 nodes, fused 2, the same values
+longer shared chain: 30 nodes, fused 3, the same values
 adam: 16 nodes, fused 5, the last of 3 ports, the same values
 reordered: 7 nodes, fused 5, the last of 1 ports, the same values
 read later: 7 nodes, fused 5, the map of 2 ports, the same values
