@@ -29,7 +29,7 @@ macro for each class: `derive-` and the class's name in lower case, as
 `derive-repr` for `Repr`, resolved where the declaration is written. A
 class's library defines the macro beside the class and exports both, so a
 library that derives a class imports its macro: `(snail core base)` has
-`derive-repr`, `(snail shell wire)` `derive-serialize` and
+`derive-eq` and `derive-repr`, `(snail shell wire)` `derive-serialize` and
 `derive-deserialize`, and `(snail shell graphics pod)` `derive-pod`. The
 compiler knows none of them by name, and a program's own class is derived
 the same way (`tests/programs/deriving-own.scm`):
