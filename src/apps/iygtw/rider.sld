@@ -6,9 +6,7 @@
    (snail core base)
    (snail shell math)
    (snail shell wire)
-   (snail shell game physics)
-   (snail shell game terrain)
-   (snail shell game vehicle)
+   (snail shell game)
    (snail shell game rigid-body))
   (begin
     (record Fall

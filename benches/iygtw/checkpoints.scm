@@ -3,7 +3,7 @@
  (snail core base)
  (snail core io)
  (snail shell wire)
- (snail shell game physics)
+ (snail shell game)
  (apps iygtw ride))
 
 (define (main (fs Fs)) (→ Unit)

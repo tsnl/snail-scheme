@@ -2,7 +2,7 @@
  (snail core base)
  (snail core io)
  (snail shell page)
- (snail shell game display))
+ (snail shell app))
 
 (record Device
   ((now I64)

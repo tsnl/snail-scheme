@@ -11,8 +11,7 @@
    (snail shell graphics gltf)
    (snail shell graphics forward lights)
    (only (snail shell graphics pod) Vec3f)
-   (snail shell game atlas)
-   (snail shell game terrain))
+   (snail shell game))
   (begin
     ;; The city's meshes and its fixtures.
     (record Streets

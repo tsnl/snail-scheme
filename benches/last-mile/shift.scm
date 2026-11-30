@@ -4,9 +4,7 @@
  (snail core base)
  (snail core io)
  (snail shell resource)
- (snail shell game atlas)
- (snail shell game roads)
- (snail shell game vehicle)
+ (snail shell game)
  (apps last-mile assets)
  (apps last-mile game))
 

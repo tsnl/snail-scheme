@@ -16,7 +16,7 @@
           drop-index)
   (import
    (snail core base)
-   (snail shell game physics))
+   (snail shell game))
   (begin
     (enum Stop-Kind (Collect) (Deliver) (Return-To-Cab) (Off-Duty))
     (define (stop-kind-id (k Stop-Kind)) (→ I64)

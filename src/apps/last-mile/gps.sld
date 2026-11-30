@@ -12,10 +12,8 @@
   (import
    (snail core base)
    (snail shell base64)
-   (snail shell game physics)
-   (snail shell game roads)
-   (apps last-mile district)
-   (snail shell game atlas))
+   (snail shell game)
+   (apps last-mile district))
   (begin
     (record Gps
       ((target Destination)

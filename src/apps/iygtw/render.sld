@@ -7,11 +7,7 @@
    (only (snail shell gpu) Gpu)
    (snail shell graphics scene)
    (prefix (snail shell graphics renderer) api:)
-   (snail shell game physics)
-   (snail shell game terrain)
-   (snail shell game locomotion)
-   (only (snail shell game vehicle) signed-speed)
-   (snail shell game chase)
+   (except (snail shell game) Rider)
    (only (snail shell game rigid-body)
          V3
          v3
