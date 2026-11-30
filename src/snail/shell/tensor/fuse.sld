@@ -562,19 +562,22 @@
     ;; tile reads, which must stay inside one.
     (define (tile-view (a Accessor) (size I64) (tile (List I64)))
       (→ (Option (Pair Accessor (List I64))))
-      (let* ((lead (- (length (● a shape)) (length tile)))
-             (steps (map (lambda (pair) (if (= (● pair second) 1) 0 (● pair first)))
-                         (zip (take (● a pitch) lead) (take (● a shape) lead))))
-             (places (map (lambda (t)
-                            (+ (remainder (● a offset) size) (dot (list-drop (● a pitch) lead) t)))
-                          (tile-indices tile))))
-        (if (and (every? (lambda (p) (= (remainder p size) 0)) steps)
-                 (every? (lambda (p) (< p size)) places))
-            (Some (Pair (new Accessor
-                          (offset (quotient (● a offset) size))
-                          (shape (take (● a shape) lead))
-                          (pitch (map (lambda (p) (quotient p size)) steps))) places))
-            (None))))
+      (if (= size 0)
+          (None)
+          (let* ((lead (- (length (● a shape)) (length tile)))
+                 (steps (map (lambda (pair) (if (= (● pair second) 1) 0 (● pair first)))
+                             (zip (take (● a pitch) lead) (take (● a shape) lead))))
+                 (places (map (lambda (t)
+                                (+ (remainder (● a offset) size)
+                                   (dot (list-drop (● a pitch) lead) t)))
+                              (tile-indices tile))))
+            (if (and (every? (lambda (p) (= (remainder p size) 0)) steps)
+                     (every? (lambda (p) (< p size)) places))
+                (Some (Pair (new Accessor
+                              (offset (quotient (● a offset) size))
+                              (shape (take (● a shape) lead))
+                              (pitch (map (lambda (p) (quotient p size)) steps))) places))
+                (None)))))
 
     ;; An argument a producer of tiles reads through `inner`, at `lead`
     ;; followed by its own tile, seen through `outer`'s steps over `lead`.
@@ -872,19 +875,20 @@
     ;; producer stays a node.
     (define (seen-through (inner Accessor) (outer Accessor) (shape (List I64)))
       (→ (Option Accessor))
-      (if (same-list? (● inner pitch) (contiguous-pitch shape))
-          (Some (new Accessor
-                  (offset (+ (● inner offset) (● outer offset)))
-                  (shape (● outer shape))
-                  (pitch (● outer pitch))))
-          (let ((start (coordinates (● outer offset) shape))
-                (steps (map (lambda (p) (coordinates p shape)) (● outer pitch))))
-            (if (inside? start steps (● outer shape) shape)
-                (Some (new Accessor
-                        (offset (+ (● inner offset) (dot (● inner pitch) start)))
-                        (shape (● outer shape))
-                        (pitch (map (lambda (s) (dot (● inner pitch) s)) steps))))
-                (None)))))
+      (cond ((same-list? (● inner pitch) (contiguous-pitch shape))
+             (Some (new Accessor
+                     (offset (+ (● inner offset) (● outer offset)))
+                     (shape (● outer shape))
+                     (pitch (● outer pitch)))))
+            ((member? 0 shape) (None))
+            (else (let ((start (coordinates (● outer offset) shape))
+                        (steps (map (lambda (p) (coordinates p shape)) (● outer pitch))))
+                    (if (inside? start steps (● outer shape) shape)
+                        (Some (new Accessor
+                                (offset (+ (● inner offset) (dot (● inner pitch) start)))
+                                (shape (● outer shape))
+                                (pitch (map (lambda (s) (dot (● inner pitch) s)) steps))))
+                        (None))))))
 
     ;; An address as a coordinate of a dense port of `shape`, each axis
     ;; its digit; the first takes all that is left, so an address past the

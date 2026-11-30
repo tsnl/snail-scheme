@@ -57,7 +57,8 @@ thread a gaussian.
 A reduction has a body too. It computes it at each element of its
 arguments' shape, its port's axes followed by its span, and combines it
 over the span. The constructors choose between the two by size. `(matmul a
-b)`, of `(..., m, k)` by `(..., k, c)`, is a map of tiles when `k` and `c`
+b)` broadcasts the batch axes of `(..., m, k)` and `(..., k, c)`.
+It is a map of tiles when `k` and `c`
 are at most 16: the whole product at each matrix when it has at most 16
 elements, a row at a time otherwise. An outer product, with `k` of 1, goes
 a row at a time too: its rows share nothing, so nothing is computed twice,
@@ -88,15 +89,15 @@ the library's operations build, the operation hands its operands their
 shares as nodes, and each load adds its share to its argument's. The
 shares of tile operations are built of the same operations: a product's
 are two products, a pack's its gradient narrowed to each operand, and a
-fold's its gradient spread over the tile, or over the elements equal to
-the result. A body of several operations is differentiated as one
-expression instead: the port's gradient is carried back through every
-operation inside one map for each argument, an operand's value computed
+fold's its gradient spread over the tile for a sum, or shared equally
+by the elements equal to the extremum. A body of several operations is
+differentiated as one expression. The port's gradient passes back through
+every operation inside one map for each argument, an operand's value computed
 again where a rule needs it, and a load picked apart takes each element's
 share at its place. So such a map's gradient is as many kernels as its
 arguments, not one for each share. A
 reduction's gradient is spread over its span, to every element for a sum
-and to those equal to the result for a maximum or minimum, and goes back
+and divided among those equal to the result for a maximum or minimum, and goes back
 through its body the same way, so a large matrix product's gradients are
 products summed again. A view's gradient reaches its port through the
 view's accessor: it is summed over the axes the view broadcasts, then seen
@@ -347,8 +348,8 @@ A traced run ([Traces](../snail-scheme/toolchain.md#traces)) shows
 instead each pass a run makes for as long as the device ran it, with no
 passes added.
 
-`tests/programs/tensor.scm` evaluates each kind on the CPU and checks every
-gradient `grad` builds against central differences. On the device, which
+`tests/programs/tensor.scm` evaluates tensor graphs on the CPU and compares
+gradients of composed losses with central differences. On the device, which
 `tests/browser/gpu.mjs` and `tests/gpu.mjs` run, `(gpu-test tensor)`
 lowers sinks covering the generated kernels, including reductions in
 levels, float scatters, a sort, and small products, packs, picks and folds
@@ -357,6 +358,15 @@ outputs exactly and float outputs to a part in a thousand against the CPU.
 It runs a program whose param is a buffer the test made, in the test's own
 pass, and reads the buffer back after releasing the program. It then fits a
 line with Adam in 1,000 runs of one program.
+
+`make test-gpu` also runs `tests/gpu/node-tensor-reference.scm` on the CPU
+evaluator and on WebGPU, each before and after fusion. All four runs check
+shapes and values against the same independent answers, including second
+derivatives through shared inputs and the parameter and moments after each
+Adam step. To compare all four paths with live PyTorch and JAX, run
+`python benches/tensors/reference.py` in the project shell using a Python
+environment with both frameworks installed. It also checks the sampled
+smooth losses by first and second differences in double precision.
 
 ## Differentiable splatting
 
@@ -446,6 +456,9 @@ stands in the world and has none, so its graph is unchanged.
   11-pixel window in workgroup memory, so no blurred moment fills a buffer,
   and keeps each pixel's derivatives by the moments. Its adjoint
   (`splat-ssim-backward`) blurs those back into the image's gradient.
+  SSIM is symmetric, so exchanging the images gives the other gradient.
+  Both custom backward kernels, for rasterization and SSIM, support
+  first-order training and report an error on a second differentiation.
   `rgba8-image` turns texels copied from a texture into the target image.
 
 `(gpu-test splat-train)` checks the renderer on the device at 64x48 pixels:
