@@ -1,5 +1,5 @@
-// Exposed functions take and return the references they are given, and an
-// Option Any crosses as a nullable reference.
+// Exposed functions take and return the references they are given, an
+// Option and a closure among them, which the host holds without opening.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createWasi, instantiate} from '../../host/browser/load.mjs';
@@ -20,4 +20,4 @@ for (const value of [20n, -1n]) {
   const optional = api.optional(value);
   for (let i = 0; i < 3; i++) assert.equal(api['optional-value'](optional), value < 0 ? -1n : value + 1n);
 }
-console.log('host values: repeated calls, aliased arguments and nullable Any');
+console.log('host values: repeated calls, aliased arguments and opaque options');

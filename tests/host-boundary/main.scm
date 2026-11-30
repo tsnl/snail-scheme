@@ -2,36 +2,28 @@
  (snail core base)
  (boundary value))
 
-;; A mismatch here is a broken test-host invariant.
-(define-syntax fixture-convert
-  (syntax-rules ()
-    ((_ value target)
-     (match (downcast target value)
-       ((Some checked) checked)
-       ((None) (panic "fixture payload has the wrong type"))))))
-
 (extern note-text "snail.test" "text" (Fn String → I32))
 (extern note-bytes "snail.test" "bytes" (Fn I32 Bytes → I32))
 (extern receive-managed "snail.test" "managed" (Fn → (Result Payload String)))
 
-(record Checkpoint
-  ((value Any)))
+;; The host holds a reference it cannot open, and hands it back.
+(record State
+  ((value I64)))
 
-(define (create) (→ Checkpoint) (new Checkpoint (value (Any 42))))
+(record Checkpoint
+  ((value State)))
+
+(define (create) (→ Checkpoint) (new Checkpoint (value (new State (value 42)))))
 (expose create "create")
 
-(define (state (checkpoint Checkpoint)) (→ Any)
+(define (state (checkpoint Checkpoint)) (→ State)
   (● checkpoint value))
 
-(define (echo (handover (Option Any))) (→ (Option Any))
-  (match handover
-    ((Some state) (Some state))
-    ((None) (None))))
+(define (echo (handover State)) (→ State)
+  handover)
 
-(define (value (handover (Option Any))) (→ I64)
-  (match handover
-    ((Some state) (fixture-convert state I64))
-    ((None) -1)))
+(define (value (handover State)) (→ I64)
+  (● handover value))
 
 (define (binary) (→ I32)
   (note-bytes (note-text "λ") #u8(0 255 128 1)))
@@ -44,7 +36,7 @@
     (array-set! bytes 1 (ann 2 U8))
     (note-bytes 9 bytes)))
 
-(define (discard (handover (Option Any))) (→ Unit)
+(define (discard (handover State)) (→ Unit)
   (unit))
 
 (define (fail) (→ Unit)
@@ -84,7 +76,7 @@
 ;; Application scaffolding relies on the same ordinary rule.
 (define inferred-entry
   (lambda (checkpoint value)
-    (set! (● checkpoint value) (Any (ann value I64)))
+    (set! (● checkpoint value) (new State (value (ann value I64))))
     (state checkpoint)))
 (expose inferred-entry "inferred")
 

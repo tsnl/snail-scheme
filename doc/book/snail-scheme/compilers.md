@@ -116,10 +116,6 @@ A function's type has no row: types unify, and nothing is subsumed. What
 a function may reach of the host is in its parameters, and the checker
 tracks nothing about what a call does.
 
-Explicit `(Any value)` and `(downcast T boxed)` become `Box-Any` and
-`Downcast` terms. Packaging preserves type identity; extraction returns `Some`
-only for the requested type, and `None` on mismatch. Neither inserts conversions
-at unrelated boundaries.
 A top-level value's thunk takes nothing, so its initializer holds no
 capability. The checker knows a value in one place: it does
 not generalize the thunk's type, and refuses one its library leaves
@@ -172,9 +168,8 @@ admit null so uninitialized slots and suspended results need no fabricated
 source value. A control return leaves zero or null; its caller checks the yield
 record before reading the result. Tail calls forward
 that outcome directly. Normal construction and initialization establish when
-a slot contains a source value. Host handovers keep their non-null contracts
-except for the explicit nullable `Option Any` encoding, and dynamic type tests
-still reject null. Linked modules must use the same internal calling convention.
+a slot contains a source value. Host handovers keep their non-null
+contracts. Linked modules must use the same internal calling convention.
 
 A direct tail call to the current function can branch to a Wasm loop. This
 also covers a named `let` and calls through a proven alias of its recursive
@@ -265,8 +260,7 @@ emitted first. A case of an enum without fields declares no type of its
 own.
 
 `snail-scheme` types are checked at compile time, each library against its
-imports. A value crossing as `Any` keeps its nominal type identity for
-explicit `downcast` checks.
+imports, and nothing tests a value's type as the program runs.
 
 ### Hosts
 

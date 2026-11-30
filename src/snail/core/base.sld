@@ -8,11 +8,10 @@
    instance
    match
    ann
-   downcast
    constant-array
    extern
    expose
-   Any U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
+   U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
    let* letrec cond case when unless and or do result-let* result-for-each

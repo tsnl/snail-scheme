@@ -384,19 +384,7 @@
           ((Ann inner type)
            (threading ck ((inner (check-value inner type))
                           (then (unify type (● inner type) loc)))
-                      (new Pair (first inner) (second ck))))
-          ((Box-Any inner)
-           (threading ck ((inner (infer inner)))
-                      (new Pair
-                        (first
-                         (new Expr (term (Box-Any inner)) (type (T-Con "Any" (Nil))) (loc loc)))
-                        (second ck))))
-          ((Downcast inner target)
-           (threading ck ((inner (check-result inner (T-Con "Any" (Nil)))))
-                      (new Pair (first (new Expr (term (Downcast inner target))
-                                            (type (T-Con "snail.core.base:Option" (list target)))
-                                            (loc loc)))
-                           (second ck)))))))
+                      (new Pair (first inner) (second ck)))))))
 
     (define (infer-lambda (ck Checker)
                           (params (List String))
@@ -1269,10 +1257,7 @@
                                          (pattern (zonk-pattern solution (● clause pattern)))
                                          (body (zonk-expr solution (● clause body)))))
                                      clauses)))
-                        ((Ann inner type) (Ann (zonk-expr solution inner) (zonk solution type)))
-                        ((Box-Any inner) (Box-Any (zonk-expr solution inner)))
-                        ((Downcast inner target)
-                         (Downcast (zonk-expr solution inner) (zonk solution target)))))
+                        ((Ann inner type) (Ann (zonk-expr solution inner) (zonk solution type)))))
            (type (zonk solution (● expr type))) (loc (● expr loc))))
 
     (define (zonk-pattern (solution Solution) (pattern Pattern)) (→ Pattern)

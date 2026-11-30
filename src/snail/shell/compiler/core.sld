@@ -23,7 +23,6 @@
    buffer-type?
    type=?
    types=?
-   optional-any-type?
    short-name
    name-owner
    substitute
@@ -57,8 +56,6 @@
    Seq
    Match
    Ann
-   Box-Any
-   Downcast
    Clause
    Pattern
    P-Wild
@@ -117,7 +114,6 @@
    fnv-1a
    type-id
    case-type-id
-   any-type-id
    threading
    each
    strong-components)
@@ -194,13 +190,11 @@
             "primitive"
             "expose"
             "case-id"
-            "downcast"
             "constant-array"
             "link-handle"))
 
     (define builtin-types (→ (List (Pair String I64)))
-      (list (new Pair (first "Any") (second 0))
-            (new Pair (first "U8") (second 0))
+      (list (new Pair (first "U8") (second 0))
             (new Pair (first "I32") (second 0))
             (new Pair (first "I64") (second 0))
             (new Pair (first "F32") (second 0))
@@ -235,14 +229,6 @@
       (match (string-index name #\:)
         ((Some index) (substring name 0 index))
         ((None) "")))
-
-    ;; The host can hold an opaque Any or null, without constructing a GC
-    ;; enum. This is a boundary convention, not Option's internal layout.
-
-    (define (optional-any-type? (type Type)) (→ Bool)
-      (match type
-        ((T-Con "snail.core.base:Option" (Cons (T-Con "Any" (Nil)) (Nil))) #t)
-        (_ #f)))
 
     (define (type->string (type Type)) (→ String)
       (match type
@@ -457,11 +443,7 @@
         (clauses (List Clause))))
       (Ann
        ((expr Expr)
-        (type Type)))
-      (Box-Any ((expr Expr)))
-      (Downcast
-       ((expr Expr)
-        (target Type))))
+        (type Type))))
 
     ;; A call that only unwinds has an ordinary body on success. A resumable
     ;; call also needs an entry to that body with its live locals restored.
@@ -524,9 +506,7 @@
         ((Yield-Let _ value after) (list value (after-body after)))
         ((Seq first rest) (list first rest))
         ((Match scrutinee clauses) (Cons scrutinee (map (lambda (record) (● record body)) clauses)))
-        ((Ann inner _) (list inner))
-        ((Box-Any inner) (list inner))
-        ((Downcast inner _) (list inner))))
+        ((Ann inner _) (list inner))))
 
     ;; Every name an expression refers to, once each, in order of first
     ;; occurrence. Locals are included, since names are unique.
@@ -868,17 +848,6 @@
     (define (case-type-id (program Program) (case Case)) (→ I64)
       (type-id (case-schema program case (Nil))))
 
-    ;; An Any's TypeId hashes the type with its structure as the wire schema
-    ;; writes it: fields and cases, recursively. A type whose fields or cases
-    ;; change gets a new one even when its name stays, so a program relinked
-    ;; with such a change cannot take an old value for a new one.
-
-    (define (any-type-id (program Program) (type Type)) (→ I64)
-      (type-id (type-identity program type)))
-
-    (define (type-identity (program Program) (type Type)) (→ String)
-      (string-append (type-key type) "\n" (type-schema program type (Nil) (Nil))))
-
     (define (case-schema (program Program) (case Case) (visiting (List String))) (→ String)
       (let* ((data (program-type program (● case type)))
              (visiting (Cons (● data name) visiting)))
@@ -1097,26 +1066,29 @@
                 (test-type-identities)
                 (test-references)))
 
-      ;; A boxed closure may cross a relink. Its nominal parameter and result
-      ;; schemas must change its identity even when all involved Wasm
-      ;; layouts remain identical.
-      (define (identity-fixture (label String) (field Type)) (→ Program)
-        (program-with-type empty-program
-                           (new Data-Type (name "test:Payload") (params (Nil))
-                                (cases
-                                 (list (new Case (name "test:Payload") (type "test:Payload") (tag 0)
-                                            (fields (list (new Field (name label) (type field)))))))
-                                (enum? #f))))
+      ;; A case's identity changes with its fields' names and types, even
+      ;; when every Wasm layout stays the same.
+      (define (identity-fixture (label String) (field Type)) (→ (Pair Program Case))
+        (let ((case (new Case (name "test:Payload") (type "test:Payload") (tag 0)
+                         (fields (list (new Field (name label) (type field)))))))
+          (new Pair
+            (first (program-with-type empty-program
+                                      (new Data-Type (name "test:Payload") (params (Nil))
+                                           (cases (list case))
+                                           (enum? #f))))
+            (second case))))
+
+      (define (identity (fixture (Pair Program Case))) (→ I64)
+        (case-type-id (● fixture first) (● fixture second)))
 
       (define (test-type-identities) (→ Unit)
-        (let* ((i64 (T-Con "I64" (Nil))) (payload (T-Con "test:Payload" (Nil)))
-               (callback (T-Fun (list payload) payload))
-               (old (identity-fixture "before" i64))
-               (changed (identity-fixture "after" i64))
-               (thunk (identity-fixture "call" (T-Fun (Nil) i64)))
-               (function (identity-fixture "call" (T-Fun (list i64) i64))))
-          (expect (= (any-type-id old callback) (any-type-id changed callback)) #f)
-          (expect (= (any-type-id thunk callback) (any-type-id function callback)) #f)))
+        (let ((i64 (T-Con "I64" (Nil))))
+          (expect (= (identity (identity-fixture "before" i64))
+                     (identity (identity-fixture "after" i64)))
+                  #f)
+          (expect (= (identity (identity-fixture "call" (T-Fun (Nil) i64)))
+                     (identity (identity-fixture "call" (T-Fun (list i64) i64))))
+                  #f)))
 
       ;; Structural traversal enters lambda bodies, preserving first
       ;; occurrence while deduplicating.

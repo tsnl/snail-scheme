@@ -2,4 +2,4 @@
  (snail core base))
 
 (typeclass (Describe A) (declare (describe (value A)) (→ String)))
-(instance (Describe Any) (dispatch I64))
+(instance (Describe I64) (dispatch I64))
