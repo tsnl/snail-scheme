@@ -21,7 +21,7 @@
 
     ;; ---- Handling ----
 
-    (define (page-dom (host Host) (events Events)) (→ Dom)
+    (define (page-dom (host Host) (events E)) (→ Dom) (∀ (E)) (⊨ (Events E))
       (new Dom
         (document-root (lambda () (unsafe-node (host-root))))
         (create-element
@@ -93,11 +93,11 @@
     ;; The next delivery, skipping the display frames and resizes an
     ;; interface has no use for.
 
-    (define (page-delivery (events Events)) (→ Delivery)
-      (let ((kind ((● events poll-event))))
-        (cond ((= kind 0) ((● events wait-event)) (page-delivery events))
+    (define (page-delivery (events E)) (→ Delivery) (∀ (E)) (⊨ (Events E))
+      (let ((kind (poll-event events)))
+        (cond ((= kind 0) (wait-event events) (page-delivery events))
               ((= kind fired-kind)
-               (Fired (unsafe-listener ((● events event-field) 0)) (fired-event events)))
+               (Fired (unsafe-listener (event-field events 0)) (fired-event events)))
               ((= kind woken-kind) (Woken))
               ((= kind hidden-kind) (Hidden))
               ((= kind save-kind) (Save-Requested))
@@ -105,18 +105,18 @@
 
     ;; A frame-driven page can read the current listener payload after a
     ;; Hud-Event. Read it before polling the page queue again.
-    (define (fired-event (events Events)) (→ Event)
+    (define (fired-event (events E)) (→ Event) (∀ (E)) (⊨ (Events E))
       (new Event (value (host-reply (host-event-text 0)))
            (key (host-reply (host-event-text 1)))
-           (modifiers ((● events event-field) 1))
+           (modifiers (event-field events 1))
            (x (host-event-number 0))
            (y (host-event-number 1))
-           (buttons ((● events event-field) 2))
+           (buttons (event-field events 2))
            (scroll-top (host-event-number 2))
            (scroll-left (host-event-number 3))
-           (selection-start ((● events event-field) 3))
-           (selection-end ((● events event-field) 4))
-           (checked (= ((● events event-field) 5) 1))))
+           (selection-start (event-field events 3))
+           (selection-end (event-field events 4))
+           (checked (= (event-field events 5) 1))))
 
     ;; ---- The browser host ----
 

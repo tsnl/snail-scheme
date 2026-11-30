@@ -122,11 +122,11 @@ A page adds itself:
 
 | The page's capability | Library |
 | --- | --- |
-| `Events`, `Page-Storage` | `(snail shell page)` |
+| `Host-Events`, `Host-Storage` | `(snail shell page)` |
 | `Gpu` | `(snail shell gpu)` |
 | `Dom` | `(snail shell dom)` |
-| `Fetch` | `(snail shell fetch)` |
-| `File-Picker` | `(snail shell files)` |
+| `Page-Fetch` | `(snail shell fetch page)` |
+| `Page-File-Picker` | `(snail shell files page)` |
 
 A program on Node that draws asks for the `Host` and makes its `Gpu` from
 it, with `host-gpu`, so one that draws nothing links no device

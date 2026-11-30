@@ -19,10 +19,12 @@
 ;; timestamps, one frame's compute and render passes timed on it.
 (import
  (snail core base)
+ (only (snail shell files page) Page-File-Picker)
+ (only (snail shell fetch page) Page-Fetch)
  (snail core io)
  (only (snail shell app) next-event Frame-Event Input-Event Files-Event Key-Down)
- (only (snail shell page) Events)
- (only (snail shell fetch) Fetch)
+ (only (snail shell page) Host-Events report-ready)
+ (only (snail shell fetch) fetch-all-bytes page-address)
  (only (snail shell dom) Dom)
  (snail shell files)
  (snail shell gpu)
@@ -71,10 +73,10 @@
 ;; The page's events, each answered with the next view. The view, the fly
 ;; and the frame count are what change from one event to the next; what
 ;; the loop reaches the page through, it is handed once.
-(define (view-loop (events Events)
+(define (view-loop (events Host-Events)
                    (dom Dom)
-                   (picker File-Picker)
-                   (fetch Fetch)
+                   (picker Page-File-Picker)
+                   (fetch Page-Fetch)
                    (out Standard-Output)
                    (gpu Gpu)
                    (info Device-Info)
@@ -93,16 +95,16 @@
              (reported out gpu shown canvas fly timing info)
              (submit-frame gpu shown canvas fly))
          ((● gpu work-done))
-         ((● events report-ready))
+         (report-ready events)
          (loop shown fly (if due (Pair 0 0) timing))))
       ((Input-Event (Key-Down 111 _))
-       ((● picker open-picker) (Some-Files))
+       (open-picker picker (Some-Files))
        (loop shown fly timing))
       ((Input-Event (Key-Down 116 _))
        (loop (Shown-tiled-set shown (not (● shown tiled))) fly timing))
       ((Input-Event input) (loop shown (steered fly input) timing))
       ((Files-Event _)
-       (match (opened dom fetch out gpu info shown fly ((● picker chosen-files)))
+       (match (opened dom fetch out gpu info shown fly (chosen-files picker))
          ((Pair shown fly) (loop shown fly timing))))
       (_ (loop shown fly timing)))))
 
@@ -255,7 +257,7 @@
 ;; is read before the device is touched, so files refused leave nothing
 ;; on it, and the splats shown are let go only once theirs can follow.
 (define (opened (dom Dom)
-                (fetch Fetch)
+                (fetch Page-Fetch)
                 (out Standard-Output)
                 (gpu Gpu)
                 (info Device-Info)
@@ -290,7 +292,7 @@
 
 ;; The scene among the files: its cloud, the first .ply, and its poses,
 ;; an `images.bin` if there is one. Only those two are fetched, together.
-(define (chosen (fetch Fetch) (files (List Chosen))) (→ Scene)
+(define (chosen (fetch Page-Fetch) (files (List Chosen))) (→ Scene)
   (let ((ending (lambda (suffix) (find (lambda (file) (suffix? (● file path) suffix)) files))))
     (match (ending ".ply")
       ((Some cloud)
@@ -316,12 +318,12 @@
     ((Err why) (unreadable (string-append path ": " why)))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Fetch) (addresses (List String))) (→ (List Bytes))
+(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes))
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)
            ((Err why) (unreadable why))))
-       ((● fetch fetch-all-bytes) addresses)))
+       (fetch-all-bytes fetch addresses)))
 
 (define (suffix? (text String) (suffix String)) (→ Bool)
   (and (>= (string-length text) (string-length suffix))
@@ -388,10 +390,10 @@
                         ((None) (Nil))))
                     (list "cloud" "poses"))))
 
-(define (main (events Events)
+(define (main (events Host-Events)
               (dom Dom)
-              (picker File-Picker)
-              (fetch Fetch)
+              (picker Page-File-Picker)
+              (fetch Page-Fetch)
               (out Standard-Output)
               (gpu Gpu))
   (→ Unit)
@@ -402,7 +404,7 @@
                   (tiled #f)
                   (view (None))))
          (over-rings (fly-over (list -2.5 -1.0 -2.5) (list 2.5 1.0 2.5))))
-    (match (match (query-files ((● fetch page-address)))
+    (match (match (query-files (page-address fetch))
              ((Nil) (Pair rings over-rings))
              (files (opened dom fetch out gpu info rings over-rings files)))
       ((Pair shown fly) (view-loop events dom picker fetch out gpu info shown fly))))

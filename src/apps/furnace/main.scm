@@ -2,11 +2,13 @@
 ;; glTF material, BRDF, lights and environment lookup run in Willowbank.
 (import
  (snail core base)
+ (only (snail shell files page) Page-File-Picker)
+ (only (snail shell fetch page) Page-Fetch)
  (snail core io)
  (snail shell dom)
  (snail shell gpu)
  (snail shell resource)
- (only (snail shell page) Events)
+ (only (snail shell page) Host-Events report-ready)
  (snail shell little-endian)
  (snail shell png)
  (only (snail shell math) expt)
@@ -15,8 +17,8 @@
  (snail shell graphics gltf)
  (prefix (snail shell graphics renderer) api:)
  (snail shell graphics renderer page)
- (only (snail shell fetch) Fetch)
- (only (snail shell files) File-Picker))
+
+ )
 
 ;; ---- The furnace ----
 
@@ -197,11 +199,11 @@
 
 (define (main (gpu Gpu)
               (d Dom)
-              (events Events)
+              (events Host-Events)
               (clock Host-Clock)
               (resources Host-Resources)
-              (fetch Fetch)
-              (picker File-Picker))
+              (fetch Page-Fetch)
+              (picker Page-File-Picker))
   (→ Unit)
   (let ((p (panel d)))
     ((● gpu request-device))
@@ -210,7 +212,7 @@
       (api:create-sky! r "sky" furnace-bytes)
       ((● d listen) (● p button) "click" (Nil) (Allow))
       (run! d p gpu clock model r)
-      ((● events report-ready))
+      (report-ready events)
       (let loop ()
         (match ((● d next-event))
           ((Fired _ _) (run! d p gpu clock model r) (loop))

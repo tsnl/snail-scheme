@@ -1,12 +1,14 @@
 (import
  (snail core base)
+ (only (snail shell fetch page) Page-Fetch Page-Static-Resources)
  (snail core table)
  (snail shell dom)
  (snail shell fetch)
- (only (snail shell page) Events)
+ (only (snail shell page) Host-Events report-ready)
  (snail shell static-resource))
 
-(define (main (fetch Fetch) (store Static-Resources) (dom Dom) (events Events)) (→ Unit)
+(define (main (fetch Page-Fetch) (store Page-Static-Resources) (dom Dom) (events Host-Events))
+  (→ Unit)
   (let* ((attr (lambda (key value) ((● dom set-attribute) ((● dom document-root)) key value)))
          (progress (lambda ((p Static-Progress)) (→ Unit)
                      (attr "data-progress"
@@ -19,4 +21,4 @@
        (match (acquire-files store url catalog progress)
          ((Ok files) (attr "data-result" (repr (table-count files))))
          ((Err why) (attr "data-result" why))))))
-  ((● events report-ready)))
+  (report-ready events))

@@ -1,8 +1,10 @@
 ;; Siegework: the page's scene, from its game, view and HUD.
 (import
  (snail core base)
- (only (snail shell fetch) Fetch)
- (only (snail shell files) File-Picker)
+ (only (snail shell files page) Page-File-Picker)
+ (only (snail shell fetch page) Page-Fetch)
+
+
  (snail shell graphics renderer page)
  (snail shell app)
  (snail shell wire)
@@ -12,15 +14,15 @@
  (apps siegework hud)
  (only (snail shell gpu) Gpu)
  (only (snail shell dom) Dom)
- (only (snail shell page) Events Page-Storage)
+ (only (snail shell page) Host-Events Host-Storage)
  (only (snail core io) Host-Clock))
 
-(define (main (fetch Fetch)
-              (picker File-Picker)
+(define (main (fetch Page-Fetch)
+              (picker Page-File-Picker)
               (gpu Gpu)
               (dom Dom)
-              (events Events)
-              (storage Page-Storage))
+              (events Host-Events)
+              (storage Host-Storage))
   (→ Unit)
   (run-scene dom events storage (new Scene-Handler
                                   (initialize new-game)

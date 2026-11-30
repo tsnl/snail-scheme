@@ -19,17 +19,18 @@
     ;; ---- Interfaces ----
 
     ;; What an update starts: it acts on the page's document and fetch,
-    ;; which the loop gives it, and answers a message.
-    (type (Command M) (Fn Dom Fetch → M))
+    ;; which the loop gives it, and answers a message. F is the fetch's
+    ;; type.
+    (type (Command F M) (Fn Dom F → M))
 
     ;; An interface is a handler, in the style of winit's: a record of
     ;; pure model transitions and views, and the commands an update
     ;; starts, which a script hands to `run-interface` as its last
     ;; statement.
 
-    (record (Interface-Handler Model Message)
+    (record (Interface-Handler F Model Message)
       ((initialize (Fn I32 → Model))
-       (update (Fn Model Message → (Pair Model (List (Command Message)))))
+       (update (Fn Model Message → (Pair Model (List (Command F Message)))))
        (view (Fn Model → (Html Message)))
        (window (Fn Model → (List (Attribute Message))))
        (messages (Fn Model → (List Message)))
@@ -41,13 +42,13 @@
 
     (define (run-interface
              (dom Dom)
-             (fetch Fetch)
-             (events Events)
-             (storage Page-Storage)
-             (interface (Interface-Handler Model Message)))
+             (fetch F)
+             (events E)
+             (storage S)
+             (interface (Interface-Handler F Model Message)))
       (→ Unit)
-      (∀ (Model Message))
-      (run-page events storage (lambda () ((● interface initialize) ((● events random-seed))))
+      (∀ (Model Message E S F)) (⊨ (Events E) (Page-Storage S) (Fetch F))
+      (run-page events storage (lambda () ((● interface initialize) (random-seed events)))
                 (● interface save)
                 (● interface restore)
                 (lambda (model save)
@@ -58,13 +59,13 @@
 
     (define (present-interface
              (dom Dom)
-             (fetch Fetch)
-             (events Events)
-             (interface (Interface-Handler Model Message))
+             (fetch F)
+             (events E)
+             (interface (Interface-Handler F Model Message))
              (model Model)
              (save (Fn Model → Unit)))
       (→ Unit)
-      (∀ (Model Message))
+      (∀ (Model Message E F)) (⊨ (Events E) (Fetch F))
       (run-ui dom
               model
               ((● interface messages) model)
@@ -75,7 +76,7 @@
                                    commands)))))
               (● interface view)
               (● interface window)
-              (lambda (model) ((● events report-ready)))
+              (lambda (model) (report-ready events))
               save)
       (unit))
 

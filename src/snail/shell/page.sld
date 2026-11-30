@@ -11,10 +11,25 @@
 (define-library (snail shell page)
   (export
    Events
+   poll-event
+   wait-event
+   event-field
+   random-seed
+   canvas-width
+   canvas-height
+   report-boot
+   report-ready
+   Host-Events
    host-events
    hidden-kind
    save-kind
    Page-Storage
+   read-setting
+   write-setting
+   load-count
+   loaded-byte
+   store-save
+   Host-Storage
    host-storage
    load-save
    read-saved
@@ -35,60 +50,82 @@
 
     ;; Waiting for an event, like loading and storing a save below, starts
     ;; on the host and waits by ticket ((snail core task)'s `through-host`).
-    (record Events
-      ((poll-event (Fn → I32))
-       (wait-event (Fn → Unit))
-       (event-field (Fn I32 → I32))
-       (random-seed (Fn → I32))
-       (canvas-width (Fn → I32))
-       (canvas-height (Fn → I32))
-       (report-boot (Fn I32 → Unit))
-       (report-ready (Fn → Unit))))
+    (typeclass (Events E)
+      (declare (poll-event (events E)) (→ I32))
+      (declare (wait-event (events E)) (→ Unit))
+      (declare (event-field (events E) (index I32)) (→ I32))
+      (declare (random-seed (events E)) (→ I32))
+      (declare (canvas-width (events E)) (→ I32))
+      (declare (canvas-height (events E)) (→ I32))
+      (declare (report-boot (events E) (stage I32)) (→ Unit))
+      (declare (report-ready (events E)) (→ Unit)))
 
-    ;; The page's events, through the browser host.
-    (define (host-events (host Host)) (→ Events)
-      (new Events
-        (poll-event host-poll)
-        (wait-event (lambda () (through-host host-start-wait host-finish-wait)))
-        (event-field host-field)
-        (random-seed host-seed)
-        (canvas-width host-width)
-        (canvas-height host-height)
-        (report-boot host-boot)
-        (report-ready host-ready)))
+    ;; The page's events, through the browser host, which only a Host makes.
+    (enum Host-Events
+      (The-Events))
+
+    (define (host-events (host Host)) (→ Host-Events)
+      (The-Events))
+
+    (instance (Events Host-Events)
+      (define (poll-event (events Host-Events)) (→ I32)
+        (host-poll))
+      (define (wait-event (events Host-Events)) (→ Unit)
+        (through-host host-start-wait host-finish-wait))
+      (define (event-field (events Host-Events) (index I32)) (→ I32)
+        (host-field index))
+      (define (random-seed (events Host-Events)) (→ I32)
+        (host-seed))
+      (define (canvas-width (events Host-Events)) (→ I32)
+        (host-width))
+      (define (canvas-height (events Host-Events)) (→ I32)
+        (host-height))
+      (define (report-boot (events Host-Events) (stage I32)) (→ Unit)
+        (host-boot stage))
+      (define (report-ready (events Host-Events)) (→ Unit)
+        (host-ready)))
 
     ;; ---- Storage ----
 
     ;; One save slot. A store answers whether the transaction committed.
-    (record Page-Storage
-      ((read-setting (Fn String I32 → I32))
-       (write-setting (Fn String I32 → Unit))
-       (load-count (Fn → I32))
-       (loaded-byte (Fn I32 → U8))
-       (store-save (Fn Bytes → Bool))))
+    (typeclass (Page-Storage S)
+      (declare (read-setting (storage S) (name String) (fallback I32)) (→ I32))
+      (declare (write-setting (storage S) (name String) (value I32)) (→ Unit))
+      (declare (load-count (storage S)) (→ I32))
+      (declare (loaded-byte (storage S) (index I32)) (→ U8))
+      (declare (store-save (storage S) (bytes Bytes)) (→ Bool)))
 
-    ;; The page's saved state, through the browser host.
-    (define (host-storage (host Host)) (→ Page-Storage)
-      (new Page-Storage
-        (read-setting (lambda (name fallback) (host-read-setting fallback (string->utf8 name))))
-        (write-setting (lambda (name value) (host-write-setting value (string->utf8 name))))
-        (load-count (lambda () (through-host host-start-load host-finish-load)))
-        (loaded-byte host-byte)
-        (store-save (lambda (bytes)
-                      (= 1 (through-host (lambda (ticket) (host-start-store ticket bytes))
-                                         host-finish-store))))))
+    ;; The page's saved state, through the browser host, which only a Host
+    ;; makes.
+    (enum Host-Storage
+      (The-Storage))
 
-    (define (load-save (storage Page-Storage)) (→ (Option Bytes))
-      (let ((count ((● storage load-count))))
+    (define (host-storage (host Host)) (→ Host-Storage)
+      (The-Storage))
+
+    (instance (Page-Storage Host-Storage)
+      (define (read-setting (storage Host-Storage) (name String) (fallback I32)) (→ I32)
+        (host-read-setting fallback (string->utf8 name)))
+      (define (write-setting (storage Host-Storage) (name String) (value I32)) (→ Unit)
+        (host-write-setting value (string->utf8 name)))
+      (define (load-count (storage Host-Storage)) (→ I32)
+        (through-host host-start-load host-finish-load))
+      (define (loaded-byte (storage Host-Storage) (index I32)) (→ U8)
+        (host-byte index))
+      (define (store-save (storage Host-Storage) (bytes Bytes)) (→ Bool)
+        (= 1 (through-host (lambda (ticket) (host-start-store ticket bytes)) host-finish-store))))
+
+    (define (load-save (storage S)) (→ (Option Bytes)) (∀ (S)) (⊨ (Page-Storage S))
+      (let ((count (load-count storage)))
         (if (< count 0)
             (None)
             (Some
              (array-generate (i32->i64 count)
-                             (lambda (index) ((● storage loaded-byte) (i64->i32 index))))))))
+                             (lambda (index) (loaded-byte storage (i64->i32 index))))))))
 
     ;; A manual Load returns the decoded value only when the whole save is readable.
-    (define (read-saved (storage Page-Storage) (read (Fn Bytes → (Result S String))))
-      (→ (Result S String)) (∀ (S))
+    (define (read-saved (storage T) (read (Fn Bytes → (Result S String))))
+      (→ (Result S String)) (∀ (S T)) (⊨ (Page-Storage T))
       (match (load-save storage)
         ((None) (Err "No saved game available."))
         ((Some bytes) (match (read bytes)
@@ -104,16 +141,16 @@
     ;; one, which a loop calls when the page is hidden or the host's timer
     ;; asks: five seconds after the boot or the last save.
 
-    (define (run-page (events Events) (storage Page-Storage) (initialize (Fn → S))
+    (define (run-page (events E) (storage T) (initialize (Fn → S))
                       (encode (Fn S → Bytes))
                       (decode (Fn Bytes → S))
                       (run (Fn S (Fn S → Unit) → Unit)))
       (→ Unit)
-      (∀ (S))
+      (∀ (S E T)) (⊨ (Events E) (Page-Storage T))
       (let ((booted (match (load-save storage)
                       ((Some bytes) (Pair (decode bytes) 1))
                       ((None) (Pair (initialize) 2)))))
-        ((● events report-boot) (● booted second))
-        (run (● booted first) (lambda (state) ((● storage store-save) (encode state)) (unit)))))
+        (report-boot events (● booted second))
+        (run (● booted first) (lambda (state) (store-save storage (encode state)) (unit)))))
 
     ))

@@ -7,7 +7,7 @@
 ## Frame pacing
 
 `(snail shell app)` gives a browser game a refresh divisor and a frame-time graph.
-Construct a `Game-Display` from its `Clock` and `Page-Storage`. Advance the simulation on
+Construct a `Game-Display` from a clock and a page's storage, of any types with `Clock` and `Page-Storage` instances. Advance the simulation on
 each frame event. `(display-frame! display ms paused redraw)` returns the elapsed
 milliseconds for the camera when a draw is due. A divisor of three draws on every
 third animation callback. A resize or graphics change can request one immediate draw

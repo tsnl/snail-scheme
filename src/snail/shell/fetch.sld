@@ -11,6 +11,12 @@
    stream-id
    Stream-Event
    Fetch
+   fetch-request
+   fetch-all-bytes
+   page-address
+   stream-open
+   stream-next
+   stream-close
    fetch-bytes)
   (import
    (snail core base))
@@ -67,13 +73,18 @@
     ;; `page-address` is the URL
     ;; of the page the program runs in, which relative URLs resolve
     ;; against and whose query can choose what it shows.
-    (record Fetch
-      ((request (Fn String String (List Header) String → (Result Reply String)))
-       (fetch-all-bytes (Fn (List String) → (List (Result Bytes String))))
-       (page-address (Fn → String))
-       (stream-open (Fn String (List String) → Stream))
-       (stream-next (Fn Stream → (Option Stream-Event)))
-       (stream-close (Fn Stream → Unit))))
+    (typeclass (Fetch F)
+      (declare (fetch-request (fetch F)
+                              (method String)
+                              (url String)
+                              (headers (List Header))
+                              (body String))
+        (→ (Result Reply String)))
+      (declare (fetch-all-bytes (fetch F) (urls (List String))) (→ (List (Result Bytes String))))
+      (declare (page-address (fetch F)) (→ String))
+      (declare (stream-open (fetch F) (url String) (kinds (List String))) (→ Stream))
+      (declare (stream-next (fetch F) (stream Stream)) (→ (Option Stream-Event)))
+      (declare (stream-close (fetch F) (stream Stream)) (→ Unit)))
 
-    (define (fetch-bytes (fetch Fetch) (url String)) (→ (Result Bytes String))
-      (list-ref ((● fetch fetch-all-bytes) (list url)) 0))))
+    (define (fetch-bytes (fetch F) (url String)) (→ (Result Bytes String)) (∀ (F)) (⊨ (Fetch F))
+      (list-ref (fetch-all-bytes fetch (list url)) 0))))

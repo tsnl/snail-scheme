@@ -13,13 +13,13 @@
 ;;
 ;; and the page's:
 ;;
-;; - Events, the page's input and its lifecycle;
-;; - Page-Storage, the page's saved state;
+;; - Host-Events, the page's input and its lifecycle;
+;; - Host-Storage, the page's saved state;
 ;; - Gpu, the page's WebGPU device;
 ;; - Dom, the page's document;
-;; - Fetch, requests to a server;
-;; - Static-Resources, verified files from a published catalog;
-;; - File-Picker, the files a user chooses.
+;; - Page-Fetch, requests to a server;
+;; - Page-Static-Resources, verified files from a published catalog;
+;; - Page-File-Picker, the files a user chooses.
 (define-library (snail target browser)
   (export
    start
@@ -43,15 +43,15 @@
    (snail core io)
    (only (snail core task) Scheduler dispatch-in)
    (only (snail shell resource) Host-Resources host-resources)
-   (only (snail shell page) Events Page-Storage host-events host-storage)
+   (only (snail shell page) Host-Events Host-Storage host-events host-storage)
    (only (snail shell gpu) Gpu host-gpu)
    (only (snail shell dom) Dom)
    (only (snail shell dom page) page-dom)
-   (only (snail shell fetch) Fetch)
-   (only (snail shell fetch page) page-fetch page-static-resources)
-   (only (snail shell static-resource) Static-Resources)
-   (only (snail shell files) File-Picker)
-   (only (snail shell files page) page-file-picker))
+
+   (only (snail shell fetch page) page-fetch page-static-resources Page-Fetch Page-Static-Resources)
+
+
+   (only (snail shell files page) page-file-picker Page-File-Picker))
   (begin
 
     (define (start (scheduler Scheduler) (main (Fn → Unit))) (→ Unit)
@@ -94,10 +94,10 @@
 
     ;; ---- The page ----
 
-    (define (provide-events) (→ Events)
+    (define (provide-events) (→ Host-Events)
       (host-events root))
 
-    (define (provide-storage) (→ Page-Storage)
+    (define (provide-storage) (→ Host-Storage)
       (host-storage root))
 
     (define (provide-gpu) (→ Gpu)
@@ -107,13 +107,13 @@
     (define (provide-dom) (→ Dom)
       (page-dom root (host-events root)))
 
-    (define (provide-static-resources) (→ Static-Resources)
+    (define (provide-static-resources) (→ Page-Static-Resources)
       (page-static-resources root))
 
-    (define (provide-fetch) (→ Fetch)
+    (define (provide-fetch) (→ Page-Fetch)
       (page-fetch root))
 
-    (define (provide-file-picker) (→ File-Picker)
+    (define (provide-file-picker) (→ Page-File-Picker)
       (page-file-picker root))
 
     ))

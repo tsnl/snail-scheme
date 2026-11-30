@@ -15,8 +15,9 @@ tests.
 ## `(snail shell page)`
 
 What every page program shares: `Events`, the host's queue of input and
-lifecycle events (`host-events`); `Page-Storage`, the page's one save
-(`host-storage`, `load-save`); and `run-page`, which boots from that save,
+lifecycle events, a class whose instance for the page is `Host-Events`
+(`host-events`); `Page-Storage`, the page's one save, whose instance is
+`Host-Storage` (`host-storage`, `load-save`); and `run-page`, which boots from that save,
 or fresh, and saves on request. An event is a kind and fields of `I32`; the
 kinds a display frame, the page hidden and a save's timer are the host's
 own (`hidden-kind`, `save-kind`), and each program numbers the rest. A trap
@@ -118,9 +119,9 @@ polling the next event. Capturing `(Value)` on a selector preserves the order of
 
 ## `(snail shell fetch)`
 
-Requests to a server and the events it streams, as the capability `Fetch`,
+Requests to a server and the events it streams, as the class `Fetch`,
 so an interface's commands can ask and a test can answer for the server:
-`request` answers a `Reply` or why there was none, `fetch-bytes` a GET's
+`fetch-request` answers a `Reply` or why there was none, `fetch-bytes` a GET's
 body, and a stream of server-sent events is opened, read event by event as
 `Stream-Event`s, and closed. A `Stream`'s id is opaque as a DOM node's
 handle is (`unsafe-stream`, `stream-id`).
@@ -129,7 +130,7 @@ handle is (`unsafe-stream`, `stream-id`).
 
 ## `(snail shell fetch page)`
 
-`page-fetch` makes the page's `Fetch` over its `fetch` and `EventSource`
+`page-fetch` makes the page's, a `Page-Fetch`, over its `fetch` and `EventSource`
 (`host/browser/fetch.mjs`). A request or a stream's next event waits in the
 task that asked, so a command's request never holds up the interface.
 
@@ -138,7 +139,7 @@ task that asked, so a command's request never holds up the interface.
 ## `(snail shell files)`
 
 Files the user hands the program, dropped on the page or chosen with its
-pickers, as the capability `File-Picker`: each file is its path within what
+pickers, as the class `File-Picker`: each file is its path within what
 was `Chosen` and an address a `Fetch` reads its bytes from. The user
 chooses and the program only asks, so a program reads no file it was not
 given. `open-picker` asks for `Some-Files` or a `Folder` and returns at
@@ -146,13 +147,13 @@ once; a choice arrives as an event (`Files-Event` in `(snail shell app)`),
 and `chosen-files` lists it. A link dropped on the page is a file whose
 path is its address.
 
-`((● picker download-text) filename)` creates a text output port and a page download link. Each click saves a snapshot of the text written so far. The browser retains the stream until the page is reset.
+`(download-text picker filename)` creates a text output port and a page download link. Each click saves a snapshot of the text written so far. The browser retains the stream until the page is reset.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/files.sld)
 
 ## `(snail shell files page)`
 
-`page-file-picker` makes the page's `File-Picker` over its pickers and drops
+`page-file-picker` makes the page's, a `Page-File-Picker`, over its pickers and drops
 (`host/browser/files.mjs`).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/files/page.sld)

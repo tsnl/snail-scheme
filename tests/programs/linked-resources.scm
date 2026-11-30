@@ -16,13 +16,24 @@
 
 (define (image) (→ Resource) (link-file "data/pixel.png"))
 
+;; A store that reads nothing: it logs the file it was asked for, reports one
+;; byte of progress, and answers two bytes.
+(record Logged-Store
+  ((out Standard-Output)))
+
+(instance (Static-Resources Logged-Store)
+  (define (read-static-file (store Logged-Store)
+                            (catalog String)
+                            (file Static-File)
+                            (progress (Fn I64 → Unit)))
+    (→ (Result Static-Body String))
+    (ok-or-panic (write-line (● store out) (string-append "read " (● file name))))
+    (progress 1)
+    (Ok (new Static-Body (bytes (make-array 2 (i32->u8 7))) (cached #f)))))
+
 (define (alias-progress (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((file (lambda (name) (new Static-File (name name) (digest (make-string 64 #\a)) (size 2))))
-         (store (new Static-Resources
-                  (read (lambda (url f progress)
-                          (ok-or-panic (write-line out (string-append "read " (● f name))))
-                          (progress 1)
-                          (Ok (new Static-Body (bytes (make-array 2 (i32->u8 7))) (cached #f))))))))
+         (store (Logged-Store out)))
     (match (acquire-files store "resources.json" (list (file "first") (file "alias"))
                           (lambda (p)
                             (ok-or-panic (write-line out (string-append (repr (● p downloaded)) "/"

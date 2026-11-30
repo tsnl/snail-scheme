@@ -15,6 +15,9 @@
    Some-Files
    Folder
    File-Picker
+   open-picker
+   chosen-files
+   download-text
    Download)
   (import
    (snail core base)
@@ -30,10 +33,10 @@
       (Some-Files)
       (Folder))
 
-    (record File-Picker
-      ((open-picker (Fn Choice → Unit))
-       (chosen-files (Fn → (List Chosen)))
-       (download-text (Fn String → Download))))
+    (typeclass (File-Picker P)
+      (declare (open-picker (picker P) (choice Choice)) (→ Unit))
+      (declare (chosen-files (picker P)) (→ (List Chosen)))
+      (declare (download-text (picker P) (name String)) (→ Download)))
 
     ;; A file offered for download, written a part at a time: a function
     ;; that writes the next part, so a test's picker makes its own.

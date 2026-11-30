@@ -7,23 +7,24 @@
 ;; trains again.
 (import
  (snail core base)
- (only (snail shell fetch) Fetch)
+ (only (snail shell fetch page) Page-Fetch)
+ (only (snail shell fetch) page-address)
  (only (snail shell resource) Host-Resources)
  (apps train dataset)
  (apps train trainer)
  (only (datasets mipnerf360 bicycle) files photographs)
  (only (snail shell gpu) Gpu)
- (only (snail shell page) Events)
+ (only (snail shell page) Host-Events report-ready)
  (only (snail core io) Host-Clock Standard-Output Io-Error))
 
 (define (main (gpu Gpu)
-              (fetch Fetch)
+              (fetch Page-Fetch)
               (resources Host-Resources)
-              (events Events)
+              (events Host-Events)
               (clock Host-Clock)
               (out Standard-Output))
   (→ Unit)
-  ((● events report-ready))
+  (report-ready events)
   (let ((dataset (linked-dataset resources files photographs))
         (format (● ((● gpu request-device)) format)))
     (train (new Photographs (photograph (lambda (image) (dataset-photograph gpu dataset image))))
@@ -31,6 +32,6 @@
            clock
            out
            (dataset-scene gpu dataset)
-           (options-of ((● fetch page-address)))
+           (options-of (page-address fetch))
            (shown-on-canvas gpu format)))
   (unit))

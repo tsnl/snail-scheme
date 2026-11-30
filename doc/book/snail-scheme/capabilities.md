@@ -108,6 +108,14 @@ The standard libraries' capabilities:
 | `Resources` | `Host-Resources` | `(snail shell resource)` | reading the files a program links |
 | `Processes`, `Signals` | `Host-Processes`, `Host-Signals` | `(snail shell process)` | child processes; termination signals |
 | `Web` | `Host-Web` | `(snail shell web)` | the files at URLs, a part at a time |
+| `Events`, `Page-Storage` | `Host-Events`, `Host-Storage` | `(snail shell page)` | a page's input; its saved state |
+| `Fetch` | `Page-Fetch` | `(snail shell fetch)`, `(snail shell fetch page)` | requests to a server |
+| `Static-Resources` | `Page-Static-Resources` | `(snail shell static-resource)`, `(snail shell fetch page)` | verified files from a published catalog |
+| `File-Picker` | `Page-File-Picker` | `(snail shell files)`, `(snail shell files page)` | the files a user chooses |
+
+A page's types are in libraries of their own, `(snail shell fetch page)`
+for one, which declare the page's imports, so a program that names none
+links none.
 
 Three are plain types, with no class: `Host`, which makes any of the
 host's capabilities; `Arguments`, the command line, which is data; and
@@ -122,11 +130,8 @@ the ones above did:
 | Capability | Library | What holding one allows |
 | --- | --- | --- |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
-| `Events`, `Page-Storage` | `(snail shell page)` | a page's input; its saved state |
 | `Gpu` | `(snail shell gpu)` | the WebGPU device |
 | `Dom` | `(snail shell dom)` | a document |
-| `Fetch` | `(snail shell fetch)` | requests to a server |
-| `File-Picker` | `(snail shell files)` | the files a user chooses |
 
 ### Making one's own
 
@@ -179,7 +184,7 @@ target's `finish` reports by its message, failing the program.
 | --- | --- |
 | both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
 | `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
-| `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
+| `browser` | `Host-Events`, `Host-Storage`, `Gpu`, `Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
 type the target provides is supplied, and the rest are the host's

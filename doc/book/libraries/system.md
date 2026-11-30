@@ -22,7 +22,7 @@ that its file ships ([linked files](../snail-scheme/types.md#linked-files)).
 
 ## `(snail shell static-resource)`
 
-`fetch-catalog` takes a `Fetch` and a catalog URL and returns a `Result` containing named `Static-File` records. Pass the same URL and the desired files to `acquire-files` with the browser’s `Static-Resources` capability. It returns a table of verified bytes by name or an error identifying the failed file. A progress callback receives `Static-Progress` with `downloaded`, `cached` and `total` byte counts. The first two add up to the completed portion. The total counts each distinct digest once and uses uncompressed byte lengths, including when HTTP omits Content-Length.
+`fetch-catalog` takes a `Fetch` and a catalog URL and returns a `Result` containing named `Static-File` records. Pass the same URL and the desired files to `acquire-files` with the browser’s `Page-Static-Resources`, or another type with a `Static-Resources` instance. It returns a table of verified bytes by name or an error identifying the failed file. A progress callback receives `Static-Progress` with `downloaded`, `cached` and `total` byte counts. The first two add up to the completed portion. The total counts each distinct digest once and uses uncompressed byte lengths, including when HTTP omits Content-Length.
 
 ```scheme
 (match (fetch-catalog fetch "resources.json")

@@ -1,11 +1,13 @@
 (import
  (snail core base)
+ (only (snail shell files page) Page-File-Picker)
+ (only (snail shell fetch page) Page-Fetch Page-Static-Resources)
  (snail core io)
  (snail shell app)
  (snail shell page)
  (snail core table)
  (snail shell fetch)
- (only (snail shell files) File-Picker)
+
  (snail shell graphics renderer page)
  (snail shell static-resource)
  (snail shell png)
@@ -137,7 +139,7 @@
   (set! (● c choice) (modulo (● s game dispatch) 16)) (set! (● c yaw) 0.0) (set! (● c pitch) 0.28))
 
 (define (menu! (action Menu-Action) (d Dom) (hud Hud) (g Area) (r Roads) (renderer Renderer)
-               (c Controls) (s Shift) (storage Page-Storage)) (→ Shift)
+               (c Controls) (s Shift) (storage Host-Storage)) (→ Shift)
                (match action
                  ((Pause) (pause! c #t) s)
                  (_ (if (not (● c paused)) s
@@ -145,7 +147,7 @@
                           ((Resume) (pause! c #f) s)
                           ((Save-Shift)
                            (set! (● hud save-status)
-                                 (if ((● storage store-save) (save-game s))
+                                 (if (store-save storage (save-game s))
                                      "Shift saved."
                                      "Could not save this shift."))
                            s)
@@ -175,8 +177,8 @@
 
 ;; ---- Page and save ----
 
-(define (play (events Events) (gpu Gpu) (dom Dom) (renderer Renderer) (hud Hud)
-              (g Area) (roads Roads) (world Shift) (storage Page-Storage)) (→ Unit)
+(define (play (events Host-Events) (gpu Gpu) (dom Dom) (renderer Renderer) (hud Hud)
+              (g Area) (roads Roads) (world Shift) (storage Host-Storage)) (→ Unit)
               (let ((c (controls world)))
                 (let loop ((s world) (since 100))
                   (let ((w (● s game)))
@@ -201,7 +203,7 @@
                             (set! (● c redraw) #f)
                             ((● gpu work-done)))
                            (_ (unit)))
-                         ((● events report-ready)) (loop s (if due 0 (+ since ms)))))
+                         (report-ready events) (loop s (if due 0 (+ since ms)))))
                       ((Input-Event event) (input! c s event)
                        (loop s (match event ((Key-Down _ _) 100) (_ since))))
                       ((Hud-Event listener)
@@ -220,7 +222,7 @@
                        (loop s 100))
                       (_ (loop s since)))))))
 
-(define (city-files (fetch Fetch) (store Static-Resources) (loading Loading))
+(define (city-files (fetch Page-Fetch) (store Page-Static-Resources) (loading Loading))
   (→ (Result (Table Bytes) String))
   (let ((url "resources.json"))
     (match (fetch-catalog fetch url)
@@ -235,10 +237,10 @@
       ((None) (panic (string-append "city catalog is missing " name))))))
 
 (define (drive-city (recording (Option api:Recording)) (clock Host-Clock)
-                    (events Events)
+                    (events Host-Events)
                     (gpu Gpu)
                     (dom Dom)
-                    (storage Page-Storage)
+                    (storage Host-Storage)
                     (out Standard-Output) (loading Loading) (files (Table Bytes)))
   (→ Unit)
   (let* ((bands (map (lambda (i) (string-append "sf-" (repr i) ".bin")) (iota 6)))
@@ -266,12 +268,12 @@
       ((Err why) (ignore (write-line out why)) (panic why)))))
 
 (define (main (clock Host-Clock)
-              (events Events)
+              (events Host-Events)
               (gpu Gpu)
               (dom Dom)
-              (fetch Fetch)
-              (picker File-Picker)
-              (store Static-Resources) (storage Page-Storage) (out Standard-Output))
+              (fetch Page-Fetch)
+              (picker Page-File-Picker)
+              (store Page-Static-Resources) (storage Host-Storage) (out Standard-Output))
   (→ Unit)
   (let ((loading (loading-screen dom)))
     (match (city-files fetch store loading)
@@ -287,4 +289,4 @@
                    files))
       ((Err why)
        ((● dom set-attribute) ((● dom document-root)) "data-load-error" why)
-       ((● events report-ready))))))
+       (report-ready events)))))
