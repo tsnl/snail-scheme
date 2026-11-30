@@ -47,7 +47,7 @@
    (only (snail shell async-files) Files host-files)
    (only (snail shell resource) Resources host-resources)
    (only (snail shell process) Processes Signals host-processes host-signals)
-   (only (snail shell socket) Tcp Udp host-tcp host-udp)
+   (only (snail shell socket) Tcp Udp Listener Connection Udp-Socket host-tcp host-udp)
    (only (snail shell web) Web host-web))
   (begin
 
@@ -108,10 +108,10 @@
     (define (provide-signals) (→ Signals)
       (host-signals root))
 
-    (define (provide-tcp) (→ Tcp)
+    (define (provide-tcp) (→ (Tcp Listener Connection))
       (host-tcp root))
 
-    (define (provide-udp) (→ Udp)
+    (define (provide-udp) (→ (Udp Udp-Socket))
       (host-udp root))
 
     (define (provide-web) (→ Web)

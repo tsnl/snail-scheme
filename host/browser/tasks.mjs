@@ -158,7 +158,7 @@ export function coded(operation) {
     catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof Error) || typeof error.code !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(error.code)) throw error;
-      return {code: error.code};
+      return {code: error.code, message: error.message};
     }
   };
 }

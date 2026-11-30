@@ -21,7 +21,10 @@ export function streamImports(program, tasks, streams) {
   // `operation` answers what the task reads: its number and held bytes.
   const start = (ticket, operation) => tasks().start(Number(ticket), async () => {
     try { return await operation(); }
-    catch (error) { if (!isCoded(error)) throw error; return {answer: -1, bytes: encoder.encode(error.message)}; }
+    catch (error) {
+      if (!isCoded(error)) throw error;
+      return {answer: -1, bytes: encoder.encode(`${error.code}\0${error.message}`)};
+    }
   }, ({answer, bytes = new Uint8Array()}) => { held = bytes; return answer; });
 
   return {

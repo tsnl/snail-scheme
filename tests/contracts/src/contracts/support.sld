@@ -29,6 +29,7 @@
   (import
    (snail core base)
    (snail core io)
+   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
    (snail shell process))
   (begin
 
@@ -61,8 +62,8 @@
        (status I64)))
 
     ;; `program` with `arguments` in `directory`, given `input`, to its end.
-    ;; The host keeps what a child writes, so its streams are read once it
-    ;; has exited.
+    ;; A child that fills a pipe waits until it is read, so its streams are
+    ;; read while it runs, before its exit is waited for.
     (define (command (c Context)
                      (program String)
                      (arguments (List String))
@@ -76,11 +77,20 @@
           ((Ok child)
            (ignore ((● processes write-input) child (string->utf8 input)))
            (ignore ((● processes close-input) child))
-           (let* ((exit ((● processes wait-exit) child))
-                  (stdout (read-all processes child (Stdout)))
-                  (stderr (read-all processes child (Stderr))))
+           (let* ((output (outputs processes child)) (exit ((● processes wait-exit) child)))
              (ignore ((● processes close-process) child))
-             (new Ran (stdout stdout) (stderr stderr) (status (exit-status exit))))))))
+             (new Ran (stdout (● output first))
+                  (stderr (● output second))
+                  (status (exit-status exit))))))))
+
+    ;; A child's standard output and error, each to its end: the error by a
+    ;; task of its own, so a child that fills either pipe is never left
+    ;; waiting on the other.
+    (define (outputs (processes Processes) (child Process)) (→ (Pair String String))
+      (let ((errors (ann (make-mailbox) (Mailbox String))))
+        (dispatch (lambda () (mailbox-post errors (read-all processes child (Stderr)))))
+        (let ((stdout (read-all processes child (Stdout))))
+          (new Pair (first stdout) (second (mailbox-receive errors))))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))

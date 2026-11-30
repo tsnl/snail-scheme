@@ -13,42 +13,47 @@ remaining work.
 
 ## `snail-scheme` API
 
-Import `(snail shell socket)` and hand a `Tcp` or `Udp` to the code using it: every operation is a field of one, called as `((● tcp listen) endpoint)`.
-Every operation returns `Result` with a `Socket-Error` whose `code` is a string
-such as `"EBADF"`, `"EINVAL"` or a native network error code. Nothing
-cancels a waiting task: it resumes when its operation settles. When the run
-ends, the host aborts the operations still outstanding, and the tasks
-waiting on them never resume.
+Import `(snail shell socket)` and hand a `Tcp` or `Udp` to the code using
+it. Each is generic over the values it hands out: the Node target's are a
+`(Tcp Listener Connection)` and a `(Udp Udp-Socket)`, and a test makes one
+of its own types. Every operation is a field of one, called as
+`((● tcp listen) endpoint)`, and a connection is a port, read and written
+with `read-some` and `write-all` ([ports](../libraries/core.md#ports)).
+Every operation returns a `Result` whose error is an `Io-Error`, with a
+`code` such as `"EBADF"`, `"EINVAL"` or a native network error code, and
+the host's message. Nothing cancels a waiting task: it resumes when its
+operation settles. When the run ends, the host aborts the operations still
+outstanding, and the tasks waiting on them never resume.
 
 An `Endpoint` is an IPv4 address and a port, and only `(endpoint address
 port)` makes one, from dotted text: four decimal octets from 0 to 255
 without leading zeros, and a port from 0 to 65,535, or `EINVAL`. The type
-is exported without its constructor, so holding an `Endpoint` is evidence
-that both are usable, and no host checks them again. `Endpoint-address`
-gives the dotted text and `Endpoint-port` the port. Hostnames are outside
-this API. TCP operations are:
+is exported without its case, so holding an `Endpoint` is evidence that
+both are usable, and no host checks them again. `Endpoint-address` gives
+the dotted text and `Endpoint-port` the port. Hostnames are outside this
+API. A `(Tcp L C)`'s operations are:
 
 | Operation | Success value |
 | --- | --- |
-| `listen endpoint` | `Listener`; `(● listener port)` is the actual bound port. |
-| `connect endpoint` | `Connection`. |
-| `accept listener` | `Connection`. |
-| `read connection maximum` | `Some Bytes` containing an available nonempty prefix, or `None` at EOF. |
-| `write connection bytes` | `I32` count accepted locally, possibly smaller than the input. |
+| `listen endpoint` | A listener, `L`. |
+| `listener-port listener` | The port it is bound to, an `I32`. |
+| `connect endpoint` | A connection, `C`. |
+| `accept listener` | A connection. |
 | `finish-connection connection grace` | `Unit` after ending output, discarding input and awaiting native closure; grace is an I32 millisecond deadline. |
 | `close-listener listener` | `Unit`. |
 | `close-connection connection` | `Unit`. |
 
-TCP read limits are 1–65,536 bytes; one write accepts at most 65,536. Reads may
-split or combine peer writes. Callers must loop to transfer an exact length.
-Listen port 0 selects a free port. TLS and stream framing are outside this
-API.
+A read of a native `Connection` asks for at most 65,536 bytes and answers
+an available nonempty prefix, or `None` at EOF; a write writes every byte.
+Reads may split or combine peer writes. Listen port 0 selects a free port.
+TLS and stream framing are outside this API.
 
-UDP operations are:
+A `(Udp S)`'s operations are:
 
 | Operation | Success value |
 | --- | --- |
-| `bind endpoint` | `Udp-Socket`; `(● socket port)` is the actual bound port. |
+| `bind endpoint` | A socket, `S`. |
+| `socket-port socket` | The port it is bound to. |
 | `send socket peer bytes` | `I32` count of the entire datagram accepted locally, including zero; never a partial prefix. |
 | `receive socket maximum` | `Datagram` with an `Endpoint` peer and immutable bytes. |
 | `close-udp socket` | `Unit`. |
@@ -61,18 +66,14 @@ selects a free port; a send to port 0 fails with `EINVAL` before it reaches
 the host. UDP does not guarantee
 delivery, order or uniqueness.
 
-`Listener`, `Connection` and `Udp-Socket` carry an opaque `Any` token belonging to the
-`Tcp` or `Udp` that made them. They are reusable values that stay within their instance. Closing
-revokes all aliases; closing the same native token again succeeds. Native
-token types stay private to the library. Another capability's token reaching
-the native binding reports `EBADF` instead of being cast to an integer handle.
-TCP and UDP owners may issue the same numeric handle, but their private token
-types differ. Tokens must remain with the runtime that issued them.
+`Listener`, `Connection` and `Udp-Socket` hold the host's handle in a case
+`(snail shell socket)` does not export, so no program reads, changes or
+forges one ([capabilities](../snail-scheme/capabilities.md#host)). Closing
+revokes every alias; closing again succeeds.
 
-A replacement `Tcp` is a record of eight operations; a `Udp`, of four.
-They may create endpoint values with their own tokens. For example, a test
-can put a record with a mutable `Bytes` field in a connection token, or a
-mutable `Datagram` field in a UDP token, accessed through operation arguments
+A replacement is a `Tcp` or `Udp` of the test's own types: a connection
+that is a record with a mutable `Bytes` field and port instances, or a
+socket that keeps the last `Datagram` sent from it
 (`tests/programs/tcp-handler.scm`, `udp-handler.scm`).
 
 ## Wasm boundary

@@ -124,13 +124,14 @@ same `Connection: close` and framing rules. Statuses that forbid a body, 204,
 
 ## One exchange
 
-Import `(snail shell http exchange)` and call `serve-one` with an exclusively used
-`Connection`, an I32 grace period in milliseconds, and an application function:
+Import `(snail shell http exchange)` and call `serve-one` with the `Tcp`, an
+exclusively used connection, an I32 grace period in milliseconds, and an
+application function:
 
 ```scheme
 ;; serve-one contract (summary notation):
-;; (∀ (E)
-;;   (Fn Tcp Connection I32
+;; (∀ (L C E) (⊨ (Read-Port C) (Write-Port C))
+;;   (Fn (Tcp L C) C I32
 ;;       (Fn Request → (Result Response E))
 ;;       → (Result Unit (Exchange-Error E))))
 ```
@@ -145,17 +146,17 @@ completed head once. It collects exactly the declared body length, including any
 prefix that arrived with the head. Fragment lists are copied once into the final
 arrays; one-byte fragmentation does not repeatedly copy the accumulated input.
 Unneeded pipelined bytes are discarded. The serializer validates the complete
-response before any output, then the writer sends head and body separately,
-advancing by each accepted count. HEAD and bodyless statuses use the codec's
-rules. No handler call occurs before the complete request body arrives.
-Each write offers at most twice the previous accepted count, capped at 65,536;
-this bounds slice copying even when an intercepted write makes tiny progress.
+response before any output, then the head and the body are each one
+`write-all` to the connection, whose port instance writes every byte or
+fails. HEAD and bodyless statuses use the codec's rules. No handler call
+occurs before the complete request body arrives.
 
 `Exchange-Error E` distinguishes protocol failure (`Http-Error`), transport failure
-(`Socket-Error`), `Truncated-Head`, `Truncated-Body` with expected/received counts,
+(`Io-Error`), `Truncated-Head`, `Truncated-Body` with expected/received counts,
 and `Application-Failure E`. Every returned failure closes the connection while
-preserving the original error if close also fails. Empty successful reads or
-invalid write counts report transport `EIO`, rather than looping without progress.
+preserving the original error if close also fails. An empty successful read,
+or one longer than asked for, reports transport `EIO`, rather than looping
+without progress.
 Protocol/application errors do not generate automatic HTTP error responses.
 
 Success ends with [graceful completion](../runtimes/networking.md#finishing-a-connection)

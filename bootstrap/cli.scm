@@ -230,7 +230,7 @@
   (result-let* ((bytes (read-all in)))
     (match (utf8->string bytes)
       ((Ok text) (Ok text))
-      ((Err _) (Err (new Io-Error (message "standard input is not UTF-8")))))))
+      ((Err _) (Err (new Io-Error (code "EILSEQ") (message "standard input is not UTF-8")))))))
 
 ;; Every changed path, in order. Checking leaves files alone; writing
 ;; leaves formatted files alone, timestamps and all.

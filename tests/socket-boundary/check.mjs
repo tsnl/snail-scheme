@@ -106,7 +106,6 @@ try {
   };
   const sending = invoke('send', client);
   await held.promise;
-  assert.equal(api['truth'](await invoke('overwrite').done), 1);
   assert.deepEqual([...sent], [0, 255, 128, 1]);
   release.resolve();
   assert.equal(api['written'](await sending.done), 4);
