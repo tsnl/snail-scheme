@@ -30,7 +30,7 @@ if (timing) {
   // The adapter the program's device is on, from the same addon its
   // package ships (host/native/gpu.mjs).
   execFileSync('scripts/build-gpu', ['build/native-gpu', 'build/snail-scheme-gpu.node'], {stdio: 'inherit'});
-  const host = await createRequire(import.meta.url)(resolve('build/snail-scheme-gpu.node')).open(false);
+  const host = await createRequire(import.meta.url)(resolve('build/snail-scheme-gpu.node')).open();
   const {name, vendor, device, kind, driver, backend} = host.adapter();
   if (timing !== 'CPU') assert.ok(kind !== 'Cpu', 'wgpu selected a software adapter');
   const prefix = join(out, 'snail-timing');

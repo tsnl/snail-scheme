@@ -48,8 +48,8 @@ It is WebGPU itself, without bookkeeping, and three rules follow:
   canvas's texture at the next `current-texture`.
 - **Misuse is WebGPU's to report.** The `Gpu` checks nothing the device
   checks; the device's validation reports misuse on the page's console or
-  on Node's standard error. A release build on Node runs its shaders
-  unchecked ([WebGPU on Node](../graphics/plan.md#webgpu-on-node)).
+  on Node's standard error, in every build
+  ([Checks](../graphics/plan.md#checks)).
 - **Descriptors cross as fields.** A descriptor is a list of words and
   texts in a fixed order per kind (`fields-bytes`), staged as `Bytes` the
   host reads into the dictionary WebGPU takes; contents cross as views of

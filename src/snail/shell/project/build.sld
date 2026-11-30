@@ -886,9 +886,7 @@
     ;; host/native/snail-scheme-gpu.node, and depends on the @napi-rs/canvas
     ;; package at the version the repository's package.json pins; npm
     ;; installs it in the package, or Node finds the repository's in a
-    ;; folder above. Other programs depend on nothing. A release build's
-    ;; entry tells the host so, and its device runs shaders unchecked. An
-    ;; executable made of the package, or its publication, is the work of
+    ;; folder above. Other programs depend on nothing. An executable made of the package, or its publication, is the work of
     ;; Node's own tools (doc/book/snail-scheme/workspaces.md, "A Node package").
 
     (define node-files (→ (List String))
@@ -923,7 +921,7 @@
                           builder
                           (string-append directory "/host/native/snail-scheme-gpu.node")))
         (write-file fs (string-append directory "/host/browser/blob-format.mjs") (blob-host-format))
-        (write-file fs (string-append directory "/main.mjs") (node-main name (● builder mode)))
+        (write-file fs (string-append directory "/main.mjs") (node-main name))
         (write-file fs (string-append directory "/package.json")
                     (json->string (node-manifest fs root name libraries)))))
 
@@ -941,13 +939,12 @@
                      "build the GPU host")))
 
     ;; The package's entry, which runs NAME.wasm beside it with its own
-    ;; arguments, and says whether it is a release build's. Node warns that
-    ;; WASI is experimental as the runner loads, which the command line's
-    ;; --no-warnings silences. The entry silences warnings before it
-    ;; imports the runner, so the package runs alike through npm, as `node
-    ;; main.mjs` and in an executable.
+    ;; arguments. Node warns that WASI is experimental as the runner loads,
+    ;; which the command line's --no-warnings silences. The entry silences
+    ;; warnings before it imports the runner, so the package runs alike
+    ;; through npm, as `node main.mjs` and in an executable.
 
-    (define (node-main (name String) (mode Mode)) (→ String)
+    (define (node-main (name String)) (→ String)
       (string-join (list "#!/usr/bin/env node"
                          (string-append "// Runs " (program-name name) ", a snail-scheme program.")
                          "import {join} from 'node:path';"
@@ -956,12 +953,7 @@
                          (string-append "const program = join(import.meta.dirname, "
                                         (json->string (Json-String (program-name name)))
                                         ");")
-                         (string-append
-                          "import('./host/native/run-snail.mjs').then(({start}) => start(program, process.argv.slice(2)"
-                          (match mode
-                            ((Debug) "")
-                            ((Release) ", {release: true}"))
-                          "));")
+                         "import('./host/native/run-snail.mjs').then(({start}) => start(program, process.argv.slice(2)));"
                          "")
                    "\n"))
 

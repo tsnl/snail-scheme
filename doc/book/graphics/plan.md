@@ -453,27 +453,22 @@ blocks a pool thread instead, so that a long wait holds no core.
 
 ### Checks
 
-A debug build's device checks what a browser's does: every call, the
+The device checks what a browser's does, in every build: every call, the
 bounds of shaders' memory, loops, which wgpu bounds so that none runs
-forever, zeroed workgroup memory, and an indirect call's arguments. A
-release build's runs its shaders unchecked, which its package's entry
-asks for: shaders index memory without bounds checks and loop without a
-bound, workgroup memory starts as the device leaves it, and indirect
-arguments go to the device unchecked. wgpu checks every call either way;
-it has no switch for that. Buffers and textures still start zeroed: WebGPU
-promises it, and a tensor program's params start at zeros, Adam's moments
-among them. A shader that reads past its memory, or reads workgroup memory
-before writing it, reads what is there in a release build; the shaders
-here reset their workgroup memory before reading it.
+forever, zeroed workgroup memory, and an indirect call's arguments.
+Buffers and textures start zeroed, as WebGPU promises, and a tensor
+program's params start at zeros, Adam's moments among them.
 
-What the checks cost depends on the kernel. Bounds checks cost nothing
-measurable. Bounding loops does: unbounded, the f32 product above ran at
-10.2 TFLOPS instead of 6.6, and the cooperative one at 45 instead of 49,
-as NVIDIA's compiler schedules each loop differently. Training took 24.2
-to 25.0 s for 3,000 steps either way.
+Turning the shaders' checks off was measured and left off the table, as
+skipping Dawn's validation was before it (857.5 s for bicycle's 30,000
+steps with it, 857.1 without). Bounds checks cost nothing measurable.
+Bounding loops depends on the kernel: unbounded, the f32 product above
+ran at 10.2 TFLOPS instead of 6.6, but the cooperative one at 45 instead
+of 49, as NVIDIA's compiler schedules each loop differently; training
+took 24.2 to 25.0 s for 3,000 steps either way.
 
-An indirect dispatch checked by wgpu took about 1 μs more to submit and 3
-μs more to finish than a direct one, and unchecked the same; Dawn's took
+An indirect dispatch, its arguments checked by wgpu, took about 1 μs more
+to submit and 3 μs more to finish than a direct one; Dawn's took
 0.26 ms and 0.22 ms more, giving each a new mappable buffer
 (crbug.com/dawn/849), as Chromium's still does for a page. Kernels sized
 by a count the device computes avoid them anyway: they run a fixed number
