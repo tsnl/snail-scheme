@@ -59,31 +59,24 @@
 
     ;; ---- Labels ----
 
-    ;; What a suspension goes to, as the analysis can name it. A prompt read
-    ;; from a top-level value that is a prompt of its own is named by that
-    ;; value, which holds one prompt for the whole run. Any other prompt is
-    ;; known by its type alone: `?abort` when its answer is Never, so that
-    ;; nothing resumes it, and `?resume` otherwise.
+    ;; What a suspension goes to, as the analysis knows it: a prompt by its
+    ;; type alone. `?abort` is one whose answer is Never, so that nothing
+    ;; resumes it and no frame is saved for it, and `?resume` any other.
+    ;; The analysis tells no two prompts of a kind apart, so a `with-prompt`
+    ;; catches nothing in it: what a body suspends to, its callers do too.
+    ;; Naming the prompts a program keeps at top level changed no decision
+    ;; in any program but those written to test prompts (#1022).
 
-    (define (prompt-label (known Known) (prompt Expr)) (→ String)
-      (match (● prompt term)
-        ((App (Expr (Var name _ _) _ _) (Nil))
-         (if (table-contains? (● known prompts) name) name (unnamed-prompt (● prompt type))))
-        (_ (unnamed-prompt (● prompt type)))))
+    (define (prompt-label (prompt Type)) (→ String)
+      (if (never-answered? prompt) "?abort" "?resume"))
 
-    ;; What the flows read a program through: its declarations, and the
-    ;; top-level values that are prompts of their own. Such a value's
-    ;; initializer is `(make-prompt)` and nothing else, so every read of it
-    ;; is the same prompt. A function of no arguments that answers a prompt
-    ;; may answer a different one each call, and names none.
-    ;;
-    ;; It knows each function definition's parameters too, and the locals
-    ;; a let binds to a lambda. A flow read for one definition's own
+    ;; What the flows read a program through: its declarations, each
+    ;; function definition's parameters, and the locals a let binds to a
+    ;; lambda. A flow read for one definition's own
     ;; suspensions names the definition, `summarizing`, and the parameters
     ;; it leaves to the callers, `summarized` (Parameters).
     (record Known
       ((declarations Declarations)
-       (prompts (Table Bool))
        (parameters (Table (List String)))
        (bound (Table Bool))
        (locals (Table Bool))
@@ -98,12 +91,6 @@
                                    definitions)))
         (new Known
           (declarations declarations)
-          (prompts (fold-left (lambda (found definition)
-                                (if (own-prompt? (● definition value))
-                                    (table-set found (● definition name) #t)
-                                    found))
-                              (empty-table)
-                              definitions))
           (parameters parameters)
           (bound (names-table (concatenate (table-values parameters))))
           (locals (names-table (concatenate (map (lambda (definition)
@@ -121,39 +108,18 @@
         ((Lambda params _) params)
         (_ (Nil))))
 
-    (define (own-prompt? (value Expr)) (→ Bool)
-      (match (● value term)
-        ((App (Expr (Var "prim:cached-thunk" _ _) _ _) (Cons thunk (Nil))) (own-prompt? thunk))
-        ((Lambda (Nil) body) (own-prompt? body))
-        ((App (Expr (Var "prim:make-prompt" _ _) _ _) (Nil)) #t)
-        (_ #f)))
-
-    (define (unnamed-prompt (type Type)) (→ String)
-      (if (never-answered? type) "?abort" "?resume"))
-
-    (define (named-prompt? (label String)) (→ Bool)
-      (not (or (= label "?abort") (= label "?resume"))))
-
     (define (never-answered? (prompt Type)) (→ Bool)
       (match prompt
         ((T-Con "Prompt" (Cons _ (Cons answer (Nil)))) (never-type? answer))
         (_ #f)))
 
-    ;; Whether something may resume a suspension to `label`.
-
-    (define (resumed? (declarations Declarations) (label String)) (→ Bool)
-      (cond ((= label "?abort") #f)
-            ((= label "?resume") #t)
-            (else (match (table-ref (● declarations types) label)
-                    ((Some (T-Fun _ prompt)) (not (never-answered? prompt)))
-                    (_ #t)))))
 
     ;; ---- Flows ----
 
     ;; What running some code may suspend to, before the program's
     ;; suspensions are known: labels it names itself, the suspensions of a
-    ;; definition it calls, those of any function value of a type it
-    ;; applies, and what a `with-prompt` leaves of its body's.
+    ;; definition it calls, and those of any function value of a type it
+    ;; applies.
     (enum Flow
       (To
        ((labels (List String))))
@@ -162,10 +128,7 @@
       (Applying
        ((key String)))
       (Either
-       ((flows (List Flow))))
-      (Caught
-       ((flow Flow)
-        (label String))))
+       ((flows (List Flow)))))
 
     (define nowhere (→ Flow) (To (Nil)))
 
@@ -197,7 +160,7 @@
     (define (application-flow (known Known) (callee Expr) (args (List Expr)))
       (→ Flow)
       (match (● callee term)
-        ((Var "prim:suspend" _ _) (To (list (prompt-label known (list-ref args 0)))))
+        ((Var "prim:suspend" _ _) (To (list (prompt-label (● (list-ref args 0) type)))))
         ((Var "prim:with-prompt" _ _) (delimited-flow known args))
         ((Var name _ _)
          (cond ((table-contains? (● known declarations types) name) (called-flow known name args))
@@ -210,15 +173,13 @@
         ((Some (Primitive _ _)) #t)
         (_ #f)))
 
-    ;; A `with-prompt` catches what its body suspends to its prompt, which
-    ;; the analysis knows when the prompt has a name, and runs its handler
-    ;; itself, once the body has unwound to it.
+    ;; A `with-prompt` runs its body, and its handler once the body has
+    ;; unwound to it. Which of the body's suspensions are to its own prompt
+    ;; the analysis cannot say (Labels), so it leaves them all.
 
     (define (delimited-flow (known Known) (args (List Expr))) (→ Flow)
-      (let ((label (prompt-label known (list-ref args 0)))
-            (body (procedure-flow known (list-ref args 1))))
-        (either (list (if (named-prompt? label) (Caught body label) body)
-                      (procedure-flow known (list-ref args 2))))))
+      (either (list (procedure-flow known (list-ref args 1))
+                    (procedure-flow known (list-ref args 2)))))
 
     ;; What calling a procedure may suspend to: what a lambda's body may, a
     ;; definition's, a parameter's, and otherwise those of any function
@@ -246,7 +207,7 @@
       (match type
         ((T-Fun params _)
          (if (= name "prim:suspend")
-             (To (list (unnamed-prompt (list-ref params 0))))
+             (To (list (prompt-label (list-ref params 0))))
              (either (map (lambda (param) (Applying (type-key param)))
                           (filter function-type? params)))))
         (_ nowhere)))
@@ -549,8 +510,7 @@
         ((To _) (Nil))
         ((Calling name) (list (call-key name)))
         ((Applying key) (list (apply-key key)))
-        ((Either flows) (concatenate (map flow-keys flows)))
-        ((Caught inner _) (flow-keys inner))))
+        ((Either flows) (concatenate (map flow-keys flows)))))
 
     (define (flow-labels (reached (Table (List String))) (flow Flow)) (→ (List String))
       (match flow
@@ -560,8 +520,7 @@
         ((Either flows)
          (fold-left (lambda (labels part) (label-union labels (flow-labels reached part)))
                     (Nil)
-                    flows))
-        ((Caught inner label) (label-difference (flow-labels reached inner) (list label)))))
+                    flows))))
 
     ;; ---- Yields ----
 
@@ -575,8 +534,8 @@
     ;; Whether something may resume a yield to one of `labels`. One nothing
     ;; resumes saves no frame.
 
-    (define (may-resume? (suspensions Suspensions) (labels (List String))) (→ Bool)
-      (any? (lambda (label) (resumed? (● suspensions known declarations) label)) labels))
+    (define (may-resume? (labels (List String))) (→ Bool)
+      (member? "?resume" labels))
 
     ;; Whether no call anywhere in `expr`, lambda bodies included, may yield.
 
@@ -649,7 +608,7 @@
     (define (binding (suspensions Suspensions) (name String) (value Expr) (body Expr)) (→ Term)
       (let ((labels (yields suspensions value)))
         (cond ((null? labels) (Let name value body))
-              ((may-resume? suspensions labels)
+              ((may-resume? labels)
                (Yield-Let name value
                           (Resume-At
                            (resume-routine (● suspensions known) name (● value type) body))))
@@ -920,8 +879,6 @@
             (new Suspensions
               (known (new Known
                        (declarations declarations)
-                       (prompts
-                        (table-set (table-set (empty-table) "t:stopping" #t) "t:pausing" #t))
                        (parameters (empty-table))
                        (bound (empty-table))
                        (locals (empty-table))
@@ -973,14 +930,13 @@
                      (yields suspensions (call add (list (number 1) (call f (list (number 2))))))
                      (list "?resume"))
                     (expect (yields suspensions (thunk (call f (list (number 1))))) (Nil))
-                    (expect (yields suspensions (suspend stopping)) (list "t:stopping"))
-                    (expect (yields suspensions (suspend (local "prompt.1" stopping-type)))
-                            (list "?abort"))
+                    (expect (yields suspensions (suspend stopping)) (list "?abort"))
+                    (expect (yields suspensions (suspend pausing)) (list "?resume"))
                     (expect (yields suspensions (suspend (local "prompt.1" pausing-type)))
                             (list "?resume"))))
 
-          ;; A `with-prompt` of a named prompt catches its body's suspensions
-          ;; to it and nothing else, and adds what its handler suspends.
+          ;; A `with-prompt` leaves its body's suspensions, to its own prompt
+          ;; or another, and adds what its handler suspends.
           (define test-delimited
             (lambda ()
               (let ((handler (expr (Lambda (list "value.1" "resume.1") (number 0))
@@ -988,34 +944,30 @@
                                           i64))))
                 (expect
                  (yields suspensions (with-prompt stopping (thunk (suspend stopping)) handler))
-                 (Nil))
+                 (list "?abort"))
                 (expect
                  (yields suspensions (with-prompt stopping (thunk (suspend pausing)) handler))
-                 (list "t:pausing"))
-                (expect
-                 (yields suspensions
-                         (with-prompt (local "prompt.1" stopping-type)
-                                      (thunk (suspend (local "prompt.1" stopping-type)))
-                                      handler))
-                 (list "?abort"))
+                 (list "?resume"))
+                (expect (yields suspensions (with-prompt stopping (thunk (number 1)) handler))
+                        (Nil))
                 (expect
                  (yields suspensions
                          (with-prompt stopping
-                                      (thunk (number 1))
+                                      (thunk (suspend stopping))
                                       (expr (Lambda (list "value.1" "resume.1") (suspend pausing))
                                             (● handler type))))
-                 (list "t:pausing")))))
+                 (list "?abort" "?resume")))))
 
           ;; Only a suspension something may resume saves frames.
           (define test-resumed
-            (lambda () (expect (may-resume? suspensions (list "t:stopping" "?abort")) #f)
-                    (expect (may-resume? suspensions (list "t:stopping" "t:pausing")) #t)
-                    (expect (may-resume? suspensions (list "?resume")) #t)))
+            (lambda () (expect (may-resume? (list "?abort")) #f)
+                    (expect (may-resume? (list "?abort" "?resume")) #t)
+                    (expect (may-resume? (Nil)) #f)))
 
-          ;; Suspensions reach every caller, through recursion and through a
-          ;; function value of the suspending lambda's type, and stop at the
-          ;; `with-prompt` that catches them. A call of a definition adds
-          ;; what the functions it gives it may do; its own leaves them out.
+          ;; Suspensions reach every caller, through recursion, through a
+          ;; function value of the suspending lambda's type, and through a
+          ;; `with-prompt`. A call of a definition adds what the functions
+          ;; it gives it may do; its own leaves them out.
           (define test-solved
             (lambda ()
               (let* ((definition
@@ -1029,8 +981,8 @@
                      (handler (expr (Lambda (list "value.1" "resume.1") (number 0))
                                     (T-Fun (list i64 (T-Fun (list unit-type) i64))
                                            i64)))
-                     ;; A top-level value that is a prompt of its own.
-                     (own-prompt
+                     ;; A top-level value that holds a prompt.
+                     (prompt-value
                       (lambda (name type)
                         (new Definition
                           (name name)
@@ -1040,8 +992,8 @@
                                                                  (T-Fun (Nil) type))
                                                           (Nil)))))))))
                      (definitions
-                       (list (own-prompt "t:pausing" pausing-type)
-                             (own-prompt "t:stopping" stopping-type)
+                       (list (prompt-value "t:pausing" pausing-type)
+                             (prompt-value "t:stopping" stopping-type)
                              (definition "t:leaf" (Nil) (suspend pausing))
                              (definition "t:even" (Nil) (call (local "t:odd" callback) (Nil)))
                              (definition "t:odd"
@@ -1063,7 +1015,7 @@
                                (Nil)
                                (call (local "t:applies" (T-Fun (list callback) i64))
                                      (list (thunk (number 1)))))
-                             (definition "t:caught"
+                             (definition "t:delimited"
                                (Nil)
                                (with-prompt pausing
                                             (thunk (call (local "t:even" callback) (Nil)))
@@ -1080,15 +1032,15 @@
                                                     (types types))
                                                   definitions))
                      (reaches (lambda (key) (reached-at (● solved reached) key))))
-                (expect (reaches "call t:leaf") (list "t:pausing"))
-                (expect (reaches "call t:even") (list "t:pausing"))
-                (expect (reaches "call t:odd") (list "t:pausing"))
+                (expect (reaches "call t:leaf") (list "?resume"))
+                (expect (reaches "call t:even") (list "?resume"))
+                (expect (reaches "call t:odd") (list "?resume"))
                 (expect (reaches "call t:maker") (Nil))
                 (expect (reaches "call t:applies") (Nil))
-                (expect (reaches "call t:gives") (list "t:pausing"))
+                (expect (reaches "call t:gives") (list "?resume"))
                 (expect (reaches "call t:gives-nothing") (Nil))
-                (expect (reaches "apply parameter action.1 fn<->I64>") (list "t:pausing"))
-                (expect (reaches "call t:caught") (Nil))
+                (expect (reaches "apply parameter action.1 fn<->I64>") (list "?resume"))
+                (expect (reaches "call t:delimited") (list "?resume"))
                 (expect (reaches "call t:quiet") (Nil))
                 (expect (● solved quiet) #f))))
 

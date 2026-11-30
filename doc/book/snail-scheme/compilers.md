@@ -164,9 +164,12 @@ calls of the functions it is given, and each call of it adds what the
 functions it gives may do, so `for-each` given a function that waits is a
 call that waits, and given one that does not, is not. A call through a
 parameter, in the body every caller runs, may do what any function given
-for it may. A suspension is named by its prompt when a
-top-level value holds it, so a `with-prompt` of that value is known to
-catch it; any other prompt is known only by whether anything may resume it.
+for it may. A suspension is known by its prompt's type alone: whether
+anything may resume it. The analysis tells no two prompts of a kind apart,
+so it has no `with-prompt` catch anything, and a body's suspensions are
+its callers' too. Naming the prompts a program keeps at top level changed
+no decision outside the programs that test prompts
+([#1022](https://github.com/tsnl/snail-scheme/issues/1022)).
 
 Preparation keeps tail calls in tail position. It names each other call
 that may yield and the operands that must run before it. A marked
