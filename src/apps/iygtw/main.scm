@@ -203,9 +203,11 @@
   (when (> (● s pushed) 0) (set! (● s pushed) (- (● s pushed) 1)))
   ;; Transform from screen-right/forward to the simulator’s X/Z basis.
   (let ((right (● s x)) (forward (● s z)))
-    (if (upright?)
-        (steer! (Some policy) w c p (* 1.6 (- (* (sin yaw) forward) (* (cos yaw) right)))
-                (* 1.6 (+ (* (sin yaw) right) (* (cos yaw) forward)))) p)))
+    (cond ((not (upright?)) p)
+          ((< (+ (* right right) (* forward forward)) 1e-6) (settle! c p))
+          (else (steer! (Some policy) w c p
+                        (* 1.6 (- (* (sin yaw) forward) (* (cos yaw) right)))
+                        (* 1.6 (+ (* (sin yaw) right) (* (cos yaw) forward))))))))
 (define (main (events Events)
               (d Dom)
               (resources Resources)

@@ -2,6 +2,7 @@
   (export patch-heights install-patch!
           start!
           move!
+          settle!
           steer!
           upright?
           style-error
@@ -129,6 +130,29 @@
         (support-step! ax ay az (+ (* (w 9) ax) (* (w 11) (+ (* cy side) (* sy face))))
                        (+ (* (w 9) az) (* (w 11) (- (* cy face) (* sy side)))) heading (w 7) (w 8))
         p))
+    ;; With a released stick, the linear inverted pendulum's capture point is
+    ;; COM + horizontal velocity / sqrt(gravity / COM height). Replant the
+    ;; furthest sole first and retain the other for support throughout the step.
+    (define (settle! (c Cycle) (phase F64)) (→ F64)
+      (let* ((h (max 0.3 (- (stride-state 1) (stride-state 10))))
+             (yaw (stride-state 9)) (t (sqrt (/ h 9.81)))
+             (vx (stride-state 3)) (vz (stride-state 5))
+             (cx (+ (stride-state 0) (* t vx))) (cz (+ (stride-state 2) (* t vz)))
+             (width (* 0.10 (● (● c body) breadth))))
+        (define (x (s I64)) (→ F64) (+ cx (* (if (= s 0) width (negate width)) (cos yaw))))
+        (define (z (s I64)) (→ F64) (- cz (* (if (= s 0) width (negate width)) (sin yaw))))
+        (define (distance (s I64)) (→ F64)
+          (let ((k (+ 11 (* 3 s))))
+            (norm (- (x s) (stride-state k)) (- (z s) (stride-state (+ k 2))))))
+        (let* ((s (if (> (distance 0) (distance 1)) 0 1))
+               (step (and (> (distance s) 0.085)
+                          (> (stride-state (+ 17 (- 1 s))) 0.5))))
+          (for-each (lambda (i) (place-foot! i (if (and step (= i s)) 1.0 -1.0)
+                                             (x i) (z i) 0.0)) (iota 2))
+          (support-step! (* -5.0 vx)
+                         (- (* 56.0 (- (at-phase c phase 1) h)) (* 10.0 (stride-state 4)))
+                         (* -5.0 vz) 0.0 0.0 yaw 137.0 13.0)
+          phase)))
     ;; Squared marker error (m²). Compare the simulated pelvis and both soles
     ;; to the capture in the body's actual yaw frame, independently of camera.
     (define (style-error (c Cycle) (p F64)) (→ F64)
