@@ -89,7 +89,7 @@
                                 (usage (list (Render-Attachment) (Texture-Copy-Src))))))
 
     ;; A red texel beside a green one, as a PNG.
-    (define two-texels
+    (define two-texels (→ Bytes)
       #u8(137 80
               78
               71

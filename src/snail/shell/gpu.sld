@@ -554,7 +554,7 @@
        (alpha Blend-Component)))
 
     ;; The usual blend of a translucent color over what is there.
-    (define over
+    (define over (→ Blend)
       (new Blend
         (color (new Blend-Component
                  (operation (Add))

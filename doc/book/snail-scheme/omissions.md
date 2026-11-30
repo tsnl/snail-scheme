@@ -42,10 +42,12 @@ because they would cost more than they give the programs `snail-scheme` runs tod
 
 - Local bodies are sequential: a local function may call itself but not a
   later local definition.
-- Named functions require an annotation on every parameter. Generic variables
-  and class obligations appear on the definition. A lambda either takes
-  that whole header or annotates nothing and is inferred; values also use
-  inference.
+- Every top-level definition states its type: a function annotates every
+  parameter and its result, with its generic variables and class
+  obligations, and a value states `(→ Type)`. Nothing is inferred for a
+  top-level name, so nothing is generalized and definitions are checked in
+  no particular order. A local lambda either takes that whole header or
+  annotates nothing and is inferred.
 - Classes have no superclasses, no associated types, and no
   higher-kinded parameters.
 - Wire TypeIds are 32 bits, and every record and enum value carries its

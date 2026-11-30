@@ -14,7 +14,7 @@
       ((name String)
        (visits I64)))
 
-    (define settings (new Settings (name "sample") (visits 0)))
+    (define settings (→ Settings) (new Settings (name "sample") (visits 0)))
 
     (define port (→ I64) (+ 8000 80))
 

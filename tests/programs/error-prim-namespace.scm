@@ -2,7 +2,6 @@
  (snail core base)
  (prim))
 
-(define main
-  (lambda ()
-    (unit)
-    (unit)))
+(define (main) (→ Unit)
+  (unit)
+  (unit))

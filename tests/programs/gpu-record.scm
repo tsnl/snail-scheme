@@ -8,9 +8,9 @@
  (snail shell gpu)
  (snail shell gpu record))
 
-(define shader "@vertex fn v() -> @builtin(position) vec4f { return vec4f(); }")
+(define shader (→ String) "@vertex fn v() -> @builtin(position) vec4f { return vec4f(); }")
 
-(define counting "@compute @workgroup_size(64) fn c() {}")
+(define counting (→ String) "@compute @workgroup_size(64) fn c() {}")
 
 (define (frame (gpu Gpu)) (→ Unit)
   ((● gpu request-device))
