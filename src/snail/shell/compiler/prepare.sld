@@ -5,8 +5,9 @@
 ;; each call between it and its `with-prompt` returns after it, so nothing
 ;; may run after a call that may yield before the backend has tested for
 ;; the yield. No type says which calls those are, so the pass finds out
-;; ("Suspensions"): what each definition's call may suspend to, and what a
-;; call of any function value of each type may. A call that may yield
+;; ("Suspensions"): what each definition's call may suspend to, what a
+;; call through each of a definition's parameters may, and what a call of
+;; any other function value of each type may. A call that may yield
 ;; stays where it is when its value flows straight out of a function or a
 ;; let's value; anywhere else, a let names it, with the rest of the
 ;; expression as the let's body, and names first each operand that runs
@@ -80,19 +81,51 @@
     ;; initializer is `(make-prompt)` and nothing else, so every read of it
     ;; is the same prompt. A function of no arguments that answers a prompt
     ;; may answer a different one each call, and names none.
+    ;;
+    ;; It knows each function definition's parameters too, and the locals
+    ;; a let binds to a lambda. A flow read for one definition's own
+    ;; suspensions names the definition, `summarizing`, and the parameters
+    ;; it leaves to the callers, `summarized` (Parameters).
     (record Known
       ((declarations Declarations)
-       (prompts (Table Bool))))
+       (prompts (Table Bool))
+       (parameters (Table (List String)))
+       (bound (Table Bool))
+       (locals (Table Bool))
+       (summarizing String)
+       (summarized (List String))))
 
     (define (known-program (declarations Declarations) (definitions (List Definition))) (→ Known)
-      (new Known
-        (declarations declarations)
-        (prompts (fold-left (lambda (found definition)
-                              (if (own-prompt? (● definition value))
-                                  (table-set found (● definition name) #t)
-                                  found))
-                            (empty-table)
-                            definitions))))
+      (let ((parameters (fold-left (lambda (found definition)
+                                     (table-set found (● definition name)
+                                                (definition-parameters (● definition value))))
+                                   (empty-table)
+                                   definitions)))
+        (new Known
+          (declarations declarations)
+          (prompts (fold-left (lambda (found definition)
+                                (if (own-prompt? (● definition value))
+                                    (table-set found (● definition name) #t)
+                                    found))
+                              (empty-table)
+                              definitions))
+          (parameters parameters)
+          (bound (names-table (concatenate (table-values parameters))))
+          (locals (names-table (concatenate (map (lambda (definition)
+                                                   (map (lambda (local) (● local first))
+                                                        (bound-lambdas (● definition value))))
+                                                 definitions))))
+          (summarizing "")
+          (summarized (Nil)))))
+
+    (define (names-table (names (List String))) (→ (Table Bool))
+      (fold-left (lambda (found name) (table-set found name #t)) (empty-table) names))
+
+    (define (definition-parameters (value Expr)) (→ (List String))
+      (match (● value term)
+        ((Lambda params _) params)
+        ((Ann inner _) (definition-parameters inner))
+        (_ (Nil))))
 
     (define (own-prompt? (value Expr)) (→ Bool)
       (match (● value term)
@@ -177,10 +210,15 @@
         ((Var "prim:with-prompt" _ _) (delimited-flow known args))
         ((Var "prim:array-generate" _ _) (procedure-flow known (list-ref args 1)))
         ((Var name _ _)
-         (match (program-value (● known declarations program) name)
-           ((Some (Primitive _)) nowhere)
-           (_ (procedure-flow known callee))))
+         (cond ((table-contains? (● known declarations types) name) (called-flow known name args))
+               ((primitive? known name) nowhere)
+               (else (procedure-flow known callee))))
         (_ (procedure-flow known callee))))
+
+    (define (primitive? (known Known) (name String)) (→ Bool)
+      (match (program-value (● known declarations program) name)
+        ((Some (Primitive _)) #t)
+        (_ #f)))
 
     ;; A `with-prompt` catches what its body suspends to its prompt, which
     ;; the analysis knows when the prompt has a name, and runs its handler
@@ -193,7 +231,7 @@
                       (procedure-flow known (list-ref args 2))))))
 
     ;; What calling a procedure may suspend to: what a lambda's body may, a
-    ;; definition's own suspensions, and otherwise those of any function
+    ;; definition's, a parameter's, and otherwise those of any function
     ;; value of its type.
 
     (define (procedure-flow (known Known) (procedure Expr)) (→ Flow)
@@ -205,11 +243,11 @@
 
     (define (named-flow (known Known) (name String) (type Type)) (→ Flow)
       (if (table-contains? (● known declarations types) name)
-          (Calling name)
+          (called-elsewhere known name)
           (match (program-value (● known declarations program) name)
             ((Some (Primitive _)) (primitive-flow name type))
             ((Some _) nowhere)
-            ((None) (Applying (type-key type))))))
+            ((None) (local-flow known name type)))))
 
     ;; A primitive used as a value is called who knows where. `suspend` goes
     ;; to a prompt of its type; any other may call the procedures it is
@@ -228,6 +266,77 @@
       (match type
         ((T-Fun _ _) #t)
         (_ #f)))
+
+    ;; ---- Parameters ----
+
+    ;; A definition's own suspensions leave out its calls of the functions
+    ;; it is given, since what those do depends on who gives them: each
+    ;; call of it adds what the functions it is given may do. So `for-each`
+    ;; given a function that waits waits, and given one that does not, does
+    ;; not. A call through a parameter in its body, which runs for every
+    ;; caller, may do what any function given for it may: a key of its own,
+    ;; `apply parameter NAME TYPE`. The copies specialization makes share a
+    ;; parameter's name, and its type tells them apart. A definition read
+    ;; as a value is given who knows what.
+
+    (define (called-flow (known Known) (name String) (args (List Expr))) (→ Flow)
+      (either (Cons (Calling name)
+                    (map (lambda (arg) (procedure-flow known arg))
+                         (filter (lambda (arg) (function-type? (● arg type))) args)))))
+
+    (define (called-elsewhere (known Known) (name String)) (→ Flow)
+      (either (Cons (Calling name)
+                    (map (lambda (parameter)
+                           (Applying (parameter-key (● parameter first) (● parameter second))))
+                         (function-parameters known name)))))
+
+    (define (definition-parameters-of (known Known) (name String)) (→ (List String))
+      (match (table-ref (● known parameters) name)
+        ((Some parameters) parameters)
+        ((None) (Nil))))
+
+    ;; A definition's parameters of function type, each with its type.
+    (define (function-parameters (known Known) (name String)) (→ (List (Pair String Type)))
+      (match (table-ref (● known declarations types) name)
+        ((Some (T-Fun types _))
+         (filter (lambda (parameter) (function-type? (● parameter second)))
+                 (zip (definition-parameters-of known name) types)))
+        (_ (Nil))))
+
+    (define (parameter-key (name String) (type Type)) (→ String)
+      (string-append "parameter " name " " (type-key type)))
+
+    (define (local-flow (known Known) (name String) (type Type)) (→ Flow)
+      (cond ((member? name (● known summarized)) nowhere)
+            ((table-contains? (● known locals) name) (Applying (local-key known name type)))
+            ((table-contains? (● known bound) name) (Applying (parameter-key name type)))
+            (else (Applying (type-key type)))))
+
+    ;; A local a let binds to a lambda is that lambda wherever it is
+    ;; called, since nothing assigns a local: a call of it does what its
+    ;; body does, read as the call is, for a definition's own suspensions
+    ;; or for any caller.
+
+    (define (local-key (known Known) (name String) (type Type)) (→ String)
+      (if (string=? (● known summarizing) "")
+          (string-append "local " name " " (type-key type))
+          (string-append "local " (● known summarizing) " " name)))
+
+    (define (bound-lambdas (expr Expr)) (→ (List (Pair String Expr)))
+      (let ((inside (lambda (parts) (concatenate (map bound-lambdas parts)))))
+        (match (● expr term)
+          ((Let name value body)
+           (match (bound-lambda value)
+             ((Some bound)
+              (Cons (new Pair (first name) (second bound)) (inside (list value body))))
+             ((None) (inside (list value body)))))
+          (_ (inside (expr-children expr))))))
+
+    (define (bound-lambda (value Expr)) (→ (Option Expr))
+      (match (● value term)
+        ((Lambda _ _) (Some value))
+        ((Ann inner _) (bound-lambda inner))
+        (_ (None))))
 
     ;; ---- Suspensions ----
 
@@ -262,14 +371,28 @@
           (reached reached)
           (quiet (every? null? (table-values reached))))))
 
-    ;; A definition's call suspends what its body does. A top-level value's
-    ;; is its initializer's, which runs on the first read.
+    ;; A definition's call suspends what its body does, but for its calls
+    ;; of the functions it is given, which each call counts (Parameters).
+    ;; A top-level value's is its initializer's, which runs on the first
+    ;; read.
 
     (define (definition-equations (known Known) (definition Definition))
       (→ (List Equation))
-      (let ((body (definition-body (● definition value))))
-        (Cons (new Equation (target (call-key (● definition name))) (flow (flow known body)))
-              (value-equations known body))))
+      (let* ((body (definition-body (● definition value)))
+             (locals (bound-lambdas body))
+             (own (Known-summarized-set (Known-summarizing-set known (● definition name))
+                                        (definition-parameters (● definition value)))))
+        (Cons (new Equation (target (call-key (● definition name))) (flow (flow own body)))
+              (append (local-equations own locals)
+                      (append (local-equations known locals) (value-equations known body))))))
+
+    (define (local-equations (known Known) (locals (List (Pair String Expr)))) (→ (List Equation))
+      (map (lambda (local)
+             (let ((value (● local second)))
+               (new Equation
+                 (target (apply-key (local-key known (● local first) (● value type))))
+                 (flow (procedure-flow known value)))))
+           locals))
 
     (define (definition-body (value Expr)) (→ Expr)
       (match (● value term)
@@ -292,8 +415,17 @@
           ((Var name _ _) (read-equations known name (● expr type)))
           ((App callee args)
            (append (resume-equations known expr callee args)
-                   (inside (if (names-callee? callee) args (Cons callee args)))))
+                   (append (given-equations known callee args)
+                           (inside (if (names-callee? callee) args (Cons callee args))))))
           (_ (inside (expr-children expr))))))
+
+    (define (given-equations (known Known) (callee Expr) (args (List Expr))) (→ (List Equation))
+      (match (● callee term)
+        ((Ann inner _) (given-equations known inner args))
+        ((Var name _ _) (if (table-contains? (● known parameters) name)
+                            (argument-equations known name args)
+                            (Nil)))
+        (_ (Nil))))
 
     (define (typed-equation (type Type) (flow Flow)) (→ Equation)
       (new Equation (target (apply-key (type-key type))) (flow flow)))
@@ -313,7 +445,8 @@
       (let ((found (named-flow known name type)))
         (if (or (local? known name) (not (function-type? type)) (nowhere? found))
             (Nil)
-            (Cons (typed-equation type found) (resume-read-equations name type found)))))
+            (Cons (typed-equation type found)
+                  (append (resume-read-equations name type found) (escape-equations known name))))))
 
     (define (local? (known Known) (name String)) (→ Bool)
       (and (not (table-contains? (● known declarations types) name))
@@ -349,6 +482,29 @@
                                   (delimited-flow known args))))
            (_ (panic "internal error: a prompt has the Prompt type"))))
         (_ (Nil))))
+
+    ;; What each call gives a definition, each function argument a
+    ;; contribution to its parameter's key, and, for a definition read as
+    ;; a value, any function of each parameter's type.
+
+    (define (argument-equations (known Known) (name String) (args (List Expr))) (→ (List Equation))
+      (concatenate
+       (map (lambda (entry)
+              (let ((arg (● entry second)))
+                (if (function-type? (● arg type))
+                    (list
+                     (parameter-equation (● entry first) (● arg type) (procedure-flow known arg)))
+                    (Nil))))
+            (zip (definition-parameters-of known name) args))))
+
+    (define (parameter-equation (parameter String) (type Type) (flow Flow)) (→ Equation)
+      (new Equation (target (apply-key (parameter-key parameter type))) (flow flow)))
+
+    (define (escape-equations (known Known) (name String)) (→ (List Equation))
+      (map (lambda (parameter)
+             (let ((type (● parameter second)))
+               (parameter-equation (● parameter first) type (Applying (type-key type)))))
+           (function-parameters known name)))
 
     ;; ---- Solving ----
 
@@ -822,7 +978,12 @@
               (known (new Known
                        (declarations declarations)
                        (prompts
-                        (table-set (table-set (empty-table) "t:stopping" #t) "t:pausing" #t))))
+                        (table-set (table-set (empty-table) "t:stopping" #t) "t:pausing" #t))
+                       (parameters (empty-table))
+                       (bound (empty-table))
+                       (locals (empty-table))
+                       (summarizing "")
+                       (summarized (Nil))))
               (reached (table-set (table-set (empty-table) "call t:f" (list "?resume"))
                                   "call t:predicate"
                                   (list "?resume")))
@@ -910,7 +1071,8 @@
 
           ;; Suspensions reach every caller, through recursion and through a
           ;; function value of the suspending lambda's type, and stop at the
-          ;; `with-prompt` that catches them.
+          ;; `with-prompt` that catches them. A call of a definition adds
+          ;; what the functions it gives it may do; its own leaves them out.
           (define test-solved
             (lambda ()
               (let* ((definition
@@ -950,6 +1112,14 @@
                              (definition "t:applies"
                                (list "action.1")
                                (call (local "action.1" callback) (Nil)))
+                             (definition "t:gives"
+                               (Nil)
+                               (call (local "t:applies" (T-Fun (list callback) i64))
+                                     (list (thunk (expr (Seq (suspend pausing) (number 1)) i64)))))
+                             (definition "t:gives-nothing"
+                               (Nil)
+                               (call (local "t:applies" (T-Fun (list callback) i64))
+                                     (list (thunk (number 1)))))
                              (definition "t:caught"
                                (Nil)
                                (with-prompt pausing
@@ -971,7 +1141,10 @@
                 (expect (reaches "call t:even") (list "t:pausing"))
                 (expect (reaches "call t:odd") (list "t:pausing"))
                 (expect (reaches "call t:maker") (Nil))
-                (expect (reaches "call t:applies") (list "t:pausing" "t:stopping"))
+                (expect (reaches "call t:applies") (Nil))
+                (expect (reaches "call t:gives") (list "t:pausing"))
+                (expect (reaches "call t:gives-nothing") (Nil))
+                (expect (reaches "apply parameter action.1 fn<->I64>") (list "t:pausing"))
                 (expect (reaches "call t:caught") (Nil))
                 (expect (reaches "call t:quiet") (Nil))
                 (expect (● solved quiet) #f))))

@@ -136,9 +136,15 @@ reserved name again does not spend the finite specialization budget.
 
 `prepare.sld` specializes the whole reachable graph before reading any
 body, and then finds what no type says: which calls may suspend. For each
-definition, and for the function values of each type, it writes down what a
+definition, each parameter of function type, each local a let binds to a
+lambda, and the other function values of each type, it writes down what a
 call may suspend to, in terms of the calls it makes, and solves those
-equations to their least answer. A suspension is named by its prompt when a
+equations to their least answer. A definition's own answer leaves out its
+calls of the functions it is given, and each call of it adds what the
+functions it gives may do, so `for-each` given a function that waits is a
+call that waits, and given one that does not, is not. A call through a
+parameter, in the body every caller runs, may do what any function given
+for it may. A suspension is named by its prompt when a
 top-level value holds it, so a `with-prompt` of that value is known to
 catch it; any other prompt is known only by whether anything may resume it.
 
