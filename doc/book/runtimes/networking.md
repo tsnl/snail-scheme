@@ -1,6 +1,6 @@
 # Native networking and processes
 
-`(snail shell socket)` provides TCP and UDP sockets, with the operations on one a class a test can give its own type. The
+`(snail shell socket)` provides TCP and UDP as classes of networks, `Tcp` and `Udp`, whose sockets are their associated types, so a test hands a server a network of its own. The
 Node target's are bound to `host/native/tcp.mjs` and `host/native/udp.mjs` through
 `host/native/socket-imports.mjs`: an operation that waits starts there and waits for its
 ticket ([waiting on the host](tasks.md#waiting-on-the-host)), as a task
@@ -14,13 +14,16 @@ remaining work.
 ## `snail-scheme` API
 
 Import `(snail shell socket)` and ask the Node target for a `Host-Tcp` or
-a `Host-Udp`. Each is the permission to make its sockets, with
-`(tcp-listen tcp endpoint)`, `(tcp-connect tcp endpoint)` and
-`(udp-bind udp endpoint)`. What a program does with a socket once it has
-one is a class, `Connection` or `Datagram-Socket`, so code that serves a
-connection takes any type with the instance, and a test serves one of its
-own. A connection is a port besides, read and written with `read-some` and
-`write-all` ([ports](../libraries/core.md#ports)).
+a `Host-Udp`. Each is an instance of a class of networks: a `Tcp` listens
+and connects, and says what its listeners and connections are, as the
+[associated types](../snail-scheme/types.md#associated-types)
+`(Listener-Of T)` and `(Connection-Of T)`; a `Udp` binds, and its sockets
+are `(Socket-Of U)`. For Node's those are `Listener`, `Tcp-Connection` and
+`Udp-Socket`. What a program does with a connection or a socket once it
+has one is a class over that type, `Connection` or `Datagram-Socket`, so
+code that only serves a connection takes one and no network. A connection
+is a port besides, read and written with `read-some` and `write-all`
+([ports](../libraries/core.md#ports)).
 Every operation returns a `Result` whose error is an `Io-Error`, with a
 `code` such as `"EBADF"`, `"EINVAL"` or a native network error code, and
 the host's message. Nothing cancels a waiting task: it resumes when its
@@ -33,25 +36,30 @@ without leading zeros, and a port from 0 to 65,535, or `EINVAL`. The type
 is exported without its case, so holding an `Endpoint` is evidence that
 both are usable, and no host checks them again. `Endpoint-address` gives
 the dotted text and `Endpoint-port` the port. Hostnames are outside this
-API. TCP's operations are:
+API. The operations of a `Tcp`, `T`, are:
 
 | Operation | Success value |
 | --- | --- |
-| `tcp-listen tcp endpoint` | A `Listener`. |
-| `listener-port listener` | The port it is bound to, an `I32`. |
-| `tcp-connect tcp endpoint` | A `Tcp-Connection`. |
-| `tcp-accept listener` | A `Tcp-Connection`. |
-| `close-listener listener` | `Unit`. |
-| `finish-connection connection grace` | Of the class `Connection`: `Unit` after ending output, discarding input and awaiting native closure; grace is an I32 millisecond deadline. |
-| `close-connection connection` | Of the class `Connection`: `Unit`. |
+| `tcp-listen tcp endpoint` | A listener, `(Listener-Of T)`. |
+| `listener-port tcp listener` | The port it is bound to, an `I32`. |
+| `tcp-connect tcp endpoint` | A connection, `(Connection-Of T)`. |
+| `tcp-accept tcp listener` | A connection. |
+| `close-listener tcp listener` | `Unit`. |
+
+and those of a `Connection`:
+
+| Operation | Success value |
+| --- | --- |
+| `finish-connection connection grace` | `Unit` after ending output, discarding input and awaiting native closure; grace is an I32 millisecond deadline. |
+| `close-connection connection` | `Unit`. |
 
 A read of a `Tcp-Connection` asks for at most 65,536 bytes and answers
 an available nonempty prefix, or `None` at EOF; a write writes every byte.
 Reads may split or combine peer writes. Listen port 0 selects a free port.
 TLS and stream framing are outside this API.
 
-UDP's are `udp-bind udp endpoint`, which answers a `Udp-Socket`, and those
-of the class `Datagram-Socket`:
+A `Udp`, `U`, has one, `udp-bind udp endpoint`, which answers a socket,
+`(Socket-Of U)`. A socket's are those of the class `Datagram-Socket`:
 
 | Operation | Success value |
 | --- | --- |
@@ -73,13 +81,22 @@ delivery, order or uniqueness.
 forges one ([capabilities](../snail-scheme/capabilities.md#host)). Closing
 revokes every alias; closing again succeeds.
 
-A replacement is a type of the test's own with the instances: a connection
-that is a record with a mutable `Bytes` field, the ports' instances and
-`Connection`'s, or a socket that keeps the last `Datagram` sent from it and
-is a `Datagram-Socket` (`tests/programs/tcp-handler.scm`,
-`udp-handler.scm`). Listening, accepting, connecting and binding are
-Node's alone: a test stands in for the sockets a program is handed, not
-for the network that makes them.
+A replacement is a network of the test's own: a type with a `Tcp` instance
+whose connections are records with a mutable `Bytes` field, the ports'
+instances and `Connection`'s, or one with a `Udp` instance whose socket
+keeps the last `Datagram` sent from it (`tests/programs/tcp-handler.scm`,
+`udp-handler.scm`). A function written over any network asks for what it
+uses of its connections:
+
+```scheme
+(define (round-trip (tcp T) (out Standard-Output)) (→ Unit)
+  (∀ (T))
+  (⊨ (Tcp T)
+     (Read-Port (Connection-Of T))
+     (Write-Port (Connection-Of T))
+     (Connection (Connection-Of T)))
+  ...)
+```
 
 ## Wasm boundary
 

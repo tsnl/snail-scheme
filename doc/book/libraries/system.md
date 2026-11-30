@@ -62,14 +62,16 @@ the same name; Chez never sees `src/`.
 
 ## `(snail shell socket)`
 
-TCP and UDP. `host-tcp` and `host-udp` make Node's, a `Host-Tcp` and a
-`Host-Udp`, each the permission to make its sockets: `tcp-listen`,
-`tcp-accept` and `tcp-connect` answer a `Listener` or a `Tcp-Connection`,
-and `udp-bind` a `Udp-Socket`. What a program does with a socket is a
-class, so a test serves a type of its own: a `Connection` is finished and
-closed, and is a port read and written with `read-some` and `write-all`;
-a `Datagram-Socket` sends and receives `Datagram`s. Each fails with an
-`Io-Error`. An
+TCP and UDP as classes of networks. A `Tcp` listens, accepts and connects
+(`tcp-listen`, `tcp-accept`, `tcp-connect`), and its listeners and
+connections are its associated types, `(Listener-Of T)` and
+`(Connection-Of T)`; a `Udp` binds (`udp-bind`) a `(Socket-Of U)`.
+`host-tcp` and `host-udp` make Node's, a `Host-Tcp` and a `Host-Udp`,
+whose are `Listener`, `Tcp-Connection` and `Udp-Socket`, and a test makes
+a network of its own types. What a program does with a socket is a class
+over it: a `Connection` is finished and closed, and is a port read and
+written with `read-some` and `write-all`; a `Datagram-Socket` sends and
+receives `Datagram`s. Each fails with an `Io-Error`. An
 `Endpoint` is parsed once, by `endpoint`; the type is exported without its
 case, so holding one is evidence that its address is IPv4 and its port in
 range, and nothing checks either again

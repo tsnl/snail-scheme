@@ -31,9 +31,9 @@
      (let* ((listener (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0)))))
             (client
              (require (tcp-connect tcp
-                                   (require (endpoint "127.0.0.1" (listener-port listener))))))
-            (server (require (tcp-accept listener))))
-       (require (close-listener listener))
+                                   (require (endpoint "127.0.0.1" (listener-port tcp listener))))))
+            (server (require (tcp-accept tcp listener))))
+       (require (close-listener tcp listener))
        (dispatch
         (lambda ()
           (match (serve-one server 2000 echo)

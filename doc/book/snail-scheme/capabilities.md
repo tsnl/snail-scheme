@@ -115,18 +115,22 @@ The standard libraries' capabilities:
 | `File-Picker` | `Page-File-Picker` | `(snail shell files)`, `(snail shell files page)` | the files a user chooses |
 | `Dom` | `Page-Dom`, and `Memory-Dom` for tests | `(snail shell dom)`, `(snail shell dom page)` | a document |
 | `Gpu` | `Host-Gpu`, and `Recorded-Gpu` for tests | `(snail shell gpu)` | the WebGPU device |
+| `Tcp`, `Udp` | `Host-Tcp`, `Host-Udp` | `(snail shell socket)` | listening and connecting; binding a socket |
 | `Connection`, `Datagram-Socket` | `Tcp-Connection`, `Udp-Socket` | `(snail shell socket)` | a connection to finish and close; a socket's datagrams |
 
 A page's types are in libraries of their own, `(snail shell fetch page)`
 for one, which declare the page's imports, so a program that names none
 links none.
 
-Some are plain types, with no class: `Host`, which makes any of the
-host's capabilities; `Arguments`, the command line, which is data; `Fs`,
-which holds nothing: it is the host's file system whole, and having one is
-the permission; and `Host-Tcp` and `Host-Udp`, likewise the permission to
-make sockets, whose operations are then the classes above. No capability
-is a record of functions.
+Three are plain types, with no class: `Host`, which makes any of the
+host's capabilities; `Arguments`, the command line, which is data; and
+`Fs`, which holds nothing: it is the host's file system whole, and having
+one is the permission. No capability is a record of functions.
+
+A capability that hands out values of its own says what they are with
+[associated types](types.md#associated-types): a `Tcp`'s listeners and
+connections are `(Listener-Of T)` and `(Connection-Of T)`, whatever the
+network.
 
 ### Making one's own
 
@@ -139,8 +143,8 @@ memory that `(snail core io)` gives (`tests/programs/ports.scm`):
 ```
 
 So a test double is a value the test makes and passes: a clock that
-answers a fixed time (`tests/programs/directories.scm`), a connection
-that is a buffer (`tests/programs/tcp-handler.scm`), the `Recorded-Gpu` of
+answers a fixed time (`tests/programs/directories.scm`), a network
+whose connections are buffers (`tests/programs/tcp-handler.scm`), the `Recorded-Gpu` of
 `with-recorded-gpu`, which records each command instead of running
 it, or the `Memory-Dom` of `with-memory-dom`, a document in memory. Two
 ports compose into one that writes both; a port over another adds a
