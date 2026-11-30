@@ -21,9 +21,9 @@
 (define (quoted (text String)) (→ String)
   (string-append "\""
                  (string-concatenate (map (lambda (c)
-                                            (cond ((char=? c #\") "\\\"")
-                                                  ((char=? c #\\) "\\\\")
-                                                  ((char=? c #\newline) "\\n")
+                                            (cond ((= c #\") "\\\"")
+                                                  ((= c #\\) "\\\\")
+                                                  ((= c #\newline) "\\n")
                                                   (else (list->string (list c)))))
                                           (string->list text)))
                  "\""))
@@ -42,7 +42,7 @@
 (define (show-tokens (out Standard-Output) (text String)) (→ (Result Unit Io-Error))
   (let* ((chars (string->utf32-array text)) (tokens (highlight-tokens text)))
     (unless (and (tiles? tokens 0 (array-length chars))
-                 (string=?
+                 (=
                   (string-concatenate (map (lambda (token) (token-text chars token)) tokens))
                   text))
       (panic (string-append "the tokens do not tile " (quoted text))))

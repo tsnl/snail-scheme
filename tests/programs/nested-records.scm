@@ -18,7 +18,7 @@
 
 (define (show-point (point Point)) (→ String)
   (match point
-    ((Point x y) (string-append "(" (show x) ", " (show y) ")"))))
+    ((Point x y) (string-append "(" (repr x) ", " (repr y) ")"))))
 
 (define (show-segment (segment Segment)) (→ String)
   (string-append (● segment label)
@@ -51,7 +51,7 @@
 
 (define (describe (shape Shape)) (→ String)
   (match shape
-    ((Dot (Point x y)) (string-append "dot at " (show x) "," (show y)))
+    ((Dot (Point x y)) (string-append "dot at " (repr x) "," (repr y)))
     ((Line segment) (string-append "line " (show-segment segment)))
     ((Empty) "nothing")))
 
@@ -78,12 +78,12 @@
                                     (to (new Point (x 3) (y 4)))
                                     (label "diagonal"))))
                      (result-let* ((_ (write-line out (show-segment segment)))
-                                   (_ (write-line out (show (● (● segment to) y)))))
+                                   (_ (write-line out (repr (● (● segment to) y)))))
                        (match segment ((Segment (Point x _) to label) (write-line out
                                                                                   (string-append
                                                                                    label
                                                                                    " starts at x "
-                                                                                   (show x)
+                                                                                   (repr x)
                                                                                    " and ends at "
                                                                                    (show-point
                                                                                     to))))))))
@@ -114,7 +114,7 @@
                                                                         (Ok (unit))))))
                        ;; A generic record also stores its object argument by reference.
                        (_ (let ((pair
-                                 (new Pair (first (new Point (x 7) (y 8))) (second "seven-eight"))))
+                                 (Pair (new Point (x 7) (y 8)) "seven-eight")))
                             (write-line out
                                         (string-append (● pair second)
                                                        " "
@@ -131,7 +131,7 @@
                                                          (label "l")))
                                                  (Empty)))) (_ (match (Dot (new Point (x 6) (y 0)))
                                                                  ((Dot at)
-                                                                  (write-line out (show (● at x))))
+                                                                  (write-line out (repr (● at x))))
                                                                  (_ (panic "expected dot")
                                                                     (Ok (unit)))))
                                                  (_ (let ((cursor
@@ -144,7 +144,7 @@
                                                       (set! (● cursor last) (new Point (x 2) (y 2)))
                                                       (result-let* ((_ (write-line out
                                                                                    (string-append
-                                                                                    (show (● cursor
+                                                                                    (repr (● cursor
                                                                                              clicks))
                                                                                     " "
                                                                                     (show-point
@@ -164,7 +164,7 @@
                                                                     (show-point (● cursor last))))))
                                                  ;; Accessors are functions too.
                                                  (_ (write-line out
-                                                                (string-join (map show
+                                                                (string-join (map repr
                                                                                   (map
                                                                                    (lambda (record)
                                                                                      (● record x))

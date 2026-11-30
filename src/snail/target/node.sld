@@ -56,12 +56,10 @@
 
     ;; A main that answers a Result ends with what went wrong, if
     ;; anything, as a failure of the program.
-    (define (finish (result (Result Unit E))) (→ Unit)
-      (∀ (E))
-      (⊨ (Show E))
+    (define (finish (result (Result Unit Io-Error))) (→ Unit)
       (match result
         ((Ok _) (unit))
-        ((Err error) (panic (show error)))))
+        ((Err error) (panic (● error message)))))
 
     ;; The one `Host`: what makes every capability below.
     (define root (→ Host) (unsafe-host))

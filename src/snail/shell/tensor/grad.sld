@@ -166,11 +166,11 @@
         ((None) (panic "grad: a group with no part"))))
 
     (define (addresses-key (a Accessor)) (→ String)
-      (string-append (show (● a offset))
+      (string-append (repr (● a offset))
                      " "
-                     (string-join (map show (● a shape)) ",")
+                     (string-join (map repr (● a shape)) ",")
                      " "
-                     (string-join (map show (● a pitch)) ",")))
+                     (string-join (map repr (● a pitch)) ",")))
 
     (define (same-addresses? (a Accessor) (b Accessor)) (→ Bool)
       (and (= (● a offset) (● b offset))
@@ -237,7 +237,7 @@
         (if (and (> size 0)
                  (<= (+ start size) (list-ref shape axis))
                  (same-addresses? (without-ones run) (without-ones a)))
-            (Some (new Pair (first start) (second size)))
+            (Some (Pair start size))
             (None))))
 
     (define (run-shape (shape (List I64)) (axis I64) (size I64)) (→ (List I64))
@@ -278,14 +278,12 @@
       (let* ((etype (etype-of (● (list-ref runs 0) g)))
              (gap (lambda (size) (fill 0.0 (run-shape shape axis size) etype)))
              (end (fold-left (lambda (state run)
-                               (new Pair
-                                 (first (Cons (● run g)
-                                              (if (> (● run start) (● state second))
-                                                  (Cons (gap (- (● run start) (● state second)))
-                                                        (● state first))
-                                                  (● state first))))
-                                 (second (+ (● run start) (● run size)))))
-                             (new Pair (first (Nil)) (second 0))
+                               (Pair (Cons (● run g)
+                                           (if (> (● run start) (● state second))
+                                               (Cons (gap (- (● run start) (● state second)))
+                                                     (● state first))
+                                               (● state first))) (+ (● run start) (● run size))))
+                             (Pair (Nil) 0)
                              runs))
              (pieces (if (< (● end second) (list-ref shape axis))
                          (Cons (gap (- (list-ref shape axis) (● end second))) (● end first))
@@ -383,11 +381,9 @@
     (define (concat-adjoints (args (List View)) (axis I64) (g View)) (→ (List (Option View)))
       (reverse (● (fold-left (lambda (state a)
                                (let ((size (list-ref (shape-of a) axis)))
-                                 (new Pair
-                                   (first (Cons (Some (narrow g axis (● state second) size))
-                                                (● state first)))
-                                   (second (+ (● state second) size)))))
-                             (new Pair (first (Nil)) (second 0))
+                                 (Pair (Cons (Some (narrow g axis (● state second) size))
+                                             (● state first)) (+ (● state second) size))))
+                             (Pair (Nil) 0)
                              args)
                   first)))
 
@@ -492,7 +488,7 @@
       (let ((lead (take (shape-of g) (- (rank g) (length (expr-tile body))))))
         (if (view-rule? body)
             (let ((shares (expr-adjoints body y g args lead (empty-table))))
-              (map (lambda (k) (table-ref shares (show k))) (iota (length args))))
+              (map (lambda (k) (table-ref shares (repr k))) (iota (length args))))
             (expression-adjoints body args lead g))))
 
     (define (expr-adjoints (e Expr)
@@ -505,8 +501,8 @@
       (match e
         ((Load k _ _)
          (table-set shares
-                    (show k)
-                    (match (table-ref shares (show k))
+                    (repr k)
+                    (match (table-ref shares (repr k))
                       ((Some share) (+ share g))
                       ((None) g))))
         ((Literal _ _) shares)
@@ -567,16 +563,14 @@
       (let ((axis (- (rank g) 1)))
         (reverse (● (fold-left (lambda (state o)
                                  (let ((size (product (expr-tile o))) (at (● state second)))
-                                   (new Pair
-                                     (first (Cons (match o
-                                                    ((Literal _ _) (None))
-                                                    (_ (Some (shaped (narrow g axis at size)
-                                                                     (append
-                                                                      (take (shape-of g) axis)
-                                                                      (expr-tile o))))))
-                                                  (● state first)))
-                                     (second (+ at size)))))
-                               (new Pair (first (Nil)) (second 0))
+                                   (Pair (Cons (match o
+                                                 ((Literal _ _) (None))
+                                                 (_ (Some (shaped (narrow g axis at size)
+                                                                  (append
+                                                                   (take (shape-of g) axis)
+                                                                   (expr-tile o))))))
+                                               (● state first)) (+ at size))))
+                               (Pair (Nil) 0)
                                operands)
                     first))))
 
@@ -671,7 +665,7 @@
     ;; `shares` with those of the loads in `e`, whose gradient is `g`.
     (define (carried (e Expr) (g Expr) (shares (Table Expr))) (→ (Table Expr))
       (match e
-        ((Load k _ _) (share-added shares (show k) g))
+        ((Load k _ _) (share-added shares (repr k) g))
         ((Literal _ _) shares)
         ((Apply _ (Nil) _ _) shares)
         ((Apply (Pick indices) (Cons (Load k _ _) (Nil)) _ _)
@@ -697,7 +691,7 @@
                    ((None) g))))
 
     (define (element-key (k I64) (place I64)) (→ String)
-      (string-append (show k) "." (show place)))
+      (string-append (repr k) "." (repr place)))
 
     ;; Element i of a tile, or a value itself.
     (define (element-of (e Expr) (i I64)) (→ Expr)
@@ -710,7 +704,7 @@
     (define (load-share (shares (Table Expr)) (k I64) (tile (List I64)) (etype Etype))
       (→ (Option Expr))
       (let ((picked (map (lambda (p) (table-ref shares (element-key k p))) (iota (product tile))))
-            (whole (table-ref shares (show k))))
+            (whole (table-ref shares (repr k))))
         (if (every? none-share? picked)
             whole
             (let ((elements (Apply (Pack)
@@ -733,13 +727,13 @@
     ;; The tile each argument is loaded at, by its number.
     (define (load-tiles (e Expr) (tiles (Table (List I64)))) (→ (Table (List I64)))
       (match e
-        ((Load k _ tile) (table-set tiles (show k) tile))
+        ((Load k _ tile) (table-set tiles (repr k) tile))
         ((Literal _ _) tiles)
         ((Apply _ operands _ _)
          (fold-left (lambda (tiles o) (load-tiles o tiles)) tiles operands))))
 
     (define (tile-of (tiles (Table (List I64))) (k I64)) (→ (List I64))
-      (match (table-ref tiles (show k))
+      (match (table-ref tiles (repr k))
         ((Some tile) tile)
         ((None) (Nil))))
 
@@ -877,17 +871,15 @@
       (reverse
        (● (fold-left (lambda (state o)
                        (let ((size (product (expr-tile o))) (at (● state second)))
-                         (new Pair
-                           (first (Cons (match o
-                                          ((Literal _ _) (None))
-                                          (_ (Some
-                                              (Apply (Pick (map (lambda (j) (+ at j)) (iota size)))
-                                                     (list g)
-                                                     (expr-etype g)
-                                                     (expr-tile o)))))
-                                        (● state first)))
-                           (second (+ at size)))))
-                     (new Pair (first (Nil)) (second 0))
+                         (Pair (Cons (match o
+                                       ((Literal _ _) (None))
+                                       (_ (Some
+                                           (Apply (Pick (map (lambda (j) (+ at j)) (iota size)))
+                                                  (list g)
+                                                  (expr-etype g)
+                                                  (expr-tile o)))))
+                                     (● state first)) (+ at size))))
+                     (Pair (Nil) 0)
                      operands)
           first)))
 

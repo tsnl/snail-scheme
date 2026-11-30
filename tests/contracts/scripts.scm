@@ -23,8 +23,8 @@
 (define (files (c Context) (directory String)) (→ (List String))
   (match (list-directory (● c fs) directory)
     ((Ok names)
-     (list-sort string<? (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
-    ((Err why) (panic (string-append directory ": " (show why))))))
+     (list-sort < (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
+    ((Err why) (panic (string-append directory ": " (file-error-message why))))))
 
 (define (manifest (c Context) (directory String)) (→ Json)
   (match (string->json (text-of c (string-append directory "/package.json")))
@@ -34,7 +34,7 @@
 (define (size (c Context) (file String)) (→ I64)
   (match (file-status (● c fs) file)
     ((Ok status) (● status size))
-    ((Err why) (panic (string-append file ": " (show why))))))
+    ((Err why) (panic (string-append file ": " (file-error-message why))))))
 
 (define (packages (c Context) (workspace String)) (→ Unit)
   (let* ((in (lambda ((name String)) (→ String) (string-append workspace "/" name)))
@@ -45,7 +45,7 @@
                  output
                  "the output is the script path without its extension")
     (let ((generation (resolved c output)))
-      (expect (string=? (parent-of generation) (parent-of output))
+      (expect (= (parent-of generation) (parent-of output))
               "the generation lies beside its link")
       (expect
        (equal-names? (files c generation) (list "host" "main.mjs" "main.wasm" "package.json"))
@@ -182,12 +182,12 @@
 ;; ---- Helpers ----
 
 (define (field (name String) (value Json)) (→ (Pair String Json))
-  (new Pair (first name) (second value)))
+  (Pair name value))
 
 (define (member-of (json Json) (name String)) (→ Json)
   (match json
     ((Json-Object fields)
-     (match (find (lambda (field) (string=? (● field first) name)) fields)
+     (match (find (lambda (field) (= (● field first) name)) fields)
        ((Some found) (● found second))
        ((None) (panic (string-append "no " name " in the manifest")))))
     (_ (panic "the manifest is not an object"))))

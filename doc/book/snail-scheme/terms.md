@@ -21,7 +21,7 @@ Import sets may use `only`, `except`, `prefix` and `rename`.
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show (fibonacci 30))))
+  (write-line out (repr (fibonacci 30))))
 ```
 
 A script's imports resolve in the `src/` trees of its workspace and its bases.
@@ -91,8 +91,8 @@ hyphens become underscores.
 | `(expose name "symbol")` | Exports a monomorphic top-level function to the host; its arguments and result must be unrestricted. |
 | `(define-syntax name (syntax-rules (literal ...) (pattern template) ...))` | Hygienic macro. |
 
-`(snail core base)` adds `record`, `let*`, `letrec`, `cond`, `case`, `when`,
-`unless`, `and`, `or`, `do`, `list`, `string` and a variadic `string-append`
+`(snail core base)` adds `record`, `let*`, `cond`, `case`, `when`,
+`unless`, `and`, `or`, `list`, `string` and a variadic `string-append`
 as macros. `(record (Name param ...) ((field type) ...))` is an enum of one
 case named after it, whose fields are selected by label
 ([data](types.md#data)).

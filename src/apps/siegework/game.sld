@@ -342,7 +342,7 @@
     ;; index.
     (define (press-code (command Command)) (→ (Pair I32 I32))
       (let ((at (lambda (action cell)
-                  (new Pair (first action) (second (i64->i32 (cell-index cell)))))))
+                  (Pair action (i64->i32 (cell-index cell))))))
         (match command
           ((Build-At (Extractor) cell) (at 1 cell))
           ((Build-At (Pylon) cell) (at 2 cell))
@@ -352,9 +352,9 @@
           ((Cancel-At cell) (at 6 cell))
           ((Scavenge-At cell) (at 7 cell))
           ((Locate cell) (at 8 cell))
-          ((Turn quarters) (new Pair (first 10) (second (i64->i32 quarters))))
-          ((Hand left) (new Pair (first 11) (second (if left 1 0))))
-          (_ (new Pair (first (+ 20 (plain-code command))) (second 0))))))
+          ((Turn quarters) (Pair 10 (i64->i32 quarters)))
+          ((Hand left) (Pair 11 (if left 1 0)))
+          (_ (Pair (+ 20 (plain-code command)) 0)))))
 
     (define (plain-code (command Command)) (→ I32)
       (match command

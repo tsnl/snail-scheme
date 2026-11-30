@@ -101,8 +101,8 @@
       (→ (Pair (List String) (List Syntax)))
       (match forms
         ((Cons (Form (Cons (Ident "generating" _ _) keys) _) rest)
-         (new Pair (first (map loading-key keys)) (second rest)))
-        (_ (new Pair (first (Nil)) (second forms)))))
+         (Pair (map loading-key keys) rest))
+        (_ (Pair (Nil) forms))))
 
     (define (loading-key (key Syntax)) (→ String)
       (match key
@@ -164,7 +164,7 @@
                                             (● (generating-stack (read-text printed "printed.scm"))
                                                second))
                              text)
-                     (expect (string=? (producer-key text)
-                                       (producer-key (producer-text (list "/root/src") forms)))
+                     (expect (= (producer-key text)
+                                (producer-key (producer-text (list "/root/src") forms)))
                              #f))))))
    (else)))

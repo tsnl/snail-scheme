@@ -23,7 +23,7 @@
 (define (drain (out Standard-Output) (name String) (step Step)) (→ (Result Unit Io-Error))
   (match step
     ((Done) (write-line out (string-append name ": done")))
-    ((Yielded value next) (result-let* ((_ (write-line out (string-append name ": " (show value)))))
+    ((Yielded value next) (result-let* ((_ (write-line out (string-append name ": " (repr value)))))
                             (drain out name (next (unit)))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -37,7 +37,7 @@
                                      (suspend yielding 2)))
                        ((Yielded value next)
                         (result-let* ((_ (write-line out
-                                                     (string-append "first task: " (show value)))))
+                                                     (string-append "first task: " (repr value)))))
                           (mailbox-post box (next (unit)))
                           (Ok (unit)))) ((Done) (Ok (unit)))))))
     (Ok (unit))))

@@ -3,7 +3,7 @@
 (library (snail core base)
   (export
    ● test-base
-   define lambda if begin let let* letrec cond case when unless and or do
+   define lambda if begin let let* cond case when unless and or
    define-syntax syntax-rules quote else => _ ...
    type ann record new enum match
    make-prompt with-prompt suspend
@@ -19,11 +19,11 @@
    quotient
    remainder
    modulo
-   =
-   <
-   <=
-   >
-   >=
+   (rename (equal-values? =)
+           (before? <)
+           (before-or-equal? <=)
+           (after? >)
+           (after-or-equal? >=))
    negate
    abs
    min
@@ -53,12 +53,10 @@
    char->integer
    integer->char
    i32->char
-   char=?
-   char<?
    char-whitespace?
    char-numeric?
    char-alphabetic?
-   string string-length string-append substring string=? string<? make-string
+   string string-length string-append substring make-string
    string->list list->string string-join string-concatenate string-generate string-index
    string-index-right string-prefix? string-suffix?
    string->utf8 utf8->string Utf8-Error string->utf32-array utf32-array->string
@@ -72,7 +70,6 @@
    subarray
    array-map array-for-each array-fold array->list list->array
    array array-set! array-copy array-copy!
-   constant-array constant-array-length constant-array-ref constant-array->array
    set!
    )
   (import
@@ -99,6 +96,25 @@
       ((_ value (else body ...)) (begin body ...))
       ((_ value ((datum ...) body ...) clause ...)
        (if (member value (list datum ...)) (begin body ...) (case-clauses value clause ...)))))
+
+  ;; ---- Comparisons ----
+
+  ;; `=` and the orderings are class methods in `snail-scheme`, of numbers,
+  ;; text and characters alike. Here each is one procedure that asks which
+  ;; it was given; this library's own code keeps Chez's.
+  (define (equal-values? a b)
+    (cond ((number? a) (= a b)) ((string? a) (string=? a b)) ((char? a) (char=? a b))
+          (else (equal? a b))))
+
+  (define (before? a b)
+    (cond ((number? a) (< a b)) ((string? a) (string<? a b)) (else (char<? a b))))
+
+  (define (before-or-equal? a b)
+    (cond ((number? a) (<= a b)) ((string? a) (string<=? a b)) (else (char<=? a b))))
+
+  (define (after? a b) (before? b a))
+
+  (define (after-or-equal? a b) (before-or-equal? b a))
 
   ;; ---- Values ----
 
@@ -211,7 +227,7 @@
     (let loop ((as as) (bs bs) (out '()))
       (if (or (null? as) (null? bs))
           (reverse out)
-          (loop (cdr as) (cdr bs) (cons (new Pair (first (car as)) (second (car bs))) out)))))
+          (loop (cdr as) (cdr bs) (cons (Pair (car as) (car bs)) out)))))
 
   (define (map-indexed f items)
     (let loop ((items items) (index 0) (out '()))
@@ -371,7 +387,7 @@
   ;; ---- Arrays ----
 
   ;; Chez vectors have the same fixed length and shared mutable slots.
-  (define (array) (make-vector 0))
+  (define (array . items) (list->vector items))
   (define (make-array size value) (make-vector size value))
   (define (array-length items) (vector-length items))
 
@@ -443,14 +459,6 @@
 
   (define (list->array items) (list->vector items))
 
-  ;; A constant array is an array nothing writes; the type, erased here,
-  ;; is what forbids writing it. A quoted array is made once, as code
-  ;; loads, so every evaluation shares it, as compiled code does.
-  (define-syntax constant-array
-    (syntax-rules () ((_ type (value ...)) (quote #(value ...)))))
-  (define (constant-array-length items) (array-length items))
-  (define (constant-array-ref items index) (array-ref items index))
-  (define (constant-array->array items) (array-copy items))
 
   (define (string->utf32-array text) (list->array (string->list text)))
   (define (utf32-array->string chars) (list->string (array->list chars)))

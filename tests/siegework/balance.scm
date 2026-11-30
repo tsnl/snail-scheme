@@ -41,14 +41,14 @@
   (try (fold-left (lambda (world d)
                     (try world (Build (Turret) (offset world (● d first) (● d second)) #f)))
                   world
-                  (list (new Pair (first -2) (second 0))
-                        (new Pair (first 0) (second 2))
-                        (new Pair (first 2) (second 0))
-                        (new Pair (first 0) (second -2))
-                        (new Pair (first -2) (second 2))
-                        (new Pair (first 2) (second -2))
-                        (new Pair (first 2) (second 2))
-                        (new Pair (first -2) (second -2))))
+                  (list (Pair -2 0)
+                        (Pair 0 2)
+                        (Pair 2 0)
+                        (Pair 0 -2)
+                        (Pair -2 2)
+                        (Pair 2 -2)
+                        (Pair 2 2)
+                        (Pair -2 -2)))
        (Upgrade (offset world 0 0))))
 
 (define (defend (world World) (ticks I64)) (→ World)
@@ -82,7 +82,7 @@
                                    (if (null? broken)
                                        "#t"
                                        (string-append "broken on seeds "
-                                                      (string-join (map show broken) " ")))))))
+                                                      (string-join (map repr broken) " ")))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (check out

@@ -14,7 +14,7 @@
   (let ((total (new Total (value 0))))
     (for-each
      (lambda (item)
-       (ok-or-panic (write-line out (show item)))
+       (ok-or-panic (write-line out (repr item)))
        (set! (● total value) (+ (● total value) item)))
      items)
     (● total value)))
@@ -26,12 +26,11 @@
     ((Nil) (None))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (display out (sum (list 1 2 3 4))))
+  (result-let* ((_ (write out (sum (list 1 2 3 4))))
                 (_ (newline out))
-                (_ (display out (noisy-sum out (list 5 6))))
+                (_ (write out (noisy-sum out (list 5 6))))
                 (_ (newline out))
-                (_ (display out
-                            (match (first-total (list (new Total (value 7))))
-                              ((Some cell) (● cell value))
-                              ((None) 0)))))
+                (_ (write out (match (first-total (list (new Total (value 7))))
+                                ((Some cell) (● cell value))
+                                ((None) 0)))))
     (newline out)))

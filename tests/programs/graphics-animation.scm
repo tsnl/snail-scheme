@@ -57,7 +57,7 @@
 
 (define (refused (text String) (reason String)) (→ Unit)
   (match (attempt-reading (lambda () (read-rigged-gltf (string->utf8 text) "" (lambda (_) (Nil)))))
-    ((Err why) (check (string=? why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
+    ((Err why) (check (= why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
 
 (define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (hinge fs)

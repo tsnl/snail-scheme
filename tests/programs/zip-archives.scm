@@ -25,7 +25,7 @@
 
 (define (told (result (Result Bytes String))) (→ String)
   (match result
-    ((Ok bytes) (string-append "read " (show (array-length bytes)) " bytes"))
+    ((Ok bytes) (string-append "read " (repr (array-length bytes)) " bytes"))
     ((Err why) why)))
 
 ;; A member's text, quoted, when it is short and UTF-8, or else its
@@ -38,7 +38,7 @@
 (define (quoted (text String)) (→ String)
   (string-append "\""
                  (string-concatenate
-                  (map (lambda (char) (if (char=? char #\newline) "\\n" (list->string (list char))))
+                  (map (lambda (char) (if (= char #\newline) "\\n" (list->string (list char))))
                        (string->list text)))
                  "\""))
 
@@ -51,13 +51,13 @@
 (define (describe (entry Zip-Entry) (read (Result Bytes String))) (→ String)
   (string-append (● entry name)
                  ", method "
-                 (show (● entry method))
+                 (repr (● entry method))
                  ", "
-                 (show (● entry compressed))
+                 (repr (● entry compressed))
                  " kept, "
-                 (show (● entry size))
+                 (repr (● entry size))
                  " held, CRC "
-                 (show (● entry crc))
+                 (repr (● entry crc))
                  ": "
                  (match read
                    ((Ok bytes) (contents bytes))
@@ -70,16 +70,16 @@
          (start (● directory start))
          (entries (ok (zip-entries (subarray bytes start (+ start (● directory size))) start)))
          (named (lambda (name)
-                  (match (find (lambda (entry) (string=? (● entry name) name)) entries)
+                  (match (find (lambda (entry) (= (● entry name) name)) entries)
                     ((Some entry) entry)
                     ((None) (panic name))))))
     (result-let* ((_ (write-line out
                                  (string-append "the directory is at "
-                                                (show start)
+                                                (repr start)
                                                 ", "
-                                                (show (● directory size))
+                                                (repr (● directory size))
                                                 " bytes, of "
-                                                (show (length entries))
+                                                (repr (length entries))
                                                 " members")))
                   (_ (result-for-each (lambda (entry)
                                         (write-line out
@@ -89,7 +89,7 @@
                                       entries))
                   (_ (write-line out
                                  (string-append "CRC-32 of 123456789: "
-                                                (show (crc32 (string->utf8 "123456789"))))))
+                                                (repr (crc32 (string->utf8 "123456789"))))))
                   (_ (let* ((stored (named "notes/stored.txt"))
                             (damaged (array-copy (span bytes stored))))
                        (array-set! damaged 50 (i32->u8 88))

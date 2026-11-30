@@ -90,7 +90,7 @@
       (let ((errors (ann (make-mailbox) (Mailbox String))))
         (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
         (let ((stdout (output-text child (Stdout))))
-          (new Pair (first stdout) (second (mailbox-receive errors))))))
+          (Pair stdout (mailbox-receive errors)))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))
@@ -118,7 +118,7 @@
     (define (output-text (child Process) (stream Stream)) (→ String)
       (match (read-all (child-output child stream))
         ((Ok bytes) (decoded bytes))
-        ((Err error) (string-append "<" (show error) ">"))))
+        ((Err error) (string-append "<" (● error message) ">"))))
 
     (define (decoded (bytes Bytes)) (→ String)
       (match (utf8->string bytes)
@@ -149,7 +149,7 @@
     (define (directories! (c Context) (path String)) (→ Unit)
       (match (make-directories (● c fs) path)
         ((Ok _) (unit))
-        ((Err error) (expect #f (string-append "making " path ": " (show error))))))
+        ((Err error) (expect #f (string-append "making " path ": " (file-error-message error))))))
 
     ;; `text` at `path`, with the directories above it made.
     (define (put! (c Context) (path String) (text String)) (→ Unit)
@@ -188,7 +188,7 @@
       (unless holds (panic what)))
 
     (define (expect-text (actual String) (wanted String) (what String)) (→ Unit)
-      (expect (string=? actual wanted)
+      (expect (= actual wanted)
               (string-append what "\n  actual: " actual "\n  wanted: " wanted)))
 
     ;; A command that ran to status 0, as a test expects of most.
@@ -200,7 +200,7 @@
     (define (failed-with (ran Ran) (part String) (what String)) (→ Unit)
       (expect (and (not (= (● ran status) 0)) (contains? (● ran stderr) part))
               (string-append what ": expected a failure saying " part ", got status "
-                             (show (● ran status)) ": " (● ran stderr))))
+                             (repr (● ran status)) ": " (● ran stderr))))
 
     ;; ---- Text ----
 

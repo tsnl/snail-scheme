@@ -283,9 +283,7 @@
              (c (column screen 2))
              (det (- (* a c) (* b b)))
              (safe (maximum det (scalar 1e-12))))
-        (new Pair
-          (first (concat (list (/ c safe) (negate (/ b safe)) (/ a safe)) 1))
-          (second det))))
+        (Pair (concat (list (/ c safe) (negate (/ b safe)) (/ a safe)) 1) det)))
 
     ;; Three standard deviations along the larger axis, in whole pixels.
     (define (radius (screen View) (det View)) (→ View)
@@ -396,15 +394,15 @@
               (else 32))))
 
     (define (constants (sensor Sensor) (count I64)) (→ String)
-      (string-append "const WIDTH = " (show (● sensor width)) "u;\n"
-                     "const HEIGHT = " (show (● sensor height)) "u;\n"
-                     "const TILES_X = " (show (tiles-x sensor)) "u;\n"
-                     "const TILES_Y = " (show (tiles-y sensor)) "u;\n"
+      (string-append "const WIDTH = " (repr (● sensor width)) "u;\n"
+                     "const HEIGHT = " (repr (● sensor height)) "u;\n"
+                     "const TILES_X = " (repr (tiles-x sensor)) "u;\n"
+                     "const TILES_Y = " (repr (tiles-y sensor)) "u;\n"
                      "const TILE_COUNT = TILES_X * TILES_Y;\n"
-                     "const TILE = " (show tile-side) "u;\n"
+                     "const TILE = " (repr tile-side) "u;\n"
                      "const TILE_PIXELS = TILE * TILE;\n"
-                     "const COUNT = " (show count) "u;\n"
-                     "const CAPACITY = " (show (● sensor capacity)) "u;\n"))
+                     "const COUNT = " (repr count) "u;\n"
+                     "const CAPACITY = " (repr (● sensor capacity)) "u;\n"))
 
     (define (no-gradient (args (List View)) (outs (List (Option View)))) (→ (List (Option View)))
       (map (lambda (_) (None)) args))
@@ -666,11 +664,11 @@
       (* (tiles (list-ref shape 0) 16) (tiles (list-ref shape 1) 16)))
 
     (define (ssim-constants (shape (List I64))) (→ String)
-      (string-append "const HEIGHT = " (show (list-ref shape 0)) "u;\n"
-                     "const WIDTH = " (show (list-ref shape 1)) "u;\n"
-                     "const CHANNELS = " (show (list-ref shape 2)) "u;\n"
-                     "const TILES_X = " (show (tiles (list-ref shape 1) 16)) "u;\n"
-                     "const TILES_Y = " (show (tiles (list-ref shape 0) 16)) "u;\n"
+      (string-append "const HEIGHT = " (repr (list-ref shape 0)) "u;\n"
+                     "const WIDTH = " (repr (list-ref shape 1)) "u;\n"
+                     "const CHANNELS = " (repr (list-ref shape 2)) "u;\n"
+                     "const TILES_X = " (repr (tiles (list-ref shape 1) 16)) "u;\n"
+                     "const TILES_Y = " (repr (tiles (list-ref shape 0) 16)) "u;\n"
                      "var<private> WEIGHTS: array<f32, 11> = array<f32, 11>("
                      (string-join (map f64->string ssim-weights) ", ")
                      ");\n"))

@@ -233,25 +233,21 @@
       (let ((contacts (● gestures contacts)))
         (match input
           ((Pointer-Down pointer x y button)
-           (new Pair
-             (first (new Gestures
-                      (contacts (press-contact contacts
-                                               (new Contact
-                                                 (pointer pointer)
-                                                 (button button)
-                                                 (start-x x)
-                                                 (start-y y)
-                                                 (x x)
-                                                 (y y)
-                                                 (mode (Holding)))))))
-             (second (Nil))))
+           (Pair (new Gestures
+                   (contacts (press-contact contacts
+                                            (new Contact
+                                              (pointer pointer)
+                                              (button button)
+                                              (start-x x)
+                                              (start-y y)
+                                              (x x)
+                                              (y y)
+                                              (mode (Holding)))))) (Nil)))
           ((Pointer-Move pointer x y) (move-contact contacts pointer x y))
           ((Pointer-Up pointer x y) (release-contact contacts pointer x y))
           ((Pointer-Cancel pointer)
-           (new Pair
-             (first (new Gestures (contacts (without-contact contacts pointer))))
-             (second (Nil))))
-          (_ (new Pair (first gestures) (second (Nil)))))))
+           (Pair (new Gestures (contacts (without-contact contacts pointer))) (Nil)))
+          (_ (Pair gestures (Nil))))))
 
     ;; A pointer that goes down again replaces its old press, which also
     ;; recovers from a release that never arrived.
@@ -278,10 +274,8 @@
                                                     (Contact-y-set (Contact-x-set c x) y)
                                                     c))
                                               contacts)))
-                              (new Pair
-                                (first (new Gestures (contacts moved)))
-                                (second (pinch contacts moved))))))
-        ((None) (new Pair (first (new Gestures (contacts contacts))) (second (list (Point x y)))))))
+                              (Pair (new Gestures (contacts moved)) (pinch contacts moved)))))
+        ((None) (Pair (new Gestures (contacts contacts)) (list (Point x y))))))
 
     ;; A held pointer drags once it is eight pixels from where it went down,
     ;; and its first drag covers the whole way from there.
@@ -290,16 +284,14 @@
       (let ((moved (Contact-y-set (Contact-x-set contact x) y)))
         (match (● contact mode)
           ((Dragging)
-           (new Pair (first (new Gestures (contacts (list moved))))
-                (second (list (Drag (- x (● contact x)) (- y (● contact y)))))))
+           (Pair (new Gestures (contacts (list moved)))
+                 (list (Drag (- x (● contact x)) (- y (● contact y))))))
           ((Holding) (if (far? contact x y)
-                         (new Pair
-                           (first
-                            (new Gestures (contacts (list (Contact-mode-set moved (Dragging))))))
-                           (second (list (Drag (- x (● contact start-x))
-                                               (- y (● contact start-y))))))
-                         (new Pair (first (new Gestures (contacts (list moved)))) (second (Nil)))))
-          ((Pinched) (new Pair (first (new Gestures (contacts (list moved)))) (second (Nil)))))))
+                         (Pair (new Gestures (contacts (list (Contact-mode-set moved (Dragging)))))
+                               (list (Drag (- x (● contact start-x))
+                                           (- y (● contact start-y)))))
+                         (Pair (new Gestures (contacts (list moved))) (Nil))))
+          ((Pinched) (Pair (new Gestures (contacts (list moved))) (Nil))))))
 
     (define (far? (contact Contact) (x I32) (y I32)) (→ Bool)
       (let ((dx (- x (● contact start-x))) (dy (- y (● contact start-y))))
@@ -327,14 +319,18 @@
       (→ (Pair Gestures (List Gesture)))
       (match (find (lambda (c) (= (● c pointer) pointer)) contacts)
         ((Some contact)
-         (new Pair (first (new Gestures (contacts (without-contact contacts pointer))))
-              (second (match (● contact mode)
-                        ((Holding)
-                         (if (far? contact x y)
-                             (Nil)
-                             (list (Tap x y (● contact button)))))
-                        (_ (Nil))))))
-        ((None) (new Pair (first (new Gestures (contacts contacts))) (second (Nil))))))
+         (Pair (new Gestures (contacts (without-contact contacts pointer))) (match (● contact mode)
+                                                                              ((Holding)
+                                                                               (if
+                                                                                (far? contact x y)
+                                                                                (Nil)
+                                                                                (list (Tap x
+                                                                                           y
+                                                                                           (●
+                                                                                            contact
+                                                                                            button)))))
+                                                                              (_ (Nil)))))
+        ((None) (Pair (new Gestures (contacts contacts)) (Nil)))))
 
     ;; ---- HUD ----
 
@@ -457,7 +453,7 @@
         ((Banner) "banner")))
 
     (define (placed (name String) (panels (List Panel))) (→ (List Panel))
-      (filter (lambda (panel) (string=? (place-name (● panel place)) name)) panels))
+      (filter (lambda (panel) (= (place-name (● panel place)) name)) panels))
 
     (define (panel-column (panel Panel)) (→ I32)
       (match (● panel place)
@@ -474,7 +470,7 @@
                     (list (ui:Attr "class" (string-append "corner " corner)))
                     (map (lambda (column)
                            (ui:Element "div"
-                                       (list (ui:Keyed (show column)) (ui:Attr "class" "column"))
+                                       (list (ui:Keyed (repr column)) (ui:Attr "class" "column"))
                                        (map (lambda (panel) (panel-html panel url))
                                             (filter (lambda (panel) (= (panel-column panel) column))
                                                     here))))
@@ -553,8 +549,8 @@
               (ui:Attr "data-tone" (tone-name (● face tone)))
               (ui:Attr "title" help)
               (ui:Attr "aria-label"
-                       (cond ((string=? help "") "")
-                             ((string=? text "") help)
+                       (cond ((= help "") "")
+                             ((= text "") help)
                              (else (string-append text " " help)))))))
 
     (define (tone-name (tone Tone)) (→ String)
@@ -572,7 +568,7 @@
     (define (part (class String) (text String)) (→ (ui:Html Input))
       (ui:Element "span"
                   (list (ui:Attr "class" class))
-                  (if (string=? text "") (Nil) (list (ui:Text text)))))
+                  (if (= text "") (Nil) (list (ui:Text text)))))
 
     (define (span-html (span Span)) (→ (ui:Html Input))
       (match span
@@ -599,9 +595,9 @@
       (let ((tenths (f32->i32 (round (* 1000.0 (max 0.0 (min 1.0 fraction)))))))
         (ui:Attr "style"
                  (string-append "--fraction: "
-                                (show (quotient tenths 10))
+                                (repr (quotient tenths 10))
                                 "."
-                                (show (remainder tenths 10))
+                                (repr (remainder tenths 10))
                                 "%"))))
 
     ;; An image's texels stay crisp at its scale. Until it has a URL, its
@@ -615,7 +611,7 @@
                         (ui:Attr "data-key" (● face key))
                         (ui:Attr "title" (● face help))
                         (ui:Attr "style" (box-style (* width scale) (* height scale))))
-                  (if (string=? url "")
+                  (if (= url "")
                       (Nil)
                       (list (ui:Element "img"
                                         (list (ui:Attr "src" url)
@@ -626,7 +622,7 @@
                                         (Nil))))))
 
     (define (box-style (width I32) (height I32)) (→ String)
-      (string-append "width: " (show width) "px; height: " (show height) "px"))
+      (string-append "width: " (repr width) "px; height: " (repr height) "px"))
 
     ;; ---- Cameras and picking ----
 
@@ -691,7 +687,7 @@
                       (new Vec3 (x 0.0) (y 0.0) (z -1.0))
                       (new Vec3 (x 0.0) (y 1.0) (z 0.0))))
              (right (normalize (cross forward sky))))
-        (new Pair (first right) (second (cross right forward)))))
+        (Pair right (cross right forward))))
 
     ;; Where the ray through pixel (x, y) meets the ground plane y = 0.
 
@@ -835,7 +831,7 @@
                   (show-hud? (>= (+ since-hud elapsed) 100))
                   (shown (if show-hud?
                              (show-hud dom scene next drawn hud)
-                             (new Pair (first next) (second hud)))))
+                             (Pair next hud))))
              ((● events report-ready))
              (loop (● shown first)
                    drawn
@@ -845,7 +841,7 @@
            (match (scene-input dom scene state drawing hud input)
              ((Pair state hud) (loop state drawing hud 0))))
           ((Hud-Event listener)
-           (match (table-ref (ui:listener-table (● hud shown)) (show listener))
+           (match (table-ref (ui:listener-table (● hud shown)) (repr listener))
              ((Some message)
               (let ((input (message no-event)))
                 (match (scene-input dom scene state drawing (hovering hud listener input) input)
@@ -896,12 +892,12 @@
                                                 (lambda (image)
                                                   ((● scene image-url) drawing image))))))
         (if (match (● hud hovered)
-              ((Some listener) (not (table-contains? (ui:listener-table shown) (show listener))))
+              ((Some listener) (not (table-contains? (ui:listener-table shown) (repr listener))))
               ((None) #f))
             (show-hud dom scene
                       ((● scene update) state (Hover 0 0))
                       drawing
                       (new Hud (shown shown) (hovered (None))))
-            (new Pair (first state) (second (new Hud (shown shown) (hovered (● hud hovered))))))))
+            (Pair state (new Hud (shown shown) (hovered (● hud hovered)))))))
 
     ))

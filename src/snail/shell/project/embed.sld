@@ -10,8 +10,8 @@
   (begin
 
     ;; `(define-library NAME (export ACCESSOR) ... (define (ACCESSOR) (→
-    ;; (List (Pair String Resource))) (list (new Pair (first PATH) (second
-    ;; (link-file FILE))) ...)))`, one pair for each file under `directory`.
+    ;; (List (Pair String Resource))) (list (Pair PATH (link-file FILE))
+    ;; ...)))`, one pair for each file under `directory`.
 
     (define (files-library (fs Fs) (name (List String)) (accessor String) (directory String))
       (→ Syntax)
@@ -29,12 +29,9 @@
       (form "Pair" (list (Symbol-Syntax "String") (Symbol-Syntax "Resource"))))
 
     (define (file-entry (directory String) (path String)) (→ Syntax)
-      (form "new"
-            (list (Symbol-Syntax "Pair")
-                  (form "first" (list (String-Syntax path)))
-                  (form "second"
-                        (list (form "link-file"
-                                    (list (String-Syntax (string-append directory "/" path)))))))))
+      (form "Pair"
+            (list (String-Syntax path)
+                  (form "link-file" (list (String-Syntax (string-append directory "/" path)))))))
 
     ;; Every file under `directory`/`prefix`, by its path from `directory`,
     ;; in name order. The root may name a published generation through its
@@ -44,7 +41,7 @@
       (match (list-directory fs (string-append directory "/" prefix))
         ((Ok names)
          (concatenate (map (lambda (name) (file-or-files fs directory (string-append prefix name)))
-                           (list-sort string<? names))))
+                           (list-sort < names))))
         ((Err _) (panic (string-append "cannot list " directory "/" prefix)))))
 
     (define (file-or-files (fs Fs) (directory String) (path String)) (→ (List String))

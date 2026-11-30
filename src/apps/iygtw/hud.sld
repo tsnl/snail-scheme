@@ -30,7 +30,7 @@
   (begin
     (define (mib (bytes I64)) (→ String)
       (let ((n (quotient (* bytes 10) 1048576)))
-        (string-append (show (quotient n 10)) "." (show (remainder n 10)))))
+        (string-append (repr (quotient n 10)) "." (repr (remainder n 10)))))
     (define (download-view (s Static-Progress)) (→ (ui:Html Unit))
       (let* ((done (+ (● s downloaded) (● s cached))) (total (● s total))
              (detail (string-append (mib done) " / " (mib total) " MiB"
@@ -41,7 +41,7 @@
                                         " · Preparing the valley"
                                         "")))
              (bar (list (ui:Attr "class" "download-bar") (ui:Attr "aria-label" "Village download")
-                        (ui:Attr "max" (show (max 1 total))) (ui:Attr "value" (show done)))))
+                        (ui:Attr "max" (repr (max 1 total))) (ui:Attr "value" (repr done)))))
         (ui:Element "div" (list (ui:Attr "class" "download"))
                     (list (ui:Element "progress" bar (Nil))
                           (ui:Element "span"
@@ -86,14 +86,14 @@
     (define (sample-picker (samples I32)) (→ (ui:Html Hud-Action))
       (let* ((keys (Chords (list (chord "Tab" shift-key) (chord "p" 0) (chord "Escape" 0))))
              (keydown (ui:On "keydown" (list (Key)) keys (lambda (e)
-                                                           (if (string=? (● e key) "Tab")
+                                                           (if (= (● e key) "Tab")
                                                                (Focus-Control "ride-reset")
                                                                (Ride-Key 112)))))
              (change (ui:On "change" (list (Value)) (Allow)
-                            (lambda (e) (Set-Samples (if (string=? (● e value) "4") 4 1)))))
+                            (lambda (e) (Set-Samples (if (= (● e value) "4") 4 1)))))
              (options (map (lambda (n)
                              (ui:Element "option" (list (ui:Flag-Property "selected" (= n samples)))
-                                         (list (ui:Text (show n))))) (list 1 4)))
+                                         (list (ui:Text (repr n))))) (list 1 4)))
              (field (list (ui:Attr "class" "msaa") (ui:Attr "id" "ride-samples") change keydown)))
         (ui:Element "label" (list (ui:Attr "class" "setting"))
                     (list (ui:Element "span" (Nil) (list (ui:Text "Raster samples (MSAA)")))
@@ -166,8 +166,8 @@
                                   (list (ui:Attr "class" "surface"))
                                   (list (ui:Text (surface-reading v s speed)))))
              (attributes (list (ui:Attr "class" "speed")
-                               (ui:Attr "data-metres" (show (f64->i64 (● s metres))))))
-             (kph (string-append (show (f64->i64 (round (* speed 3.6)))) " km/h"))
+                               (ui:Attr "data-metres" (repr (f64->i64 (● s metres))))))
+             (kph (string-append (repr (f64->i64 (round (* speed 3.6)))) " km/h"))
              (pace-display (ui:Element "span" attributes (list (ui:Text kph))))
              (readings
               (ui:Element "div" (list (ui:Attr "class" "readings")) (list surface pace-display))))
@@ -187,7 +187,7 @@
                     (list (button "bicycle"
                                   (Ride-Key 102)
                                   action
-                                  (list (ui:Flag-Property "hidden" (string=? action ""))))
+                                  (list (ui:Flag-Property "hidden" (= action ""))))
                           (button "light"
                                   (Ride-Key 108)
                                   (light-name (● s light))

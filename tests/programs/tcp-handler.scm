@@ -1,6 +1,6 @@
 (import
  (snail core base)
- (rename (snail core io) (write write-value))
+ (snail core io)
  (snail core task)
  (snail shell socket))
 
@@ -39,7 +39,7 @@
                   (close-listener (lambda (_) (Ok (unit))))
                   (finish-connection (lambda (connection grace)
                                        (sleep 1)
-                                       (ok-or-panic (display out grace))
+                                       (ok-or-panic (write out grace))
                                        (ok-or-panic (newline out))
                                        (set! (● connection bytes) #u8())
                                        (Ok (unit))))
@@ -49,7 +49,7 @@
           (lambda ()
             (require (write-all connection #u8(7 8)))
             (ok-or-panic (match (require (read-some connection 2))
-                           ((Some bytes) (write-value out (array->list bytes)))
+                           ((Some bytes) (write out (array->list bytes)))
                            ((None) (panic "unexpected EOF"))))
             (ok-or-panic (newline out))
             (require ((● tcp finish-connection) connection 250))))))))

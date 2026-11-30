@@ -12,6 +12,6 @@
             "update"
             (Nil)
             (list
-             (new Pair (first (param "counter" (Nil) (Signed))) (second (scalar 1.0)))))
+             (Pair (param "counter" (Nil) (Signed)) (scalar 1.0))))
      (unit)))
   (unit))

@@ -36,9 +36,9 @@
 
     (define (check-library-name (declared Syntax) (name (List String)) (loc Loc))
       (→ Unit)
-      (when (string=? (string-join name ".") "prim")
+      (when (= (string-join name ".") "prim")
         (compile-error loc "the prim library name is reserved for compiler primitives"))
-      (unless (string=? (string-join (library-name declared) ".") (string-join name "."))
+      (unless (= (string-join (library-name declared) ".") (string-join name "."))
         (compile-error loc "library name does not match its path")))
 
     ;; Where a library's source is: the first search directory holding it.
@@ -144,8 +144,8 @@
     (define (recipe-lambda (expression Syntax)) (→ (Pair (List Syntax) (List Syntax)))
       (match expression
         ((Form (Cons (Ident "lambda" _ _) (Cons (Form params _) body)) _)
-         (new Pair (first params) (second body)))
-        (_ (new Pair (first (Nil)) (second (list expression))))))
+         (Pair params body))
+        (_ (Pair (Nil) (list expression)))))
 
     ;; ---- Sections ----
 
@@ -158,7 +158,7 @@
         ((Form (Cons (Ident "cond-expand" _ _) clauses) _) (cond-expand-sections clauses))
         ((Form (Cons (Ident kind _ _) items) loc)
          (if (member? kind (list "import" "export" "begin"))
-             (list (new Pair (first kind) (second items)))
+             (list (Pair kind items))
              (compile-error loc "expected import, export, begin or cond-expand")))
         (_
          (compile-error (syntax-loc declaration) "expected import, export, begin or cond-expand"))))
@@ -179,7 +179,7 @@
 
     (define (feature? (requirement Syntax)) (→ Bool)
       (match requirement
-        ((Ident name _ _) (or (string=? name "snail-scheme") (string=? name "else")))
+        ((Ident name _ _) (or (= name "snail-scheme") (= name "else")))
         ((Form (Cons (Ident "and" _ _) items) _) (every? feature? items))
         ((Form (Cons (Ident "or" _ _) items) _) (any? feature? items))
         ((Form (Cons (Ident "not" _ _) (Cons item (Nil))) _) (not (feature? item)))
@@ -189,4 +189,4 @@
       (→ (List Syntax))
       (concatenate
        (map (lambda (record) (● record second))
-            (filter (lambda (section) (string=? (● section first) kind)) sections))))))
+            (filter (lambda (section) (= (● section first) kind)) sections))))))

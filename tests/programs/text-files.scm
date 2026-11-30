@@ -24,19 +24,19 @@
   (→ (Result Unit Io-Error))
   (report out label (match (read-text-file fs (at name) limit)
                       ((Ok text) (string-append "ok " (describe text)))
-                      ((Err error) (string-append "error: " (show error))))))
+                      ((Err error) (string-append "error: " (text-error-message error))))))
 
 (define (as-is (text String)) (→ String)
   text)
 
 (define (characters (text String)) (→ String)
-  (string-append (show (string-length text)) " characters"))
+  (string-append (repr (string-length text)) " characters"))
 
 (define (write-report (fs Fs) (out Standard-Output) (label String) (name String) (text String))
   (→ (Result Unit Io-Error))
   (report out label (match (write-text-file fs (at name) text (Create-Or-Replace))
                       ((Ok _) "ok")
-                      ((Err error) (string-append "error: " (show error))))))
+                      ((Err error) (string-append "error: " (file-error-message error))))))
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (ignore (remove-tree fs (root)))

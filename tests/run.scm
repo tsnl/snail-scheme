@@ -44,7 +44,8 @@
 (define (made (result (Result Unit File-Error))) (→ Unit)
   (match result
     ((Ok _) (unit))
-    ((Err error) (panic (string-append "cannot make a test directory: " (show error))))))
+    ((Err error)
+     (panic (string-append "cannot make a test directory: " (file-error-message error))))))
 
 ;; `program` run in the root with `arguments`, given `input`. A child
 ;; that fills a pipe waits until it is read, so its streams are read
@@ -74,7 +75,7 @@
   (let ((errors (ann (make-mailbox) (Mailbox String))))
     (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
     (let ((stdout (output-text child (Stdout))))
-      (new Pair (first stdout) (second (mailbox-receive errors))))))
+      (Pair stdout (mailbox-receive errors)))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.
@@ -84,7 +85,7 @@
      (match (utf8->string bytes)
        ((Ok text) text)
        ((Err _) "<output that is not UTF-8>")))
-    ((Err error) (string-append "<" (show error) ">"))))
+    ((Err error) (string-append "<" (● error message) ">"))))
 
 (define (exit-status (exit (Result Exit Io-Error))) (→ I64)
   (match exit
@@ -148,11 +149,11 @@
 (define (lines (text String)) (→ (List String))
   (match (string-index text #\newline)
     ((Some at) (Cons (substring text 0 at) (lines (substring text (+ at 1) (string-length text)))))
-    ((None) (if (string=? text "") (Nil) (list text)))))
+    ((None) (if (= text "") (Nil) (list text)))))
 
 (define (has-suffix? (text String) (suffix String)) (→ Bool)
   (and (>= (string-length text) (string-length suffix))
-       (string=?
+       (=
         (substring text (- (string-length text) (string-length suffix)) (string-length text))
         suffix)))
 
@@ -166,7 +167,7 @@
 (define (report! (suite Suite) (text String)) (→ Unit)
   (match (write-line (● suite out) text)
     ((Ok _) (unit))
-    ((Err error) (panic (string-append "the report cannot be written: " (show error))))))
+    ((Err error) (panic (string-append "the report cannot be written: " (● error message))))))
 
 (define (read-text (suite Suite) (relative String)) (→ String)
   (read-file (● suite fs) (path suite relative)))
@@ -201,7 +202,7 @@
                         #u8()))
              (output (printed (run-module suite module (Nil) input)))
              (wanted (read-text suite (string-append base ".out"))))
-        (or (string=? output wanted)
+        (or (= output wanted)
             (fail suite name "wrong output" (string-append output "\nexpected:\n" wanted))))))
 
 ;; The programs of a suite directory, named by `selected` when it names any.
@@ -209,7 +210,7 @@
   (let* ((files (match (list-directory (● suite fs) (path suite directory))
                   ((Ok files) files)
                   ((Err _) (Nil))))
-         (names (list-sort string<?
+         (names (list-sort <
                            (map (lambda (file) (substring file 0 (- (string-length file) 4)))
                                 (filter (lambda (file) (has-suffix? file ".scm")) files)))))
     (map (lambda (name) (lambda () (program suite directory name)))
@@ -252,7 +253,7 @@
 (define (exit-statuses (suite Suite)) (→ Bool)
   (let ((run (lambda ((file String)) (→ Ran) (snail suite (list "run" "--target" "node" file)))))
     (let ((failed (run "tests/tasks/failure.scm")))
-      (if (not (and (= (● failed status) 1) (string=? (● failed stdout) "")))
+      (if (not (and (= (● failed status) 1) (= (● failed stdout) "")))
           (fail suite "command line"
                 "a fatal child panic must exit with status 1 before starting queued siblings"
                 (printed failed))
@@ -269,7 +270,7 @@
      (let ((output
             (printed
              (run-module suite module (list (path suite "build/tests/binary-files")) #u8()))))
-       (or (string=? output (read-text suite "tests/binary-files/main.out"))
+       (or (= output (read-text suite "tests/binary-files/main.out"))
            (fail suite "binary files" "wrong output" output))))))
 
 ;; The toolchain's runtime assembles in-process: a tool linked with it
@@ -301,16 +302,16 @@
                                             runtime
                                             (file "linked.wasm"))
                                       #u8()))))
-    (if (not (string=? output
-                       (string-append
-                        "assembled the program\nlinked the program after a failed link\n"
-                        "broken text names its line and column\n")))
+    (if (not (= output
+                (string-append
+                 "assembled the program\nlinked the program after a failed link\n"
+                 "broken text names its line and column\n")))
         (fail suite "toolchain assembler" "assembling failed" output)
         (let ((ran (printed (node suite
                                   (list (path suite "host/native/run-snail.mjs")
                                         (file "linked.wasm"))
                                   #u8()))))
-          (or (string=? ran (read-text suite "examples/fibonacci.out"))
+          (or (= ran (read-text suite "examples/fibonacci.out"))
               (fail suite "toolchain assembler" "the module printed" ran))))))
 
 (define (some? (found (Option I64))) (→ Bool)
@@ -401,7 +402,7 @@
 ;; The runner's own build, `run`, and the generation beside it, whose name
 ;; begins with a dot, as every generation's does.
 (define (kept? (entry String)) (→ Bool)
-  (or (string=? entry "run") (string-prefix? "." entry)))
+  (or (= entry "run") (string-prefix? "." entry)))
 
 ;; A tree removed, or already gone.
 (define (removed! (suite Suite) (relative String)) (→ Unit)
@@ -418,7 +419,7 @@
          (jobs 8))
     (for-each (lambda (job) (dispatch (lambda () (work! work done)))) (iota jobs))
     (for-each (lambda (job) (mailbox-receive done)) (iota jobs))
-    (let ((summary (string-append (show (● work passed)) "/" (show (length cases)) " passed")))
+    (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
       (report! suite summary)
       (unless (= (● work passed) (length cases))
         (panic summary)))))

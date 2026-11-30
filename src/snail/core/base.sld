@@ -8,22 +8,21 @@
    instance
    match
    ann
-   constant-array
    extern
    expose
-   U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
+   U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
-   let* letrec cond case when unless and or do result-let* result-for-each
+   let* cond case when unless and or result-let* result-for-each
    not unit panic ignore ok-or-panic
    Num + - * negate abs
-   Ord = < <= > >= min max
+   Eq = derive-eq Ord < <= > >= min max
    Integral quotient remainder modulo
    Fractional / sqrt floor ceiling round truncate
    i32->i64 i64->i32 i64->f64 f64->i64 i32->f64 f64->i32 f32->f64 f64->f32 i64->f32 f32->i64
    i32->f32 f32->i32
    f32->bits bits->f32 f64->bits bits->f64
-   Show show i64->string string->i64 f64->string
+   i64->string string->i64 f64->string
    Repr repr derive-repr
    Option Some None Result Ok Err Pair Never absurd
    List
@@ -52,17 +51,13 @@
    char-numeric?
    char-alphabetic?
    digit-value
-   char=? char<?
-   string string-length string-byte string-append substring string=? string<? make-string
+   string string-length string-byte string-append substring make-string
    string->list list->string string-join string-concatenate string-generate string-index
    string-index-right string-search string-prefix? string-suffix?
    string->utf8 utf8->string Utf8-Error
    string->utf32-array utf32-array->string
    array-length
    array-ref
-   constant-array-length
-   constant-array-ref
-   constant-array->array
    make-array
    array-generate
    array-set
@@ -92,6 +87,48 @@
         ((_ name fields clause ...)
          (enum name (name fields) clause ...))))
 
+    ;; `(deriving Eq)` on a record or an enum is a use of this macro, in the
+    ;; form the expander's "Deriving" section describes: two values are
+    ;; equal when they are the same case and their fields are equal, in
+    ;; order.
+    (define-syntax derive-eq
+      (syntax-rules ()
+        ((_ (name param ...) (case text (field label label-text type) ...))
+         (instance (Eq (name param ...))
+           (⊨ (Eq param) ...)
+           (define =
+             (lambda (left right)
+               (match left
+                 ((case field ...) (equal-case right case (field ...) () ())))))))
+        ((_ (name param ...) (case text (field label label-text type) ...) ...)
+         (instance (Eq (name param ...))
+           (⊨ (Eq param) ...)
+           (define =
+             (lambda (left right)
+               (match left
+                 ((case field ...) (equal-case right case (field ...) () ((_ #f)))) ...)))))))
+
+    ;; Pairs each field of the left value's case with a name of its own for
+    ;; the right's, one field a step, since each step's `other` is a new
+    ;; name. With every field paired, it matches the right value against
+    ;; the case: `otherwise` is the clause for another case, which a type
+    ;; of one case has none of.
+    (define-syntax equal-case
+      (syntax-rules ()
+        ((_ right case () ((field other) ...) (otherwise ...))
+         (match right
+           ((case other ...) (and (= field other) ...))
+           otherwise ...))
+        ((_ right case (field more ...) (pair ...) otherwise)
+         (equal-case right case (more ...) (pair ... (field other)) otherwise))))
+
+    ;; `(array item ...)` is an array of its items, as `(list item ...)` is
+    ;; a list of them, and `(array)` is the empty one.
+    (define-syntax array
+      (syntax-rules ()
+        ((_) (empty-array))
+        ((_ item ...) (list->array (list item ...)))))
+
     (define-syntax let*
       (syntax-rules ()
         ((_ () body ...) (begin body ...))
@@ -108,10 +145,6 @@
          (match value
            ((Ok name) (result-let* (binding ...) body ...))
            ((Err problem) (Err problem))))))
-
-    (define-syntax letrec
-      (syntax-rules ()
-        ((_ ((name value) ...) body ...) (begin (define name value) ... (begin body ...)))))
 
     (define-syntax cond
       (syntax-rules (else)
@@ -151,13 +184,6 @@
         ((_ test) test)
         ((_ test rest ...) (if test #t (or rest ...)))))
 
-    ;; `(do ((name init step) ...) (test result ...) body ...)`
-    (define-syntax do
-      (syntax-rules ()
-        ((_ ((name init step) ...) (test result ...) body ...)
-         (let loop ((name init) ...)
-           (if test (begin (unit) result ...) (begin body ... (loop step ...)))))))
-
     ;; `string-append` takes any number of strings.
     (define-syntax string-append
       (syntax-rules ()
@@ -185,10 +211,10 @@
     ;; fails the program, saying what went wrong.
     (define (ok-or-panic (result (Result T E))) (→ T)
       (∀ (T E))
-      (⊨ (Show E))
+      (⊨ (Repr E))
       (match result
         ((Ok value) value)
-        ((Err error) (panic (show error)))))
+        ((Err error) (panic (repr error)))))
 
     ;; ---- Numbers ----
 
@@ -198,8 +224,12 @@
       (declare (* (left T) (right T)) (→ T))
       (declare (negate (value T)) (→ T)))
 
+    ;; Equality is a class of its own: a type may be compared for equality
+    ;; without having an order, as a record that derives `Eq` is.
+    (typeclass (Eq T)
+      (declare (= (left T) (right T)) (→ Bool)))
+
     (typeclass (Ord T)
-      (declare (= (left T) (right T)) (→ Bool))
       (declare (< (left T) (right T)) (→ Bool))
       (declare (<= (left T) (right T)) (→ Bool))
       (declare (> (left T) (right T)) (→ Bool))
@@ -228,9 +258,11 @@
       (define (negate (a U8)) (→ U8)
         (i32->u8 (i32-sub 0 (u8->i32 a)))))
 
-    (instance (Ord U8)
+    (instance (Eq U8)
       (define (= (a U8) (b U8)) (→ Bool)
-        (i32-eq (u8->i32 a) (u8->i32 b)))
+        (i32-eq (u8->i32 a) (u8->i32 b))))
+
+    (instance (Ord U8)
       (define (< (a U8) (b U8)) (→ Bool)
         (i32-lt (u8->i32 a) (u8->i32 b)))
       (define (<= (a U8) (b U8)) (→ Bool)
@@ -280,9 +312,11 @@
       (define (negate (value F64)) (→ F64)
         (f64-negate value)))
 
-    (instance (Ord I32)
+    (instance (Eq I32)
       (define (= (left I32) (right I32)) (→ Bool)
-        (i32-eq left right))
+        (i32-eq left right)))
+
+    (instance (Ord I32)
       (define (< (left I32) (right I32)) (→ Bool)
         (i32-lt left right))
       (define (<= (left I32) (right I32)) (→ Bool)
@@ -292,9 +326,11 @@
       (define (>= (left I32) (right I32)) (→ Bool)
         (i32-ge left right)))
 
-    (instance (Ord I64)
+    (instance (Eq I64)
       (define (= (left I64) (right I64)) (→ Bool)
-        (i64-eq left right))
+        (i64-eq left right)))
+
+    (instance (Ord I64)
       (define (< (left I64) (right I64)) (→ Bool)
         (i64-lt left right))
       (define (<= (left I64) (right I64)) (→ Bool)
@@ -304,9 +340,11 @@
       (define (>= (left I64) (right I64)) (→ Bool)
         (i64-ge left right)))
 
-    (instance (Ord F32)
+    (instance (Eq F32)
       (define (= (left F32) (right F32)) (→ Bool)
-        (f32-eq left right))
+        (f32-eq left right)))
+
+    (instance (Ord F32)
       (define (< (left F32) (right F32)) (→ Bool)
         (f32-lt left right))
       (define (<= (left F32) (right F32)) (→ Bool)
@@ -316,9 +354,11 @@
       (define (>= (left F32) (right F32)) (→ Bool)
         (f32-ge left right)))
 
-    (instance (Ord F64)
+    (instance (Eq F64)
       (define (= (left F64) (right F64)) (→ Bool)
-        (f64-eq left right))
+        (f64-eq left right)))
+
+    (instance (Ord F64)
       (define (< (left F64) (right F64)) (→ Bool)
         (f64-lt left right))
       (define (<= (left F64) (right F64)) (→ Bool)
@@ -328,9 +368,11 @@
       (define (>= (left F64) (right F64)) (→ Bool)
         (f64-ge left right)))
 
-    (instance (Ord Char)
+    (instance (Eq Char)
       (define (= (a Char) (b Char)) (→ Bool)
-        (i32-eq (char->i32 a) (char->i32 b)))
+        (i32-eq (char->i32 a) (char->i32 b))))
+
+    (instance (Ord Char)
       (define (< (a Char) (b Char)) (→ Bool)
         (i32-lt (char->i32 a) (char->i32 b)))
       (define (<= (a Char) (b Char)) (→ Bool)
@@ -340,9 +382,11 @@
       (define (>= (a Char) (b Char)) (→ Bool)
         (i32-ge (char->i32 a) (char->i32 b))))
 
-    (instance (Ord Bool)
+    (instance (Eq Bool)
       (define (= (a Bool) (b Bool)) (→ Bool)
-        (i32-eq (bool->i32 a) (bool->i32 b)))
+        (i32-eq (bool->i32 a) (bool->i32 b))))
+
+    (instance (Ord Bool)
       (define (< (a Bool) (b Bool)) (→ Bool)
         (i32-lt (bool->i32 a) (bool->i32 b)))
       (define (<= (a Bool) (b Bool)) (→ Bool)
@@ -352,9 +396,15 @@
       (define (>= (a Bool) (b Bool)) (→ Bool)
         (i32-ge (bool->i32 a) (bool->i32 b))))
 
-    (instance (Ord String)
+    (instance (Eq Unit)
+      (define (= (left Unit) (right Unit)) (→ Bool)
+        #t))
+
+    (instance (Eq String)
       (define (= (left String) (right String)) (→ Bool)
-        (string=? left right))
+        (string=? left right)))
+
+    (instance (Ord String)
       (define (< (a String) (b String)) (→ Bool)
         (i32-lt (string-compare a b) 0))
       (define (<= (a String) (b String)) (→ Bool)
@@ -439,15 +489,18 @@
 
     (enum (Option T)
       (Some ((value T)))
-      (None))
+      (None)
+      (deriving Eq))
 
     (enum (Result T E)
       (Ok ((value T)))
-      (Err ((error E))))
+      (Err ((error E)))
+      (deriving Eq))
 
     (record (Pair A B)
       ((first A)
-       (second B)))
+       (second B))
+      (deriving Eq))
 
     ;; The type with no values. A prompt that resumes with Never is never
     ;; resumed, so suspending to it never returns, and `absurd` lets the
@@ -462,7 +515,8 @@
 
     (enum (List T)
       (Nil)
-      (Cons ((head T) (tail (List T)))))
+      (Cons ((head T) (tail (List T))))
+      (deriving Eq))
 
     (define-syntax list
       (syntax-rules ()
@@ -577,7 +631,7 @@
     (define (member? (value A) (items (List A)))
       (→ Bool)
       (∀ (A))
-      (⊨ (Ord A))
+      (⊨ (Eq A))
       (any? (lambda (item) (= item value)) items))
 
     ;; Keeps the first of each group of equal items.
@@ -627,7 +681,7 @@
       ;; The merge is linear in the list length, but uses constant stack.
       ;; Equal elements come from the left run first, preserving stability.
       (let loop ((left left) (right right) (reversed (Nil)))
-        (match (new Pair (first left) (second right))
+        (match (Pair left right)
           ((Pair (Nil) _) (fold-left (lambda (rest item) (Cons item rest)) right reversed))
           ((Pair _ (Nil)) (fold-left (lambda (rest item) (Cons item rest)) left reversed))
           ((Pair (Cons a rest-a) (Cons b rest-b))
@@ -655,7 +709,7 @@
     (define (assoc-ref (entries (List (Pair K V))) (key K))
       (→ (Option V))
       (∀ (K V))
-      (⊨ (Ord K))
+      (⊨ (Eq K))
       (match entries
         ((Nil) (None))
         ((Cons entry rest)
@@ -673,7 +727,7 @@
            (match bs
              ((Nil) (reverse pairs))
              ((Cons b more-bs)
-              (loop more-as more-bs (Cons (new Pair (first a) (second b)) pairs))))))))
+              (loop more-as more-bs (Cons (Pair a b) pairs))))))))
 
     (define (iota (count I64)) (→ (List I64))
       (let loop ((index (- count 1)) (items (Nil)))
@@ -764,12 +818,6 @@
     (define (integer->char (code I64)) (→ Char)
       (i32->char (i64->i32 code)))
 
-    (define (char=? (a Char) (b Char)) (→ Bool)
-      (= a b))
-
-    (define (char<? (a Char) (b Char)) (→ Bool)
-      (< a b))
-
     (define (char-whitespace? (char Char)) (→ Bool)
       (or (= char #\space) (= char #\tab) (= char #\newline) (= char #\return)))
 
@@ -788,9 +836,6 @@
     ;; length and offsets count bytes, and `substring` takes offsets that
     ;; begin scalars. A program that reads a text's scalars converts it
     ;; explicitly, to an array or a list of them.
-
-    (define (string<? (a String) (b String)) (→ Bool)
-      (< a b))
 
     (define (string->list (text String)) (→ (List Char))
       (array->list (string->utf32-array text)))
@@ -925,7 +970,7 @@
         ((Some lead)
          (let loop ((next 1) (code (● lead bits)))
            (if (= next (● lead width))
-               (Some (new Pair (first (i32->char code)) (second (+ index next))))
+               (Some (Pair (i32->char code) (+ index next)))
                (match (continuation bytes
                                     (+ index next)
                                     (if (= next 1) (● lead low) 128)
@@ -1023,14 +1068,13 @@
                      (width (encoded-width code)))
                 (if (= width 1)
                     (array-set! bytes offset (i32->u8 code))
-                    (do ((position 0 (+ position 1))) ((= position width))
-                      (array-set! bytes (+ offset position) (encoded-byte code width position))))
+                    (let place ((position 0))
+                      (when (< position width)
+                        (array-set! bytes (+ offset position) (encoded-byte code width position))
+                        (place (+ position 1)))))
                 (loop (+ index 1) (+ offset width)))))))
 
-    ;; ---- Showing values ----
-
-    (typeclass (Show T)
-      (declare (show (value T)) (→ String)))
+    ;; ---- Numbers as text ----
 
     (define (i64->string (n I64)) (→ String)
       (cond ((= n 0) "0")
@@ -1064,42 +1108,6 @@
                     ((> (- (* value 10) (digit-value (array-ref chars index))) (* value 10)) (None))
                     (else
                      (loop (+ index 1) (- (* value 10) (digit-value (array-ref chars index))))))))))
-
-    (instance (Show I64)
-      (define (show (value I64)) (→ String)
-        (i64->string value)))
-
-    (instance (Show U8)
-      (define (show (n U8)) (→ String)
-        (i64->string (i32->i64 (u8->i32 n)))))
-
-    (instance (Show I32)
-      (define (show (n I32)) (→ String)
-        (i64->string (i32->i64 n))))
-
-    (instance (Show Bool)
-      (define (show (value Bool)) (→ String)
-        (if value "#t" "#f")))
-
-    (instance (Show Char)
-      (define (show (char Char)) (→ String)
-        (make-string 1 char)))
-
-    (instance (Show String)
-      (define (show (text String)) (→ String)
-        text))
-
-    (instance (Show Unit)
-      (define (show (value Unit)) (→ String)
-        "()"))
-
-    (instance (Show F64)
-      (define (show (value F64)) (→ String)
-        (f64->string value)))
-
-    (instance (Show F32)
-      (define (show (value F32)) (→ String)
-        (f64->string (f32->f64 value))))
 
     ;; ---- Printing reals ----
 
@@ -1351,7 +1359,7 @@
     ;; ---- Representing values ----
 
     ;; Representations are pure. Containers preserve their elements' notation,
-    ;; including quotes and escapes; displaying a value still uses Show.
+    ;; including quotes and escapes.
     (typeclass (Repr T)
       (declare (repr (value T)) (→ String)))
 
@@ -1469,6 +1477,6 @@
 
         (match value
           ((Pair first second)
-           (string-append "(new Pair (first " (repr first) ") (second " (repr second) "))")))))
+           (string-append "(Pair " (repr first) " " (repr second) ")")))))
 
     ))

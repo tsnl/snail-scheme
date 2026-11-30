@@ -39,7 +39,7 @@
                                   (if (< d best)
                                       (loop (Cons b bs) d rest)
                                       (loop (Cons b bs) best out))))
-          (_ (new Pair (first best) (second out))))))
+          (_ (Pair best out)))))
     (define (navigate! (gps Gps) (r Roads) (p XZ) (target Destination) (tick I64)) (→ Unit)
       (let* ((goal (● target point)) (old (● gps target))
              (changed (or (< tick (● gps last-tick)) (not (= (● target dispatch) (● old dispatch)))
@@ -72,14 +72,14 @@
             ((null? (● gps path)) "No connected road found")
             (else (next-turn r (● gps path) p))))
     (define (coordinate (a Atlas) (p XZ)) (→ String)
-      (string-append (show (- (f64->i64 (● p x)) (● a west)))
+      (string-append (repr (- (f64->i64 (● p x)) (● a west)))
                      ","
-                     (show (- (f64->i64 (● p z)) (● a north)))))
+                     (repr (- (f64->i64 (● p z)) (● a north)))))
     (define (chart-box (g Area) (wide Bool)) (→ String)
-      (let* ((a (● g atlas)) (side (● a side)) (id (● g center)) (width (show (* 3 side))))
-        (if wide (string-append "0 0 " (show (* side (● a cols))) " " (show (* side (● a rows))))
-            (string-append (show (* side (- (modulo id (● a cols)) 1))) " "
-                           (show (* side (- (quotient id (● a cols)) 1))) " " width " " width))))
+      (let* ((a (● g atlas)) (side (● a side)) (id (● g center)) (width (repr (* 3 side))))
+        (if wide (string-append "0 0 " (repr (* side (● a cols))) " " (repr (* side (● a rows))))
+            (string-append (repr (* side (- (modulo id (● a cols)) 1))) " "
+                           (repr (* side (- (quotient id (● a cols)) 1))) " " width " " width))))
     (define (chart-placement (g Area)) (→ String)
       (let* ((a (● g atlas))
              (cols (i64->f64 (● a cols)))
@@ -90,9 +90,9 @@
                        ";width:" (pc (/ 300.0 cols)) ";height:" (pc (/ 300.0 rows)) ";")))
     ;; Draw all names last so a neighbouring tile cannot paint over half a street name.
     (define (chart-label (s Sector)) (→ String)
-      (string-append "<use href='#street-" (show (● s id)) "'/>"))
+      (string-append "<use href='#street-" (repr (● s id)) "'/>"))
     (define (chart-source (g Area)) (→ String)
-      (let* ((size (show (* 3 (● g atlas side))))
+      (let* ((size (repr (* 3 (● g atlas side))))
              (open (string-append "<svg xmlns='http://www.w3.org/2000/svg' width='" size
                                   "' height='" size "' viewBox='" (chart-box g #f) "'>"))
              (close (string-append (string-join (map chart-label (● g sectors)) "") "</svg>")))
@@ -111,7 +111,7 @@
                        line
                        "'/%3E%3Cpolyline fill='none' stroke='%23ffcc48' stroke-linecap='round' stroke-linejoin='round' stroke-width='"
                        (if wide "40" "5.5") "' points='" line "'/%3E%3C/svg%3E\")")))
-    (define (pc (v F64)) (→ String) (string-append (show v) "%"))
+    (define (pc (v F64)) (→ String) (string-append (repr v) "%"))
     (define (map-pin (a Atlas) (p XZ)) (→ String)
       (string-append "left:"
                      (pc (/ (* 100.0 (- (● p x) (i64->f64 (● a west))))

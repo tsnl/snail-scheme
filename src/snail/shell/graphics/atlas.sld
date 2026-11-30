@@ -133,7 +133,7 @@
                        (empty-table)))
 
     (define (atlas-slot (atlas Atlas) (key I32)) (→ (Option Slot))
-      (table-ref (● atlas slots) (show key)))
+      (table-ref (● atlas slots) (repr key)))
 
     ;; The next slot for a picture, a texel in from its padded corner, or
     ;; None when the pages are full.
@@ -153,9 +153,7 @@
                        (Atlas-y-set (Atlas-x-set (Atlas-page-set atlas (+ (● atlas page) 1)) 0) 0)
                        0)
                       picture)))
-         (else (Some (new Pair
-                       (first (slot-at atlas picture))
-                       (second (advanced atlas picture width height))))))))
+         (else (Some (Pair (slot-at atlas picture) (advanced atlas picture width height)))))))
 
     (define (slot-at (atlas Atlas) (picture Picture)) (→ Slot)
       (new Slot
@@ -169,7 +167,7 @@
     (define (advanced (atlas Atlas) (picture Picture) (width I32) (height I32)) (→ Atlas)
       (Atlas-slots-set
        (Atlas-row-set (Atlas-x-set atlas (+ (● atlas x) width)) (max (● atlas row) height))
-       (table-set (● atlas slots) (show (● picture key)) (slot-at atlas picture))))
+       (table-set (● atlas slots) (repr (● picture key)) (slot-at atlas picture))))
 
     ;; ---- Composing ----
 
@@ -197,10 +195,10 @@
       (→ (Pair Bool Atlas))
       (match (placed atlas picture)
         ((Some next)
-         (new Pair (first #f) (second (compose gpu encoder (● next second) picture #f))))
+         (Pair #f (compose gpu encoder (● next second) picture #f)))
         ((None) (match (placed (emptied atlas) picture)
                   ((Some next)
-                   (new Pair (first #t) (second (compose gpu encoder (● next second) picture #t))))
+                   (Pair #t (compose gpu encoder (● next second) picture #t)))
                   ((None) (panic (string-append "picture larger than atlas " (● atlas name))))))))
     (define (release-atlas (gpu Gpu) (atlas Atlas)) (→ Unit)
       (for-each (lambda (image)
@@ -263,7 +261,7 @@
 
     (define (decoded (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ Atlas)
       (fold-left (lambda (atlas layer)
-                   (let ((key (show (● layer source key))))
+                   (let ((key (repr (● layer source key))))
                      (if (table-contains? (● atlas sources) key)
                          atlas
                          (Atlas-sources-set atlas
@@ -276,7 +274,7 @@
     (define (decoded-view (gpu Gpu) (layer Placed)) (→ (Pair Gpu-Texture Gpu-Texture-View))
       (match ((● gpu decode-image) ((● layer source bytes)))
         ((Some image)
-         (new Pair (first (● image texture)) (second (view-of gpu (● image texture) 1))))
+         (Pair (● image texture) (view-of gpu (● image texture) 1)))
         ((None) (panic "atlas: a source is no image the host decodes"))))
 
     (define (laid (atlas Atlas) (pictures (List Picture))) (→ (List Placed))
@@ -326,7 +324,7 @@
             (numbered-runs rest (+ start count)))))))
 
     (define (indexed (layers (List Placed))) (→ (List (Pair I32 Placed)))
-      (map-indexed (lambda (index layer) (new Pair (first (i64->i32 index)) (second layer)))
+      (map-indexed (lambda (index layer) (Pair (i64->i32 index) layer))
                    layers))
 
     (define (page-pass (gpu Gpu) (encoder Gpu-Command-Encoder)
@@ -381,7 +379,7 @@
         ((● gpu destroy) (Bind-Group-Object group))))
 
     (define (source-view (atlas Atlas) (source Source)) (→ Gpu-Texture-View)
-      (match (table-ref (● atlas sources) (show (● source key)))
+      (match (table-ref (● atlas sources) (repr (● source key)))
         ((Some view) (● view second))
         ((None) (panic "atlas: a source was not decoded"))))
 

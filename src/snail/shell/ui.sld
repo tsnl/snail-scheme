@@ -117,7 +117,7 @@
     (define (render! (root (Root M)) (children (List (Html M)))) (→ Unit) (∀ (M))
       (set! (● root shown) (patch-children (● root dom) (● root parent) (● root shown) children)))
     (define (root-message (root (Root M)) (id I32) (event Event)) (→ (Option M)) (∀ (M))
-      (match (table-ref (listener-table (● root shown)) (show id))
+      (match (table-ref (listener-table (● root shown)) (repr id))
         ((Some message) (Some (message event)))
         (_ (None))))
 
@@ -129,7 +129,7 @@
     ;; A shown node's handle as a table's key.
 
     (define (node-name (shown (Shown M))) (→ String) (∀ (M))
-      (show (node-handle (shown-node shown))))
+      (repr (node-handle (shown-node shown))))
 
     (define (key-of (attributes (List (Attribute M)))) (→ String) (∀ (M))
       (match attributes
@@ -165,7 +165,7 @@
       (∀ (M))
       (match attributes
         ((Cons (On event captures prevent _) rest)
-         (Cons (new Pair (first event) (second ((● dom listen) node event captures prevent)))
+         (Cons (Pair event ((● dom listen) node event captures prevent))
                (listen-all dom node rest)))
         ((Cons _ rest) (listen-all dom node rest))
         ((Nil) (Nil))))
@@ -175,9 +175,9 @@
     ;; Tags and keys already match. Keep the DOM handles and install the new
     ;; message functions even when every visible property is unchanged.
     (define (patch-matched (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
-      (match (new Pair (first shown) (second html))
+      (match (Pair shown html)
         ((Pair (Shown-Text node text) (Text updated))
-         (unless (string=? text updated) ((● dom set-text) node updated))
+         (unless (= text updated) ((● dom set-text) node updated))
          (Shown-Text node updated))
         ((Pair (Shown-Element node tag attributes listeners children)
                (Element _ new-attributes new-children))
@@ -190,10 +190,10 @@
         (_ (panic "internal error: a match of different kinds"))))
 
     (define (matches? (shown (Shown M)) (html (Html M))) (→ Bool) (∀ (M))
-      (match (new Pair (first shown) (second html))
+      (match (Pair shown html)
         ((Pair (Shown-Text _ _) (Text _)) #t)
         ((Pair (Shown-Element _ tag attributes _ _) (Element new-tag new-attributes _))
-         (and (string=? tag new-tag) (string=? (key-of attributes) (key-of new-attributes))))
+         (and (= tag new-tag) (= (key-of attributes) (key-of new-attributes))))
         (_ #f)))
 
     ;; Each attribute and property the view now gives a value other than
@@ -215,18 +215,18 @@
                 old))
 
     (define (same-name? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
-      (match (new Pair (first a) (second b))
-        ((Pair (Attr x _) (Attr y _)) (string=? x y))
-        ((Pair (String-Property x _) (String-Property y _)) (string=? x y))
-        ((Pair (Number-Property x _) (Number-Property y _)) (string=? x y))
-        ((Pair (Flag-Property x _) (Flag-Property y _)) (string=? x y))
+      (match (Pair a b)
+        ((Pair (Attr x _) (Attr y _)) (= x y))
+        ((Pair (String-Property x _) (String-Property y _)) (= x y))
+        ((Pair (Number-Property x _) (Number-Property y _)) (= x y))
+        ((Pair (Flag-Property x _) (Flag-Property y _)) (= x y))
         (_ #f)))
 
     (define (same-value? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (and (same-name? a b)
-           (match (new Pair (first a) (second b))
-             ((Pair (Attr _ x) (Attr _ y)) (string=? x y))
-             ((Pair (String-Property _ x) (String-Property _ y)) (string=? x y))
+           (match (Pair a b)
+             ((Pair (Attr _ x) (Attr _ y)) (= x y))
+             ((Pair (String-Property _ x) (String-Property _ y)) (= x y))
              ((Pair (Number-Property _ x) (Number-Property _ y)) (= x y))
              ((Pair (Flag-Property _ x) (Flag-Property _ y)) (= x y))
              (_ #f))))
@@ -267,7 +267,7 @@
                             (updated (List (Attribute M))))
       (→ Bool)
       (∀ (M))
-      (match (new Pair (first (listening event old)) (second (listening event updated)))
+      (match (Pair (listening event old) (listening event updated))
         ((Pair (Some (On _ captures prevent _)) (Some (On _ new-captures new-prevent _)))
          (and (= (capture-bits captures) (capture-bits new-captures))
               (same-prevent? prevent new-prevent)))
@@ -278,12 +278,12 @@
       (∀ (M))
       (find (lambda (attribute)
               (match attribute
-                ((On name _ _ _) (string=? name event))
+                ((On name _ _ _) (= name event))
                 (_ #f)))
             attributes))
 
     (define (same-prevent? (a Prevent) (b Prevent)) (→ Bool)
-      (match (new Pair (first a) (second b))
+      (match (Pair a b)
         ((Pair (Allow) (Allow)) #t)
         ((Pair (Always) (Always)) #t)
         ((Pair (Chords x) (Chords y))
@@ -293,7 +293,7 @@
     (define (same-chord? (pair (Pair Chord Chord))) (→ Bool)
       (match pair
         ((Pair a b)
-         (and (string=? (● a key) (● b key)) (= (● a modifiers) (● b modifiers))))))
+         (and (= (● a key) (● b key)) (= (● a modifiers) (● b modifiers))))))
 
     ;; ---- Children ----
 
@@ -357,20 +357,20 @@
     ;; it matches.
 
     (define (check-keys (children (List (Html M)))) (→ Unit) (∀ (M))
-      (let ((keys (filter (lambda (key) (not (string=? key ""))) (map html-key children))))
-        (unless (= (length keys) (length (delete-duplicates string=? keys)))
+      (let ((keys (filter (lambda (key) (not (= key ""))) (map html-key children))))
+        (unless (= (length keys) (length (delete-duplicates = keys)))
           (panic "two children have the same key"))))
     (define (taking (old (List (Shown M))) (updated (List (Html M))))
       (→ (List (Pair (Option (Shown M)) (Html M))))
       (∀ (M))
       (check-keys updated)
       (taking-from (fold-left (lambda (keyed shown)
-                                (if (string=? (shown-key shown) "")
+                                (if (= (shown-key shown) "")
                                     keyed
                                     (table-set keyed (shown-key shown) shown)))
                               (empty-table)
                               old)
-                   (filter (lambda (shown) (string=? (shown-key shown) "")) old)
+                   (filter (lambda (shown) (= (shown-key shown) "")) old)
                    updated))
 
     (define (taking-from (keyed (Table (Shown M)))
@@ -380,17 +380,16 @@
       (∀ (M))
       (match updated
         ((Cons html rest)
-         (if (string=? (html-key html) "")
+         (if (= (html-key html) "")
              (match unkeyed
                ((Cons first others)
-                (Cons (new Pair (first (matching first html)) (second html))
+                (Cons (Pair (matching first html) html)
                       (taking-from keyed others rest)))
                ((Nil)
-                (Cons (new Pair (first (None)) (second html)) (taking-from keyed unkeyed rest))))
-             (Cons (new Pair (first (match (table-ref keyed (html-key html))
-                                      ((Some shown) (matching shown html))
-                                      ((None) (None))))
-                        (second html))
+                (Cons (Pair (None) html) (taking-from keyed unkeyed rest))))
+             (Cons (Pair (match (table-ref keyed (html-key html))
+                           ((Some shown) (matching shown html))
+                           ((None) (None))) html)
                    (taking-from keyed unkeyed rest))))
         ((Nil) (Nil))))
 
@@ -494,7 +493,7 @@
 
     (define (listener-table (trees (List (Shown M)))) (→ (Table (Fn Event → M))) (∀ (M))
       (fold-left (lambda (table pair)
-                   (table-set table (show (listener-id (● pair second))) (● pair first)))
+                   (table-set table (repr (listener-id (● pair second))) (● pair first)))
                  (empty-table)
                  (concatenate (map listener-functions trees))))
 
@@ -508,7 +507,7 @@
                   (map (lambda (pair)
                          (match (listening (● pair first) attributes)
                            ((Some (On _ _ _ message))
-                            (list (new Pair (first message) (second (● pair second)))))
+                            (list (Pair message (● pair second))))
                            (_ (Nil))))
                        listeners))
                  (concatenate (map listener-functions children))))))
@@ -579,7 +578,7 @@
                 view
                 window
                 commit checkpoint
-                (match (table-ref (● running listeners) (show (listener-id listener)))
+                (match (table-ref (● running listeners) (repr (listener-id listener)))
                   ((Some message) (updated dom box update view window running (message event)))
                   ((None) running))))
         ((Woken)

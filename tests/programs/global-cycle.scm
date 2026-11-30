@@ -8,4 +8,4 @@
 (define b (→ I64) (+ a 1))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show a)))
+  (write-line out (repr a)))

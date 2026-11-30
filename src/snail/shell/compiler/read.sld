@@ -16,7 +16,6 @@
    D-String
    D-Char
    D-Bytes
-   D-Constants
    D-Bool
    D-Unit
    Syntax
@@ -89,11 +88,7 @@
       (D-Char ((value Char)))
       (D-Bytes ((value Bytes)))
       (D-Bool ((value Bool)))
-      (D-Unit)
-      ;; A constant array's elements, all literals of the scalar type
-      ;; `element` names. Only the expander makes one, from
-      ;; `(constant-array TYPE (VALUE ...))`; the reader never does.
-      (D-Constants ((element String) (values (List Datum)))))
+      (D-Unit))
 
     ;; An identifier a macro template introduces carries a mark: a key unique
     ;; to the expansion, the template's identifier, and the number of the
@@ -135,10 +130,7 @@
                                      " ")
                         ")"))
         ((D-Bool value) (if value "#t" "#f"))
-        ((D-Unit) "(unit)")
-        ((D-Constants element values)
-         (string-append "(constant-array " element " ("
-                        (string-join (map datum->string values) " ") "))"))))
+        ((D-Unit) "(unit)")))
 
     ;; A string as a literal the reader reads back.
 
@@ -147,9 +139,9 @@
        "\""
        (string-concatenate
         (map (lambda (c)
-               (cond ((char=? c #\") "\\\"")
-                     ((char=? c #\\) "\\\\")
-                     ((char=? c #\newline) "\\n")
+               (cond ((= c #\") "\\\"")
+                     ((= c #\\) "\\\\")
+                     ((= c #\newline) "\\n")
                      (else (list->string (list c)))))
              (string->list text)))
        "\""))
@@ -157,20 +149,12 @@
     (define (datum=? (a Datum) (b Datum)) (→ Bool)
       (match a
         ((D-Int x) (match b ((D-Int y) (= x y)) (_ #f)))
-        ((D-Float x) (match b ((D-Float y) (string=? x y)) (_ #f)))
-        ((D-String x) (match b ((D-String y) (string=? x y)) (_ #f)))
-        ((D-Char x) (match b ((D-Char y) (char=? x y)) (_ #f)))
+        ((D-Float x) (match b ((D-Float y) (= x y)) (_ #f)))
+        ((D-String x) (match b ((D-String y) (= x y)) (_ #f)))
+        ((D-Char x) (match b ((D-Char y) (= x y)) (_ #f)))
         ((D-Bytes x) (match b ((D-Bytes y) (bytes=? x y)) (_ #f)))
         ((D-Bool x) (match b ((D-Bool y) (eq-bool? x y)) (_ #f)))
-        ((D-Unit) (match b ((D-Unit) #t) (_ #f)))
-        ((D-Constants element values)
-         (match b
-           ((D-Constants other others)
-            (and (string=? element other)
-                 (= (length values) (length others))
-                 (every? (lambda (pair) (datum=? (● pair first) (● pair second)))
-                         (zip values others))))
-           (_ #f)))))
+        ((D-Unit) (match b ((D-Unit) #t) (_ #f)))))
 
     (define (bytes=? (a Bytes) (b Bytes)) (→ Bool)
       (and (= (array-length a) (array-length b))
@@ -287,7 +271,7 @@
           (cond
            ((= index (array-length chars))
             (new Source (file file) (chars chars) (line-starts (list->array (reverse starts)))))
-           ((char=? (array-ref chars index) #\newline)
+           ((= (array-ref chars index) #\newline)
             (loop (+ index 1) (Cons (+ index 1) starts)))
            (else (loop (+ index 1) starts))))))
 
@@ -319,7 +303,7 @@
         (if (< index (array-length chars)) (array-ref chars index) (integer->char 0))))
 
     (define (char-is? (source Source) (index I64) (char Char)) (→ Bool)
-      (and (not (at-end? source index)) (char=? (peek source index) char)))
+      (and (not (at-end? source index)) (= (peek source index) char)))
 
     (define (at-end? (source Source) (index I64)) (→ Bool)
       (>= index (array-length (● source chars))))
@@ -328,11 +312,11 @@
       (let ((c (peek source index)))
         (or (at-end? source index)
             (char-whitespace? c)
-            (char=? c #\()
-            (char=? c #\))
-            (char=? c #\[)
-            (char=? c #\])
-            (char=? c #\") (char=? c #\;) (char=? c #\'))))
+            (= c #\()
+            (= c #\))
+            (= c #\[)
+            (= c #\])
+            (= c #\") (= c #\;) (= c #\'))))
 
     ;; ---- Lexemes ----
 
@@ -370,13 +354,13 @@
       (let ((c (peek source index)))
         (cond ((at-end? source index) (None))
               ((char-whitespace? c)
-               (Some (new Pair (first (Whitespace)) (second (whitespace-end source index)))))
-              ((char=? c #\;)
-               (Some (new Pair (first (Line-Comment)) (second (line-end source index)))))
-              ((and (char=? c #\#) (char-is? source (+ index 1) #\|))
+               (Some (Pair (Whitespace) (whitespace-end source index))))
+              ((= c #\;)
+               (Some (Pair (Line-Comment) (line-end source index))))
+              ((and (= c #\#) (char-is? source (+ index 1) #\|))
                (Some (block-comment source (+ index 2) 1)))
-              ((and (char=? c #\#) (char-is? source (+ index 1) #\;))
-               (Some (new Pair (first (Datum-Comment)) (second (+ index 2)))))
+              ((and (= c #\#) (char-is? source (+ index 1) #\;))
+               (Some (Pair (Datum-Comment) (+ index 2))))
               (else (None)))))
 
     (define (whitespace-end (source Source) (index I64)) (→ I64)
@@ -394,8 +378,8 @@
     ;; Block comments nest.
 
     (define (block-comment (source Source) (index I64) (depth I64)) (→ (Pair Atmosphere I64))
-      (cond ((= depth 0) (new Pair (first (Block-Comment #t)) (second index)))
-            ((at-end? source index) (new Pair (first (Block-Comment #f)) (second index)))
+      (cond ((= depth 0) (Pair (Block-Comment #t) index))
+            ((at-end? source index) (Pair (Block-Comment #f) index))
             ((and (char-is? source index #\|) (char-is? source (+ index 1) #\#))
              (block-comment source (+ index 2) (- depth 1)))
             ((and (char-is? source index #\#) (char-is? source (+ index 1) #\|))
@@ -407,22 +391,22 @@
 
     (define (lexeme-at (source Source) (index I64)) (→ (Pair Lexeme I64))
       (let ((c (peek source index)) (next (+ index 1)))
-        (cond ((at-end? source index) (new Pair (first (End-Of-Text)) (second index)))
-              ((char=? c #\() (new Pair (first (List-Open #\))) (second next)))
-              ((char=? c #\[) (new Pair (first (List-Open #\])) (second next)))
-              ((or (char=? c #\)) (char=? c #\])) (new Pair (first (List-Close c)) (second next)))
-              ((char=? c #\") (string-lexeme source next))
-              ((char=? c #\') (new Pair (first (Quote-Mark)) (second next)))
-              ((and (char=? c #\#) (char-is? source next #\\))
-               (new Pair (first (Character-Lexeme)) (second (character-end source (+ index 2)))))
-              ((bytes-opening? source index) (new Pair (first (Bytes-Open)) (second (+ index 4))))
-              (else (new Pair (first (Token-Lexeme)) (second (token-end source index)))))))
+        (cond ((at-end? source index) (Pair (End-Of-Text) index))
+              ((= c #\() (Pair (List-Open #\)) next))
+              ((= c #\[) (Pair (List-Open #\]) next))
+              ((or (= c #\)) (= c #\])) (Pair (List-Close c) next))
+              ((= c #\") (string-lexeme source next))
+              ((= c #\') (Pair (Quote-Mark) next))
+              ((and (= c #\#) (char-is? source next #\\))
+               (Pair (Character-Lexeme) (character-end source (+ index 2))))
+              ((bytes-opening? source index) (Pair (Bytes-Open) (+ index 4)))
+              (else (Pair (Token-Lexeme) (token-end source index))))))
 
     ;; A string runs to the first quote that a backslash does not escape.
 
     (define (string-lexeme (source Source) (index I64)) (→ (Pair Lexeme I64))
-      (cond ((at-end? source index) (new Pair (first (String-Lexeme #f)) (second index)))
-            ((char-is? source index #\") (new Pair (first (String-Lexeme #t)) (second (+ index 1))))
+      (cond ((at-end? source index) (Pair (String-Lexeme #f) index))
+            ((char-is? source index #\") (Pair (String-Lexeme #t) (+ index 1)))
             ((char-is? source index #\\)
              (string-lexeme source (min (+ index 2) (array-length (● source chars)))))
             (else (string-lexeme source (+ index 1)))))
@@ -474,18 +458,14 @@
           ((List-Close _) (compile-error loc "unexpected closing parenthesis"))
           ((String-Lexeme closed)
            (if closed
-               (new Pair
-                 (first (Atom (D-String (string-value source (+ start 1) (- end 1) loc)) loc))
-                 (second end))
+               (Pair (Atom (D-String (string-value source (+ start 1) (- end 1) loc)) loc) end)
                (compile-error loc "unterminated string")))
           ((Quote-Mark) (read-quote source end loc))
           ((Character-Lexeme)
-           (new Pair
-             (first (Atom (D-Char (character-value source (+ start 2) end loc)) loc))
-             (second end)))
+           (Pair (Atom (D-Char (character-value source (+ start 2) end loc)) loc) end))
           ((Bytes-Open) (read-bytes source end loc (Nil)))
           ((Token-Lexeme)
-           (new Pair (first (token-syntax (source-text source start end) loc)) (second end))))))
+           (Pair (token-syntax (source-text source start end) loc) end)))))
 
     ;; The bytes of `#u8(...)`, each an integer from 0 to 255. Images make
     ;; literals of millions of bytes, so they gather a chunk at a time into
@@ -497,9 +477,7 @@
              (bytes (● chunk first))
              (next (● chunk second)))
         (if (< (array-length bytes) byte-chunk)
-            (new Pair
-              (first (Atom (D-Bytes (array-concatenate (reverse (Cons bytes chunks)))) loc))
-              (second next))
+            (Pair (Atom (D-Bytes (array-concatenate (reverse (Cons bytes chunks)))) loc) next)
             (read-bytes source next loc (Cons bytes chunks)))))
 
     (define byte-chunk (→ I64) 4096)
@@ -511,10 +489,10 @@
       (let loop ((index index) (bytes (Nil)) (count 0))
         (let ((start (skip-atmosphere source index)))
           (cond
-           ((= count byte-chunk) (new Pair (first (list->array (reverse bytes))) (second start)))
+           ((= count byte-chunk) (Pair (list->array (reverse bytes)) start))
            ((at-end? source start) (compile-error loc "unclosed byte array"))
            ((char-is? source start #\))
-            (new Pair (first (list->array (reverse bytes))) (second (+ start 1))))
+            (Pair (list->array (reverse bytes)) (+ start 1)))
            (else (let ((end (token-end source start)))
                    (loop end (Cons (byte-token source start end) bytes) (+ count 1))))))))
 
@@ -531,8 +509,7 @@
 
     (define (read-quote (source Source) (index I64) (loc Loc)) (→ (Pair Syntax I64))
       (let ((quoted (read-datum source index)))
-        (new Pair (first (Form (list (Ident "quote" (None) loc) (● quoted first)) loc))
-             (second (● quoted second)))))
+        (Pair (Form (list (Ident "quote" (None) loc) (● quoted first)) loc) (● quoted second))))
 
     (define (read-list (source Source) (index I64) (close Char) (loc Loc) (items (List Syntax)))
       (→ (Pair Syntax I64))
@@ -540,8 +517,8 @@
         (match (● lexeme first)
           ((End-Of-Text) (compile-error loc "unclosed list"))
           ((List-Close c)
-           (if (char=? c close)
-               (new Pair (first (Form (reverse items) loc)) (second (● lexeme second)))
+           (if (= c close)
+               (Pair (Form (reverse items) loc) (● lexeme second))
                (compile-error (source-loc source start) "mismatched closing parenthesis")))
           (_ (let ((item (read-lexeme source start lexeme)))
                (read-list source (● item second) close loc (Cons (● item first) items)))))))
@@ -563,13 +540,13 @@
     (define (read-escape (source Source) (index I64) (close I64) (loc Loc))
       (→ (Pair Char I64))
       (let ((c (peek source index)))
-        (cond ((char=? c #\n) (new Pair (first #\newline) (second (+ index 1))))
-              ((char=? c #\t) (new Pair (first #\tab) (second (+ index 1))))
-              ((char=? c #\r) (new Pair (first (integer->char 13)) (second (+ index 1))))
-              ((char=? c #\0) (new Pair (first (integer->char 0)) (second (+ index 1))))
-              ((char=? c #\x) (hex-escape source (+ index 1) close loc))
-              ((or (char=? c #\\) (char=? c #\") (char=? c #\|))
-               (new Pair (first c) (second (+ index 1))))
+        (cond ((= c #\n) (Pair #\newline (+ index 1)))
+              ((= c #\t) (Pair #\tab (+ index 1)))
+              ((= c #\r) (Pair (integer->char 13) (+ index 1)))
+              ((= c #\0) (Pair (integer->char 0) (+ index 1)))
+              ((= c #\x) (hex-escape source (+ index 1) close loc))
+              ((or (= c #\\) (= c #\") (= c #\|))
+               (Pair c (+ index 1)))
               (else (compile-error loc "unknown string escape")))))
 
     ;; `\x41;`: hexadecimal digits and a semicolon, inside the string.
@@ -579,7 +556,7 @@
       (let ((end (scan-until source index close #\;)))
         (if (= end close)
             (compile-error loc "invalid hexadecimal escape")
-            (new Pair (first (hex-char source index end loc)) (second (+ end 1))))))
+            (Pair (hex-char source index end loc) (+ end 1)))))
 
     (define (scan-until (source Source) (index I64) (end I64) (stop Char)) (→ I64)
       (if (or (= index end) (char-is? source index stop))
@@ -602,16 +579,16 @@
               (else (None)))))
 
     (define character-names (→ (List (Pair String Char)))
-      (list (new Pair (first "space") (second #\space))
-            (new Pair (first "newline") (second #\newline))
-            (new Pair (first "tab") (second #\tab))
-            (new Pair (first "nul") (second (integer->char 0)))
-            (new Pair (first "null") (second (integer->char 0)))
-            (new Pair (first "return") (second (integer->char 13)))
-            (new Pair (first "alarm") (second (integer->char 7)))
-            (new Pair (first "backspace") (second (integer->char 8)))
-            (new Pair (first "delete") (second (integer->char 127)))
-            (new Pair (first "escape") (second (integer->char 27)))))
+      (list (Pair "space" #\space)
+            (Pair "newline" #\newline)
+            (Pair "tab" #\tab)
+            (Pair "nul" (integer->char 0))
+            (Pair "null" (integer->char 0))
+            (Pair "return" (integer->char 13))
+            (Pair "alarm" (integer->char 7))
+            (Pair "backspace" (integer->char 8))
+            (Pair "delete" (integer->char 127))
+            (Pair "escape" (integer->char 27))))
 
     ;; The character `#\` names from `start` to `end`: one character, `x` and
     ;; hexadecimal digits, or a name.
@@ -622,7 +599,7 @@
               ((= (+ start 1) end) (array-ref (● source chars) start))
               ((string-prefix? "x" name) (hex-char source (+ start 1) end loc))
               (else
-               (match (find (lambda (entry) (string=? (● entry first) name)) character-names)
+               (match (find (lambda (entry) (= (● entry first) name)) character-names)
                  ((Some entry) (● entry second))
                  ((None) (compile-error loc (string-append "unknown character name " name))))))))
 
@@ -637,9 +614,9 @@
       (Invalid-Token ((problem String))))
 
     (define (token-kind (text String)) (→ Token-Kind)
-      (cond ((or (string=? text "#t") (string=? text "#true")) (Boolean-Token #t))
-            ((or (string=? text "#f") (string=? text "#false")) (Boolean-Token #f))
-            ((string=? text ".") (Invalid-Token "dotted lists are not part of snail-scheme"))
+      (cond ((or (= text "#t") (= text "#true")) (Boolean-Token #t))
+            ((or (= text "#f") (= text "#false")) (Boolean-Token #f))
+            ((= text ".") (Invalid-Token "dotted lists are not part of snail-scheme"))
             ((string-prefix? "#" text) (Invalid-Token (string-append "unsupported syntax " text)))
             (else (number-kind text))))
 
@@ -661,7 +638,7 @@
              (digits (if signed (substring text 1 (string-length text)) text)))
         (cond ((= (string-length digits) 0) (Name-Token))
               ((not (let ((first (i32->char (u8->i32 (array-ref (string->utf8 digits) 0)))))
-                      (or (char-numeric? first) (char=? first #\.))))
+                      (or (char-numeric? first) (= first #\.))))
                (Name-Token))
               ((every? char-numeric? (string->list digits)) (Integer-Token))
               ((float-text? digits) (Float-Token))
@@ -683,20 +660,19 @@
 
     (define (split-exponent (text String)) (→ (Pair String (Option String)))
       (let ((chars (string->list text)))
-        (match (list-index (lambda (c) (or (char=? c #\e) (char=? c #\E))) chars)
+        (match (list-index (lambda (c) (or (= c #\e) (= c #\E))) chars)
           ((Some index)
-           (new Pair
-             (first (list->string (take chars index)))
-             (second (Some (list->string (list-drop chars (+ index 1)))))))
-          ((None) (new Pair (first text) (second (None)))))))
+           (Pair (list->string (take chars index))
+                 (Some (list->string (list-drop chars (+ index 1))))))
+          ((None) (Pair text (None))))))
 
     ;; Digits with at most one point, and at least one digit.
 
     (define (mantissa? (text String)) (→ Bool)
       (let ((chars (string->list text)))
         (and (any? char-numeric? chars)
-             (every? (lambda (c) (or (char-numeric? c) (char=? c #\.))) chars)
-             (<= (length (filter (lambda (c) (char=? c #\.)) chars)) 1))))
+             (every? (lambda (c) (or (char-numeric? c) (= c #\.))) chars)
+             (<= (length (filter (lambda (c) (= c #\.)) chars)) 1))))
 
     (define (exponent? (text String)) (→ Bool)
       (let ((digits (if (or (string-prefix? "-" text) (string-prefix? "+" text))
@@ -736,14 +712,12 @@
           ((0) (decode-list bytes next loc))
           ((1 2 3)
            (let ((text (decode-text bytes next loc)))
-             (new Pair (first (text-syntax tag (● text first) loc)) (second (● text second)))))
+             (Pair (text-syntax tag (● text first) loc) (● text second))))
           ((4)
            (let ((code (decode-count bytes next loc)))
-             (new Pair
-               (first (Atom (D-Char (scalar (● code first) loc)) loc))
-               (second (● code second)))))
-          ((5) (new Pair (first (Atom (D-Bool #f) loc)) (second next)))
-          ((6) (new Pair (first (Atom (D-Bool #t) loc)) (second next)))
+             (Pair (Atom (D-Char (scalar (● code first) loc)) loc) (● code second))))
+          ((5) (Pair (Atom (D-Bool #f) loc) next))
+          ((6) (Pair (Atom (D-Bool #t) loc) next))
           ((7) (decode-bytes bytes next loc))
           (else (malformed loc "an unknown tag")))))
 
@@ -751,7 +725,7 @@
       (let ((count (decode-count bytes index loc)))
         (let loop ((left (● count first)) (index (● count second)) (items (Nil)))
           (if (= left 0)
-              (new Pair (first (Form (reverse items) loc)) (second index))
+              (Pair (Form (reverse items) loc) index)
               (let ((item (decode-form bytes index loc)))
                 (loop (- left 1) (● item second) (Cons (● item first) items)))))))
 
@@ -763,7 +737,7 @@
              (end (+ start (● count first))))
         (if (<= end (array-length bytes))
             (match (utf8->string (subarray bytes start end))
-              ((Ok text) (new Pair (first text) (second end)))
+              ((Ok text) (Pair text end))
               ((Err _) (malformed loc "a text is not UTF-8")))
             (malformed loc "it ends early"))))
 
@@ -780,7 +754,7 @@
              (start (● count second))
              (end (+ start (● count first))))
         (if (<= end (array-length bytes))
-            (new Pair (first (Atom (D-Bytes (subarray bytes start end)) loc)) (second end))
+            (Pair (Atom (D-Bytes (subarray bytes start end)) loc) end)
             (malformed loc "it ends early"))))
 
     ;; Seven bits to a byte, low bits first. Five bytes bound a count well
@@ -789,7 +763,7 @@
     (define (decode-count (bytes Bytes) (index I64) (loc Loc)) (→ (Pair I64 I64))
       (let loop ((index index) (value 0) (scale 1))
         (let ((byte (byte-at bytes index loc)))
-          (cond ((< byte 128) (new Pair (first (+ value (* byte scale))) (second (+ index 1))))
+          (cond ((< byte 128) (Pair (+ value (* byte scale)) (+ index 1)))
                 ((= scale 268435456) (malformed loc "a count is too large"))
                 (else (loop (+ index 1) (+ value (* (- byte 128) scale)) (* scale 128)))))))
 

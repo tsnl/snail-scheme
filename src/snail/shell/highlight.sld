@@ -105,7 +105,7 @@
     ;; libraries that ship with the language.
     (define keywords (→ (List String))
       (append core-keywords
-              (list "record" "let*" "letrec" "cond" "case" "when" "unless" "and" "or" "do" "else"
+              (list "record" "let*" "cond" "case" "when" "unless" "and" "or" "else"
                     "define-library"
                     "import"
                     "export"
@@ -156,21 +156,18 @@
       (→ (Option (Pair Token Naming)))
       (match (atmosphere-at source index)
         ((Some (Pair (Datum-Comment) end))
-         (Some (new Pair
-                 (first (new Token (start index) (end (datum-end source end)) (class (Comment))))
-                 (second naming))))
+         (Some
+          (Pair (new Token (start index) (end (datum-end source end)) (class (Comment))) naming)))
         ((Some (Pair atmosphere end))
-         (Some (new Pair
-                 (first (new Token (start index) (end end) (class (atmosphere-class atmosphere))))
-                 (second naming))))
+         (Some
+          (Pair (new Token (start index) (end end) (class (atmosphere-class atmosphere))) naming)))
         ((None)
          (match (lexeme-at source index)
            ((Pair (End-Of-Text) _) (None))
            ((Pair lexeme end)
             (let ((classified (lexeme-class source index end lexeme naming)))
-              (Some (new Pair
-                      (first (new Token (start index) (end end) (class (● classified first))))
-                      (second (● classified second))))))))))
+              (Some (Pair (new Token (start index) (end end) (class (● classified first)))
+                          (● classified second)))))))))
 
     (define (atmosphere-class (atmosphere Atmosphere)) (→ Class)
       (match atmosphere
@@ -182,40 +179,38 @@
       (→ (Pair Class Naming))
       (match lexeme
         ((List-Open _)
-         (new Pair
-           (first (Punctuation))
-           (second (match naming ((Defining) (Defining)) (_ (Opened))))))
-        ((List-Close _) (new Pair (first (Punctuation)) (second (Plain))))
-        ((Quote-Mark) (new Pair (first (Punctuation)) (second naming)))
-        ((Bytes-Open) (new Pair (first (Punctuation)) (second (Plain))))
-        ((String-Lexeme _) (new Pair (first (String-Literal)) (second (Plain))))
-        ((Character-Lexeme) (new Pair (first (Character-Literal)) (second (Plain))))
+         (Pair (Punctuation) (match naming ((Defining) (Defining)) (_ (Opened)))))
+        ((List-Close _) (Pair (Punctuation) (Plain)))
+        ((Quote-Mark) (Pair (Punctuation) naming))
+        ((Bytes-Open) (Pair (Punctuation) (Plain)))
+        ((String-Lexeme _) (Pair (String-Literal) (Plain)))
+        ((Character-Lexeme) (Pair (Character-Literal) (Plain)))
         ((Token-Lexeme) (token-class (source-text source start end) naming))
         ;; `next-token` stops at the end of the text.
-        ((End-Of-Text) (new Pair (first (Blank)) (second naming)))))
+        ((End-Of-Text) (Pair (Blank) naming))))
 
     (define (token-class (text String) (naming Naming)) (→ (Pair Class Naming))
       (match (token-kind text)
-        ((Boolean-Token _) (new Pair (first (Boolean-Literal)) (second (Plain))))
-        ((Integer-Token) (new Pair (first (Number-Literal)) (second (Plain))))
-        ((Float-Token) (new Pair (first (Number-Literal)) (second (Plain))))
-        ((Invalid-Token _) (new Pair (first (Invalid)) (second (Plain))))
+        ((Boolean-Token _) (Pair (Boolean-Literal) (Plain)))
+        ((Integer-Token) (Pair (Number-Literal) (Plain)))
+        ((Float-Token) (Pair (Number-Literal) (Plain)))
+        ((Invalid-Token _) (Pair (Invalid) (Plain)))
         ((Name-Token) (name-class text naming))))
 
     (define (name-class (name String) (naming Naming)) (→ (Pair Class Naming))
       (match naming
-        ((Defining) (new Pair (first (Defined-Name)) (second (Plain))))
+        ((Defining) (Pair (Defined-Name) (Plain)))
         ((Opened)
          (if (member? name defining-forms)
-             (new Pair (first (Keyword)) (second (Defining)))
-             (new Pair (first (plain-name-class name)) (second (Plain)))))
-        ((Plain) (new Pair (first (plain-name-class name)) (second (Plain))))))
+             (Pair (Keyword) (Defining))
+             (Pair (plain-name-class name) (Plain))))
+        ((Plain) (Pair (plain-name-class name) (Plain)))))
 
     ;; A type's name starts with a capital letter.
     (define (plain-name-class (name String)) (→ Class)
       (cond ((member? name keywords) (Keyword))
             ((match (string->list name)
-               ((Cons first _) (and (not (char<? first #\A)) (not (char<? #\Z first))))
+               ((Cons first _) (and (not (< first #\A)) (not (< #\Z first))))
                ((Nil) #f))
              (Type-Name))
             (else (Identifier))))
@@ -232,7 +227,7 @@
              (point (min (array-length (● source chars)) (max 0 offset))))
         (let loop ((index 0))
           (match (next-token source index (Plain))
-            ((None) (new Pair (first point) (second point)))
+            ((None) (Pair point point))
             ((Some (Pair token _))
              (if (<= (● token end) point)
                  (loop (● token end))
@@ -240,11 +235,10 @@
 
     (define (token-range (source Source) (token Token) (point I64)) (→ (Pair I64 I64))
       (match (● token class)
-        ((Blank) (new Pair (first point) (second (+ point 1))))
+        ((Blank) (Pair point (+ point 1)))
         ((Punctuation)
-         (new Pair (first (● token start))
-              (second (max (● token end) (datum-end source (● token start))))))
-        (_ (new Pair (first (● token start)) (second (● token end))))))
+         (Pair (● token start) (max (● token end) (datum-end source (● token start)))))
+        (_ (Pair (● token start) (● token end)))))
 
     ;; ---- Datum boundaries ----
 

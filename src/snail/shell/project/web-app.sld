@@ -21,25 +21,21 @@
     (define (web-app-manifest (name String)) (→ Json)
       (Json-Object
        (append (map (lambda (field)
-                      (new Pair (first (● field first)) (second (Json-String (● field second)))))
-                    (list (new Pair (first "name") (second name))
-                          (new Pair (first "short_name") (second name))
-                          (new Pair (first "start_url") (second "./"))
-                          (new Pair (first "scope") (second "./"))
-                          (new Pair (first "display") (second "standalone"))
-                          (new Pair (first "background_color") (second "#24282f"))
-                          (new Pair (first "theme_color") (second "#24282f"))))
-               (list (new Pair (first "icons") (second (Json-Array (map icon (list 192 512)))))))))
+                      (Pair (● field first) (Json-String (● field second))))
+                    (list (Pair "name" name)
+                          (Pair "short_name" name)
+                          (Pair "start_url" "./")
+                          (Pair "scope" "./")
+                          (Pair "display" "standalone")
+                          (Pair "background_color" "#24282f")
+                          (Pair "theme_color" "#24282f")))
+               (list (Pair "icons" (Json-Array (map icon (list 192 512))))))))
 
     (define (icon (size I64)) (→ Json)
       (Json-Object
-       (list (new Pair
-               (first "src")
-               (second (Json-String (string-append "./snail-icon-" (show size) ".png"))))
-             (new Pair
-               (first "sizes")
-               (second (Json-String (string-append (show size) "x" (show size)))))
-             (new Pair (first "type") (second (Json-String "image/png"))))))
+       (list (Pair "src" (Json-String (string-append "./snail-icon-" (repr size) ".png")))
+             (Pair "sizes" (Json-String (string-append (repr size) "x" (repr size))))
+             (Pair "type" (Json-String "image/png")))))
 
     ;; ---- Page metadata ----
 
@@ -70,13 +66,13 @@
     (define (metadata-text (item Page-Metadata)) (→ String)
       (match item
         ((Web-Manifest url)
-         (element-start "link" (list (new Pair (first "id") (second "snail-web-app"))
-                                     (new Pair (first "rel") (second "manifest"))
-                                     (new Pair (first "href") (second url)))))
+         (element-start "link" (list (Pair "id" "snail-web-app")
+                                     (Pair "rel" "manifest")
+                                     (Pair "href" url))))
         ((Module-Map url)
          (element-start "meta"
-                        (list (new Pair (first "name") (second "snail-modules"))
-                              (new Pair (first "content") (second url)))))))
+                        (list (Pair "name" "snail-modules")
+                              (Pair "content" url))))))
 
     ;; Keep user HTML byte-for-byte around one parsed insertion boundary.
     ;; Existing head attributes stay on their element. Missing heads are
@@ -110,8 +106,8 @@
              (html (tag-after text before "html"))
              (at (preamble-end text (match html ((Some end) end) ((None) before)))))
         (match (tag-after text at "head")
-          ((Some end) (new Pair (first end) (second #t)))
-          ((None) (new Pair (first at) (second #f))))))
+          ((Some end) (Pair end #t))
+          ((None) (Pair at #f)))))
 
     ;; Tag and doctype names are ASCII, so only ASCII letters are lowered.
 
@@ -130,7 +126,7 @@
       (let ((end (+ (+ at 1) (string-length name))))
         (if (and (< end (array-length text))
                  (text-at? text at (string-append "<" name))
-                 (or (char-whitespace? (array-ref text end)) (char=? (array-ref text end) #\>)))
+                 (or (char-whitespace? (array-ref text end)) (= (array-ref text end) #\>)))
             (Some (declaration-end text end (None)))
             (None))))
 
@@ -147,7 +143,7 @@
     (define (preamble-end (text (Array Char)) (at I64)) (→ I64)
       (cond ((>= at (array-length text)) at)
             ((or (char-whitespace? (array-ref text at))
-                 (char=? (array-ref text at) (i32->char 65279)))
+                 (= (array-ref text at) (i32->char 65279)))
              (preamble-end text (+ at 1)))
             ((text-at? text at "<!--")
              (match (comment-end text (+ at 4))
@@ -165,9 +161,9 @@
           (let ((char (array-ref text at)))
             (match quote
               ((Some delimiter)
-               (declaration-end text (+ at 1) (if (char=? char delimiter) (None) quote)))
+               (declaration-end text (+ at 1) (if (= char delimiter) (None) quote)))
               ((None)
-               (cond ((char=? char #\>) (+ at 1))
-                     ((or (char=? char #\") (char=? char #\'))
+               (cond ((= char #\>) (+ at 1))
+                     ((or (= char #\") (= char #\'))
                       (declaration-end text (+ at 1) (Some char)))
                      (else (declaration-end text (+ at 1) (None)))))))))))

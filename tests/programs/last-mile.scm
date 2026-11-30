@@ -48,13 +48,13 @@
            (steering (if (> (cos angle) 0.9998) 0 (if (> (sin angle) 0.0) 8 4))))
       (when (> d reach)
         (check (< ticks 1600)
-               (string-append "missed waypoint " (show (● waypoint x)) "," (show (● waypoint z))
+               (string-append "missed waypoint " (repr (● waypoint x)) "," (repr (● waypoint z))
                               " at "
-                              (show (● p x))
+                              (repr (● p x))
                               ","
-                              (show (● p z))
+                              (repr (● p z))
                               " heading "
-                              (show (● b heading))))
+                              (repr (● b heading))))
         (step! g
                r w
                (keys c (+ steering
@@ -207,7 +207,7 @@
                "receipt paid twice")
         (let* ((gps (new-gps)) (p (● again game cab position)) (w (● again game)))
           (navigate! gps r p (objective (● v game)) (● w tick))
-          (check (and (null? (● gps path)) (string=? (guidance gps r p) "Waiting for dispatch"))
+          (check (and (null? (● gps path)) (= (guidance gps r p) "Waiting for dispatch"))
                  "paid fare still had a route")
           (navigate! gps r p (objective w) (● w tick))
           (let ((pickup (● gps revision)))
@@ -295,11 +295,11 @@
                                (match (fall-at saved 2)
                                  ((Some k) (= (● k motion angular x) (● b angular x))) (_ #f)))
                           (string-append "pedestrian contact height "
-                                         (show high)
+                                         (repr high)
                                          ", travel "
-                                         (show (distance p pos))
+                                         (repr (distance p pos))
                                          ", cab speed "
-                                         (show (signed-speed (● w cab)))))
+                                         (repr (signed-speed (● w cab)))))
                    (wait! g r s 180)
                    (check (match (fall-at s 2) ((None) #t) (_ #f))
                           "walker never regained foot control"))
@@ -396,7 +396,7 @@
              "GPS ignored a detour to Twin Peaks"))))
 (define (castro-storefront (atlas Atlas)) (→ Unit)
   (let* ((s (stand 14)) (p (offset (● s stop) (forward (● s heading)) -10.0)))
-    (check (string=? (nearest-sign (open-area atlas p) p) "Thailand Restaurant")
+    (check (= (nearest-sign (open-area atlas p) p) "Thailand Restaurant")
            "the Castro rank lost its nearest named storefront")))
 (define (traffic-clearance (g Area) (r Roads) (cab Body)) (→ Unit)
   (let ((p (● cab position)))

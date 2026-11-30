@@ -23,16 +23,16 @@
 
 (define (setting (args Arguments) (key String) (fallback String)) (→ String)
   (let* ((prefix (string-append key "=")) (n (string-length prefix)))
-    (match (find (lambda (s) (and (>= (string-length s) n) (string=? prefix (substring s 0 n))))
+    (match (find (lambda (s) (and (>= (string-length s) n) (= prefix (substring s 0 n))))
                  (list-tail (command-line args) 1))
       ((Some arg) (substring arg n (string-length arg)))
       (_ fallback))))
 (define (number (args Arguments) (key String) (default I64) (lo I64) (hi I64)) (→ I64)
-  (match (string->i64 (setting args key (show default)))
+  (match (string->i64 (setting args key (repr default)))
     ((Some n)
      (if (and (>= n lo) (<= n hi))
          n
-         (panic (string-append key " outside " (show lo) ".." (show hi)))))
+         (panic (string-append key " outside " (repr lo) ".." (repr hi)))))
     (_ (panic (string-append key " must be an integer")))))
 (define (coordinate (x Json)) (→ F32)
   (match x ((Json-Integer n) (f64->f32 (i64->f64 n))) ((Json-Number n) (f64->f32 n))
@@ -55,7 +55,7 @@
       ((Ok h) h) ((Err why) (panic why)))))
 
 (define (sky-source (path String) (minute I64)) (→ Sky-Source)
-  (if (string=? path "")
+  (if (= path "")
       (Baked-Sky
        (cond ((< minute 300) 3) ((< minute 600) 0) ((< minute 960) 1) ((< minute 1150) 2) (else 3)))
       (Panorama path)))
@@ -76,7 +76,7 @@
     ((Panorama _) (Nil))))
 
 (define (real-setting (args Arguments) (key String) (default F64)) (→ F32)
-  (match (string->json (setting args key (show default))) ((Some n) (coordinate n))
+  (match (string->json (setting args key (repr default))) ((Some n) (coordinate n))
          (_ (panic (string-append key " must be a finite number")))))
 
 ;; Each duration ends when the last submitted draw finishes. Readback and
@@ -90,12 +90,12 @@
                                               (/ (i64->f64 (- (now) start)) 1e9)))))
                      ((● gpu work-done))
                      (let* ((setup (/ (i64->f64 (- (now) started)) 1e9))
-                            (warmup (frame)) (times (map (lambda (_) (show (frame))) (iota 5))))
+                            (warmup (frame)) (times (map (lambda (_) (repr (frame))) (iota 5))))
                        (write-file fs (string-append path ".json")
                                    (string-append "{\"setupSeconds\":"
-                                                  (show setup)
+                                                  (repr setup)
                                                   ",\"warmupSeconds\":"
-                                                  (show warmup)
+                                                  (repr warmup)
                                                   ",\"renderSeconds\":["
                                                   (string-join times ",")
                                                   "]}")))))
@@ -111,9 +111,9 @@
          (fov (real-setting args "fov" 0.8))
          (brdf (setting args "brdf" "pbr")) (aspect (/ (i32->f64 w) (i32->f64 h))))
     (unless (and (> fov 0.0) (< fov 3.14159)) (panic "invalid field of view"))
-    (unless (if (string=? eye "") (string=? target "") (not (string=? target "")))
+    (unless (if (= eye "") (= target "") (not (= target "")))
       (panic "supply eye and target together"))
-    (let ((camera (if (string=? eye "")
+    (let ((camera (if (= eye "")
                       (fly-camera (fly-over (● bounds first) (● bounds second)) aspect)
                       (camera-3d (point eye)
                                  (point target)
@@ -128,8 +128,8 @@
                                      (bones (list identity-bone))
                                      (frames (list 0)))))
          (sky-light sky))
-        (cond ((string=? brdf "pbr") (Metallic-Roughness))
-              ((string=? brdf "blinn-phong") (Blinn-Phong))
+        (cond ((= brdf "pbr") (Metallic-Roughness))
+              ((= brdf "blinn-phong") (Blinn-Phong))
               (else (panic "invalid brdf"))))
        (i64->i32 (number args "cascade" -1 -1 2))))))
 
@@ -137,14 +137,14 @@
 ;; say otherwise.
 (define (light-scene! (args Arguments) (fs Fs) (r api:Renderer) (sky Sky-Source)) (→ Unit)
   (let ((shadows (setting args "shadows" "on")))
-    (api:create-directional-light! r "sun" (cond ((string=? shadows "on") (Some 1024))
-                                                 ((string=? shadows "off") (None))
+    (api:create-directional-light! r "sun" (cond ((= shadows "on") (Some 1024))
+                                                 ((= shadows "off") (None))
                                                  (else (panic "invalid shadows"))))
     (api:create-sky! r "sky" (sky-bytes fs sky))
     (unit)))
 
 (define (limit-of (args Arguments)) (→ (Option I64))
-  (if (string=? (setting args "commands" "") "")
+  (if (= (setting args "commands" "") "")
       (None)
       (Some (number args "commands" 0 0 2147483647))))
 
@@ -153,21 +153,21 @@
   (let ((replay (setting args "replay" ""))
         (timing (setting args "timing" ""))
         (started ((● clock monotonic-nanoseconds))))
-    (if (string=? replay "")
+    (if (= replay "")
         (let* ((model (setting args "scene" ""))
-               (_ (when (string=? model "") (panic "supply scene=PATH or replay=TRACE")))
+               (_ (when (= model "") (panic "supply scene=PATH or replay=TRACE")))
                (mesh (read-model r fs model))
                (sky (sky-source (setting args "environment" "") (number args "minute" 1040 0 1439)))
                (f (configured-frame args (api:mesh-bounds mesh) sky)))
           (light-scene! args fs r sky)
-          (when (and (>= (● f cascade) 0) (not (string=? (setting args "linear" "") "")))
+          (when (and (>= (● f cascade) 0) (not (= (setting args "linear" "") "")))
             (panic "linear output needs a shaded frame"))
-          (if (string=? timing "")
+          (if (= timing "")
               (begin (api:render! r f) (unit))
               (benchmark gpu r f clock started fs timing)))
         (begin
-          (unless (and (string=? (setting args "scene" "") "")
-                       (string=? (setting args "environment" "") ""))
+          (unless (and (= (setting args "scene" "") "")
+                       (= (setting args "environment" "") ""))
             (panic "renderer recordings contain their own meshes and lighting"))
           (call-with-input-file fs
             replay
@@ -187,25 +187,25 @@
          (timing (setting args "timing" ""))
          (size (api:renderer-size r))
          (w (● size first)) (h (● size second)))
-    (when (and (> w 0) (string=? timing ""))
+    (when (and (> w 0) (= timing ""))
       (write-bytes fs
                    path
                    (rgba->png w h (read-rgba gpu (api:renderer-output r) w h))))
-    (unless (string=? linear "")
+    (unless (= linear "")
       (write-bytes fs linear (read-linear gpu (api:renderer-forward r))))
     (api:release-renderer! r)
     (write-line out (if (= w 0) "Replay stopped before the first draw."
-                        (string-append (if (string=? timing "")
+                        (string-append (if (= timing "")
                                            path
                                            (string-append timing ".json"))
-                                       " · " (show w) "×" (show h))))))
+                                       " · " (repr w) "×" (repr h))))))
 
 (define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Clock))
   (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)) (record (setting args "record" "")))
     ((● gpu request-device))
-    (cond ((string=? record "") (run-renderer args fs out gpu clock (None)))
-          ((string=? record (setting args "replay" ""))
+    (cond ((= record "") (run-renderer args fs out gpu clock (None)))
+          ((= record (setting args "replay" ""))
            (panic "input and output trace must be different files"))
           (else
            (call-with-output-file fs

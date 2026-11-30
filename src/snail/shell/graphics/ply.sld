@@ -75,7 +75,7 @@
     ;; Each line of the header, as its words.
 
     (define (header-lines (bytes Bytes) (end I64)) (→ (List (List String)))
-      (map (lambda (line) (filter (lambda (word) (not (string=? word ""))) (split line #\space)))
+      (map (lambda (line) (filter (lambda (word) (not (= word ""))) (split line #\space)))
            (split
             (list->string (map (lambda (index) (integer->char (u8->i64 (array-ref bytes index))))
                                (iota end)))
@@ -97,7 +97,7 @@
         ((Nil) #t)
         ((Cons word rest)
          (match line
-           ((Cons first more) (and (string=? first word) (begins? more rest)))
+           ((Cons first more) (and (= first word) (begins? more rest)))
            ((Nil) #f)))))
 
     ;; The vertex count and the names of its properties, in order, from a
@@ -127,16 +127,16 @@
          (cond ((and (begins? line (list "property" "float")) (= (length line) 3))
                 (property-names count rest (Cons (list-ref line 2) names)))
                ((begins? line (list "property")) (Err "ply: every vertex property must be a float"))
-               (else (Ok (new Pair (first count) (second (reverse names)))))))
-        ((Nil) (Ok (new Pair (first count) (second (reverse names)))))))
+               (else (Ok (Pair count (reverse names))))))
+        ((Nil) (Ok (Pair count (reverse names))))))
 
     ;; Where each property this reader uses sits among the names.
 
     (define (properties (start I64) (count I64) (names (List String)))
       (→ (Result Properties String))
-      (let* ((index (lambda (name) (list-index (lambda (other) (string=? other name)) names)))
+      (let* ((index (lambda (name) (list-index (lambda (other) (= other name)) names)))
              (all (lambda (prefix n)
-                    (map (lambda (k) (index (string-append prefix (show k)))) (iota n))))
+                    (map (lambda (k) (index (string-append prefix (repr k)))) (iota n))))
              (rest (filter (lambda (name)
                              (and (> (string-length name) 7) (string-prefix? "f_rest_" name)))
                            names))
@@ -294,7 +294,7 @@
 
     (define (written-names) (→ (List String))
       (let ((numbered
-             (lambda (prefix n) (map (lambda (k) (string-append prefix (show k))) (iota n)))))
+             (lambda (prefix n) (map (lambda (k) (string-append prefix (repr k))) (iota n)))))
         (concatenate (list (list "x" "y" "z" "nx" "ny" "nz")
                            (numbered "f_dc_" 3)
                            (numbered "f_rest_" 45)
@@ -306,7 +306,7 @@
       (let ((lines (concatenate
                     (list (list "ply"
                                 "format binary_little_endian 1.0"
-                                (string-append "element vertex " (show count)))
+                                (string-append "element vertex " (repr count)))
                           (map (lambda (name) (string-append "property float " name))
                                (written-names))
                           (list "end_header" "")))))

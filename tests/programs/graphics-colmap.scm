@@ -73,15 +73,15 @@
                                                                                (write-line out
                                                                                            (string-append
                                                                                             "camera "
-                                                                                            (show
+                                                                                            (repr
                                                                                              (● c
                                                                                                 id))
                                                                                             ": "
-                                                                                            (show
+                                                                                            (repr
                                                                                              (● c
                                                                                                 width))
                                                                                             "x"
-                                                                                            (show
+                                                                                            (repr
                                                                                              (● c
                                                                                                 height))
                                                                                             " "
@@ -103,14 +103,14 @@
                                                                                              out
                                                                                              (string-append
                                                                                               "image "
-                                                                                              (show
+                                                                                              (repr
                                                                                                (● i
                                                                                                   id))
                                                                                               " "
                                                                                               (● i
                                                                                                  name)
                                                                                               " on camera "
-                                                                                              (show
+                                                                                              (repr
                                                                                                (● i
                                                                                                   camera)))))
                                                                                            (_

@@ -244,7 +244,7 @@
             (else
              (fail (string-append (● entry name)
                                   " is kept by method "
-                                  (show (● entry method))
+                                  (repr (● entry method))
                                   ", which this reader does not decode")))))
 
     ;; ---- Checks ----

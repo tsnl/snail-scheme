@@ -272,18 +272,18 @@
     ;; rows are recolored here by swapping one ramp for another.
     (define (head-folder (head Head)) (→ (Pair String String))
       (match head
-        ((Human-Male) (new Pair (first "human_male") (second "light")))
-        ((Human-Female) (new Pair (first "human_female") (second "light")))
-        ((Human-Male-Elderly) (new Pair (first "human_male_elderly") (second "light")))
-        ((Human-Female-Elderly) (new Pair (first "human_female_elderly") (second "light")))
-        ((Orc-Male) (new Pair (first "orc_male") (second "green")))
-        ((Orc-Female) (new Pair (first "orc_female") (second "green")))
-        ((Lizard-Male) (new Pair (first "lizard_male") (second "green")))
-        ((Lizard-Female) (new Pair (first "lizard_female") (second "green")))
-        ((Wolf-Male) (new Pair (first "wolf_male") (second "fur_brown")))
-        ((Wolf-Female) (new Pair (first "wolf_female") (second "fur_brown")))
-        ((Boarman) (new Pair (first "boarman") (second "fur_brown")))
-        ((Minotaur) (new Pair (first "minotaur") (second "fur_tan")))))
+        ((Human-Male) (Pair "human_male" "light"))
+        ((Human-Female) (Pair "human_female" "light"))
+        ((Human-Male-Elderly) (Pair "human_male_elderly" "light"))
+        ((Human-Female-Elderly) (Pair "human_female_elderly" "light"))
+        ((Orc-Male) (Pair "orc_male" "green"))
+        ((Orc-Female) (Pair "orc_female" "green"))
+        ((Lizard-Male) (Pair "lizard_male" "green"))
+        ((Lizard-Female) (Pair "lizard_female" "green"))
+        ((Wolf-Male) (Pair "wolf_male" "fur_brown"))
+        ((Wolf-Female) (Pair "wolf_female" "fur_brown"))
+        ((Boarman) (Pair "boarman" "fur_brown"))
+        ((Minotaur) (Pair "minotaur" "fur_tan"))))
 
     ;; ---- Sheets ----
 
@@ -381,26 +381,24 @@
     (define (garment-folder (garment Garment)) (→ (Pair String (List Build)))
       (match garment
         ((Longsleeve)
-         (new Pair
-           (first "torso/clothes/longsleeve")
-           (second (list (Male) (Female) (Teen) (Pregnant)))))
+         (Pair "torso/clothes/longsleeve" (list (Male) (Female) (Teen) (Pregnant))))
         ((Shortsleeve)
-         (new Pair (first "torso/clothes/shortsleeve") (second (list (Male) (Female) (Pregnant)))))
-        ((Blouse) (new Pair (first "torso/clothes/blouse") (second (list (Female)))))
-        ((Tunic) (new Pair (first "torso/clothes/tunic") (second (list (Female)))))
-        ((Tanktop) (new Pair (first "torso/clothes/tanktop") (second (list (Female) (Pregnant)))))
+         (Pair "torso/clothes/shortsleeve" (list (Male) (Female) (Pregnant))))
+        ((Blouse) (Pair "torso/clothes/blouse" (list (Female))))
+        ((Tunic) (Pair "torso/clothes/tunic" (list (Female))))
+        ((Tanktop) (Pair "torso/clothes/tanktop" (list (Female) (Pregnant))))
         ((Scoop-Shirt)
-         (new Pair (first "torso/clothes/scoop_shirt") (second (list (Female) (Pregnant)))))
+         (Pair "torso/clothes/scoop_shirt" (list (Female) (Pregnant))))
         ((Sleeveless)
-         (new Pair (first "torso/clothes/sleeveless") (second (list (Female) (Pregnant)))))
-        ((Overalls) (new Pair (first "torso/aprons/overalls") (second (list (Male) (Female)))))
-        ((Tabard) (new Pair (first "torso/jacket/tabard") (second (list (Male) (Female)))))
-        ((Pants) (new Pair (first "legs/pants") (second (list (Female) (Teen) (Pregnant)))))
-        ((Skirt) (new Pair (first "legs/skirts/plain") (second (list (Male) (Female)))))
-        ((Leggings) (new Pair (first "legs/leggings") (second (list (Female)))))
-        ((Shoes) (new Pair (first "feet/shoes") (second (list (Male) (Female)))))
-        ((Boots) (new Pair (first "feet/boots") (second (list (Male) (Female)))))
-        ((Sandals) (new Pair (first "feet/sandals") (second (list (Male) (Female)))))))
+         (Pair "torso/clothes/sleeveless" (list (Female) (Pregnant))))
+        ((Overalls) (Pair "torso/aprons/overalls" (list (Male) (Female))))
+        ((Tabard) (Pair "torso/jacket/tabard" (list (Male) (Female))))
+        ((Pants) (Pair "legs/pants" (list (Female) (Teen) (Pregnant))))
+        ((Skirt) (Pair "legs/skirts/plain" (list (Male) (Female))))
+        ((Leggings) (Pair "legs/leggings" (list (Female))))
+        ((Shoes) (Pair "feet/shoes" (list (Male) (Female))))
+        ((Boots) (Pair "feet/boots" (list (Male) (Female))))
+        ((Sandals) (Pair "feet/sandals" (list (Male) (Female))))))
 
     ;; Male pants come from wulax's original sprites, which draw them in one
     ;; greenish color on a sheet of walking rows alone.
@@ -413,7 +411,7 @@
     ;; No pack draws teen footwear, but a teen's feet stand close enough to
     ;; a man's that the male sheets fit.
     (define (drawn-build (garment Garment) (build Build)) (→ Build)
-      (match (new Pair (first (garment-slot garment)) (second build))
+      (match (Pair (garment-slot garment) build)
         ((Pair (Feet) (Teen)) (Male))
         (_ build)))
 
@@ -426,10 +424,10 @@
     ;; How a garment is drawn for a build, or None where no pack draws it.
     ;; This is the one place that says what each build can wear.
     (define (garment-drawing (build Build) (garment Garment)) (→ (Option Drawing))
-      (match (new Pair (first garment) (second build))
+      (match (Pair garment build)
         ((Pair (Pants) (Male)) (Some (Single (new Dye (name "green")) male-pants)))
         (_ (let ((folder (garment-folder garment)) (drawn (drawn-build garment build)))
-             (if (any? (lambda (other) (string=? (build-name other) (build-name drawn)))
+             (if (any? (lambda (other) (= (build-name other) (build-name drawn)))
                        (● folder second))
                  (Some (Dyed (● folder first) drawn))
                  (None))))))
@@ -449,7 +447,7 @@
     (define (garment-sheet (build Build) (garment Garment) (dye Dye)) (→ (Option Sheet))
       (match (garment-drawing build garment)
         ((Some (Dyed folder drawn))
-         (if (any? (lambda (other) (string=? (● other name) (● dye name))) dyes)
+         (if (any? (lambda (other) (= (● other name) (● dye name))) dyes)
              (Some (universal (string-append "src/lpc/lpc-clothing-updates/spritesheets/"
                                              folder
                                              "/"
@@ -459,7 +457,7 @@
                                              ".png")))
              (None)))
         ((Some (Single only sheet))
-         (if (string=? (● only name) (● dye name)) (Some sheet) (None)))
+         (if (= (● only name) (● dye name)) (Some sheet) (None)))
         ((None) (None))))
 
     ))

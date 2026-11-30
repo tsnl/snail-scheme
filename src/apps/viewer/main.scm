@@ -90,7 +90,7 @@
     ((Key-Down 52 _) (Some (new Settings (samples 4))))
     (_ (None))))
 (define (described (settings Settings)) (→ String)
-  (string-append (show (● settings samples)) "× MSAA"))
+  (string-append (repr (● settings samples)) "× MSAA"))
 (define (saved (settings Settings)) (→ Bytes)
   (list->array (list (i32->u8 (i64->i32 (● settings samples))))))
 (define (restored (bytes Bytes)) (→ Settings)
@@ -129,7 +129,7 @@
                    (fly Fly)
                    (settings Settings))
   (→ Unit)
-  (let loop ((view view) (fly fly) (settings settings) (timing (new Pair (first 0) (second 0))))
+  (let loop ((view view) (fly fly) (settings settings) (timing (Pair 0 0)))
     (match (next-event events)
       ((Frame-Event elapsed)
        (match view
@@ -157,7 +157,7 @@
                            out
                            (if (< next 0)
                                (described settings)
-                               (string-append "Shadow cascade " (show (+ next 1)) " / 3")))))
+                               (string-append "Shadow cascade " (repr (+ next 1)) " / 3")))))
               (_ (unit)))
        (loop view fly settings timing))
       ((Input-Event input)
@@ -205,11 +205,11 @@
 (define (timed (out Standard-Output) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
     (if (< total 2000)
-        (new Pair (first frames) (second total))
+        (Pair frames total)
         (begin
           (ok-or-panic
-           (write-line out (string-append "frames: " (show frames) " in " (show total) " ms")))
-          (new Pair (first 0) (second 0))))))
+           (write-line out (string-append "frames: " (repr frames) " in " (repr total) " ms")))
+          (Pair 0 0)))))
 
 ;; ---- The files chosen ----
 
@@ -232,22 +232,21 @@
   (match (attempt-reading (lambda () (chosen r fetch out view files)))
     ((Ok replacing)
      ((● dom set-text) ((● dom document-root))
-      (if (string=? (described settings) (described first-settings))
+      (if (= (described settings) (described first-settings))
           ""
           (described settings)))
      (let ((next (replaced r view (● replacing first) (● replacing second))))
-       (new Pair
-         (first (Some next))
-         (second (match (● replacing first)
-                   ((Some mesh) (let* ((bounds (api:mesh-bounds mesh))
-                                       (over
-                                        (Fly-stops-set (fly-over (● bounds first) (● bounds second))
-                                                       (● fly stops))))
-                                  (match eye ((Some pos) (fly-at over pos)) (_ over))))
-                   ((None) fly))))))
+       (Pair (Some next) (match (● replacing first)
+                           ((Some mesh) (let* ((bounds (api:mesh-bounds mesh))
+                                               (over
+                                                (Fly-stops-set
+                                                 (fly-over (● bounds first) (● bounds second))
+                                                 (● fly stops))))
+                                          (match eye ((Some pos) (fly-at over pos)) (_ over))))
+                           ((None) fly)))))
     ((Err why)
      (say dom out why)
-     (new Pair (first view) (second fly)))))
+     (Pair view fly))))
 
 ;; The view of the files chosen: the mesh among them, or the view's; in
 ;; the light among them, or the view's, or daylight for the first view.
@@ -283,7 +282,7 @@
 ;; What the next view's resources are named, apart from the view's own,
 ;; which are still drawn until they are replaced.
 (define (fresh (view (Option View)) (what String)) (→ String)
-  (match view ((Some v) (string-append what " " (show (+ 1 (● v count))))) ((None) what)))
+  (match view ((Some v) (string-append what " " (repr (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
 (define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
@@ -304,7 +303,7 @@
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
-      (unreadable (string-append "nothing to show among " (show (length files)) " files")))
+      (unreadable (string-append "nothing to show among " (repr (length files)) " files")))
     (let* ((hdr (within light
                         (lambda (path)
                           (radiance path (list-ref (read fetch files path (list path)) 0)))))
@@ -317,9 +316,7 @@
                                                                              path
                                                                              paths))
                                           path)))))
-      (new Pair
-        (first scene)
-        (second (within hdr (lambda (hdr) (hdr-light r (fresh view "sky") hdr))))))))
+      (Pair scene (within hdr (lambda (hdr) (hdr-light r (fresh view "sky") hdr)))))))
 
 ;; The bytes of the paths that the file at `top` names, fetched together.
 (define (read (fetch Fetch) (files (List Chosen)) (top String) (paths (List String)))
@@ -331,10 +328,10 @@
 ;; since a scene at an address names its files relative to it. A scene
 ;; among the user's files reads nothing they did not choose.
 (define (address-of (files (List Chosen)) (top String) (path String)) (→ String)
-  (match (find (lambda (file) (string=? (● file path) path)) files)
+  (match (find (lambda (file) (= (● file path) path)) files)
     ((Some file) (● file address))
     ((None)
-     (if (any? (lambda (file) (and (string=? (● file path) top) (string=? (● file address) top)))
+     (if (any? (lambda (file) (and (= (● file path) top) (= (● file address) top)))
                files)
          path
          (unreadable (string-append path " is not among the files chosen"))))))
@@ -393,7 +390,7 @@
              paths))
 
 (define (depth (path String)) (→ I64)
-  (length (filter (lambda (char) (char=? char #\/)) (string->list path))))
+  (length (filter (lambda (char) (= char #\/)) (string->list path))))
 
 
 
@@ -406,13 +403,13 @@
          (bounds (api:mesh-bounds h)))
     (ok-or-panic (write-line out
                              (string-append "scene: "
-                                            (show (● n first))
+                                            (repr (● n first))
                                             " vertices, "
-                                            (show (● n second))
+                                            (repr (● n second))
                                             " triangles, from "
-                                            (string-join (map show (● bounds first)) " ")
+                                            (string-join (map repr (● bounds first)) " ")
                                             " to "
-                                            (string-join (map show (● bounds second)) " "))))
+                                            (string-join (map repr (● bounds second)) " "))))
     h))
 
 ;; ---- The page ----
@@ -450,7 +447,7 @@
          (outside (fly-over (list -1.0 -1.0 -1.0) (list 1.0 1.0 1.0)))
          (address ((● fetch page-address))))
     (match (match (query-files address)
-             ((Nil) (new Pair (first (None)) (second outside)))
+             ((Nil) (Pair (None) outside))
              (files
               (opened r
                       dom

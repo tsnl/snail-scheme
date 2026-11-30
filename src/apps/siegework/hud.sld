@@ -71,14 +71,14 @@
       (if (● game left-handed) (Top-Right) (Top-Left)))
 
     (define (seconds (ticks I64)) (→ String)
-      (string-append (show (quotient (+ ticks 9) 10)) "s"))
+      (string-append (repr (quotient (+ ticks 9) 10)) "s"))
 
     (define (clock-text (ticks I64)) (→ String)
       (let ((total (quotient ticks 10)))
-        (string-append (show (quotient total 60))
+        (string-append (repr (quotient total 60))
                        ":"
                        (if (< (remainder total 60) 10) "0" "")
-                       (show (remainder total 60)))))
+                       (repr (remainder total 60)))))
 
     ;; ---- Dock ----
 
@@ -96,20 +96,20 @@
                                                  (Danger)
                                                  (Good)))
                                        (badge ""))
-                                  (show (● hub health))
+                                  (repr (● hub health))
                                   (/ (i64->f32 (● hub health)) (i64->f32 hub-health)))
                             (Dial (face "energy" "energy" "Energy stored in the network")
-                                  (show (● world energy))
+                                  (repr (● world energy))
                                   (min 1.0 (/ (i64->f32 (● world energy)) 400.0)))
                             (Dial (new Look (key "threat")
                                        (icon "threat")
                                        (help (string-append "Strength "
-                                                            (show tier)
+                                                            (repr tier)
                                                             "; next attack in "
                                                             (seconds until)))
                                        (tone (if (< until 100) (Warning) (Plain)))
                                        (badge (seconds until)))
-                                  (string-append "T" (show tier))
+                                  (string-append "T" (repr tier))
                                   (/ (i64->f32 (remainder (threat-tick world) difficulty-step))
                                      (i64->f32 difficulty-step))))))))
 
@@ -169,11 +169,11 @@
          (new Look (key (string-append "build-" (kind-icon kind))) (icon (kind-icon kind))
               (help (string-append (kind-name kind)
                                    ": "
-                                   (show (quotient (raise-duration kind 0) 10))
+                                   (repr (quotient (raise-duration kind 0) 10))
                                    "s to build"))
               (tone (if (opening-move? (● game world) kind) (Suggested) (Plain))) (badge ""))
          (kind-key kind)
-         (show price)
+         (repr price)
          (Build-At kind cell)
          (check (● game world) (Build kind cell (● game rush))))))
 
@@ -183,7 +183,7 @@
       (command-button (face "upgrade" "upgrade" "Upgrade")
                       "U"
                       (match (upgrade-cost (● game world) cell)
-                        ((Some cost) (show cost))
+                        ((Some cost) (repr cost))
                         ((None) ""))
                       (Upgrade-At cell) (check (● game world) (Upgrade cell))))
 
@@ -205,7 +205,7 @@
         ((Some work)
          (command-button (face "rush" "rush" "Rush: finish the work now")
                          "4"
-                         (show (rush-price work))
+                         (repr (rush-price work))
                          (Rush-At cell)
                          (check (● game world) (Rush cell))))
         ((None)
@@ -234,14 +234,14 @@
     (define (cancel-button (game Game) (cell Cell)) (→ Widget)
       (command-button (face "cancel" "cancel" "Cancel the work and refund it") "C"
                       (match (cell-work (● game world) cell)
-                        ((Some w) (string-append "+" (show (work-refund w))))
+                        ((Some w) (string-append "+" (repr (work-refund w))))
                         ((None) ""))
                       (Cancel-At cell) (check (● game world) (Cancel cell))))
 
     (define (scavenge-button (game Game) (cell Cell)) (→ Widget)
       (command-button (face "scavenge" "scavenge" "Scavenge: remove it for a fifth of its cost") "X"
                       (match (building-at (● game world) cell)
-                        ((Some b) (string-append "+" (show (quotient (invested b) 5))))
+                        ((Some b) (string-append "+" (repr (quotient (invested b) 5))))
                         ((None) ""))
                       (Scavenge-At cell) (check (● game world) (Scavenge cell))))
 
@@ -249,7 +249,7 @@
       (let ((world (● game world)))
         (command-button (face "repair" "repair" "Repair the hub to full health")
                         "F"
-                        (show (repair-price (● world hub)))
+                        (repr (repair-price (● world hub)))
                         (Repair-Hub)
                         (check world (Repair)))))
 
@@ -268,14 +268,14 @@
                                  (if (> (length all) 6)
                                      (list
                                       (label "queue-more"
-                                             (string-append "+" (show (- (length all) 6)))))
+                                             (string-append "+" (repr (- (length all) 6)))))
                                      (Nil)))))))))
 
     (define (queue-chip (world World) (index I64) (task Task)) (→ Widget)
       (let* ((work (● task work))
              (cell (task-cell world task))
              (code (press-code (Locate cell))))
-        (Button (new Look (key (string-append "queue-" (show index)))
+        (Button (new Look (key (string-append "queue-" (repr index)))
                      (icon (task-icon task))
                      (help (task-help task))
                      (tone (if (● task supplied) (Plain) (Muted)))
@@ -383,7 +383,7 @@
 
     (define (refusal (game Game)) (→ (List Panel))
       (match (● game selected)
-        ((Some _) (if (string=? (● game message) "")
+        ((Some _) (if (= (● game message) "")
                       (Nil)
                       (list (new Panel (key "message")
                                  (place (At (far-side game) 0))
@@ -459,22 +459,22 @@
                                    (string-join
                                     (list (string-append "Time " (clock-text (● world tick)))
                                           (string-append "Enemies destroyed "
-                                                         (show (● ledger kills)))
+                                                         (repr (● ledger kills)))
                                           (string-append "Energy produced "
-                                                         (show (● ledger produced))
+                                                         (repr (● ledger produced))
                                                          ", spent "
-                                                         (show (● ledger spent)))
+                                                         (repr (● ledger spent)))
                                           (string-append "Buildings standing "
-                                                         (show
+                                                         (repr
                                                           (length
                                                            (filter built? (● world buildings))))
                                                          ", lost "
-                                                         (show (● ledger lost)))
+                                                         (repr (● ledger lost)))
                                           (string-append "Nests destroyed "
-                                                         (show (- 3 (length (living-nests world))))
+                                                         (repr (- 3 (length (living-nests world))))
                                                          " of 3")
                                           (string-append "Map "
-                                                         (show (● world seed))
+                                                         (repr (● world seed))
                                                          ", "
                                                          (biome-name (● (● world land) biome))))
                                     "\n"))

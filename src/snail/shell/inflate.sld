@@ -205,11 +205,11 @@
     ;; one past the most the symbol before it says, from 3 for lengths and
     ;; 1 for distances, but for length 258, which has a symbol of its own.
 
-    (define length-extras (→ (Constant-Array I64))
-      (constant-array I64 (0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0)))
+    (define length-extras (→ (Array I64))
+      (array 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0))
 
-    (define distance-extras (→ (Constant-Array I64))
-      (constant-array I64 (0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13)))
+    (define distance-extras (→ (Array I64))
+      (array 0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13))
 
     (define length-bases (→ (Array I64))
       (array-set (least-amounts 3 length-extras) 28 258))
@@ -217,26 +217,26 @@
     (define distance-bases (→ (Array I64))
       (least-amounts 1 distance-extras))
 
-    (define (least-amounts (first I64) (extras (Constant-Array I64))) (→ (Array I64))
-      (let ((least (make-array (constant-array-length extras) first)))
+    (define (least-amounts (first I64) (extras (Array I64))) (→ (Array I64))
+      (let ((least (make-array (array-length extras) first)))
         (let loop ((k 1))
           (when (< k (array-length least))
             (array-set! least
                         k
                         (+ (array-ref least (- k 1))
-                           (i64-shift-left 1 (constant-array-ref extras (- k 1)))))
+                           (i64-shift-left 1 (array-ref extras (- k 1)))))
             (loop (+ k 1))))
         least))
 
     ;; The length or distance that symbol `index` begins at bit `at`, whose
     ;; extra bits follow it.
 
-    (define (copy-amount (bases (Array I64)) (extras (Constant-Array I64))
+    (define (copy-amount (bases (Array I64)) (extras (Array I64))
                          (input Bytes)
                          (at I64)
                          (index I64))
       (→ I64)
-      (+ (array-ref bases index) (bits input at (constant-array-ref extras index))))
+      (+ (array-ref bases index) (bits input at (array-ref extras index))))
 
     ;; `length` bytes from `distance` back. A copy that overlaps what it
     ;; writes repeats it, so it goes a byte at a time; one that does not is
@@ -284,12 +284,12 @@
                 (else
                  (let* ((index (- symbol 257))
                         (length (copy-amount length-bases length-extras input at index))
-                        (at (+ at (constant-array-ref length-extras index)))
+                        (at (+ at (array-ref length-extras index)))
                         (entry (decode distances input at))
                         (code (i64-shift-right/logical entry 4))
                         (at (+ at (i64-and entry 15)))
                         (distance (copy-amount distance-bases distance-extras input at code))
-                        (at (within input (+ at (constant-array-ref distance-extras code)))))
+                        (at (within input (+ at (array-ref distance-extras code)))))
                    (copy! output written distance length)
                    (loop at (+ written length))))))))
 
@@ -334,14 +334,14 @@
                     (make-code (subarray lengths literals (+ literals distances)))
                     (new Place (at (● read at)) (written (● place written)))))))
 
-    (define length-order (→ (Constant-Array I64))
-      (constant-array I64 (16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15)))
+    (define length-order (→ (Array I64))
+      (array 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15))
 
     (define (length-code (input Bytes) (at I64) (sent I64)) (→ Code)
       (let ((lengths (make-array 19 0)))
         (let loop ((k 0))
           (when (< k sent)
-            (array-set! lengths (constant-array-ref length-order k) (bits input (+ at (* 3 k)) 3))
+            (array-set! lengths (array-ref length-order k) (bits input (+ at (* 3 k)) 3))
             (loop (+ k 1))))
         (make-code lengths)))
 

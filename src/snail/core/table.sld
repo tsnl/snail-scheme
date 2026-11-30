@@ -68,21 +68,21 @@
       (let ((hash (string-hash key)))
         (let insert ((table table))
           (match table
-            ((Empty) (Leaf hash (list (new Pair (first key) (second value)))))
+            ((Empty) (Leaf hash (list (Pair key value))))
             ((Leaf leaf-hash entries)
              (if (= leaf-hash hash)
                  (Leaf hash
-                       (Cons (new Pair (first key) (second value))
-                             (filter (lambda (entry) (not (string=? (● entry first) key)))
+                       (Cons (Pair key value)
+                             (filter (lambda (entry) (not (= (● entry first) key)))
                                      entries)))
                  (join hash
-                       (Leaf hash (list (new Pair (first key) (second value))))
+                       (Leaf hash (list (Pair key value)))
                        leaf-hash
                        table)))
             ((Branch prefix bit zero one)
              (cond ((not (= (below hash bit) prefix))
                     (join hash
-                          (Leaf hash (list (new Pair (first key) (second value))))
+                          (Leaf hash (list (Pair key value)))
                           prefix
                           table))
                    ((= (i64-and hash bit) 0) (Branch prefix bit (insert zero) one))
@@ -100,7 +100,7 @@
             ((Empty) table)
             ((Leaf leaf-hash entries)
              (if (= leaf-hash hash)
-                 (match (filter (lambda (entry) (not (string=? (● entry first) key))) entries)
+                 (match (filter (lambda (entry) (not (= (● entry first) key))) entries)
                    ((Nil) (Empty))
                    (rest (Leaf hash rest)))
                  table))
@@ -110,7 +110,7 @@
                  (branch prefix bit zero (remove one))))))))
 
     (define (branch (prefix I64) (bit I64) (zero (Table V)) (one (Table V))) (→ (Table V)) (∀ (V))
-      (match (new Pair (first zero) (second one))
+      (match (Pair zero one)
         ((Pair (Empty) _) one)
         ((Pair _ (Empty)) zero)
         (_ (Branch prefix bit zero one))))

@@ -13,7 +13,7 @@
 (define source
   (→ String)
   (string-append "(import (snail core base) (snail core io) (greeting))\n"
-                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (display out (greeting)))\n"))
+                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-string out (greeting)))\n"))
 
 (record Project
   ((c Context)
@@ -38,7 +38,7 @@
 (define (modes (p Project)) (→ Unit)
   (put! (● p c) (in p "mode.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell build-mode))\n"
-                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (show debug-build?)))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (repr debug-build?)))"))
   (for-each (lambda (mode)
               (let ((ran (snail (● p c)
                                 (append (Cons "run" (● mode first))
@@ -46,8 +46,8 @@
                                 (● p root))))
                 (expect-text (first-line (● ran stdout)) (● mode second)
                              "the chosen build mode reaches imported libraries")))
-            (list (new Pair (first (Nil)) (second "#t"))
-                  (new Pair (first (list "--release")) (second "#f")))))
+            (list (Pair (Nil) "#t")
+                  (Pair (list "--release") "#f"))))
 
 (define (lay-out! (p Project)) (→ Unit)
   (let ((c (● p c)))
@@ -92,9 +92,9 @@
         (expect (string-member? manifest "display" "standalone") "and stands alone"))
       (for-each (lambda (size)
                   (let ((png (read-bytes (● c fs)
-                                         (string-append first "/snail-icon-" (show size) ".png"))))
+                                         (string-append first "/snail-icon-" (repr size) ".png"))))
                     (expect (and (= (big-endian png 16) size) (= (big-endian png 20) size))
-                            (string-append "the icon is " (show size) " pixels square"))))
+                            (string-append "the icon is " (repr size) " pixels square"))))
                 (list 192 512))
       (expect
        (equal-bytes? (read-bytes (● c fs) (string-append first "/nested/data.bin")) #u8(0 255 127))
@@ -112,7 +112,7 @@
     (removed! c (public p "obsolete.txt"))
     (succeeded (page p) "second page build")
     (let ((second (page-output p)))
-      (expect (not (string=? second first)) "a build publishes a new generation")
+      (expect (not (= second first)) "a build publishes a new generation")
       (expect-text (text-of c (string-append second "/manifest.webmanifest")) custom
                    "custom manifest replaces the default whole")
       (expect (not (file-exists? (● c fs) (string-append second "/obsolete.txt")))
@@ -144,7 +144,7 @@
     (failed-with (page p) "cannot be symbolic links" "a link in public/")
     (unchanged "and leaves the output unchanged")
     (removed! c (public p "recursive-link"))
-    (unless (string=? (first-line (● (command c "id" (list "-u") "/" "") stdout)) "0")
+    (unless (= (first-line (● (command c "id" (list "-u") "/" "") stdout)) "0")
       (succeeded (command c "chmod" (list "0" (public p "nested")) "/" "") "chmod")
       (let ((ran (page p)))
         (succeeded (command c "chmod" (list "755" (public p "nested")) "/" "") "chmod")
@@ -182,14 +182,14 @@
 (define (member-of (json Json) (name String)) (→ (Option Json))
   (match json
     ((Json-Object members)
-     (match (find (lambda (member) (string=? (● member first) name)) members)
+     (match (find (lambda (member) (= (● member first) name)) members)
        ((Some found) (Some (● found second)))
        ((None) (None))))
     (_ (None))))
 
 (define (string-member? (json Json) (name String) (wanted String)) (→ Bool)
   (match (member-of json name)
-    ((Some (Json-String value)) (string=? value wanted))
+    ((Some (Json-String value)) (= value wanted))
     (_ #f)))
 
 (define (some? (value (Option Json))) (→ Bool)

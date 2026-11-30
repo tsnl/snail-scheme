@@ -35,7 +35,7 @@
                  (cell-text (● (● wire to) cell))))
 
 (define (cell-text (cell Cell)) (→ String)
-  (string-append (show (● cell x)) "," (show (● cell y))))
+  (string-append (repr (● cell x)) "," (repr (● cell y))))
 
 (define (report-wires (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
   (write-line out (string-append "wires "
@@ -44,17 +44,17 @@
 
 (define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
   (write-line out (string-append "tick "
-                                 (show (● world tick))
+                                 (repr (● world tick))
                                  ", produced "
-                                 (show (● (● world ledger) produced))
-                                 ", wires " (show (length (● (● world network) wires)))
-                                 ", visible " (show (visible-count world)) ": "
+                                 (repr (● (● world ledger) produced))
+                                 ", wires " (repr (length (● (● world network) wires)))
+                                 ", visible " (repr (visible-count world)) ": "
                                  (string-join (map (lambda (b)
                                                      (string-append (kind-name (● b kind))
                                                                     " "
-                                                                    (show (● (● b cell) x))
+                                                                    (repr (● (● b cell) x))
                                                                     ","
-                                                                    (show (● (● b cell) y))
+                                                                    (repr (● (● b cell) y))
                                                                     (cond
                                                                      ((not (built? b))
                                                                       " unfinished")

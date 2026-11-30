@@ -35,7 +35,7 @@
                     (let ((g (screen-group gpu "compositor/input" (● c pipeline)
                                            (list (Texture-Entry 0 source)
                                                  (Sampler-Entry 1 (● c sampler))))))
-                      (set! (● c bound) (Some (new Pair (first source) (second g)))) g))))
+                      (set! (● c bound) (Some (Pair source g))) g))))
         (match (● c bound)
           ((Some (Pair view group)) (if (= (gpu-handle-id source) (gpu-handle-id view)) group
                                         (begin ((● gpu destroy) (Bind-Group-Object group)) (bind))))

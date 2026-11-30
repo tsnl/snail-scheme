@@ -39,15 +39,15 @@
 
 (define (update (dom Dom) (model Model) (message Msg)) (→ (Pair Model (List (Command Msg))))
   (match message
-    ((Begin) (new Pair (first model) (second (list began))))
-    ((Typed text) (new Pair (first (Model-text-set model text)) (second (Nil))))
-    ((Indent) (new Pair (first model) (second (list (lambda () (indent dom))))))
-    ((Late) (new Pair (first model) (second (list (lambda () (late dom))))))
-    ((Ask) (new Pair (first model) (second (list (lambda () (ask dom))))))
-    ((Hide) (new Pair (first (Model-shown-set model #f)) (second (list (lambda () (missing dom))))))
-    ((Save) (new Pair (first (logged model "saved")) (second (Nil))))
-    ((Online) (new Pair (first (logged model "online")) (second (Nil))))
-    ((Done what) (new Pair (first (logged model what)) (second (Nil))))))
+    ((Begin) (Pair model (list began)))
+    ((Typed text) (Pair (Model-text-set model text) (Nil)))
+    ((Indent) (Pair model (list (lambda () (indent dom)))))
+    ((Late) (Pair model (list (lambda () (late dom)))))
+    ((Ask) (Pair model (list (lambda () (ask dom)))))
+    ((Hide) (Pair (Model-shown-set model #f) (list (lambda () (missing dom)))))
+    ((Save) (Pair (logged model "saved") (Nil)))
+    ((Online) (Pair (logged model "online") (Nil)))
+    ((Done what) (Pair (logged model what) (Nil)))))
 
 (define (logged (model Model) (what String)) (→ Model)
   (Model-log-set model (append (● model log) (list what))))
@@ -61,11 +61,11 @@
        (Done (string-append "indented: "
                             (if took "taken" "refused")
                             ", selection "
-                            (show (● ((● dom selection-range) node) first))
+                            (repr (● ((● dom selection-range) node) first))
                             "-"
-                            (show (● ((● dom selection-range) node) second))
+                            (repr (● ((● dom selection-range) node) second))
                             ", line height "
-                            (show (● ((● dom measure) node) line-height))))))
+                            (repr (● ((● dom measure) node) line-height))))))
     ((None) (Done "no field"))))
 
 (define (late (dom Dom)) (→ Msg)
@@ -77,7 +77,7 @@
        (Done (string-append "late: "
                             (if took "taken" "refused")
                             ", value "
-                            (show (string-length ((● dom string-property) node "value")))))))
+                            (repr (string-length ((● dom string-property) node "value")))))))
     ((None) (Done "no field"))))
 
 (define (ask (dom Dom)) (→ Msg)

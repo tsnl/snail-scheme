@@ -25,7 +25,7 @@
           (map (lambda (name) (string-append "property float " name))
                (concatenate
                 (list (list "x" "y" "z" "nx" "ny" "nz" "f_dc_0" "f_dc_1" "f_dc_2")
-                      (map (lambda (k) (string-append "f_rest_" (show k))) (iota 9))
+                      (map (lambda (k) (string-append "f_rest_" (repr k))) (iota 9))
                       (list "opacity"
                             "scale_0"
                             "scale_1"
@@ -54,7 +54,7 @@
   (result-let* ((_ (let ((g (cloud-gaussian cloud 1))
                          (text (lambda (xs) (string-join (map f32-text xs) " "))))
                      (result-let* ((_ (write-line out
-                                                  (string-append "count: " (show (● cloud count)))))
+                                                  (string-append "count: " (repr (● cloud count)))))
                                    (_ (write-line out
                                                   (string-append "position: "
                                                                  (text (list (● g position x)
@@ -68,7 +68,7 @@
                                                                                   " "))))
                                    (_ (write-line out
                                                   (string-append "transform: "
-                                                                 (show (● g transform)))))
+                                                                 (repr (● g transform)))))
                                    (_ (write-line out
                                                   (string-append "rotation: "
                                                                  (text (list (● g rotation x)
@@ -131,7 +131,7 @@
 (define (written (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((file (write-ply (trained))))
     (result-let* ((_ (write-line out
-                                 (string-append "written: " (show (array-length file)) " bytes"))))
+                                 (string-append "written: " (repr (array-length file)) " bytes"))))
       (match (read-ply file 3) ((Ok cloud) (result-let* ((_ (show-cloud out cloud)))
                                              (write-line out (string-append "degree 3, red: "
                                                                             (string-join

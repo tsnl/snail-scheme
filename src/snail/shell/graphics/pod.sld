@@ -114,7 +114,7 @@
                     (align align)
                     (format (None))
                     (fields placed)
-                    (structs (append (delete-duplicates string=?
+                    (structs (append (delete-duplicates =
                                                         (concatenate
                                                          (map
                                                           (lambda (field) (● field layout structs))
@@ -156,15 +156,15 @@
     ;; `Splat-Camera` as `SplatCamera`, and spells a field's hyphens as
     ;; underscores, `scene-time` as `scene_time`.
     (define (wgsl-struct-name (name String)) (→ String)
-      (list->string (filter (lambda (c) (not (char=? c #\-))) (string->list name))))
+      (list->string (filter (lambda (c) (not (= c #\-))) (string->list name))))
 
     (define (wgsl-name (name String)) (→ String)
-      (list->string (map (lambda (c) (if (char=? c #\-) #\_ c)) (string->list name))))
+      (list->string (map (lambda (c) (if (= c #\-) #\_ c)) (string->list name))))
 
     ;; A derived field: its label and the layout of its type.
 
     (define (field-layout (name String) (shape (Shape F))) (→ (Pair String Layout)) (∀ (F))
-      (new Pair (first name) (second (● shape layout))))
+      (Pair name (● shape layout)))
 
     ;; Each field at the next multiple of its alignment.
 

@@ -11,7 +11,7 @@
  (snail shell compiler sha256))
 
 (define (digest (out Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
-  (write-line out (string-append (show (array-length bytes)) " " (bytes->hex (sha256 bytes)))))
+  (write-line out (string-append (repr (array-length bytes)) " " (bytes->hex (sha256 bytes)))))
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (digest out (string->utf8 "")))

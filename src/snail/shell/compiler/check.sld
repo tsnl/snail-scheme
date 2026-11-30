@@ -125,13 +125,13 @@
 
     (define (fresh-identity (ck Checker)) (→ (Pair I64 Checker))
       (let ((id (+ (● ck counter) 1)))
-        (new Pair (first id) (second (Checker-counter-set ck id)))))
+        (Pair id (Checker-counter-set ck id))))
 
     ;; ---- Metavariables and unification ----
 
     (define (fresh-meta (ck Checker)) (→ (Pair Type Checker))
       (threading ck ((id (fresh-identity)))
-                 (new Pair (first (T-Var id)) (second ck))))
+                 (Pair (T-Var id) ck)))
 
     (define (meta? (type Type)) (→ Bool)
       (match type
@@ -172,7 +172,7 @@
 
     (define (unify? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
       (let ((a (prune (solution ck) a)) (b (prune (solution ck) b)))
-        (cond ((same-meta? a b) (new Pair (first #t) (second ck)))
+        (cond ((same-meta? a b) (Pair #t ck))
               ((meta? a) (bind? ck a b))
               ((meta? b) (bind? ck b a))
               (else (unify-structure? ck a b)))))
@@ -183,28 +183,28 @@
                        (if (● done first)
                            (unify? (● done second) (● pair first) (● pair second))
                            done))
-                     (new Pair (first #t) (second ck)) (zip as bs))
-          (new Pair (first #f) (second ck))))
+                     (Pair #t ck) (zip as bs))
+          (Pair #f ck)))
 
     (define (unify-structure? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
       (match a
         ((T-Con name args)
          (match b
            ((T-Con other others)
-            (if (string=? name other)
+            (if (= name other)
                 (unify-all? ck args others)
-                (new Pair (first #f) (second ck))))
-           (_ (new Pair (first #f) (second ck)))))
+                (Pair #f ck)))
+           (_ (Pair #f ck))))
         ((T-Fun params result)
          (match b
            ((T-Fun others other-result)
             (unify-function? ck params result others other-result))
-           (_ (new Pair (first #f) (second ck)))))
+           (_ (Pair #f ck))))
         ((T-Rigid name)
          (match b
-           ((T-Rigid other) (new Pair (first (string=? name other)) (second ck)))
-           (_ (new Pair (first #f) (second ck)))))
-        (_ (new Pair (first #f) (second ck)))))
+           ((T-Rigid other) (Pair (= name other) ck))
+           (_ (Pair #f ck))))
+        (_ (Pair #f ck))))
 
     ;; Parameters, then the result, stopping at the first disagreement.
 
@@ -216,13 +216,13 @@
       (→ (Pair Bool Checker))
       (threading ck ((parameters (unify-all? params others)))
                  (if (not parameters)
-                     (new Pair (first #f) (second ck))
+                     (Pair #f ck)
                      (unify? ck result other-result))))
 
     (define (bind? (ck Checker) (meta Type) (type Type)) (→ (Pair Bool Checker))
       (if (occurs? (solution ck) meta type)
-          (new Pair (first #f) (second ck))
-          (new Pair (first #t) (second (bind-solved ck meta type)))))
+          (Pair #f ck)
+          (Pair #t (bind-solved ck meta type))))
 
     (define (occurs? (solution Solution) (meta Type) (type Type)) (→ Bool)
       (let ((type (prune solution type)))
@@ -243,7 +243,7 @@
       (threading ck ((hole (fresh-identity))
                      (then
                       (want (Want-Class constraint hole (● ck givens) loc))))
-                 (new Pair (first (Ev-Hole hole)) (second ck))))
+                 (Pair (Ev-Hole hole) ck)))
 
     ;; A use of a variable: its type, the types its quantified variables
     ;; took, and the evidence for its constraints.
@@ -260,12 +260,10 @@
                      (evidence (each (lambda (ck constraint)
                                        (want-class ck (substitute-constraint metas constraint) loc))
                                      (● scheme constraints))))
-                 (new Pair
-                   (first (new Instantiated
-                            (type (substitute metas (● scheme type)))
-                            (types (map (lambda (record) (● record second)) metas))
-                            (evidence evidence)))
-                   (second ck))))
+                 (Pair (new Instantiated
+                         (type (substitute metas (● scheme type)))
+                         (types (map (lambda (record) (● record second)) metas))
+                         (evidence evidence)) ck)))
 
     ;; A fresh metavariable per quantified variable, in order.
 
@@ -273,7 +271,7 @@
       (each ck
             (lambda (ck var)
               (threading ck ((meta (fresh-meta)))
-                         (new Pair (first (new Pair (first var) (second meta))) (second ck))))
+                         (Pair (Pair var meta) ck)))
             vars))
 
     (define (global-scheme (program Program) (name String)) (→ (Option Scheme))
@@ -296,9 +294,7 @@
       (→ (Pair Instantiated Checker))
       (match (table-ref (● ck locals) name)
         ((Some local)
-         (new Pair
-           (first (new Instantiated (type local) (types (Nil)) (evidence (Nil))))
-           (second ck)))
+         (Pair (new Instantiated (type local) (types (Nil)) (evidence (Nil))) ck))
         ((None)
          (match (global-scheme (● ck program) name)
            ((Some scheme) (instantiate ck scheme loc))
@@ -308,33 +304,26 @@
 
     (define (literal-type (ck Checker) (value Datum) (loc Loc)) (→ (Pair Type Checker))
       (match value
-        ((D-Bool _) (new Pair (first (T-Con "Bool" (Nil))) (second ck)))
-        ((D-Char _) (new Pair (first (T-Con "Char" (Nil))) (second ck)))
-        ((D-String _) (new Pair (first (T-Con "String" (Nil))) (second ck)))
-        ((D-Bytes _) (new Pair (first (T-Con "Array" (list (T-Con "U8" (Nil))))) (second ck)))
-        ((D-Unit) (new Pair (first (T-Con "Unit" (Nil))) (second ck)))
-        ((D-Constants element _)
-         (new Pair
-           (first (T-Con "Constant-Array" (list (T-Con element (Nil)))))
-           (second ck)))
+        ((D-Bool _) (Pair (T-Con "Bool" (Nil)) ck))
+        ((D-Char _) (Pair (T-Con "Char" (Nil)) ck))
+        ((D-String _) (Pair (T-Con "String" (Nil)) ck))
+        ((D-Bytes _) (Pair (T-Con "Array" (list (T-Con "U8" (Nil)))) ck))
+        ((D-Unit) (Pair (T-Con "Unit" (Nil)) ck))
         (_ (threading ck ((type (fresh-meta))
                           (then (want (Want-Literal value type loc))))
-                      (new Pair (first type) (second ck))))))
+                      (Pair type ck)))))
 
     (define (infer (ck Checker) (expr Expr)) (→ (Pair Expr Checker))
       (let ((loc (● expr loc)))
         (match (● expr term)
           ((Lit value)
            (threading ck ((type (literal-type value loc)))
-                      (new Pair
-                        (first (new Expr (term (Lit value)) (type type) (loc loc)))
-                        (second ck))))
+                      (Pair (new Expr (term (Lit value)) (type type) (loc loc)) ck)))
           ((Var name _ _)
            (threading ck ((use (variable-type name loc)))
-                      (new Pair (first (new Expr (term (Var name (● use types) (● use evidence)))
-                                            (type (● use type))
-                                            (loc loc)))
-                           (second ck))))
+                      (Pair (new Expr (term (Var name (● use types) (● use evidence)))
+                                 (type (● use type))
+                                 (loc loc)) ck)))
           ((Lambda params body) (infer-lambda ck params body loc))
           ((App callee args) (infer-app ck callee args loc (None)))
           ((New callee fields) (infer-new ck callee fields loc (None)))
@@ -350,25 +339,21 @@
                           (then (unify (● consequent type)
                                        (● alternative type)
                                        (● alternative loc))))
-                      (new Pair
-                        (first (new Expr
-                                 (term (If test consequent alternative))
-                                 (type (● consequent type))
-                                 (loc loc)))
-                        (second ck))))
+                      (Pair (new Expr
+                              (term (If test consequent alternative))
+                              (type (● consequent type))
+                              (loc loc)) ck)))
           ((Yield-Let _ _ _) (panic "internal error: yield point before preparation"))
           ((Let name value body) (infer-let ck name value body loc))
           ((Seq first rest)
            (threading ck ((first (infer first))
                           (rest (infer rest)))
-                      (new Pair
-                        (first (new Expr (term (Seq first rest)) (type (● rest type)) (loc loc)))
-                        (second ck))))
+                      (Pair (new Expr (term (Seq first rest)) (type (● rest type)) (loc loc)) ck)))
           ((Match scrutinee clauses) (infer-match ck scrutinee clauses loc))
           ((Ann inner type)
            (threading ck ((inner (check-value inner type))
                           (then (unify type (● inner type) loc)))
-                      (new Pair (first inner) (second ck)))))))
+                      (Pair inner ck))))))
 
     (define (infer-lambda (ck Checker)
                           (params (List String))
@@ -378,12 +363,10 @@
       (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
                      (body (within (lambda (inner)
                                      (infer (bind-locals inner params types) body)))))
-                 (new Pair
-                   (first (new Expr
-                            (term (Lambda params body))
-                            (type (T-Fun types (● body type)))
-                            (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr
+                         (term (Lambda params body))
+                         (type (T-Fun types (● body type)))
+                         (loc loc)) ck)))
 
     ;; A sub-check that may change the scope, resumed in this checker's:
     ;; everything it learns flows back, and only its scope is discarded.
@@ -392,14 +375,14 @@
       (→ (Pair A Checker))
       (∀ (A))
       (match (check ck)
-        ((Pair value done) (new Pair (first value) (second (resumed ck done))))))
+        ((Pair value done) (Pair value (resumed ck done)))))
 
     ;; Checks an expression against a known type: a lambda's parameters and
     ;; result come from the type; anything else is inferred.
 
     (define (check-value (ck Checker) (expr Expr) (type Type))
       (→ (Pair Expr Checker))
-      (match (new Pair (first (● expr term)) (second (prune (solution ck) type)))
+      (match (Pair (● expr term) (prune (solution ck) type))
         ((Pair (New callee fields) _)
          (infer-new ck callee fields (● expr loc) (Some type)))
         ((Pair (App callee args) _)
@@ -408,12 +391,10 @@
          (threading ck ((test (check-result test (T-Con "Bool" (Nil))))
                         (consequent (check-result consequent type))
                         (alternative (check-result alternative type)))
-                    (new Pair
-                      (first (new Expr
-                               (term (If test consequent alternative))
-                               (type type)
-                               (loc (● expr loc))))
-                      (second ck))))
+                    (Pair (new Expr
+                            (term (If test consequent alternative))
+                            (type type)
+                            (loc (● expr loc))) ck)))
         ((Pair (Let name value body) _)
          (threading ck ((local (local-placeholder value))
                         (value (infer-let-value name local value))
@@ -422,14 +403,11 @@
                                         (check-result (bind-local inner name local)
                                                       body
                                                       type)))))
-                    (new Pair
-                      (first (new Expr (term (Let name value body)) (type type) (loc (● expr loc))))
-                      (second ck))))
+                    (Pair (new Expr (term (Let name value body)) (type type) (loc (● expr loc)))
+                          ck)))
         ((Pair (Seq first rest) _)
          (threading ck ((first (infer first)) (rest (check-result rest type)))
-                    (new Pair
-                      (first (new Expr (term (Seq first rest)) (type type) (loc (● expr loc))))
-                      (second ck))))
+                    (Pair (new Expr (term (Seq first rest)) (type type) (loc (● expr loc))) ck)))
         ((Pair (Match scrutinee clauses) _)
          (infer-match-at ck scrutinee clauses type (● expr loc)))
         ((Pair (Lambda params body) (T-Fun param-types result))
@@ -444,7 +422,7 @@
       (→ (Pair Expr Checker))
       (threading ck ((expr (check-value expr type))
                      (then (unify type (● expr type) (● expr loc))))
-                 (new Pair (first expr) (second ck))))
+                 (Pair expr ck)))
 
     ;; A lambda checked against its type, which gives its parameters' types
     ;; and its body's.
@@ -457,9 +435,7 @@
                                      (check-result (bind-locals inner params param-types)
                                                    body
                                                    result)))))
-                 (new Pair
-                   (first (new Expr (term (Lambda params body)) (type type) (loc (● expr loc))))
-                   (second ck))))
+                 (Pair (new Expr (term (Lambda params body)) (type type) (loc (● expr loc))) ck)))
 
     (define (infer-app (ck Checker)
                        (callee Expr)
@@ -473,9 +449,7 @@
                      (result (fresh-meta))
                      (then (unify-call (● callee type) args result loc))
                      (then (improve-types)))
-                 (new Pair
-                   (first (new Expr (term (App callee args)) (type result) (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr (term (App callee args)) (type result) (loc loc)) ck)))
 
     ;; Check each initializer with its declared field type, including the
     ;; expected record's generic arguments. Only evaluation order is novel;
@@ -490,16 +464,14 @@
                                                    (check-initializer ck field params))
                                                  fields))
                                    (then (improve-types)))
-                               (new Pair (first (lower-new callee fields result loc)) (second ck))))
+                               (Pair (lower-new callee fields result loc) ck)))
                    (_ (panic "internal error: record constructor is not a function")))))
 
     (define (check-initializer (ck Checker) (field Initializer) (params (List Type)))
       (→ (Pair Initializer Checker))
       (threading ck ((value (check-result (● field value) (list-ref params (● field slot)))))
-                 (new Pair
-                   (first
-                    (new Initializer (slot (● field slot)) (name (● field name)) (value value)))
-                   (second ck))))
+                 (Pair (new Initializer (slot (● field slot)) (name (● field name)) (value value))
+                       ck)))
 
     ;; Ordinary calls already evaluate arguments once, from left to right.
     ;; Bind only when placement order differs from that evaluation order.
@@ -528,10 +500,10 @@
 
     (define (result-context (ck Checker) (callee Expr) (expected (Option Type)) (loc Loc))
       (→ Checker)
-      (match (new Pair (first (prune (solution ck) (● callee type))) (second expected))
+      (match (Pair (prune (solution ck) (● callee type)) expected)
         ((Pair (T-Fun _ (T-Con result args)) (Some type))
          (match (prune (solution ck) type)
-           ((T-Con target _) (if (string=? target result)
+           ((T-Con target _) (if (= target result)
                                  (unify ck type (T-Con result args) loc) ck))
            (_ ck)))
         (_ ck)))
@@ -583,9 +555,7 @@
                      (value (infer-let-value name type value))
                      (then (unify type (● value type) (● value loc)))
                      (body (within (lambda (inner) (infer (bind-local inner name type) body)))))
-                 (new Pair
-                   (first (new Expr (term (Let name value body)) (type (● body type)) (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr (term (Let name value body)) (type (● body type)) (loc loc)) ck)))
 
     ;; Reserve a lambda's identity before checking recursive references.
     ;; Captures are resolved in the outer scope, never including itself.
@@ -593,11 +563,11 @@
     (define (local-placeholder (ck Checker) (value Expr)) (→ (Pair Type Checker))
       (match (● value term)
         ((Ann inner type)
-         (if (local-function? inner) (new Pair (first type) (second ck)) (fresh-meta ck)))
+         (if (local-function? inner) (Pair type ck) (fresh-meta ck)))
         ((Lambda params _)
          (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
                         (result (fresh-meta)))
-                    (new Pair (first (T-Fun types result)) (second ck))))
+                    (Pair (T-Fun types result) ck)))
         (_ (fresh-meta ck))))
 
     ;; A `let`'s own name is visible in its value only when the value is a
@@ -634,9 +604,7 @@
                  (if (null? clauses)
                      (check-empty-match ck (● scrutinee type) loc)
                      (check-coverage ck (map (lambda (record) (● record pattern)) clauses) loc))
-                 (new Pair
-                   (first (new Expr (term (Match scrutinee clauses)) (type result) (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr (term (Match scrutinee clauses)) (type result) (loc loc)) ck)))
 
     ;; A match with no clauses is exhaustive only on a type with no cases,
     ;; which has no value to reach it with.
@@ -666,9 +634,7 @@
                   (threading ck
                              ((pattern (check-pattern (● clause pattern) scrutinee-type body-loc))
                               (body (check-result (● clause body) result)))
-                             (new Pair
-                               (first (new Clause (pattern pattern) (body body)))
-                               (second ck)))))))
+                             (Pair (new Clause (pattern pattern) (body body)) ck))))))
 
     ;; ---- Patterns ----
 
@@ -679,12 +645,12 @@
     (define (check-pattern (ck Checker) (pattern Pattern) (type Type) (loc Loc))
       (→ (Pair Pattern Checker))
       (match pattern
-        ((P-Wild _) (new Pair (first (P-Wild type)) (second ck)))
-        ((P-Var name _) (new Pair (first (P-Var name type)) (second (bind-local ck name type))))
+        ((P-Wild _) (Pair (P-Wild type) ck))
+        ((P-Var name _) (Pair (P-Var name type) (bind-local ck name type)))
         ((P-Lit value _)
          (threading ck ((literal (literal-type value loc))
                         (then (unify type literal loc)))
-                    (new Pair (first (P-Lit value type)) (second ck))))
+                    (Pair (P-Lit value type) ck)))
         ((P-Con constructor args _)
          (match (program-value (● ck program) constructor)
            ((Some (Constructor _ scheme))
@@ -704,7 +670,7 @@
                                                                       (● pair second)
                                                                       loc))
                                                      (zip args fields))))
-                                     (new Pair (first (P-Con constructor args type)) (second ck))))
+                                     (Pair (P-Con constructor args type) ck)))
                          (_ (panic "internal error: a constructor is a function")))))
            (_
             (compile-error loc (string-append "not a constructor: " (short-name constructor))))))))
@@ -743,7 +709,7 @@
 
     (define (head=? (a Head) (b Head)) (→ Bool)
       (match a
-        ((H-Con name _) (match b ((H-Con other _) (string=? name other)) (_ #f)))
+        ((H-Con name _) (match b ((H-Con other _) (= name other)) (_ #f)))
         ((H-Lit value) (match b ((H-Lit other) (datum=? value other)) (_ #f)))))
 
     (define (head-arity (head Head)) (→ I64)
@@ -828,12 +794,10 @@
       (→ (Pair Expr Checker))
       (threading ck ((record (infer record))
                      (projection (select-field record label loc)))
-                 (new Pair
-                   (first (new Expr
-                            (term (Field-Read record label (Some (● projection hole))))
-                            (type (● projection result))
-                            (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr
+                         (term (Field-Read record label (Some (● projection hole))))
+                         (type (● projection result))
+                         (loc loc)) ck)))
 
     ;; A write checks its value against the field's type.
 
@@ -846,12 +810,10 @@
       (threading ck ((record (infer record))
                      (projection (select-field record label loc))
                      (value (check-result value (● projection result))))
-                 (new Pair
-                   (first (new Expr
-                            (term (Field-Write record label value (Some (● projection hole))))
-                            (type (T-Con "Unit" (Nil)))
-                            (loc loc)))
-                   (second ck))))
+                 (Pair (new Expr
+                         (term (Field-Write record label value (Some (● projection hole))))
+                         (type (T-Con "Unit" (Nil)))
+                         (loc loc)) ck)))
 
     (define (select-field (ck Checker) (record Expr) (label String) (loc Loc))
       (→ (Pair Projection Checker))
@@ -863,9 +825,7 @@
                                      (result result)
                                      (hole hole)
                                      (loc loc))))
-                   (new Pair
-                     (first projection)
-                     (second (improve-types (wait-for-field ck projection)))))))
+                   (Pair projection (improve-types (wait-for-field ck projection))))))
 
     ;; Until its receiver's type is known, a selection waits; once it reads
     ;; its field, it is ordinary inference and keeps nothing.
@@ -917,7 +877,7 @@
                           ((None)
                            (compile-error loc
                                           "field selection requires a record; match an enum's cases")))))
-              (match (list-index (lambda (field) (string=? label (● field name))) (● case fields))
+              (match (list-index (lambda (field) (= label (● field name))) (● case fields))
                 ((Some index)
                  (Some (new Slot
                          (case case)
@@ -997,7 +957,7 @@
            (("I32") (and (<= -2147483648 n) (<= n 2147483647)))
            (("I64" "F32" "F64") #t)
            (else #f)))
-        ((D-Float _) (or (string=? type "F32") (string=? type "F64")))
+        ((D-Float _) (or (= type "F32") (= type "F64")))
         (_ #f)))
 
     (define (solve-class (ck Checker)
@@ -1042,13 +1002,13 @@
       (let ((types (map (lambda (type) (resolve-type (solution ck) type)) (● constraint types))))
         (if (any? (lambda (type) (has-meta? (solution ck) type)) types) (None)
             (match (given-evidence (● constraint class) types givens)
-              ((Some evidence) (Some (new Pair (first evidence) (second ck))))
+              ((Some evidence) (Some (Pair evidence ck)))
               ((None) (Some (instance-evidence ck (● constraint class) types givens loc)))))))
 
     (define (given-evidence (class String) (types (List Type)) (givens (List Constraint)))
       (→ (Option Evidence))
       (match (list-index (lambda (given)
-                           (and (string=? class (● given class))
+                           (and (= class (● given class))
                                 (types=? types (● given types))))
                          givens)
         ((Some index) (Some (Ev-Param index)))
@@ -1073,14 +1033,13 @@
                                               loc))
                       (● instance requires))
            ((Pair subs inner)
-            (new Pair
-              (first (Ev-Instance (● instance name) (applied-types instance bindings) subs))
-              (second (Checker-resolving-set inner (● ck resolving)))))))))
+            (Pair (Ev-Instance (● instance name) (applied-types instance bindings) subs)
+                  (Checker-resolving-set inner (● ck resolving))))))))
 
     (define (enter-instance (ck Checker) (goal Constraint) (loc Loc)) (→ Checker)
       (when (or (>= (length (● ck resolving)) 128)
                 (any? (lambda (other)
-                        (and (string=? (● goal class) (● other class))
+                        (and (= (● goal class) (● other class))
                              (types=? (● goal types) (● other types))))
                       (● ck resolving)))
         (compile-error loc "instance requirements do not terminate"))
@@ -1098,7 +1057,7 @@
            (compile-error loc (string-append "no instance for " (constraint->string class types))))
           ((Cons instance rest)
            (match (match-types (● instance vars) (● instance types) types (Nil))
-             ((Some bindings) (new Pair (first instance) (second bindings)))
+             ((Some bindings) (Pair instance bindings))
              ((None) (loop rest)))))))
 
     ;; The types the head's match gave the instance's variables, in order.
@@ -1306,13 +1265,13 @@
     (define (check-entry (program Program) (name String) (start String) (loc Loc)) (→ Unit)
       (match (global-scheme program name)
         ((Some (Scheme (Nil) (Nil) (T-Fun params (T-Con "Unit" (Nil)))))
-         (when (and (string=? name start) (not (null? params)))
+         (when (and (= name start) (not (null? params)))
            (compile-error loc "main asks for capabilities, and this build has no target")))
         ;; A target's `finish` takes what a main of this kind answers.
         ((Some (Scheme (Nil)
                        (Nil)
                        (T-Fun _ (T-Con "snail.core.base:Result" (Cons (T-Con "Unit" (Nil)) _)))))
-         (when (string=? name start)
+         (when (= name start)
            (compile-error loc "main answers a Result, and this build has no target")))
         ((Some (Scheme (Nil) (Nil) _))
          (compile-error loc "main must be a function returning Unit or a Result of Unit"))

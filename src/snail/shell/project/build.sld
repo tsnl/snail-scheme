@@ -145,10 +145,10 @@
 
     (define (normalized (absolute String)) (→ String)
       (let ((parts (fold-left (lambda (kept part)
-                                (cond ((or (string=? part "") (string=? part ".")) kept)
-                                      ((string=? part "..") (match kept
-                                                              ((Cons _ rest) rest)
-                                                              ((Nil) (Nil))))
+                                (cond ((or (= part "") (= part ".")) kept)
+                                      ((= part "..") (match kept
+                                                       ((Cons _ rest) rest)
+                                                       ((Nil) (Nil))))
                                       (else (Cons part kept))))
                               (Nil)
                               (split-path absolute))))
@@ -221,7 +221,7 @@
 
     (define (script-public (fs Fs) (script Script)) (→ (Option String))
       (let* ((directory (directory-of (script-path script)))
-             (public (if (string=? directory "") "public" (string-append directory "/public"))))
+             (public (if (= directory "") "public" (string-append directory "/public"))))
         (if (file-exists? fs (string-append (● script workspace) "/" public))
             (Some public)
             (None))))
@@ -501,7 +501,8 @@
       (∀ (T))
       (let ((working (in-scratch builder (string-append "target-" (base-name name)))))
         (match (make-directories fs working)
-          ((Err error) (fail-build (string-append "cannot make " working ": " (show error))))
+          ((Err error)
+           (fail-build (string-append "cannot make " working ": " (file-error-message error))))
           ((Ok _) (let* ((result (work working)) (_ (remove-tree fs working)))
                     result)))))
 
@@ -516,9 +517,9 @@
     ;; instance as the GC program.
     (define runtime-features
       (→ (List (Pair String String)))
-      (list (new Pair (first "snail.shell.game.chassis") (second "rapier"))
-            (new Pair (first "snail.shell.text") (second "unicode"))
-            (new Pair (first "snail.shell.assembler") (second "assembler"))))
+      (list (Pair "snail.shell.game.chassis" "rapier")
+            (Pair "snail.shell.text" "unicode")
+            (Pair "snail.shell.assembler" "assembler")))
 
     ;; The plain and assembler-only runtimes are built with the command
     ;; line; any other set of features is built here, once, in a Cargo
@@ -627,7 +628,7 @@
     (define (place-links (fs Fs) (builder Builder) (directory String) (links (List Linked-File)))
       (→ Unit)
       (for-each (lambda (link) (place-link fs (workspace-store builder) directory link))
-                (delete-duplicates (lambda (a b) (string=? (● a digest) (● b digest))) links))
+                (delete-duplicates (lambda (a b) (= (● a digest) (● b digest))) links))
       (remember-digests fs builder links (base-name directory)))
 
     (define (place-link (fs Fs) (store String) (directory String) (link Linked-File)) (→ Unit)
@@ -663,9 +664,9 @@
     (define (catalog-member (root String) (file Linked-File)) (→ (Pair String Json))
       (let* ((path (● file path))
              (name (substring path (+ (string-length root) 1) (string-length path)))
-             (digest (new Pair (first "sha256") (second (Json-String (● file digest)))))
-             (size (new Pair (first "size") (second (Json-Integer (● file size))))))
-        (new Pair (first name) (second (Json-Object (list digest size))))))
+             (digest (Pair "sha256" (Json-String (● file digest))))
+             (size (Pair "size" (Json-Integer (● file size)))))
+        (Pair name (Json-Object (list digest size)))))
 
     (define (catalog-files (fs Fs) (known (Table Linked-File)) (directory String))
       (→ (List Linked-File))
@@ -678,8 +679,10 @@
                      ((Regular-File) (list (digested-file fs known path status)))
                      ((Directory) (catalog-files fs known path))
                      (_ (fail-build (string-append "resource must be a regular file: " path)))))
-                  ((Err why) (fail-build (string-append "cannot read " path ": " (show why)))))))
-            (list-sort string<? (directory-names fs directory)))))
+                  ((Err why)
+                   (fail-build
+                    (string-append "cannot read " path ": " (file-error-message why)))))))
+            (list-sort < (directory-names fs directory)))))
 
     ;; The digests of linked files the workspace's builds have read, in its
     ;; store at digests, a line a file: DIGEST SIZE MODIFIED PATH. A
@@ -712,7 +715,7 @@
             (fold-left (lambda (found char)
                          (match found
                            ((Cons piece rest)
-                            (if (char=? char separator)
+                            (if (= char separator)
                                 (Cons (Nil) found)
                                 (Cons (Cons char piece) rest)))
                            ((Nil) (Nil))))
@@ -757,7 +760,7 @@
       (and (match (string-index (● link path) #\newline) ((Some _) #f) ((None) #t))
            (match (table-ref table (● link path))
              ((Some known)
-              (not (and (string=? (● known digest) (● link digest))
+              (not (and (= (● known digest) (● link digest))
                         (= (● known size) (● link size))
                         (= (● known modified) (● link modified)))))
              ((None) #t))))
@@ -765,8 +768,8 @@
     (define (digests-text (table (Table Linked-File))) (→ String)
       (string-join (map (lambda (file)
                           (string-join (list (● file digest)
-                                             (show (● file size))
-                                             (show (● file modified))
+                                             (repr (● file size))
+                                             (repr (● file modified))
                                              (● file path))
                                        " "))
                         (table-values table))
@@ -797,12 +800,12 @@
 
     (define (failure-text (captured Captured) (exit Exit)) (→ String)
       (match (utf8->string (● captured stderr))
-        ((Ok stderr) (if (string=? stderr "") (how-it-ended exit) stderr))
+        ((Ok stderr) (if (= stderr "") (how-it-ended exit) stderr))
         ((Err _) (how-it-ended exit))))
 
     (define (how-it-ended (exit Exit)) (→ String)
       (match exit
-        ((Exited code) (string-append "exited with " (show code)))
+        ((Exited code) (string-append "exited with " (repr code)))
         ((Signaled name) (string-append "ended by " name))))
 
     ;; ---- Producers ----
@@ -945,27 +948,19 @@
     (define (node-manifest (fs Fs) (root String) (name String) (libraries (List String))) (→ Json)
       (let ((command (base-name name)))
         (Json-Object
-         (append (list (new Pair (first "name") (second (Json-String command)))
-                       (new Pair (first "private") (second (Json-Bool #t)))
-                       (new Pair
-                         (first "scripts")
-                         (second (Json-Object (list (new Pair
-                                                      (first "start")
-                                                      (second (Json-String "node main.mjs")))))))
-                       (new Pair
-                         (first "bin")
-                         (second (Json-Object (list (new Pair
-                                                      (first command)
-                                                      (second (Json-String "main.mjs"))))))))
+         (append (list (Pair "name" (Json-String command))
+                       (Pair "private" (Json-Bool #t))
+                       (Pair "scripts"
+                             (Json-Object (list (Pair "start" (Json-String "node main.mjs")))))
+                       (Pair "bin" (Json-Object (list (Pair command (Json-String "main.mjs"))))))
                  (if (member? "snail.runtime.gpu" libraries)
-                     (list (new Pair
-                             (first "dependencies")
-                             (second (Json-Object (map (lambda (package)
-                                                         (new Pair
-                                                           (first package)
-                                                           (second
-                                                            (pinned-version fs root package))))
-                                                       (list "webgpu" "@napi-rs/canvas"))))))
+                     (list (Pair "dependencies" (Json-Object (map (lambda (package)
+                                                                    (Pair package
+                                                                          (pinned-version fs
+                                                                                          root
+                                                                                          package)))
+                                                                  (list "webgpu"
+                                                                        "@napi-rs/canvas")))))
                      (Nil))))))
 
     ;; The version of `package` the repository's package.json pins, which
@@ -1016,7 +1011,7 @@
     ;; packaged host gets these declarations directly from its compiler.
     (define (blob-host-format) (→ String)
       (string-append "// Generated by the Snail Scheme builder from (snail shell compiler blob).\n"
-                     "export const blobPartSize = " (show blob-part-size) ";\n"
+                     "export const blobPartSize = " (repr blob-part-size) ";\n"
                      "export const blobPartsPrefix = '" blob-parts-prefix "';\n"))
 
     ;; The browser host's files, then the target's public tree, if it has
@@ -1071,7 +1066,7 @@
 
     (define (public-directory (fs Fs) (builder Builder) (text String)) (→ String)
       (begin
-        (when (or (string=? text ".") (string=? (first-component text) "build"))
+        (when (or (= text ".") (= (first-component text) "build"))
           (fail-build (string-append "public directory overlaps the build output: " text)))
         (fold-left (lambda (directory part)
                      (let ((next (string-append directory "/" part)))
@@ -1094,7 +1089,7 @@
                   (let ((from (string-append source "/" name)) (to (string-append output "/" name)))
                     (when (or (member? name reserved)
                               (exists? fs to)
-                              (string=? name ".snail-publish"))
+                              (= name ".snail-publish"))
                       (fail-build
                        (string-append "public file conflicts with a build artifact: " from)))
                     (match (status-kind fs from)
@@ -1103,7 +1098,8 @@
                       ((Some (Directory))
                        (match (make-directory fs to)
                          ((Err error)
-                          (fail-build (string-append "cannot make " to ": " (show error))))
+                          (fail-build
+                           (string-append "cannot make " to ": " (file-error-message error))))
                          ((Ok _) (copy-public fs from to (Nil)))))
                       ((Some (Regular-File))
                        (copy-into fs from to (string-append "cannot copy " from)))
@@ -1139,11 +1135,12 @@
 
     (define (fresh-directory (fs Fs) (stem String) (suffix String) (token I64))
       (→ String)
-      (let ((directory (string-append stem (show token) suffix)))
+      (let ((directory (string-append stem (repr token) suffix)))
         (match (make-directory fs directory)
           ((Ok _) directory)
           ((Err (Already-Exists)) (fresh-directory fs stem suffix (+ token 1)))
-          ((Err error) (fail-build (string-append "cannot make " directory ": " (show error)))))))
+          ((Err error)
+           (fail-build (string-append "cannot make " directory ": " (file-error-message error)))))))
 
     ;; An output is replaced only when it is a link to a generation beside
     ;; it whose marker names the target.
@@ -1160,7 +1157,7 @@
                                             ((None) #t))))
                           ((Err _) #f))
                         (kind-is? fs marker (Regular-File))
-                        (string=? (read-file fs marker) name))
+                        (= (read-file fs marker) name))
              (unmanaged output))))
         ((Some _) (unmanaged output))))
 
@@ -1202,7 +1199,7 @@
         ((Err _) (None))))
 
     (define (kind-is? (fs Fs) (path String) (kind File-Kind)) (→ Bool)
-      (match (new Pair (first (status-kind fs path)) (second kind))
+      (match (Pair (status-kind fs path) kind)
         ((Pair (Some (Regular-File)) (Regular-File)) #t)
         ((Pair (Some (Directory)) (Directory)) #t)
         ((Pair (Some (Symbolic-Link)) (Symbolic-Link)) #t)
@@ -1216,7 +1213,9 @@
     (define (directory-names (fs Fs) (path String)) (→ (List String))
       (match (list-directory fs path)
         ((Ok names) names)
-        ((Err error) (fail-build (string-append "cannot read directory " path ": " (show error))))))
+        ((Err error)
+         (fail-build
+          (string-append "cannot read directory " path ": " (file-error-message error))))))
 
     ;; Copies a file's bytes to `to`, making its directory first.
 
@@ -1231,7 +1230,7 @@
       (∀ (T))
       (match result
         ((Ok _) (unit))
-        ((Err error) (fail-build (string-append failure ": " (show error))))))
+        ((Err error) (fail-build (string-append failure ": " (file-error-message error))))))
 
     ;; ---- Text ----
 

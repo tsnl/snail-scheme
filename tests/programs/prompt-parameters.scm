@@ -40,21 +40,19 @@
   (+ x (paused "named")))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (display out (each add-one (list 1 2 3))))
+  (result-let* ((_ (write out (each add-one (list 1 2 3))))
                 (_ (newline out))
-                (_ (display out
-                            (resumed
-                             (lambda () (each (lambda (x) (+ x (paused "each"))) (list 1 2))))))
-                (_ (newline out))
-                (_
-                 (display out (resumed (lambda () (twice (lambda (x) (+ x (paused "twice"))) 1)))))
-                (_ (newline out))
-                (_ (display out (resumed (lambda () (forward pause-then-add 1)))))
-                (_ (newline out))
-                (_ (display out
-                            (resumed
-                             (lambda () ((● (hold (lambda (x) (+ x (paused "held")))) f) 5)))))
+                (_ (write out (resumed
+                               (lambda () (each (lambda (x) (+ x (paused "each"))) (list 1 2))))))
                 (_ (newline out))
                 (_
-                 (display out (resumed (lambda () ((later (lambda (x) (+ x (paused "later"))))))))))
+                 (write out (resumed (lambda () (twice (lambda (x) (+ x (paused "twice"))) 1)))))
+                (_ (newline out))
+                (_ (write out (resumed (lambda () (forward pause-then-add 1)))))
+                (_ (newline out))
+                (_ (write out (resumed
+                               (lambda () ((● (hold (lambda (x) (+ x (paused "held")))) f) 5)))))
+                (_ (newline out))
+                (_
+                 (write out (resumed (lambda () ((later (lambda (x) (+ x (paused "later"))))))))))
     (newline out)))

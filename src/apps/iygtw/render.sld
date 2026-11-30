@@ -308,7 +308,7 @@
       (api:create-directional-light! r "sun" (Some 1024))
       (for-each (lambda (id) (api:create-sky! r (sky-name id) (daylight-bytes id)) (unit))
                 (iota 4)))
-    (define (sky-name (id I64)) (→ String) (string-append "sky-" (show id)))
+    (define (sky-name (id I64)) (→ String) (string-append "sky-" (repr id)))
     (define (make-renderer (gpu Gpu) (renderer api:Renderer)
                            (valley Valley)
                            (village Bytes)
@@ -345,14 +345,15 @@
                                              (q (● old torso center)) (p (● f torso center))
                                              (at
                                               (xz (mix (● q x) (● p x) t) (mix (● q z) (● p z) t))))
-                                        (new Pair (first (body at (● b heading)))
-                                             (second (max 0.32
-                                                          (- (mix (● q y) (● p y) t)
-                                                             (ground-height (● r ground) at)))))))
-                                     (_ (new Pair
-                                          (first
-                                           (between-bodies (player-body before) (player-body s) t))
-                                          (second (mix 1.29 1.03 on-foot))))))
+                                        (Pair (body at (● b heading)) (max 0.32
+                                                                           (-
+                                                                            (mix (● q y) (● p y) t)
+                                                                            (ground-height
+                                                                             (● r ground)
+                                                                             at))))))
+                                     (_
+                                      (Pair (between-bodies (player-body before) (player-body s) t)
+                                            (mix 1.29 1.03 on-foot)))))
                           (cam (camera! r
                                         (● subject first) (● subject second) (● b heading) on-foot
                                         yaw

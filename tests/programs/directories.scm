@@ -13,8 +13,8 @@
 (define (answer (describe (Fn T → String)) (result (Result T File-Error))) (→ String) (∀ (T))
   (match result
     ((Ok value)
-     (let ((text (describe value))) (if (string=? text "") "ok" (string-append "ok " text))))
-    ((Err error) (string-append "error: " (show error)))))
+     (let ((text (describe value))) (if (= text "") "ok" (string-append "ok " text))))
+    ((Err error) (string-append "error: " (file-error-message error)))))
 
 (define (done (value Unit)) (→ String)
   "")
@@ -32,7 +32,7 @@
 (define (status-text (status File-Status)) (→ String)
   (match (● status kind)
     ((Directory) "directory")
-    (kind (string-append (kind-name kind) " of " (show (● status size)) " bytes, modified "
+    (kind (string-append (kind-name kind) " of " (repr (● status size)) " bytes, modified "
                          (if (> (● status modified) 0) "after" "before") " 1970"))))
 
 (define (names (entries (List String))) (→ String)
@@ -86,7 +86,7 @@
                                "rename"
                                (answer done
                                        (rename-file fs (at "a/four.txt") (at "a/renamed.txt")))))
-                    (_ (report out "old name exists" (show (file-exists? fs (at "a/four.txt")))))
+                    (_ (report out "old name exists" (repr (file-exists? fs (at "a/four.txt")))))
                     (_ (report out "new name reads" (read-file fs (at "a/renamed.txt"))))
                     (_ (report out "rename over an existing file"
                                (answer done (rename-file fs (at "a/renamed.txt") (at "a/B.txt")))))
@@ -151,7 +151,7 @@
                                  (answer (lambda (target) target)
                                          (read-symbolic-link fs (at "a/B.txt")))))
                       (_ (report out "remove the link" (answer done (remove-file fs (at "link")))))
-                      (_ (report out "its target remains" (show (file-exists? fs (at "a/B.txt")))))
+                      (_ (report out "its target remains" (repr (file-exists? fs (at "a/B.txt")))))
                       ;; ---- Hard links ----
                       (_ (report out
                                  "another name"
@@ -180,14 +180,14 @@
           (result-let* ((_
                          (report out "list root before" (answer names (list-directory fs (root)))))
                         (_ (report out "remove the tree" (answer done (remove-tree fs (root)))))
-                        (_ (report out "root exists" (show (file-exists? fs (root)))))
+                        (_ (report out "root exists" (repr (file-exists? fs (root)))))
                         (_
                          (report out "remove the tree again" (answer done (remove-tree fs (root)))))
                         ;; ---- Clock ----
                         (_ (let* ((first ((● clock monotonic-nanoseconds)))
                                   (second ((● clock monotonic-nanoseconds))))
-                             (report out "clock never runs back" (show (>= second first)))))
+                             (report out "clock never runs back" (repr (>= second first)))))
                         (_ (report out "a clock of the program's own"
-                                   (show ((● (new Clock (monotonic-nanoseconds (lambda () 42)))
+                                   (repr ((● (new Clock (monotonic-nanoseconds (lambda () 42)))
                                              monotonic-nanoseconds))))))
             (Ok (unit))))))))

@@ -50,8 +50,8 @@ because they would cost more than they give the programs `snail-scheme` runs tod
   annotates nothing and is inferred.
 - Classes have no superclasses, no associated types, and no
   higher-kinded parameters.
-- Wire TypeIds are 32 bits, and every record and enum value carries its
-  case's TypeId.
+- Wire TypeIds are 32 bits, and a value on the wire is written as its
+  case's TypeId, then its fields. A value in memory carries no TypeId.
 
 `snail-scheme` deliberately omits R7RS compatibility, `call/cc`, `dynamic-wind`,
 a dynamic numeric tower, source borrows, callable classes, `dyn`, `impl`,

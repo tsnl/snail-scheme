@@ -34,7 +34,7 @@
 ;; ANCHOR_END: constructors
 
 (define (describe (point Point)) (→ String)
-  (string-append (show (● point x)) "," (show (● point y))))
+  (string-append (repr (● point x)) "," (repr (● point y))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out (describe (corner))))
@@ -43,7 +43,7 @@
                 (_ (write-line out (describe (made-by Point))))
                 (_ (let ((size (Size 7 8)))
                      (set! (● size height) 9)
-                     (write-line out (show (+ (● size width) (● size height)))))))
+                     (write-line out (repr (+ (● size width) (● size height)))))))
     (match (unit-circle)
-      ((Circle center radius) (write-line out (string-append (describe center) " " (show radius))))
+      ((Circle center radius) (write-line out (string-append (describe center) " " (repr radius))))
       ((Empty) (write-line out "empty")))))

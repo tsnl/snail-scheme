@@ -213,7 +213,8 @@
       (→ Program)
       (let* ((targets (map (lambda (u) (● u first)) updates))
              (written (pinned-keys targets))
-             (_ (unless (= (length (delete-duplicates string=? (map param-label targets)))
+             (_ (unless (= (length
+                            (delete-duplicates (lambda (a b) (= a b)) (map param-label targets)))
                            (length targets))
                   (panic "tensor lower: two updates of one param")))
              (assignments (map (lambda (u) (prepare-update u written)) updates))
@@ -239,7 +240,7 @@
                  (in-place in-place))
                (zip (iota (length order)) order)))
              (sunk (fold-left (lambda (state view) (sink-built gpu state view))
-                              (new Pair (first built) (second (Nil)))
+                              (Pair built (Nil))
                               sinks))
              (done
               (fold-left (lambda (b u)
@@ -338,10 +339,9 @@
       (● (fold-left (lambda (seen v)
                       (if (table-contains? (● seen second) (● v node key))
                           seen
-                          (new Pair
-                            (first (Cons v (● seen first)))
-                            (second (table-set (● seen second) (● v node key) #t)))))
-                    (new Pair (first (Nil)) (second (empty-table)))
+                          (Pair (Cons v (● seen first))
+                                (table-set (● seen second) (● v node key) #t))))
+                    (Pair (Nil) (empty-table))
                     views)
          first))
 
@@ -357,14 +357,12 @@
 
     ;; A buffer of `size` bytes: a free one from the pool, or a new one.
     (define (taken (gpu Gpu) (b Build) (label String) (size I64)) (→ (Pair Build Gpu-Buffer))
-      (match (table-ref (● b pool) (show size))
+      (match (table-ref (● b pool) (repr size))
         ((Some (Cons buffer rest))
-         (new Pair
-           (first (Build-pool-set b (table-set (● b pool) (show size) rest)))
-           (second buffer)))
+         (Pair (Build-pool-set b (table-set (● b pool) (repr size) rest)) buffer))
         (_
          (let ((buffer (new-buffer gpu (string-append (● b label) "/" label) size)))
-           (new Pair (first (made-buffer b "scratch" buffer size)) (second buffer))))))
+           (Pair (made-buffer b "scratch" buffer size) buffer)))))
 
     (define (owned (b Build) (object Gpu-Object)) (→ Build)
       (Build-objects-set b (Cons object (● b objects))))
@@ -376,10 +374,10 @@
                       (Cons (new Made (use use) (size size) (buffer buffer)) (● b made))))
 
     (define (given-back (b Build) (size I64) (buffer Gpu-Buffer)) (→ Build)
-      (let ((free (match (table-ref (● b pool) (show size))
+      (let ((free (match (table-ref (● b pool) (repr size))
                     ((Some free) free)
                     ((None) (Nil)))))
-        (Build-pool-set b (table-set (● b pool) (show size) (Cons buffer free)))))
+        (Build-pool-set b (table-set (● b pool) (repr size) (Cons buffer free)))))
 
     (define (released-node (b Build) (n Node)) (→ Build)
       (fold-left (lambda (b port) (given-back b (bytes-of port) (buffer-of b n (● port name))))
@@ -415,11 +413,11 @@
       (match (table-ref (● b given) name)
         ((Some binding)
          (if (= (bytes-of (● binding port)) (bytes-of port))
-             (new Pair (first b) (second (● binding buffer)))
+             (Pair b (● binding buffer))
              (panic (string-append "tensor lower: given param " name " has another size"))))
         ((None)
          (let ((buffer (new-buffer gpu (string-append (● b label) "/" name) (bytes-of port))))
-           (new Pair (first (made-buffer b "param" buffer (bytes-of port))) (second buffer))))))
+           (Pair (made-buffer b "param" buffer (bytes-of port)) buffer)))))
 
     (define (buffer-set (b Build) (key String) (buffer Gpu-Buffer)) (→ Build)
       (Build-buffers-set b (table-set (● b buffers) key buffer)))
@@ -480,7 +478,7 @@
       (→ (Pair Build Gpu-Compute-Pipeline))
       (let ((key (string-append entry "#" code)))
         (match (table-ref (● b pipelines) key)
-          ((Some pipeline) (new Pair (first b) (second pipeline)))
+          ((Some pipeline) (Pair b pipeline))
           ((None)
            (let* ((module ((● gpu create-shader-module)
                            (new Shader-Module-Descriptor
@@ -491,11 +489,9 @@
                                (label (● b label))
                                (module module)
                                (entry entry)))))
-             (new Pair
-               (first (Build-pipelines-set
-                       (owned (owned b (Module-Object module)) (Compute-Pipeline-Object pipeline))
-                       (table-set (● b pipelines) key pipeline)))
-               (second pipeline)))))))
+             (Pair (Build-pipelines-set
+                    (owned (owned b (Module-Object module)) (Compute-Pipeline-Object pipeline))
+                    (table-set (● b pipelines) key pipeline)) pipeline))))))
 
     (define (step-added (b Build) (step Step)) (→ Build)
       (Build-steps-set b (Cons step (● b steps))))
@@ -508,14 +504,12 @@
     (define (kernel-entries (b Build) (n Node)) (→ (List (Pair I64 Gpu-Buffer)))
       (append (arg-entries b n)
               (map-indexed (lambda (j port)
-                             (new Pair
-                               (first (+ (first-port-binding n) j))
-                               (second (buffer-of b n (● port name)))))
+                             (Pair (+ (first-port-binding n) j) (buffer-of b n (● port name))))
                            (● n ports))))
 
     (define (arg-entries (b Build) (n Node)) (→ (List (Pair I64 Gpu-Buffer)))
       (map
-       (lambda (pair) (new Pair (first (● pair first)) (second (view-buffer b (● pair second)))))
+       (lambda (pair) (Pair (● pair first) (view-buffer b (● pair second))))
        (bound-args n)))
 
     ;; ---- Bindings ----
@@ -538,7 +532,7 @@
     (define (arg-binding (n Node) (k I64)) (→ I64)
       (if (bodied? n)
           (let ((name (view-port-key (list-ref (● n args) k))))
-            (match (list-index (lambda (v) (string=? (view-port-key v) name)) (map-ports n))
+            (match (list-index (lambda (v) (= (view-port-key v) name)) (map-ports n))
               ((Some j) j)
               ((None) (panic "tensor lower: a body's argument has no binding"))))
           k))
@@ -555,7 +549,7 @@
       (reverse (fold-left (lambda (seen a)
                             (if (or (own-port? n a)
                                     (any?
-                                     (lambda (s) (string=? (view-port-key s) (view-port-key a)))
+                                     (lambda (s) (= (view-port-key s) (view-port-key a)))
                                      seen))
                                 seen
                                 (Cons a seen)))
@@ -569,7 +563,7 @@
       (dispatched gpu b
                   zero-code
                   "main"
-                  (list (new Pair (first 0) (second buffer)))
+                  (list (Pair 0 buffer))
                   (tiles (quotient size 4) 256)))
 
     ;; ---- Nodes ----
@@ -621,7 +615,7 @@
              (lent (or (lent? keys) (lent? values)))
              (from (if lent
                        (lent-lane gpu b keys values)
-                       (new Pair (first b) (second (read-lane b keys values)))))
+                       (Pair b (read-lane b keys values))))
              (counted (match (list-tail (● n args) 2)
                         ((Cons count _) (Some (count-buffer b count)))
                         ((Nil) (None))))
@@ -648,10 +642,8 @@
     (define (lent-lane (gpu Gpu) (b Build) (keys View) (values View)) (→ (Pair Build Sort-Lane))
       (let* ((k (taken gpu b "sort/keys" (* 4 (element-count keys))))
              (v (taken gpu (● k first) "sort/values" (* 4 (element-count values)))))
-        (new Pair
-          (first
-           (copied-into gpu (copied-into gpu (● v first) keys (● k second)) values (● v second)))
-          (second (new Sort-Lane (keys (● k second)) (values (● v second)))))))
+        (Pair (copied-into gpu (copied-into gpu (● v first) keys (● k second)) values (● v second))
+              (new Sort-Lane (keys (● k second)) (values (● v second))))))
 
     ;; The lent buffers back in the pool once the sort's steps are added:
     ;; a later node's steps that write them run after it.
@@ -683,13 +675,13 @@
           (dispatched gpu b
                       (copy-code view)
                       "main"
-                      (list (new Pair (first 1) (second buffer)))
+                      (list (Pair 1 buffer))
                       (tiles (element-count view) 256))
           (dispatched gpu b
                       (copy-code view)
                       "main"
-                      (list (new Pair (first 0) (second (view-buffer b view)))
-                            (new Pair (first 1) (second buffer)))
+                      (list (Pair 0 (view-buffer b view))
+                            (Pair 1 buffer))
                       (tiles (element-count view) 256))))
 
     ;; Every port zeroed, then each kernel over the bindings it uses: the
@@ -702,7 +694,7 @@
                                  (● kernel code)
                                  (● kernel entry)
                                  (map
-                                  (lambda (k) (new Pair (first k) (second (list-ref buffers k))))
+                                  (lambda (k) (Pair k (list-ref buffers k)))
                                   (● kernel bindings))
                                  (● kernel workgroups)))
                    (fold-left
@@ -733,13 +725,11 @@
       (let* ((parts (tiles span 4096))
              (code (level-code n op outputs span parts (some? from)))
              (source (match from
-                       ((Some buffer) (list (new Pair (first 0) (second buffer))))
+                       ((Some buffer) (list (Pair 0 buffer)))
                        ((None) (arg-entries b n))))
              (into (lambda (buffer)
                      (append source
-                             (list (new Pair
-                                     (first (if (some? from) 1 (first-port-binding n)))
-                                     (second buffer)))))))
+                             (list (Pair (if (some? from) 1 (first-port-binding n)) buffer))))))
         (if (= parts 1)
             (dispatched gpu b code "main" (into (buffer-of b n default-port)) outputs)
             (let* ((pair (taken gpu b "partial" (* 4 (* outputs parts))))
@@ -769,19 +759,17 @@
                           (pooled? (● view node kind))
                           (not (● b borrowing))))
              (made (if direct
-                       (new Pair (first b) (second (view-buffer b view)))
+                       (Pair b (view-buffer b view))
                        (let ((buffer (new-buffer gpu (string-append (● b label) "/sink") size)))
-                         (new Pair
-                           (first (copied-into gpu (made-buffer b "sink" buffer size) view buffer))
-                           (second buffer)))))
+                         (Pair (copied-into gpu (made-buffer b "sink" buffer size) view buffer)
+                               buffer))))
              (readback ((● gpu create-buffer) (new Buffer-Descriptor
                                                 (label (string-append (● b label) "/readback"))
                                                 (size (i64->i32 size))
                                                 (usage (list (Map-Read) (Copy-Dst)))))))
-        (new Pair
-          (first (made-buffer (● made first) "readback" readback size))
-          (second (Cons (new Sink (buffer (● made second)) (readback readback) (size bytes))
-                        (● state second))))))
+        (Pair (made-buffer (● made first) "readback" readback size)
+              (Cons (new Sink (buffer (● made second)) (readback readback) (size bytes))
+                    (● state second)))))
 
     ;; A view of a param written by this step needs its old contents. Make
     ;; that read a graph node, so it runs before any assignment. Computed
@@ -799,7 +787,7 @@
         (unless (= (element-count target) (element-count value))
           (panic "tensor lower: an update's value is not its param's size"))
         (if (table-contains? written (● value node key))
-            (new Pair (first target) (second (copy value)))
+            (Pair target (copy value))
             update)))
 
     ;; ---- In place ----
@@ -850,14 +838,14 @@
              (< (table-ref-or at param step) step)
              (<= (table-ref-or last param -1) step)
              (every? (lambda (a)
-                       (or (not (string=? (● a node key) param))
+                       (or (not (= (● a node key) param))
                            (and (whole-buffer? a) (equal-lists? (shape-of a) shape))))
                      (● n args)))))
 
     ;; Whether update `u`'s map writes it into its param.
     (define (written-in-place? (ports (Table View)) (u (Pair View View))) (→ Bool)
       (match (table-ref ports (port-key (● u second node) (● u second port)))
-        ((Some target) (string=? (● target node key) (● u first node key)))
+        ((Some target) (= (● target node key) (● u first node key)))
         ((None) #f)))
 
     ;; A map writing updates in place, as it is built: reading each param
@@ -879,7 +867,7 @@
            (key (● n key))
            (kind (● n kind))
            (args (map (lambda (a)
-                        (if (string=? (● a node key) (● target node key))
+                        (if (= (● a node key) (● target node key))
                             (new View (node n) (port port) (accessor (● a accessor)))
                             a))
                       (● n args)))
@@ -888,7 +876,7 @@
 
     ;; Whether an argument is a port of the node itself, as one a map
     ;; writing an update in place reads its param through.
-    (define (own-port? (n Node) (a View)) (→ Bool) (string=? (● a node key) (● n key)))
+    (define (own-port? (n Node) (a View)) (→ Bool) (= (● a node key) (● n key)))
 
     ;; ---- Running ----
 
@@ -996,9 +984,7 @@
                                   copy
                                   0
                                   (i64->i32 (bytes-of (● binding port))))
-                                 (new Pair
-                                   (first name)
-                                   (second (new Binding (buffer copy) (port (● binding port)))))))
+                                 (Pair name (new Binding (buffer copy) (port (● binding port))))))
                               ((None) (panic "tensor: a param went missing"))))
                           (table-keys (● program params)))))
         ((● gpu submit) (list ((● gpu finish) encoder)))
@@ -1012,9 +998,8 @@
     (define (unstash-params (gpu Gpu) (stash Stash) (program Program)) (→ Unit)
       (let ((encoder ((● gpu create-command-encoder))))
         (for-each (lambda (name)
-                    (match (new Pair
-                             (first (table-ref (● stash params) name))
-                             (second (table-ref (● program params) name)))
+                    (match (Pair (table-ref (● stash params) name)
+                                 (table-ref (● program params) name))
                       ((Pair (Some source) (Some target))
                        ((● gpu copy-buffer-to-buffer) encoder
                         (● source buffer)
@@ -1065,9 +1050,8 @@
         (let ((times (submit-timed gpu encoder queries (i64->i32 (* 2 count)))))
           ((● gpu destroy) (Query-Set-Object queries))
           (map (lambda (pair)
-                 (new Pair
-                   (first (step-name (● pair second)))
-                   (second (elapsed-seconds times (● pair first beginning) (● pair first end)))))
+                 (Pair (step-name (● pair second))
+                       (elapsed-seconds times (● pair first beginning) (● pair first end))))
                (zip writes steps)))))
 
     ;; Step `k`'s pass writes query 2k as it begins and 2k + 1 as it ends.
@@ -1092,7 +1076,7 @@
       (let ((totals (fold-left (lambda (t made)
                                  (let ((key (string-append (● made use)
                                                            " of "
-                                                           (show (● made size)))))
+                                                           (repr (● made size)))))
                                    (table-set t
                                               key
                                               (+ (● made size)
@@ -1103,17 +1087,15 @@
                                (● program made))))
         (list-sort (lambda (a b) (> (● a second) (● b second)))
                    (map (lambda (key)
-                          (new Pair
-                            (first key)
-                            (second (match (table-ref totals key)
+                          (Pair key (match (table-ref totals key)
                                       ((Some total) total)
-                                      ((None) 0)))))
+                                      ((None) 0))))
                         (table-keys totals)))))
 
     (define (step-name (step Step)) (→ String)
       (match step
         ((Dispatch _ _ x y code entry)
-         (string-append entry " over " (show (* x y)) " workgroups\n" code))
+         (string-append entry " over " (repr (* x y)) " workgroups\n" code))
         ((Sorting _) "a sort")
         ((Scanning _) "a scan")))
 
@@ -1122,11 +1104,11 @@
     ;; WGSL for each generated kernel, every size a literal. A thread
     ;; kernel finds its element `i` across rows of workgroups.
 
-    (define (u (value I64)) (→ String) (string-append (show value) "u"))
+    (define (u (value I64)) (→ String) (string-append (repr value) "u"))
 
     (define (storage (binding I64) (name String) (access String) (type String)) (→ String)
       (string-append "@group(0) @binding("
-                     (show binding)
+                     (repr binding)
                      ") var<storage, "
                      access
                      "> "
@@ -1177,7 +1159,7 @@
        (if (bodied? n) power-wgsl "")
        (string-join (map (lambda (pair)
                            (storage (● pair first)
-                                    (string-append "a" (show (● pair first)))
+                                    (string-append "a" (repr (● pair first)))
                                     "read"
                                     (etype-wgsl (etype-of (● pair second)))))
                          (bound-args n))
@@ -1231,7 +1213,7 @@
           ((Fill value) (literal (etype-of a) value))
           (_ (if (own-port? n a)
                  (string-append (● a port) "[" at "]")
-                 (string-append "a" (show (arg-binding n k)) "[" at "]"))))))
+                 (string-append "a" (repr (arg-binding n k)) "[" at "]"))))))
 
     ;; A value as its type holds it, as the evaluator rounds it: a float
     ;; rounded to single precision, an integer wrapped to 32 bits. WGSL
@@ -1248,7 +1230,7 @@
         ((Unsigned) (u (modulo (f64->i64 value) 4294967296)))
         ((Signed)
          (string-append "i32("
-                        (show (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648))
+                        (repr (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648))
                         ")"))))
 
     ;; A copy of a view, dense, from binding 0 to binding 1.
@@ -1343,27 +1325,21 @@
     (define (body-text (element (Fn I64 (List I64) → String)) (body Expr))
       (→ (Pair (List String) (List String)))
       (let ((done (bodies-text element (list body))))
-        (new Pair (first (● done first)) (second (list-ref (● done second) 0)))))
+        (Pair (● done first) (list-ref (● done second) 0))))
 
     ;; Bodies' statements, sharing every `let`, and each body's names.
     (define (bodies-text (element (Fn I64 (List I64) → String)) (bodies (List Expr)))
       (→ (Pair (List String) (List (List String))))
       (let ((done (fold-left (lambda (state body)
                                (let ((next (named element body (● state first))))
-                                 (new Pair
-                                   (first (● next first))
-                                   (second (Cons (● next second) (● state second))))))
-                             (new Pair
-                               (first (new Lets
-                                        (statements (Nil))
-                                        (names (empty-table))
-                                        (count 0)
-                                        (choices (empty-table))))
-                               (second (Nil)))
+                                 (Pair (● next first) (Cons (● next second) (● state second)))))
+                             (Pair (new Lets
+                                     (statements (Nil))
+                                     (names (empty-table))
+                                     (count 0)
+                                     (choices (empty-table))) (Nil))
                              bodies)))
-        (new Pair
-          (first (reverse (● done first statements)))
-          (second (reverse (● done second))))))
+        (Pair (reverse (● done first statements)) (reverse (● done second)))))
 
     ;; What names each element of `e`'s value, with the lets that compute
     ;; them: a literal stands for itself.
@@ -1371,7 +1347,7 @@
       (→ (Pair Lets (List String)))
       (match e
         ((Load k _ tile) (lets-for lets (map (lambda (t) (element k t)) (tile-indices tile))))
-        ((Literal value etype) (new Pair (first lets) (second (list (literal etype value)))))
+        ((Literal value etype) (Pair lets (list (literal etype value))))
         ((Apply op operands etype tile)
          (if (guardable? op operands)
              (choice element op operands etype tile lets)
@@ -1387,10 +1363,9 @@
       (→ (Pair Lets (List String)))
       (let ((args (fold-left (lambda (state o)
                                (let ((next (named element o (● state first))))
-                                 (new Pair
-                                   (first (● next first))
-                                   (second (append (● state second) (list (● next second)))))))
-                             (new Pair (first lets) (second (Nil)))
+                                 (Pair (● next first)
+                                       (append (● state second) (list (● next second))))))
+                             (Pair lets (Nil))
                              operands)))
         (applied-names (● args first) op (● args second) operands etype tile)))
 
@@ -1408,7 +1383,7 @@
         (_ #f)))
 
     (define (one-name? (names (List String))) (→ Bool)
-      (every? (lambda (n) (string=? n (list-ref names 0))) names))
+      (every? (lambda (n) (= n (list-ref names 0))) names))
 
     ;; A choice of zero whose condition is one value takes the names a
     ;; choice of that condition and value already has, or a guard's. Fusing
@@ -1432,16 +1407,15 @@
                  (one-name? (● tested second)))
             (let ((key (string-append (list-ref (● tested second) 0) " ? " (expr-text value))))
               (match (table-ref (● tested first choices) key)
-                ((Some names) (new Pair (first (● tested first)) (second names)))
+                ((Some names) (Pair (● tested first) names))
                 ((None) (chosen key (guarded element tested (list-ref operands 0) value etype)))))
             (applied element op operands etype tile lets))))
 
     ;; `done`, its names kept as those of the choice `key`.
     (define (chosen (key String) (done (Pair Lets (List String)))) (→ (Pair Lets (List String)))
-      (new Pair
-        (first (Lets-choices-set (● done first)
-                                 (table-set (● done first choices) key (● done second))))
-        (second (● done second))))
+      (Pair (Lets-choices-set (● done first)
+                              (table-set (● done first choices) key (● done second)))
+            (● done second)))
 
     (define (zero-expr? (e Expr)) (→ Bool)
       (match e
@@ -1468,36 +1442,34 @@
                              (names (● outer names))
                              (count (● outer count))
                              (choices (● outer choices)))))
-             (results (map (lambda (j) (string-append "v" (show (+ (● inner first count) j))))
+             (results (map (lambda (j) (string-append "v" (repr (+ (● inner first count) j))))
                            (iota (length (● inner second)))))
              (type (etype-wgsl etype)))
-        (new Pair
-          (first (new Lets
-                   (statements (Cons (string-append
-                                      (string-concatenate
-                                       (map (lambda (r)
-                                              (string-append "  var " r ": " type " = "
-                                                             (literal etype 0.0) ";\n"))
-                                            results))
-                                      "  if ("
-                                      (unequal-text (list-ref (● tested second) 0)
-                                                    (literal (expr-etype condition) 0.0))
-                                      ") {\n"
-                                      (string-concatenate (reverse (● inner first statements)))
-                                      (string-concatenate
-                                       (map (lambda (pair)
-                                              (string-append "  "
-                                                             (● pair first)
-                                                             " = "
-                                                             (● pair second)
-                                                             ";\n"))
-                                            (zip results (● inner second))))
-                                      "  }\n")
-                                     (● outer statements)))
-                   (names (● outer names))
-                   (count (+ (● inner first count) (length results)))
-                   (choices (● outer choices))))
-          (second results))))
+        (Pair (new Lets
+                (statements (Cons (string-append
+                                   (string-concatenate
+                                    (map (lambda (r)
+                                           (string-append "  var " r ": " type " = "
+                                                          (literal etype 0.0) ";\n"))
+                                         results))
+                                   "  if ("
+                                   (unequal-text (list-ref (● tested second) 0)
+                                                 (literal (expr-etype condition) 0.0))
+                                   ") {\n"
+                                   (string-concatenate (reverse (● inner first statements)))
+                                   (string-concatenate
+                                    (map (lambda (pair)
+                                           (string-append "  "
+                                                          (● pair first)
+                                                          " = "
+                                                          (● pair second)
+                                                          ";\n"))
+                                         (zip results (● inner second))))
+                                   "  }\n")
+                                  (● outer statements)))
+                (names (● outer names))
+                (count (+ (● inner first count) (length results)))
+                (choices (● outer choices))) results)))
 
     ;; An operation's elements' names: a tile's own operations rearrange
     ;; or combine their operands' names; any other applies to each element,
@@ -1512,11 +1484,9 @@
       (let ((from (expr-etype (list-ref operands 0)))
             (at (lambda (ns j) (if (= (length ns) 1) (list-ref ns 0) (list-ref ns j)))))
         (match op
-          ((Pack) (new Pair (first lets) (second (concatenate names))))
+          ((Pack) (Pair lets (concatenate names)))
           ((Pick indices)
-           (new Pair
-             (first lets)
-             (second (map (lambda (j) (list-ref (list-ref names 0) j)) indices))))
+           (Pair lets (map (lambda (j) (list-ref (list-ref names 0) j)) indices)))
           ((Halves)
            (lets-for lets
                      (concatenate (map (lambda (word)
@@ -1541,12 +1511,10 @@
     (define (lets-for (lets Lets) (texts (List String))) (→ (Pair Lets (List String)))
       (let ((done (fold-left (lambda (state text)
                                (let ((next (let-for (● state first) text)))
-                                 (new Pair
-                                   (first (● next first))
-                                   (second (Cons (● next second) (● state second))))))
-                             (new Pair (first lets) (second (Nil)))
+                                 (Pair (● next first) (Cons (● next second) (● state second)))))
+                             (Pair lets (Nil))
                              texts)))
-        (new Pair (first (● done first)) (second (reverse (● done second))))))
+        (Pair (● done first) (reverse (● done second)))))
 
     ;; Each element of a's tile, (m, k) or a row of k, by b's, (k, c),
     ;; row by row: a sum of products, in order.
@@ -1567,17 +1535,15 @@
     ;; The name of the value `text` computes, a new `let` the first time.
     (define (let-for (lets Lets) (text String)) (→ (Pair Lets String))
       (match (table-ref (● lets names) text)
-        ((Some name) (new Pair (first lets) (second name)))
+        ((Some name) (Pair lets name))
         ((None)
-         (let ((name (string-append "v" (show (● lets count)))))
-           (new Pair
-             (first (new Lets
-                      (statements (Cons (string-append "  let " name " = " text ";\n")
-                                        (● lets statements)))
-                      (names (table-set (● lets names) text name))
-                      (count (+ (● lets count) 1))
-                      (choices (● lets choices))))
-             (second name))))))
+         (let ((name (string-append "v" (repr (● lets count)))))
+           (Pair (new Lets
+                   (statements (Cons (string-append "  let " name " = " text ";\n")
+                                     (● lets statements)))
+                   (names (table-set (● lets names) text name))
+                   (count (+ (● lets count) 1))
+                   (choices (● lets choices))) name)))))
 
     ;; A NaN differs from every float, including itself. Some devices
     ;; implement floating-point != as an ordered comparison.
@@ -1704,11 +1670,9 @@
     (define (spans-of (views (List View)) (axis I64)) (→ (List (Pair I64 I64)))
       (reverse (● (fold-left (lambda (state v)
                                (let ((size (list-ref (shape-of v) axis)))
-                                 (new Pair
-                                   (first (Cons (new Pair (first (● state second)) (second size))
-                                                (● state first)))
-                                   (second (+ (● state second) size)))))
-                             (new Pair (first (Nil)) (second 0))
+                                 (Pair (Cons (Pair (● state second) size)
+                                             (● state first)) (+ (● state second) size))))
+                             (Pair (Nil) 0)
                              views)
                   first)))
 
@@ -1787,9 +1751,8 @@
       (match (● n kind)
         ((Reduce _ span body)
          (let ((done (body-text (lambda (k t) (load n k (span-address n span k o j t))) body)))
-           (new Pair
-             (first (string-join (map (lambda (s) (string-append indent s)) (● done first)) ""))
-             (second (list-ref (● done second) 0)))))
+           (Pair (string-join (map (lambda (s) (string-append indent s)) (● done first)) "")
+                 (list-ref (● done second) 0))))
         (_ (panic "tensor lower: a span body of a node not a reduction"))))
 
     (define (small-reduce-text (n Node) (op Reduction) (span (List I64))) (→ String)
@@ -1810,7 +1773,7 @@
       (let* ((etype (● (port-of n default-port) etype))
              (type (etype-wgsl etype))
              (element (if partial
-                          (new Pair (first "") (second (string-append "a0[o * " (u span) " + j]")))
+                          (Pair "" (string-append "a0[o * " (u span) " + j]"))
                           (span-body n "o" "j" "        "))))
         (string-append
          (if partial

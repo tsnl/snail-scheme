@@ -54,7 +54,7 @@
   (→ I64)
   (let* ((slot (new Slot (value (None))))
          (id (dispatch-in scheduler (lambda () (set! (● slot value) (Some (work)))))))
-    (set! (● requests slots) (Cons (new Pair (first id) (second slot)) (● requests slots)))
+    (set! (● requests slots) (Cons (Pair id slot) (● requests slots)))
     id))
 
 (define (slot (requests Requests) (id I64)) (→ Slot)
@@ -120,7 +120,7 @@
 
 (define (bad-read? (answer Answer)) (→ Bool)
   (match (answered-as answer Received)
-    ((Err error) (string=? (● error code) "EBADF"))
+    ((Err error) (= (● error code) "EBADF"))
     ((Ok _) #f)))
 
 (define (send (connection Connection))
@@ -151,7 +151,7 @@
 
 (define (timed-out? (answer Answer)) (→ Bool)
   (match (answered-as answer Finished)
-    ((Err error) (string=? (● error code) "ETIMEDOUT"))
+    ((Err error) (= (● error code) "ETIMEDOUT"))
     ((Ok _) #f)))
 
 (define (begin-open (tcp (Tcp Listener Connection))

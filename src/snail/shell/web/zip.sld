@@ -56,7 +56,7 @@
     (define (machine-cache (environment Process-Environment)) (→ String)
       (match ((● environment variable) "XDG_CACHE_HOME")
         ((Some home)
-         (if (string=? home "") (home-cache environment) (string-append home "/snail-scheme")))
+         (if (= home "") (home-cache environment) (string-append home "/snail-scheme")))
         ((None) (home-cache environment))))
 
     (define (home-cache (environment Process-Environment)) (→ String)
@@ -79,16 +79,17 @@
         (expect-done (remove-directory fs folder) (string-append "cannot remove " folder))))
 
     (define (fresh-folder (fs Fs) (stem String) (n I64)) (→ String)
-      (let ((folder (string-append stem (show n))))
+      (let ((folder (string-append stem (repr n))))
         (match (make-directory fs folder)
           ((Ok _) folder)
           ((Err (Already-Exists)) (fresh-folder fs stem (+ n 1)))
-          ((Err error) (panic (string-append "cannot make " folder ": " (show error)))))))
+          ((Err error)
+           (panic (string-append "cannot make " folder ": " (file-error-message error)))))))
 
     (define (expect-done (result (Result Unit File-Error)) (why String)) (→ Unit)
       (match result
         ((Ok _) (unit))
-        ((Err error) (panic (string-append why ": " (show error))))))
+        ((Err error) (panic (string-append why ": " (file-error-message error))))))
 
     (define (parent (path String)) (→ String)
       (match (string-index-right path #\/)
@@ -132,14 +133,14 @@
       (if (<= (array-length end) blob-part-size) (keep! fs path end)
           (begin
             (parsed (put-blob! fs store end))
-            (keep! fs (string-append path ".size") (string->utf8 (show (array-length end))))
+            (keep! fs (string-append path ".size") (string->utf8 (repr (array-length end))))
             (match (remove-file fs path)
               ((Err (Not-Found)) (unit))
               (result
                (expect-done result (string-append "cannot remove old archive end " path)))))))
 
     (define (pinned (archive Web-Zip) (end Bytes)) (→ (Option Bytes))
-      (if (string=? (bytes->hex (sha256 end)) (● archive end)) (Some end) (None)))
+      (if (= (bytes->hex (sha256 end)) (● archive end)) (Some end) (None)))
 
     ;; The archive's last bytes say where its directory starts, and its
     ;; end runs from there.
@@ -180,7 +181,7 @@
                        archive
                        root
                        (filter (lambda (entry) (not (kept? fs root entry))) entries))
-        (map (lambda (entry) (new Pair (first (● entry name)) (second (member-path root entry))))
+        (map (lambda (entry) (Pair (● entry name) (member-path root entry)))
              entries)))
 
     (define (folder? (entry Zip-Entry)) (→ Bool)

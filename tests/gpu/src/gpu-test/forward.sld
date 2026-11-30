@@ -32,7 +32,7 @@
       (camera-3d (new Vec3f (x 0.0) (y 0.0) (z z)) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                  (Parallel 2.0) 3.0))
     (define toward (→ V3) (v3 0.0 0.0 1.0))
-    (define (part-name (i I64)) (→ String) (string-append "part-" (show i)))
+    (define (part-name (i I64)) (→ String) (string-append "part-" (repr i)))
     ;; One instance of each part, each placed by its bone.
     (define (drawn (parts (List I64)) (bones (List Mat4x4f))) (→ (List api:Draw))
       (map (lambda (pair)
@@ -139,7 +139,7 @@
                       (= (u8->i32 (array-ref read 2)) 255) (= (u8->i32 (array-ref read 37)) 255))
                  (string-append "scaled float-to-BGRA presentation, got "
                                 (string-join
-                                 (map (lambda (x) (show (u8->i32 x))) (array->list read))
+                                 (map (lambda (x) (repr (u8->i32 x))) (array->list read))
                                  " "))))
         (release-plane gpu input) (release-plane gpu output) (release-compositor gpu blit)))
     (define (translated (x F32) (y F32) (z F32)) (→ Mat4x4f)
@@ -152,7 +152,7 @@
              (reads (make-array 1 (ann 0 I64)))
              (copies (scene-geometry (deserialize (serialize root))
                                      (lambda (path)
-                                       (check (string=? path "box.gltf") "recorded asset path")
+                                       (check (= path "box.gltf") "recorded asset path")
                                        (array-set! reads 0 (+ 1 (array-ref reads 0))) g)))
              (a (gltf-bounds g)) (b (gltf-bounds copies)))
         (check

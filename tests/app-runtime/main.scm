@@ -61,7 +61,7 @@
 (define (panels (counter Counter)) (→ (List Panel))
   (list (new Panel (key "counter") (place (At (Top-Left) 0))
              (widgets (append (list (label "count" (i64->string (● counter count)))
-                                    (label "hovered" (show (● counter hovered)))
+                                    (label "hovered" (repr (● counter hovered)))
                                     (button "add" "Add" 1)
                                     (button "trap" "Trap" 2))
                               (if (● counter leaving?) (list (button "leave" "Leave" 3)) (Nil)))))))

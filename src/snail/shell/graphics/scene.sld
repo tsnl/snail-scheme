@@ -24,7 +24,7 @@
 
     (define (placements (node Scene-Node) (world Mat4x4f)) (→ (List (Pair String Mat4x4f)))
       (match node
-        ((Model-Node asset) (list (new Pair (first asset) (second world))))
+        ((Model-Node asset) (list (Pair asset world)))
         ((Group-Node local children)
          (let ((parent (matrix-product world local)))
            (concatenate (map (lambda (child) (placements child parent)) children))))))
@@ -38,11 +38,11 @@
         ((Model-Node path) (load path))
         (_
          (let* ((items (placements node unit-matrix))
-                (assets (delete-duplicates string=? (map (lambda (p) (● p first)) items)))
+                (assets (delete-duplicates = (map (lambda (p) (● p first)) items)))
                 (models (map (lambda (asset)
                                (let* ((g (load asset))
                                       (copies
-                                       (filter (lambda (p) (string=? asset (● p first))) items)))
+                                       (filter (lambda (p) (= asset (● p first))) items)))
                                  (Gltf-placed-set g (concatenate (map (lambda (p)
                                                                         (● (gltf-transformed g
                                                                                              (columns

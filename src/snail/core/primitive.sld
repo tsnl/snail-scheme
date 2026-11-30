@@ -45,8 +45,7 @@
    string->utf8
    trusted-utf8->string
    array-length array-ref array-append subarray make-array array-set array-generate
-   constant-array-length constant-array-ref constant-array->array
-   array array-set! array-copy array-copy!)
+   empty-array array-set! array-copy array-copy!)
   (import
    (snail core forms))
   (begin
@@ -213,15 +212,9 @@
 
     ;; ---- Arrays ----
 
-    ;; A constant array is a table of scalars built once: nothing can write
-    ;; it, so every use shares it. Its elements are read, or copied into a
-    ;; array of their own.
-    (primitive constant-array-length (∀ (A) (Fn (Constant-Array A) → I64)))
-    (primitive constant-array-ref (∀ (A) (Fn (Constant-Array A) I64 → A)))
-    (primitive constant-array->array (∀ (A) (Fn (Constant-Array A) → (Array A))))
-
-    ;; An array shares its mutable slots.
-    (primitive array (∀ (A) (Fn → (Array A))))
+    ;; An array shares its mutable slots. (snail core base)'s `array`
+    ;; writes one out by its items.
+    (primitive empty-array (∀ (A) (Fn → (Array A))))
     (primitive array-length (∀ (A) (Fn (Array A) → I64)))
     (primitive array-ref (∀ (A) (Fn (Array A) I64 → A)))
     (primitive array-append (∀ (A) (Fn (Array A) (Array A) → (Array A))))

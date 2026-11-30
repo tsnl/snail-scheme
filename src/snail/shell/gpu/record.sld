@@ -42,16 +42,16 @@
                               (lambda (buffer offset bytes)
                                 (note! recording
                                        (list "write-buffer"
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)
-                                             (show (array-length bytes))))))
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)
+                                             (repr (array-length bytes))))))
                              (read-buffer
                               (lambda (buffer offset size)
                                 (note! recording
                                        (list "read-buffer"
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)
-                                             (show size)))
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)
+                                             (repr size)))
                                 (make-array (i32->i64 size) (i32->u8 0))))
                              (create-multisample-texture (lambda (samples desc)
                                                            (unsafe-gpu-handle (made! recording
@@ -81,18 +81,18 @@
                                 (unsafe-gpu-handle (made! recording
                                                           "view"
                                                           (Cons
-                                                           (Text (show (gpu-handle-id texture)))
+                                                           (Text (repr (gpu-handle-id texture)))
                                                            (view-fields descriptor))))))
                              (write-texture
                               (lambda (copy bytes-per-row width height bytes)
                                 (note! recording
                                        (list "write-texture"
-                                             (show (gpu-handle-id (● copy texture)))
+                                             (repr (gpu-handle-id (● copy texture)))
                                              (copy-text copy)
-                                             (show bytes-per-row)
-                                             (show width)
-                                             (show height)
-                                             (show (array-length bytes))))))
+                                             (repr bytes-per-row)
+                                             (repr width)
+                                             (repr height)
+                                             (repr (array-length bytes))))))
                              (decode-image (lambda (bytes) (decoded! recording bytes)))
                              (create-sampler
                               (lambda (descriptor)
@@ -124,38 +124,38 @@
                                                size)
                                 (note! recording
                                        (list "copy-buffer-to-buffer"
-                                             (show (gpu-handle-id encoder))
-                                             (show (gpu-handle-id source))
-                                             (show source-offset)
-                                             (show (gpu-handle-id destination))
-                                             (show destination-offset)
-                                             (show size)))))
+                                             (repr (gpu-handle-id encoder))
+                                             (repr (gpu-handle-id source))
+                                             (repr source-offset)
+                                             (repr (gpu-handle-id destination))
+                                             (repr destination-offset)
+                                             (repr size)))))
                              (copy-texture-to-buffer
                               (lambda (encoder copy buffer offset bytes-per-row width height)
                                 (note! recording
                                        (list "copy-texture-to-buffer"
-                                             (show (gpu-handle-id encoder))
-                                             (show (gpu-handle-id (● copy texture)))
+                                             (repr (gpu-handle-id encoder))
+                                             (repr (gpu-handle-id (● copy texture)))
                                              (copy-text copy)
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)
-                                             (show bytes-per-row)
-                                             (show width)
-                                             (show height)))))
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)
+                                             (repr bytes-per-row)
+                                             (repr width)
+                                             (repr height)))))
                              (copy-texture-to-texture
                               (lambda (encoder source destination width height)
                                 (note! recording
                                        (list "copy-texture-to-texture"
-                                             (show (gpu-handle-id encoder))
-                                             (show (gpu-handle-id (● source texture)))
+                                             (repr (gpu-handle-id encoder))
+                                             (repr (gpu-handle-id (● source texture)))
                                              (copy-text source)
-                                             (show (gpu-handle-id (● destination texture)))
+                                             (repr (gpu-handle-id (● destination texture)))
                                              (copy-text destination)
-                                             (show width)
-                                             (show height)))))
+                                             (repr width)
+                                             (repr height)))))
                              (begin-render-pass
                               (lambda (encoder descriptor)
-                                (let* ((encoder (show (gpu-handle-id encoder)))
+                                (let* ((encoder (repr (gpu-handle-id encoder)))
                                        (attachments (pass-words descriptor)))
                                   (unsafe-gpu-handle (transient!
                                                       recording
@@ -165,51 +165,51 @@
                               (lambda (pass pipeline)
                                 (note! recording
                                        (list "set-pipeline"
-                                             (show (gpu-handle-id pass))
-                                             (show (gpu-handle-id pipeline))))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr (gpu-handle-id pipeline))))))
                              (set-bind-group
                               (lambda (pass index group)
                                 (note! recording
                                        (list "set-bind-group"
-                                             (show (gpu-handle-id pass))
-                                             (show index)
-                                             (show (gpu-handle-id group))))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr index)
+                                             (repr (gpu-handle-id group))))))
                              (set-vertex-buffer
                               (lambda (pass slot buffer offset)
                                 (note! recording
                                        (list "set-vertex-buffer"
-                                             (show (gpu-handle-id pass))
-                                             (show slot)
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr slot)
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)))))
                              (set-index-buffer
                               (lambda (pass buffer format offset)
                                 (note! recording
                                        (list "set-index-buffer"
-                                             (show (gpu-handle-id pass))
-                                             (show (gpu-handle-id buffer))
+                                             (repr (gpu-handle-id pass))
+                                             (repr (gpu-handle-id buffer))
                                              (match format
                                                ((Uint16-Index) "uint16")
                                                ((Uint32-Index) "uint32"))
-                                             (show offset)))))
+                                             (repr offset)))))
                              (set-scissor-rect
                               (lambda (pass x y width height)
                                 (note! recording
                                        (list "set-scissor-rect"
-                                             (show (gpu-handle-id pass))
-                                             (show x)
-                                             (show y)
-                                             (show width)
-                                             (show height)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr x)
+                                             (repr y)
+                                             (repr width)
+                                             (repr height)))))
                              (draw
                               (lambda (pass vertices instances first-vertex first-instance)
                                 (note! recording
                                        (list "draw"
-                                             (show (gpu-handle-id pass))
-                                             (show vertices)
-                                             (show instances)
-                                             (show first-vertex)
-                                             (show first-instance)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr vertices)
+                                             (repr instances)
+                                             (repr first-vertex)
+                                             (repr first-instance)))))
                              (draw-indexed
                               (lambda (pass indices
                                             instances
@@ -218,22 +218,22 @@
                                             first-instance)
                                 (note! recording
                                        (list "draw-indexed"
-                                             (show (gpu-handle-id pass))
-                                             (show indices)
-                                             (show instances)
-                                             (show first-index)
-                                             (show base-vertex)
-                                             (show first-instance)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr indices)
+                                             (repr instances)
+                                             (repr first-index)
+                                             (repr base-vertex)
+                                             (repr first-instance)))))
                              (draw-indexed-indirect
                               (lambda (pass buffer offset)
                                 (note! recording
                                        (list "draw-indexed-indirect"
-                                             (show (gpu-handle-id pass))
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)))))
                              (end-pass
                               (lambda (pass)
-                                (note! recording (list "end-pass" (show (gpu-handle-id pass))))))
+                                (note! recording (list "end-pass" (repr (gpu-handle-id pass))))))
                              (create-compute-pipeline
                               (lambda (descriptor)
                                 (unsafe-gpu-handle (made! recording
@@ -244,16 +244,16 @@
                                 (unsafe-gpu-handle (transient! recording
                                                                "compute-pass"
                                                                (list
-                                                                (show (gpu-handle-id encoder)))))))
+                                                                (repr (gpu-handle-id encoder)))))))
                              (begin-timed-compute-pass
                               (lambda (encoder writes)
                                 (unsafe-gpu-handle (transient! recording
                                                                "compute-pass"
-                                                               (Cons (show (gpu-handle-id encoder))
+                                                               (Cons (repr (gpu-handle-id encoder))
                                                                      (timestamp-words writes))))))
                              (begin-timed-render-pass
                               (lambda (encoder descriptor writes)
-                                (let* ((encoder (show (gpu-handle-id encoder)))
+                                (let* ((encoder (repr (gpu-handle-id encoder)))
                                        (attachments (pass-words descriptor)))
                                   (unsafe-gpu-handle (transient! recording
                                                                  "pass"
@@ -269,47 +269,47 @@
                               (lambda (encoder query-set first count buffer offset)
                                 (note! recording
                                        (list "resolve-query-set"
-                                             (show (gpu-handle-id encoder))
-                                             (show (gpu-handle-id query-set))
-                                             (show first)
-                                             (show count)
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)))))
+                                             (repr (gpu-handle-id encoder))
+                                             (repr (gpu-handle-id query-set))
+                                             (repr first)
+                                             (repr count)
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)))))
                              (set-compute-pipeline
                               (lambda (pass pipeline)
                                 (note! recording
                                        (list "set-compute-pipeline"
-                                             (show (gpu-handle-id pass))
-                                             (show (gpu-handle-id pipeline))))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr (gpu-handle-id pipeline))))))
                              (set-compute-bind-group
                               (lambda (pass index group)
                                 (note! recording
                                        (list "set-compute-bind-group"
-                                             (show (gpu-handle-id pass))
-                                             (show index)
-                                             (show (gpu-handle-id group))))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr index)
+                                             (repr (gpu-handle-id group))))))
                              (dispatch-workgroups
                               (lambda (pass x y z)
                                 (note! recording
                                        (list "dispatch-workgroups"
-                                             (show (gpu-handle-id pass))
-                                             (show x)
-                                             (show y)
-                                             (show z)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr x)
+                                             (repr y)
+                                             (repr z)))))
                              (dispatch-workgroups-indirect
                               (lambda (pass buffer offset)
                                 (note! recording
                                        (list "dispatch-workgroups-indirect"
-                                             (show (gpu-handle-id pass))
-                                             (show (gpu-handle-id buffer))
-                                             (show offset)))))
+                                             (repr (gpu-handle-id pass))
+                                             (repr (gpu-handle-id buffer))
+                                             (repr offset)))))
                              (end-compute-pass
                               (lambda (pass)
                                 (note! recording
-                                       (list "end-compute-pass" (show (gpu-handle-id pass))))))
+                                       (list "end-compute-pass" (repr (gpu-handle-id pass))))))
                              (finish
                               (lambda (encoder)
-                                (let ((encoder (show (gpu-handle-id encoder))))
+                                (let ((encoder (repr (gpu-handle-id encoder))))
                                   (unsafe-gpu-handle
                                    (transient! recording "command-buffer" (list encoder))))))
                              (submit (lambda (buffers) (submitted! recording buffers)))
@@ -325,8 +325,8 @@
                               (lambda (object)
                                 (note!
                                  recording
-                                 (list "destroy" (show (object-id object))))))))))
-          (new Pair (first value) (second (reverse (● recording lines)))))))
+                                 (list "destroy" (repr (object-id object))))))))))
+          (Pair value (reverse (● recording lines))))))
 
     ;; ---- Objects ----
 
@@ -339,14 +339,14 @@
 
     (define (made! (recording Recording) (kind String) (fields (List Field))) (→ I32)
       (let ((id (numbered! recording)))
-        (note! recording (list "create" kind (show id) (fields-text fields)))
+        (note! recording (list "create" kind (repr id) (fields-text fields)))
         id))
 
     ;; A frame's object, recorded with what it was made from.
 
     (define (transient! (recording Recording) (kind String) (words (List String))) (→ I32)
       (let ((id (numbered! recording)))
-        (note! recording (append (list kind (show id)) words))
+        (note! recording (append (list kind (repr id)) words))
         id))
 
     (define (object-id (object Gpu-Object)) (→ I32)
@@ -365,9 +365,9 @@
     ;; A pass's timestamp writes as the page's call sends them.
     (define (timestamp-words (writes Timestamp-Writes)) (→ (List String))
       (list "timestamps"
-            (show (gpu-handle-id (● writes query-set)))
-            (show (● writes beginning))
-            (show (● writes end))))
+            (repr (gpu-handle-id (● writes query-set)))
+            (repr (● writes beginning))
+            (repr (● writes end))))
 
     ;; A pass's attachments as the page's calls send them: each view, its
     ;; load and its store.
@@ -382,39 +382,39 @@
               (match (● descriptor depth)
                 ((Some attachment)
                  (concatenate
-                  (list (list "depth" (show (gpu-handle-id (● attachment view))))
+                  (list (list "depth" (repr (gpu-handle-id (● attachment view))))
                         (match (● attachment load)
-                          ((Clear-Depth depth) (list "clear" (show depth)))
+                          ((Clear-Depth depth) (list "clear" (repr depth)))
                           ((Keep-Depth) (list "load"))
                           ((Read-Only-Depth) (list "read-only")))
                         (list (if (● attachment store) "store" "discard")))))
                 ((None) (Nil)))))
 
     (define (attachment-words (attachment Color-Attachment)) (→ (List String))
-      (concatenate (list (list (show (gpu-handle-id (● attachment view))))
+      (concatenate (list (list (repr (gpu-handle-id (● attachment view))))
                          (match (● attachment load)
                            ((Clear color)
                             (list "clear"
-                                  (show (● color red))
-                                  (show (● color green))
-                                  (show (● color blue))
-                                  (show (● color alpha))))
+                                  (repr (● color red))
+                                  (repr (● color green))
+                                  (repr (● color blue))
+                                  (repr (● color alpha))))
                            ((Keep) (list "load")))
                          (list (if (● attachment store) "store" "discard")))))
 
     (define (copy-text (copy Texture-Copy)) (→ String)
       (string-append "mip "
-                     (show (● copy mip))
+                     (repr (● copy mip))
                      " at "
-                     (show (● copy x))
+                     (repr (● copy x))
                      ","
-                     (show (● copy y))
+                     (repr (● copy y))
                      " layer "
-                     (show (● copy layer))))
+                     (repr (● copy layer))))
 
     (define (submitted! (recording Recording) (buffers (List Gpu-Command-Buffer))) (→ Unit)
       (note! recording
-             (Cons "submit" (map (lambda (buffer) (show (gpu-handle-id buffer))) buffers))))
+             (Cons "submit" (map (lambda (buffer) (repr (gpu-handle-id buffer))) buffers))))
 
     ;; ---- Images ----
 
@@ -428,7 +428,7 @@
         (Some (new Image
                 (texture
                  (unsafe-gpu-handle
-                  (transient! recording "decode-image" (list (show width) (show height)))))
+                  (transient! recording "decode-image" (list (repr width) (repr height)))))
                 (width width)
                 (height height)))))
 

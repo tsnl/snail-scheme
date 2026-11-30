@@ -63,9 +63,9 @@
     (define (interval (at F64) (delta F64) (low F64) (high F64)) (→ (Option (Pair F64 F64)))
       (if (< (abs delta) 0.000000001)
           (if (and (> at (+ low 0.000000001)) (< at (- high 0.000000001)))
-              (Some (new Pair (first -1e30) (second 1e30))) (None))
+              (Some (Pair -1e30 1e30)) (None))
           (let ((a (/ (- low at) delta)) (b (/ (- high at) delta)))
-            (Some (new Pair (first (min a b)) (second (max a b)))))))
+            (Some (Pair (min a b) (max a b))))))
 
     (record Sweep-Contact
       ((time F64)
@@ -77,7 +77,7 @@
     (define (contact (p XZ) (v XZ) (radius F64) (wall Footprint)) (→ Sweep-Contact)
       (let ((x (interval (● p x) (● v x) (- (● wall west) radius) (+ (● wall east) radius)))
             (z (interval (● p z) (● v z) (- (● wall north) radius) (+ (● wall south) radius))))
-        (match (new Pair (first x) (second z))
+        (match (Pair x z)
           ((Pair (Some a) (Some b))
            (let ((entry (max (● a first) (● b first))) (exit (min (● a second) (● b second))))
              (if (and (>= entry -0.000000001) (< entry 1.0) (> exit (max 0.0 entry)))

@@ -38,12 +38,12 @@
                        (give played
                              (Build (Turret) (offset world (● d first) (● d second)) #f)))
                      played
-                     (list (new Pair (first -2) (second 0))
-                           (new Pair (first 0) (second 2))
-                           (new Pair (first 2) (second 0))
-                           (new Pair (first 0) (second -2))
-                           (new Pair (first -2) (second 2))
-                           (new Pair (first 2) (second -2))))
+                     (list (Pair -2 0)
+                           (Pair 0 2)
+                           (Pair 2 0)
+                           (Pair 0 -2)
+                           (Pair -2 2)
+                           (Pair 2 -2)))
           (Upgrade (offset world 0 0)))))
 
 (define (play (played Played) (rounds I64)) (→ Played)
@@ -51,42 +51,42 @@
 
 ;; Everything the rules decide, as text.
 (define (fingerprint (world World)) (→ String)
-  (string-join (list (show (● world tick))
-                     (show (● world energy))
-                     (show (● (● world ledger) produced))
-                     (show (● (● world ledger) spent))
-                     (show (● (● world ledger) kills))
-                     (show (● (● world hub) health))
-                     (show (● (● world hub) slots))
+  (string-join (list (repr (● world tick))
+                     (repr (● world energy))
+                     (repr (● (● world ledger) produced))
+                     (repr (● (● world ledger) spent))
+                     (repr (● (● world ledger) kills))
+                     (repr (● (● world hub) health))
+                     (repr (● (● world hub) slots))
                      (string-join (map building-text (● world buildings)) ",")
                      (string-join (map (lambda (e)
-                                         (string-append (show (● e id))
+                                         (string-append (repr (● e id))
                                                         "@"
                                                         (cell-text (● e cell))
                                                         ":"
-                                                        (show (● e health))))
+                                                        (repr (● e health))))
                                        (● world enemies))
                                   ",")
-                     (string-join (map (lambda (n) (show (● n health))) (● world nests)) ",")
+                     (string-join (map (lambda (n) (repr (● n health))) (● world nests)) ",")
                      (string-join
-                      (map (lambda (c) (show (● c reserve))) (● world crystals))
+                      (map (lambda (c) (repr (● c reserve))) (● world crystals))
                       ","))
                " "))
 
 (define (building-text (b Building)) (→ String)
-  (string-append (show (● b id))
+  (string-append (repr (● b id))
                  (kind-name (● b kind))
                  (cell-text (● b cell))
                  "L"
-                 (show (● b level))
+                 (repr (● b level))
                  "H"
-                 (show (● b health))
+                 (repr (● b health))
                  (match (● b work)
-                   ((Some work) (string-append "W" (show (● work progress))))
+                   ((Some work) (string-append "W" (repr (● work progress))))
                    ((None) ""))))
 
 (define (cell-text (cell Cell)) (→ String)
-  (string-append (show (● cell x)) "." (show (● cell y))))
+  (string-append (repr (● cell x)) "." (repr (● cell y))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (let ()
@@ -97,18 +97,18 @@
                      (define world (● played world))
                      (define journal (reverse (● played journal)))
                      (result-let* ((_ (write-line out (string-append "played to tick "
-                                                                     (show (● world tick))
+                                                                     (repr (● world tick))
                                                                      " with "
-                                                                     (show (length journal))
+                                                                     (repr (length journal))
                                                                      " orders, "
-                                                                     (show
+                                                                     (repr
                                                                       (length (● world buildings)))
                                                                      " buildings and "
-                                                                     (show
+                                                                     (repr
                                                                       (● (● world ledger) kills))
                                                                      " kills")))
                                    (_ (write-line out (string-append "replay matches: "
-                                                                     (show (string=?
+                                                                     (repr (=
                                                                             (fingerprint
                                                                              (● (replay 3
                                                                                         journal
@@ -123,14 +123,14 @@
                        (result-let* ((_ (write-line out
                                                     (string-append
                                                      "replay skipping a rejected order matches: "
-                                                     (show (string=?
+                                                     (repr (=
                                                             (fingerprint
                                                              (● (replay 3 stray (● world tick))
                                                                 first))
                                                             (fingerprint world))))))
                                      (_ (write-line out
                                                     (string-append "and drops it from the journal: "
-                                                                   (show (= (length (● (replay 3
+                                                                   (repr (= (length (● (replay 3
                                                                                                stray
                                                                                                (●
                                                                                                 world
@@ -140,7 +140,7 @@
                          (define bytes (serialize journal))
                          (define decoded (ann (deserialize bytes) (List Entry)))
                          (result-let* ((_ (write-line out (string-append "decoded journal matches: "
-                                                                         (show (string=?
+                                                                         (repr (=
                                                                                 (fingerprint
                                                                                  (● (replay 3
                                                                                             decoded
@@ -151,6 +151,6 @@
                                                                                  world)))))))
                            (write-line out
                                        (string-append "journal of "
-                                                      (show (array-length bytes))
+                                                      (repr (array-length bytes))
                                                       " bytes"))))))))
     (Ok (unit))))

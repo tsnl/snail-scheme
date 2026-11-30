@@ -8,11 +8,11 @@
  (snail shell json read))
 
 (define (field (name String) (value Json)) (→ (Pair String Json))
-  (new Pair (first name) (second value)))
+  (Pair name value))
 
 (define (store-file (fs Fs) (root String) (path String)) (→ (List Json))
   (match (followed-status fs path)
-    ((Err why) (panic (string-append path ": " (show why))))
+    ((Err why) (panic (string-append path ": " (repr why))))
     ((Ok status)
      (if (<= (● status size) blob-part-size) (Nil)
          (match (store-file! fs root path (● status size) (None))

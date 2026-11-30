@@ -57,54 +57,43 @@
 
     (define (update (model Notes) (message Message)) (→ (Pair Notes (List (Command Message))))
       (match message
-        ((Typed text) (new Pair (first (Notes-draft-set model text)) (second (Nil))))
+        ((Typed text) (Pair (Notes-draft-set model text) (Nil)))
         ((Pressed key at) (pressed model key at))
         ((Add) (added model))
-        ((Bullet) (new Pair (first model) (second (list (lambda (dom fetch) (bullet dom))))))
-        ((Clear) (new Pair (first model) (second (list (lambda (dom fetch) (clear dom))))))
-        ((Cleared) (new Pair (first (Notes-notes-set model (Nil))) (second (Nil))))
-        ((Added count) (new Pair (first (Notes-added-set model count)) (second (Nil))))
+        ((Bullet) (Pair model (list (lambda (dom fetch) (bullet dom)))))
+        ((Clear) (Pair model (list (lambda (dom fetch) (clear dom)))))
+        ((Cleared) (Pair (Notes-notes-set model (Nil)) (Nil)))
+        ((Added count) (Pair (Notes-added-set model count) (Nil)))
         ((Remove id)
-         (new Pair (first (Notes-notes-set model
-                                           (filter (lambda (note) (not (= (● note id) id)))
-                                                   (● model notes))))
-              (second (Nil))))
-        ((Load) (new Pair (first model) (second (list (lambda (dom fetch) (load fetch))))))
+         (Pair (Notes-notes-set model
+                                (filter (lambda (note) (not (= (● note id) id)))
+                                        (● model notes))) (Nil)))
+        ((Load) (Pair model (list (lambda (dom fetch) (load fetch)))))
         ((Loaded text)
-         (new Pair
-           (first (Notes-server-set model (Server-greeting-set (● model server) text)))
-           (second (Nil))))
+         (Pair (Notes-server-set model (Server-greeting-set (● model server) text)) (Nil)))
         ((Share)
-         (new Pair
-           (first model)
-           (second (list (lambda (dom fetch) (share fetch (● model notes) (● model next)))))))
+         (Pair model (list (lambda (dom fetch) (share fetch (● model notes) (● model next))))))
         ((Shared text)
-         (new Pair
-           (first (Notes-server-set model (Server-shared-set (● model server) text)))
-           (second (Nil))))
+         (Pair (Notes-server-set model (Server-shared-set (● model server) text)) (Nil)))
         ((Listen)
-         (new Pair (first model)
-              (second (list
-                       (lambda (dom fetch)
-                         (hear fetch
-                               ((● fetch stream-open) "/api/events" (list "message" "note"))))))))
+         (Pair model (list
+                      (lambda (dom fetch)
+                        (hear fetch
+                              ((● fetch stream-open) "/api/events" (list "message" "note")))))))
         ((Heard stream text)
-         (new Pair
-           (first (heard model text))
-           (second (list (lambda (dom fetch) (hear fetch stream))))))
-        ((Ended) (new Pair (first (heard model "ended")) (second (Nil))))))
+         (Pair (heard model text) (list (lambda (dom fetch) (hear fetch stream)))))
+        ((Ended) (Pair (heard model "ended") (Nil)))))
 
     (define (pressed (model Notes) (key String) (at I32)) (→ (Pair Notes (List (Command Message))))
-      (cond ((string=? key "Enter") (update model (Add)))
-            ((string=? key "Tab")
-             (new Pair (first model)
-                  (second (list (lambda (dom fetch)
-                                  (with-draft dom
-                                              (lambda (node)
-                                                ((● dom insert-text) node at at "  ")
-                                                (unit)))
-                                  (Pressed "" 0))))))
-            (else (new Pair (first model) (second (Nil))))))
+      (cond ((= key "Enter") (update model (Add)))
+            ((= key "Tab")
+             (Pair model (list (lambda (dom fetch)
+                                 (with-draft dom
+                                             (lambda (node)
+                                               ((● dom insert-text) node at at "  ")
+                                               (unit)))
+                                 (Pressed "" 0)))))
+            (else (Pair model (Nil)))))
 
     (define (clear (dom Dom)) (→ Message)
       (if ((● dom confirm) "Remove every note?") (Cleared) (Pressed "" 0)))
@@ -124,13 +113,13 @@
       (Shared (replied ((● fetch request) "POST"
                         "/api/notes"
                         (list (new Header (name "Content-Type") (value "text/plain"))
-                              (new Header (name "If-Match") (value (show next))))
+                              (new Header (name "If-Match") (value (repr next))))
                         (string-join (map (lambda (record) (● record text)) notes)
                                      (make-string 1 #\newline))))))
 
     (define (replied (result (Result Reply String))) (→ String)
       (match result
-        ((Ok reply) (string-append (show (● reply status)) " " (● reply body)))
+        ((Ok reply) (string-append (repr (● reply status)) " " (● reply body)))
         ((Err why) (string-append "failed: " why))))
 
     ;; The next event, which the update that hears it waits past.
@@ -143,21 +132,21 @@
     ;; A note from the draft, unless it is empty, and the command that counts
     ;; it once it has yielded.
     (define (added (model Notes)) (→ (Pair Notes (List (Command Message))))
-      (if (string=? (● model draft) "")
-          (new Pair (first model) (second (Nil)))
+      (if (= (● model draft) "")
+          (Pair model (Nil))
           (let ((count (+ (● model added) 1)))
-            (new Pair
-              (first (new Notes
-                       (notes (append (● model notes)
-                                      (list (new Note (id (● model next)) (text (● model draft))))))
-                       (draft "")
-                       (next (+ (● model next) 1))
-                       (added (● model added))
-                       (server (● model server))))
-              (second (list (lambda (dom fetch)
-                              (yield)
-                              (with-draft dom (lambda (node) ((● dom focus-node) node)))
-                              (Added count))))))))
+            (Pair (new Notes
+                    (notes (append (● model notes)
+                                   (list (new Note (id (● model next)) (text (● model draft))))))
+                    (draft "")
+                    (next (+ (● model next) 1))
+                    (added (● model added))
+                    (server (● model server))) (list (lambda (dom fetch)
+                                                       (yield)
+                                                       (with-draft dom
+                                                                   (lambda (node)
+                                                                     ((● dom focus-node) node)))
+                                                       (Added count)))))))
 
     ;; Does `act` to the draft field, if the view still shows it.
     (define (with-draft (dom Dom) (act (Fn Node → Unit))) (→ Unit)
@@ -215,7 +204,7 @@
                               (list (Text (string-join (● (● model server) heard) ","))))
                      (Element "p"
                               (list (Attr "id" "added"))
-                              (list (Text (string-append (show (● model added)) " added")))))))
+                              (list (Text (string-append (repr (● model added)) " added")))))))
 
     (define (button (id String) (label String) (message Message)) (→ (Html Message))
       (Element "button"
@@ -224,10 +213,10 @@
 
     (define (note-view (note Note)) (→ (Html Message))
       (Element "li"
-               (list (Keyed (show (● note id))))
+               (list (Keyed (repr (● note id))))
                (list (Text (● note text))
                      (Element "button"
-                              (list (Attr "id" (string-append "remove-" (show (● note id))))
+                              (list (Attr "id" (string-append "remove-" (repr (● note id))))
                                     (On "click"
                                         (Nil)
                                         (Allow)

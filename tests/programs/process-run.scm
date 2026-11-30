@@ -12,7 +12,7 @@
 
 (define (exit-text (exit Exit)) (→ String)
   (match exit
-    ((Exited code) (string-append "exited " (show code)))
+    ((Exited code) (string-append "exited " (repr code)))
     ((Signaled name) (string-append "signaled " name))))
 
 (define (report (out Standard-Output) (result (Result Captured Io-Error)))
@@ -73,7 +73,7 @@
                            #u8())
                      ((Ok captured)
                       (write-line out
-                                  (string-append (show (array-length (● captured stdout)))
+                                  (string-append (repr (array-length (● captured stdout)))
                                                  " bytes")))
                      ((Err error) (write-line out (● error code))))))
     (Ok (unit))))

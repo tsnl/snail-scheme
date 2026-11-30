@@ -12,7 +12,7 @@
   (match prices
     ((Nil) (Ok 0))
     ((Cons price rest)
-     (result-let* ((_ (write-line log (string-append "adding " (show price))))
+     (result-let* ((_ (write-line log (string-append "adding " (repr price))))
                    (others (total-cost log rest)))
        (Ok (+ price others))))))
 
@@ -28,8 +28,8 @@
 ;; The same function, quiet or verbose, depending only on the port.
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((quiet (total-cost (new Nowhere) (list 3 4 5)))
-                (_ (display out quiet))
+                (_ (write out quiet))
                 (_ (newline out))
                 (verbose (total-cost out (list 1 2)))
-                (_ (display out verbose)))
+                (_ (write out verbose)))
     (newline out)))

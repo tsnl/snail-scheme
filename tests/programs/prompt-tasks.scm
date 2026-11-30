@@ -19,7 +19,7 @@
   ;; `for-each` knows nothing of tasks, and its callback sleeps.
   (result-let* ((_ (result-for-each (lambda (item)
                                       (sleep item)
-                                      (write-line out (string-append name " slept " (show item))))
+                                      (write-line out (string-append name " slept " (repr item))))
                                     items)))
     ;; The generator's body yields to its collector and waits as a task
     ;; between values: the collector is kept with the rest of the task.

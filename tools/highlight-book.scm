@@ -22,7 +22,7 @@
     ((Json-Array (Cons _ (Cons book (Nil))))
      (with-members book
                    (lambda (name value)
-                     (if (or (string=? name "items") (string=? name "sections"))
+                     (if (or (= name "items") (= name "sections"))
                          (map-items value)
                          value))))
     (_ (panic "the book's highlighter expected [context, book]"))))
@@ -37,17 +37,17 @@
     ((Some _)
      (with-members item
                    (lambda (name chapter)
-                     (if (string=? name "Chapter") (highlight-chapter chapter) chapter))))
+                     (if (= name "Chapter") (highlight-chapter chapter) chapter))))
     ((None) item)))
 
 (define (highlight-chapter (chapter Json)) (→ Json)
   (with-members chapter
                 (lambda (name value)
-                  (cond ((string=? name "content")
+                  (cond ((= name "content")
                          (match value
                            ((Json-String content) (Json-String (highlight-blocks content)))
                            (other other)))
-                        ((string=? name "sub_items") (map-items value))
+                        ((= name "sub_items") (map-items value))
                         (else value)))))
 
 ;; An object with each member's value replaced by what `change` makes of
@@ -57,8 +57,7 @@
   (match json
     ((Json-Object members)
      (Json-Object (map (lambda (member)
-                         (new Pair (first (● member first))
-                              (second (change (● member first) (● member second)))))
+                         (Pair (● member first) (change (● member first) (● member second))))
                        members)))
     (other other)))
 
@@ -97,7 +96,7 @@
           (blocks (match after
                     ((Cons _ next) next)
                     ((Nil) (Nil)))
-                  (if (string=? (language fence) "scheme")
+                  (if (= (language fence) "scheme")
                       (Cons (highlighted fence body) out)
                       (append (reverse (Cons line (append body (first-only after)))) out)))))))))
 
@@ -109,9 +108,9 @@
   (match lines
     ((Cons line rest)
      (if (closes? fence line)
-         (new Pair (first (reverse body)) (second lines))
+         (Pair (reverse body) lines)
          (until-closing fence rest (Cons line body))))
-    ((Nil) (new Pair (first (reverse body)) (second (Nil))))))
+    ((Nil) (Pair (reverse body) (Nil)))))
 
 (define (first-only (lines (List String))) (→ (List String))
   (match lines
@@ -128,15 +127,15 @@
                    "</code></pre>")))
 
 (define (fence-of (line String)) (→ (Option Fence))
-  (let* ((indent (count-while line 0 (lambda (c) (char=? c #\space))))
+  (let* ((indent (count-while line 0 (lambda (c) (= c #\space))))
          (marker (match (string->list (substring line indent (string-length line)))
                    ((Cons first _) first)
                    ((Nil) #\space)))
-         (end (count-while line indent (lambda (c) (char=? c marker))))
+         (end (count-while line indent (lambda (c) (= c marker))))
          (info (substring line end (string-length line))))
-    (if (and (or (char=? marker #\`) (char=? marker #\~))
+    (if (and (or (= marker #\`) (= marker #\~))
              (>= (- end indent) 3)
-             (not (and (char=? marker #\`) (contains-char? info #\`))))
+             (not (and (= marker #\`) (contains-char? info #\`))))
         (Some (new Fence (indent indent) (marker marker) (length (- end indent)) (info info)))
         (None))))
 
@@ -144,10 +143,10 @@
 ;; only spaces and tabs.
 
 (define (closes? (fence Fence) (line String)) (→ Bool)
-  (let* ((indent (count-while line 0 (lambda (c) (char=? c #\space))))
-         (end (count-while line indent (lambda (c) (char=? c (● fence marker))))))
+  (let* ((indent (count-while line 0 (lambda (c) (= c #\space))))
+         (end (count-while line indent (lambda (c) (= c (● fence marker))))))
     (and (>= (- end indent) (● fence length))
-         (= (count-while line end (lambda (c) (or (char=? c #\space) (char=? c #\tab))))
+         (= (count-while line end (lambda (c) (or (= c #\space) (= c #\tab))))
             (string-length line)))))
 
 ;; The info string's first word, which ends at whitespace or a comma.
@@ -155,7 +154,7 @@
 (define (language (fence Fence)) (→ String)
   (let* ((info (● fence info))
          (start (count-while info 0 char-whitespace?))
-         (end (count-while info start (lambda (c) (not (or (char-whitespace? c) (char=? c #\,)))))))
+         (end (count-while info start (lambda (c) (not (or (char-whitespace? c) (= c #\,)))))))
     (substring info start end)))
 
 ;; ---- Text ----
@@ -175,7 +174,7 @@
     ((None) #f)))
 
 (define (without-indent (line String) (indent I64)) (→ String)
-  (let ((spaces (count-while line 0 (lambda (c) (char=? c #\space)))))
+  (let ((spaces (count-while line 0 (lambda (c) (= c #\space)))))
     (substring line (min spaces indent) (string-length line))))
 
 (define (lines-of (text String)) (→ (List String))
@@ -207,9 +206,9 @@
 (define (escape-html (chars (Array Char))) (→ String)
   (string-concatenate
    (map (lambda (c)
-          (cond ((char=? c #\&) "&amp;")
-                ((char=? c #\<) "&lt;")
-                ((char=? c #\>) "&gt;")
+          (cond ((= c #\&) "&amp;")
+                ((= c #\<) "&lt;")
+                ((= c #\>) "&gt;")
                 (else (list->string (list c)))))
         (array->list chars))))
 
@@ -225,7 +224,7 @@
   (→ (Result Unit Io-Error))
   (match (command-line arguments)
     ((Cons _ (Cons "supports" (Cons renderer (Nil))))
-     (if (string=? renderer "html")
+     (if (= renderer "html")
          (Ok (unit))
          (panic
           (string-append "the book's highlighter supports the html renderer, not " renderer))))

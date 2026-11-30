@@ -9,11 +9,11 @@
   (let ((range (highlight-range text point)))
     (unless (and (= (● range first) start)
                  (= (● range second) (+ start (array-length (string->utf32-array marked))))
-                 (string=? (utf32-array->string (subarray (string->utf32-array text)
-                                                          (● range first)
-                                                          (● range second)))
-                           marked))
-      (panic (string-append "unexpected display range at " (show point) " in " text)))))
+                 (= (utf32-array->string (subarray (string->utf32-array text)
+                                                   (● range first)
+                                                   (● range second)))
+                    marked))
+      (panic (string-append "unexpected display range at " (repr point) " in " text)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; Whole tokens, including a point inside an astral character or a string.

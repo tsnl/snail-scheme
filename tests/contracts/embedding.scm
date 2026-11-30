@@ -13,14 +13,14 @@
  (contracts support))
 
 (define (served (c Context) (workspace String)) (→ (List String))
-  (filter (lambda (line) (not (string=? line "")))
+  (filter (lambda (line) (not (= line "")))
           (lines (● (succeeded (snail c (list "run" "--target" "node" "server.scm") workspace)
                                "the server")
                     stdout))))
 
 (define (sorted? (items (List String))) (→ Bool)
   (match items
-    ((Cons a (Cons b rest)) (and (not (string<? b a)) (sorted? (Cons b rest))))
+    ((Cons a (Cons b rest)) (and (not (< b a)) (sorted? (Cons b rest))))
     (_ #t)))
 
 ;; A line naming a stored object: store/sha256/ (13 characters), a

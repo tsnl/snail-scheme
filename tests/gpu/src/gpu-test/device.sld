@@ -182,7 +182,7 @@
         ((None) (panic "the two texels did not decode"))))
 
     (define (texels (bytes Bytes)) (→ String)
-      (string-join (map (lambda (byte) (show (u8->i32 byte))) (array->list bytes)) " "))
+      (string-join (map (lambda (byte) (repr (u8->i32 byte))) (array->list bytes)) " "))
 
     ;; ---- Scenes ----
 
@@ -267,7 +267,7 @@
 
     (define (words (bytes Bytes)) (→ String)
       (string-join (map (lambda (index)
-                          (show (fold-left (lambda (value byte)
+                          (repr (fold-left (lambda (value byte)
                                              (+ (* value 256)
                                                 (u8->i32
                                                  (array-ref bytes (+ (* 4 index) (- 3 byte))))))
@@ -325,7 +325,7 @@
         ((● gpu end-compute-pass) pass)
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let ((bytes (read-numbers gpu numbers count)))
-          (string-append (string-join (map (lambda (index) (show (number-at bytes index)))
+          (string-append (string-join (map (lambda (index) (repr (number-at bytes index)))
                                            (list 0 1 2 3 511 512 513 262144 299999))
                                       " ")
                          (if (every?
@@ -451,10 +451,10 @@
                                             (+ (* 256 (● texel second)) (* 4 (● texel first)))
                                             (+ (* 256 (● texel second))
                                                (* 4 (+ (● texel first) 1)))))
-                                (list (new Pair (first 4) (second 8))
-                                      (new Pair (first 8) (second 8))
-                                      (new Pair (first 12) (second 8))
-                                      (new Pair (first 8) (second 4)))))))
+                                (list (Pair 4 8)
+                                      (Pair 8 8)
+                                      (Pair 12 8)
+                                      (Pair 8 4))))))
 
     (define (three-splats (gpu Gpu)) (→ Splats)
       ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
@@ -474,7 +474,7 @@
     (define (posed-frames (gpu Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
       (let ((level (draw)))
         (write-transforms gpu splats (list quarter-turn))
-        (new Pair (first level) (second (draw)))))
+        (Pair level (draw))))
 
     (define (splat-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
       (let ((splats (three-splats gpu))

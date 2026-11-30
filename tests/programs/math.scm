@@ -107,12 +107,12 @@
   (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (x)
                                       (write-line out
-                                                  (string-join (list name (show x) (show (f x)))
+                                                  (string-join (list name (repr x) (repr (f x)))
                                                                " ")))
                                     (specials))))
     (write-line out (string-append name
                                    " sweep "
-                                   (show
+                                   (repr
                                     (unary-sweep f range (+ (string-length name) 1) 0 20000))))))
 
 (define (binary (out Standard-Output) (name String) (f (Fn F64 F64 → F64)) (range F64))
@@ -121,13 +121,13 @@
               (for-each (lambda (y)
                           (ok-or-panic (write-line out
                                                    (string-join
-                                                    (list name (show x) (show y) (show (f x y)))
+                                                    (list name (repr x) (repr y) (repr (f x y)))
                                                     " "))))
                         (exponents)))
             (specials))
   (write-line out (string-append name
                                  " sweep "
-                                 (show (binary-sweep f range (+ (string-length name) 1) 0 20000)))))
+                                 (repr (binary-sweep f range (+ (string-length name) 1) 0 20000)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (unary out "sin" sin 1e3))

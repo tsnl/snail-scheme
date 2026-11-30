@@ -444,10 +444,10 @@
       (→ (List Item))
       (filter-map
        (lambda (side) (edge-stroke cells cell (● side first) (● side second) paint lane))
-       (list (new Pair (first 1) (second 0))
-             (new Pair (first -1) (second 0))
-             (new Pair (first 0) (second 1))
-             (new Pair (first 0) (second -1)))))
+       (list (Pair 1 0)
+             (Pair -1 0)
+             (Pair 0 1)
+             (Pair 0 -1))))
 
     (define (edge-stroke (cells (Array Bool))
                          (cell Cell)
@@ -522,7 +522,7 @@
 
     (define (route-home (world World) (node Node)) (→ (List (Pair Node Node)))
       (match (parent world node)
-        ((Some up) (Cons (new Pair (first node) (second up)) (route-home world up)))
+        ((Some up) (Cons (Pair node up) (route-home world up)))
         ((None) (Nil))))
 
     (define (working-extractor? (world World) (node Node)) (→ Bool)
@@ -600,9 +600,7 @@
              (phase (i64->f32 (remainder (+ (● world tick) (● enemy id))
                                          (enemy-period (● enemy behavior)))))
              (a (cell-point (● enemy previous) 0.0)) (b (cell-point (● enemy cell) 0.0)))
-        (new Pair
-          (first (between a b (/ phase period)))
-          (second (between a b (/ (+ phase 1.0) period))))))
+        (Pair (between a b (/ phase period)) (between a b (/ (+ phase 1.0) period)))))
 
     (define (enemy-items (world World) (enemy Enemy)) (→ (List Item))
       (let ((span (enemy-span world enemy)))

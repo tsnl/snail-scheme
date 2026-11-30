@@ -38,16 +38,20 @@ such as integer division by zero, can trap.
 The prelude. Its exports, by kind:
 
 - **Forms**: the core forms, and derived syntax: `record`, an enum of one
-  case named after it, `let*`, `letrec`, `cond`,
-  `case`, `when`, `unless`, `and`, `or`, `do`, `not` and `set!`.
+  case named after it, `let*`, `cond`,
+  `case`, `when`, `unless`, `and`, `or`, `not` and `set!`. A loop is a
+  named `let`.
 - **Data**: `Option`, `Result` with `result-let*`, `result-for-each` and
   `ignore` (a body may not drop a `Result`,
   [terms](../snail-scheme/terms.md)), `Pair`, `List`, and `Never` with
   `absurd`.
-- **Numbers**: the classes `Num`, `Ord`, `Integral` and `Fractional`, with
+- **Comparison**: `=` is `Eq`'s and `<`, `<=`, `>` and `>=` are `Ord`'s, on
+  numbers, characters, booleans and text alike; there is no `string=?` or
+  `char<?` beside them.
+- **Numbers**: the classes `Num`, `Eq`, `Ord`, `Integral` and `Fractional`, with
   their operations, and every conversion between `I32`, `I64`, `F32` and
   `F64`, including their bits.
-- **Text**: characters, strings, `Show` (`show`) and `Repr` (`repr`,
+- **Text**: characters, strings, `Repr` (`repr`,
   `derive-repr`), and `i64->string`, `string->i64` and `f64->string`. A
   String is UTF-8 and its offsets count bytes
   ([strings](../snail-scheme/types.md#types)): `string->utf8`, and
@@ -56,8 +60,8 @@ The prelude. Its exports, by kind:
   does; `string->utf32-array` and `utf32-array->string` for its scalars;
   and `string-index`, `string-index-right`, `string-search`,
   `string-prefix?` and `string-suffix?`, by byte.
-- **Collections**: lists and their operations, arrays, constant arrays and
-  `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
+- **Collections**: lists and their operations, arrays, written out with
+  `(array item ...)`, and `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
   write the one they are given.
 - **Control**: `panic`, and the prompts `make-prompt`, `with-prompt` and
   `suspend`
@@ -126,7 +130,7 @@ another port ([making one's own](../snail-scheme/capabilities.md#making-ones-own
 Text is bytes that are UTF-8, and the text functions are generic over any
 port of the class:
 
-- `write-string`, `write-line`, `newline`, `display` and `write` write to
+- `write-string`, `write-line`, `newline` and `write` write to
   a `Write-Port`.
 - A `Buffered-Reader` over a `Read-Port` keeps what one read held past what
   was asked for, for the next. `(read-line reader)` answers the next line
@@ -170,28 +174,29 @@ brackets what it writes through another:
       (write-string (● port inner) "]"))))
 ```
 
-`(display out value)` prints the text a value's `Show` instance chooses, and
-`(write out value)` its `Repr`: strings keep their quotes and escapes,
-characters use `#\` notation, and containers represent their elements.
-Neither adds a newline; `(newline out)` and `(write-line out text)` do.
+`(write-string out text)` prints a text as it is, and `(write out value)`
+prints a value's `Repr`, its notation: a number as its digits, a string
+with its quotes and escapes, a character in `#\` notation, and a container
+with its elements' notation. Neither adds a newline; `(newline out)` and
+`(write-line out text)` do.
 
 ```scheme
-(display out "hello")        ; prints hello
+(write-string out "hello")   ; prints hello
+(write out 42)               ; prints 42
 (write out (Some "hello"))   ; prints (Some "hello")
 (write out (list "a" "b"))   ; prints ("a" "b")
 ```
 
-Scalars have `Show` instances; containers such as `Option`, lists, arrays,
-`Result` and `Pair` have none, so `(display out (Some "hello"))` is a
-compile error. That keeps a string's quotes from vanishing inside a
-container's notation: `write` gives the representation, or a program
-matches and displays the contents.
+There is one class of text for a value, `Repr`. What a program shows a
+person is a text it makes: a string is already one, a number's is its
+`repr`, and anything else is said by a function that says it, as
+`file-error-message` does for a `File-Error`.
 
 `(repr value)` answers the same representation as a `String`. Base gives
 `Repr` instances for the numeric scalars, booleans, characters, strings,
 `Unit`, lists, arrays, `Option`, `Result` and `Pair`: lists as
 `(element ...)`, arrays as `#(element ...)`, and the others by their
-constructors, such as `(new Pair (first 1) (second "one"))`. A record or
+constructors, such as `(Pair 1 "one")`. A record or
 enum derives constructor notation:
 
 ```scheme
@@ -208,7 +213,7 @@ A derived instance represents each field in declaration order; records
 print named construction, `(new Name (field value) ...)`, and enum cases
 stay positional. Generic parameters require `Repr`. An explicit
 `(instance (Repr T) (define repr (lambda (value) ...)))` chooses other
-notation, and a `Show` instance alone gives no `Repr`.
+notation.
 
 ### Files and directories
 
@@ -238,8 +243,9 @@ counterparts for a service, which must answer each failure.
 | `(write-text-file path text mode)` | The whole text, by a `Write-Mode`: `Create-New` refuses an existing leaf, even a dangling link; `Replace-Existing` refuses a missing file; `Create-Or-Replace` takes either. |
 
 A `File-Error` is `Not-Found`, `Already-Exists`, `Not-A-Directory` (a path
-through a file), `Permission-Denied` or `Other-Error`, and `show` describes
-it. Each kind is one some program acts on; every other failure, such as
+through a file), `Permission-Denied` or `Other-Error`, and
+`file-error-message` describes it, as `text-error-message` does a
+`Text-Error`. Each kind is one some program acts on; every other failure, such as
 removing a directory that is not empty, is `Other-Error`. The runtime does
 each operation through WASI preview1
 (`crates/snail-scheme-support/src/paths.rs`). WASI has no file modes or

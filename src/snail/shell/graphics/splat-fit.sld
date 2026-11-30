@@ -80,13 +80,11 @@
                               (square (* (column screen 1) (scalar (* 0.5 (i64->f64 height))))))))
              (visible (greater (● p radii) (scalar 0.0)))
              (stats (stats-params (rows-of (● cloud means)))))
-        (new Pair
-          (first (list loss (● drawn image) (● drawn entries)))
-          (second
-           (append (adam-updates "adam" (adam 0.9 0.999 1e-15) (trained cloud (take grads 8)))
-                   (list
-                    (new Pair (first (● stats sums)) (second (+ (● stats sums) (* spread visible))))
-                    (new Pair (first (● stats seen)) (second (+ (● stats seen) visible)))))))))
+        (Pair (list loss (● drawn image) (● drawn entries))
+              (append (adam-updates "adam" (adam 0.9 0.999 1e-15) (trained cloud (take grads 8)))
+                      (list
+                       (Pair (● stats sums) (+ (● stats sums) (* spread visible)))
+                       (Pair (● stats seen) (+ (● stats seen) visible)))))))
 
     ;; Each trained param with its gradient and rate.
     (define (trained (cloud Cloud) (grads (List View))) (→ (List Trained))
@@ -173,10 +171,10 @@
              (keep (words (● d keep)))
              (fresh (words (+ (● d clone) (* (scalar 2.0) (● d split)))))
              (c (new Custom
-                  (name (string-append "splat-place " (show count)))
+                  (name (string-append "splat-place " (repr count)))
                   (kernels (list (new Kernel
                                    (code (string-append "const CAPACITY = "
-                                                        (show count)
+                                                        (repr count)
                                                         "u;\n"
                                                         splat-place-shader))
                                    (entry "place_rows")
@@ -188,15 +186,15 @@
                             (list
                              (new Port (name "sources") (shape (list count)) (etype (Unsigned)))
                              (new Port (name "kinds") (shape (list count)) (etype (Unsigned)))))))
-        (new Pair (first (list-ref ports 0)) (second (list-ref ports 1)))))
+        (Pair (list-ref ports 0) (list-ref ports 1))))
 
     ;; Six standard normal numbers a row, from the param `seed`.
     (define (normals (count I64)) (→ View)
       (list-ref (custom (new Custom
-                          (name (string-append "splat-normals " (show count)))
+                          (name (string-append "splat-normals " (repr count)))
                           (kernels (list (new Kernel
                                            (code (string-append "const COUNT = "
-                                                                (show count)
+                                                                (repr count)
                                                                 "u;\n"
                                                                 splat-normals-shader))
                                            (entry "sample_normals")
@@ -234,38 +232,34 @@
              (parent (lambda (view) (laid view view view)))
              (moment (lambda (view) (laid view (zeros-like view) (zeros-like view))))
              (live (maximum (is 1) (maximum (is 2) (is 3)))))
-        (new Pair
-          (first
-           (concatenate
-            (list (list (new Pair
-                          (first (● cloud means))
-                          (second (laid (● cloud means)
-                                        (where split (● children first) (● cloud means))
-                                        (● children second))))
-                        (new Pair
-                          (first (● cloud scales))
-                          (second (let ((smaller (- (● cloud scales) (scalar (log 1.6)))))
-                                    (laid (● cloud scales)
-                                          (where split smaller (● cloud scales))
-                                          smaller))))
-                        (new Pair (first (● cloud live)) (second live)))
-                  (map (lambda (view) (new Pair (first view) (second (parent view))))
-                       (list-tail (cloud-views cloud) 2))
-                  (concatenate (map (lambda (view)
-                                      (let ((names (moment-names "adam" view)))
-                                        (list (moment-update
-                                               (param (● names first) (shape-of view) (Float))
-                                               moment)
-                                              (moment-update
-                                               (param (● names second) (shape-of view) (Float))
-                                               moment))))
-                                    (cloud-views cloud)))
-                  (map (lambda (view) (new Pair (first view) (second (zeros-like view))))
-                       (list (● stats sums) (● stats seen))))))
-          (second (sum-all live)))))
+        (Pair (concatenate
+               (list (list (Pair (● cloud means) (laid (● cloud means)
+                                                       (where split
+                                                              (● children first)
+                                                              (● cloud means))
+                                                       (● children second)))
+                           (Pair (● cloud scales)
+                                 (let ((smaller (- (● cloud scales) (scalar (log 1.6)))))
+                                   (laid (● cloud scales)
+                                         (where split smaller (● cloud scales))
+                                         smaller)))
+                           (Pair (● cloud live) live))
+                     (map (lambda (view) (Pair view (parent view)))
+                          (list-tail (cloud-views cloud) 2))
+                     (concatenate (map (lambda (view)
+                                         (let ((names (moment-names "adam" view)))
+                                           (list (moment-update
+                                                  (param (● names first) (shape-of view) (Float))
+                                                  moment)
+                                                 (moment-update
+                                                  (param (● names second) (shape-of view) (Float))
+                                                  moment))))
+                                       (cloud-views cloud)))
+                     (map (lambda (view) (Pair view (zeros-like view)))
+                          (list (● stats sums) (● stats seen))))) (sum-all live))))
 
     (define (moment-update (view View) (laid (Fn View → View))) (→ (Pair View View))
-      (new Pair (first view) (second (laid view))))
+      (Pair view (laid view)))
 
     ;; A row mask of shape (n, 1) seen in a param's shape.
     (define (mask-for (mask View) (like View)) (→ View)
@@ -284,7 +278,7 @@
                       (+ (● cloud means)
                          (reshape (matmul rotation (unsqueeze (* scale (narrow n 1 (* 3 k) 3)) 2))
                                   (list count 3))))))
-        (new Pair (first (child 0)) (second (child 1)))))
+        (Pair (child 0) (child 1))))
 
     ;; ---- Resetting ----
 
@@ -293,13 +287,9 @@
     (define (opacity-reset (cloud Cloud)) (→ (List (Pair View View)))
       (let* ((opacities (● cloud opacities))
              (names (moment-names "adam" opacities)))
-        (list (new Pair (first opacities) (second (minimum opacities (scalar (log (/ 0.01 0.99))))))
-              (new Pair
-                (first (param (● names first) (shape-of opacities) (Float)))
-                (second (zeros-like opacities)))
-              (new Pair
-                (first (param (● names second) (shape-of opacities) (Float)))
-                (second (zeros-like opacities))))))
+        (list (Pair opacities (minimum opacities (scalar (log (/ 0.01 0.99)))))
+              (Pair (param (● names first) (shape-of opacities) (Float)) (zeros-like opacities))
+              (Pair (param (● names second) (shape-of opacities) (Float)) (zeros-like opacities)))))
 
     ;; ---- Starting ----
 
@@ -309,10 +299,10 @@
     (define (nearest-distances (points View)) (→ View)
       (let ((count (rows-of points)))
         (list-ref (custom (new Custom
-                            (name (string-append "splat-knn " (show count)))
+                            (name (string-append "splat-knn " (repr count)))
                             (kernels (list (new Kernel
                                              (code (string-append "const COUNT = "
-                                                                  (show count)
+                                                                  (repr count)
                                                                   "u;\n"
                                                                   splat-knn-shader))
                                              (entry "nearest_three")

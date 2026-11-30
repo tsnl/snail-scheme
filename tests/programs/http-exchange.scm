@@ -46,8 +46,8 @@
   (define (read-some (state Stream) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
     (let* ((start (● state cursor))
            (end (min (array-length (● state input)) (+ start (min maximum (● state read-size))))))
-      (cond ((string=? (● state fault) "read") (Err (failure "TEST_READ")))
-            ((string=? (● state fault) "oversize-read")
+      (cond ((= (● state fault) "read") (Err (failure "TEST_READ")))
+            ((= (● state fault) "oversize-read")
              (Ok (Some (make-array (+ maximum 1) (i32->u8 0)))))
             ((= start (array-length (● state input))) (Ok (None)))
             (else (set! (● state cursor) end) (Ok (Some (subarray (● state input) start end))))))))
@@ -58,7 +58,7 @@
   (define (write-all (state Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
     (let loop ((rest bytes))
       (let ((count (min (array-length rest) (● state write-size))))
-        (cond ((string=? (● state fault) "write") (Err (failure "TEST_WRITE")))
+        (cond ((= (● state fault) "write") (Err (failure "TEST_WRITE")))
               ((= (array-length rest) 0) (Ok (unit)))
               ((= count 0) (Err (failure "EIO")))
               (else (set! (● state output) (Cons (subarray rest 0 count) (● state output)))
@@ -66,7 +66,7 @@
 
 (define (finish-stream (state Stream) (grace I32)) (→ (Result Unit Io-Error))
   (assert (= grace 250))
-  (if (string=? (● state fault) "finish")
+  (if (= (● state fault) "finish")
       (Err (failure "TEST_FINISH"))
       (begin (set! (● state ended) 1) (Ok (unit)))))
 
@@ -114,8 +114,8 @@
            (let ((state (stream (request) size 3 "")))
              (assert (success? (run tcp state echo)))
              (assert (= (● state ended) 1))
-             (assert (string=? (output state)
-                               "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\n\r\nbody")))
+             (assert (= (output state)
+                        "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\n\r\nbody")))
            (loop (+ size 1))))
        (ok-or-panic (write-line out "fragmented request and partial response"))
        ;; serve-one's halves, with a decision between them: the request is read
@@ -125,7 +125,7 @@
          (match (ann (read-request connection) (Result Request (Exchange-Error String)))
            ((Err _) (panic "read-request failed"))
            ((Ok received)
-            (assert (string=? (● (● received head) target) "/echo"))
+            (assert (= (● (● received head) target) "/echo"))
             (assert (= (● state ended) 0))
             (assert (success? (respond tcp connection
                                        250
@@ -135,8 +135,8 @@
                                              (list (new Header (name "X-Body") (value "4"))))
                                             (body (● received body))))))
             (assert (= (● state ended) 1))
-            (assert (string=? (output state)
-                              "HTTP/1.1 201 \r\nConnection: close\r\nContent-Length: 4\r\nx-body: 4\r\n\r\nbody")))))
+            (assert (= (output state)
+                       "HTTP/1.1 201 \r\nConnection: close\r\nContent-Length: 4\r\nx-body: 4\r\n\r\nbody")))))
        ;; A failure from either half leaves the connection to the caller.
        (let ((state (stream (ascii "GET / HTTP/1.1\r\n") 100 100 "")))
          (assert (match (ann (read-request state)
@@ -160,7 +160,7 @@
                       ((Err (Protocol-Failure _)) #t)
                       (_ #f)))
             (assert (= (● state ended) 0))
-            (assert (string=? (output state) "")))))
+            (assert (= (output state) "")))))
        ;; A request that could not be read can still be answered.
        (let* ((state (stream (ascii "GET / HTTP/1.1\r\nHost: test\r\r\n\r\n") 100 100 ""))
               (connection state))
@@ -176,8 +176,8 @@
                                (status 400)
                                (headers (Nil))
                                (body (ascii "bad"))))))
-         (assert (string=? (output state)
-                           "HTTP/1.1 400 \r\nConnection: close\r\nContent-Length: 3\r\n\r\nbad")))
+         (assert (= (output state)
+                    "HTTP/1.1 400 \r\nConnection: close\r\nContent-Length: 3\r\n\r\nbad")))
        (ok-or-panic (write-line out "read-request and respond"))
        (let ((state (stream (ascii "HEAD / HTTP/1.1\r\nHost: test\r\n\r\n") 100 100 "")))
          (assert (success? (run tcp state
@@ -187,8 +187,8 @@
                                         (headers (Nil))
                                         (body #u8(1 2 3))))))))
          (assert
-          (string=? (output state)
-                    "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 3\r\n\r\n")))
+          (= (output state)
+             "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 3\r\n\r\n")))
        (ok-or-panic (write-line out "HEAD suppression"))
        (let* ((prefix "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: ")
               (head (ascii (string-append prefix
@@ -204,7 +204,7 @@
           (let ((state (stream input 1 65536 "")))
             (assert (match (run tcp state echo) ((Err (Protocol-Failure _)) #t) (_ #f)))
             (assert (= (● state ended) 2))
-            (assert (string=? (output state) ""))))
+            (assert (= (output state) ""))))
         (list (ascii "GET / HTTP/1.1\r\nHost: test\r\r\n\r\n")
               (make-array head-limit (i32->u8 65))
               (ascii "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 8388609\r\n\r\n")
@@ -244,10 +244,10 @@
        (ok-or-panic (write-line out "truncated input closes"))
        (let ((state (stream (request) 100 100 "")))
          (assert (match (run tcp state (lambda (_) (Err "application")))
-                   ((Err (Application-Failure error)) (string=? error "application"))
+                   ((Err (Application-Failure error)) (= error "application"))
                    (_ #f)))
          (assert (= (● state ended) 2))
-         (assert (string=? (output state) "")))
+         (assert (= (output state) "")))
        (let ((state (stream (request) 100 100 "")))
          (assert
           (match (run tcp state
@@ -259,7 +259,7 @@
                               (body #u8())))))
             ((Err (Protocol-Failure _)) #t) (_ #f)))
          (assert (= (● state ended) 2))
-         (assert (string=? (output state) "")))
+         (assert (= (output state) "")))
        (ok-or-panic (write-line out "returned failures preserve primary error"))
        (for-each
         (lambda (fault)
@@ -271,9 +271,9 @@
         (lambda (sizes)
           (let ((state (stream (request) (● sizes first) (● sizes second) "")))
             (assert (match (run tcp state echo)
-                      ((Err (Transport-Failure error)) (string=? (● error code) "EIO"))
+                      ((Err (Transport-Failure error)) (= (● error code) "EIO"))
                       (_ #f)))
             (assert (= (● state ended) 2))))
-        (list (new Pair (first 0) (second 100)) (new Pair (first 100) (second 0))))
+        (list (Pair 0 100) (Pair 100 0)))
        (ok-or-panic (write-line out "transport failures and no progress close")))))
   (Ok (unit)))

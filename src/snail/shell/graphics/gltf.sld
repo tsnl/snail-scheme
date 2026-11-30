@@ -239,7 +239,7 @@
     (define (gltf-ref (items (Array T)) (index I64) (kind String)) (→ T) (∀ (T))
       (if (and (>= index 0) (< index (array-length items)))
           (array-ref items index)
-          (unreadable (string-append "the scene has no " kind " " (show index)))))
+          (unreadable (string-append "the scene has no " kind " " (repr index)))))
 
     ;; ---- Buffers and images ----
 
@@ -356,10 +356,10 @@
         (_ 4)))
 
     (define (element-count (type String)) (→ I64)
-      (cond ((string=? type "VEC2") 2)
-            ((string=? type "VEC3") 3)
-            ((string=? type "VEC4") 4)
-            ((string=? type "MAT4") 16)
+      (cond ((= type "VEC2") 2)
+            ((= type "VEC3") 3)
+            ((= type "VEC4") 4)
+            ((= type "MAT4") 16)
             (else 1)))
 
     ;; ---- Meshes ----
@@ -431,9 +431,9 @@
                          (gltf-numbers material "emissiveFactor" (list 0.0 0.0 0.0))))
           (emissive-texture (image material "emissiveTexture"))
           (alpha (let ((mode (gltf-text material "alphaMode" "OPAQUE")))
-                   (cond ((string=? mode "MASK") (Masked-Material))
-                         ((string=? mode "BLEND") (Blended-Material))
-                         ((string=? mode "OPAQUE") (Opaque-Material))
+                   (cond ((= mode "MASK") (Masked-Material))
+                         ((= mode "BLEND") (Blended-Material))
+                         ((= mode "OPAQUE") (Opaque-Material))
                          (else (unreadable (string-append "unknown alphaMode: " mode))))))
           (alpha-cutoff (number-or material "alphaCutoff" 0.5))
           (double-sided (bool-or material "doubleSided" #f))
@@ -588,9 +588,8 @@
                       (gltf-items node "children"))))))
 
     (define (accessor-bounds (accessor Json)) (→ (Pair (List F64) (List F64)))
-      (new Pair
-        (first (gltf-numbers accessor "min" (list 0.0 0.0 0.0)))
-        (second (gltf-numbers accessor "max" (list 0.0 0.0 0.0)))))
+      (Pair (gltf-numbers accessor "min" (list 0.0 0.0 0.0))
+            (gltf-numbers accessor "max" (list 0.0 0.0 0.0))))
 
     (define (json-index (value Json)) (→ I64)
       (match value
@@ -687,7 +686,7 @@
       (let* ((from (match (string-index uri #\,)
                      ((Some at) (+ at 1))
                      ((None) (string-length uri))))
-             (letters (list->array (filter (lambda (char) (not (char=? char #\=)))
+             (letters (list->array (filter (lambda (char) (not (= char #\=)))
                                            (string->list
                                             (substring uri from (string-length uri))))))
              (sextet (lambda ((index I64)) (→ I64) (letter-value (array-ref letters index)))))
@@ -718,12 +717,10 @@
     (define (file-chunks (file Bytes)) (→ (Pair Bytes Bytes))
       (if (and (>= (array-length file) 20) (= (u32 file 0) 1179937895))
           (let* ((json-end (+ 20 (u32 file 12))) (bin (+ 8 json-end)))
-            (new Pair
-              (first (chunk file 20 json-end))
-              (second (if (<= bin (array-length file))
-                          (chunk file bin (+ bin (u32 file json-end)))
-                          (make-array 0 (i32->u8 0))))))
-          (new Pair (first file) (second (make-array 0 (i32->u8 0))))))
+            (Pair (chunk file 20 json-end) (if (<= bin (array-length file))
+                                               (chunk file bin (+ bin (u32 file json-end)))
+                                               (make-array 0 (i32->u8 0)))))
+          (Pair file (make-array 0 (i32->u8 0)))))
 
     (define (chunk (file Bytes) (from I64) (to I64)) (→ Bytes)
       (if (<= to (array-length file))
@@ -737,12 +734,11 @@
     (define (gltf-bounds (gltf Gltf)) (→ (Pair (List F64) (List F64)))
       (fold-left (lambda (box placed)
                    (fold-left (lambda (box corner)
-                                (new Pair
-                                  (first (pairwise min (● box first) corner))
-                                  (second (pairwise max (● box second) corner))))
+                                (Pair (pairwise min (● box first) corner)
+                                      (pairwise max (● box second) corner)))
                               box
                               (placed-corners placed)))
-                 (new Pair (first (list 1e30 1e30 1e30)) (second (list -1e30 -1e30 -1e30)))
+                 (Pair (list 1e30 1e30 1e30) (list -1e30 -1e30 -1e30))
                  (● gltf placed)))
 
     ;; An instance transform precedes each placed primitive's node transform.

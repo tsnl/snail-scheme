@@ -49,14 +49,14 @@
 
     ;; Each part once, its sheets gathered, ordered by pack and title.
     (define (merged (credits (List Credit))) (→ (List Credit))
-      (list-sort (lambda (a b) (string<? (part-name a) (part-name b)))
+      (list-sort (lambda (a b) (< (part-name a) (part-name b)))
                  (fold-left merge-credit (Nil) credits)))
 
     (define (merge-credit (merged (List Credit)) (credit Credit)) (→ (List Credit))
-      (if (any? (lambda (other) (string=? (part-name other) (part-name credit))) merged)
+      (if (any? (lambda (other) (= (part-name other) (part-name credit))) merged)
           (map (lambda (other)
-                 (if (string=? (part-name other) (part-name credit))
-                     (Credit-sheets-set other (delete-duplicates string=?
+                 (if (= (part-name other) (part-name credit))
+                     (Credit-sheets-set other (delete-duplicates =
                                                                  (append (● other sheets)
                                                                          (● credit sheets))))
                      other))
@@ -82,7 +82,7 @@
 
     (define (read-packs (fs Fs)) (→ Packs)
       (new Packs
-        (clothing (filter (lambda (row) (not (string=? (list-ref row 0) "")))
+        (clothing (filter (lambda (row) (not (= (list-ref row 0) "")))
                           (map csv-fields
                                (list-tail
                                 (file-lines fs
@@ -137,16 +137,16 @@
         (match chars
           ((Nil) (reverse (Cons (list->string (reverse field)) fields)))
           ((Cons char rest)
-           (cond ((and quoted (char=? char #\") (quote-first? rest))
+           (cond ((and quoted (= char #\") (quote-first? rest))
                   (loop (list-drop rest 1) #t (Cons #\" field) fields))
-                 ((char=? char #\") (loop rest (not quoted) field fields))
-                 ((and (not quoted) (char=? char #\,))
+                 ((= char #\") (loop rest (not quoted) field fields))
+                 ((and (not quoted) (= char #\,))
                   (loop rest #f (Nil) (Cons (list->string (reverse field)) fields)))
                  (else (loop rest quoted (Cons char field) fields)))))))
 
     (define (quote-first? (chars (List Char))) (→ Bool)
       (match chars
-        ((Cons char _) (char=? char #\"))
+        ((Cons char _) (= char #\"))
         ((Nil) #f)))
 
     ;; ---- Hair ----
@@ -155,7 +155,7 @@
     ;; its source's name after it: `long_messy (puck)`.
     (define (hair-credit (rows (List (List String))) (part String)) (→ (Option Credit))
       (let ((style (list-ref (split part #\/) 0)))
-        (match (find (lambda (row) (string=? (list-ref (split (list-ref row 1) #\space) 0) style))
+        (match (find (lambda (row) (= (list-ref (split (list-ref row 1) #\space) 0) style))
                      rows)
           ((Some row) (Some (hair-row-credit row)))
           ((None) (None)))))
@@ -177,7 +177,7 @@
     (define (table-row? (line String)) (→ Bool)
       (and (string-prefix? "|" line)
            (not (string-prefix? "|-" line))
-           (not (string=? (list-ref (table-fields line) 1) "name"))))
+           (not (= (list-ref (table-fields line) 1) "name"))))
 
     (define (table-fields (line String)) (→ (List String))
       (map trim (split line #\|)))
@@ -187,25 +187,23 @@
     ;; The section of the bases' credits for each body and head the
     ;; catalog draws, by the part's folder.
     (define base-sections (→ (List (Pair String String)))
-      (list (new Pair (first "bodies/male") (second "Male (adult) body"))
-            (new Pair (first "bodies/female") (second "Female (adult) body"))
-            (new Pair (first "bodies/teen") (second "Teen body"))
-            (new Pair (first "bodies/muscular") (second "Muscular body"))
-            (new Pair (first "bodies/pregnant") (second "Pregnant body"))
-            (new Pair (first "heads/human_male") (second "Human male head"))
-            (new Pair (first "heads/human_female") (second "Human female head"))
-            (new Pair (first "heads/human_male_elderly") (second "Human male/female elderly heads"))
-            (new Pair
-              (first "heads/human_female_elderly")
-              (second "Human male/female elderly heads"))
-            (new Pair (first "heads/orc_male") (second "Orc male head"))
-            (new Pair (first "heads/orc_female") (second "Orc female head"))
-            (new Pair (first "heads/lizard_male") (second "Lizardman Male/Female Head"))
-            (new Pair (first "heads/lizard_female") (second "Lizardman Male/Female Head"))
-            (new Pair (first "heads/wolf_male") (second "Wolfman head"))
-            (new Pair (first "heads/wolf_female") (second "Wolfman head"))
-            (new Pair (first "heads/boarman") (second "Boarman Head"))
-            (new Pair (first "heads/minotaur") (second "Minotaur Head"))))
+      (list (Pair "bodies/male" "Male (adult) body")
+            (Pair "bodies/female" "Female (adult) body")
+            (Pair "bodies/teen" "Teen body")
+            (Pair "bodies/muscular" "Muscular body")
+            (Pair "bodies/pregnant" "Pregnant body")
+            (Pair "heads/human_male" "Human male head")
+            (Pair "heads/human_female" "Human female head")
+            (Pair "heads/human_male_elderly" "Human male/female elderly heads")
+            (Pair "heads/human_female_elderly" "Human male/female elderly heads")
+            (Pair "heads/orc_male" "Orc male head")
+            (Pair "heads/orc_female" "Orc female head")
+            (Pair "heads/lizard_male" "Lizardman Male/Female Head")
+            (Pair "heads/lizard_female" "Lizardman Male/Female Head")
+            (Pair "heads/wolf_male" "Wolfman head")
+            (Pair "heads/wolf_female" "Wolfman head")
+            (Pair "heads/boarman" "Boarman Head")
+            (Pair "heads/minotaur" "Minotaur Head")))
 
     (define (base-credit (lines (List String)) (part String)) (→ (Option Credit))
       (match (assoc-ref base-sections (string-join (take (split part #\/) 2) "/"))
@@ -214,7 +212,7 @@
 
     ;; The lines under `### HEADING`, up to the next heading.
     (define (section-lines (lines (List String)) (heading String)) (→ (List String))
-      (match (list-index (lambda (line) (string=? line (string-append "### " heading))) lines)
+      (match (list-index (lambda (line) (= line (string-append "### " heading))) lines)
         ((Some index)
          (let loop ((rest (list-tail lines (+ index 1))) (taken (Nil)))
            (match rest
@@ -235,7 +233,7 @@
                               ", "))
         (licenses (match (find non-empty? lines) ((Some line) line) ((None) "")))
         (changes (string-join (contributions lines) "; "))
-        (sources (delete-duplicates string=?
+        (sources (delete-duplicates =
                                     (map (lambda (line) (after "- " (trim line)))
                                          (filter
                                           (lambda (line) (string-prefix? "- http" (trim line)))
@@ -247,15 +245,15 @@
       (reverse
        (● (fold-left (lambda (state line)
                        (cond ((string-prefix? "- " line)
-                              (new Pair (first (after "- " line)) (second (● state second))))
+                              (Pair (after "- " line) (● state second)))
                              ((string-prefix? "- (" (trim line))
-                              (new Pair (first (● state first))
-                                   (second (Cons (string-append (● state first)
-                                                                ": "
-                                                                (parenthesized (trim line)))
-                                                 (● state second)))))
+                              (Pair (● state first) (Cons (string-append (● state first)
+                                                                         ": "
+                                                                         (parenthesized
+                                                                          (trim line)))
+                                                          (● state second))))
                              (else state)))
-                     (new Pair (first "") (second (Nil)))
+                     (Pair "" (Nil))
                      lines)
           second)))
 

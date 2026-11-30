@@ -51,13 +51,9 @@
       (result-let* ((_ (write-line out
                                    (json->string
                                     (Json-Object
-                                     (list (new Pair (first "v") (second (Json-Integer 2)))
-                                           (new Pair
-                                             (first "entry")
-                                             (second (Json-String kind)))
-                                           (new Pair (first "bytes")
-                                                (second
-                                                 (Json-Integer (array-length bytes))))))))))
+                                     (list (Pair "v" (Json-Integer 2))
+                                           (Pair "entry" (Json-String kind))
+                                           (Pair "bytes" (Json-Integer (array-length bytes)))))))))
         (write-block! out bytes)))
 
     ;; A recording that cannot be read, or is not one, fails the program.
@@ -66,7 +62,7 @@
       (⊨ (Read-Port P))
       (match (read-line in)
         ((Ok line) line)
-        ((Err error) (panic (string-append "reading a recording: " (show error))))))
+        ((Err error) (panic (string-append "reading a recording: " (● error message))))))
 
     (define (read-part (in (Buffered-Reader P)) (n I64)) (→ Bytes)
       (∀ (P))
@@ -108,7 +104,7 @@
         ((Some object)
          (unless (match (member object "v") ((Json-Integer 2) #t) (_ #f))
            (panic "unsupported recording version"))
-         (match (new Pair (first (member object "entry")) (second (member object "bytes")))
+         (match (Pair (member object "entry") (member object "bytes"))
            ((Pair (Json-String kind) (Json-Integer size))
             (new Entry (kind kind) (bytes (read-block in size))))
            (_ (panic "invalid recording entry header"))))

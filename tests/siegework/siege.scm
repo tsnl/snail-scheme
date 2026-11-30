@@ -30,29 +30,29 @@
 (define (report (out Standard-Output) (name String) (world World)) (→ (Result Unit Io-Error))
   (write-line out (string-append name
                                  ": tick "
-                                 (show (● world tick))
+                                 (repr (● world tick))
                                  ", buildings "
-                                 (show (length (● world buildings)))
+                                 (repr (length (● world buildings)))
                                  ", hub "
-                                 (show (● (● world hub) health))
+                                 (repr (● (● world hub) health))
                                  ", enemies "
-                                 (show (length (● world enemies)))
+                                 (repr (length (● world enemies)))
                                  ", kills "
-                                 (show (● (● world ledger) kills))
+                                 (repr (● (● world ledger) kills))
                                  ", lost "
-                                 (show (● (● world ledger) lost))
+                                 (repr (● (● world ledger) lost))
                                  ", opened rock "
-                                 (show (array-fold (lambda (n open) (if open (+ n 1) n))
+                                 (repr (array-fold (lambda (n open) (if open (+ n 1) n))
                                                    0
                                                    (● world opened)))
                                  ", " (outcome-text (● world outcome)))))
 
 (define (attack-text (tick I64)) (→ String)
-  (string-append (show tick)
+  (string-append (repr tick)
                  " "
                  (match (attack-kind tick) ((Regular) "wave") ((Raid) "raid") ((Heavy) "boss"))
                  " of "
-                 (show (attack-size tick))))
+                 (repr (attack-size tick))))
 
 (define (offset (world World) (dx I64) (dy I64)) (→ Cell)
   (let ((hub (● (● world hub) cell)))
@@ -65,14 +65,14 @@
   (try (fold-left (lambda (world d)
                     (try world (Build (Turret) (offset world (● d first) (● d second)) #f)))
                   world
-                  (list (new Pair (first -2) (second 0))
-                        (new Pair (first 0) (second 2))
-                        (new Pair (first 2) (second 0))
-                        (new Pair (first 0) (second -2))
-                        (new Pair (first -2) (second 2))
-                        (new Pair (first 2) (second -2))
-                        (new Pair (first 2) (second 2))
-                        (new Pair (first -2) (second -2))))
+                  (list (Pair -2 0)
+                        (Pair 0 2)
+                        (Pair 2 0)
+                        (Pair 0 -2)
+                        (Pair -2 2)
+                        (Pair 2 -2)
+                        (Pair 2 2)
+                        (Pair -2 -2)))
        (Upgrade (offset world 0 0))))
 
 (define (defend (world World) (ticks I64)) (→ World)
@@ -107,7 +107,7 @@
   (match (find (lambda (e) (= (● e id) 999)) (● world enemies))
     ((Some enemy)
      (match (● enemy aggro)
-       ((Some id) (string-append "building " (show id)))
+       ((Some id) (string-append "building " (repr id)))
        ((None) "nothing")))
     ((None) "gone")))
 
@@ -115,10 +115,10 @@
   (if (> ticks 0) (let ((next (advance world)))
                     (result-let* ((_ (result-for-each (lambda (shot)
                                                         (write-line out (string-append "tick "
-                                                                                       (show (● next
+                                                                                       (repr (● next
                                                                                                 tick))
                                                                                        ": the turret at x "
-                                                                                       (show
+                                                                                       (repr
                                                                                         (● (● shot
                                                                                               from)
                                                                                            x))
@@ -132,7 +132,7 @@
                                                        (result-let* ((_ (write-line out
                                                                                     (string-append
                                                                                      "at tick "
-                                                                                     (show (● world
+                                                                                     (repr (● world
                                                                                               tick))
                                                                                      " the enemy has turned on "
                                                                                      (aggro-text
@@ -146,10 +146,10 @@
                                                                                    ", ")))))))
 
 (define (aim-text (b Building)) (→ String)
-  (string-append (kind-name (● b kind)) " at x " (show (● (● b cell) x)) " "
+  (string-append (kind-name (● b kind)) " at x " (repr (● (● b cell) x)) " "
                  (match (● b aim)
                    ((Some cell)
-                    (string-append "aims at " (show (● cell x)) "," (show (● cell y))))
+                    (string-append "aims at " (repr (● cell x)) "," (repr (● cell y))))
                    ((None) "has not fired"))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -172,7 +172,7 @@
                                               (attack-text (next-attack-tick 5000)))))
                 (_ (report out "undefended" lost))
                 (_ (write-line out (string-append "the lost colony's whole map is uncovered: "
-                                                  (show
+                                                  (repr
                                                    (array-fold (lambda (all seen) (and all seen))
                                                                #t
                                                                (● lost explored))))))

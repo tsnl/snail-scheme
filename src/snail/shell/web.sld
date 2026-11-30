@@ -85,9 +85,9 @@
           (Ok (success))))
 
     (define (reason (code String)) (→ String)
-      (cond ((string=? code "NO_RANGES") "the server answers with the whole file, not a part of it")
-            ((string=? code "NO_LENGTH") "the server does not say how long the file is")
-            ((string=? code "WRONG_PART")
+      (cond ((= code "NO_RANGES") "the server answers with the whole file, not a part of it")
+            ((= code "NO_LENGTH") "the server does not say how long the file is")
+            ((= code "WRONG_PART")
              "the server answers with another part than was asked for")
             ((and (> (string-length code) 5) (string-prefix? "HTTP_" code))
              (string-append "the server answers "

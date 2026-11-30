@@ -48,7 +48,7 @@
                                                    (ok-or-panic (write-line out
                                                                             (string-append
                                                                              "looking at "
-                                                                             (show n))))
+                                                                             (repr n))))
                                                    (> n 2))
                                                  (list 1 2 3 4 5))))))
     (write-line out (repr (find-first (lambda (n) (> n 9)) (list 1 2 3))))))

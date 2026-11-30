@@ -18,9 +18,9 @@
   (→ (Result Unit Io-Error))
   (write-line out (string-append title
                                  ": "
-                                 (show (length paths))
+                                 (repr (length paths))
                                  " sheets, missing "
-                                 (show (length (missing fs paths))))))
+                                 (repr (length (missing fs paths))))))
 
 (define (olive) (→ Skin) (new Skin (name "olive")))
 
@@ -36,16 +36,16 @@
 (define (describe (who (Option Character))) (→ String)
   (match who
     ((Some character)
-     (string-append "dressed in " (show (length (● character sheets))) " layers"))
+     (string-append "dressed in " (repr (length (● character sheets))) " layers"))
     ((None) "refused")))
 
 (define (same-fingerprint? (a (Option Character)) (b (Option Character))) (→ Bool)
-  (match (new Pair (first a) (second b))
+  (match (Pair a b)
     ((Pair (Some one) (Some other)) (= (fingerprint one) (fingerprint other)))
     (_ #f)))
 
 (define (cell-text (cell Rect)) (→ String)
-  (string-append "cell at " (show (● cell x)) "," (show (● cell y))))
+  (string-append "cell at " (repr (● cell x)) "," (repr (● cell y))))
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (report fs out "bodies"
@@ -176,7 +176,7 @@
                                                                                            sheet
                                                                                            path)))
                                                                                         " swaps "
-                                                                                        (show
+                                                                                        (repr
                                                                                          (length
                                                                                           (●
                                                                                            sheet
@@ -218,7 +218,7 @@
                                                                             "headings: "
                                                                             (string-join
                                                                              (map (lambda (facing)
-                                                                                    (show
+                                                                                    (repr
                                                                                      (heading 4
                                                                                               (●
                                                                                                facing
@@ -226,31 +226,12 @@
                                                                                               (●
                                                                                                facing
                                                                                                second))))
-                                                                                  (list (new Pair
-                                                                                          (first
-                                                                                           0.0)
-                                                                                          (second
-                                                                                           -1.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           1.0)
-                                                                                          (second
-                                                                                           0.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           0.0)
-                                                                                          (second
-                                                                                           1.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           -1.0)
-                                                                                          (second
-                                                                                           0.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           0.7)
-                                                                                          (second
-                                                                                           -0.8))))
+                                                                                  (list
+                                                                                   (Pair 0.0 -1.0)
+                                                                                   (Pair 1.0 0.0)
+                                                                                   (Pair 0.0 1.0)
+                                                                                   (Pair -1.0 0.0)
+                                                                                   (Pair 0.7 -0.8)))
                                                                              " "))))
                                                             (_ (write-line out
                                                                            (string-append

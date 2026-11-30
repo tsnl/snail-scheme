@@ -34,23 +34,21 @@
 (define (update (model Model) (message Msg))
   (→ (Pair Model (List (Fn → Msg))))
   (match message
-    ((Typed text) (new Pair (first (Model-draft-set model text)) (second (Nil))))
+    ((Typed text) (Pair (Model-draft-set model text) (Nil)))
     ((Add)
      (let ((items
             (append (● model items) (list (new Item (id (● model next)) (text (● model draft)))))))
-       (new Pair
-         (first
-          (new Model (items items) (draft "") (next (+ (● model next) 1)) (saved (● model saved))))
-         (second (list (lambda ()
-                         (yield)
-                         (Saved (length items))))))))
-    ((Reverse) (new Pair (first (Model-items-set model (reverse (● model items)))) (second (Nil))))
+       (Pair
+        (new Model (items items) (draft "") (next (+ (● model next) 1)) (saved (● model saved)))
+        (list (lambda ()
+                (yield)
+                (Saved (length items)))))))
+    ((Reverse) (Pair (Model-items-set model (reverse (● model items))) (Nil)))
     ((Remove id)
-     (new Pair (first (Model-items-set model
-                                       (filter (lambda (item) (not (= (● item id) id)))
-                                               (● model items))))
-          (second (Nil))))
-    ((Saved count) (new Pair (first (Model-saved-set model count)) (second (Nil))))))
+     (Pair (Model-items-set model
+                            (filter (lambda (item) (not (= (● item id) id)))
+                                    (● model items))) (Nil)))
+    ((Saved count) (Pair (Model-saved-set model count) (Nil)))))
 
 (define (view (model Model)) (→ (Html Msg))
   (Element "main"
@@ -72,14 +70,14 @@
                                 (On "click" (Nil) (Allow) (lambda (event) (Reverse))))
                           (list (Text "Reverse")))
                  (Element "ul" (Nil) (map item-view (● model items)))
-                 (Text (string-append "saved " (show (● model saved)))))))
+                 (Text (string-append "saved " (repr (● model saved)))))))
 
 (define (item-view (item Item)) (→ (Html Msg))
   (Element "li"
-           (list (Keyed (show (● item id))))
+           (list (Keyed (repr (● item id))))
            (list (Text (● item text))
                  (Element "button"
-                          (list (Attr "id" (string-append "remove-" (show (● item id))))
+                          (list (Attr "id" (string-append "remove-" (repr (● item id))))
                                 (On "click" (Nil) (Allow) (lambda (event) (Remove (● item id)))))
                           (list (Text "x"))))))
 
@@ -89,7 +87,7 @@
                                   (map (lambda (record) (● record text)) (● model items))
                                   ", ")
                                  "; saved "
-                                 (show (● model saved)))))
+                                 (repr (● model saved)))))
 
 (define (typed (text String)) (→ Cue)
   (Fire "draft" "input" (Event-value-set no-event text)))
@@ -123,7 +121,7 @@
                                 (lambda (model) (Nil))
                                 (lambda (model) (unit))
                                 (lambda (model) (ok-or-panic (checkpoint out model))))))))
-       (ok-or-panic (write-line out (string-append "saved " (show (● (● result first) saved)))))
+       (ok-or-panic (write-line out (string-append "saved " (repr (● (● result first) saved)))))
        (ok-or-panic (write-line out (document->html (● result second))))
        (for-each (lambda (text) (ok-or-panic (write-line out text)))
                  (document-trace (● result second))))))

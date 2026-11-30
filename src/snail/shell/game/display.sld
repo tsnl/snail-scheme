@@ -28,7 +28,7 @@
       (let ((divisor (max 1 ((● storage read-setting) "refresh-divisor" 1))))
         (new Game-Display (clock clock) (storage storage)
              (visible (= 1 ((● storage read-setting) "frame-meter" 1)))
-             (divisor divisor) (remaining 0) (elapsed 0) (entry (show divisor))
+             (divisor divisor) (remaining 0) (elapsed 0) (entry (repr divisor))
              (last -1) (report 0) (frames 0) (peaks (make-array 32 0))
              (reading "— FPS") (graph ""))))
 
@@ -99,8 +99,8 @@
     ;; Each four-pixel column keeps the worst interval in a quarter second.
     ;; The vertical scale stays fixed at 100 ms. The readout retains the full peak.
     (define (graph-column (i I64) (us I64)) (→ String)
-      (let ((y (string-append (show (- 100 (min 100 (quotient (+ us 500) 1000)))) "%")))
-        (string-append (show (* i 4)) "px " y "," (show (* (+ i 1) 4)) "px " y)))
+      (let ((y (string-append (repr (- 100 (min 100 (quotient (+ us 500) 1000)))) "%")))
+        (string-append (repr (* i 4)) "px " y "," (repr (* (+ i 1) 4)) "px " y)))
     (define (report! (m Game-Display) (now I64) (bucket I64)) (→ Unit)
       (let* ((peaks (● m peaks))
              (peak (array-fold (lambda (a b) (max a b)) 0 peaks))
@@ -110,7 +110,7 @@
               (map (lambda (i) (graph-column i (array-ref peaks (modulo (+ (+ bucket 1) i) 32))))
                    (iota 32))))
         (set! (● m reading)
-              (string-append (show fps) " FPS · " (show (quotient (+ peak 500) 1000)) " ms max"))
+              (string-append (repr fps) " FPS · " (repr (quotient (+ peak 500) 1000)) " ms max"))
         (set! (● m graph)
               (string-append "clip-path:polygon(0 100%," (string-join columns ",") ",100% 100%)"))
         (set! (● m report) now) (set! (● m frames) 0)))

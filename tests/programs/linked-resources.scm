@@ -25,10 +25,10 @@
                           (Ok (new Static-Body (bytes (make-array 2 (i32->u8 7))) (cached #f))))))))
     (match (acquire-files store "resources.json" (list (file "first") (file "alias"))
                           (lambda (p)
-                            (ok-or-panic (write-line out (string-append (show (● p downloaded)) "/"
-                                                                        (show (● p total)))))))
+                            (ok-or-panic (write-line out (string-append (repr (● p downloaded)) "/"
+                                                                        (repr (● p total)))))))
       ((Err why) (panic why) (Ok (unit)))
-      ((Ok files) (write-line out (string-append (show (table-count files)) " names"))))))
+      ((Ok files) (write-line out (string-append (repr (table-count files)) " names"))))))
 
 (define (serve-parts (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((digest (make-string 64 #\a))
@@ -39,7 +39,7 @@
                       (append current (list "01")) (append old (list "-1"))
                       (append current (list "one"))
                       (list "store" "chunks" "25000001" "aa" digest "1")))
-         (files (map (lambda (p) (new Pair (first (string-join p "/")) (second (text)))) paths))
+         (files (map (lambda (p) (Pair (string-join p "/") (text))) paths))
          (serve (static-resource-service resources files)))
     (result-for-each (lambda (p)
                        (match (serve "GET" p)
@@ -51,9 +51,9 @@
 
 (define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (bytes)
-                                      (write-line out (string-append (show (array-length bytes))
+                                      (write-line out (string-append (repr (array-length bytes))
                                                                      " bytes, starting "
-                                                                     (show (u8->i32
+                                                                     (repr (u8->i32
                                                                             (array-ref bytes 0))))))
                                     (read-resources resources (list (text) (text) (image)))))
                 (_ (alias-progress out)))

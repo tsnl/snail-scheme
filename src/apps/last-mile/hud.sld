@@ -64,11 +64,11 @@
 
     (define (mib (bytes I64)) (→ String)
       (let ((tenths (quotient (* bytes 10) 1048576)))
-        (string-append (show (quotient tenths 10)) "." (show (remainder tenths 10)))))
+        (string-append (repr (quotient tenths 10)) "." (repr (remainder tenths 10)))))
 
     (define (cached-size (bytes I64)) (→ String)
-      (cond ((< bytes 1024) (string-append (show bytes) " B"))
-            ((< bytes 104858) (string-append (show (quotient bytes 1024)) " KiB"))
+      (cond ((< bytes 1024) (string-append (repr bytes) " B"))
+            ((< bytes 104858) (string-append (repr (quotient bytes 1024)) " KiB"))
             (else (string-append (mib bytes) " MiB"))))
 
     (record Loading
@@ -81,7 +81,7 @@
                           ((> local 0) "Opening cached city files")
                           (else "Checking city files…")))
              (detail (string-append (mib done) " / " (mib total) " MiB · "
-                                    (show (quotient (* done 100) (max 1 total))) "%"
+                                    (repr (quotient (* done 100) (max 1 total))) "%"
                                     (if (> local 0)
                                         (string-append " · " (cached-size local) " cached")
                                         ""))))
@@ -97,8 +97,8 @@
                    (ui:Element "progress"
                                (list (ui:Attr "class" "city-progress")
                                      (ui:Attr "aria-label" name)
-                                     (ui:Attr "max" (show (max 1 total)))
-                                     (ui:Attr "value" (show done)))
+                                     (ui:Attr "max" (repr (max 1 total)))
+                                     (ui:Attr "value" (repr done)))
                                (Nil))
                    (label "p" "loading-bytes" detail))))
     (define (loading-screen (d Dom)) (→ Loading)
@@ -108,7 +108,7 @@
     (define (show-preparation! (loading Loading) (done I64) (total I64)) (→ Unit)
       (ui:render! (● loading root)
                   (list (loading-view (string-append "Preparing the streets · "
-                                                     (show (quotient (* done 100) total))
+                                                     (repr (quotient (* done 100) total))
                                                      "%")
                                       (● loading transfer) done total "City geometry"))))
 
@@ -141,7 +141,7 @@
                         (map (lambda (value)
                                (ui:Element "option"
                                            (list
-                                            (ui:Flag-Property "selected" (string=? value selected)))
+                                            (ui:Flag-Property "selected" (= value selected)))
                                            (list (ui:Text value))))
                              choices))))
     (define (menu-card (s Shift) (display Game-Display) (status String)) (→ (ui:Html Hud-Action))
@@ -157,14 +157,14 @@
                                    (if (= (● g samples) 4) "4" "1")
                                    (lambda (v)
                                      (Set-Graphics
-                                      (Graphics-samples-set g (if (string=? v "4") 4 1))))))
+                                      (Graphics-samples-set g (if (= v "4") 4 1))))))
              (look (menu-select "Mouse sensitivity"
                                 "mouse-sensitivity"
                                 (list "Low" "Medium" "High")
                                 (sensitivity-name (● s sensitivity))
                                 (lambda (v)
-                                  (Set-Sensitivity (cond ((string=? v "Low") 0)
-                                                         ((string=? v "High") 2)
+                                  (Set-Sensitivity (cond ((= v "Low") 0)
+                                                         ((= v "High") 2)
                                                          (else 1))))))
              (actions (list (menu-button "resume-game"
                                          "Resume driving"
@@ -201,7 +201,7 @@
     (define (stand-marker (a Atlas) (i I64)) (→ (ui:Html Hud-Action))
       (let ((s (stand (pickup-index i))))
         (ui:Element "button"
-                    (list (ui:Keyed (show i))
+                    (list (ui:Keyed (repr i))
                           (ui:Attr "class" "stand-dot")
                           (ui:Attr "style" (map-pin a (● s stop)))
                           (ui:Attr "title" (● s name)) (ui:Attr "aria-label" (● s name))
@@ -221,13 +221,13 @@
         (ink "")
         (wide #f)
         (paused #f) (save-status "")))
-    (define (two (n I64)) (→ String) (if (< n 10) (string-append "0" (show n)) (show n)))
+    (define (two (n I64)) (→ String) (if (< n 10) (string-append "0" (repr n)) (repr n)))
     (define (money (n I64))
       (→ String)
-      (string-append "$" (show (quotient n 100)) "." (two (modulo n 100))))
+      (string-append "$" (repr (quotient n 100)) "." (two (modulo n 100))))
     (define (clock-text (n I64)) (→ String)
       (let ((h (quotient n 60)))
-        (string-append (show (+ 1 (modulo (+ h 11) 12)))
+        (string-append (repr (+ 1 (modulo (+ h 11) 12)))
                        ":"
                        (two (modulo n 60))
                        (if (< h 12) " AM" " PM"))))
@@ -264,10 +264,10 @@
     (define (dashboard (w Game) (resolution String)) (→ (ui:Html Hud-Action))
       (let* ((v (distance (● (carrier w) velocity) (xz 0.0 0.0)))
              (mode (if (aboard? (● w driver))
-                       (string-append (show (f64->i64 (round (* 2.23694 v)))) " MPH")
+                       (string-append (repr (f64->i64 (round (* 2.23694 v)))) " MPH")
                        "ON FOOT"))
              (meter (match (● w fare) ((Waiting) 0) ((Hired) (fare-cents w)) ((Paid _ c) c)))
-             (total (string-append (show (● w rides))
+             (total (string-append (repr (● w rides))
                                    (if (= (● w rides) 1) " fare" " fares")
                                    "  ·  "
                                    (money (● w bank))
@@ -334,7 +334,7 @@
                               "you"
                               (string-append (map-pin a p)
                                              ";--heading:"
-                                             (show (● (carrier w) heading))
+                                             (repr (● (carrier w) heading))
                                              "rad")
                               (Nil))
                       (styled "i" "goal" goal (Nil))))))
@@ -349,12 +349,12 @@
       (→ (ui:Html Hud-Action))
       (let* ((a (● g atlas)) (p (● (carrier w) position)) (gps (● h gps))
              (aspect
-              (if wide (string-append "aspect-ratio:" (show (● a cols)) "/" (show (● a rows))) "")))
+              (if wide (string-append "aspect-ratio:" (repr (● a cols)) "/" (repr (● a rows))) "")))
         (panel "aside" (if wide "radar wide" "radar")
                (list (styled "div" "map" aspect (list (map-layers h a w wide choice)))
                      (label "span"
                             "range"
-                            (string-append (show (f64->i64 (round (gps-distance gps roads p))))
+                            (string-append (repr (f64->i64 (round (gps-distance gps roads p))))
                                            " m"))
                      (label "div" "turn" (guidance gps roads p))
                      (label "div" "picker" (picker-hint w wide choice))))))

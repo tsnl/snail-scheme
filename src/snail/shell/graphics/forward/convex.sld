@@ -26,7 +26,7 @@
         (unreadable "invalid transparent vertex position"))
       (v3 (list-ref v 0) (list-ref v 1) (list-ref v 2)))
     (define (component-key (v F64)) (→ String)
-      (show (if (= v 0.0) (ann 0 I32) (f32->bits (f64->f32 v)))))
+      (repr (if (= v 0.0) (ann 0 I32) (f32->bits (f64->f32 v)))))
     (define (position-key (p V3)) (→ String)
       (string-join (list (component-key (● p x)) (component-key (● p y)) (component-key (● p z)))
                    "/"))
@@ -68,7 +68,7 @@
                                            (third
                                             (array-ref p (list-ref ids (remainder (+ k 2) 3))))
                                            (key
-                                            (string-append (show (min u v)) "/" (show (max u v)))))
+                                            (string-append (repr (min u v)) "/" (repr (max u v)))))
                                       (match (table-ref (● shell edges) key)
                                         ((None) (set! (● shell edges) (table-set (● shell edges) key
                                                                                  (new Edge

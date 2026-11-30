@@ -280,7 +280,7 @@
       ((● gpu work-done))
       (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                               (profile-program gpu (● p step)))))
-        (ok-or-panic (write-line out (string-append (show (length times))
+        (ok-or-panic (write-line out (string-append (repr (length times))
                                                     " steps, "
                                                     (f64->string
                                                      (fold-left +
@@ -296,11 +296,11 @@
         (for-each
          (lambda (m)
            (ok-or-panic
-            (write-line out (string-append (show (● m second)) " bytes: " (● m first)))))
+            (write-line out (string-append (repr (● m second)) " bytes: " (● m first)))))
          (take (program-memory (● p step)) 12))
-        (ok-or-panic (write-line out (string-append (show (bytes-made (● p step)))
+        (ok-or-panic (write-line out (string-append (repr (bytes-made (● p step)))
                                                     " bytes made for the step, "
-                                                    (show (bytes-made (● p densify)))
+                                                    (repr (bytes-made (● p densify)))
                                                     " for densifying")))))
 
     (define (bytes-made (program Program)) (→ I64)
@@ -322,11 +322,9 @@
       (run-program gpu (● p densify))
       (let ((live (f64->i64 (scalar-of (read-sink gpu (● p densify) 0)))))
         (if (and (> (* 2 live) (● p capacity)) (< (● p capacity) most))
-            (new Pair
-              (first (let ((capacity (min most (* 2 (● p capacity)))))
-                       (grown gpu p scene capacity (max (● p sensor capacity) (* 8 capacity)))))
-              (second live))
-            (new Pair (first p) (second live)))))
+            (Pair (let ((capacity (min most (* 2 (● p capacity)))))
+                    (grown gpu p scene capacity (max (● p sensor capacity) (* 8 capacity)))) live)
+            (Pair p live))))
 
     ;; Programs twice as roomy for entries once the last step's binning
     ;; asked for more than three quarters of them, up to 2^27.
@@ -465,13 +463,13 @@
              (p (programs-for gpu scene capacity (* 4 capacity))))
         (start-cloud gpu p scene)
         (ok-or-panic (write-line out (string-append "training "
-                                                    (show (length (● scene training)))
+                                                    (repr (length (● scene training)))
                                                     " photographs of "
-                                                    (show (● (● scene camera) width))
+                                                    (repr (● (● scene camera) width))
                                                     "x"
-                                                    (show (● (● scene camera) height))
+                                                    (repr (● (● scene camera) height))
                                                     " from "
-                                                    (show (length (● scene points)))
+                                                    (repr (length (● scene points)))
                                                     " points")))
         (let ((done (trained photographs
                              gpu
@@ -585,7 +583,7 @@
                (densify? (and (>= step 500) (<= step 15000) (= (remainder step 100) 0)))
                (after (if densify?
                           (densified gpu roomier scene step (● options gaussians))
-                          (new Pair (first roomier) (second (● run live))))))
+                          (Pair roomier (● run live)))))
           (when (and (= (remainder step 3000) 0) (<= step 15000))
             (run-program gpu (● (● after first) reset)))
           (when (= (remainder step 10) 0) ((● gpu work-done)))
@@ -601,16 +599,16 @@
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
             (seconds
              (/ (i64->f64 (- ((● clock monotonic-nanoseconds)) (● run started))) 1000000000.0)))
-        (ok-or-panic (write-line out (string-append "step " (show (● run step))
+        (ok-or-panic (write-line out (string-append "step " (repr (● run step))
                                                     " loss " (f64->string loss)
                                                     " gaussians "
-                                                    (show (● run live))
+                                                    (repr (● run live))
                                                     "/"
-                                                    (show (● p capacity))
+                                                    (repr (● p capacity))
                                                     " entries "
-                                                    (show entries)
+                                                    (repr entries)
                                                     "/"
-                                                    (show (● p sensor capacity))
+                                                    (repr (● p sensor capacity))
                                                     " seconds " (f64->string seconds))))))
 
     ;; ---- Judging ----

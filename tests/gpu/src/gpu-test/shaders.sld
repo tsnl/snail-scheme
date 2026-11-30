@@ -8,12 +8,6 @@
                    (snail shell graphics wgsl))
                   (lambda ((resources Resources))
                     (shader-library resources (list "gpu-test" "shaders")
-                                    (list (new Pair
-                                            (first "paint")
-                                            (second (link-file "paint.wgsl.scm")))
-                                          (new Pair
-                                            (first "water-probe")
-                                            (second (link-file "water.wgsl.scm")))
-                                          (new Pair
-                                            (first "square")
-                                            (second (link-file "square.wgsl.scm")))))))
+                                    (list (Pair "paint" (link-file "paint.wgsl.scm"))
+                                          (Pair "water-probe" (link-file "water.wgsl.scm"))
+                                          (Pair "square" (link-file "square.wgsl.scm"))))))

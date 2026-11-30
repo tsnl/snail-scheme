@@ -139,7 +139,7 @@
       (if (never-answered? type) "?abort" "?resume"))
 
     (define (named-prompt? (label String)) (→ Bool)
-      (not (or (string=? label "?abort") (string=? label "?resume"))))
+      (not (or (= label "?abort") (= label "?resume"))))
 
     (define (never-answered? (prompt Type)) (→ Bool)
       (match prompt
@@ -149,8 +149,8 @@
     ;; Whether something may resume a suspension to `label`.
 
     (define (resumed? (declarations Declarations) (label String)) (→ Bool)
-      (cond ((string=? label "?abort") #f)
-            ((string=? label "?resume") #t)
+      (cond ((= label "?abort") #f)
+            ((= label "?resume") #t)
             (else (match (table-ref (● declarations types) label)
                     ((Some (T-Fun _ prompt)) (not (never-answered? prompt)))
                     (_ #t)))))
@@ -256,7 +256,7 @@
     (define (primitive-flow (name String) (type Type)) (→ Flow)
       (match type
         ((T-Fun params _)
-         (if (string=? name "prim:suspend")
+         (if (= name "prim:suspend")
              (To (list (unnamed-prompt (list-ref params 0))))
              (either (map (lambda (param) (Applying (type-key param)))
                           (filter function-type? params)))))
@@ -318,7 +318,7 @@
     ;; or for any caller.
 
     (define (local-key (known Known) (name String) (type Type)) (→ String)
-      (if (string=? (● known summarizing) "")
+      (if (= (● known summarizing) "")
           (string-append "local " name " " (type-key type))
           (string-append "local " (● known summarizing) " " name)))
 
@@ -328,7 +328,7 @@
           ((Let name value body)
            (match (bound-lambda value)
              ((Some bound)
-              (Cons (new Pair (first name) (second bound)) (inside (list value body))))
+              (Cons (Pair name bound) (inside (list value body))))
              ((None) (inside (list value body)))))
           (_ (inside (expr-children expr))))))
 
@@ -458,7 +458,7 @@
     ;; same, which suspends what that `with-prompt` may.
 
     (define (resume-read-equations (name String) (type Type) (flow Flow)) (→ (List Equation))
-      (if (string=? name "prim:with-prompt")
+      (if (= name "prim:with-prompt")
           (match type
             ((T-Fun (Cons (T-Con "Prompt" (Cons _ (Cons answer (Nil)))) _) result)
              (list (typed-equation (T-Fun (list answer) result) flow)))
@@ -634,7 +634,7 @@
       (if (table-contains? (● found seen) name)
           found
           (new Captures (seen (table-set (● found seen) name #t))
-               (locals (Cons (new Pair (first name) (second type)) (● found locals))))))
+               (locals (Cons (Pair name type) (● found locals))))))
 
     (define (skip-pattern (found Captures) (pattern Pattern)) (→ Captures)
       (match pattern
@@ -711,7 +711,7 @@
         (match (● expr term)
           ((Lambda params body)
            (threading count ((body (normal suspensions body)))
-                      (new Pair (first (rebuild (Lambda params body))) (second count))))
+                      (Pair (rebuild (Lambda params body)) count)))
           ((App callee args) (normal-call count suspensions expr callee args))
           ((If test consequent alternative)
            (threading count ((test (normal suspensions test))
@@ -724,9 +724,7 @@
           ((Let name value body)
            (threading count ((value (normal suspensions value))
                              (body (normal suspensions body)))
-                      (new Pair
-                        (first (rebuild (binding suspensions name value body)))
-                        (second count))))
+                      (Pair (rebuild (binding suspensions name value body)) count)))
           ((Seq first rest)
            (threading count ((first (normal suspensions first))
                              (rest (normal suspensions rest)))
@@ -743,8 +741,8 @@
           ((New _ _) (panic "internal error: named construction survived checking"))
           ((Ann inner type)
            (threading count ((inner (normal suspensions inner)))
-                      (new Pair (first (rebuild (Ann inner type))) (second count))))
-          (_ (new Pair (first expr) (second count))))))
+                      (Pair (rebuild (Ann inner type)) count)))
+          (_ (Pair expr count)))))
 
     (define (normal-all (count I64) (suspensions Suspensions) (exprs (List Expr)))
       (→ (Pair (List Expr) I64))
@@ -752,8 +750,8 @@
         ((Cons expr rest)
          (threading count ((expr (normal suspensions expr))
                            (rest (normal-all suspensions rest)))
-                    (new Pair (first (Cons expr rest)) (second count))))
-        ((Nil) (new Pair (first (Nil)) (second count)))))
+                    (Pair (Cons expr rest) count)))
+        ((Nil) (Pair (Nil) count))))
 
     (define (normal-clauses (count I64) (suspensions Suspensions) (clauses (List Clause)))
       (→ (Pair (List Clause) I64))
@@ -761,10 +759,8 @@
         ((Cons clause rest)
          (threading count ((body (normal suspensions (● clause body)))
                            (rest (normal-clauses suspensions rest)))
-                    (new Pair
-                      (first (Cons (new Clause (pattern (● clause pattern)) (body body)) rest))
-                      (second count))))
-        ((Nil) (new Pair (first (Nil)) (second count)))))
+                    (Pair (Cons (new Clause (pattern (● clause pattern)) (body body)) rest) count)))
+        ((Nil) (Pair (Nil) count))))
 
     ;; `make` applied to `operand`, or, when the operand may yield, to a
     ;; temporary that a let binds to it first.
@@ -772,23 +768,17 @@
     (define (named (count I64) (suspensions Suspensions) (operand Expr) (make (Fn Expr → Expr)))
       (→ (Pair Expr I64))
       (if (null? (yields suspensions operand))
-          (new Pair (first (make operand)) (second count))
+          (Pair (make operand) count)
           (let ((name (temporary-name count)))
-            (new Pair
-              (first (bind suspensions name operand (make (temporary name operand))))
-              (second (+ count 1))))))
+            (Pair (bind suspensions name operand (make (temporary name operand))) (+ count 1)))))
 
     ;; A sequence whose first part may yield binds it, so the let tests it.
 
     (define (sequence (count I64) (suspensions Suspensions) (expr Expr) (first Expr) (rest Expr))
       (→ (Pair Expr I64))
       (if (null? (yields suspensions first))
-          (new Pair
-            (first (new Expr (term (Seq first rest)) (type (● expr type)) (loc (● expr loc))))
-            (second count))
-          (new Pair
-            (first (bind suspensions (temporary-name count) first rest))
-            (second (+ count 1)))))
+          (Pair (new Expr (term (Seq first rest)) (type (● expr type)) (loc (● expr loc))) count)
+          (Pair (bind suspensions (temporary-name count) first rest) (+ count 1))))
 
     (define (normal-call (count I64)
                          (suspensions Suspensions)
@@ -800,9 +790,7 @@
                         (bound (bind-operands suspensions operands)))
                  (match (● bound operands)
                    ((Cons callee args)
-                    (new Pair
-                      (first (wrap-lets suspensions bound (applied expr callee args)))
-                      (second count)))
+                    (Pair (wrap-lets suspensions bound (applied expr callee args)) count))
                    ((Nil) (panic "internal error: a call without a callee")))))
 
     (define (applied (expr Expr) (callee Expr) (args (List Expr))) (→ Expr)
@@ -839,20 +827,17 @@
          (if (and (<= index final) (or (= index final) (not (inert? operand))))
              (let ((name (temporary-name count)) (next (+ count 1)))
                (threading next ((bound (bind-from final (+ index 1) rest)))
-                          (new Pair
-                            (first (new Bound
-                                     (lets
-                                      (Cons (new Pair (first name) (second operand))
-                                            (● bound lets)))
-                                     (operands (Cons (temporary name operand) (● bound operands)))))
-                            (second next))))
+                          (Pair (new Bound
+                                  (lets
+                                   (Cons (Pair name operand)
+                                         (● bound lets)))
+                                  (operands (Cons (temporary name operand) (● bound operands))))
+                                next)))
              (threading count ((bound (bind-from final (+ index 1) rest)))
-                        (new Pair
-                          (first (new Bound
-                                   (lets (● bound lets))
-                                   (operands (Cons operand (● bound operands)))))
-                          (second count)))))
-        ((Nil) (new Pair (first (new Bound (lets (Nil)) (operands (Nil)))) (second count)))))
+                        (Pair (new Bound
+                                (lets (● bound lets))
+                                (operands (Cons operand (● bound operands)))) count))))
+        ((Nil) (Pair (new Bound (lets (Nil)) (operands (Nil))) count))))
 
     (define (inert? (expr Expr)) (→ Bool)
       (match (● expr term)
@@ -871,7 +856,7 @@
 
     (define (control-expr (count I64) (suspensions Suspensions) (expr Expr)) (→ (Pair Expr I64))
       (if (yield-free? suspensions expr)
-          (new Pair (first expr) (second count))
+          (Pair expr count)
           (normal count suspensions expr)))
 
     )
@@ -959,10 +944,10 @@
                                                       (T-Fun (Nil) stopping-type))
                                            "t:pausing"
                                            (T-Fun (Nil) pausing-type))
-                                (list (new Pair (first "t:f") (second f))
-                                      (new Pair (first "t:g") (second g))
-                                      (new Pair (first "t:predicate") (second predicate))
-                                      (new Pair (first "t:add") (second add)))))))
+                                (list (Pair "t:f" f)
+                                      (Pair "t:g" g)
+                                      (Pair "t:predicate" predicate)
+                                      (Pair "t:add" add))))))
 
           (define suspensions
             (new Suspensions

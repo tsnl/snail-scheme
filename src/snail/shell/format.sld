@@ -81,9 +81,7 @@
     (define (lex-line (line (Array Char)) (mode Mode)) (→ (Pair Line Mode))
       (let loop ((offset 0) (state mode) (tokens (Nil)) (end 0))
         (if (>= offset (array-length line))
-            (new Pair
-              (first (new Line (text line) (mode mode) (tokens (reverse tokens)) (end end)))
-              (second state))
+            (Pair (new Line (text line) (mode mode) (tokens (reverse tokens)) (end end)) state)
             (let ((step (lex-step line offset state)))
               (match (● step token)
                 ((Some token)
@@ -343,7 +341,7 @@
                 (if (def-prefix? name) (Definition) (Call)))))))
 
     (define (binding-name? (name String) (base String)) (→ Bool)
-      (or (string=? name base) (string-suffix? (string-append "-" base) name)))
+      (or (= name base) (string-suffix? (string-append "-" base) name)))
 
     ;; A name of more than three scalars that begins with "def" in any case.
 
@@ -435,7 +433,7 @@
           ((Cons line rest)
            (match (if (and (<= first index) (<= index last))
                       (reindent line frames)
-                      (new Pair (first (utf32-array->string (● line text))) (second 0)))
+                      (Pair (utf32-array->string (● line text)) 0))
              ((Pair indented shift)
               (loop rest
                     (+ index 1)
@@ -452,13 +450,11 @@
              (text (utf32-array->string chars))
              (start (indentation chars))
              (rest (utf32-array->string (subarray chars start (array-length chars)))))
-        (cond ((not (code-mode? (● line mode))) (new Pair (first text) (second 0)))
-              ((string=? rest "") (new Pair (first "") (second 0)))
-              ((string-prefix? ";;;" rest) (new Pair (first text) (second 0)))
+        (cond ((not (code-mode? (● line mode))) (Pair text 0))
+              ((= rest "") (Pair "" 0))
+              ((string-prefix? ";;;" rest) (Pair text 0))
               (else (let ((column (stack-indent frames)))
-                      (new Pair
-                        (first (string-append (make-string column #\space) rest))
-                        (second (- column start))))))))
+                      (Pair (string-append (make-string column #\space) rest) (- column start)))))))
 
     (define (indentation (text (Array Char))) (→ I64)
       (let loop ((index 0))
@@ -638,9 +634,7 @@
 
     (define (form-name (tokens (Array Placed)) (index I64)) (→ (Option String))
       (if (and (open-at? tokens index) (< (+ index 1) (array-length tokens)))
-          (match (new Pair
-                   (first (array-ref tokens index))
-                   (second (array-ref tokens (+ index 1))))
+          (match (Pair (array-ref tokens index) (array-ref tokens (+ index 1)))
             ((Pair (Placed line (Open offset _) _) (Placed next-line (Atom next-offset name) _))
              (if (and (= line next-line) (= next-offset (+ offset 1))) (Some name) (None)))
             (_ (None)))
@@ -777,16 +771,16 @@
     ;; keeps its bindings in. The body follows the bindings.
 
     (define binding-forms (→ (List (Pair String I64)))
-      (list (new Pair (first "letrec") (second 1))
-            (new Pair (first "letrec*") (second 1))
-            (new Pair (first "let-values") (second 1))
-            (new Pair (first "let*-values") (second 1))
-            (new Pair (first "parameterize") (second 1))
-            (new Pair (first "do") (second 1))
-            (new Pair (first "learning") (second 2))
-            (new Pair (first "expanding") (second 2))
-            (new Pair (first "naming") (second 2))
-            (new Pair (first "specializing") (second 2))))
+      (list (Pair "letrec" 1)
+            (Pair "letrec*" 1)
+            (Pair "let-values" 1)
+            (Pair "let*-values" 1)
+            (Pair "parameterize" 1)
+            (Pair "do" 1)
+            (Pair "learning" 2)
+            (Pair "expanding" 2)
+            (Pair "naming" 2)
+            (Pair "specializing" 2)))
 
     ;; A name's shape follows its indentation rule: a special form keeps
     ;; only its first distinguished argument beside its name, and a

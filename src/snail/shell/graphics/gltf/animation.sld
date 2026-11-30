@@ -17,7 +17,7 @@
        (clips (List Clip))
        (binding Skin-Binding)))
     (define (named-clip (model Rigged) (name String)) (→ Clip)
-      (match (find (lambda (c) (string=? (● c name) name)) (● model clips))
+      (match (find (lambda (c) (= (● c name) name)) (● model clips))
         ((Some c) c) ((None) (unreadable (string-append "no animation named " name)))))
 
     ;; ---- Accessors ----
@@ -123,7 +123,7 @@
                ((Cons joints rest) (let ((end (+ at (length joints))))
                                      (loop rest
                                            end
-                                           (Cons (new Pair (first at) (second end)) ranges)))))))
+                                           (Cons (Pair at end) ranges)))))))
     (define (skin-id (data Data) (p Placed)) (→ I64)
       (gltf-integer (array-ref (● data nodes) (● p node)) "skin" -1))
     (define (require-attr (a (Option Attribute)) (count I64)) (→ Attribute)
@@ -172,12 +172,12 @@
         keys))
     (define (interpolation (s Json)) (→ Interpolation)
       (let ((mode (gltf-text s "interpolation" "LINEAR")))
-        (cond ((string=? mode "STEP") (Stepped)) ((string=? mode "LINEAR") (Linear))
+        (cond ((= mode "STEP") (Stepped)) ((= mode "LINEAR") (Linear))
               (else (unreadable (string-append "unsupported animation interpolation: " mode))))))
     (define (target-property (target Json)) (→ Property)
       (let ((path (gltf-text target "path" "")))
-        (cond ((string=? path "translation") (Translation)) ((string=? path "rotation") (Rotation))
-              ((string=? path "scale") (Scale))
+        (cond ((= path "translation") (Translation)) ((= path "rotation") (Rotation))
+              ((= path "scale") (Scale))
               (else (unreadable "unsupported animation target")))))
     (define (key-values (data Data) (s Json) (property Property) (count I64)) (→ (Array Vec4f))
       (let ((a (expect-floats (accessor data (gltf-integer s "output" -1))

@@ -151,7 +151,7 @@
 
     (define (paint-key (p Paint))
       (→ String)
-      (string-append (show (● p color)) " " (show (● p glow))))
+      (string-append (repr (● p color)) " " (repr (● p glow))))
     ;; The paint's index, a new one appended when it was not seen before.
     (define (paint! (d Drawing) (p Paint)) (→ I64)
       (match (table-ref (● d paints) (paint-key p))
@@ -202,12 +202,11 @@
              (version (● batch version))
              (shapes (filter (lambda (pair) (not (null? (● pair second))))
                              (map (lambda (shape)
-                                    (new Pair
-                                      (first (mesh-index shape))
-                                      (second (filter (lambda (it)
-                                                        (= (mesh-index (● it item mesh))
-                                                           (mesh-index shape)))
-                                                      items))))
+                                    (Pair (mesh-index shape) (filter (lambda (it)
+                                                                       (= (mesh-index
+                                                                           (● it item mesh))
+                                                                          (mesh-index shape)))
+                                                                     items)))
                                   all-meshes))))))))
 
     ;; ---- The palette ----
@@ -253,7 +252,7 @@
       (→ (List Material))
       (list (matte (Opaque-Material) #t) (matte (Blended-Material) #f)))
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
-      (string-append (show shape) (if translucent "/translucent" "/solid")))
+      (string-append (repr shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
     (define (make-shapes (r api:Renderer) (paints (List Paint))) (→ Shapes)
       (let* ((table (looks paints))
@@ -294,9 +293,9 @@
                 ((Some s) (and (= (● s first first) background) (= (● s first second) ambient)))
                 ((None) #f))
         (match (● d sky) ((Some s) (api:dispose! r (● s second))) ((None) (unit)))
-        (set! (● d sky) (Some (new Pair (first (new Pair (first background) (second ambient)))
-                                   (second
-                                    (api:create-sky! r "sky" (sky-bytes background ambient))))))))
+        (set! (● d sky)
+              (Some (Pair (Pair background ambient)
+                          (api:create-sky! r "sky" (sky-bytes background ambient)))))))
     ;; The sun's strength is its color's; a matte surface facing it takes
     ;; that much of its own color, as π times the irradiance gives.
     (define (sunlight (light Light)) (→ api:Shining)

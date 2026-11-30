@@ -2,5 +2,5 @@
  (snail core base))
 
 (define (main) (→ Unit)
-  (● (new Pair (first 1) (second 2)))
+  (● (Pair 1 2))
   (unit))

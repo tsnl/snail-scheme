@@ -91,7 +91,7 @@ const recipe = (address, end) => `(generate-library (sample notes)
                     (list (linked-files "notes"
                                         (zip-members fs web (machine-cache environment)
                                                      (new Web-Zip (url "${address}") (end "${end}"))
-                                                     (lambda (name) (not (string=? name "notes/empty.txt")))))))))
+                                                     (lambda (name) (not (= name "notes/empty.txt")))))))))
 `;
 const program = `(import
  (snail core base)
@@ -102,7 +102,7 @@ const program = `(import
 (define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-for-each (lambda (note)
               (write-line out (string-append (● note first) " "
-                                             (show (array-length (read-resource resources (● note second)))))))
+                                             (repr (array-length (read-resource resources (● note second)))))))
             notes))
 `;
 const run = () => execute(join(root, 'snail-scheme'), ['run', '--target', 'node', 'main.scm'],
@@ -154,7 +154,7 @@ try {
   const disk = join(cache, 'snail-scheme', 'zip');
   await writeFile(join(disk, bigPin + '.end'), oversized.end);
   await put('src/sample/notes.sld', recipe(url('oversized.zip'), bigPin)
-    .replace('(not (string=? name "notes/empty.txt"))', '#f'));
+    .replace('(not (= name "notes/empty.txt"))', '#f'));
   asked.length = 0;
   assert.equal((await run()).stdout, '');
   assert.deepEqual(asked, [], 'the legacy archive end migrates offline');

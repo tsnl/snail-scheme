@@ -94,20 +94,20 @@
                       (from (new Rect (x 0) (y 0) (width 2) (height 1)))
                       (x 0)
                       (y 0)
-                      (swaps (list (new Pair (first 16711680) (second 255))))))))))
+                      (swaps (list (Pair 16711680 255)))))))))
 
 (define (slots (atlas Atlas) (keys (List I32))) (→ String)
   (string-join (map (lambda (key)
                       (match (atlas-slot atlas key)
                         ((Some slot)
-                         (string-append (show key)
+                         (string-append (repr key)
                                         ": page "
-                                        (show (● slot page))
+                                        (repr (● slot page))
                                         " at "
-                                        (show (● slot x))
+                                        (repr (● slot x))
                                         ","
-                                        (show (● slot y))))
-                        ((None) (string-append (show key) ": none"))))
+                                        (repr (● slot y))))
+                        ((None) (string-append (repr key) ": none"))))
                     keys)
                "; "))
 
@@ -117,8 +117,8 @@
 (define (heads (lines (List String))) (→ (List String))
   (map (lambda (line)
          (let ((words (words-of line)))
-           (cond ((string=? (list-ref words 0) "create") (string-join (take words 4) " "))
-                 ((string=? (list-ref words 0) "pass") (string-join (take words 3) " "))
+           (cond ((= (list-ref words 0) "create") (string-join (take words 4) " "))
+                 ((= (list-ref words 0) "pass") (string-join (take words 3) " "))
                  (else line))))
        lines))
 

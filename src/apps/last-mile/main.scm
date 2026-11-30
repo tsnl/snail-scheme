@@ -245,7 +245,7 @@
                     (storage Page-Storage)
                     (out Standard-Output) (loading Loading) (files (Table Bytes)))
   (→ Unit)
-  (let* ((bands (map (lambda (i) (string-append "sf-" (show i) ".bin")) (iota 6)))
+  (let* ((bands (map (lambda (i) (string-append "sf-" (repr i) ".bin")) (iota 6)))
          (assets (fold-left table-remove files bands))
          (file (lambda (name) (city-file assets name)))
          (read (lambda ((paths (List String))) (→ (List Bytes)) (map file paths)))
