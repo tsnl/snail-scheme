@@ -78,3 +78,22 @@ A local blind labeling exercise exposed another failure mode. In seven review it
 2. **Train a dense tracking baseline with temporal credit.** Use articulated state and velocity, bounded joint motors, a short future reference and on-policy trajectory returns. Start with the visually reviewed gait panel and include the stride phases that fail. Verify walking at multiple starts before broadening the rig and corpus. On the 3D rig, score root travel globally, joint positions in a heading-aligned body frame, and foot and hand pose in the contact frame. Set tolerances from retargeting error measured on each body. Add impulses and randomized proportions as separate comparisons.
 3. **Run a matched conditioning experiment.** Cross Gaussian PPO and flow with dense targets, timed pelvis/hand/foot anchors and joystick inputs. Match simulator transitions, starts, reference distribution and deployment observations. Report wall time, inference cost and several training seeds. Ablate velocities, a real one-second warm-up and an explicit style example. Give each method the same command reversal, unrehearsed shove direction and held-out terrain patch.
 4. **Judge the tails and the pictures.** Report falls, lost ticks and time-to-recovery over every episode. Report per-episode maxima and a high percentile by gait, body and terrain, alongside global and root-relative errors with their denominators. Save paired fixed-camera clips of the worst and typical trials, including source and post-retarget reference. For an intentional fall, score impact, ground pose and subsequent recovery against the requested timeline. Add an AMP/ASE-style prior or distill the tracker when these tests can show which behavior improved.
+
+## AMASS walking pilot
+
+The pilot reads the official gendered SMPL+H archives for ACCAD, TotalCapture and HumanEva. Keep the original archives and all resulting references and checkpoints in the local research collection. The AMASS portal supplies separate agreements for its component datasets. [Official downloads](https://amass.is.tue.mpg.de/download.php) · [AMASS terms](https://amass.is.tue.mpg.de/license.html)
+
+The panel verifies each archive against its local collection checksum index. It takes the root translation and the first 22 joint rotations, performs forward kinematics on the existing canonical visualization skeleton and interpolates world-space joint sites to 30 Hz. It aligns the toe height to an inferred floor for each selected stride. The simulator then uses the existing sagittal gait projection. Native hand motion, body-shape coefficients, soft tissue motion and turns outside the planar representation remain in the original archives. The resulting positions are approximate retargets.
+
+The fixed split trains on ACCAD and reserves TotalCapture subjects s1 and s2 for validation and s3–s5 for test. HumanEva is a coverage check. Every walking take that fails the existing travel, seam, alignment or foot-drift screen stays visible in the manifest. Each accepted take contributes at most one cycle. The pilot trains on nested, performer-interleaved sets with a shared initial checkpoint, identical update budgets and a separate direct-motor control. It evaluates two phases of each eligible test take and retains each uninterrupted trace, its termination and its largest error.
+
+With the collection folders under `DATASETS`, the same native Node build of `benches/iygtw/flow-walk.scm` can be exercised as follows. Supply the local paths to Node and its generated `main.mjs`. Run the training command under the machine's established thermal watchdog.
+
+```sh
+research="$DATASETS/iygtw/research-only/amass"
+python benches/iygtw/motion-bank/amass-panel.py "$DATASETS" "$research/official-walk-v1"
+python benches/iygtw/motion-bank/amass-study.py "$NODE" "$FLOW_PROGRAM" \
+  "$research/official-walk-v1" "$research/pilot-1941" --sizes 1 8 32 --rounds 32 --ticks 30
+```
+
+Use the fixed-camera source panel and paired simulation filmstrip alongside falls and per-trial maximum link and pitch errors. For a later source comparison, freeze the AMASS checkpoint before exposing it to a visually approved synthetic test panel. Match speeds, stride phases and horizon across sources. Training a separate synthetic-only checkpoint with the same settings then tests whether changing the *training data* changes the outcome.
