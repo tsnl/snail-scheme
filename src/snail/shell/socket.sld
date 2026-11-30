@@ -1,9 +1,11 @@
-;; TCP and UDP. `Host-Tcp` and `Host-Udp` are Node's, each the permission
-;; to make its sockets: a listener and a connection, a UDP socket. What a
-;; program does with a socket once it has one is a class, `Connection` or
-;; `Datagram-Socket`, so code that serves a connection takes any type with
-;; the instance, and a test serves one of its own. A connection is a port
-;; besides, read and written through its type's instances. Each operation
+;; TCP and UDP. `Tcp` and `Udp` are classes of networks: a type that
+;; listens and connects, or binds, and says what its listeners, connections
+;; and sockets are, as associated types. `Host-Tcp` and `Host-Udp` are
+;; Node's, and a test makes a network of its own. What a program does with
+;; a connection or a socket is a class too, `Connection` or
+;; `Datagram-Socket`, over the type itself, so code that only serves a
+;; connection takes one and no network. A connection is a port besides,
+;; read and written through its type's instances. Each of Node's operations
 ;; starts on the native host and waits for its completion as a task does,
 ;; by ticket ((snail core task)'s `through-host`), and answers what went
 ;; wrong as an Io-Error, with the host's code.
@@ -13,15 +15,17 @@
 ;; port in range, and no host checks either again.
 (define-library (snail shell socket)
   (export
+   Tcp Listener-Of Connection-Of
+   tcp-listen listener-port tcp-connect tcp-accept close-listener
    Host-Tcp host-tcp
-   tcp-listen tcp-connect
-   Listener listener-port tcp-accept close-listener
-   Connection finish-connection close-connection
+   Listener
    Tcp-Connection
-   Host-Udp host-udp
+   Connection finish-connection close-connection
+   Udp Socket-Of
    udp-bind
-   Datagram-Socket socket-port send-datagram receive-datagram close-socket
+   Host-Udp host-udp
    Udp-Socket
+   Datagram-Socket socket-port send-datagram receive-datagram close-socket
    Endpoint endpoint Endpoint-address Endpoint-port
    Datagram)
   (import
@@ -141,36 +145,49 @@
 
     ;; ---- TCP ----
 
-    ;; Node's TCP, which only a Host makes: having one is the permission to
-    ;; listen and to connect.
+    ;; A network that listens and connects, and says what its listeners and
+    ;; its connections are. Code that serves is written over any such type,
+    ;; so a test hands it a network of its own.
+    (typeclass (Tcp T)
+      (type (Listener-Of T))
+      (type (Connection-Of T))
+      (declare (tcp-listen (tcp T) (endpoint Endpoint)) (→ (Result (Listener-Of T) Io-Error)))
+      (declare (listener-port (tcp T) (listener (Listener-Of T))) (→ I32))
+      (declare (tcp-connect (tcp T) (endpoint Endpoint)) (→ (Result (Connection-Of T) Io-Error)))
+      (declare (tcp-accept (tcp T) (listener (Listener-Of T)))
+        (→ (Result (Connection-Of T) Io-Error)))
+      (declare (close-listener (tcp T) (listener (Listener-Of T))) (→ (Result Unit Io-Error))))
+
+    ;; Node's TCP, which only a Host makes.
     (enum Host-Tcp
       (The-Tcp))
 
     (define (host-tcp (host Host)) (→ Host-Tcp)
       (The-Tcp))
 
-    (define (tcp-listen (tcp Host-Tcp) (endpoint Endpoint)) (→ (Result Listener Io-Error))
-      (native (lambda (ticket)
-                (host-start-listen ticket
-                                   (address-number endpoint)
-                                   (Endpoint-port endpoint)
-                                   accept-backlog))
-              listening))
-
-    (define (tcp-connect (tcp Host-Tcp) (endpoint Endpoint)) (→ (Result Tcp-Connection Io-Error))
-      (native (lambda (ticket)
-                (host-start-connect ticket (address-number endpoint) (Endpoint-port endpoint)))
-              connected))
-
-    (define (listener-port (listener Listener)) (→ I32)
-      (match listener
-        ((Open-Listener _ port) port)))
-
-    (define (tcp-accept (listener Listener)) (→ (Result Tcp-Connection Io-Error))
-      (native (lambda (ticket) (host-start-accept ticket (listener-handle listener))) connected))
-
-    (define (close-listener (listener Listener)) (→ (Result Unit Io-Error))
-      (answered (host-close-tcp (listener-handle listener)) done))
+    (instance (Tcp Host-Tcp)
+      (type (Listener-Of Host-Tcp) Listener)
+      (type (Connection-Of Host-Tcp) Tcp-Connection)
+      (define (tcp-listen (tcp Host-Tcp) (endpoint Endpoint)) (→ (Result Listener Io-Error))
+        (native (lambda (ticket)
+                  (host-start-listen ticket
+                                     (address-number endpoint)
+                                     (Endpoint-port endpoint)
+                                     accept-backlog))
+                listening))
+      (define (listener-port (tcp Host-Tcp) (listener Listener)) (→ I32)
+        (match listener
+          ((Open-Listener _ port) port)))
+      (define (tcp-connect (tcp Host-Tcp) (endpoint Endpoint))
+        (→ (Result Tcp-Connection Io-Error))
+        (native (lambda (ticket)
+                  (host-start-connect ticket (address-number endpoint) (Endpoint-port endpoint)))
+                connected))
+      (define (tcp-accept (tcp Host-Tcp) (listener Listener)) (→ (Result Tcp-Connection Io-Error))
+        (native (lambda (ticket) (host-start-accept ticket (listener-handle listener)))
+                connected))
+      (define (close-listener (tcp Host-Tcp) (listener Listener)) (→ (Result Unit Io-Error))
+        (answered (host-close-tcp (listener-handle listener)) done)))
 
     ;; What a connection is besides a port: it is finished, its writes sent
     ;; within a grace in milliseconds, and closed.
@@ -211,21 +228,27 @@
 
     ;; ---- UDP ----
 
-    ;; Node's UDP, which only a Host makes: having one is the permission to
-    ;; bind a socket.
+    ;; A network that binds sockets, and says what its sockets are.
+    (typeclass (Udp U)
+      (type (Socket-Of U))
+      (declare (udp-bind (udp U) (endpoint Endpoint)) (→ (Result (Socket-Of U) Io-Error))))
+
+    ;; Node's UDP, which only a Host makes.
     (enum Host-Udp
       (The-Udp))
 
     (define (host-udp (host Host)) (→ Host-Udp)
       (The-Udp))
 
-    (define (udp-bind (udp Host-Udp) (endpoint Endpoint)) (→ (Result Udp-Socket Io-Error))
-      (native (lambda (ticket)
-                (host-start-bind ticket
-                                 (address-number endpoint)
-                                 (Endpoint-port endpoint)
-                                 datagram-queue))
-              bound))
+    (instance (Udp Host-Udp)
+      (type (Socket-Of Host-Udp) Udp-Socket)
+      (define (udp-bind (udp Host-Udp) (endpoint Endpoint)) (→ (Result Udp-Socket Io-Error))
+        (native (lambda (ticket)
+                  (host-start-bind ticket
+                                   (address-number endpoint)
+                                   (Endpoint-port endpoint)
+                                   datagram-queue))
+                bound)))
 
     ;; A socket that sends and receives datagrams.
     (typeclass (Datagram-Socket S)

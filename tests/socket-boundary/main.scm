@@ -92,14 +92,14 @@
   (require (answered-as answer Listened)))
 
 (define (port (tcp Host-Tcp) (listener Listener)) (→ I32)
-  (listener-port listener))
+  (listener-port tcp listener))
 
 (define (dial (tcp Host-Tcp) (port I32)) (→ (Result Tcp-Connection Io-Error))
   (tcp-connect tcp (require (endpoint "127.0.0.1" port))))
 
 (define (take (tcp Host-Tcp) (listener Listener))
   (→ (Result Tcp-Connection Io-Error))
-  (tcp-accept listener))
+  (tcp-accept tcp listener))
 
 (define (connection (answer Answer)) (→ Tcp-Connection)
   (require (answered-as answer Connected)))
@@ -134,7 +134,7 @@
 
 (define (stop-listener (tcp Host-Tcp) (listener Listener))
   (→ Unit)
-  (require (close-listener listener)))
+  (require (close-listener tcp listener)))
 
 (define (stop-connection (tcp Host-Tcp) (connection Tcp-Connection))
   (→ Unit)

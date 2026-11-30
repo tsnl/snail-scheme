@@ -26,10 +26,11 @@
                          (client
                           (require
                            (tcp-connect tcp
-                                        (require (endpoint "127.0.0.1" (listener-port listener))))))
-                         (server (require (tcp-accept listener))))
-                    (require (close-listener listener))
-                    (require (close-listener listener))
+                                        (require
+                                         (endpoint "127.0.0.1" (listener-port tcp listener))))))
+                         (server (require (tcp-accept tcp listener))))
+                    (require (close-listener tcp listener))
+                    (require (close-listener tcp listener))
                     (require (write-all client #u8(0 255 128 1)))
                     (ok-or-panic (write-value out (array->list (receive-four server))))
                     (ok-or-panic (newline out))
@@ -72,9 +73,9 @@
      (let* ((listener (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0)))))
             (client
              (require (tcp-connect tcp
-                                   (require (endpoint "127.0.0.1" (listener-port listener))))))
-            (server (require (tcp-accept listener))))
-       (require (close-listener listener))
+                                   (require (endpoint "127.0.0.1" (listener-port tcp listener))))))
+            (server (require (tcp-accept tcp listener))))
+       (require (close-listener tcp listener))
        (dispatch (lambda () (require (finish-connection server 1000))))
        (require (finish-connection client 1000))
        (ok-or-panic (write-line out "finished")))))

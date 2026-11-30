@@ -36,19 +36,45 @@
   (define (close-connection (connection Buffer)) (→ (Result Unit Io-Error))
     (Ok (unit))))
 
+;; A test's own network: every connection it makes is a buffer, and its
+;; listeners are the endpoints they were asked for.
+(record Buffers
+  ((out Standard-Output)))
+
+(instance (Tcp Buffers)
+  (type (Listener-Of Buffers) Endpoint)
+  (type (Connection-Of Buffers) Buffer)
+  (define (tcp-listen (tcp Buffers) (endpoint Endpoint)) (→ (Result Endpoint Io-Error))
+    (Ok endpoint))
+  (define (listener-port (tcp Buffers) (listener Endpoint)) (→ I32)
+    (Endpoint-port listener))
+  (define (tcp-connect (tcp Buffers) (endpoint Endpoint)) (→ (Result Buffer Io-Error))
+    (Ok (new Buffer (bytes #u8()) (out (● tcp out)))))
+  (define (tcp-accept (tcp Buffers) (listener Endpoint)) (→ (Result Buffer Io-Error))
+    (Ok (new Buffer (bytes #u8()) (out (● tcp out)))))
+  (define (close-listener (tcp Buffers) (listener Endpoint)) (→ (Result Unit Io-Error))
+    (Ok (unit))))
+
+;; Written over any network: connect, write, read what comes back, and
+;; finish. Its connection is `(Connection-Of T)`, whatever the network
+;; says that is.
+(define (round-trip (tcp T) (out Standard-Output)) (→ Unit)
+  (∀ (T))
+  (⊨ (Tcp T)
+     (Read-Port (Connection-Of T))
+     (Write-Port (Connection-Of T))
+     (Connection (Connection-Of T)))
+  (let ((connection (require (tcp-connect tcp (require (endpoint "192.0.2.1" 0))))))
+    (require (write-all connection #u8(7 8)))
+    (ok-or-panic (match (require (read-some connection 2))
+                   ((Some bytes) (write out (array->list bytes)))
+                   ((None) (panic "unexpected EOF"))))
+    (ok-or-panic (newline out))
+    (require (finish-connection connection 250))))
+
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on a connection from a task, which the scheduler runs
-  ;; once main returns. The connection is a type of the test's own, with
-  ;; the instances a socket's has.
-  (dispatch
-   (lambda ()
-     (let ((connection (new Buffer (bytes #u8()) (out out))))
-       (dispatch
-        (lambda ()
-          (require (write-all connection #u8(7 8)))
-          (ok-or-panic (match (require (read-some connection 2))
-                         ((Some bytes) (write out (array->list bytes)))
-                         ((None) (panic "unexpected EOF"))))
-          (ok-or-panic (newline out))
-          (require (finish-connection connection 250)))))))
+  ;; once main returns. The network is a type of the test's own, with the
+  ;; instance Node's has.
+  (dispatch (lambda () (round-trip (Buffers out) out)))
   (write-line out "main returns"))

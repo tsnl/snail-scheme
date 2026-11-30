@@ -28,16 +28,24 @@
   (define (close-socket (socket Pending-Packet)) (→ (Result Unit Io-Error))
     (Ok (unit))))
 
+;; A test's own network: a socket it binds holds the endpoint it was
+;; bound to until something is sent from it.
+(enum Loopback
+  (The-Loopback))
+
+(instance (Udp Loopback)
+  (type (Socket-Of Loopback) Pending-Packet)
+  (define (udp-bind (udp Loopback) (endpoint Endpoint)) (→ (Result Pending-Packet Io-Error))
+    (Ok (new Pending-Packet
+          (packet (new Datagram (peer endpoint) (bytes #u8())))
+          (port (Endpoint-port endpoint))))))
+
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on a socket from a task, which the scheduler runs once
-  ;; main returns. The socket is a type of the test's own, with the
-  ;; instance a UDP socket has.
+  ;; main returns. The network and its socket are types of the test's own.
   (dispatch
    (lambda ()
-     (let* ((bound (require (endpoint "192.0.2.1" 7)))
-            (socket (new Pending-Packet
-                      (packet (new Datagram (peer bound) (bytes #u8())))
-                      (port (Endpoint-port bound)))))
+     (let ((socket (require (udp-bind (The-Loopback) (require (endpoint "192.0.2.1" 7))))))
        (dispatch
         (lambda ()
           (require (send-datagram socket (require (endpoint "192.0.2.2" 8)) #u8(9 10)))
