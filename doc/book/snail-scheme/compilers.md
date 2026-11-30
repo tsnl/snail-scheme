@@ -79,7 +79,11 @@ function: `(set! (● receiver label ...) value)` resolves its last label the
 same way and becomes a call of that field's writer, so no later pass sees a
 place.
 
-Expansion generates constructors and field operations. A derived instance
+`record` is a macro of `(snail core base)` over `enum`, so the expander
+declares enums alone. A type whose one case has its own name is a record
+(`record-case` in `core.sld`): that is where the checker lets a field be
+selected by label, and where expansion generates the fields' accessors,
+writers and replacers beside the constructor every case has. A derived instance
 is a use of a `syntax-rules` macro that the class's library defines beside
 the class and exports with it: `(deriving Serialize)` uses
 `derive-serialize`, the class's name in lower case after `derive-`,
@@ -159,9 +163,11 @@ of the path needs.
 ### WasmGC emission
 
 `wasm.sld` selects one representation per concrete type. Numeric primitives
-and booleans are Wasm scalars. A record is always a GC struct reference;
-its field is one scalar or reference slot. An enum has a tagged base and
-case subtypes. An array is an exact-sized WasmGC array; its length comes from
+and booleans are Wasm scalars. A data type's cases decide its layout
+(`layout`): one whose cases all lack fields is its case's tag, an `i32`;
+one of a single case, as a record is, is that case's GC struct, each field
+one scalar or reference slot; any other has a tagged base and case
+subtypes. An array is an exact-sized WasmGC array; its length comes from
 the array, and there is no capacity or replaceable storage. No object
 carries a header beyond its fields. There is no inline record flattening or
 reconstruction on field writes.

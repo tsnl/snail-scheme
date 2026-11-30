@@ -80,9 +80,8 @@ hyphens become underscores.
 | `(match value (pattern body ...) ...)` | Pattern matching, checked for exhaustiveness and unreachable clauses. |
 | `(declare (name (param type) ...) (→ Result) [header ...])` | Bodyless method declaration in a typeclass, with the same header as a function definition. |
 | `(ann expression type)` | Static type annotation. |
-| `(record (Name param ...) ((field type) ...))` | Mutable heap record type. |
-| `(new Name (field expression) ...)` | Construct a record; every field exactly once, evaluated in written order. |
-| `(enum (Name param ...) (Case [((field type) ...)]) ...)` | Tagged sum. |
+| `(enum (Name param ...) (Case [((field type) ...)]) ...)` | A type and its cases, each a constructor with named, mutable fields. |
+| `(new Case (field expression) ...)` | Construct a case by its fields' labels; every field exactly once, evaluated in written order. |
 | `(type (Name param ...) type)` | Transparent alias. |
 | `(typeclass (Class param ...) (declare (method ...) ...) ...)` | Class of types with methods. |
 | `(instance (Class type ...) [(⊨ constraint ...)] (define ...) ...)` | Instance. |
@@ -92,8 +91,11 @@ hyphens become underscores.
 | `(expose name "symbol")` | Exports a monomorphic top-level function to the host; its arguments and result must be unrestricted. |
 | `(define-syntax name (syntax-rules (literal ...) (pattern template) ...))` | Hygienic macro. |
 
-`(snail core base)` adds `let*`, `letrec`, `cond`, `case`, `when`, `unless`, `and`,
-`or`, `do`, `list`, `string` and a variadic `string-append` as macros.
+`(snail core base)` adds `record`, `let*`, `letrec`, `cond`, `case`, `when`,
+`unless`, `and`, `or`, `do`, `list`, `string` and a variadic `string-append`
+as macros. `(record (Name param ...) ((field type) ...))` is an enum of one
+case named after it, whose fields are selected by label
+([data](types.md#data)).
 
 ### Bodies and scope
 

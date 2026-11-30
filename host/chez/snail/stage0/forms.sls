@@ -56,8 +56,10 @@
 
   ;; ---- Records ----
 
-  ;; A constructor identifies the record. Every field is a mutable vector
-  ;; slot; pure replacement copies only the outer vector, preserving aliases.
+  ;; A record is an enum of one case named after it, and here both are
+  ;; vectors headed by their constructor, which identifies the case. Every
+  ;; field is a mutable vector slot; pure replacement copies only the outer
+  ;; vector, preserving aliases.
   (scheme-define record-fields (make-eq-hashtable))
   (scheme-define (register-fields! constructor labels)
     (hashtable-set! record-fields constructor labels))
@@ -98,35 +100,31 @@
                [names (map car entries)]
                [temps (generate-temporaries names)])
           (for-each (lambda (label)
-                      (unless (memq label labels) (syntax-error form "unknown record field" label))
+                      (unless (memq label labels) (syntax-error form "unknown field" label))
                       (unless (= 1 (length (filter (lambda (name) (eq? name label)) names)))
-                        (syntax-error form "duplicate record field" label))) names)
+                        (syntax-error form "duplicate field" label))) names)
           (for-each (lambda (label)
-                      (unless (memq label names) (syntax-error form "missing record field" label)))
+                      (unless (memq label names) (syntax-error form "missing field" label)))
                     labels)
           (let ([bindings (map cons names temps)])
             #`(let* (#,@(map (lambda (temp entry) #`(#,temp #,(cdr entry))) temps entries))
                 (#,maker #,@(map (lambda (label) (cdr (assq label bindings))) labels))))))
 
-  (meta scheme-define (record-transformer maker labels)
+  ;; A constructor is applied by position, built by label with `new`, or
+  ;; read as the procedure it is.
+  (meta scheme-define (constructor-transformer maker labels)
         (lambda (form)
           (syntax-case form (constructor-tag record-construction)
             [(_ constructor-tag) maker]
             [(_ record-construction field ...)
              (named-construction maker labels (syntax-list #'(field ...)) form)]
-            [_ (syntax-error form "construct records with (new Record (field expression) ...)")])))
+            [(_ argument ...) #`(#,maker argument ...)]
+            [identifier (identifier? #'identifier) maker])))
 
   (meta scheme-define (record-definitions name fields record?)
         (let ([names (map field-name fields)] [maker (car (generate-temporaries '(allocate)))])
           (append
-           (list (if record?
-                     #`(define-syntax #,name (record-transformer #'#,maker '(#,@names)))
-                     #`(define-syntax #,name
-                         (lambda (form)
-                           (syntax-case form (constructor-tag)
-                             [(_ constructor-tag) #'#,maker]
-                             [(_ argument (... ...)) #'(#,maker argument (... ...))]
-                             [identifier (identifier? #'identifier) #'#,maker])))))
+           (list #`(define-syntax #,name (constructor-transformer #'#,maker '(#,@names))))
            (if (and (not record?) (null? fields))
                (let ([singleton (car (generate-temporaries '(singleton)))])
                  (list #`(scheme-define (#,maker) #,singleton)
@@ -252,6 +250,9 @@
                    (= ((typed-lambda ((left I64) (right I64)) (→ I64) (+ left right)) 20 22) 42)
                    (= ((typed-lambda (left right) (+ left right)) 20 22) 42)
                    (= (match (Present 7) [(Present value) value] [(Absent) 0]) 7)
+                   (= (match (new Present (value 8)) [(Present value) value] [(Absent) 0]) 8)
+                   (= (● (Counter "positional" 9) value) 9)
+                   (= (● (apply Counter '("applied" 10)) value) 10)
                    (= (match (Absent) [(Present value) value] [(Absent) 0]) 0))
         (error 'test-forms "typed forms do not preserve reference semantics"))))
 

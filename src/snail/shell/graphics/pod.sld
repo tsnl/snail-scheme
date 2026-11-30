@@ -174,8 +174,8 @@
     ;; A record of Pod fields, without parameters, derives Pod.
 
     (define-syntax derive-pod
-      (syntax-rules (record)
-        ((_ record (name) (case text (field label label-text type) ...))
+      (syntax-rules ()
+        ((_ (name) (case text (field label label-text type) ...))
          (instance (Pod name)
            (define shape
              (lambda ()

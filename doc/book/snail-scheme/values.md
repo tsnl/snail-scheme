@@ -69,10 +69,11 @@ source activation.
 
 ## Representation
 
-Every nominal aggregate is a WasmGC object. A field contains one scalar or one
-managed reference; nested records are never flattened into their owners. An
-enum case stores its tag before its fields. Arrays are WasmGC arrays with
-fixed runtime lengths, of any element type. An `Any` pairs its type's TypeId
-with the value, boxed when it is a scalar. A closure is a struct of its code
-followed by its captures. No object carries a header beyond these fields, and
-the engine traces all of them.
+A case with fields is a WasmGC object. A field contains one scalar or one
+managed reference; nested records are never flattened into their owners. A
+type's cases decide its layout: a type whose cases all lack fields is its
+case's tag, a number; a type of one case, as a record is, is that case's
+struct; any other stores a case's tag before its fields. Arrays are WasmGC
+arrays with fixed runtime lengths, of any element type. A closure is a
+struct of its code followed by its captures. No object carries a header
+beyond these fields, and the engine traces all of them.

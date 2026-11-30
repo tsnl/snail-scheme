@@ -645,7 +645,7 @@
       (unless (match (resolve-type (solution ck) type)
                 ((T-Con name _)
                  (match (table-ref (● (● ck program) types) name)
-                   ((Some data) (and (● data enum?) (null? (● data cases))))
+                   ((Some data) (null? (● data cases)))
                    ((None) #f)))
                 (_ #f))
         (compile-error loc
@@ -912,9 +912,11 @@
         ((T-Con name args)
          (match (table-ref (● (● ck program) types) name)
            ((Some data)
-            (when (● data enum?)
-              (compile-error loc "field selection requires a record; match an enum's cases"))
-            (let ((case (list-ref (● data cases) 0)))
+            (let ((case (match (record-case data)
+                          ((Some case) case)
+                          ((None)
+                           (compile-error loc
+                                          "field selection requires a record; match an enum's cases")))))
               (match (list-index (lambda (field) (string=? label (● field name))) (● case fields))
                 ((Some index)
                  (Some (new Slot
