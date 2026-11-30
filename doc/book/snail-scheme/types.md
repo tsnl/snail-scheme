@@ -243,8 +243,67 @@ no superclasses: a signature lists every class it needs. Unbound names in an
 instance head are its type variables.
 
 Every class parameter is a type, and all of them together choose the
-instance. A class has no associated types: a result type that depends on
-the instance is a further class parameter.
+instance.
+
+### Associated types
+
+A type that depends on the instance is an **associated type**: a function
+of types the class declares and each instance defines. A container says
+what it holds (`tests/programs/associated-types.scm`):
+
+```scheme
+(typeclass (Container C)
+  (type (Item-Of C))
+  (declare (first-item (container C)) (→ (Option (Item-Of C))))
+  (declare (with-item (container C) (item (Item-Of C))) (→ C)))
+
+(instance (Container Numbers)
+  (type (Item-Of Numbers) I64)
+  (define (first-item (container Numbers)) (→ (Option I64)) ...)
+  (define (with-item (container Numbers) (item I64)) (→ Numbers) ...))
+```
+
+The class declares `(type (Name parameter ...))`, whose first parameters
+are the class's own, in order, and an instance defines it for its own
+types, written again: `(type (Item-Of Numbers) I64)`. The name is a type's,
+bound where the class is and exported like one. An instance defines each
+of its class's associated types once.
+
+`(Item-Of Numbers)` is `I64`: once its arguments choose an instance, an
+associated type is the type that instance gives. Until then it is a type
+of its own, equal only to itself. So a function over the class names it
+and learns nothing more of it:
+
+```scheme
+(define (doubled (container C)) (→ C) (∀ (C)) (⊨ (Container C))
+  (match (first-item container)
+    ((Some item) (with-item container item))
+    ((None) container)))
+```
+
+`item` is an `(Item-Of C)`, which is all `with-item` asks. A requirement
+may be of one, `(⊨ (Container C) (Repr (Item-Of C)))`, and each copy of the
+function is made with what it turned out to be.
+
+An associated type may take parameters of its own after the class's, as a
+type that says what a container becomes when its items are mapped to a
+`B`:
+
+```scheme
+(typeclass (Mappable F)
+  (type (Mapped F B))
+  (declare (map-items (container F) (change (Fn I64 → B))) (→ (Mapped F B)) (∀ (B))))
+
+(instance (Mappable Numbers)
+  (type (Mapped Numbers B) (List B))
+  ...)
+```
+
+The class's parameters alone choose the instance, so a call must fix
+them: a method that mentions the class's parameter only through an
+associated type is refused where it is called, since many instances may
+give that type (`tests/programs/error-associated-undecided.scm`). An
+associated type does not say which instance it came from.
 
 An instance's requirements are solved where its head matches. A requirement
 that leads back to its own goal, or a chain that keeps growing, is refused

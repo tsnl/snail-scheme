@@ -1565,18 +1565,110 @@
     (define (scan-class (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form)) (name (declared-name head)) (id (unique-name cx name))
              (params (ident-names (declared-params head)))
+             (clauses (list-drop (form-tail form) 1))
              (cx (bind-top cx env name (Class-Name id))))
         (unless (= (length params) (length (delete-duplicates = params)))
           (compile-error (syntax-loc head) "class parameters must be distinct"))
-        (fold-left (lambda (cx declaration)
-                     (bind-member cx env (● (parse-declaration declaration) name)))
-                   (Context-program-set cx
-                                        (program-with-class (● cx program)
-                                                            (new Class
-                                                              (name id)
-                                                              (params params)
-                                                              (methods (Nil)))))
-                   (list-drop (form-tail form) 1))))
+        (threading cx
+                   ((associated (each (lambda (cx clause) (scan-associated cx env params clause))
+                                      (filter associated-clause? clauses))))
+                   (fold-left (lambda (cx declaration)
+                                (bind-member cx env (● (parse-declaration declaration) name)))
+                              (Context-program-set cx
+                                                   (program-with-class (● cx program)
+                                                                       (new Class
+                                                                         (name id)
+                                                                         (params params)
+                                                                         (methods (Nil))
+                                                                         (associated associated))))
+                              (method-clauses clauses)))))
+
+    ;; ---- Associated types ----
+
+    ;; A class declares an associated type as `(type (Name parameter ...))`,
+    ;; whose first parameters are the class's own, and an instance defines
+    ;; it for its own types as `(type (Name type ... parameter ...) Type)`
+    ;; (core.sld, "Associated types"). The name is a type's, bound where the
+    ;; class is and exported as one.
+
+    (define (associated-clause? (clause Syntax)) (→ Bool)
+      (match clause
+        ((Form (Cons (Ident "type" _ _) _) _) #t)
+        (_ #f)))
+
+    (define (method-clauses (clauses (List Syntax))) (→ (List Syntax))
+      (filter (lambda (clause) (not (associated-clause? clause))) clauses))
+
+    (define (scan-associated (cx Context) (env Env) (params (List String)) (clause Syntax))
+      (→ (Pair String Context))
+      (match clause
+        ((Form (Cons _ (Cons (Form (Cons name own) loc) (Nil))) _)
+         (let ((own (ident-names own))
+               (id (unique-name cx (expect-ident name "an associated type's name"))))
+           (unless (and (>= (length own) (length params)) (= (take own (length params)) params))
+             (compile-error loc "an associated type's first parameters are its class's, in order"))
+           (unless (= (length own) (length (delete-duplicates = own)))
+             (compile-error loc "an associated type's parameters must be distinct"))
+           (Pair id (bind-top cx env name (Type-Name id (length own) (None))))))
+        (_ (compile-error (syntax-loc clause) "expected (type (Name parameter ...))"))))
+
+    ;; One associated type as an instance defines it. Its first arguments
+    ;; are the instance's own types, written again, and the rest name its
+    ;; own parameters.
+
+    (define (instance-associated (cx Context) (scope Env) (class Class) (instance Instance)
+                                 (clause Syntax))
+      (→ Associated)
+      (match clause
+        ((Form (Cons _ (Cons (Form (Cons name args) loc) (Cons body (Nil)))) _)
+         (let ((count (length (● instance types)))
+               (id (match (resolve cx scope (expect-ident name "an associated type"))
+                     ((Some (Type-Name id _ _)) id)
+                     (_ (compile-error (syntax-loc name) "not an associated type")))))
+           (unless (member? id (● class associated))
+             (compile-error (syntax-loc name)
+                            (string-append (short-name id)
+                                           " is not an associated type of "
+                                           (short-name (● class name)))))
+           (unless (and (>= (length args) count)
+                        (types=?
+                         (map (lambda (type) (resolve-type cx scope type)) (take args count))
+                         (● instance types)))
+             (compile-error loc "an instance defines an associated type for its own types"))
+           (let ((own (map (lambda (param) (expect-ident param "a type parameter"))
+                           (list-drop args count))))
+             (new Associated
+               (name id)
+               (params (ident-names own))
+               (type (resolve-type cx (type-scope scope own) body))))))
+        (_ (compile-error (syntax-loc clause) "expected (type (Name type ...) Type)"))))
+
+    (define (names-associated? (program Program) (type Type)) (→ Bool)
+      (match type
+        ((T-Con name args)
+         (or (table-contains? (● program associated) name)
+             (any? (lambda (arg) (names-associated? program arg)) args)))
+        ((T-Fun params result)
+         (or (any? (lambda (param) (names-associated? program param)) params)
+             (names-associated? program result)))
+        (_ #f)))
+
+    ;; An instance defines each of its class's associated types once.
+
+    (define (check-associated (class Class) (associated (List Associated)) (loc Loc)) (→ Unit)
+      (for-each (lambda (name)
+                  (let ((count (length (filter (lambda (given) (= (● given name) name))
+                                               associated))))
+                    (when (= count 0)
+                      (compile-error loc
+                                     (string-append "the instance does not define "
+                                                    (short-name name))))
+                    (when (> count 1)
+                      (compile-error loc
+                                     (string-append "the instance defines "
+                                                    (short-name name)
+                                                    " more than once")))))
+                (● class associated)))
 
     (define (bind-member (cx Context) (env Env) (ident Syntax)) (→ Context)
       (let ((ident (expect-ident ident "a name")))
@@ -1783,7 +1875,7 @@
              (scope (type-scope env params)))
         (threading cx ((methods (each (lambda (cx signature)
                                         (declare-method cx env scope id params self signature))
-                                      (list-drop (form-tail form) 1))))
+                                      (method-clauses (list-drop (form-tail form) 1)))))
                    (Context-program-set cx
                                         (program-with-class (● cx program)
                                                             (Class-methods-set class methods))))))
@@ -1816,17 +1908,27 @@
                                                     class
                                                     (● declared first)
                                                     definition))
-                                 (● parts second))))
-                      (check-instance-methods class methods loc)
-                      (check-instance-overlap (● declared first)
-                                              (class-instances (● cx program) (● class name))
-                                              loc)
-                      (Pair (map (lambda (record) (● record expand)) methods)
-                            (Context-program-set cx
-                                                 (program-with-instance (● cx program)
-                                                                        (instance-with-methods
-                                                                         (● declared first)
-                                                                         methods)))))))
+                                 (method-clauses (● parts second)))))
+                      (let ((associated (map (lambda (clause)
+                                               (instance-associated cx
+                                                                    (● declared second)
+                                                                    class
+                                                                    (● declared first)
+                                                                    clause))
+                                             (filter associated-clause? (● parts second)))))
+                        (check-instance-methods class methods loc)
+                        (check-associated class associated loc)
+                        (check-instance-overlap (● declared first)
+                                                (class-instances (● cx program) (● class name))
+                                                loc)
+                        (Pair (map (lambda (record) (● record expand)) methods)
+                              (Context-program-set
+                               cx
+                               (program-with-instance
+                                (● cx program)
+                                (Instance-associated-set (instance-with-methods (● declared first)
+                                                                                methods)
+                                                         associated))))))))
         (_
          (compile-error (syntax-loc form) "expected (instance (Class type ...) definition ...)"))))
 
@@ -1874,6 +1976,9 @@
                                 requires))
              (types (map (lambda (type) (resolve-type cx scope type)) type-args)))
         (check-instance-head class types loc)
+        (when (any? (lambda (type) (names-associated? (● cx program) type)) types)
+          (compile-error loc
+                         "an instance is chosen by its types, which name no associated type"))
         (threading cx ((name (fresh-global (short-name (● class name)))))
                    (Pair (Pair (new Instance
                                  (name name)
@@ -1881,7 +1986,8 @@
                                  (vars vars)
                                  (types types)
                                  (requires requirements)
-                                 (methods (Nil))) scope) cx))))
+                                 (methods (Nil))
+                                 (associated (Nil))) scope) cx))))
 
     (define (fresh-global (cx Context) (base String)) (→ (Pair String Context))
       (threading cx ((name (fresh base)))
