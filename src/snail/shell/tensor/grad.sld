@@ -181,11 +181,27 @@
     ;; the gradient takes in when the axis is the last and narrow. Any
     ;; others are each placed among zeros and added.
     (define (parts-joined (parts (List Part)) (shape (List I64))) (→ View)
-      (match (find (lambda (axis) (split-along? parts shape axis)) (iota (length shape)))
-        ((Some axis) (joined-runs (runs-along parts shape axis) axis shape))
+      (match (find (lambda (c) (split-along? parts (● c first) (● c second)))
+                   (concatenate (map (lambda (s)
+                                       (map (lambda (axis) (new Pair (first s) (second axis)))
+                                            (iota (length s))))
+                                     (merged-shapes shape))))
+        ((Some c) (shaped (joined-runs (runs-along parts (● c first) (● c second))
+                                       (● c second)
+                                       (● c first))
+                          shape))
         ((None)
          (let ((placed (map (lambda (p) (place (● p g) (● p seen) shape)) parts)))
            (fold-left (lambda (total v) (+ total v)) (list-ref placed 0) (list-tail placed 1))))))
+
+    ;; A port's shape, then with its last two axes as one, its last three,
+    ;; and on: a dense port read through a reshape, as the columns of
+    ;; (n, 4) read a port of (n, 2, 2), splits a merged axis between them.
+    (define (merged-shapes (shape (List I64))) (→ (List (List I64)))
+      (map (lambda (k)
+             (let ((lead (- (length shape) (+ k 1))))
+               (append (take shape lead) (list (product (list-drop shape lead))))))
+           (iota (length shape))))
 
     ;; A part's run of a port along one axis: where it starts on the axis,
     ;; how far it goes, and its gradient.
@@ -362,8 +378,9 @@
         (_ (panic "grad: a node with no port gradient"))))
 
     ;; A reduction's gradient reaches each element of its span: all of g
-    ;; for a sum, and for the largest or smallest, g where the element is
-    ;; the one chosen. It goes on back through the body, as a map's does.
+    ;; for a sum, and for the largest or smallest, g shared among the
+    ;; elements equal to the one chosen. It goes on back through the body,
+    ;; as a map's does.
     (define (reduce-adjoints (op Reduction)
                              (span (List I64))
                              (body Expr)
@@ -375,8 +392,16 @@
              (value (expr-view body args shape))
              (share (match op
                       ((Sum) (spread g shape))
-                      (_ (* (spread g shape) (equal value (spread y shape)))))))
+                      (_ (chosen-share g value y shape)))))
         (map-adjoints body args value share)))
+
+    ;; g at the elements of `a`, of `shape`, equal to `y`, the largest or
+    ;; smallest of its trailing axes, split evenly among them, so a tie
+    ;; hands back g once in all.
+    (define (chosen-share (g View) (a View) (y View) (shape (List I64))) (→ View)
+      (let* ((chosen (equal a (spread y shape)))
+             (ties (maximum (sum chosen (list-drop (iota (length shape)) (rank y))) (scalar 1.0))))
+        (* (spread g shape) (/ chosen (broadcast-to ties shape)))))
 
     ;; `v` at each element of the trailing axes of `shape` it lacks.
     (define (spread (v View) (shape (List I64))) (→ View)
@@ -421,9 +446,14 @@
                                  g))))
 
     ;; Whether a body is one operation of loads and constants, such as a
-    ;; fill's tile of literals.
+    ;; fill's tile of literals, whose rule hands back views. A pick, and a
+    ;; pack into anything but a row, put g back at places in a tile, which
+    ;; only the body's own expression does.
     (define (one-operation? (body Expr)) (→ Bool)
       (match body
+        ((Apply (Pick _) _ _ _) #f)
+        ((Apply (Pack) operands _ tile)
+         (and (= (length tile) 1) (every? (lambda (o) (not (computed? o))) operands)))
         ((Apply _ operands _ _) (every? (lambda (o) (not (computed? o))) operands))
         (_ #t)))
 
@@ -516,7 +546,7 @@
          (let ((a (list-ref values 0)))
            (list (Some (match combining
                          ((Sum) (spread g (shape-of a)))
-                         (_ (* (spread g (shape-of a)) (equal a (spread y (shape-of a))))))))))
+                         (_ (chosen-share g a y (shape-of a))))))))
         (_ (op-adjoints op values y g))))
 
     ;; Each operand's elements of g, in order along its tile's one axis. A
@@ -570,7 +600,9 @@
           ((Sub) (list (Some g) (Some (negate g))))
           ((Mul) (list (Some (* g b)) (Some (* g a))))
           ((Div) (list (Some (/ g b)) (Some (negate (/ (* g y) b)))))
-          ((Pow) (list (Some (/ (* g (* b y)) a)) (Some (* g (* (log a) y)))))
+          ((Pow)
+           (list (Some (* g (* b (power a (- b (ones-like b))))))
+                 (Some (where (greater a (zeros-like a)) (* g (* (log a) y)) (zeros-like g)))))
           ((Max) (list (Some (* g (greater-equal a b))) (Some (* g (less a b)))))
           ((Min) (list (Some (* g (less-equal a b))) (Some (* g (greater a b)))))
           ((Select)
@@ -742,7 +774,13 @@
           ((Sub) (fit (list g (minus g))))
           ((Mul) (fit (list (times g b) (times g a))))
           ((Div) (fit (list (over g b) (minus (over (times g y) b)))))
-          ((Pow) (fit (list (over (times g (times b y)) a) (times g (times (of (Log) a) y)))))
+          ((Pow)
+           (let ((etype (expr-etype y)))
+             (fit (list (times g (times b (both (Pow) a (both (Sub) b (Literal 1.0 etype)))))
+                        (operation (Select)
+                                   (list (both (Greater) a (Literal 0.0 etype))
+                                         (times g (times (of (Log) a) y))
+                                         (Literal 0.0 etype)))))))
           ((Max) (fit (list (times g (both (Greater-Equal) a b)) (times g (both (Less) a b)))))
           ((Min) (fit (list (times g (both (Less-Equal) a b)) (times g (both (Greater) a b)))))
           ((Select)
@@ -759,7 +797,7 @@
           ((Pack) (pack-shares operands g))
           ((Pick indices) (list (Some (scattered g indices a))))
           ((Fold combining) (list (Some (folded-share combining a y g))))
-          ((Product) (panic "grad: a matrix product in a body of several operations"))
+          ((Product) (product-shares a b g))
           (_ (map (lambda (_) (None)) operands)))))
 
     (define (fitted-shares (operands (List Expr)) (shares (List Expr))) (→ (List (Option Expr)))
@@ -805,16 +843,47 @@
                etype
                (expr-tile a))))
 
-    ;; g at each element a fold combined: all of them for a sum, the chosen
-    ;; ones for the largest or smallest.
+    ;; g at each element a fold combined: all of them for a sum, and shared
+    ;; among the chosen ones for the largest or smallest.
     (define (folded-share (combining Reduction) (a Expr) (y Expr) (g Expr)) (→ Expr)
       (let ((spread (lambda (v)
                       (Apply (Pack)
                              (map (lambda (_) v) (iota (product (expr-tile a))))
                              (expr-etype v)
-                             (expr-tile a)))))
+                             (expr-tile a))))
+            (etype (expr-etype a)))
         (match combining
           ((Sum) (spread g))
-          (_ (operation (Mul) (list (spread g) (operation (Equal) (list a (spread y)))))))))
+          (_ (let* ((chosen (operation (Equal) (list a (spread y))))
+                    (ties (operation (Max)
+                                     (list (Apply (Fold (Sum)) (list chosen) etype (Nil))
+                                           (Literal 1.0 etype)))))
+               (operation (Mul) (list (spread g) (operation (Div) (list chosen ties)))))))))
+
+    ;; d/da = g b^T and d/db = a^T g, for a of (m, k) and b of (k, c); for a
+    ;; row of k, d/db is the row's outer product with g, a column by a row.
+    ;; Picks transpose and reshape the tiles.
+    (define (product-shares (a Expr) (b Expr) (g Expr)) (→ (List (Option Expr)))
+      (let* ((ta (expr-tile a))
+             (k (list-ref (expr-tile b) 0))
+             (c (list-ref (expr-tile b) 1))
+             (times (lambda (x y tile) (Apply (Product) (list x y) (expr-etype g) tile))))
+        (if (= (length ta) 2)
+            (list (Some (times g (transposed b k c) ta))
+                  (Some (times (transposed a (list-ref ta 0) k) g (list k c))))
+            (list (Some (times g (transposed b k c) (list k)))
+                  (Some (times (reshaped a (list k 1)) (reshaped g (list 1 c)) (list k c)))))))
+
+    ;; A tile of (r, c) transposed.
+    (define (transposed (e Expr) (r I64) (c I64)) (→ Expr)
+      (Apply
+       (Pick (concatenate (map (lambda (j) (map (lambda (i) (+ (* i c) j)) (iota r))) (iota c))))
+       (list e)
+       (expr-etype e)
+       (list c r)))
+
+    ;; A tile's elements in another tile of as many.
+    (define (reshaped (e Expr) (tile (List I64))) (→ Expr)
+      (Apply (Pick (iota (product tile))) (list e) (expr-etype e) tile))
 
     ))

@@ -426,9 +426,12 @@
                                                 (cond ((= j k) moved)
                                                       ((> j k) (Load (- j 1) etype tile))
                                                       (else (Load j etype tile))))))))
-                (Some (distinct (append (map renumbered bodies) (if writing (list moved) (Nil)))
-                                (append (append (take args k) (list-drop args (+ k 1)))
-                                        (● through second))))))
+                (let ((next (append (map renumbered bodies) (if writing (list moved) (Nil)))))
+                  (if (> (tree-size next) largest-tree)
+                      (None)
+                      (Some (distinct next
+                                      (append (append (take args k) (list-drop args (+ k 1)))
+                                              (● through second))))))))
              ((None) (None))))
           ((None) (None)))))
 
@@ -747,6 +750,25 @@
     ;; basis by each degree's product, is still taken in. And at most the
     ;; eight storage buffers every device lets a kernel bind, its ports
     ;; among them (`bindings`).
+    ;;
+    ;; A body is a tree, which fusing, lowering and a node's key walk whole,
+    ;; so a body also stays within `largest-tree` expressions counted as a
+    ;; tree, once each place it occurs: a chain whose every step reads the
+    ;; last three times triples a step, and fusing 12 steps took 4.3
+    ;; seconds. Training's largest body is 1,890.
+    (define largest-tree (→ I64) 65536)
+
+    ;; The bodies' expressions counted as a tree, up to just past
+    ;; `largest-tree`, so counting a larger one stops there.
+    (define (tree-size (bodies (List Expr))) (→ I64)
+      (fold-left (lambda (n body) (counted body n)) 0 bodies))
+
+    (define (counted (e Expr) (n I64)) (→ I64)
+      (if (> n largest-tree)
+          n
+          (match e
+            ((Apply _ operands _ _) (fold-left (lambda (n o) (counted o n)) (+ n 1) operands))
+            (_ (+ n 1)))))
 
     (define (within-limits? (graph Graph) (place I64) (f Fusing)) (→ Bool)
       (and (<= (distinct-size (● f bodies)) 256) (<= (bindings graph place f) 8)))

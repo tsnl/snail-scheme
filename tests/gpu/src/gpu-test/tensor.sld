@@ -2,7 +2,9 @@
 ;; graph: elementwise operations through views, reductions small and in
 ;; levels, a matrix product, gathers and float scatters, sorts of every
 ;; pair and of as many as the device counts, scans, f16s unpacked from
-;; words, choices of zero, which lowering computes inside an `if`, and a
+;; words, floats saturating into integers, integer quotients by zero,
+;; ties rounded to even, shifts by 32 or more, a power, a gather by a
+;; column of indices, choices of zero, which lowering computes inside an `if`, and a
 ;; gradient through slices, unfused and fused, and the same program
 ;; profiled; params
 ;; swapped and assigned, and one bound to the caller's buffer, in the
@@ -141,7 +143,17 @@
                       (narrow (● first-sorted first) 0 0 1000)
                       (narrow (● first-sorted second) 0 0 1000)
                       (halves packed)
-                      (sum (narrow (halves packed) 1 3 7) (list 1)))
+                      (sum (narrow (halves packed) 1 3 7) (list 1))
+                      (convert (* x (scalar 3e9)) (Unsigned))
+                      (convert (* x (scalar 3e9)) (Signed))
+                      (/ rows (binary (Bit-And) (narrow keys 0 0 100) (fill 3.0 (Nil) (Unsigned))))
+                      (round (* (scalar 0.5) (floor (* x (scalar 4.0)))))
+                      (gather x (narrow (reshape rows (list 50 2)) 1 1 1))
+                      (binary (Shift-Left) rows (fill 33.0 (Nil) (Unsigned)))
+                      (binary (Shift-Right)
+                              (narrow keys 0 0 100)
+                              (+ rows (fill 30.0 (Nil) (Unsigned))))
+                      (power (absolute x) (scalar 2.5)))
                 (append (guarded x) (filtered x)))))
 
     ;; ---- Agreement ----

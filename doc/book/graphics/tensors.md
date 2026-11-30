@@ -33,9 +33,12 @@ nodes.
 | `Custom-Kind` | Kernels a library writes in WGSL, with their own adjoint |
 
 A map's body is an `Expr`: `Load k`, argument k's element at the map's
-index; a `Literal`; or `Apply`, one of 34 operations (`Op`) on others. Each
+index; a `Literal`; or `Apply`, one of 36 operations (`Op`) on others. Each
 carries its element type, so a body may convert or reinterpret between
-types. A load never addresses: its argument is a view, and the view's
+types; a conversion of a float to an integer saturates, a tie rounds to
+even, a shift takes its amount's low five bits and a power of a base below
+0 is NaN, as WGSL's do. A body is checked where it is built: each
+operation's operands, tile and types, and each literal finite. A load never addresses: its argument is a view, and the view's
 accessor says where its elements are. An operation such as `+`, `exp` or
 `where` builds a map of one `Apply` over loads, a `Fill` operand becoming a
 literal, so a map reads only buffers. A copy is a map of one load, and it is
@@ -88,15 +91,16 @@ the library's operations build, the operation hands its operands their
 shares as nodes, and each load adds its share to its argument's. The
 shares of tile operations are built of the same operations: a product's
 are two products, a pack's its gradient narrowed to each operand, and a
-fold's its gradient spread over the tile, or over the elements equal to
-the result. A body of several operations is differentiated as one
+fold's its gradient spread over the tile, or shared among the elements
+equal to the result, so a tie hands back the gradient once in all. A body of several operations is differentiated as one
 expression instead: the port's gradient is carried back through every
 operation inside one map for each argument, an operand's value computed
 again where a rule needs it, and a load picked apart takes each element's
 share at its place. So such a map's gradient is as many kernels as its
-arguments, not one for each share. A
+arguments, not one for each share. A body of one pick, or of one pack into
+a tile of more than one axis, is differentiated so too. A
 reduction's gradient is spread over its span, to every element for a sum
-and to those equal to the result for a maximum or minimum, and goes back
+and shared among those equal to the result for a maximum or minimum, and goes back
 through its body the same way, so a large matrix product's gradients are
 products summed again. A view's gradient reaches its port through the
 view's accessor: it is summed over the axes the view broadcasts, then seen
@@ -106,7 +110,11 @@ port's parts are gathered once every node reading the port has handed one
 back. Parts that each read a run of one axis of the port, all of its other
 axes in the port's order, are joined along that axis in order, with zeros
 where none reads: a concat, which a kernel reading the gradient takes in
-when the axis is the last and at most 16 wide. Any other part is placed
+when the axis is the last and at most 16 wide. The port's last axes may be
+taken as one for that, as a view reshaping them reads them: the screen
+covariance, a 2×2 tile a gaussian read as columns of four, is joined so,
+where placing its three parts cost seven dispatches and 0.33 ms of a step
+on an RTX 5090 at 4,194,304 gaussians. Any other part is placed
 among zeros at the addresses it reads, and the places are added. Placing
 every part so, as this once did, wrote and read the whole port once a
 part: the harmonics' basis, 16 numbers a gaussian that each degree reads a
@@ -155,7 +163,11 @@ distinct expressions, each counted once however many times fusing inlined
 it, since lowering names each once: counted as a tree, the harmonics'
 basis, which each degree's product reads, was too large to take into the
 color's kernel, so the viewer's frame wrote 16 floats a gaussian and read
-them back, 6.7 ms where it is now 5.9. A kernel binds
+them back, 6.7 ms where it is now 5.9. Fusing, lowering and a node's key
+walk a body as a tree, though, so a body also stays within 65,536
+expressions counted once each place they occur: a chain whose every step
+reads the last three times triples each step, and fusing twelve steps
+took 4.3 seconds before. A kernel binds
 at most eight buffers, its ports among them, so a sum of eight params is
 two maps. Types do not stop fusing: each expression carries its own. A
 reduction's body takes in maps as a map's does, so a large matrix product
@@ -249,7 +261,12 @@ nothing it was given.
 Each node's kernel is generated as WGSL text whose shapes, pitches and
 offsets are literals, a thread per output element, or per element of a
 map's leading axes, so two nodes that compute alike share a pipeline. A
-`Fill` argument is a literal too and gets no buffer. A map's body becomes
+`Fill` argument is a literal too and gets no buffer. WGSL refuses a module
+with a literal its type cannot hold, or an operation of types it does not
+take, and one refused module leaves the whole pass invalid, so that every
+sink reads zeros; a fill of 1e39 once did that. Building a node refuses
+them instead, and a gather of rows that are all one row, which would bind
+indices it never reads, is that row seen as many times. A map's body becomes
 one `let` for each element of each distinct load and operation, a product
 written out as sums of products and a pack or a pick only renaming its
 operands' elements, so an expression fusing copied into two places is
@@ -272,7 +289,9 @@ A float `Scatter-Add` adds with a compare-and-swap loop. Sorts and prefix
 sums run on the `radix-sort` and `scan` middleware ([the WebGPU
 design](plan.md#scans-sorts-and-gaussian-splats)). Every dispatch is in one
 compute pass, so each sees the writes of those before it, and dispatches of
-more than 65,535 workgroups are laid out in rows.
+more than 65,535 workgroups are laid out in the fewest rows that hold them,
+as even as can be: rows of 65,535 ran nearly twice the workgroups a
+dispatch of 65,536 needs, and evening them took 0.28 ms off a step.
 
 Shapes are fixed when a program is lowered, so a buffer has room for the
 most it may hold, but a count the device computes can size the work: a
