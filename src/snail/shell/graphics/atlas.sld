@@ -35,6 +35,7 @@
   (import
    (snail core base)
    (snail core table)
+   (only (snail shell wire) derive-serialize derive-deserialize)
    (snail shell png)
    (snail shell gpu)
    (snail shell graphics pod)

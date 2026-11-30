@@ -197,8 +197,7 @@
     ;; `counter` numbers fresh names. `scopes` holds the environments that marks refer
     ;; to, by number, and `scope-count` is the next number; `tops` holds
     ;; each top level's definitions, by key, and `top-count` makes the next
-    ;; key. `deriving` is the scope a deriving macro's name resolves in,
-    ;; once one is made.
+    ;; key.
     ;; Runs the producer program of a `generate-library`, given the
     ;; libraries loading when it was reached, and answers the bytes of the
     ;; syntax it writes.
@@ -222,8 +221,7 @@
        (scopes (Table Env))
        (scope-count I64)
        (tops (Table (Table Binding)))
-       (top-count I64)
-       (deriving (Option I64))))
+       (top-count I64)))
 
     ;; A library loaded under its own scope, resumed in the importer's:
     ;; everything the load learned stays, and every scoped field is the
@@ -249,8 +247,7 @@
            (scopes (● inner scopes))
            (scope-count (● inner scope-count))
            (tops (● inner tops))
-           (top-count (● inner top-count))
-           (deriving (● inner deriving))))
+           (top-count (● inner top-count))))
 
     (type Exports (List (Pair String Binding)))
 
@@ -309,8 +306,7 @@
         (scopes (empty-table))
         (scope-count 0)
         (tops (empty-table))
-        (top-count 0)
-        (deriving (None))))
+        (top-count 0)))
 
     (define (expanded-program (cx Context)) (→ Expanded-Program)
       (new Expanded-Program (program (● cx program)) (libraries (● cx expanded))))
@@ -646,9 +642,9 @@
 
     ;; The body's items are the library's run, which joins the program
     ;; whole once the body is expanded, so the program's items divide back
-    ;; into libraries. A library loaded meanwhile, as the implicit libraries
-    ;; are at the build's first deriving clause, has joined already, so its
-    ;; items come before the run, as an import's do, and never inside it.
+    ;; into libraries. A library loaded meanwhile, as the target is for the
+    ;; program's entry, has joined already, so its items come before the
+    ;; run, as an import's do, and never inside it.
 
     (define (expand-library-run (cx Context) (env Env) (forms (List Syntax)))
       (→ Context)
@@ -1435,7 +1431,7 @@
     (define (scan-data (cx Context) (env Env) (form Syntax) (enum? Bool))
       (→ (Pair (List Pending) Context))
       (let ((cx (if enum? (scan-enum cx env form) (scan-record cx env form))))
-        (threading cx ((derived (derived-instances form enum?))
+        (threading cx ((derived (derived-instances env form enum?))
                        (scanned (each (lambda (cx instance) (scan-top-level cx env instance))
                                       derived)))
                    (new Pair
@@ -2730,12 +2726,12 @@
     ;; ---- Deriving ----
 
     ;; A derived instance is a use of a macro its class's library defines
-    ;; beside the class: `derive-repr` in (snail core base),
-    ;; `derive-serialize` and `derive-deserialize` in (snail shell wire).
-    ;; The expander writes only the use, marking the macro's name to resolve
-    ;; among those libraries' exports, whatever the declaring library
-    ;; imports. A use is the declaration's own keyword, `record` or `enum`,
-    ;; its head with its parameters, then each case:
+    ;; beside the class and exports with it. `(deriving Repr)` uses
+    ;; `derive-repr`: the class's name in lower case after `derive-`,
+    ;; resolved where the class's name is written. So a library that
+    ;; derives a class imports the macro with it, and any library may offer
+    ;; one for its class. A use is the declaration's own keyword, `record`
+    ;; or `enum`, its head with its parameters, then each case:
     ;;
     ;;   (derive-repr enum (Option T) (None "None") (Some "Some" (field0 value "value" T)))
     ;;
@@ -2743,60 +2739,63 @@
     ;; variable, the label, the label as text and the field's type. A macro binds the
     ;; variable, since a case may repeat a label and `_` binds nothing.
 
-    (define implicit-libraries (→ (List (List String)))
-      (list (list "snail" "core" "base") (list "snail" "shell" "wire")))
-
-    ;; A declaration that derives nothing loads no implicit library.
-
-    (define (derived-instances (cx Context) (form Syntax) (enum? Bool))
+    (define (derived-instances (cx Context) (env Env) (form Syntax) (enum? Bool))
       (→ (Pair (List Syntax) Context))
       (match (derived-classes form)
         ((Nil) (new Pair (first (Nil)) (second cx)))
         (classes
          (let ((loc (syntax-loc form)))
-           (threading cx ((scope (deriving-scope loc)))
+           (threading cx ((scope (register-scope env)))
                       (let* ((d (new Deriver (scope scope) (loc loc)))
                              (arguments (deriving-arguments d form enum?)))
                         (new Pair
                           (first (map (lambda (class)
-                                        (Form (Cons (deriving-macro d class) arguments) loc))
+                                        (Form (Cons (deriving-macro cx env class) arguments) loc))
                                       classes))
                           (second cx))))))))
 
-    ;; `derive-pod` is the one macro outside the implicit libraries: a
-    ;; declaration deriving Pod imports (snail shell graphics pod), so its
-    ;; name resolves where the declaration is.
+    ;; The macro that derives `class`, which must be one where the class's
+    ;; name is written.
 
-    (define (deriving-macro (d Deriver) (class Syntax)) (→ Syntax)
+    (define (deriving-macro (cx Context) (env Env) (class Syntax)) (→ Syntax)
+      (let ((macro (derive-ident (expect-ident class "a class to derive"))))
+        (match (resolve cx env macro)
+          ((Some (Macro _ _ _ _)) macro)
+          (_ (compile-error (syntax-loc class)
+                            (string-append "cannot derive " (ident-name class) ": no macro "
+                                           (ident-name macro)
+                                           " is in scope; import it with the class"))))))
+
+    ;; `derive-NAME` for the class `Name`, sharing the class identifier's
+    ;; marks, so a class a macro introduces derives in that macro's scope.
+
+    (define (derive-ident (class Syntax)) (→ Syntax)
       (match class
-        ((Ident "Repr" _ _) (marked d "derive-repr"))
-        ((Ident "Serialize" _ _) (marked d "derive-serialize"))
-        ((Ident "Deserialize" _ _) (marked d "derive-deserialize"))
-        ((Ident "Pod" _ _) (Ident "derive-pod" (None) (syntax-loc class)))
-        (_ (compile-error (syntax-loc class)
-                          "only Repr, Serialize, Deserialize and Pod can be derived"))))
+        ((Ident name mark loc)
+         (let ((derived (string-append "derive-" (ascii-lower-case name))))
+           (Ident derived
+                  (match mark
+                    ((Some mark)
+                     (Some (new Mark
+                             (key (string-append derived
+                                                 (substring (● mark key)
+                                                            (string-length name)
+                                                            (string-length (● mark key)))))
+                             (original (derive-ident (● mark original)))
+                             (scope (● mark scope)))))
+                    ((None) (None)))
+                  loc)))
+        (_ (panic "internal error: expected Ident"))))
 
-    ;; The scope derived instances resolve in, made at the build's first
-    ;; deriving clause, which loads the implicit libraries, and shared by
-    ;; every later one. The library notes the declaration at `loc`, so that
-    ;; each expansion loads their current declarations.
+    (define (ascii-lower-case (text String)) (→ String)
+      (list->string (map (lambda (c)
+                           (let ((code (char->integer c)))
+                             (if (and (<= 65 code) (<= code 90)) (integer->char (+ code 32)) c)))
+                         (string->list text))))
 
-    (define (deriving-scope (cx Context) (loc Loc)) (→ (Pair I64 Context))
-      (match (● cx deriving)
-        ((Some scope) (new Pair (first scope) (second cx)))
-        ((None)
-         (threading cx ((exports
-                         (each (lambda (cx name) (load-library cx name loc)) implicit-libraries))
-                        (env (new-top (fold-left (lambda (table entry)
-                                                   (table-set table
-                                                              (● entry first)
-                                                              (● entry second)))
-                                                 (empty-table) (concatenate exports))))
-                        (scope (register-scope env)))
-                    (new Pair (first scope) (second (Context-deriving-set cx (Some scope))))))))
-
-    ;; What the uses of one declaration's macros share: the scope their
-    ;; marked identifiers resolve in, and where the declaration is.
+    ;; What the uses of one declaration's macros share: the scope the fresh
+    ;; variables they are handed fall back to, the declaration's own, and
+    ;; where the declaration is.
     (record Deriver
       ((scope I64)
        (loc Loc)))
@@ -3328,17 +3327,16 @@
                                (library-items program (program-items program)))
                           (list "main")))))
 
-      ;; A library that derives without importing (snail shell wire) loads
-      ;; it at its first deriving clause, and the wire's run of items comes
-      ;; before the library's, not inside it: each run holds only the
-      ;; definitions of the library it names, and the library's are the two
-      ;; methods it derived. Repeating expansion preserves that order,
-      ;; including when nothing else imports the wire.
+      ;; A derived instance is the deriving library's own: each run holds
+      ;; only the definitions of the library it names, and the library's are
+      ;; the two methods it derived, with macros the wire defines. Repeating
+      ;; expansion preserves that order.
       (define test-deriving-runs
         (lambda (root library) (create-directory* (string-append root "/sample"))
                 (write-file test-fs (string-append root "/sample/shape.sld")
                             (string-append
-                             "(define-library (sample shape) (export Shape) (import (snail core base))"
+                             "(define-library (sample shape) (export Shape)"
+                             " (import (snail core base) (snail shell wire))"
                              " (begin (record Shape ((side I64)) (deriving Serialize Deserialize))))"))
                 (write-file test-fs (string-append root "/main.scm")
                             "(import (snail core base) (sample shape)) (define (example) (→ Shape) (new Shape (side 2)))")

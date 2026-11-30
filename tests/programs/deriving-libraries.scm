@@ -1,7 +1,7 @@
-;; Two libraries derive Serialize and Deserialize, and neither imports
-;; (snail shell wire), which the program imports only after them. The first
-;; deriving clause loads the wire, whose items come before that library's
-;; own rather than among them, and a route round-trips through the wire.
+;; Two libraries derive Serialize and Deserialize, importing only the
+;; wire's deriving macros, and the program imports the wire after them.
+;; Each library's instances are its own items, and a route round-trips
+;; through the wire.
 (import
  (snail core base)
  (snail core io)
