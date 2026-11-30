@@ -448,7 +448,8 @@ which phones lack, `shader-f16`, which SwiftShader, the tests' adapter,
 lacks, `timestamp-query`, for profiling, and `subgroups`, which splat
 training's backward pass sums over; `request-device` answers which it got.
 Raised limits, as far as the adapter allows: buffer and storage-binding
-sizes of 1 GiB, 16384-texel textures, 64 bytes of color attachments per
+sizes of 2 GiB less a word, the most a 32-bit size holds, 16384-texel
+textures, 64 bytes of color attachments per
 sample, and 32 KiB of workgroup memory. Texture
 heaps start uncompressed; a later `reset` may choose BC.
 

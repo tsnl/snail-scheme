@@ -1,0 +1,1 @@
+snail: tensor lower: large/x takes 160000000 bytes, past the 134217728 the device binds
