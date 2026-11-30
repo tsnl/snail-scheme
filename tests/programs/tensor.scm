@@ -107,10 +107,8 @@
 (define (index-shapes (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 2 3) (Unsigned)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))
-                                  (new Pair
-                                    (first "i")
-                                    (second (list->array (list 2.0 1.0 0.0 1.0 2.0 2.0)))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))
+                                  (Pair "i" (list->array (list 2.0 1.0 0.0 1.0 2.0 2.0))))))
          (column (gather x (narrow i 1 1 1))))
     (result-let* ((_ (show-values out
                                   "gather by 2x2"
@@ -137,9 +135,9 @@
          (n (param "n" (list 3) (Signed)))
          (d (param "d" (list 3) (Signed)))
          (inputs (inputs-of
-                  (list (new Pair (first "x") (second (list->array (list -1.5 0.5 2.5 5e9 -3e9))))
-                        (new Pair (first "n") (second (list->array (list 7.0 -7.0 -7.0))))
-                        (new Pair (first "d") (second (list->array (list 0.0 2.0 0.0))))))))
+                  (list (Pair "x" (list->array (list -1.5 0.5 2.5 5e9 -3e9)))
+                        (Pair "n" (list->array (list 7.0 -7.0 -7.0)))
+                        (Pair "d" (list->array (list 0.0 2.0 0.0)))))))
     (result-let* ((_ (show-values out
                                   "u32 of floats"
                                   (only-value (list (convert x (Unsigned))) inputs)))
@@ -389,9 +387,9 @@
   (let* ((x (param "x" (list 4 3) (Float)))
          (p (param "p" (list 2 4) (Float)))
          (q (param "q" (list 4 2 2) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5)))
-                                  (new Pair (first "p") (second (ramp 8 0.2 -0.7)))
-                                  (new Pair (first "q") (second (ramp 16 -0.1 0.8))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 12 0.1 -0.5))
+                                  (Pair "p" (ramp 8 0.2 -0.7))
+                                  (Pair "q" (ramp 16 -0.1 0.8)))))
          (column (narrow x 1 0 1))
          (load (lambda (k tile) (Load k (Float) tile)))
          (on (lambda (op a b tile) (Apply op (list a b) (Float) tile)))

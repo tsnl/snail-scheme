@@ -7,7 +7,7 @@
 ;; own, or lets `run-program` do that in a pass by itself, as often as it
 ;; likes, with nothing built again; and releases the program when done.
 ;;
-;;   (let ((program (lower gpu "fit" (list loss) (list (new Pair (first w) (second w')))))) ...)
+;;   (let ((program (lower gpu "fit" (list loss) (list (Pair w w'))))) ...)
 ;;   (write-param gpu program "x" bytes)   ; a param's elements, 32-bit words
 ;;   (run-program gpu program)             ; every sink computed, then w := w'
 ;;   (read-sink gpu program 0)             ; the loss's bytes

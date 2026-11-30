@@ -184,7 +184,7 @@
     (define (parts-joined (parts (List Part)) (shape (List I64))) (→ View)
       (match (find (lambda (c) (split-along? parts (● c first) (● c second)))
                    (concatenate (map (lambda (s)
-                                       (map (lambda (axis) (new Pair (first s) (second axis)))
+                                       (map (lambda (axis) (Pair s axis))
                                             (iota (length s))))
                                      (merged-shapes shape))))
         ((Some c) (shaped (joined-runs (runs-along parts (● c first) (● c second))
