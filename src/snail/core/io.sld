@@ -199,39 +199,37 @@
 
     ;; ---- Standard streams ----
 
-    ;; Their records are not exported, so only a Host makes one.
-    (record Stdout-Stream
-      ((host Host)))
+    ;; Only a Host makes one. Each is an enum whose one case is not
+    ;; exported, so no program makes one or takes anything from one: a
+    ;; record's fields are any holder's to read and write.
+    (enum Standard-Output
+      (The-Standard-Output))
 
-    (record Stderr-Stream
-      ((host Host)))
+    (enum Standard-Error
+      (The-Standard-Error))
 
-    (record Stdin-Stream
-      ((host Host)))
-
-    (type Standard-Output Stdout-Stream)
-    (type Standard-Error Stderr-Stream)
-    (type Standard-Input Stdin-Stream)
+    (enum Standard-Input
+      (The-Standard-Input))
 
     (define (standard-output (host Host)) (→ Standard-Output)
-      (new Stdout-Stream (host host)))
+      (The-Standard-Output))
 
     (define (standard-error (host Host)) (→ Standard-Error)
-      (new Stderr-Stream (host host)))
+      (The-Standard-Error))
 
     (define (standard-input (host Host)) (→ Standard-Input)
-      (new Stdin-Stream (host host)))
+      (The-Standard-Input))
 
-    (instance (Write-Port Stdout-Stream)
-      (define (write-all (port Stdout-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (instance (Write-Port Standard-Output)
+      (define (write-all (port Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
         (stream-write 1 bytes)))
 
-    (instance (Write-Port Stderr-Stream)
-      (define (write-all (port Stderr-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (instance (Write-Port Standard-Error)
+      (define (write-all (port Standard-Error) (bytes Bytes)) (→ (Result Unit Io-Error))
         (stream-write 2 bytes)))
 
-    (instance (Read-Port Stdin-Stream)
-      (define (read-some (port Stdin-Stream) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+    (instance (Read-Port Standard-Input)
+      (define (read-some (port Standard-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
         (stream-read 0 maximum)))
 
     ;; ---- Ports in memory ----
@@ -448,30 +446,36 @@
       (= (support-path-exists path) 1))
 
     ;; A file open to read or write, for the length of one call. The
-    ;; program fails if the file cannot be opened, or closed.
-    (record File-Input
-      ((handle I32)))
+    ;; program fails if the file cannot be opened, or closed. Its stream
+    ;; is in a case that is not exported, as a standard stream is, so no
+    ;; program names a stream by its number.
+    (enum File-Input
+      (Open-Input
+       ((stream I32))))
 
-    (record File-Output
-      ((handle I32)))
+    (enum File-Output
+      (Open-Output
+       ((stream I32))))
 
     (instance (Read-Port File-Input)
       (define (read-some (port File-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
-        (stream-read (● port handle) maximum)))
+        (match port
+          ((Open-Input stream) (stream-read stream maximum)))))
 
     (instance (Write-Port File-Output)
       (define (write-all (port File-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
-        (stream-write (● port handle) bytes)))
+        (match port
+          ((Open-Output stream) (stream-write stream bytes)))))
 
     (define (call-with-input-file (fs Fs) (path String) (body (Fn File-Input → A))) (→ A) (∀ (A))
       (let* ((handle (or-fail (stream-open 0 path) path))
-             (result (body (new File-Input (handle handle)))))
+             (result (body (Open-Input handle))))
         (or-fail (stream-close handle) path)
         result))
 
     (define (call-with-output-file (fs Fs) (path String) (body (Fn File-Output → A))) (→ A) (∀ (A))
       (let* ((handle (or-fail (stream-open 1 path) path))
-             (result (body (new File-Output (handle handle)))))
+             (result (body (Open-Output handle))))
         (or-fail (stream-close handle) path)
         result))
 
