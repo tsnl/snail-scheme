@@ -1,5 +1,5 @@
-;; The page's document as a `Dom`: `page-dom` binds each operation to the
-;; browser host's document (host/browser/dom.mjs), which
+;; The page's document as a `Dom`: the instance for `Page-Dom`, which
+;; `page-dom` makes, binds each operation to the browser host's document (host/browser/dom.mjs), which
 ;; keeps the interface's nodes and listeners in tables by handle, under the
 ;; container the page gives it. Deliveries come from the page's event queue
 ;; ((snail shell page)): a listener's event as a kind the host fires with
@@ -8,6 +8,7 @@
 ;; next delivery; `wake` reaches the host from any task.
 (define-library (snail shell dom page)
   (export
+   Page-Dom
    page-dom
    fired-event)
   (import
@@ -21,61 +22,84 @@
 
     ;; ---- Handling ----
 
-    (define (page-dom (host Host) (events E)) (→ Dom) (∀ (E)) (⊨ (Events E))
-      (new Dom
-        (document-root (lambda () (unsafe-node (host-root))))
-        (create-element
-         (lambda (tag) (unsafe-node (host-create-element (string->utf8 tag)))))
-        (create-text (lambda (text) (unsafe-node (host-create-text (string->utf8 text)))))
-        (set-attribute (lambda (node name value)
-                         (host-set-attribute (node-handle node) (named name value))))
-        (set-text (lambda (node text) (host-set-text (node-handle node) (string->utf8 text))))
-        (set-string-property (lambda (node name value)
-                               (host-set-string-property (node-handle node) (named name value))))
-        (set-number-property (lambda (node name value)
-                               (host-set-number-property (node-handle node)
-                                                         value
-                                                         (string->utf8 name))))
-        (set-flag-property (lambda (node name value)
-                             (host-set-flag-property (node-handle node)
-                                                     (if value 1 0)
-                                                     (string->utf8 name))))
-        (string-property (lambda (node name)
-                           (host-reply
-                            (host-string-property (node-handle node) (string->utf8 name)))))
-        (number-property (lambda (node name)
-                           (host-number-property (node-handle node) (string->utf8 name))))
-        (insert-node (lambda (parent child before)
-                       (host-insert (node-handle parent)
-                                    (node-handle child)
-                                    (match before
-                                      ((Some node) (node-handle node))
-                                      ((None) -1)))))
-        (remove-node (lambda (node) (host-remove (node-handle node))))
-        (listen (lambda (node event captures prevent) (listen-node node event captures prevent)))
-        (unlisten (lambda (listener) (host-unlisten (listener-id listener))))
-        (focus-node (lambda (node) (host-focus (node-handle node))))
-        (window-node (lambda () (unsafe-node -1)))
-        (confirm (lambda (question) (= (host-confirm (string->utf8 question)) 1)))
-        (fullscreen? (lambda () (= 1 (host-fullscreen))))
-        (set-fullscreen (lambda (enter)
-                          (= 1
-                             (through-host
-                              (lambda (ticket) (host-start-fullscreen ticket (if enter 1 0)))
-                              host-finish-fullscreen))))
-        (element-by-id (lambda (id)
-                         (let ((handle (host-element-by-id (string->utf8 id))))
-                           (if (< handle 0) (None) (Some (unsafe-node handle))))))
-        (select-range (lambda (node start end) (host-select-range (node-handle node) start end)))
-        (selection-range (lambda (node)
-                           (Pair (host-selection-start (node-handle node))
-                                 (host-selection-end (node-handle node)))))
-        (insert-text (lambda (node start end text)
-                       (= (host-insert-text (node-handle node) start end (string->utf8 text))
-                          1)))
-        (measure (lambda (node) (measure-node (node-handle node))))
-        (wake (lambda () (host-wake)))
-        (next-event (lambda () (page-delivery events)))))
+    ;; The page's document, which only a Host makes. It keeps the page's
+    ;; events, which bring its deliveries.
+    (enum Page-Dom
+      (The-Dom ((events Host-Events))))
+
+    (define (page-dom (host Host)) (→ Page-Dom)
+      (The-Dom (host-events host)))
+
+    (define (page-events (dom Page-Dom)) (→ Host-Events)
+      (match dom
+        ((The-Dom events) events)))
+
+    (instance (Dom Page-Dom)
+      (define (document-root (dom Page-Dom)) (→ Node)
+        (unsafe-node (host-root)))
+      (define (create-element (dom Page-Dom) (tag String)) (→ Node)
+        (unsafe-node (host-create-element (string->utf8 tag))))
+      (define (create-text (dom Page-Dom) (text String)) (→ Node)
+        (unsafe-node (host-create-text (string->utf8 text))))
+      (define (set-attribute (dom Page-Dom) (node Node) (name String) (value String)) (→ Unit)
+        (host-set-attribute (node-handle node) (named name value)))
+      (define (set-text (dom Page-Dom) (node Node) (text String)) (→ Unit)
+        (host-set-text (node-handle node) (string->utf8 text)))
+      (define (set-string-property (dom Page-Dom) (node Node) (name String) (value String)) (→ Unit)
+        (host-set-string-property (node-handle node) (named name value)))
+      (define (set-number-property (dom Page-Dom) (node Node) (name String) (value F64)) (→ Unit)
+        (host-set-number-property (node-handle node) value (string->utf8 name)))
+      (define (set-flag-property (dom Page-Dom) (node Node) (name String) (value Bool)) (→ Unit)
+        (host-set-flag-property (node-handle node) (if value 1 0) (string->utf8 name)))
+      (define (string-property (dom Page-Dom) (node Node) (name String)) (→ String)
+        (host-reply (host-string-property (node-handle node) (string->utf8 name))))
+      (define (number-property (dom Page-Dom) (node Node) (name String)) (→ F64)
+        (host-number-property (node-handle node) (string->utf8 name)))
+      (define (insert-node (dom Page-Dom) (parent Node) (child Node) (before (Option Node)))
+        (→ Unit)
+        (host-insert (node-handle parent)
+                     (node-handle child)
+                     (match before
+                       ((Some node) (node-handle node))
+                       ((None) -1))))
+      (define (remove-node (dom Page-Dom) (node Node)) (→ Unit)
+        (host-remove (node-handle node)))
+      (define (listen (dom Page-Dom)
+                      (node Node)
+                      (event String)
+                      (captures (List Capture))
+                      (prevent Prevent))
+        (→ Listener)
+        (listen-node node event captures prevent))
+      (define (unlisten (dom Page-Dom) (listener Listener)) (→ Unit)
+        (host-unlisten (listener-id listener)))
+      (define (focus-node (dom Page-Dom) (node Node)) (→ Unit)
+        (host-focus (node-handle node)))
+      (define (window-node (dom Page-Dom)) (→ Node)
+        (unsafe-node -1))
+      (define (confirm (dom Page-Dom) (question String)) (→ Bool)
+        (= (host-confirm (string->utf8 question)) 1))
+      (define (fullscreen? (dom Page-Dom)) (→ Bool)
+        (= 1 (host-fullscreen)))
+      (define (set-fullscreen (dom Page-Dom) (enter Bool)) (→ Bool)
+        (= 1
+           (through-host (lambda (ticket) (host-start-fullscreen ticket (if enter 1 0)))
+                         host-finish-fullscreen)))
+      (define (element-by-id (dom Page-Dom) (id String)) (→ (Option Node))
+        (let ((handle (host-element-by-id (string->utf8 id))))
+          (if (< handle 0) (None) (Some (unsafe-node handle)))))
+      (define (select-range (dom Page-Dom) (node Node) (start I32) (end I32)) (→ Unit)
+        (host-select-range (node-handle node) start end))
+      (define (selection-range (dom Page-Dom) (node Node)) (→ (Pair I32 I32))
+        (Pair (host-selection-start (node-handle node)) (host-selection-end (node-handle node))))
+      (define (insert-text (dom Page-Dom) (node Node) (start I32) (end I32) (text String)) (→ Bool)
+        (= (host-insert-text (node-handle node) start end (string->utf8 text)) 1))
+      (define (measure (dom Page-Dom) (node Node)) (→ Measure)
+        (measure-node (node-handle node)))
+      (define (wake (dom Page-Dom)) (→ Unit)
+        (host-wake))
+      (define (next-event (dom Page-Dom)) (→ Delivery)
+        (page-delivery (page-events dom))))
 
     ;; ---- Deliveries ----
 

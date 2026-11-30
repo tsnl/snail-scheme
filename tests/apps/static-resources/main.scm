@@ -1,5 +1,6 @@
 (import
  (snail core base)
+ (only (snail shell dom page) Page-Dom)
  (only (snail shell fetch page) Page-Fetch Page-Static-Resources)
  (snail core table)
  (snail shell dom)
@@ -7,9 +8,9 @@
  (only (snail shell page) Host-Events report-ready)
  (snail shell static-resource))
 
-(define (main (fetch Page-Fetch) (store Page-Static-Resources) (dom Dom) (events Host-Events))
+(define (main (fetch Page-Fetch) (store Page-Static-Resources) (dom Page-Dom) (events Host-Events))
   (→ Unit)
-  (let* ((attr (lambda (key value) ((● dom set-attribute) ((● dom document-root)) key value)))
+  (let* ((attr (lambda (key value) (set-attribute dom (document-root dom) key value)))
          (progress (lambda ((p Static-Progress)) (→ Unit)
                      (attr "data-progress"
                            (string-append (repr (● p downloaded)) "/" (repr (● p cached))

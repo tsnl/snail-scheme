@@ -173,7 +173,7 @@ task ticket, with no suspended Wasm stack. Stopping a generation releases
 its wait even if the browser's transition is still under way. The memory
 `Dom` refuses fullscreen.
 
-`with-memory-dom` from `(snail shell dom)` hands its work a `Dom` over a
+`with-memory-dom` from `(snail shell dom)` hands its work a `Memory-Dom`, a `Dom` over a
 document in memory, delivering a script of cues (events fired at elements
 by their `id` or at the window, and the page hidden), and answers the
 document it left, as HTML and as a trace of every operation.
@@ -195,8 +195,8 @@ from an `Interface-Handler`:
 
 An interface without window listeners returns `(Nil)` from `window`; one
 without startup messages returns `(Nil)` from `messages`. Initialization takes
-the seed alone, and update's commands are `(Command F Message)`, functions
-of the page's `Dom` and its fetch, of type `F`, which the loop hands each
+the seed alone, and update's commands are `(Command D F Message)`, functions
+of the page's document and fetch, of types `D` and `F`, which the loop hands each
 one: a command may wait as a task, reach the document, and ask the server
 through the `Fetch` of `(snail shell fetch)`. `fetch-request fetch method
 url headers body` answers the server's reply, its status and body, or why there was

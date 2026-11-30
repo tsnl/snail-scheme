@@ -4,11 +4,12 @@
 ;; the scene's state is, and the buttons the check clicks.
 (import
  (snail core base)
+ (only (snail shell dom page) Page-Dom)
  (snail core task)
  (snail shell app)
  (snail shell wire)
  (only (snail core io) Host-Clock)
- (only (snail shell dom) Dom)
+
  (only (snail shell gpu) Gpu Render-Pass-Descriptor Color-Attachment Clear Color view-of)
  (only (snail shell page) Host-Events Host-Storage))
 
@@ -76,7 +77,7 @@
     (save (lambda (counter) (serialize (new Save (count (● counter count))))))
     (restore (lambda (bytes) (counting (● (ann (deserialize bytes) Save) count))))))
 
-(define (main (gpu Gpu) (dom Dom) (events Host-Events) (storage Host-Storage))
+(define (main (gpu Gpu) (dom Page-Dom) (events Host-Events) (storage Host-Storage))
   (→ Unit)
   ;; A task keeps what it closed over across its waits.
   (let ((marker 17))

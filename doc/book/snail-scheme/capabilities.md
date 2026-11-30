@@ -112,6 +112,7 @@ The standard libraries' capabilities:
 | `Fetch` | `Page-Fetch` | `(snail shell fetch)`, `(snail shell fetch page)` | requests to a server |
 | `Static-Resources` | `Page-Static-Resources` | `(snail shell static-resource)`, `(snail shell fetch page)` | verified files from a published catalog |
 | `File-Picker` | `Page-File-Picker` | `(snail shell files)`, `(snail shell files page)` | the files a user chooses |
+| `Dom` | `Page-Dom`, and `Memory-Dom` for tests | `(snail shell dom)`, `(snail shell dom page)` | a document |
 
 A page's types are in libraries of their own, `(snail shell fetch page)`
 for one, which declare the page's imports, so a program that names none
@@ -131,7 +132,6 @@ the ones above did:
 | --- | --- | --- |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
 | `Gpu` | `(snail shell gpu)` | the WebGPU device |
-| `Dom` | `(snail shell dom)` | a document |
 
 ### Making one's own
 
@@ -148,7 +148,7 @@ answers a fixed time (`tests/programs/directories.scm`), a `Tcp` whose
 connections are buffers
 (`tests/programs/tcp-handler.scm`), the `Gpu` of
 `with-recorded-gpu`, which records each command instead of running
-it, or the `Dom` of `with-memory-dom`, a document in memory. Two
+it, or the `Memory-Dom` of `with-memory-dom`, a document in memory. Two
 ports compose into one that writes both; a port over another adds a
 prefix. None of this needs the language's help.
 
@@ -184,7 +184,7 @@ target's `finish` reports by its message, failing the program.
 | --- | --- |
 | both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
 | `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
-| `browser` | `Host-Events`, `Host-Storage`, `Gpu`, `Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
+| `browser` | `Host-Events`, `Host-Storage`, `Gpu`, `Page-Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
 type the target provides is supplied, and the rest are the host's

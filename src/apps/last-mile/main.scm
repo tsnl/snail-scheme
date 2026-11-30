@@ -13,8 +13,8 @@
  (snail shell png)
  (snail shell game)
  (only (snail shell game chassis) warm-traffic!)
- (only (snail shell dom) Dom)
- (only (snail shell dom page) fired-event)
+ (only (snail shell dom) confirm document-root set-attribute)
+ (only (snail shell dom page) fired-event Page-Dom)
  (only (snail shell ui) root-message)
  (only (snail shell gpu) Gpu)
  (only (snail shell graphics gltf) attempt-reading read-gltf)
@@ -138,7 +138,7 @@
   (set! (● c before) (snapshot s)) (set! (● c carry) 0) (set! (● c wide) #f)
   (set! (● c choice) (modulo (● s game dispatch) 16)) (set! (● c yaw) 0.0) (set! (● c pitch) 0.28))
 
-(define (menu! (action Menu-Action) (d Dom) (hud Hud) (g Area) (r Roads) (renderer Renderer)
+(define (menu! (action Menu-Action) (d Page-Dom) (hud Hud) (g Area) (r Roads) (renderer Renderer)
                (c Controls) (s Shift) (storage Host-Storage)) (→ Shift)
                (match action
                  ((Pause) (pause! c #t) s)
@@ -167,8 +167,8 @@
                            (when (recover-cab! g r s) (return-to-road! g r renderer c s))
                            s)
                           ((Restart)
-                           (if ((● d confirm)
-                                "Start a new shift? Unsaved progress will be lost.")
+                           (if (confirm d
+                                        "Start a new shift? Unsaved progress will be lost.")
                                (let ((fresh (restart-shift s)))
                                  (return-to-road! g r renderer c fresh)
                                  fresh)
@@ -177,7 +177,7 @@
 
 ;; ---- Page and save ----
 
-(define (play (events Host-Events) (gpu Gpu) (dom Dom) (renderer Renderer) (hud Hud)
+(define (play (events Host-Events) (gpu Gpu) (dom Page-Dom) (renderer Renderer) (hud Hud)
               (g Area) (roads Roads) (world Shift) (storage Host-Storage)) (→ Unit)
               (let ((c (controls world)))
                 (let loop ((s world) (since 100))
@@ -239,7 +239,7 @@
 (define (drive-city (recording (Option api:Recording)) (clock Host-Clock)
                     (events Host-Events)
                     (gpu Gpu)
-                    (dom Dom)
+                    (dom Page-Dom)
                     (storage Host-Storage)
                     (out Standard-Output) (loading Loading) (files (Table Bytes)))
   (→ Unit)
@@ -270,7 +270,7 @@
 (define (main (clock Host-Clock)
               (events Host-Events)
               (gpu Gpu)
-              (dom Dom)
+              (dom Page-Dom)
               (fetch Page-Fetch)
               (picker Page-File-Picker)
               (store Page-Static-Resources) (storage Host-Storage) (out Standard-Output))
@@ -288,5 +288,5 @@
                    loading
                    files))
       ((Err why)
-       ((● dom set-attribute) ((● dom document-root)) "data-load-error" why)
+       (set-attribute dom (document-root dom) "data-load-error" why)
        (report-ready events)))))

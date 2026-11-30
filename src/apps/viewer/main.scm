@@ -4,6 +4,7 @@
 ;; ?model=ADDRESS&env=ADDRESS&eye=x,y,z,yaw,pitch.
 (import
  (snail core base)
+ (only (snail shell dom page) Page-Dom)
  (only (snail shell files page) Page-File-Picker)
  (only (snail shell fetch page) Page-Fetch)
  (snail core io)
@@ -19,7 +20,7 @@
        Save-Requested)
  (only (snail shell page) Host-Events Host-Storage run-page report-ready)
  (only (snail shell fetch) fetch-all-bytes page-address)
- (only (snail shell dom) Dom)
+ (only (snail shell dom) document-root set-text)
  (snail shell files)
  (only (snail shell gpu) Gpu view-of View-Object Texture-Format)
  (snail shell graphics pod)
@@ -114,7 +115,7 @@
 ;; to the next; what the loop reaches the page through, and how it saves
 ;; the settings, it is handed once.
 (define (view-loop (gpu Gpu) (r api:Renderer)
-                   (dom Dom)
+                   (dom Page-Dom)
                    (picker Page-File-Picker)
                    (events Host-Events)
                    (fetch Page-Fetch)
@@ -214,7 +215,7 @@
 ;; and one that arrives meanwhile is read next. Shown, the page says the
 ;; settings unless they are the first ones, which a visit may have saved.
 (define (opened (r api:Renderer)
-                (dom Dom)
+                (dom Page-Dom)
                 (fetch Page-Fetch)
                 (out Standard-Output)
                 (settings Settings)
@@ -223,13 +224,13 @@
                 (files (List Chosen))
                 (eye (Option (List F64))))
   (→ (Pair (Option View) Fly))
-  ((● dom set-text) ((● dom document-root)) "Loading…")
+  (set-text dom (document-root dom) "Loading…")
   (match (attempt-reading (lambda () (chosen r fetch out view files)))
     ((Ok replacing)
-     ((● dom set-text) ((● dom document-root))
-      (if (= (described settings) (described first-settings))
-          ""
-          (described settings)))
+     (set-text dom (document-root dom)
+               (if (= (described settings) (described first-settings))
+                   ""
+                   (described settings)))
      (let ((next (replaced r view (● replacing first) (● replacing second))))
        (Pair (Some next) (match (● replacing first)
                            ((Some mesh) (let* ((bounds (api:mesh-bounds mesh))
@@ -280,8 +281,8 @@
   (match view ((Some v) (string-append what " " (repr (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
-(define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
-  ((● dom set-text) ((● dom document-root)) message)
+(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit)
+  (set-text dom (document-root dom) message)
   (ok-or-panic (write-line out message)))
 
 ;; What the files replace: the scene, by the model among them, and the
@@ -410,7 +411,7 @@
 ;; ---- The page ----
 
 (define (main (gpu Gpu)
-              (dom Dom)
+              (dom Page-Dom)
               (fetch Page-Fetch)
               (picker Page-File-Picker)
               (events Host-Events)
@@ -429,7 +430,7 @@
 ;; The page from its query's files, or from nothing, with the settings it
 ;; saved.
 (define (viewed (gpu Gpu)
-                (dom Dom)
+                (dom Page-Dom)
                 (fetch Page-Fetch)
                 (picker Page-File-Picker)
                 (events Host-Events)

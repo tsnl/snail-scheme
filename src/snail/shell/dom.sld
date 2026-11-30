@@ -1,4 +1,4 @@
-;; A page's document as a capability, `Dom`, and a `Dom` over a document
+;; A page's document as a class, `Dom`, and a `Dom` over a document
 ;; in memory, so an interface runs, and is tested, without a page.
 (define-library (snail shell dom)
   (export
@@ -45,6 +45,33 @@
    alt-key
    meta-key
    Dom
+   document-root
+   create-element
+   create-text
+   set-attribute
+   set-text
+   set-string-property
+   set-number-property
+   set-flag-property
+   string-property
+   number-property
+   insert-node
+   remove-node
+   listen
+   unlisten
+   focus-node
+   window-node
+   confirm
+   fullscreen?
+   set-fullscreen
+   element-by-id
+   select-range
+   selection-range
+   insert-text
+   measure
+   wake
+   next-event
+   Memory-Dom
    capture-bits
    Memory-Document
    Cue
@@ -62,13 +89,13 @@
 
     ;; ---- The document ----
 
-    ;; A page's document as a capability, `Dom`: the primitives a user
+    ;; A page's document as a class, `Dom`: the primitives a user
     ;; interface needs to build and change it. A node is a handle the host keeps in a table, so no
     ;; host object crosses into `snail-scheme` and no closure crosses out. A
     ;; listener says, when it is made, what its events carry and which of them
     ;; the host prevents the default action of, since the host must decide both
     ;; synchronously, while the event is being dispatched. `(snail shell dom
-    ;; page)` makes the page's `Dom`, and `(snail shell dom)` one over a
+    ;; page)` has the page's, `Page-Dom`, and `(snail shell dom)` one over a
     ;; document in memory, so an interface can be tested without a page.
 
     ;; ---- Handles ----
@@ -79,8 +106,8 @@
     ;;
     ;; A node's handle and a listener's id are in cases this library does
     ;; not export, so a program holds and passes them but neither reads,
-    ;; changes nor makes one. A `Dom`'s maker, the page's or the one in
-    ;; memory, makes them with `unsafe-node` and `unsafe-listener`, which
+    ;; changes nor makes one. A type with a `Dom` instance, the page's or
+    ;; the one in memory, makes them with `unsafe-node` and `unsafe-listener`, which
     ;; trust it to name what it holds, and reads them with `node-handle` and
     ;; `listener-id`.
     (enum Node
@@ -244,33 +271,38 @@
     ;; view does: the interface's window listeners are on it, for what
     ;; reaches the whole page, such as a shortcut or the page going back
     ;; online. It has no attributes or properties.
-    (record Dom
-      ((document-root (Fn → Node))
-       (create-element (Fn String → Node))
-       (create-text (Fn String → Node))
-       (set-attribute (Fn Node String String → Unit))
-       (set-text (Fn Node String → Unit))
-       (set-string-property (Fn Node String String → Unit))
-       (set-number-property (Fn Node String F64 → Unit))
-       (set-flag-property (Fn Node String Bool → Unit))
-       (string-property (Fn Node String → String))
-       (number-property (Fn Node String → F64))
-       (insert-node (Fn Node Node (Option Node) → Unit))
-       (remove-node (Fn Node → Unit))
-       (listen (Fn Node String (List Capture) Prevent → Listener))
-       (unlisten (Fn Listener → Unit))
-       (focus-node (Fn Node → Unit))
-       (window-node (Fn → Node))
-       (confirm (Fn String → Bool))
-       (fullscreen? (Fn → Bool))
-       (set-fullscreen (Fn Bool → Bool))
-       (element-by-id (Fn String → (Option Node)))
-       (select-range (Fn Node I32 I32 → Unit))
-       (selection-range (Fn Node → (Pair I32 I32)))
-       (insert-text (Fn Node I32 I32 String → Bool))
-       (measure (Fn Node → Measure))
-       (wake (Fn → Unit))
-       (next-event (Fn → Delivery))))
+    (typeclass (Dom D)
+      (declare (document-root (dom D)) (→ Node))
+      (declare (create-element (dom D) (tag String)) (→ Node))
+      (declare (create-text (dom D) (text String)) (→ Node))
+      (declare (set-attribute (dom D) (node Node) (name String) (value String)) (→ Unit))
+      (declare (set-text (dom D) (node Node) (text String)) (→ Unit))
+      (declare (set-string-property (dom D) (node Node) (name String) (value String)) (→ Unit))
+      (declare (set-number-property (dom D) (node Node) (name String) (value F64)) (→ Unit))
+      (declare (set-flag-property (dom D) (node Node) (name String) (value Bool)) (→ Unit))
+      (declare (string-property (dom D) (node Node) (name String)) (→ String))
+      (declare (number-property (dom D) (node Node) (name String)) (→ F64))
+      (declare (insert-node (dom D) (parent Node) (child Node) (before (Option Node))) (→ Unit))
+      (declare (remove-node (dom D) (node Node)) (→ Unit))
+      (declare (listen (dom D)
+                       (node Node)
+                       (event String)
+                       (captures (List Capture))
+                       (prevent Prevent))
+        (→ Listener))
+      (declare (unlisten (dom D) (listener Listener)) (→ Unit))
+      (declare (focus-node (dom D) (node Node)) (→ Unit))
+      (declare (window-node (dom D)) (→ Node))
+      (declare (confirm (dom D) (question String)) (→ Bool))
+      (declare (fullscreen? (dom D)) (→ Bool))
+      (declare (set-fullscreen (dom D) (enter Bool)) (→ Bool))
+      (declare (element-by-id (dom D) (id String)) (→ (Option Node)))
+      (declare (select-range (dom D) (node Node) (start I32) (end I32)) (→ Unit))
+      (declare (selection-range (dom D) (node Node)) (→ (Pair I32 I32)))
+      (declare (insert-text (dom D) (node Node) (start I32) (end I32) (text String)) (→ Bool))
+      (declare (measure (dom D) (node Node)) (→ Measure))
+      (declare (wake (dom D)) (→ Unit))
+      (declare (next-event (dom D)) (→ Delivery)))
 
     ;; ---- A document in memory ----
 
@@ -778,7 +810,7 @@
     ;; ---- Handling ----
 
     ;; The simulated host's operations share one explicit state record.
-    (record Memory
+    (record Memory-Dom
       ((document Memory-Document)
        (cues (List Cue))
        (woken Bool)
@@ -786,153 +818,127 @@
 
     ;; One operation's change to the document in `state`, and its answer.
 
-    (define (change! (state Memory) (operation (Fn Memory-Document → (Pair A Memory-Document))))
+    (define (change! (state Memory-Dom) (operation (Fn Memory-Document → (Pair A Memory-Document))))
       (→ A)
       (∀ (A))
       (let ((result (operation (● state document))))
         (set! (● state document) (● result second))
         (● result first)))
 
-    (define (alter! (state Memory) (operation (Fn Memory-Document → Memory-Document)))
+    (define (alter! (state Memory-Dom) (operation (Fn Memory-Document → Memory-Document)))
       (→ Unit)
       (set! (● state document) (operation (● state document))))
 
-    (define (with-memory-dom (script (List Cue)) (work (Fn Dom → T)))
+    (define (with-memory-dom (script (List Cue)) (work (Fn Memory-Dom → T)))
       (→ (Pair T Memory-Document))
       (∀ (T))
-      (let ((state
-             (new Memory (document empty-document) (cues script) (woken #f) (inputs (Nil)))))
-        (let ((value
-               (work (new Dom
-                       (document-root (lambda () (unsafe-node 0)))
-                       (create-element
-                        (lambda (tag)
-                          (change! state (lambda (document) (created document tag "")))))
-                       (create-text
-                        (lambda (text)
-                          (change! state (lambda (document) (created document "#text" text)))))
-                       (set-attribute
-                        (lambda (node name value)
-                          (alter! state
-                                  (lambda (document) (attribute-set document node name value)))))
-                       (set-text
-                        (lambda (node text)
-                          (alter! state (lambda (document) (text-set document node text)))))
-                       (set-string-property
-                        (lambda (node name value)
-                          (alter! state
-                                  (lambda (document)
-                                    (property-set document node name (Text value))))))
-                       (set-number-property
-                        (lambda (node name value)
-                          (alter! state
-                                  (lambda (document)
-                                    (property-set document node name (Number value))))))
-                       (set-flag-property
-                        (lambda (node name value)
-                          (alter! state
-                                  (lambda (document)
-                                    (property-set document node name (Flag value))))))
-                       (string-property
-                        (lambda (node name)
-                          (match (property-of (● state document) node name)
-                            ((Some (Text value)) value)
-                            (_ ""))))
-                       (number-property
-                        (lambda (node name)
-                          (match (property-of (● state document) node name)
-                            ((Some (Number value)) value)
-                            (_ 0.0))))
-                       (insert-node
-                        (lambda (parent child before)
-                          (alter! state
-                                  (lambda (document) (inserted document parent child before)))))
-                       (remove-node
-                        (lambda (node)
-                          (alter! state (lambda (document) (removed document node)))))
-                       (listen
-                        (lambda (node event captures prevent)
-                          (change! state
-                                   (lambda (document)
-                                     (listened document node event captures prevent)))))
-                       (unlisten
-                        (lambda (listener)
-                          (alter! state (lambda (document) (unlistened document listener)))))
-                       (focus-node
-                        (lambda (node)
-                          (alter! state
-                                  (lambda (document)
-                                    (commanded document
-                                               node
-                                               (list "focus" (repr (node-handle node)))
-                                               (lambda (found) found))))))
-                       (element-by-id
-                        (lambda (id)
-                          (match (element-handle (● state document) id 0)
-                            ((Some handle) (Some (unsafe-node handle)))
-                            ((None) (None)))))
-                       (select-range
-                        (lambda (node start end)
-                          (alter!
-                           state
-                           (lambda (document) (selected document node start end)))))
-                       (selection-range
-                        (lambda (node)
-                          (Pair (offset-property (● state document) node "selectionStart")
-                                (offset-property (● state document) node "selectionEnd"))))
-                       (window-node (lambda () (unsafe-node -1)))
-                       (confirm
-                        (lambda (question)
-                          (alter! state
-                                  (lambda (document)
-                                    (traced document (list "confirm" (quoted question)))))
-                          #t))
-                       ;; This document has no browser window.
-                       (fullscreen? (lambda () #f))
-                       (set-fullscreen (lambda (enter) #f))
-                       (insert-text
-                        (lambda (node start end text)
-                          (let ((taken (match (live (● state document) (node-handle node))
-                                         ((Some _) #t)
-                                         ((None) #f))))
-                            (alter! state
-                                    (lambda (document)
-                                      (text-inserted document node start end text)))
-                            (match (input-fired (● state document) node)
-                              ((Some delivery)
-                               (set!
-                                (● state inputs)
-                                (append (● state inputs) (list delivery))))
-                              ((None) (unit)))
-                            taken)))
-                       (measure
-                        (lambda (node)
-                          (change! state (lambda (document) (measured document node)))))
-                       (wake
-                        (lambda ()
-                          (set! (● state woken) #t)
-                          (alter! state (lambda (document) (traced document (list "wake"))))))
-                       (next-event
-                        (lambda ()
-                          (yield)
-                          (match (● state inputs)
-                            ((Cons delivery rest)
-                             (set! (● state inputs) rest)
-                             delivery)
-                            ((Nil)
-                             (if (● state woken)
-                                 (begin
-                                   (set! (● state woken) #f)
-                                   (Woken))
-                                 (match (● state cues)
-                                   ((Cons cue rest)
-                                    (set! (● state cues) rest)
-                                    (change! state (lambda (document) (cued document cue))))
-                                   ((Nil)
-                                    (alter! state
-                                            (lambda (document) (traced document (list "close"))))
-                                    (Closed))))))))))))
-          (Pair value (● state document)))))
+      (let* ((dom (new Memory-Dom
+                    (document empty-document)
+                    (cues script)
+                    (woken #f)
+                    (inputs (Nil))))
+             (value (work dom)))
+        (Pair value (● dom document))))
+
+    (instance (Dom Memory-Dom)
+      (define (document-root (dom Memory-Dom)) (→ Node)
+        (unsafe-node 0))
+      (define (create-element (dom Memory-Dom) (tag String)) (→ Node)
+        (change! dom (lambda (document) (created document tag ""))))
+      (define (create-text (dom Memory-Dom) (text String)) (→ Node)
+        (change! dom (lambda (document) (created document "#text" text))))
+      (define (set-attribute (dom Memory-Dom) (node Node) (name String) (value String)) (→ Unit)
+        (alter! dom (lambda (document) (attribute-set document node name value))))
+      (define (set-text (dom Memory-Dom) (node Node) (text String)) (→ Unit)
+        (alter! dom (lambda (document) (text-set document node text))))
+      (define (set-string-property (dom Memory-Dom) (node Node) (name String) (value String))
+        (→ Unit)
+        (alter! dom (lambda (document) (property-set document node name (Text value)))))
+      (define (set-number-property (dom Memory-Dom) (node Node) (name String) (value F64)) (→ Unit)
+        (alter! dom (lambda (document) (property-set document node name (Number value)))))
+      (define (set-flag-property (dom Memory-Dom) (node Node) (name String) (value Bool)) (→ Unit)
+        (alter! dom (lambda (document) (property-set document node name (Flag value)))))
+      (define (string-property (dom Memory-Dom) (node Node) (name String)) (→ String)
+        (match (property-of (● dom document) node name)
+          ((Some (Text value)) value)
+          (_ "")))
+      (define (number-property (dom Memory-Dom) (node Node) (name String)) (→ F64)
+        (match (property-of (● dom document) node name)
+          ((Some (Number value)) value)
+          (_ 0.0)))
+      (define (insert-node (dom Memory-Dom) (parent Node) (child Node) (before (Option Node)))
+        (→ Unit)
+        (alter! dom (lambda (document) (inserted document parent child before))))
+      (define (remove-node (dom Memory-Dom) (node Node)) (→ Unit)
+        (alter! dom (lambda (document) (removed document node))))
+      (define (listen (dom Memory-Dom)
+                      (node Node)
+                      (event String)
+                      (captures (List Capture))
+                      (prevent Prevent))
+        (→ Listener)
+        (change! dom (lambda (document) (listened document node event captures prevent))))
+      (define (unlisten (dom Memory-Dom) (listener Listener)) (→ Unit)
+        (alter! dom (lambda (document) (unlistened document listener))))
+      (define (focus-node (dom Memory-Dom) (node Node)) (→ Unit)
+        (alter! dom
+                (lambda (document)
+                  (commanded document
+                             node
+                             (list "focus" (repr (node-handle node)))
+                             (lambda (found) found)))))
+      (define (window-node (dom Memory-Dom)) (→ Node)
+        (unsafe-node -1))
+      (define (confirm (dom Memory-Dom) (question String)) (→ Bool)
+        (alter! dom (lambda (document) (traced document (list "confirm" (quoted question)))))
+        #t)
+      (define (fullscreen? (dom Memory-Dom)) (→ Bool)
+        ;; This document has no browser window.
+        #f)
+      (define (set-fullscreen (dom Memory-Dom) (enter Bool)) (→ Bool)
+        #f)
+      (define (element-by-id (dom Memory-Dom) (id String)) (→ (Option Node))
+        (match (element-handle (● dom document) id 0)
+          ((Some handle) (Some (unsafe-node handle)))
+          ((None) (None))))
+      (define (select-range (dom Memory-Dom) (node Node) (start I32) (end I32)) (→ Unit)
+        (alter! dom (lambda (document) (selected document node start end))))
+      (define (selection-range (dom Memory-Dom) (node Node)) (→ (Pair I32 I32))
+        (Pair (offset-property (● dom document) node "selectionStart")
+              (offset-property (● dom document) node "selectionEnd")))
+      (define (insert-text (dom Memory-Dom) (node Node) (start I32) (end I32) (text String))
+        (→ Bool)
+        (let ((taken (match (live (● dom document) (node-handle node))
+                       ((Some _) #t)
+                       ((None) #f))))
+          (alter! dom (lambda (document) (text-inserted document node start end text)))
+          (match (input-fired (● dom document) node)
+            ((Some delivery) (set! (● dom inputs) (append (● dom inputs) (list delivery))))
+            ((None) (unit)))
+          taken))
+      (define (measure (dom Memory-Dom) (node Node)) (→ Measure)
+        (change! dom (lambda (document) (measured document node))))
+      (define (wake (dom Memory-Dom)) (→ Unit)
+        (set! (● dom woken) #t)
+        (alter! dom (lambda (document) (traced document (list "wake")))))
+      (define (next-event (dom Memory-Dom)) (→ Delivery)
+        (yield)
+        (match (● dom inputs)
+          ((Cons delivery rest)
+           (set! (● dom inputs) rest)
+           delivery)
+          ((Nil)
+           (if (● dom woken)
+               (begin
+                 (set! (● dom woken) #f)
+                 (Woken))
+               (match (● dom cues)
+                 ((Cons cue rest)
+                  (set! (● dom cues) rest)
+                  (change! dom (lambda (document) (cued document cue))))
+                 ((Nil)
+                  (alter! dom (lambda (document) (traced document (list "close"))))
+                  (Closed))))))))
 
     ;; ---- Printing ----
 

@@ -12,8 +12,8 @@
  (snail shell graphics renderer page)
  (prefix (snail shell graphics renderer) api:)
  (snail shell static-resource)
- (only (snail shell dom) Dom)
- (only (snail shell dom page) fired-event)
+ (only (snail shell dom) document-root set-attribute)
+ (only (snail shell dom page) fired-event Page-Dom)
  (only (snail shell ui) root-message)
  (only (snail shell gpu) Gpu)
  (only (snail shell graphics gltf) attempt-reading)
@@ -52,7 +52,8 @@
   (recenter! c)
   (reset-ride-view! r)
   s)
-(define (action! (d Dom) (h Hud) (v Valley) (r Renderer) (c Controls) (s Ride) (key I32)) (→ Ride)
+(define (action! (d Page-Dom) (h Hud) (v Valley) (r Renderer) (c Controls) (s Ride) (key I32))
+  (→ Ride)
   (case key
     ((108) (Ride-light-set s (modulo (+ (● s light) 1) 4)))
     ((98) (when (match (● s travel) ((Astride) #t) (_ #f)) (bell! d h)) s)
@@ -70,7 +71,7 @@
      (set! (● c yaw) (- (● (player-body s) heading) (● s bike heading))) s)
     ((114) (resume-ride! c r (reset-ride v s)))
     (else s)))
-(define (input! (d Dom) (h Hud) (v Valley) (r Renderer) (c Controls) (s Ride) (input Input))
+(define (input! (d Page-Dom) (h Hud) (v Valley) (r Renderer) (c Controls) (s Ride) (input Input))
   (→ Ride)
   (match input
     ((Resize _ _) (set! (● c redraw) #t) s)
@@ -107,7 +108,7 @@
     ((Err why) (set! (● h save-status) why) s)
     ((Ok loaded) (resume-ride! c r loaded))))
 
-(define (play (events Host-Events) (gpu Gpu) (d Dom) (h Hud) (v Valley) (r Renderer)
+(define (play (events Host-Events) (gpu Gpu) (d Page-Dom) (h Hud) (v Valley) (r Renderer)
               (initial Ride) (storage Host-Storage)) (→ Unit)
               (let ((c (controls initial)))
                 (let loop ((s initial) (since 200))
@@ -165,7 +166,7 @@
 (define (open-valley (recording (Option api:Recording)) (clock Host-Clock)
                      (events Host-Events)
                      (gpu Gpu)
-                     (dom Dom)
+                     (dom Page-Dom)
                      (storage Host-Storage)
                      (out Standard-Output)
                      (files (Table Bytes))) (→ Unit)
@@ -193,7 +194,7 @@
                          ((Err why) (ignore (write-line out why)) (panic why)))))
 (define (main (clock Host-Clock) (events Host-Events)
               (gpu Gpu)
-              (dom Dom)
+              (dom Page-Dom)
               (fetch Page-Fetch)
               (picker Page-File-Picker)
               (store Page-Static-Resources)
@@ -210,5 +211,5 @@
                                 storage
                                 out
                                 files))
-                  ((Err why) ((● dom set-attribute) ((● dom document-root)) "data-load-error" why)
+                  ((Err why) (set-attribute dom (document-root dom) "data-load-error" why)
                    (report-ready events)))))
