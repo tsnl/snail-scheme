@@ -112,14 +112,12 @@ const OPTIONAL: [(&str, wgpu::Features); 7] = [
     ("wgpu-int16", wgpu::Features::SHADER_I16),
 ];
 
-/// The device, its queue, the names of the optional features it has, and
-/// whether its shaders run unchecked.
+/// The device, its queue, and the names of the optional features it has.
 pub struct Opened {
     device: wgpu::Device,
     queue: wgpu::Queue,
     optional: Vec<&'static str>,
     adapter: wgpu::AdapterInfo,
-    unchecked: bool,
 }
 
 /// The machine's adapter, preferring a discrete GPU, and a device with the
@@ -129,16 +127,11 @@ pub struct Opened {
 /// and 32 KiB of workgroup memory, or as much as the adapter has.
 ///
 /// Timestamps resolve to nanoseconds, as WebGPU's do; wgpu otherwise
-/// resolves the device's own ticks. An unchecked device, a release
-/// build's, also leaves indirect calls' arguments unchecked.
-fn open_device(unchecked: bool) -> std::result::Result<Opened, String> {
+/// resolves the device's own ticks. The device checks what a browser's
+/// does, in every build (doc/book/graphics/plan.md, "Checks").
+fn open_device() -> std::result::Result<Opened, String> {
     let mut instance = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
     instance.flags |= wgpu::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION;
-    if unchecked {
-        instance
-            .flags
-            .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
-    }
     let instance = wgpu::Instance::new(instance);
     let options = wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -181,7 +174,6 @@ fn open_device(unchecked: bool) -> std::result::Result<Opened, String> {
         queue,
         optional: names,
         adapter: adapter.get_info(),
-        unchecked,
     })
 }
 
@@ -213,16 +205,14 @@ fn report_errors(device: &wgpu::Device) {
 
 /// Opening the device waits for the driver, so it runs on Node's thread
 /// pool, and the program's other tasks go on.
-pub struct Open {
-    unchecked: bool,
-}
+pub struct Open;
 
 impl Task for Open {
     type Output = Opened;
     type JsValue = Host;
 
     fn compute(&mut self) -> Result<Opened> {
-        open_device(self.unchecked).map_err(Error::from_reason)
+        open_device().map_err(Error::from_reason)
     }
 
     fn resolve(&mut self, _env: Env, opened: Opened) -> Result<Host> {
@@ -230,16 +220,9 @@ impl Task for Open {
     }
 }
 
-/// The device, checked as WebGPU checks a page's, or, for a release
-/// build, `unchecked`: its shaders then index memory without bounds
-/// checks, loop without a bound wgpu adds, and find workgroup memory as
-/// the device leaves it, not zeroed, and an indirect call's arguments go
-/// to the device unchecked. A program whose shader reads past its memory,
-/// or reads workgroup memory before writing it, then reads what is there.
-/// wgpu checks every call the program makes either way.
 #[napi]
-pub fn open(unchecked: bool) -> AsyncTask<Open> {
-    AsyncTask::new(Open { unchecked })
+pub fn open() -> AsyncTask<Open> {
+    AsyncTask::new(Open)
 }
 
 // ---- The host ----
@@ -266,7 +249,6 @@ pub struct Host {
     queue: wgpu::Queue,
     optional: Vec<&'static str>,
     adapter: wgpu::AdapterInfo,
-    unchecked: bool,
     resources: HashMap<i32, Resource>,
     /// Each texture's, view's and pipeline's label, which names a pass in
     /// the timeline.
@@ -287,14 +269,12 @@ impl Host {
             queue,
             optional,
             adapter,
-            unchecked,
         } = opened;
         Host {
             device,
             queue,
             optional,
             adapter,
-            unchecked,
             resources: HashMap::new(),
             labels: HashMap::new(),
             timeline: None,
@@ -452,31 +432,16 @@ impl Host {
         })
     }
 
-    /// Width, height, layers, levels, format, usage.
-    /// A module of WGSL, its shaders checked unless the device is not.
+    /// A module of WGSL, as Naga reads it.
     fn made_module(&self, label: &str, code: &str) -> wgpu::ShaderModule {
-        let descriptor = wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(for_naga(code).into()),
-        };
-        if !self.unchecked {
-            return self.device.create_shader_module(descriptor);
-        }
-        // An unchecked device's promise, made by a release build: its
-        // shaders stay within their memory and their loops end.
-        unsafe {
-            self.device
-                .create_shader_module_trusted(descriptor, wgpu::ShaderRuntimeChecks::unchecked())
-        }
+        self.device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(for_naga(code).into()),
+            })
     }
 
-    fn compilation(&self) -> wgpu::PipelineCompilationOptions<'static> {
-        wgpu::PipelineCompilationOptions {
-            zero_initialize_workgroup_memory: !self.unchecked,
-            ..Default::default()
-        }
-    }
-
+    /// Width, height, layers, levels, format, usage.
     fn made_texture(&self, f: &mut Fields, samples: u32) -> Result<wgpu::Texture> {
         let label = f.text()?;
         let size = wgpu::Extent3d {
@@ -527,7 +492,7 @@ impl Host {
                 layout: None,
                 module,
                 entry_point: Some(f.text()?),
-                compilation_options: self.compilation(),
+                compilation_options: Default::default(),
                 cache: None,
             }))
     }
@@ -675,7 +640,7 @@ impl Host {
                 vertex: wgpu::VertexState {
                     module,
                     entry_point: Some(vertex_entry),
-                    compilation_options: self.compilation(),
+                    compilation_options: Default::default(),
                     buffers: &buffers,
                 },
                 fragment: fragment
@@ -683,7 +648,7 @@ impl Host {
                     .map(|(entry, targets)| wgpu::FragmentState {
                         module,
                         entry_point: Some(entry),
-                        compilation_options: self.compilation(),
+                        compilation_options: Default::default(),
                         targets,
                     }),
                 primitive: wgpu::PrimitiveState {
