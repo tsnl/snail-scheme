@@ -115,7 +115,7 @@ Node adds the local machine:
 | `Standard-Input` | `(snail core io)` |
 | `Fs` | `(snail core io)` |
 | `Host-Processes`, `Host-Signals` | `(snail shell process)` |
-| `Tcp`, `Udp` | `(snail shell socket)` |
+| `Host-Tcp`, `Host-Udp` | `(snail shell socket)` |
 | `Host-Web` | `(snail shell web)` |
 
 A page adds itself:
@@ -134,7 +134,7 @@ it, with `host-gpu`, so one that draws nothing links no device
 
 The tables state the rule the build checks, so changing what a host
 provides means changing them and the target together: a program that asks
-for `Tcp` fails to build for `browser` instead of trapping when it
+for `Host-Tcp` fails to build for `browser` instead of trapping when it
 connects.
 
 A script that imports `(snail shell assembler)` links with the runtime that

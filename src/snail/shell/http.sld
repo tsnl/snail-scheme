@@ -493,8 +493,8 @@
     ;; ---- Exchanges ----
 
     ;; One complete request/response exchange over a connection: any port
-    ;; read and written through its instances, which a `Tcp` hands out and
-    ;; finishes. `serve-one` is the whole exchange with one handler. A server
+    ;; read and written through its instances, which is a `Connection`
+    ;; besides, so that it is finished and closed. `serve-one` is the whole exchange with one handler. A server
     ;; that decides between reading and answering calls its halves,
     ;; `read-request` and `respond`, itself; a failure either returns leaves
     ;; the connection open, and the caller closes it, as `serve-one` does.
@@ -614,13 +614,13 @@
 
     ;; ---- Complete response output ----
 
-    (define (write-response (tcp (Tcp L C)) (connection C) (grace I32) (parts Response-Parts))
+    (define (write-response (connection C) (grace I32) (parts Response-Parts))
       (→ (Result Unit (Exchange-Error E)))
-      (∀ (L C E))
-      (⊨ (Write-Port C))
+      (∀ (C E))
+      (⊨ (Write-Port C) (Connection C))
       (match (result-let* ((_ (write-all connection (● parts head)))
                            (_ (write-all connection (● parts body))))
-               ((● tcp finish-connection) connection grace))
+               (finish-connection connection grace))
         ((Err error) (Err (Transport-Failure error)))
         ((Ok _) (Ok (unit)))))
 
@@ -630,33 +630,33 @@
     ;; read, which is answered as a GET is: only HEAD and CONNECT change
     ;; how a response is framed.
 
-    (define (respond (tcp (Tcp L C)) (connection C)
+    (define (respond (connection C)
                      (grace I32)
                      (method (Option String))
                      (response Response))
       (→ (Result Unit (Exchange-Error E)))
-      (∀ (L C E))
-      (⊨ (Write-Port C))
+      (∀ (C E))
+      (⊨ (Write-Port C) (Connection C))
       (match (encode-response (match method ((Some name) name) ((None) "GET"))
                               (● response status)
                               (● response headers)
                               (● response body))
         ((Err error) (Err (Protocol-Failure error)))
-        ((Ok parts) (write-response tcp connection grace parts))))
+        ((Ok parts) (write-response connection grace parts))))
 
-    (define (exchange (tcp (Tcp L C)) (connection C)
+    (define (exchange (connection C)
                       (grace I32)
                       (handler (Fn Request → (Result Response E))))
       (→ (Result Unit (Exchange-Error E)))
-      (∀ (L C E))
-      (⊨ (Read-Port C) (Write-Port C))
+      (∀ (C E))
+      (⊨ (Read-Port C) (Write-Port C) (Connection C))
       (match (read-request connection)
         ((Err error) (Err error))
         ((Ok request)
          (match (handler request)
            ((Err error) (Err (Application-Failure error)))
            ((Ok response)
-            (respond tcp connection
+            (respond connection
                      grace
                      (Some (● (● request head) method))
                      response))))))
@@ -666,15 +666,15 @@
     ;; this code; runtime shutdown closes the remaining
     ;; native resources. Aborting active native I/O closes its socket.
 
-    (define (serve-one (tcp (Tcp L C)) (connection C)
+    (define (serve-one (connection C)
                        (grace I32)
                        (handler (Fn Request → (Result Response E))))
       (→ (Result Unit (Exchange-Error E)))
-      (∀ (L C E))
-      (⊨ (Read-Port C) (Write-Port C))
-      (let ((result (exchange tcp connection grace handler)))
+      (∀ (C E))
+      (⊨ (Read-Port C) (Write-Port C) (Connection C))
+      (let ((result (exchange connection grace handler)))
         (match result
-          ((Err _) (ignore ((● tcp close-connection) connection)) result)
+          ((Err _) (ignore (close-connection connection)) result)
           ((Ok _) result))))
 
     ))
