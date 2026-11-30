@@ -514,11 +514,11 @@ The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pi
 
 ## Motion atlas
 
-The local motion atlas opens the source inventories under `/mnt/Data/Datasets/iygtw`. Search a caption, joint-motion label, review flag, or clip ID. The source, movement and review filters combine. **Source inventory** includes unreviewed, rejected and duplicate takes where a source lists them. Its total is the sum of listed playback times. **Game release** becomes available when `motion-bank/releases/game-v1/manifest.jsonl` exists and uses the selected frame intervals and split.
+The local motion atlas opens the IYGTW inventories and each completed official AMASS fit under `/mnt/Data/Datasets/amass`. **AMASS walking references** selects the 56 source intervals in the screened benchmark and identifies their training, validation or test split. **AMASS fits** includes each locally extracted body-model variant, so several entries can represent the same performance. Search a caption, joint-motion label, review flag, or clip ID. The source, movement and review filters combine. **Source inventory** includes unreviewed, rejected and duplicate takes where a source lists them. Its total is the sum of listed playback times. **Game release** becomes available when `motion-bank/releases/game-v1/manifest.jsonl` exists and uses the selected frame intervals and split.
 
-Pick a clip to play its native joint motion over a one-metre reference grid. Space toggles playback. The arrow keys and step buttons advance by one preview sample. Previews sample up to 30 Hz and show the corresponding original frame number. The time slider concatenates valid intervals, so source frame numbers can jump over excluded data. Fixed world holds the opening camera transform throughout the clip. Follow root keeps travelling motion in view. Frame window fits the current eight-second block. The yellow line traces the root on the reference plane. For reconstructed or uncalibrated sources, the plane is a visual estimate. Source-specific marker groupings and approximate preview skeletons are identified under Clip details. DeCIMo trials include a shortcut to the synchronized peak contact force. Link to this clip opens the same record on another visit.
+Pick a clip to play its native joint motion over a one-metre reference grid. Space toggles playback. The arrow keys and step buttons advance by one preview sample. Previews sample up to 30 Hz and show the corresponding original frame number. The time slider concatenates valid intervals, so source frame numbers can jump over excluded data. Fixed world holds the opening camera transform throughout the clip. Follow root keeps travelling motion in view. Frame window fits the current eight-second block. The yellow line traces the root on the reference plane. For the compact MotionBricks and Kimodo trajectories, the blue dashed line shows the separately recorded commanded path. For reconstructed or uncalibrated sources, the plane is a visual estimate. Source-specific marker groupings and approximate preview skeletons are identified under Clip details. DeCIMo trials include a shortcut to the synchronized peak contact force. Link to this clip opens the same record on another visit.
 
-The Wasm browser app implements projection, skeletal drawing, playback and all controls in Snail Scheme. A loopback Python service indexes the local inventories, reads the native files and returns joint coordinates. It does not write to the data drive. Set up the reader environment once, then run the app from this worktree.
+The Wasm browser app implements projection, skeletal drawing, playback and all controls in Snail Scheme. A loopback Python service searches the inventories in memory. Opening a take atomically materializes its native-clock `.motion` file under `MOTION_DATA/normalized-v1/`. Atlas reads the preview from that file. **Download motion** under **Clip details** returns the same bytes for training or another tool. Identical inventory and game-release intervals share an artifact. AMASS fits and benchmark cuts go under `research-only/` and carry the collection identity and research-use label. Updated inventory rows get a new file identity. Set up the reader environment once, then run the app from this worktree.
 
 ```sh
 uv venv --python 3.12 build/atlas-venv
@@ -527,3 +527,29 @@ make iygtw-motion-atlas ATLAS_PYTHON=build/atlas-venv/bin/python
 ```
 
 Open [the motion atlas](http://127.0.0.1:8796/). Set `MOTION_DATA` to use another data directory or `ATLAS_PORT` for another port. With the service running, `node tests/browser/iygtw-motion-atlas.mjs` exercises the local library in Chromium and saves desktop, impact and mobile playback views under `build/motion-browser/`.
+
+
+## Shared motion files
+
+A MOT1 file contains a four-byte ASCII signature, a little-endian unsigned 32-bit byte length, a UTF-8 JSON header of that length and fixed-width little-endian frame rows. The header records joint names, zero-based parents (a root has parent -1), named training sites, source, license, split when known, provenance, native rate and valid source intervals. Each row carries these fields in order, without alignment or padding.
+
+| Field | Encoding |
+| --- | --- |
+| Native frame, continuous span, source time in seconds | i64, u32, f64 |
+| World joint positions | three f32 values per joint in right-handed Y-up metres |
+| World joint orientations, when present | four f32 values per joint in scalar-first quaternion order |
+| Commanded trajectory, when present | three f32 values for target world X, Z (metres) and heading (radians) |
+| Source contact channels, when present | one byte per contact, in source order |
+
+A span change marks a capture gap. Controllers can sample within a span without interpolating across a dropout. Absent coordinates and unobserved rotations carry NaN. The Python reader exposes memory-mapped rows and a common 17-site training tensor with independent position and orientation validity masks. Marker proxies are identified in the header. Source joint order, finger channels, marker names, and actual source times remain available. Fitted SMPL body positions use the 22-site generic skeleton. Distal joints retain supplied orientations and have missing positions when their offsets are unavailable. Native media, force signals, meshes and original measurement files stay at their source locators. The upstream body-model package documents the corresponding SMPL-H and SMPL-X rotation channels. [Body-model joint ordering](https://github.com/vchoutas/smplx/blob/main/smplx/joint_names.py)
+
+A Snail program imports `(apps iygtw motion)` and passes file bytes to `decode-motion`. Look up a name with `motion-site` and read `motion-position` or `motion-orientation` at a frame and component. Missing measurements return `None`. Use the clip ID from an Atlas permalink to resolve its local file before the background sweep reaches it. The following commands also read a downloaded file, prepare a compatible forward walking cycle, and run the bulk converter. Use the Atlas Python environment for the Python commands.
+
+```sh
+python benches/iygtw/motion-browser/normalize.py clip 022a690f53516a775705dcbf
+./snail-scheme run --target node benches/iygtw/motion-browser/inspect-motion.scm example.motion 0 LeftWrist
+python benches/iygtw/motion-browser/normalize.py stride example.motion walk.bin
+python benches/iygtw/motion-browser/normalize.py batch --dataset /mnt/Data/Datasets/iygtw --follow
+```
+
+The stride adapter checks joint availability, continuous observations, travel direction, stance drift and phase seam before writing a WLK1 reference accepted by the existing flow trainer. The adjacent JSON records the exact source interval, split and reference digest. Consult the split before adding a cycle to a training run. Earlier project runs can be imported with `python benches/iygtw/motion-browser/import-runs.py WORKTREES DATASET`. It verifies generation receipts and published Bandai hashes, stores unique native blobs per source on the SSD, and publishes inventories atomically. Pinned Bandai walking takes and rejected MotionBricks experiments retain their research and diagnostic labels. The complete sweep records counts and individual conversion failures in `normalized-v1/batch-progress.json`. It reuses published files and discovers new official fits as each extraction receipt appears. Atlas can open a clip ahead of the sweep.

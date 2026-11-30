@@ -2,16 +2,17 @@
 import argparse
 import json
 import mimetypes
+import os
 import sys
 import threading
 import time
 import traceback
-from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 import catalog
-import poses
+import motion
+import shutil
 
 def info(key, row, name):
     source, _, license_, basis = catalog.SOURCES[key]
@@ -21,6 +22,9 @@ def info(key, row, name):
     fields = [('Source', source),('Clip ID',row['clip_id']),('Movement',row.get('family','')),
               ('Sample rate',f"{row['fps']:g} Hz"),('Review status',row.get('quality_status','candidate')),
               ('Evidence', row.get('evidence_note') or row.get('evidence') or basis),('License',row.get('license') or license_)]
+    fields.append(('Shared format','MOT1 · right-handed Y-up · metres · native sample rate'))
+    if row.get('fit'): fields.append(('Body-model fit',row['fit']))
+    if row.get('use'): fields.append(('Permitted use',row['use']))
     intervals = catalog.spans(row)
     fields.append(('Source frames',f'{intervals[0][0]}–{intervals[-1][1]-1} · {len(intervals)} valid interval'+('s' if len(intervals)!=1 else '')))
     if row.get('release_split'): fields.append(('Game release split',row['release_split']))
@@ -47,16 +51,15 @@ def info(key, row, name):
                 basis=basis, native=row['clip_id'])
 
 class Atlas:
-    def __init__(self, bank):
-        self.bank = bank
+    def __init__(self, bank, store):
+        self.bank, self.store = bank, store
+        self.signature = self.stamp()
         self.db = catalog.build(bank)
         self.options = catalog.facets(self.db)
         self.decode = threading.Lock()
-        self.signature = self.stamp()
 
     def stamp(self):
-        assets = [self.bank/v[1] for v in catalog.SOURCES.values()] + [catalog.release_path(self.bank)]
-        return tuple((p.stat().st_size,p.stat().st_mtime_ns) if p.is_file() else None for p in assets)
+        return catalog.stamp(self.bank)
 
     def watch(self):
         while True:
@@ -66,20 +69,24 @@ class Atlas:
                 if stamp != self.signature:
                     db = catalog.build(self.bank)
                     self.options, self.db, self.signature = catalog.facets(db), db, stamp
-                    self.motion.cache_clear()
             except Exception:
                 traceback.print_exc()
 
     def row(self, uid):
-        hit = self.db.execute('select source,raw,title from clips where id=?',(uid,)).fetchone()
-        if not hit: raise KeyError('Unknown clip')
-        return hit[0],json.loads(hit[1]),hit[2]
+        entry = self.db[uid]
+        return entry.source,json.loads(entry.raw),entry.title
 
-    @lru_cache(maxsize=12)
-    def motion(self, uid, page):
-        key,r,_ = self.row(uid)
+    def file(self, uid):
+        entry = self.db[uid]
+        path = motion.path_for(self.store,entry)
+        if path.is_file():
+            return path
         with self.decode:
-            return poses.packet(self.bank,key,r,page)
+            return motion.materialize(self.bank,self.store,entry)
+
+    def motion(self, uid, page):
+        return motion.packet(motion.read(self.file(uid)),page)
+
 
 class Server(SimpleHTTPRequestHandler):
     def respond(self, status, data, mime):
@@ -115,6 +122,16 @@ class Server(SimpleHTTPRequestHandler):
             atlas = self.server.atlas
             if path=='/api/facets': result = atlas.options
             elif path.startswith('/api/detail/'): result = info(*atlas.row(path.split('/')[-1]))
+            elif path.startswith('/api/motion/'):
+                uid = path.split('/')[-1]
+                with atlas.file(uid).open('rb') as stream:
+                    self.send_response(200)
+                    self.send_header('Content-Type','application/octet-stream')
+                    self.send_header('Content-Disposition',f'attachment; filename="{uid}.motion"')
+                    self.send_header('Content-Length',str(os.fstat(stream.fileno()).st_size))
+                    self.end_headers()
+                    shutil.copyfileobj(stream,self.wfile)
+                return
             elif path.startswith('/api/pose/'):
                 blob = atlas.motion(path.split('/')[-1],int(parse_qs(url.query).get('page',['0'])[0]))
                 return self.respond(200,blob,'application/octet-stream')
@@ -130,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dataset',type=Path,default=Path('/mnt/Data/Datasets/iygtw'))
     parser.add_argument('--recipes',type=Path,default=Path(__file__).resolve().parents[1]/'motion-bank')
+    parser.add_argument('--store',type=Path,help='Normalized clips (default: DATASET/normalized-v1)')
     parser.add_argument('--static',type=Path,required=True)
     parser.add_argument('--port',type=int,default=8796)
     args = parser.parse_args()
@@ -138,7 +156,7 @@ def main():
     sys.path.extend([str(args.recipes.resolve()),str(args.recipes.resolve().parent)])
     server = ThreadingHTTPServer(('127.0.0.1',args.port),Server)
     server.static = args.static.absolute()
-    server.atlas = Atlas(args.dataset.resolve()/'motion-bank')
+    server.atlas = Atlas(args.dataset.resolve()/'motion-bank',args.store or args.dataset.resolve()/'normalized-v1')
     threading.Thread(target=server.atlas.watch,daemon=True).start()
     print(f'Listening on http://127.0.0.1:{args.port}/',flush=True)
     server.serve_forever()

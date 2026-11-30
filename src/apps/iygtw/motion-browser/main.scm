@@ -92,7 +92,7 @@
      "aria-label"
      "Animated joint positions over a one-metre reference grid")
     (named d (node d area "span" "stage-tag" "") "frame")
-    (node d area "span" "legend" "Mint · left     Amber · right     Lime · root path")
+    (named d (node d area "span" "legend" "") "legend")
     (named d (node d area "p" "stage-msg" "") "notice")
     (menu d tools "camera" "Angle" (list "Three-quarter" "Front" "Side"))
     (menu d tools "world" "Camera" (list "Fixed world" "Follow root" "Frame window"))
@@ -110,7 +110,9 @@
     (button d bar "event" "" "Jump to measured event")
     ((● d set-flag-property) (get d "event") "hidden" #t)
     (node d details "h3" "" "Clip details")
-    (named d (node d details "a" "permalink" "Link to this clip") "permalink")
+    (let ((links (box d details "clip-links")))
+      (named d (node d links "a" "permalink" "Link to this clip") "permalink")
+      (named d (node d links "a" "permalink" "Download motion") "download"))
     (named d (node d details "dl" "fields" "") "details")
     (stage d area)))
 (define (populate (d Dom) (j Json)) (→ Unit)
@@ -187,7 +189,13 @@
 (define (window! (d Dom) (f Fetch) (b Browser) (page I64)) (→ Unit)
   (set! (● b window) page) (set! (● b drawn) -1)
   (match (fetch-bytes f (string-append "/api/pose/" (● b uid) "?page=" (i64->string page)))
-    ((Ok bytes) (if (load-stage! d (● b stage) bytes (= page 0)) (say d "notice" "")
+    ((Ok bytes) (if (load-stage! d (● b stage) bytes (= page 0)) (begin (say d "notice" "")
+                                                                        (say d
+                                                                             "legend"
+                                                                             (if (has-path?
+                                                                                  (● b stage))
+                                                                                 "Mint · left   Amber · right   Lime · root   Blue · target"
+                                                                                 "Mint · left     Amber · right     Lime · root path")))
                     (begin (pause! d b #f) (say d "notice" "Invalid pose packet."))))
     ((Err msg) (empty-stage! d (● b stage)) (pause! d b #f) (say d "frame" "")
      (say d "notice" (string-append "Preview unavailable · " msg)))))
@@ -211,6 +219,7 @@
      (say d "event" (attr j "eventName"))
      (say d "title" (attr j "title"))
      ((● d set-attribute) (get d "permalink") "href" (string-append "/?clip=" id))
+     ((● d set-attribute) (get d "download") "href" (string-append "/api/motion/" id))
      (say d "source-name" (string-append (attr j "source") "  /  " (attr j "family")))
      ((● d set-attribute) (get d "timeline") "max" (f64->string (● b duration)))
      (say d "clock" "") (mark! d b) (details! d j) (pause! d b #t) (window! d f b 0))))
@@ -251,6 +260,7 @@
     ((Nil) (pause! d b #f) (empty-stage! d (● b stage))
      (set! (● b uid) "") (set! (● b duration) 0.0) (set! (● b time) 0.0)
      ((● d set-flag-property) (get d "event") "hidden" #t)
+     ((● d set-attribute) (get d "download") "href" "")
      (say d "title" "No matching motion")
      (say d "source-name" "")
      (say d "notice" "Adjust the library filters.")

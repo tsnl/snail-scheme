@@ -180,7 +180,7 @@ def rotation(axis, angles):
     return matrices
 
 
-def body_positions(skeleton, pose):
+def body_transforms(skeleton, pose):
     names, parents, offsets, channels = skeleton
     joints = np.empty((len(pose),len(names),3))
     global_rotation = np.empty((len(pose),len(names),3,3))
@@ -197,7 +197,11 @@ def body_positions(skeleton, pose):
             channel_index += 1
         joints[:,joint] = shift if parent < 0 else joints[:,parent] + np.einsum('fij,fj->fi',global_rotation[:,parent],shift)
         global_rotation[:,joint] = transform if parent < 0 else global_rotation[:,parent] @ transform
-    return joints*.01
+    return joints*.01, global_rotation
+
+
+def body_positions(skeleton, pose):
+    return body_transforms(skeleton, pose)[0]
 
 
 def record(source, asset, member, blob):

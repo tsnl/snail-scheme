@@ -76,7 +76,7 @@ def skeleton(text):
     return bones, children
 
 
-def positions(skel, text):
+def transforms(skel, text):
     channels = {}
     for line in text.splitlines():
         fields = line.split()
@@ -95,6 +95,11 @@ def positions(skel, text):
             frames[child] = frames[parent] @ axis @ rotations(angles) @ axis.T
             points[child] = points[parent] + frames[child] @ direction
             queue.append(child)
+    return points, frames, queue
+
+
+def positions(skel, text):
+    points, _, _ = transforms(skel, text)
     return np.stack([points[name] for name in JOINTS], axis=1)
 
 
@@ -180,7 +185,7 @@ def cmu(args):
     args.output.write_bytes(out)
 
 
-def bandai_landmarks(source):
+def bandai_transforms(source):
     """Read Dataset 1's six-channel BVH joints. Their animated XYZ translations
     already contain each bone's rest offset. Rotations are intrinsic Z-X-Y.
     """
@@ -227,6 +232,12 @@ def bandai_landmarks(source):
             positions[name] = positions[names[parent]] + np.einsum('fij,fj->fi', orientation[parent], raw[:,i,:3])
             world = orientation[parent] @ local
         orientation.append(world)
+    return names,parents,positions,orientation,dt
+
+
+def bandai_landmarks(source):
+    _,_,positions,_,dt = bandai_transforms(source)
+    n = len(positions['Hips'])
     neck = positions['Head']-positions['Neck']
     positions['Crown'] = positions['Head'] + 14*neck/np.linalg.norm(neck, axis=1)[:, None]
     markers = ['Hips','Neck','Crown', *(f'{joint}_{side}' for side in ('R','L')

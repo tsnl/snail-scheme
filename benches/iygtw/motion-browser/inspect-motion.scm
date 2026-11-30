@@ -1,0 +1,35 @@
+;; Read a sampled landmark exactly as a Snail training loop would.
+(import
+ (snail core base)
+ (snail core io)
+ (apps iygtw motion))
+
+(define (component (v (Option F64))) (→ String)
+  (match v ((Some x) (f64->string x)) ((None) "NA")))
+(define (inspect (out Output-Port) (m Motion) (i I64) (name String)) (→ Unit)
+  (define (coordinates (q Bool) (width I64)) (→ (List String))
+    (map (lambda (axis)
+           (component (match (motion-site m name)
+                        ((Some joint) (if q (motion-orientation m i joint axis)
+                                          (motion-position m i joint axis)))
+                        ((None) (None)))))
+         (iota width)))
+  (write-line out "frame\tspan\ttime_s\tx\ty\tz\tqw\tqx\tqy\tqz\tgoal_x\tgoal_z\tgoal_heading")
+  (write-line out (string-join (append (list (i64->string (motion-source-frame m i))
+                                             (i64->string (motion-span m i))
+                                             (f64->string (motion-source-time m i)))
+                                       (append (coordinates #f 3) (append (coordinates #t 4)
+                                                                          (map (lambda (axis)
+                                                                                 (component
+                                                                                  (motion-goal m
+                                                                                               i
+                                                                                               axis)))
+                                                                               (iota 3)))))
+                               "\t")))
+(define (main (args Arguments) (out Output-Port) (fs Fs)) (→ Unit)
+  (match (list-tail (command-line args) 1)
+    ((Cons file (Cons frame (Cons site (Nil))))
+     (match (string->i64 frame)
+       ((Some i) (inspect out (decode-motion (read-bytes fs file)) i site))
+       (_ (panic "expected integer frame"))))
+    (_ (panic "usage: FILE.motion FRAME SITE"))))

@@ -2,11 +2,23 @@
 import csv
 import hashlib
 import json
-import sqlite3
+from typing import NamedTuple
+
+import amass_sources
 from pathlib import Path
 
 # A source can be searched before its motions qualify for a training release.
 SOURCES = {
+    'bandai': ('Bandai Namco walking','../research-only/bandai/inventory.jsonl','CC BY-NC 4.0 · research only','Native six-channel body capture'),
+    'kimodo_wide': ('Kimodo trajectory runs','../project-references/kimodo_wide/inventory.jsonl','NVIDIA Open Model','Generated 17-site trajectory and conditioning path'),
+    'motionbricks_wide': ('MotionBricks trajectories','../project-references/motionbricks_wide/inventory.jsonl','NVIDIA Open Model','Generated 17-site trajectory and conditioning path'),
+    'motionbricks_rejected': ('MotionBricks rejected runs','../project-references/motionbricks_rejected/inventory.jsonl','NVIDIA Open Model · diagnostic only','Rejected joint basis from the original experiment'),
+    'kimodo_runs': ('Kimodo early runs','../project-references/kimodo_runs/inventory.jsonl','NVIDIA Open Model','Full-body generations with pinned source receipts'),
+    'amass': ('AMASS fits', '../research-only/amass/extraction.md', 'AMASS collection agreement · research only', 'Body rotations fitted to capture, shown on a generic 22-joint rig'),
+    'amass_walk': ('AMASS walking references','../research-only/amass/official-walk-v1/manifest.json','AMASS collection agreement · research only','Native interval used by the screened planar walking benchmark'),
+    'directed_pilot': ('Kimodo source-conditioned pilot','directed/pilot','NVIDIA Open Model · Sprong parent CC BY 4.0','Directed generation with a recorded parent and seed'),
+    'amass_example': ('AMASS author examples', '../research-only/amass/author-examples', 'AMASS · research only', 'Published body parameters on a generic 22-joint rig'),
+    'kimodo_pilot': ('Kimodo flow pilot', '../kimodo/flow-pilot-v1', 'NVIDIA Open Model', 'Generated SOMA77 joints and orientations'),
     'sprong': ('SprongMotion', 'sprong/inventory.jsonl', 'CC BY 4.0', 'Generated caption and pose measurements'),
     'kimodo': ('Kimodo', '../kimodo/fullbody-paths-v1/review/candidates.csv', 'NVIDIA Open Model', 'Directed generation and foot-contact measurements'),
     'directed': ('Kimodo source-conditioned', 'directed/candidate-inventory.jsonl', 'NVIDIA Open Model · Sprong parent CC BY 4.0', 'Sparse parent anchors, measured pose and inferred toe contact'),
@@ -34,7 +46,18 @@ def rows(path):
                 yield json.loads(line)
 
 def items(bank, key, path):
-    if key == 'kimodo' and path.is_file():
+    if key == 'amass':
+        yield from amass_sources.motions(bank)
+    elif key=='amass_walk':
+        yield from amass_sources.walking_panel(bank)
+    elif key=='directed_pilot':
+        for receipt in sorted(path.glob('*/*.json')):
+            r=json.loads(receipt.read_bytes())
+            if r.get('asset') and (path.parent/r['asset']).is_file():
+                yield dict(r,clip_id=r['asset'],parent_clip=r['clip_id'])
+    elif key in ('amass_example','kimodo_pilot'):
+        yield from amass_sources.loose_samples(path, key)
+    elif key == 'kimodo' and path.is_file():
         with path.open() as stream:
             for r in csv.DictReader(stream):
                 yield dict(r, clip_id=r['file'], frames=int(r['frames']), fps=30, duration_s=int(r['frames'])/30,
@@ -70,9 +93,22 @@ def title(text):
 def release_path(bank):
     return bank/'releases/game-v1/manifest.jsonl'
 
+class Entry(NamedTuple):
+    uid: str
+    source: str
+    family: str
+    status: str
+    title: str
+    seconds: float
+    rank: int
+    raw: str
+    terms: str
+    scope: str
+    whole_release: bool
+
+
 def build(bank):
-    db = sqlite3.connect(':memory:', check_same_thread=False)
-    db.execute('create table clips(id text primary key, source text, family text, status text, title text, native text, seconds real, rank integer, raw text, tags text, collection text)')
+    clips = {}
     captions = bank/'sprong/captions.jsonl'
     descriptions = {r['clip_id']:r['caption'] for r in rows(captions)} if captions.is_file() else {}
     cases_path = bank/'gameplay-capture/gameplay_challenge.jsonl'
@@ -86,6 +122,8 @@ def build(bank):
                 continue
             family = title(r.get('family') or r.get('label') or 'Movement')
             name = descriptions.get(native) or r.get('caption') or r.get('instruction') or r.get('source_prompt') or r.get('label') or r.get('style') or family
+            if key in ('kimodo_wide','kimodo_runs','motionbricks_wide','motionbricks_rejected','bandai'):
+                name = family+' · '+native
             if key=='impact': name = native.split('/')[0]+' · shoulder perturbation · '+str(round(r['force_peak_N']))+' N'
             if key=='cmu' and native in cases:
                 case=cases[native]
@@ -100,41 +138,51 @@ def build(bank):
             rank = FEATURED.index(address) if address in FEATURED else 10 + int(uid[:7],16)
             tags = ' '.join([*r.get('observed_labels',[]), *r.get('quality_flags',[]), *r.get('labels',[]), str(r.get('study',''))])
             def add(row_id, raw, collection):
-                db.execute('insert or ignore into clips values (?,?,?,?,?,?,?,?,?,?,?)',
-                           (row_id,key,family,raw.get('quality_status','unreviewed'),str(name),native,
-                            float(raw['duration_s']),rank,json.dumps(raw,separators=(',',':')),tags,collection))
-            add(uid,r,'catalog')
+                if row_id in clips:
+                    return
+                terms = ' '.join((str(name),family,native,key,tags)).casefold()
+                clips[row_id] = Entry(row_id,key,family,raw.get('quality_status','unreviewed'),
+                                      str(name),float(raw['duration_s']),rank,
+                                      json.dumps(raw,separators=(',',':')),terms,collection,raw.get('whole_take_in_release',False))
             source_key = 'deepdance' if key=='deep' else key
             choice = selected.get(source_key+'/'+(r['plan'] if key=='kimodo' else native))
             if choice and (key!='kimodo' or choice['asset'].endswith('/'+r['asset'])):
                 variant=dict(r,valid_spans=choice['spans'],duration_s=choice['seconds'],release_split=choice['split'])
+                if spans(r)==choice['spans']:
+                    variant['whole_take_in_release'] = True
+                    r = variant
                 add(uid+'-release',variant,'release')
-    db.execute('create index order_clips on clips(rank,id)')
-    db.commit()
-    return db
+            add(uid,r,'catalog')
+    return dict(sorted(clips.items(), key=lambda pair:(pair[1].rank,pair[0])))
 
-def search(db, args):
-    query,source,family,status,collection,page = args
-    terms, params = [], []
-    for col, val in [('source',source), ('family',family), ('status',status), ('collection',collection or 'catalog')]:
-        if val:
-            terms.append(col+'=?')
-            params.append(val)
-    for word in query.casefold().split()[:12]:
-        terms.append("instr(lower(title || ' ' || family || ' ' || native || ' ' || source || ' ' || tags), ?) > 0")
-        params.append(word)
-    where = ' where '+' and '.join(terms) if terms else ''
-    count, seconds = db.execute('select count(*), coalesce(sum(seconds),0) from clips'+where,params).fetchone()
+
+def search(clips, args):
+    query, source, family, status, collection, page = args
+    words = query.casefold().split()[:12]
+    scope = collection or 'catalog'
+    found = [e for e in clips.values() if e.scope == scope and (not source or e.source == source)
+             and (not family or e.family == family) and (not status or e.status == status)
+             and all(word in e.terms for word in words)]
+    count = len(found)
     page = max(0,min(int(page), max(0,(count-1)//PAGE)))
-    result = db.execute('select id,source,family,title,seconds from clips'+where+' order by rank,id limit ? offset ?',params+[PAGE,page*PAGE])
-    return dict(total=count, duration=f'{seconds/3600:,.2f} h listed', page=page, pages=(count+PAGE-1)//PAGE, rows=[
-        dict(id=i,title=t,meta=f'{SOURCES[s][0]}  ·  {f}  ·  {d:.1f} s') for i,s,f,t,d in result])
+    return dict(total=count,duration=f'{sum(e.seconds for e in found)/3600:,.2f} h listed',
+                page=page,pages=(count+PAGE-1)//PAGE,rows=[
+                    dict(id=e.uid,title=e.title,meta=f'{SOURCES[e.source][0]}  ·  {e.family}  ·  {e.seconds:.1f} s')
+                    for e in found[page*PAGE:(page+1)*PAGE]])
 
-def facets(db):
-    def distinct(col):
-        return [x for (x,) in db.execute('select distinct '+col+' from clips order by 1')]
-    sources = sorted(distinct('source'),key=lambda s:SOURCES[s][0].lower())
-    n = db.execute("select count(*) from clips where collection='catalog'").fetchone()[0]
-    release = db.execute("select count(*) from clips where collection='release'").fetchone()[0]
-    return dict(release=release,sources=[dict(label=SOURCES[k][0],value=k) for k in sources], families=distinct('family'),
-                statuses=distinct('status'), count=f'{n:,}', sourceCount=len(sources))
+
+def facets(clips):
+    entries = clips.values()
+    sources = sorted({e.source for e in entries},key=lambda s:SOURCES[s][0].casefold())
+    n = sum(e.scope=='catalog' for e in entries)
+    return dict(release=len(clips)-n,sources=[dict(label=SOURCES[k][0],value=k) for k in sources],
+                families=sorted({e.family for e in entries}),statuses=sorted({e.status for e in entries}),
+                count=f'{n:,}',sourceCount=len(sources))
+
+
+def stamp(bank):
+    assets = [bank/v[1] for k,v in SOURCES.items() if k!='amass'] + [release_path(bank),*amass_sources.receipts(bank)]
+    assets += sorted((bank/'robomocap/actions').glob('*/*/*/screen.json'))
+    assets += sorted((bank/'directed/pilot').glob('*/*.json'))
+    assets.append(bank/'robomocap/unlabelled-preview/inventory.jsonl')
+    return tuple((p.stat().st_size,p.stat().st_mtime_ns) if p.exists() else None for p in assets)

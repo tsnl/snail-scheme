@@ -46,6 +46,28 @@ try {
   await set('world','Follow root','change');
   await browser.navigate(clipLink);
   await wait('document.body.dataset.ready==="true" && document.querySelector("#source-name").textContent.includes("DeCIMo")','shareable clip URL');
+  await set('source','amass_walk','change');
+  await wait('document.querySelector("#source-name").textContent.includes("AMASS") && document.querySelector(".bone") && document.querySelector("#details").textContent.includes("research-only")','official walking references');
+  const manifest = await read(`(async()=>{
+    const res=await fetch(document.getElementById('download').href);
+    const bytes=await res.arrayBuffer(), view=new DataView(bytes), utf8=new TextDecoder();
+    if(utf8.decode(bytes.slice(0,4))!=='MOT1') throw new Error('invalid shared clip');
+    return JSON.parse(utf8.decode(bytes.slice(8,8+view.getUint32(4,true))));
+  })()`);
+  assert.equal(manifest.source,'amass_walk');
+  assert.equal(manifest.names.length,52);
+  assert.ok(['train','validation','test'].includes(manifest.source_record.split));
+  await browser.screenshot(out+'/amass.png');
+  if (await read('Boolean(document.querySelector("#source option[value=motionbricks_wide]"))')) {
+    await set('source','motionbricks_wide','change');
+    await set('search','hairpin','input');
+    await wait('document.querySelector("#source-name").textContent.includes("MotionBricks") && document.querySelector("#title").textContent.toLowerCase().includes("hairpin") && document.querySelectorAll(".target-path").length===24','actual and commanded trajectories');
+    await set('timeline','2.3','input');
+    await wait('document.querySelector("#clock").textContent.startsWith("2.3")','trajectory seek');
+    await browser.screenshot(out+'/trajectory.png');
+  }
+  await browser.navigate(clipLink);
+  await wait('document.querySelector("#source-name")?.textContent.includes("DeCIMo")','return to measured contact');
   await browser.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await click('event');
   await sleep(400);

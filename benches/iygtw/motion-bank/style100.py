@@ -60,7 +60,7 @@ def channels(data):
     return names, parents, np.array(offsets)/100, frames
 
 
-def joint_positions(rig, indices):
+def joint_transforms(rig, indices):
     names, parents, offsets, frames = rig
     values = frames[indices]
     angles = np.deg2rad(values[:,3:].reshape(len(indices),len(names),3))
@@ -76,6 +76,11 @@ def joint_positions(rig, indices):
     for j,parent in enumerate(parents[1:],1):
         pos[:,j] = pos[:,parent]+rot[:,parent]@offsets[j]
         rot[:,j] = rot[:,parent]@rot[:,j]
+    return pos, rot
+
+
+def joint_positions(rig, indices):
+    pos, _ = joint_transforms(rig, indices)
     return pos[:,:,[0,2,1]]
 
 
