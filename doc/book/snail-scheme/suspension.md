@@ -250,9 +250,11 @@ can be left and resumed. Three places are the backend's own:
 
 No type says which calls may suspend, so the compiler finds out. After
 specialization, when every function is concrete, it computes what each
-definition's call may suspend to, and what a call of a function value of
-each type may, and tests for a suspension only after the calls that may
-have one ([the compiler tour](compilers.md#suspension-and-frames)). A
+definition's call may suspend to, given the functions that call hands it,
+and what a call of any other function value may, and tests for a
+suspension only after the calls that may have one
+([the compiler tour](compilers.md#suspension-and-frames)). So a function
+that is handed one that suspends suspends at that call and no other. A
 prompt held by a top-level value is known by name, so a `with-prompt` of
 it is known to catch its suspensions, and code that only stops, as the
 compiler's passes do, pays for no frames. Code that never suspends is
