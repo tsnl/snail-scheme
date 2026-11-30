@@ -20,7 +20,7 @@
    (snail core base)
    (only (snail shell base64) base64-text)
    (snail shell little-endian)
-   (snail shell inflate)
+   (snail shell zip)
    (snail shell game physics)
    (snail shell game terrain))
   (begin

@@ -1,8 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell dom)
- (snail shell dom memory))
+ (snail shell dom))
 
 ;; The document in memory, driven through the `dom` effect: building a
 ;; tree, moving a node within it, replacing an element's text, typed
@@ -45,8 +44,10 @@
                      (repr (listener-id keys))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (define result (→ (Pair String Document)) (with-memory-dom (Nil) (lambda (dom) (build dom))))
-  (define removed (→ Document)
+  (define result
+    (→ (Pair String Memory-Document))
+    (with-memory-dom (Nil) (lambda (dom) (build dom))))
+  (define removed (→ Memory-Document)
     (● (with-memory-dom (Nil) (lambda (dom)
                                 (let ((outer ((● dom create-element) "div"))
                                       (inner ((● dom create-element) "p")))

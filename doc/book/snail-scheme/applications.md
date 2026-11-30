@@ -173,7 +173,7 @@ task ticket, with no suspended Wasm stack. Stopping a generation releases
 its wait even if the browser's transition is still under way. The memory
 `Dom` refuses fullscreen.
 
-`with-memory-dom` from `(snail shell dom memory)` hands its work a `Dom` over a
+`with-memory-dom` from `(snail shell dom)` hands its work a `Dom` over a
 document in memory, delivering a script of cues (events fired at elements
 by their `id` or at the window, and the page hidden), and answers the
 document it left, as HTML and as a trace of every operation.

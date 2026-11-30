@@ -6,7 +6,6 @@
   (import
    (snail core base)
    (snail shell json)
-   (snail shell json read)
    (snail shell graphics pod)
    (snail shell graphics gltf)
    (snail shell graphics animation))

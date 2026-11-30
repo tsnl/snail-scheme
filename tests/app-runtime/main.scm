@@ -10,8 +10,7 @@
  (only (snail core io) Clock)
  (only (snail shell dom) Dom)
  (only (snail shell gpu) Gpu Render-Pass-Descriptor Color-Attachment Clear Color view-of)
- (only (snail shell page) Events)
- (only (snail shell page) Page-Storage))
+ (only (snail shell page) Events Page-Storage))
 
 (record Counter
   ((count I64)

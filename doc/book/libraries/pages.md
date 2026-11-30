@@ -91,6 +91,15 @@ nothing, as on a page. `next-event` waits for the next `Delivery`: a
 listener `Fired`, `Woken` by another task's `wake`, a `Save-Requested`, the
 page `Hidden`, or the document `Closed`.
 
+`with-memory-dom` hands its work a `Dom` over a document in memory, which
+delivers a script of `Cue`s (`Fire`, `Fire-Window` and `Hide`), and answers
+the work's value with the document it left: `document->html` prints its
+tree, and `document-trace` lists every operation. It is strict where a page
+would forgive: a removed node or listener used again, a node inserted into
+itself, or a key fired at a listener that does not hear it is a panic, so
+an interface's tests catch what a page would hide. As a page delivers only
+between tasks, each delivery waits until every other ready task has run.
+
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/dom.sld)
 
 ## `(snail shell dom page)`
@@ -106,19 +115,6 @@ hold the values captured when the browser listener fired. Read them before
 polling the next event. Capturing `(Value)` on a selector preserves the order of changes made during a slow frame.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/dom/page.sld)
-
-## `(snail shell dom memory)`
-
-`with-memory-dom` hands its work a `Dom` over a document in memory, which
-delivers a script of `Cue`s (`Fire`, `Fire-Window` and `Hide`), and answers
-the work's value with the document it left: `document->html` prints its
-tree, and `document-trace` lists every operation. It is strict where a page
-would forgive: a removed node or listener used again, a node inserted into
-itself, or a key fired at a listener that does not hear it is a panic, so
-an interface's tests catch what a page would hide. As a page delivers only
-between tasks, each delivery waits until every other ready task has run.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/dom/memory.sld)
 
 ## `(snail shell fetch)`
 

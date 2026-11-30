@@ -3,7 +3,6 @@
  (snail core io)
  (snail core task)
  (snail shell dom)
- (snail shell dom memory)
  (snail shell ui))
 
 ;; A list an interface keeps, run over the document in memory with a

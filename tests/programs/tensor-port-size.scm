@@ -3,8 +3,8 @@
 ;; it, so that every sink read zeros. The recorded device binds 128 MiB.
 (import
  (snail core base)
- (snail shell gpu record)
- (snail shell tensor)
+ (only (snail shell gpu) with-recorded-gpu)
+ (only (snail shell tensor) Float param scalar)
  (snail shell tensor lower))
 
 (define (main) (→ Unit)

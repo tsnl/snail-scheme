@@ -4,7 +4,6 @@
  (snail core base)
  (snail core io)
  (snail shell json)
- (snail shell json read)
  (snail shell math)
  (snail shell gpu)
  (snail shell png)

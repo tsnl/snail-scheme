@@ -38,8 +38,8 @@ Three conventions run through the shell:
   `Host`, which only a target holds, and `main` asks its target for what it
   needs by its parameters' types ([capabilities](../snail-scheme/capabilities.md)).
 - **A page variant and a test variant.** `(… page)` libraries make a
-  capability over the browser page, and `(snail shell dom memory)` and
-  `(snail shell gpu record)` make ones that need no page or device, so an
+  capability over the browser page, and `(snail shell dom)` and
+  `(snail shell gpu)` also make ones that need no page or device, so an
   interface or a graphics library is tested in an ordinary program.
 - **Waiting is suspension.** An operation that waits for the host, such as
   reading a file or a buffer, suspends the task that called it and nothing
@@ -65,11 +65,10 @@ Three conventions run through the shell:
 | [`(snail shell math)`](data.md#snail-shell-math) | Elementary functions on `F64`, bit for bit libm's |
 | [`(snail shell random)`](data.md#snail-shell-random) | A deterministic generator as a value |
 | [`(snail shell text)`](data.md#snail-shell-text) | Unicode properties, case mapping and grapheme clusters |
-| [`(snail shell json)`](data.md#snail-shell-json), [`(snail shell json read)`](data.md#snail-shell-json-read) | JSON values, written as `JSON.stringify` writes them, and read back |
+| [`(snail shell json)`](data.md#snail-shell-json) | JSON values, written as `JSON.stringify` writes them, and read back |
 | [`(snail shell wire)`](data.md#snail-shell-wire) | Values to bytes and back, checked against their schema |
 | [`(snail shell syntax)`](data.md#snail-shell-syntax) | The syntax a `generate-library` recipe returns |
-| [`(snail shell inflate)`](data.md#snail-shell-inflate) | DEFLATE streams, decompressed |
-| [`(snail shell zip)`](data.md#snail-shell-zip) | Zip archives, read a member at a time from the bytes given |
+| [`(snail shell zip)`](data.md#snail-shell-zip) | Zip archives, read a member at a time from the bytes given, and DEFLATE streams, decompressed |
 | [`(snail shell compiler sha256)`](data.md#snail-shell-compiler-sha256) | SHA-256, the same on both hosts |
 
 ### Tasks, files, processes and networks
@@ -79,7 +78,7 @@ Three conventions run through the shell:
 | [`(snail shell resource)`](system.md#snail-shell-resource) | Files a library links instead of embedding |
 | [`(snail shell process)`](system.md#snail-shell-process) | Child processes, commands run to their end, and signals |
 | [`(snail shell socket)`](system.md#snail-shell-socket) | TCP and UDP |
-| [`(snail shell http)`](system.md#snail-shell-http), [`(snail shell http exchange)`](system.md#snail-shell-http-exchange) | A bounded subset of HTTP/1.1, and one exchange over a connection |
+| [`(snail shell http)`](system.md#snail-shell-http) | A bounded subset of HTTP/1.1, and one exchange over a connection |
 | [`(snail shell web)`](system.md#snail-shell-web) | The length of the file at a URL, and parts of it, on Node |
 | [`(snail shell web zip)`](system.md#snail-shell-web-zip) | Zip archives on the web, pinned, their members kept in the machine's cache |
 
@@ -90,7 +89,7 @@ Three conventions run through the shell:
 | [`(snail shell page)`](pages.md#snail-shell-page) | What every page program shares: its events, its save and its boot |
 | [`(snail shell app)`](pages.md#snail-shell-app) | Canvas applications: a scene drawn each frame, and a HUD |
 | [`(snail shell ui)`](pages.md#snail-shell-ui), [`(snail shell ui page)`](pages.md#snail-shell-ui-page) | Document interfaces in the shape Elm gave them |
-| [`(snail shell dom)`](pages.md#snail-shell-dom), [`(snail shell dom page)`](pages.md#snail-shell-dom-page), [`(snail shell dom memory)`](pages.md#snail-shell-dom-memory) | A document as a capability, over the page or in memory |
+| [`(snail shell dom)`](pages.md#snail-shell-dom), [`(snail shell dom page)`](pages.md#snail-shell-dom-page) | A document as a capability, over the page or in memory |
 | [`(snail shell fetch)`](pages.md#snail-shell-fetch), [`(snail shell fetch page)`](pages.md#snail-shell-fetch-page) | Requests and server-sent events |
 | [`(snail shell files)`](pages.md#snail-shell-files), [`(snail shell files page)`](pages.md#snail-shell-files-page) | Files the user drops on the page or picks |
 | [`(snail shell base64)`](pages.md#snail-shell-base64) | Encode bytes as a data URL |
@@ -101,7 +100,7 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell gpu)`](gpu.md#snail-shell-gpu), [`(snail shell gpu record)`](gpu.md#snail-shell-gpu-record) | WebGPU as a capability, and one that records instead of running |
+| [`(snail shell gpu)`](gpu.md#snail-shell-gpu) | WebGPU as a capability, and one that records instead of running |
 | [`(snail shell graphics pod)`](gpu.md#snail-shell-graphics-pod) | Records laid out as WGSL lays out its structs |
 | [`(snail shell graphics wgsl)`](gpu.md#snail-shell-graphics-wgsl) | Shaders as S-expressions, printed to WGSL at build time |
 | [`(snail shell graphics kernel)`](gpu.md#snail-shell-graphics-kernel) | What every library of compute kernels needs |

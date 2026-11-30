@@ -7,7 +7,6 @@
  (snail core io)
  (snail shell process)
  (snail shell json)
- (snail shell json read)
  (contracts support))
 
 (define source

@@ -3046,8 +3046,7 @@
    (snail-tests
     (export test-expand)
     (import
-     (only (snail stage0 system) create-directory*)
-     (only (snail stage0 system) string-contains)
+     (only (snail stage0 system) create-directory* string-contains)
      (snail stage0 testing))
     (begin
 

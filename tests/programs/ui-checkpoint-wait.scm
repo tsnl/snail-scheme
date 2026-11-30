@@ -3,7 +3,6 @@
  (snail core io)
  (snail core task)
  (snail shell dom)
- (snail shell dom memory)
  (snail shell ui))
 
 ;; A checkpoint may suspend, as a storage write does. A command still

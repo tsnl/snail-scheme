@@ -6,7 +6,6 @@
  (snail core base)
  (snail core io)
  (snail shell json)
- (snail shell json read)
  (only (snail shell app)
        next-event
        Frame-Event
