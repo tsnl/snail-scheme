@@ -167,7 +167,9 @@ calls of the functions it is given, and each call of it adds what the
 functions it gives may do, so `for-each` given a function that waits is a
 call that waits, and given one that does not, is not. A call through a
 parameter, in the body every caller runs, may do what any function given
-for it may. A suspension is known by its prompt's type alone: whether
+for it may. Each of those is a `Callee`, and the answer for one a `Reach`:
+nowhere, to a prompt nothing resumes, or to one something may. A
+suspension is known by its prompt's type alone: whether
 anything may resume it. The analysis tells no two prompts of a kind apart,
 so it has no `with-prompt` catch anything, and a body's suspensions are
 its callers' too. Naming the prompts a program keeps at top level changed

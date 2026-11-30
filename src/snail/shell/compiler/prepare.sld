@@ -57,18 +57,38 @@
                    (_ (None))))
           (exposed (filter (lambda (item) (match item ((Expose _ _ _) #t) (_ #f))) items)))))
 
-    ;; ---- Labels ----
+    ;; ---- Reach ----
 
-    ;; What a suspension goes to, as the analysis knows it: a prompt by its
-    ;; type alone. `?abort` is one whose answer is Never, so that nothing
-    ;; resumes it and no frame is saved for it, and `?resume` any other.
-    ;; The analysis tells no two prompts of a kind apart, so a `with-prompt`
-    ;; catches nothing in it: what a body suspends to, its callers do too.
-    ;; Naming the prompts a program keeps at top level changed no decision
-    ;; in any program but those written to test prompts (#1022).
+    ;; How far a suspension may go, as the analysis knows it, least first:
+    ;; nowhere; to a prompt nothing resumes, so that the frames it passes
+    ;; only unwind; or to one something may resume, so that each is saved.
+    ;; A prompt is known by its type alone, and is the first kind when its
+    ;; answer is Never. The analysis tells no two prompts of a kind apart,
+    ;; so a `with-prompt` catches nothing in it: what a body suspends to,
+    ;; its callers do too. Naming the prompts a program keeps at top level
+    ;; changed no decision in any program but those written to test
+    ;; prompts (#1022).
+    (enum Reach
+      (Quiet)
+      (Unwinds)
+      (Resumes))
 
-    (define (prompt-label (prompt Type)) (→ String)
-      (if (never-answered? prompt) "?abort" "?resume"))
+    (define (prompt-reach (prompt Type)) (→ Reach)
+      (if (never-answered? prompt) (Unwinds) (Resumes)))
+
+    (define (reach-rank (reach Reach)) (→ I64)
+      (match reach
+        ((Quiet) 0)
+        ((Unwinds) 1)
+        ((Resumes) 2)))
+
+    ;; The further of two.
+
+    (define (further (a Reach) (b Reach)) (→ Reach)
+      (if (< (reach-rank a) (reach-rank b)) b a))
+
+    (define (quiet? (reach Reach)) (→ Bool)
+      (= (reach-rank reach) 0))
 
     ;; What the flows read a program through: its declarations, each
     ;; function definition's parameters, and the locals a let binds to a
@@ -116,25 +136,50 @@
 
     ;; ---- Flows ----
 
+    ;; Whose suspensions a call's are: a definition's; those of any function
+    ;; value of a type; of any function given for a parameter; or of a local
+    ;; a let binds to a lambda, read for any caller, or in a definition's
+    ;; own suspensions (Parameters). The copies specialization makes share a
+    ;; parameter's and a local's name, and the type tells them apart. A type
+    ;; is held as its key, which the solver would otherwise print again at
+    ;; every question.
+    (enum Callee
+      (Named
+       ((name String)))
+      (Any-Of
+       ((type String)))
+      (Given
+       ((parameter String)
+        (type String)))
+      (Local
+       ((name String)
+        (type String)))
+      (Local-In
+       ((definition String)
+        (name String))))
+
+    (define (any-of (type Type)) (→ Callee)
+      (Any-Of (type-key type)))
+
+    (define (given (parameter String) (type Type)) (→ Callee)
+      (Given parameter (type-key type)))
+
     ;; What running some code may suspend to, before the program's
-    ;; suspensions are known: labels it names itself, the suspensions of a
-    ;; definition it calls, and those of any function value of a type it
-    ;; applies.
+    ;; suspensions are known: a reach it has itself, and what the calls it
+    ;; makes may.
     (enum Flow
       (To
-       ((labels (List String))))
+       ((reach Reach)))
       (Calling
-       ((name String)))
-      (Applying
-       ((key String)))
+       ((callee Callee)))
       (Either
        ((flows (List Flow)))))
 
-    (define nowhere (→ Flow) (To (Nil)))
+    (define nowhere (→ Flow) (To (Quiet)))
 
     (define (nowhere? (flow Flow)) (→ Bool)
       (match flow
-        ((To (Nil)) #t)
+        ((To reach) (quiet? reach))
         (_ #f)))
 
     (define (either (flows (List Flow))) (→ Flow)
@@ -160,7 +205,7 @@
     (define (application-flow (known Known) (callee Expr) (args (List Expr)))
       (→ Flow)
       (match (● callee term)
-        ((Var "prim:suspend" _ _) (To (list (prompt-label (● (list-ref args 0) type)))))
+        ((Var "prim:suspend" _ _) (To (prompt-reach (● (list-ref args 0) type))))
         ((Var "prim:with-prompt" _ _) (delimited-flow known args))
         ((Var name _ _)
          (cond ((table-contains? (● known declarations types) name) (called-flow known name args))
@@ -189,7 +234,7 @@
       (match (● procedure term)
         ((Lambda _ body) (flow known body))
         ((Var name _ _) (named-flow known name (● procedure type)))
-        (_ (Applying (type-key (● procedure type))))))
+        (_ (Calling (any-of (● procedure type))))))
 
     (define (named-flow (known Known) (name String) (type Type)) (→ Flow)
       (if (table-contains? (● known declarations types) name)
@@ -207,8 +252,8 @@
       (match type
         ((T-Fun params _)
          (if (= name "prim:suspend")
-             (To (list (prompt-label (list-ref params 0))))
-             (either (map (lambda (param) (Applying (type-key param)))
+             (To (prompt-reach (list-ref params 0)))
+             (either (map (lambda (param) (Calling (any-of param)))
                           (filter function-type? params)))))
         (_ nowhere)))
 
@@ -230,14 +275,14 @@
     ;; as a value is given who knows what.
 
     (define (called-flow (known Known) (name String) (args (List Expr))) (→ Flow)
-      (either (Cons (Calling name)
+      (either (Cons (Calling (Named name))
                     (map (lambda (arg) (procedure-flow known arg))
                          (filter (lambda (arg) (function-type? (● arg type))) args)))))
 
     (define (called-elsewhere (known Known) (name String)) (→ Flow)
-      (either (Cons (Calling name)
+      (either (Cons (Calling (Named name))
                     (map (lambda (parameter)
-                           (Applying (parameter-key (● parameter first) (● parameter second))))
+                           (Calling (given (● parameter first) (● parameter second))))
                          (function-parameters known name)))))
 
     (define (definition-parameters-of (known Known) (name String)) (→ (List String))
@@ -253,24 +298,21 @@
                  (zip (definition-parameters-of known name) types)))
         (_ (Nil))))
 
-    (define (parameter-key (name String) (type Type)) (→ String)
-      (string-append "parameter " name " " (type-key type)))
-
     (define (local-flow (known Known) (name String) (type Type)) (→ Flow)
       (cond ((member? name (● known summarized)) nowhere)
-            ((table-contains? (● known locals) name) (Applying (local-key known name type)))
-            ((table-contains? (● known bound) name) (Applying (parameter-key name type)))
-            (else (Applying (type-key type)))))
+            ((table-contains? (● known locals) name) (Calling (local-callee known name type)))
+            ((table-contains? (● known bound) name) (Calling (given name type)))
+            (else (Calling (any-of type)))))
 
     ;; A local a let binds to a lambda is that lambda wherever it is
     ;; called, since nothing assigns a local: a call of it does what its
     ;; body does, read as the call is, for a definition's own suspensions
     ;; or for any caller.
 
-    (define (local-key (known Known) (name String) (type Type)) (→ String)
+    (define (local-callee (known Known) (name String) (type Type)) (→ Callee)
       (if (= (● known summarizing) "")
-          (string-append "local " name " " (type-key type))
-          (string-append "local " (● known summarizing) " " name)))
+          (Local name (type-key type))
+          (Local-In (● known summarizing) name)))
 
     (define (bound-lambdas (expr Expr)) (→ (List (Pair String Expr)))
       (let ((inside (lambda (parts) (concatenate (map bound-lambdas parts)))))
@@ -289,24 +331,26 @@
 
     ;; ---- Suspensions ----
 
-    ;; What a call may suspend to: each definition's, under `call NAME`, and
-    ;; that of a function value of each type, under `apply KEY`, whichever
-    ;; closure it is. `quiet` says the program never suspends at all, so no
-    ;; question reads a body.
+    ;; How far a call of each callee may go, by its key. `quiet` says the
+    ;; program never suspends at all, so no question reads a body.
     (record Suspensions
       ((known Known)
-       (reached (Table (List String)))
+       (reached (Table Reach))
        (quiet Bool)))
 
-    (define (call-key (name String)) (→ String)
-      (string-append "call " name))
+    ;; A callee's place in the solver's tables.
 
-    (define (apply-key (key String)) (→ String)
-      (string-append "apply " key))
+    (define (callee-key (callee Callee)) (→ String)
+      (match callee
+        ((Named name) (string-append "call " name))
+        ((Any-Of type) (string-append "apply " type))
+        ((Given parameter type) (string-append "given " parameter " " type))
+        ((Local name type) (string-append "local " name " " type))
+        ((Local-In definition name) (string-append "in " definition " " name))))
 
-    ;; One contribution to a key's suspensions.
+    ;; One contribution to a callee's suspensions.
     (record Equation
-      ((target String)
+      ((target Callee)
        (flow Flow)))
 
     (define (program-suspensions (declarations Declarations) (definitions (List Definition)))
@@ -318,7 +362,7 @@
         (new Suspensions
           (known known)
           (reached reached)
-          (quiet (every? null? (table-values reached))))))
+          (quiet (every? quiet? (table-values reached))))))
 
     ;; A definition's call suspends what its body does, but for its calls
     ;; of the functions it is given, which each call counts (Parameters).
@@ -331,7 +375,7 @@
              (locals (bound-lambdas body))
              (own (Known-summarized-set (Known-summarizing-set known (● definition name))
                                         (definition-parameters (● definition value)))))
-        (Cons (new Equation (target (call-key (● definition name))) (flow (flow own body)))
+        (Cons (new Equation (target (Named (● definition name))) (flow (flow own body)))
               (append (local-equations own locals)
                       (append (local-equations known locals) (value-equations known body))))))
 
@@ -339,7 +383,7 @@
       (map (lambda (local)
              (let ((value (● local second)))
                (new Equation
-                 (target (apply-key (local-key known (● local first) (● value type))))
+                 (target (local-callee known (● local first) (● value type)))
                  (flow (procedure-flow known value)))))
            locals))
 
@@ -375,7 +419,7 @@
         (_ (Nil))))
 
     (define (typed-equation (type Type) (flow Flow)) (→ Equation)
-      (new Equation (target (apply-key (type-key type))) (flow flow)))
+      (new Equation (target (any-of type)) (flow flow)))
 
     (define (names-callee? (callee Expr)) (→ Bool)
       (match (● callee term)
@@ -443,21 +487,21 @@
             (zip (definition-parameters-of known name) args))))
 
     (define (parameter-equation (parameter String) (type Type) (flow Flow)) (→ Equation)
-      (new Equation (target (apply-key (parameter-key parameter type))) (flow flow)))
+      (new Equation (target (given parameter type)) (flow flow)))
 
     (define (escape-equations (known Known) (name String)) (→ (List Equation))
       (map (lambda (parameter)
              (let ((type (● parameter second)))
-               (parameter-equation (● parameter first) type (Applying (type-key type)))))
+               (parameter-equation (● parameter first) type (Calling (any-of type)))))
            (function-parameters known name)))
 
     ;; ---- Solving ----
 
     ;; The least suspensions that satisfy every equation. An equation is
-    ;; taken up again only when a key its flow reads has grown, and a key
-    ;; grows at most once for each label.
+    ;; taken up again only when a callee its flow reads has gone further,
+    ;; which each does at most twice.
 
-    (define (solve (equations (List Equation))) (→ (Table (List String)))
+    (define (solve (equations (List Equation))) (→ (Table Reach))
       (let ((indexed (list->array equations)))
         (settle indexed
                 (dependents equations)
@@ -466,76 +510,69 @@
 
     (define (settle (equations (Array Equation))
                     (readers (Table (List I64)))
-                    (reached (Table (List String)))
+                    (reached (Table Reach))
                     (pending (List I64)))
-      (→ (Table (List String)))
+      (→ (Table Reach))
       (match pending
         ((Nil) reached)
         ((Cons index rest)
          (let* ((equation (array-ref equations index))
                 (target (● equation target))
                 (before (reached-at reached target))
-                (after (label-union before (flow-labels reached (● equation flow)))))
-           (if (= (length after) (length before))
+                (after (further before (flow-reach reached (● equation flow)))))
+           (if (= (reach-rank after) (reach-rank before))
                (settle equations readers reached rest)
                (settle equations
                        readers
-                       (table-set reached target after)
-                       (append (readers-of readers target) rest)))))))
+                       (table-set reached (callee-key target) after)
+                       (append (readers-of readers (callee-key target)) rest)))))))
 
-    (define (reached-at (reached (Table (List String))) (key String)) (→ (List String))
-      (match (table-ref reached key)
-        ((Some labels) labels)
-        ((None) (Nil))))
+    (define (reached-at (reached (Table Reach)) (callee Callee)) (→ Reach)
+      (match (table-ref reached (callee-key callee))
+        ((Some reach) reach)
+        ((None) (Quiet))))
 
     (define (readers-of (readers (Table (List I64))) (key String)) (→ (List I64))
       (match (table-ref readers key)
         ((Some indices) indices)
         ((None) (Nil))))
 
-    ;; The equations whose flows read each key, by their indices.
+    ;; The equations whose flows read each callee, by their indices.
 
     (define (dependents (equations (List Equation))) (→ (Table (List I64)))
       (fold-left (lambda (readers entry)
-                   (fold-left (lambda (readers key)
-                                (table-set readers key
-                                           (Cons (● entry first) (readers-of readers key))))
+                   (fold-left (lambda (readers callee)
+                                (let ((key (callee-key callee)))
+                                  (table-set readers key
+                                             (Cons (● entry first) (readers-of readers key)))))
                               readers
-                              (flow-keys (● (● entry second) flow))))
+                              (flow-callees (● (● entry second) flow))))
                  (empty-table)
                  (zip (iota (length equations)) equations)))
 
-    (define (flow-keys (flow Flow)) (→ (List String))
+    (define (flow-callees (flow Flow)) (→ (List Callee))
       (match flow
         ((To _) (Nil))
-        ((Calling name) (list (call-key name)))
-        ((Applying key) (list (apply-key key)))
-        ((Either flows) (concatenate (map flow-keys flows)))))
+        ((Calling callee) (list callee))
+        ((Either flows) (concatenate (map flow-callees flows)))))
 
-    (define (flow-labels (reached (Table (List String))) (flow Flow)) (→ (List String))
+    (define (flow-reach (reached (Table Reach)) (flow Flow)) (→ Reach)
       (match flow
-        ((To labels) labels)
-        ((Calling name) (reached-at reached (call-key name)))
-        ((Applying key) (reached-at reached (apply-key key)))
+        ((To reach) reach)
+        ((Calling callee) (reached-at reached callee))
         ((Either flows)
-         (fold-left (lambda (labels part) (label-union labels (flow-labels reached part)))
-                    (Nil)
+         (fold-left (lambda (reach part) (further reach (flow-reach reached part)))
+                    (Quiet)
                     flows))))
 
     ;; ---- Yields ----
 
-    ;; What evaluating `expr` may yield to.
+    ;; How far evaluating `expr` may yield.
 
-    (define (yields (suspensions Suspensions) (expr Expr)) (→ (List String))
+    (define (yields (suspensions Suspensions) (expr Expr)) (→ Reach)
       (if (● suspensions quiet)
-          (Nil)
-          (flow-labels (● suspensions reached) (flow (● suspensions known) expr))))
-
-    ;; Whether something may resume a yield to one of `labels`. One nothing
-    ;; resumes saves no frame.
-
-    (define (may-resume? (labels (List String))) (→ Bool)
-      (member? "?resume" labels))
+          (Quiet)
+          (flow-reach (● suspensions reached) (flow (● suspensions known) expr))))
 
     ;; Whether no call anywhere in `expr`, lambda bodies included, may yield.
 
@@ -543,10 +580,8 @@
       (or (● suspensions quiet)
           (and (match (● expr term)
                  ((App callee args)
-                  (null? (flow-labels (● suspensions reached)
-                                      (application-flow (● suspensions known)
-                                                        callee
-                                                        args))))
+                  (quiet? (flow-reach (● suspensions reached)
+                                      (application-flow (● suspensions known) callee args))))
                  (_ #t))
                (every? (lambda (child) (yield-free? suspensions child)) (expr-children expr)))))
 
@@ -606,13 +641,12 @@
           (body body))))
 
     (define (binding (suspensions Suspensions) (name String) (value Expr) (body Expr)) (→ Term)
-      (let ((labels (yields suspensions value)))
-        (cond ((null? labels) (Let name value body))
-              ((may-resume? labels)
-               (Yield-Let name value
-                          (Resume-At
-                           (resume-routine (● suspensions known) name (● value type) body))))
-              (else (Yield-Let name value (Unwind body))))))
+      (match (yields suspensions value)
+        ((Quiet) (Let name value body))
+        ((Unwinds) (Yield-Let name value (Unwind body)))
+        ((Resumes)
+         (Yield-Let name value
+                    (Resume-At (resume-routine (● suspensions known) name (● value type) body))))))
 
     ;; ---- A-normal form ----
 
@@ -693,7 +727,7 @@
 
     (define (named (count I64) (suspensions Suspensions) (operand Expr) (make (Fn Expr → Expr)))
       (→ (Pair Expr I64))
-      (if (null? (yields suspensions operand))
+      (if (quiet? (yields suspensions operand))
           (Pair (make operand) count)
           (let ((name (temporary-name count)))
             (Pair (bind suspensions name operand (make (temporary name operand))) (+ count 1)))))
@@ -702,7 +736,7 @@
 
     (define (sequence (count I64) (suspensions Suspensions) (expr Expr) (first Expr) (rest Expr))
       (→ (Pair Expr I64))
-      (if (null? (yields suspensions first))
+      (if (quiet? (yields suspensions first))
           (Pair (new Expr (term (Seq first rest)) (type (● expr type)) (loc (● expr loc))) count)
           (Pair (bind suspensions (temporary-name count) first rest) (+ count 1))))
 
@@ -740,7 +774,7 @@
     (define (bind-operands (count I64) (suspensions Suspensions) (operands (List Expr)))
       (→ (Pair Bound I64))
       (let ((final (fold-left (lambda (final entry)
-                                (if (null? (yields suspensions (● entry second)))
+                                (if (quiet? (yields suspensions (● entry second)))
                                     final
                                     (● entry first)))
                               -1 (zip (iota (length operands)) operands))))
@@ -884,9 +918,9 @@
                        (locals (empty-table))
                        (summarizing "")
                        (summarized (Nil))))
-              (reached (table-set (table-set (empty-table) "call t:f" (list "?resume"))
+              (reached (table-set (table-set (empty-table) "call t:f" (Resumes))
                                   "call t:predicate"
-                                  (list "?resume")))
+                                  (Resumes)))
               (quiet #f)))
 
           (define normalized (lambda (expr) (shape (● (normal 0 suspensions expr) first))))
@@ -922,18 +956,25 @@
                               (string-append "(begin " (shape first) " " (shape rest) ")"))
                              (_ "?"))))
 
+          (define reach-name
+            (lambda (reach)
+              (match reach
+                ((Quiet) "quiet")
+                ((Unwinds) "unwinds")
+                ((Resumes) "resumes"))))
+
+          (define goes (lambda (expr) (reach-name (yields suspensions expr))))
+
           ;; A call yields what its callee does, a closure nothing until it
-          ;; is called, and a suspension to its prompt.
+          ;; is called, and a suspension as far as its prompt's type says.
           (define test-yields
-            (lambda () (expect (yields suspensions (call g (list (number 1)))) (Nil))
-                    (expect
-                     (yields suspensions (call add (list (number 1) (call f (list (number 2))))))
-                     (list "?resume"))
-                    (expect (yields suspensions (thunk (call f (list (number 1))))) (Nil))
-                    (expect (yields suspensions (suspend stopping)) (list "?abort"))
-                    (expect (yields suspensions (suspend pausing)) (list "?resume"))
-                    (expect (yields suspensions (suspend (local "prompt.1" pausing-type)))
-                            (list "?resume"))))
+            (lambda () (expect (goes (call g (list (number 1)))) "quiet")
+                    (expect (goes (call add (list (number 1) (call f (list (number 2))))))
+                            "resumes")
+                    (expect (goes (thunk (call f (list (number 1))))) "quiet")
+                    (expect (goes (suspend stopping)) "unwinds")
+                    (expect (goes (suspend pausing)) "resumes")
+                    (expect (goes (suspend (local "prompt.1" pausing-type))) "resumes")))
 
           ;; A `with-prompt` leaves its body's suspensions, to its own prompt
           ;; or another, and adds what its handler suspends.
@@ -942,27 +983,24 @@
               (let ((handler (expr (Lambda (list "value.1" "resume.1") (number 0))
                                    (T-Fun (list i64 (T-Fun (list never) i64))
                                           i64))))
+                (expect (goes (with-prompt stopping (thunk (suspend stopping)) handler))
+                        "unwinds")
+                (expect (goes (with-prompt stopping (thunk (suspend pausing)) handler))
+                        "resumes")
+                (expect (goes (with-prompt stopping (thunk (number 1)) handler)) "quiet")
                 (expect
-                 (yields suspensions (with-prompt stopping (thunk (suspend stopping)) handler))
-                 (list "?abort"))
-                (expect
-                 (yields suspensions (with-prompt stopping (thunk (suspend pausing)) handler))
-                 (list "?resume"))
-                (expect (yields suspensions (with-prompt stopping (thunk (number 1)) handler))
-                        (Nil))
-                (expect
-                 (yields suspensions
-                         (with-prompt stopping
-                                      (thunk (suspend stopping))
-                                      (expr (Lambda (list "value.1" "resume.1") (suspend pausing))
-                                            (● handler type))))
-                 (list "?abort" "?resume")))))
+                 (goes (with-prompt stopping
+                                    (thunk (suspend stopping))
+                                    (expr (Lambda (list "value.1" "resume.1") (suspend pausing))
+                                          (● handler type))))
+                 "resumes"))))
 
-          ;; Only a suspension something may resume saves frames.
-          (define test-resumed
-            (lambda () (expect (may-resume? (list "?abort")) #f)
-                    (expect (may-resume? (list "?abort" "?resume")) #t)
-                    (expect (may-resume? (Nil)) #f)))
+          ;; Of two reaches the further decides, and only one something may
+          ;; resume saves frames.
+          (define test-further
+            (lambda () (expect (reach-name (further (Unwinds) (Quiet))) "unwinds")
+                    (expect (reach-name (further (Unwinds) (Resumes))) "resumes")
+                    (expect (reach-name (further (Quiet) (Quiet))) "quiet")))
 
           ;; Suspensions reach every caller, through recursion, through a
           ;; function value of the suspending lambda's type, and through a
@@ -1031,17 +1069,18 @@
                                                     (program (● declarations program))
                                                     (types types))
                                                   definitions))
-                     (reaches (lambda (key) (reached-at (● solved reached) key))))
-                (expect (reaches "call t:leaf") (list "?resume"))
-                (expect (reaches "call t:even") (list "?resume"))
-                (expect (reaches "call t:odd") (list "?resume"))
-                (expect (reaches "call t:maker") (Nil))
-                (expect (reaches "call t:applies") (Nil))
-                (expect (reaches "call t:gives") (list "?resume"))
-                (expect (reaches "call t:gives-nothing") (Nil))
-                (expect (reaches "apply parameter action.1 fn<->I64>") (list "?resume"))
-                (expect (reaches "call t:delimited") (list "?resume"))
-                (expect (reaches "call t:quiet") (Nil))
+                     (reaches
+                      (lambda (callee) (reach-name (reached-at (● solved reached) callee)))))
+                (expect (reaches (Named "t:leaf")) "resumes")
+                (expect (reaches (Named "t:even")) "resumes")
+                (expect (reaches (Named "t:odd")) "resumes")
+                (expect (reaches (Named "t:maker")) "quiet")
+                (expect (reaches (Named "t:applies")) "quiet")
+                (expect (reaches (Named "t:gives")) "resumes")
+                (expect (reaches (Named "t:gives-nothing")) "quiet")
+                (expect (reaches (given "action.1" callback)) "resumes")
+                (expect (reaches (Named "t:delimited")) "resumes")
+                (expect (reaches (Named "t:quiet")) "quiet")
                 (expect (● solved quiet) #f))))
 
           (define test-operands
@@ -1093,7 +1132,7 @@
 
           (test-yields)
           (test-delimited)
-          (test-resumed)
+          (test-further)
           (test-solved)
           (test-operands)
           (test-flow)

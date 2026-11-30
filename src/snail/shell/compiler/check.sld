@@ -55,9 +55,9 @@
     ;; away before returning, so neither it nor a metavariable outlives the
     ;; definition.
     (record Solution
-      ((types (Table Type))
-       (evidence (Table Evidence))
-       (projections (Table Slot))))
+      ((types (Int-Table Type))
+       (evidence (Int-Table Evidence))
+       (projections (Int-Table Slot))))
 
     ;; The field a selection resolved to: one of a record case's fields,
     ;; with the record type's arguments, and the field's type under them.
@@ -70,19 +70,18 @@
 
     (define empty-solution
       (→ Solution)
-      (new Solution (types (empty-table)) (evidence (empty-table)) (projections (empty-table))))
+      (new Solution
+        (types (empty-int-table))
+        (evidence (empty-int-table))
+        (projections (empty-int-table))))
 
-    ;; Identities are dense small integers from one counter, so a key is just
-    ;; its decimal text.
-
-    (define (identity-key (id I64)) (→ String)
-      (i64->string id))
+    ;; Identities are small integers from one counter, and are the keys.
 
     (define (solved-type (solution Solution) (id I64)) (→ (Option Type))
-      (table-ref (● solution types) (identity-key id)))
+      (int-table-ref (● solution types) id))
 
     (define (solved-evidence (solution Solution) (id I64)) (→ (Option Evidence))
-      (table-ref (● solution evidence) (identity-key id)))
+      (int-table-ref (● solution evidence) id))
 
     ;; A field selection waits for its receiver's nominal type; its result
     ;; participates in inference.
@@ -118,9 +117,9 @@
       (match meta
         ((T-Var id) (Checker-solution-set ck
                                           (Solution-types-set (solution ck)
-                                                              (table-set (● (solution ck) types)
-                                                                         (identity-key id)
-                                                                         type))))
+                                                              (int-table-set (● (solution ck) types)
+                                                                             id
+                                                                             type))))
         (_ (panic "internal error: expected T-Var"))))
 
     (define (fresh-identity (ck Checker)) (→ (Pair I64 Checker))
@@ -873,9 +872,9 @@
     (define (with-projection (ck Checker) (hole I64) (slot Slot)) (→ Checker)
       (Checker-solution-set ck
                             (Solution-projections-set (solution ck)
-                                                      (table-set (● (solution ck) projections)
-                                                                 (identity-key hole)
-                                                                 slot))))
+                                                      (int-table-set (● (solution ck) projections)
+                                                                     hole
+                                                                     slot))))
 
     (define (unresolved-field (projection Projection)) (→ Unit)
       (compile-error (● projection loc)
@@ -1000,9 +999,9 @@
     (define (with-evidence (ck Checker) (hole I64) (evidence Evidence)) (→ Checker)
       (Checker-solution-set ck
                             (Solution-evidence-set (solution ck)
-                                                   (table-set (● (solution ck) evidence)
-                                                              (identity-key hole)
-                                                              evidence))))
+                                                   (int-table-set (● (solution ck) evidence)
+                                                                  hole
+                                                                  evidence))))
 
     (define (ambiguous-constraint (ck Checker) (constraint Constraint)) (→ String)
       (string-append "ambiguous constraint "
@@ -1159,7 +1158,7 @@
         (_ evidence)))
 
     (define (selected-slot (solution Solution) (hole I64)) (→ Slot)
-      (match (table-ref (● solution projections) (identity-key hole))
+      (match (int-table-ref (● solution projections) hole)
         ((Some slot) slot)
         ((None) (panic "internal error: unsolved field selection"))))
 
