@@ -105,7 +105,7 @@
     ;; libraries that ship with the language.
     (define keywords (→ (List String))
       (append core-keywords
-              (list "record" "let*" "letrec" "cond" "case" "when" "unless" "and" "or" "do" "else"
+              (list "record" "let*" "cond" "case" "when" "unless" "and" "or" "else"
                     "define-library"
                     "import"
                     "export"

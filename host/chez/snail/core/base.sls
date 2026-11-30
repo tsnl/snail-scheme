@@ -3,7 +3,7 @@
 (library (snail core base)
   (export
    ● test-base
-   define lambda if begin let let* letrec cond case when unless and or do
+   define lambda if begin let let* cond case when unless and or
    define-syntax syntax-rules quote else => _ ...
    type ann record new enum match
    make-prompt with-prompt suspend

@@ -38,8 +38,6 @@
                     (_ (newline out))
                     (_ (display out (cond ((> 1 2) "a") ((> 2 1) "b") (else "c"))))
                     (_ (newline out))
-                    (_ (display out (do ((i 0 (+ i 1)) (total 0 (+ total i))) ((= i 5) total))))
-                    (_ (newline out))
                     (_ (display out (let* ((x 1) (y (+ x 1))) (* x y))))
                     (_ (newline out))
                     (_ (display out (f 10))))
