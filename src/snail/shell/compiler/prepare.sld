@@ -217,7 +217,7 @@
 
     (define (primitive? (known Known) (name String)) (→ Bool)
       (match (program-value (● known declarations program) name)
-        ((Some (Primitive _)) #t)
+        ((Some (Primitive _ _)) #t)
         (_ #f)))
 
     ;; A `with-prompt` catches what its body suspends to its prompt, which
@@ -245,7 +245,7 @@
       (if (table-contains? (● known declarations types) name)
           (called-elsewhere known name)
           (match (program-value (● known declarations program) name)
-            ((Some (Primitive _)) (primitive-flow name type))
+            ((Some (Primitive _ _)) (primitive-flow name type))
             ((Some _) nowhere)
             ((None) (local-flow known name type)))))
 
@@ -949,9 +949,9 @@
               (program (program-with-value
                         (program-with-value empty-program
                                             "prim:suspend"
-                                            (Primitive (mono-scheme (T-Fun (Nil) i64))))
+                                            (Primitive (mono-scheme (T-Fun (Nil) i64)) (None)))
                         "prim:with-prompt"
-                        (Primitive (mono-scheme (T-Fun (Nil) i64)))))
+                        (Primitive (mono-scheme (T-Fun (Nil) i64)) (None))))
               (types (fold-left (lambda (types entry)
                                   (table-set types (● entry first) (● (● entry second) type)))
                                 (table-set (table-set (empty-table)

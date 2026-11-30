@@ -20,7 +20,10 @@ and a program imports that instead ([terms](../snail-scheme/terms.md),
 
 The operations the backend implements directly, each declared with its type
 by `(primitive name type)`, a form accepted only here: as `extern` declares
-a foreign function, `primitive` declares one the compiler supplies. The
+a foreign function, `primitive` declares one the compiler supplies. An
+operation that is one WebAssembly instruction names it there,
+`(primitive i64-add (Fn I64 I64 → I64) "i64.add")`, so the backend holds no
+table of them. The
 library has no module of its own, since nothing it declares has a body.
 `(snail core base)` gives most of these their everyday names, so a program
 seldom imports it.

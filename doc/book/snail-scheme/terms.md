@@ -88,7 +88,7 @@ hyphens become underscores.
 | `(instance (Class type ...) [(⊨ constraint ...)] (define ...) ...)` | Instance. |
 | `(make-prompt)`, `(with-prompt prompt body handler)`, `(suspend prompt value)` | Functions, not forms: a prompt, the call that catches its suspensions, and a suspension ([suspension](suspension.md)). |
 | `(extern name "module" "symbol" type)` | Wasm import, its type asserted. |
-| `(primitive name type)` | An operation the backend implements, bound to the global `prim:name`. Accepted only in `(snail core primitive)`. |
+| `(primitive name type ["instruction"])` | An operation the backend implements, bound to the global `prim:name`: the one WebAssembly instruction it names, or code the backend writes out. Accepted only in `(snail core primitive)`. |
 | `(expose name "symbol")` | Exports a monomorphic top-level function to the host; its arguments and result must be unrestricted. |
 | `(define-syntax name (syntax-rules (literal ...) (pattern template) ...))` | Hygienic macro. |
 

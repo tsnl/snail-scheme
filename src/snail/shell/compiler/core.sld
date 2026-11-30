@@ -647,8 +647,11 @@
       (Method
        ((class String)
         (scheme Scheme)))
+      ;; `instruction` is the one Wasm instruction that is the whole
+      ;; operation, when there is one.
       (Primitive
-       ((scheme Scheme)))
+       ((scheme Scheme)
+        (instruction (Option String))))
       (Foreign
        ((import Import)
         (scheme Scheme))))
@@ -661,7 +664,7 @@
         ((Writer _ _ scheme) scheme)
         ((Replacer _ _ scheme) scheme)
         ((Method _ scheme) scheme)
-        ((Primitive scheme) scheme)
+        ((Primitive scheme _) scheme)
         ((Foreign _ scheme) scheme)))
 
     ;; Definitions contain functions. Entry names the root program's
