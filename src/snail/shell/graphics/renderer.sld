@@ -274,11 +274,11 @@
     ;; resource's ID; the live palettes, in the order they were made, and
     ;; every named resource, by kind and name; the light grid; the tone
     ;; curve; and the last frame's image and size.
-    (record Renderer
-      ((gpu Gpu)
+    (record (Renderer G)
+      ((gpu G)
        (format Texture-Format)
-       (device Forward-Device)
-       (forward Forward)
+       (device (Forward-Device G))
+       (forward (Forward G))
        (unpacker Unpacker)
        (compositor (Option Compositor))
        (recording (Option Recording))
@@ -295,8 +295,11 @@
        (height I32)))
     ;; A renderer on the device `gpu` asks for, before anything is made on
     ;; it.
-    (define (make-renderer (gpu Gpu) (recording (Option Recording))) (→ Renderer)
-      (let* ((format (● ((● gpu request-device)) format)) (device (make-forward-device gpu)))
+    (define (make-renderer (gpu G) (recording (Option Recording)))
+      (→ (Renderer G))
+      (∀ (G))
+      (⊨ (Gpu G))
+      (let* ((format (● (request-device gpu) format)) (device (make-forward-device gpu)))
         (new Renderer
           (gpu gpu)
           (format format)
@@ -317,7 +320,7 @@
     (define (live-in (table (Table (Handle T)))) (→ (List (Handle T))) (∀ (T))
       (filter live? (table-values table)))
     ;; Everything left disposed of, then the device's objects let go.
-    (define (release-renderer! (r Renderer)) (→ Unit)
+    (define (release-renderer! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((gpu (● r gpu)))
         (for-each discard! (live-in (● r meshes)))
         (for-each discard! (● r palettes))
@@ -335,14 +338,14 @@
       (match result
         ((Ok _) (unit))
         ((Err error) (panic (string-append "recording the renderer: " (● error message))))))
-    (define (recorded! (r Renderer) (change Change)) (→ Unit)
+    (define (recorded! (r (Renderer G)) (change Change)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (● r recording)
         ((Some out) (recorded (write-entry! out "resource" (serialize change))))
         ((None) (unit))))
     ;; A new handle, with the next ID.
-    (define (made! (r Renderer) (kind String) (name String) (value T) (release (Fn T → Unit)))
+    (define (made! (r (Renderer G)) (kind String) (name String) (value T) (release (Fn T → Unit)))
       (→ (Handle T))
-      (∀ (T))
+      (∀ (T G)) (⊨ (Gpu G))
       (let ((id (● r next)))
         (set! (● r next) (+ id 1))
         (Handle-Of id kind name (new Slot (state (Live value)) (release release)))))
@@ -361,7 +364,7 @@
       (let ((value (handle-value h)) (slot (handle-slot h)))
         (set! (● slot state) (Disposed))
         ((● slot release) value)))
-    (define (dispose! (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
+    (define (dispose! (r (Renderer G)) (h (Handle T))) (→ Unit) (∀ (T G)) (⊨ (Gpu G))
       (discard! h)
       (recorded! r (Dispose (handle-id h))))
 
@@ -387,7 +390,7 @@
           second)))
     ;; Every live palette's frames written as the frame table, and each of
     ;; its materials' uniforms told where its own begin.
-    (define (lay-out-frames! (r Renderer)) (→ Unit)
+    (define (lay-out-frames! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((palettes (● r palettes)))
         (unless (null? palettes)
           (write-frames! (● r forward)
@@ -401,7 +404,7 @@
                   (zip palettes (frame-bases palettes)))))
     ;; Every live skinned mesh's influences end to end, each mesh told where
     ;; its own begin.
-    (define (lay-out-skins! (r Renderer)) (→ Unit)
+    (define (lay-out-skins! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let loop ((left (live-in (● r meshes))) (at 0) (all (Nil)))
         (match left
           ((Nil)
@@ -416,8 +419,8 @@
 
     ;; ---- Palettes ----
 
-    (define (palette-of-source! (r Renderer) (id I64) (source Palette-Source))
-      (→ (Handle Palette-Resource))
+    (define (palette-of-source! (r (Renderer G)) (id I64) (source Palette-Source))
+      (→ (Handle Palette-Resource)) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded palette's ID is not the next one"))
       (let* ((palette
               (make-palette (● r gpu) (● source materials) (● source images) (● source frames)))
@@ -436,15 +439,18 @@
         (set! (● r palettes) (append (● r palettes) (list h)))
         (lay-out-frames! r)
         h))
-    (define (create-palette! (r Renderer) (source Palette-Source)) (→ (Handle Palette-Resource))
+    (define (create-palette! (r (Renderer G)) (source Palette-Source))
+      (→ (Handle Palette-Resource))
+      (∀ (G))
+      (⊨ (Gpu G))
       (palette-of-source! r (● r next) source))
     ;; A glTF's materials and images, with `frames`, or one that changes
     ;; nothing for each material.
-    (define (create-gltf-palette! (r Renderer)
+    (define (create-gltf-palette! (r (Renderer G))
                                   (g Gltf)
                                   (read (Fn (List String) → (List Bytes)))
                                   (frames (Option (List (List Material-Frame)))))
-      (→ (Handle Palette-Resource))
+      (→ (Handle Palette-Resource)) (∀ (G)) (⊨ (Gpu G))
       (let* ((files (model-files g read)) (materials (drawable-materials g)))
         (create-palette! r (new Palette-Source
                              (materials materials)
@@ -475,9 +481,9 @@
         (influence -1)
         (prefix
          (- (● model vertex-count) (match (● model skin) ((Some s) (● s vertices)) ((None) 0))))))
-    (define (mesh-of-source! (r Renderer) (id I64) (name String) (s Mesh-Source)
+    (define (mesh-of-source! (r (Renderer G)) (id I64) (name String) (s Mesh-Source)
                              (palette (Handle Palette-Resource)) (owns Bool))
-      (→ (Handle Mesh-Resource))
+      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded mesh's ID is not the next one"))
       (let* ((p (● (handle-value palette) palette))
              (model (upload-model (● r gpu) (● r unpacker) (source-gltf s (● p materials))
@@ -509,32 +515,34 @@
           (palette (handle-id palette)))))
     ;; A mesh of a glTF's placements, drawn with `palette`, and its skin,
     ;; whose joints follow each instance's root.
-    (define (create-mesh! (r Renderer)
+    (define (create-mesh! (r (Renderer G))
                           (name String)
                           (g Gltf)
                           (read (Fn (List String) → (List Bytes)))
                           (palette (Handle Palette-Resource))
                           (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource))
+      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
       (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #f))
     ;; A mesh with a palette of its own glTF's materials, disposed of with
     ;; it. An authored asset's blended primitives must be convex shells,
     ;; which sorting each one whole draws correctly.
-    (define (create-gltf-mesh! (r Renderer)
+    (define (create-gltf-mesh! (r (Renderer G))
                                (name String)
                                (g Gltf)
                                (read (Fn (List String) → (List Bytes)))
                                (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource))
+      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
       (check-transparent-meshes g
                                 (model-buffers g (model-buffer-files g read))
                                 (drawable-materials g))
       (let ((palette (create-gltf-palette! r g read (None))))
         (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #t)))
     ;; One mesh of every model a scene graph places, each placement baked in.
-    (define (create-scene-mesh! (r Renderer) (name String) (read (Fn (List String) → (List Bytes)))
+    (define (create-scene-mesh! (r (Renderer G))
+                                (name String)
+                                (read (Fn (List String) → (List Bytes)))
                                 (node Scene-Node))
-      (→ (Handle Mesh-Resource))
+      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
       (create-gltf-mesh! r
                          name
                          (drawable
@@ -552,17 +560,20 @@
 
     ;; ---- Lights and skies ----
 
-    (define (lights-of! (r Renderer) (id I64) (name String) (lights Light-Set))
-      (→ (Handle Light-Set))
+    (define (lights-of! (r (Renderer G)) (id I64) (name String) (lights Light-Set))
+      (→ (Handle Light-Set)) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded light set's ID is not the next one"))
       (let ((h (made! r "light set" name lights (lambda (_) (unit)))))
         (set! (● r lights) (named (● r lights) h))
         (recorded! r (Lights-Made id name lights))
         h))
-    (define (create-light-set! (r Renderer) (name String) (lights Light-Set)) (→ (Handle Light-Set))
+    (define (create-light-set! (r (Renderer G)) (name String) (lights Light-Set))
+      (→ (Handle Light-Set))
+      (∀ (G))
+      (⊨ (Gpu G))
       (lights-of! r (● r next) name lights))
-    (define (directional-of! (r Renderer) (id I64) (name String) (shadows (Option I32)))
-      (→ (Handle Directional-Light))
+    (define (directional-of! (r (Renderer G)) (id I64) (name String) (shadows (Option I32)))
+      (→ (Handle Directional-Light)) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded directional light's ID is not the next one"))
       (match shadows
         ((Some side)
@@ -581,10 +592,13 @@
         h))
     ;; A directional light, and the cascades of its shadows, `side` texels
     ;; square, when it casts them.
-    (define (create-directional-light! (r Renderer) (name String) (shadows (Option I32)))
-      (→ (Handle Directional-Light))
+    (define (create-directional-light! (r (Renderer G)) (name String) (shadows (Option I32)))
+      (→ (Handle Directional-Light)) (∀ (G)) (⊨ (Gpu G))
       (directional-of! r (● r next) name shadows))
-    (define (sky-of! (r Renderer) (id I64) (name String) (bytes Bytes)) (→ (Handle Sky))
+    (define (sky-of! (r (Renderer G)) (id I64) (name String) (bytes Bytes))
+      (→ (Handle Sky))
+      (∀ (G))
+      (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded sky's ID is not the next one"))
       (let ((h (made! r
                       "sky"
@@ -595,7 +609,10 @@
         (recorded! r (Sky-Made id name bytes))
         h))
     ;; A sky from its baked bytes.
-    (define (create-sky! (r Renderer) (name String) (bytes Bytes)) (→ (Handle Sky))
+    (define (create-sky! (r (Renderer G)) (name String) (bytes Bytes))
+      (→ (Handle Sky))
+      (∀ (G))
+      (⊨ (Gpu G))
       (sky-of! r (● r next) name bytes))
 
     ;; ---- Instances ----
@@ -607,7 +624,10 @@
         ((None) (panic (string-append "the renderer has no " what " named " name)))))
     ;; Each draw's instances: their bones, in the frame's order, and a
     ;; record each, naming its first bone, its frame, and its mesh's skin.
-    (define (placed-draws (r Renderer) (draws (List Draw))) (→ (List Instanced))
+    (define (placed-draws (r (Renderer G)) (draws (List Draw)))
+      (→ (List Instanced))
+      (∀ (G))
+      (⊨ (Gpu G))
       (let loop ((left draws) (bone 0) (record 0) (bones (Nil)) (records (Nil)) (out (Nil)))
         (match left
           ((Nil)
@@ -671,7 +691,10 @@
       ((placed Placed-Lights)
        (handle (Handle Light-Set))
        (lights Light-Set)))
-    (define (resolved-lights (r Renderer) (placements (List Placed-Lights))) (→ (List Placement))
+    (define (resolved-lights (r (Renderer G)) (placements (List Placed-Lights)))
+      (→ (List Placement))
+      (∀ (G))
+      (⊨ (Gpu G))
       (map (lambda (p)
              (match (table-ref (● r lights) (● p lights))
                ((Some h) (new Placement (placed p) (handle h) (lights (handle-value h))))
@@ -692,7 +715,10 @@
     ;; The frame's light grid, binned again only when it places other
     ;; fixtures, by their handles, or more moving lights than it has room
     ;; for, then its moving lights; and whether any light shades the frame.
-    (define (light-inputs! (r Renderer) (placements (List Placed-Lights))) (→ (Pair Plane Bool))
+    (define (light-inputs! (r (Renderer G)) (placements (List Placed-Lights)))
+      (→ (Pair Plane Bool))
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((resolved (resolved-lights r placements))
              (fixtures (placed #t resolved))
              (moving (placed #f resolved))
@@ -707,7 +733,10 @@
                      ((None) (rebinned! r key fixtures (length moving))))))
         (update-moving-lights! (● r gpu) (● grid grid) moving)
         (Pair (● grid grid plane) (not (and (null? fixtures) (null? moving))))))
-    (define (rebinned! (r Renderer) (key Bytes) (fixtures (List Punctual)) (moving I64)) (→ Grid)
+    (define (rebinned! (r (Renderer G)) (key Bytes) (fixtures (List Punctual)) (moving I64))
+      (→ Grid)
+      (∀ (G))
+      (⊨ (Gpu G))
       (match (● r grid) ((Some old) (release-plane (● r gpu) (● old grid plane))) ((None) (unit)))
       (let* ((capacity (min 2730 (max 8 (* 2 moving))))
              (g (new Grid
@@ -727,8 +756,8 @@
     (record Shining-Slot
       ((shining Shining)
        (cascades (Option Cascades))))
-    (define (resolved-shining (r Renderer) (shining (List Shining)))
-      (→ (Pair (Option Shining-Slot) (List Shining-Slot)))
+    (define (resolved-shining (r (Renderer G)) (shining (List Shining)))
+      (→ (Pair (Option Shining-Slot) (List Shining-Slot))) (∀ (G)) (⊨ (Gpu G))
       (let* ((lit (map (lambda (s)
                          (new Shining-Slot
                            (shining s)
@@ -772,7 +801,10 @@
         f))
     ;; A frame encoded: the forward context sized and toned for it, its
     ;; draws placed and its lights binned, then its passes.
-    (define (encode! (r Renderer) (f Renderer-Frame) (encoder Gpu-Command-Encoder)) (→ Plane)
+    (define (encode! (r (Renderer G)) (f Renderer-Frame) (encoder Gpu-Command-Encoder))
+      (→ Plane)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((f (checked f))
              (forward (resize-forward (● r forward) (● f width) (● f height) (● f samples)))
              (shining (resolved-shining r (● f shining)))
@@ -787,7 +819,7 @@
                (lights (light-inputs! r (● f lights))))
           (draw-forward encoder forward draws (named-value (● r skies) (● f sky) "sky") key
                         (● lights first) (● lights second) (● f camera) (● f exposure)))))
-    (define (completed! (r Renderer) (p Plane) (f Renderer-Frame)) (→ Plane)
+    (define (completed! (r (Renderer G)) (p Plane) (f Renderer-Frame)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
       (set! (● r image) (Some p))
       (set! (● r width) (● f width))
       (set! (● r height) (● f height))
@@ -795,30 +827,33 @@
         ((Some out) (recorded (write-entry! out "frame" (serialize f))))
         ((None) (unit)))
       p)
-    (define (render! (r Renderer) (f Renderer-Frame)) (→ Plane)
-      (let* ((encoder ((● r gpu create-command-encoder))) (p (encode! r f encoder)))
-        ((● r gpu submit) (list ((● r gpu finish) encoder)))
+    (define (render! (r (Renderer G)) (f Renderer-Frame)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
+      (let* ((encoder (create-command-encoder (● r gpu))) (p (encode! r f encoder)))
+        (submit (● r gpu) (list (finish (● r gpu) encoder)))
         (completed! r p f)))
     ;; The compositor for the surface's format, made with the first frame
     ;; presented; a replay presents none.
-    (define (compositor! (r Renderer)) (→ Compositor)
+    (define (compositor! (r (Renderer G))) (→ Compositor) (∀ (G)) (⊨ (Gpu G))
       (match (● r compositor)
         ((Some blit) blit)
         ((None) (let ((p (make-compositor (● r gpu) (● r format))))
                   (set! (● r compositor) (Some p))
                   p))))
     ;; A frame drawn and composed onto `surface` in one submission.
-    (define (present-render! (r Renderer) (f Renderer-Frame) (surface Image)) (→ Unit)
-      (let* ((encoder ((● r gpu create-command-encoder))) (p (encode! r f encoder)))
+    (define (present-render! (r (Renderer G)) (f Renderer-Frame) (surface Image))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (let* ((encoder (create-command-encoder (● r gpu))) (p (encode! r f encoder)))
         (present! (● r gpu) (compositor! r) encoder (● p view) surface)
-        ((● r gpu submit) (list ((● r gpu finish) encoder)))
+        (submit (● r gpu) (list (finish (● r gpu) encoder)))
         (completed! r p f)
         (unit)))
 
-    (define (renderer-forward (r Renderer)) (→ Forward) (● r forward))
-    (define (renderer-output (r Renderer)) (→ Plane)
+    (define (renderer-forward (r (Renderer G))) (→ (Forward G)) (∀ (G)) (⊨ (Gpu G)) (● r forward))
+    (define (renderer-output (r (Renderer G))) (→ Plane) (∀ (G)) (⊨ (Gpu G))
       (match (● r image) ((Some p) p) (_ (panic "renderer has no completed frame"))))
-    (define (renderer-size (r Renderer)) (→ (Pair I32 I32))
+    (define (renderer-size (r (Renderer G))) (→ (Pair I32 I32)) (∀ (G)) (⊨ (Gpu G))
       (Pair (● r width) (● r height)))
 
     ;; ---- Replay ----
@@ -828,10 +863,13 @@
     (record Replaying
       ((palettes (Table (Handle Palette-Resource)))
        (disposals (Table (Fn → Unit)))))
-    (define (kept! (state Replaying) (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
+    (define (kept! (state Replaying) (r (Renderer G)) (h (Handle T))) (→ Unit) (∀ (T G)) (⊨ (Gpu G))
       (set! (● state disposals)
             (table-set (● state disposals) (repr (handle-id h)) (lambda () (dispose! r h)))))
-    (define (replayed! (r Renderer) (state Replaying) (change Change)) (→ Unit)
+    (define (replayed! (r (Renderer G)) (state Replaying) (change Change))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
       (match change
         ((Palette-Made id source)
          (let ((h (palette-of-source! r id source)))
@@ -854,9 +892,9 @@
            ((None) (panic "a recording disposes of what it never made"))))))
     ;; A recording's entries, up to `limit` of them, made and drawn again by
     ;; a renderer that has made nothing yet; how many were read.
-    (define (replay! (r Renderer) (in (Buffered-Reader P)) (limit (Option I64))) (→ I64)
-      (∀ (P))
-      (⊨ (Read-Port P))
+    (define (replay! (r (Renderer G)) (in (Buffered-Reader P)) (limit (Option I64))) (→ I64)
+      (∀ (P G))
+      (⊨ (Read-Port P) (Gpu G))
       (unless (= (● r next) 1)
         (panic "a recording is replayed by a renderer that has made nothing"))
       (let ((state (new Replaying (palettes (empty-table)) (disposals (empty-table)))))

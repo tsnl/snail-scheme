@@ -85,48 +85,51 @@ var<workgroup> y: array<array<f32, 16>, 16>;
 }
 "))
 
-(define (storage-buffer (gpu Gpu) (label String) (bytes I32)) (→ Gpu-Buffer)
-  ((● gpu create-buffer) (new Buffer-Descriptor
-                           (label label)
-                           (size bytes)
-                           (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
+(define (storage-buffer (gpu Host-Gpu) (label String) (bytes I32)) (→ Gpu-Buffer)
+  (create-buffer gpu (new Buffer-Descriptor
+                       (label label)
+                       (size bytes)
+                       (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-(define (pipeline (gpu Gpu) (label String) (code String) (entry String)) (→ Gpu-Compute-Pipeline)
-  ((● gpu create-compute-pipeline)
-   (new Compute-Pipeline-Descriptor
-     (label label)
-     (module ((● gpu create-shader-module)
-              (new Shader-Module-Descriptor
-                (label label)
-                (code code))))
-     (entry entry))))
+(define (pipeline (gpu Host-Gpu) (label String) (code String) (entry String))
+  (→ Gpu-Compute-Pipeline)
+  (create-compute-pipeline gpu
+                           (new Compute-Pipeline-Descriptor
+                             (label label)
+                             (module (create-shader-module gpu
+                                                           (new Shader-Module-Descriptor
+                                                             (label label)
+                                                             (code code))))
+                             (entry entry))))
 
-(define (group (gpu Gpu) (pipeline Gpu-Compute-Pipeline) (buffers (List Gpu-Buffer)))
+(define (group (gpu Host-Gpu) (pipeline Gpu-Compute-Pipeline) (buffers (List Gpu-Buffer)))
   (→ Gpu-Bind-Group)
-  ((● gpu create-bind-group)
-   (new Bind-Group-Descriptor
-     (label "matrices")
-     (pipeline (Compute-Pipeline pipeline))
-     (group 0)
-     (entries
-      (map-indexed (lambda (index buffer) (Buffer-Entry (i64->i32 index) buffer 0 0)) buffers)))))
+  (create-bind-group gpu
+                     (new Bind-Group-Descriptor
+                       (label "matrices")
+                       (pipeline (Compute-Pipeline pipeline))
+                       (group 0)
+                       (entries
+                        (map-indexed
+                         (lambda (index buffer) (Buffer-Entry (i64->i32 index) buffer 0 0))
+                         buffers)))))
 
 ;; One pass of `pipeline` over `groups` workgroups, timed into queries
 ;; `first` and `first` + 1 when `timed` holds a query set.
-(define (run (gpu Gpu) (encoder Gpu-Command-Encoder) (timed (Option Gpu-Query-Set)) (first I32)
+(define (run (gpu Host-Gpu) (encoder Gpu-Command-Encoder) (timed (Option Gpu-Query-Set)) (first I32)
              (pipeline Gpu-Compute-Pipeline) (buffers (List Gpu-Buffer)) (x I32) (y I32))
   (→ Unit)
   (let ((pass (match timed
-                ((Some queries) ((● gpu begin-timed-compute-pass) encoder
-                                 (new Timestamp-Writes
-                                   (query-set queries)
-                                   (beginning first)
-                                   (end (+ first 1)))))
-                ((None) ((● gpu begin-compute-pass) encoder)))))
-    ((● gpu set-compute-pipeline) pass pipeline)
-    ((● gpu set-compute-bind-group) pass 0 (group gpu pipeline buffers))
-    ((● gpu dispatch-workgroups) pass x y 1)
-    ((● gpu end-compute-pass) pass)))
+                ((Some queries) (begin-timed-compute-pass gpu encoder
+                                                          (new Timestamp-Writes
+                                                            (query-set queries)
+                                                            (beginning first)
+                                                            (end (+ first 1)))))
+                ((None) (begin-compute-pass gpu encoder)))))
+    (set-compute-pipeline gpu pass pipeline)
+    (set-compute-bind-group gpu pass 0 (group gpu pipeline buffers))
+    (dispatch-workgroups gpu pass x y 1)
+    (end-compute-pass gpu pass)))
 
 (define (teraflops (size I32) (seconds F64)) (→ String)
   (let ((n (i32->f64 size)))
@@ -137,22 +140,22 @@ var<workgroup> y: array<array<f32, 16>, 16>;
               0
               (iota 4)))
 
-(define (products (gpu Gpu) (out Standard-Output) (size I32)) (→ (Result Unit Io-Error))
+(define (products (gpu Host-Gpu) (out Standard-Output) (size I32)) (→ (Result Unit Io-Error))
   (let* ((elements (* size size))
          (a (storage-buffer gpu "a" (* 2 elements)))
          (b (storage-buffer gpu "b" (* 2 elements)))
          (c (storage-buffer gpu "c tensor" (* 4 elements)))
          (d (storage-buffer gpu "c scalar" (* 4 elements)))
          (differ (storage-buffer gpu "differ" 4))
-         (readback ((● gpu create-buffer)
-                    (new Buffer-Descriptor
-                      (label "readback")
-                      (size 4)
-                      (usage (list (Map-Read) (Copy-Dst))))))
-         (queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "times") (count 4))))
+         (readback (create-buffer gpu
+                                  (new Buffer-Descriptor
+                                    (label "readback")
+                                    (size 4)
+                                    (usage (list (Map-Read) (Copy-Dst))))))
+         (queries (create-query-set gpu (new Query-Set-Descriptor (label "times") (count 4))))
          (columns (min 4096 (quotient (+ elements 255) 256)))
          (rows (quotient (+ elements 1048575) 1048576))
-         (encoder ((● gpu create-command-encoder))))
+         (encoder (create-command-encoder gpu)))
     (run gpu
          encoder
          (None)
@@ -182,9 +185,9 @@ var<workgroup> y: array<array<f32, 16>, 16>;
          (pipeline gpu "compare" (compare-shader size) "compare")
          (list c d differ)
          columns rows)
-    ((● gpu copy-buffer-to-buffer) encoder differ 0 readback 0 4)
+    (copy-buffer-to-buffer gpu encoder differ 0 readback 0 4)
     (let* ((times (submit-timed gpu encoder queries 4))
-           (count (word-at ((● gpu read-buffer) readback 0 4))))
+           (count (word-at (read-buffer gpu readback 0 4))))
       (result-let* ((_ (write-line out
                                    (string-append "cooperative matrices: "
                                                   (teraflops size (elapsed-seconds times 0 1))
@@ -203,7 +206,7 @@ var<workgroup> y: array<array<f32, 16>, 16>;
                     ((Some n) (i64->i32 n))
                     ((None) (panic "the size is a number, a multiple of 16"))))
                  ((Nil) 4096)))
-         (features (● ((● gpu request-device)) features))
+         (features (● (request-device gpu) features))
          (lacking (filter (lambda (name) (not (member? name features)))
                           (list "shader-f16" "wgpu-cooperative-matrix" "timestamp-query"))))
     (if (null? lacking)

@@ -13,14 +13,14 @@
  (apps siegework view)
  (apps siegework draw)
  (apps siegework hud)
- (only (snail shell gpu) Gpu)
+ (only (snail shell gpu) Host-Gpu)
 
  (only (snail shell page) Host-Events Host-Storage)
  (only (snail core io) Host-Clock))
 
 (define (main (fetch Page-Fetch)
               (picker Page-File-Picker)
-              (gpu Gpu)
+              (gpu Host-Gpu)
               (dom Page-Dom)
               (events Host-Events)
               (storage Host-Storage))

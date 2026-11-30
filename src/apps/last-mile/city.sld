@@ -5,6 +5,7 @@
   (export Streets make-streets load-streets! nearby-sectors)
   (import
    (snail core base)
+   (only (snail shell gpu) Host-Gpu)
    (snail core table)
    (prefix (snail shell graphics renderer) api:)
    (snail shell little-endian)
@@ -21,7 +22,7 @@
        (lights (List Punctual))))
     ;; The horizon, named "city", drawn with the city's palette, which every
     ;; sector draws with too.
-    (define (make-streets (r api:Renderer)
+    (define (make-streets (r (api:Renderer Host-Gpu))
                           (read (Fn (List String) → (List Bytes)))
                           (horizon Gltf))
       (→ Streets)
@@ -146,7 +147,7 @@
                      (filter (lambda (at) (= (u8->i32 (array-ref d (+ at 6))) 0)) offsets)))))))
     ;; A sector's parts, its materials the city palette's first.
     (define (sector-mesh (streets Streets)
-                         (r api:Renderer)
+                         (r (api:Renderer Host-Gpu))
                          (name String)
                          (parts (List Placed))
                          (bytes Bytes))
@@ -164,7 +165,7 @@
                         (lambda (_) (Nil))
                         (● streets palette)
                         (None)))
-    (define (load-streets! (streets Streets) (r api:Renderer) (files (List Bytes))
+    (define (load-streets! (streets Streets) (r (api:Renderer Host-Gpu)) (files (List Bytes))
                            (progress (Fn I64 I64 → Unit))) (→ Atlas)
                            (read-atlas-with-meshes files
                                                    (lambda (sector bytes total)

@@ -4,7 +4,7 @@
  (snail core base)
  (snail core io)
  (snail core table)
- (only (snail shell gpu) Gpu host-gpu)
+ (only (snail shell gpu) Host-Gpu host-gpu request-device work-done)
  (snail shell tensor)
  (snail shell tensor adam)
  (snail shell tensor eval)
@@ -162,7 +162,7 @@
     (unit)))
 
 (define (device (out Standard-Output)
-                (gpu Gpu)
+                (gpu Host-Gpu)
                 (roots (List (Pair String View)))
                 (us (List (Pair View View))))
   (→ Unit)
@@ -194,9 +194,9 @@
          (roots (zip (map (lambda (r) (● r first)) rs) (● program first))))
     (if (member? "gpu" mode)
         (let ((gpu (host-gpu host)))
-          ((● gpu request-device))
+          (request-device gpu)
           (device out gpu roots (● program second))
-          ((● gpu work-done)))
+          (work-done gpu))
         (cpu out roots (● program second)))))
 
 ;; Each call constructs one graph in a fresh process so the caller can

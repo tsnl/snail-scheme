@@ -14,7 +14,7 @@
    (apps last-mile lamps)
    (snail shell math)
    (only (snail shell app) Vec3)
-   (only (snail shell gpu) Gpu)
+   (only (snail shell gpu) Host-Gpu current-texture)
    (only (snail shell graphics pod) Vec4f Vec3f Vec2f Mat4x4f)
    (snail shell graphics gltf)
    (only (snail shell graphics forward)
@@ -45,14 +45,14 @@
        (brakes (List Mat4x4f))
        (marks (List Mat4x4f))
        (people (List (List Mat4x4f)))))
-    (record Renderer
+    (record (Renderer Host-Gpu)
       ((ground Area)
        (streets Streets)
        (marked-stand I64)
        (marks (List Mat4x4f))
        (sector I64)
        (actor Humanoid)
-       (forward-renderer api:Renderer)
+       (forward-renderer (api:Renderer Host-Gpu))
        (poses Poses)
        (time F64)
        (rig (Option Chase))))
@@ -276,7 +276,7 @@
 
     ;; The cast's meshes, each drawn as one instance a vehicle, lamp, mark
     ;; or person.
-    (define (cast-meshes! (r api:Renderer)
+    (define (cast-meshes! (r (api:Renderer Host-Gpu))
                           (read (Fn (List String) → (List Bytes)))
                           (models (List Bytes))
                           (people Rigged))
@@ -298,7 +298,7 @@
       (unit))
     ;; Each kind of car's lamps where the car stands at the origin, brake
     ;; off and on, and the city's fixtures.
-    (define (lamp-sets! (r api:Renderer) (streets Streets)) (→ Unit)
+    (define (lamp-sets! (r (api:Renderer Host-Gpu)) (streets Streets)) (→ Unit)
       (let ((lamps (lambda ((name String) (taxi Bool) (brake Bool)) (→ Unit)
                      (api:create-light-set! r name (api:Moving (car-lights unit-matrix taxi brake)))
                      (unit))))
@@ -312,7 +312,7 @@
     ;; The cast, its lamps and the city's fixtures, the sun, which casts
     ;; shadows, and the sky of each time of day, drawn for as long as the
     ;; page lives.
-    (define (cast! (r api:Renderer)
+    (define (cast! (r (api:Renderer Host-Gpu))
                    (read (Fn (List String) → (List Bytes)))
                    (models (List Bytes))
                    (streets Streets) (people Rigged))
@@ -321,9 +321,9 @@
       (lamp-sets! r streets)
       (api:create-directional-light! r "sun" (Some 1024))
       (for-each (lambda (p) (api:create-sky! r (sky-name p) (daylight-bytes p)) (unit)) (iota 4)))
-    (define (make-renderer (r api:Renderer)
+    (define (make-renderer (r (api:Renderer Host-Gpu))
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
-                           (streets Streets) (g Area) (s Shift)) (→ Renderer)
+                           (streets Streets) (g Area) (s Shift)) (→ (Renderer Host-Gpu))
                            (let* ((w (● s game))
                                   (people (read-rigged-gltf (list-ref models 2) "./" read))
                                   (actor (crew people))
@@ -342,7 +342,7 @@
                                (forward-renderer r))))
     ;; A new stand's marks, or the stand's in a new area, whose sectors are
     ;; the ones it marks.
-    (define (refresh! (r Renderer) (w Game)) (→ Unit)
+    (define (refresh! (r (Renderer Host-Gpu)) (w Game)) (→ Unit)
       (unless (= (● r sector) (● r ground center))
         (set! (● r sector) (● r ground center))
         (set! (● r marked-stand) -2))
@@ -351,7 +351,7 @@
           (set! (● r marks) (zone-poses (● r ground) id))
           (set! (● r marked-stand) id)
           (set! (● r time) -1.0))))
-    (define (camera! (r Renderer) (b Body) (h F64) (seated Bool) (yaw F64) (pitch F64)
+    (define (camera! (r (Renderer Host-Gpu)) (b Body) (h F64) (seated Bool) (yaw F64) (pitch F64)
                      (elapsed I32) (aspect F64)) (→ Camera-3D)
                      (let* ((g (● r ground)) (p (● b position)) (dt (* 0.001 (i32->f64 elapsed)))
                             (v (● b velocity))
@@ -383,15 +383,18 @@
                           (y (f64->f32 (+ y 1.38)))
                           (z (f64->f32 (● at z))))
                         (Pinhole-Range 1.0 0.35 32000.0) aspect)))
-    (define (reset-view! (r Renderer)) (→ Unit) (set! (● r rig) (None)) (set! (● r time) -1.0))
-    (define (render-resolution (r Renderer)) (→ String)
+    (define (reset-view! (r (Renderer Host-Gpu)))
+      (→ Unit)
+      (set! (● r rig) (None))
+      (set! (● r time) -1.0))
+    (define (render-resolution (r (Renderer Host-Gpu))) (→ String)
       (let ((size (api:renderer-size (● r forward-renderer))))
         (if (= (● size first) 0)
             "Preparing first frame"
             (string-append (repr (● size first)) "×" (repr (● size second)) " · "
                            (repr (● (api:renderer-forward (● r forward-renderer)) target samples))
                            "× MSAA"))))
-    (define (street-camera (r Renderer) (s Shift) (aspect F64)) (→ Camera-3D)
+    (define (street-camera (r (Renderer Host-Gpu)) (s Shift) (aspect F64)) (→ Camera-3D)
       (let* ((b (carrier (● s game))) (h (area-height (● r ground) (● b position))))
         (camera! r b h (aboard? (● s game driver)) 0.0 0.28 0 aspect)))
     ;; What the cast draws: each mesh's instances, a person's bones its root
@@ -409,7 +412,7 @@
               (drawn "crew"
                      (concatenate (map (lambda (joints) (Cons unit-matrix joints)) (● p people)))
                      (length (● p people))))))
-    (define (street-draws (r Renderer)) (→ (List api:Draw))
+    (define (street-draws (r (Renderer Host-Gpu))) (→ (List api:Draw))
       (map (lambda (mesh) (new api:Draw (mesh mesh) (bones (list unit-matrix)) (frames (list 0))))
            (Cons "city" (nearby-sectors (● r streets) (● r ground)))))
     ;; The city's fixtures, and each car's lamps where its mount puts them.
@@ -429,8 +432,8 @@
           (direction (street-sun minute))
           (irradiance (● d color))
           (disc (● d disc)))))
-    (define (draw! (r Renderer)
-                   (gpu Gpu)
+    (define (draw! (r (Renderer Host-Gpu))
+                   (gpu Host-Gpu)
                    (before Shift)
                    (now Shift)
                    (t F64)
@@ -443,7 +446,7 @@
       ;; ran while the device drew the last.
       (refresh! r (● now game))
       (let* ((w (● now game))
-             (canvas ((● gpu current-texture)))
+             (canvas (current-texture gpu))
              (width (● canvas width))
              (height (● canvas height))
              (settings (● now graphics))

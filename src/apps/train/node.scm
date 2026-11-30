@@ -24,7 +24,7 @@
        Io-Error
        Host-Clock)
  (only (snail shell resource) Host-Resources)
- (only (snail shell gpu) host-gpu)
+ (only (snail shell gpu) host-gpu request-device)
  (only (snail shell graphics splat) write-ply)
  (apps train dataset)
  (apps train trainer)
@@ -38,7 +38,7 @@
               (out Standard-Output))
   (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)))
-    ((● gpu request-device))
+    (request-device gpu)
     (let* ((address (string-append "?" (string-join (list-tail (command-line arguments) 1) "&")))
            (dataset (linked-dataset resources files photographs))
            (cloud (setting address "cloud")))

@@ -79,7 +79,7 @@
                    (picker Page-File-Picker)
                    (fetch Page-Fetch)
                    (out Standard-Output)
-                   (gpu Gpu)
+                   (gpu Host-Gpu)
                    (info Device-Info)
                    (shown Shown)
                    (fly Fly))
@@ -87,7 +87,7 @@
   (let loop ((shown shown) (fly fly) (timing (Pair 0 0)))
     (match (next-event events)
       ((Frame-Event elapsed)
-       (let* ((canvas ((● gpu current-texture)))
+       (let* ((canvas (current-texture gpu))
               (shown (fitted gpu (turning gpu shown elapsed) canvas (● info format)))
               (fly (flown fly elapsed))
               (timing (counted timing elapsed))
@@ -95,7 +95,7 @@
          (if due
              (reported out gpu shown canvas fly timing info)
              (submit-frame gpu shown canvas fly))
-         ((● gpu work-done))
+         (work-done gpu)
          (report-ready events)
          (loop shown fly (if due (Pair 0 0) timing))))
       ((Input-Event (Key-Down 111 _))
@@ -110,7 +110,7 @@
       (_ (loop shown fly timing)))))
 
 ;; The rings posed where `elapsed` more milliseconds turn them.
-(define (turning (gpu Gpu) (shown Shown) (elapsed I32)) (→ Shown)
+(define (turning (gpu Host-Gpu) (shown Shown) (elapsed I32)) (→ Shown)
   (match (● shown turned)
     ((Some seconds)
      (let ((now (+ seconds (/ (i32->f64 elapsed) 1000.0))))
@@ -121,7 +121,7 @@
 ;; The splats with a view made for the canvas's size while they are drawn
 ;; tile by tile, made again when the canvas changes size, and with none
 ;; while they are drawn as quads.
-(define (fitted (gpu Gpu) (shown Shown) (canvas Image) (format Texture-Format)) (→ Shown)
+(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format)) (→ Shown)
   (match (● shown view)
     ((Some view)
      (if (and (● shown tiled)
@@ -144,7 +144,11 @@
 ;; The splats drawn into the canvas from where the fly is, as quads or tile
 ;; by tile, each pass timed into the queries when there are some: the
 ;; compute pass into 0 and 1, the canvas's into 2 and 3.
-(define (frame (gpu Gpu) (shown Shown) (canvas Image) (fly Fly) (queries (Option Gpu-Query-Set)))
+(define (frame (gpu Host-Gpu)
+               (shown Shown)
+               (canvas Image)
+               (fly Fly)
+               (queries (Option Gpu-Query-Set)))
   (→ Gpu-Command-Encoder)
   (let* ((camera (splat-camera (fly-eye fly)
                                (fly-target fly)
@@ -152,33 +156,33 @@
                                fly-fov
                                (● canvas width)
                                (● canvas height)))
-         (encoder ((● gpu create-command-encoder)))
+         (encoder (create-command-encoder gpu))
          (compute (compute-pass gpu encoder queries)))
     (match (● shown view)
       ((Some view) (write-view-camera gpu view camera) (encode-splat-view gpu compute view))
       ((None) (sort-splats gpu compute (● shown splats) camera)))
-    ((● gpu end-compute-pass) compute)
+    (end-compute-pass gpu compute)
     (let ((pass (canvas-pass gpu encoder canvas queries)))
       (match (● shown view)
         ((Some view) (present-splat-view gpu pass view))
         ((None) (draw-splats gpu pass (● shown splats))))
-      ((● gpu end-pass) pass))
+      (end-pass gpu pass))
     encoder))
 
-(define (submit-frame (gpu Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit)
-  ((● gpu submit) (list ((● gpu finish) (frame gpu shown canvas fly (None))))))
+(define (submit-frame (gpu Host-Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit)
+  (submit gpu (list (finish gpu (frame gpu shown canvas fly (None))))))
 
-(define (compute-pass (gpu Gpu) (encoder Gpu-Command-Encoder) (queries (Option Gpu-Query-Set)))
+(define (compute-pass (gpu Host-Gpu) (encoder Gpu-Command-Encoder) (queries (Option Gpu-Query-Set)))
   (→ Gpu-Compute-Pass)
   (match queries
     ((Some q)
-     ((● gpu begin-timed-compute-pass)
-      encoder
-      (new Timestamp-Writes (query-set q) (beginning 0) (end 1))))
-    ((None) ((● gpu begin-compute-pass) encoder))))
+     (begin-timed-compute-pass gpu
+                               encoder
+                               (new Timestamp-Writes (query-set q) (beginning 0) (end 1))))
+    ((None) (begin-compute-pass gpu encoder))))
 
 ;; The canvas, cleared to the background.
-(define (canvas-pass (gpu Gpu)
+(define (canvas-pass (gpu Host-Gpu)
                      (encoder Gpu-Command-Encoder)
                      (canvas Image)
                      (queries (Option Gpu-Query-Set)))
@@ -196,10 +200,10 @@
                       (depth (None)))))
     (match queries
       ((Some q)
-       ((● gpu begin-timed-render-pass) encoder
-        descriptor
-        (new Timestamp-Writes (query-set q) (beginning 2) (end 3))))
-      ((None) ((● gpu begin-render-pass) encoder descriptor)))))
+       (begin-timed-render-pass gpu encoder
+                                descriptor
+                                (new Timestamp-Writes (query-set q) (beginning 2) (end 3))))
+      ((None) (begin-render-pass gpu encoder descriptor)))))
 
 ;; Frames and milliseconds since the last report.
 (define (counted (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
@@ -209,7 +213,7 @@
 ;; and, where the device has timestamps, this frame's two passes' times
 ;; on it. A page's times are rounded to 100 μs.
 (define (reported (out Standard-Output)
-                  (gpu Gpu)
+                  (gpu Host-Gpu)
                   (shown Shown)
                   (canvas Image)
                   (fly Fly)
@@ -220,9 +224,9 @@
          (string-append "frames: " (repr (● timing first)) " in " (repr (● timing second)) " ms")))
     (if (member? "timestamp-query" (● info features))
         (let* ((queries
-                ((● gpu create-query-set) (new Query-Set-Descriptor (label "frame") (count 4))))
+                (create-query-set gpu (new Query-Set-Descriptor (label "frame") (count 4))))
                (times (submit-timed gpu (frame gpu shown canvas fly (Some queries)) queries 4)))
-          ((● gpu destroy) (Query-Set-Object queries))
+          (destroy gpu (Query-Set-Object queries))
           (ok-or-panic (write-line out (string-append line
                                                       "; on the device "
                                                       (milliseconds (elapsed-seconds times 0 1))
@@ -240,7 +244,7 @@
   (f64->string (/ (round (* seconds 100000.0)) 100.0)))
 
 ;; A cloud on the device, with `rows` rows of transforms to pose it by.
-(define (standing (gpu Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats)
+(define (standing (gpu Host-Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats)
   (let ((splats (make-splats gpu "cloud" format (● cloud count) rows)))
     (write-cloud gpu splats 0 cloud)
     splats))
@@ -260,7 +264,7 @@
 (define (opened (dom Page-Dom)
                 (fetch Page-Fetch)
                 (out Standard-Output)
-                (gpu Gpu)
+                (gpu Host-Gpu)
                 (info Device-Info)
                 (shown Shown)
                 (fly Fly)
@@ -396,9 +400,9 @@
               (picker Page-File-Picker)
               (fetch Page-Fetch)
               (out Standard-Output)
-              (gpu Gpu))
+              (gpu Host-Gpu))
   (→ Unit)
-  (let* ((info ((● gpu request-device)))
+  (let* ((info (request-device gpu))
          (rings (new Shown
                   (splats (standing gpu (rings) 3 (● info format)))
                   (turned (Some 0.0))

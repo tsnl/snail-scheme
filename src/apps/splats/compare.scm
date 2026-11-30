@@ -151,54 +151,54 @@
    (height I64)
    (pitch I64)))
 
-(define (target-of (gpu Gpu) (width I64) (height I64)) (→ Target)
+(define (target-of (gpu Host-Gpu) (width I64) (height I64)) (→ Target)
   (let ((pitch (* 256 (quotient (+ (* 4 width) 255) 256))))
     (new Target
-      (texture ((● gpu create-texture) (new Texture-Descriptor
-                                         (label "compare")
-                                         (width (i64->i32 width))
-                                         (height (i64->i32 height))
-                                         (layers 1)
-                                         (mips 1)
-                                         (format (Rgba8-Unorm))
-                                         (usage (list (Render-Attachment) (Texture-Copy-Src))))))
-      (readback ((● gpu create-buffer) (new Buffer-Descriptor
-                                         (label "compare/readback")
-                                         (size (i64->i32 (* pitch height)))
-                                         (usage (list (Map-Read) (Copy-Dst))))))
+      (texture (create-texture gpu (new Texture-Descriptor
+                                     (label "compare")
+                                     (width (i64->i32 width))
+                                     (height (i64->i32 height))
+                                     (layers 1)
+                                     (mips 1)
+                                     (format (Rgba8-Unorm))
+                                     (usage (list (Render-Attachment) (Texture-Copy-Src))))))
+      (readback (create-buffer gpu (new Buffer-Descriptor
+                                     (label "compare/readback")
+                                     (size (i64->i32 (* pitch height)))
+                                     (usage (list (Map-Read) (Copy-Dst))))))
       (width width)
       (height height)
       (pitch pitch))))
 
 ;; The splats drawn as quads, and by the training renderer.
 
-(define (quads (gpu Gpu) (splats Splats) (camera Splat-Camera) (target Target)) (→ Drawn)
-  (let* ((queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "quads") (count 4))))
-         (encoder ((● gpu create-command-encoder)))
-         (compute ((● gpu begin-timed-compute-pass) encoder (writes queries 0))))
+(define (quads (gpu Host-Gpu) (splats Splats) (camera Splat-Camera) (target Target)) (→ Drawn)
+  (let* ((queries (create-query-set gpu (new Query-Set-Descriptor (label "quads") (count 4))))
+         (encoder (create-command-encoder gpu))
+         (compute (begin-timed-compute-pass gpu encoder (writes queries 0))))
     (sort-splats gpu compute splats camera)
-    ((● gpu end-compute-pass) compute)
-    (let ((pass ((● gpu begin-timed-render-pass) encoder (cleared gpu target) (writes queries 2))))
+    (end-compute-pass gpu compute)
+    (let ((pass (begin-timed-render-pass gpu encoder (cleared gpu target) (writes queries 2))))
       (draw-splats gpu pass splats)
-      ((● gpu end-pass) pass))
+      (end-pass gpu pass))
     (timed-frame gpu encoder queries target)))
 
-(define (tiles (gpu Gpu) (view Splat-View) (camera Splat-Camera) (target Target)) (→ Drawn)
-  (let* ((queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "tiles") (count 4))))
-         (encoder ((● gpu create-command-encoder)))
-         (compute ((● gpu begin-timed-compute-pass) encoder (writes queries 0))))
+(define (tiles (gpu Host-Gpu) (view Splat-View) (camera Splat-Camera) (target Target)) (→ Drawn)
+  (let* ((queries (create-query-set gpu (new Query-Set-Descriptor (label "tiles") (count 4))))
+         (encoder (create-command-encoder gpu))
+         (compute (begin-timed-compute-pass gpu encoder (writes queries 0))))
     (write-view-camera gpu view camera)
     (encode-splat-view gpu compute view)
-    ((● gpu end-compute-pass) compute)
-    (let ((pass ((● gpu begin-timed-render-pass) encoder (cleared gpu target) (writes queries 2))))
+    (end-compute-pass gpu compute)
+    (let ((pass (begin-timed-render-pass gpu encoder (cleared gpu target) (writes queries 2))))
       (present-splat-view gpu pass view)
-      ((● gpu end-pass) pass))
+      (end-pass gpu pass))
     (timed-frame gpu encoder queries target)))
 
 (define (writes (queries Gpu-Query-Set) (k I32)) (→ Timestamp-Writes)
   (new Timestamp-Writes (query-set queries) (beginning k) (end (+ k 1))))
 
-(define (cleared (gpu Gpu) (target Target)) (→ Render-Pass-Descriptor)
+(define (cleared (gpu Host-Gpu) (target Target)) (→ Render-Pass-Descriptor)
   (new Render-Pass-Descriptor
     (colors (list (Some (new Color-Attachment
                           (resolve (None))
@@ -209,26 +209,26 @@
 
 ;; The frame's image copied out, the encoder submitted, and the times and
 ;; the image read.
-(define (timed-frame (gpu Gpu)
+(define (timed-frame (gpu Host-Gpu)
                      (encoder Gpu-Command-Encoder)
                      (queries Gpu-Query-Set)
                      (target Target))
   (→ Drawn)
-  ((● gpu copy-texture-to-buffer) encoder
-   (whole-texture (● target texture))
-   (● target readback)
-   0
-   (i64->i32 (● target pitch))
-   (i64->i32 (● target width))
-   (i64->i32 (● target height)))
+  (copy-texture-to-buffer gpu encoder
+                          (whole-texture (● target texture))
+                          (● target readback)
+                          0
+                          (i64->i32 (● target pitch))
+                          (i64->i32 (● target width))
+                          (i64->i32 (● target height)))
   (let ((times (submit-timed gpu encoder queries 4)))
-    ((● gpu destroy) (Query-Set-Object queries))
+    (destroy gpu (Query-Set-Object queries))
     (new Drawn
       (compute (elapsed-seconds times 0 1))
       (draw (elapsed-seconds times 2 3))
-      (pixels ((● gpu read-buffer) (● target readback)
-               0
-               (i64->i32 (* (● target pitch) (● target height))))))))
+      (pixels (read-buffer gpu (● target readback)
+                           0
+                           (i64->i32 (* (● target pitch) (● target height))))))))
 
 ;; ---- Agreement ----
 
@@ -272,31 +272,31 @@
 
 ;; A photograph decoded and read back as the target's image is, when it is
 ;; the target's size.
-(define (photograph (resources Host-Resources) (gpu Gpu) (path String) (target Target))
+(define (photograph (resources Host-Resources) (gpu Host-Gpu) (path String) (target Target))
   (→ (Option Bytes))
-  (match ((● gpu decode-image) (scene-file resources path))
+  (match (decode-image gpu (scene-file resources path))
     ((Some image)
      (if (and (= (i32->i64 (● image width)) (● target width))
               (= (i32->i64 (● image height)) (● target height)))
          (Some (read-back gpu image target))
-         (begin ((● gpu destroy) (Texture-Object (● image texture))) (None))))
+         (begin (destroy gpu (Texture-Object (● image texture))) (None))))
     ((None) (panic (string-append "compare: " path " is no image")))))
 
-(define (read-back (gpu Gpu) (image Image) (target Target)) (→ Bytes)
-  (let ((encoder ((● gpu create-command-encoder))))
-    ((● gpu copy-texture-to-buffer) encoder
-     (whole-texture (● image texture))
-     (● target readback)
-     0
-     (i64->i32 (● target pitch))
-     (● image width)
-     (● image height))
-    ((● gpu submit) (list ((● gpu finish) encoder)))
-    ((● gpu destroy) (Texture-Object (● image texture)))
-    ((● gpu read-buffer)
-     (● target readback)
-     0
-     (i64->i32 (* (● target pitch) (● target height))))))
+(define (read-back (gpu Host-Gpu) (image Image) (target Target)) (→ Bytes)
+  (let ((encoder (create-command-encoder gpu)))
+    (copy-texture-to-buffer gpu encoder
+                            (whole-texture (● image texture))
+                            (● target readback)
+                            0
+                            (i64->i32 (● target pitch))
+                            (● image width)
+                            (● image height))
+    (submit gpu (list (finish gpu encoder)))
+    (destroy gpu (Texture-Object (● image texture)))
+    (read-buffer gpu
+                 (● target readback)
+                 0
+                 (i64->i32 (* (● target pitch) (● target height))))))
 
 (define (milliseconds (seconds F64)) (→ String)
   (f64->string (/ (round (* seconds 1000000.0)) 1000.0)))
@@ -320,7 +320,7 @@
 ;; Each view drawn both ways, after drawing both once, and the medians
 ;; and means; with `profile`, the training renderer's twelve slowest
 ;; steps.
-(define (compare (out Standard-Output) (gpu Gpu) (splats Splats)
+(define (compare (out Standard-Output) (gpu Host-Gpu) (splats Splats)
                  (view Splat-View)
                  (poses (List Pose))
                  (target Target)
@@ -361,7 +361,7 @@
 ;; compute and render passes in milliseconds, the PSNRs, and the tile
 ;; entries binning asked for.
 (define (compared (out Standard-Output)
-                  (gpu Gpu)
+                  (gpu Host-Gpu)
                   (splats Splats)
                   (view Splat-View)
                   (pose Pose)
@@ -390,7 +390,7 @@
 
 ;; The training renderer's steps timed one pass each, as `profile-program`
 ;; does: their count and total, and the twelve slowest.
-(define (profiled (out Standard-Output) (gpu Gpu) (view Splat-View)) (→ Unit)
+(define (profiled (out Standard-Output) (gpu Host-Gpu) (view Splat-View)) (→ Unit)
   (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                           (profile-program gpu (● view program)))))
     (ok-or-panic (write-line out (string-append "tiles profiled: "
@@ -416,7 +416,7 @@
 
 ;; The views, `views` of them evenly through the scene's images, each with
 ;; its photograph when that is the target's size.
-(define (poses-of (arguments Arguments) (resources Host-Resources) (gpu Gpu) (target Target))
+(define (poses-of (arguments Arguments) (resources Host-Resources) (gpu Host-Gpu) (target Target))
   (→ (List Pose))
   (let* ((cameras (told "cameras" (read-cameras (scene-file resources "sparse/0/cameras.bin"))))
          (images (evenly (told "images" (read-images (scene-file resources "sparse/0/images.bin")))
@@ -449,7 +449,7 @@
               (host Host))
   (→ Unit)
   (let ((gpu (host-gpu host)))
-    ((● gpu request-device))
+    (request-device gpu)
     (let* ((cloud (told "cloud" (read-ply (read-bytes fs (required arguments "cloud")) 0)))
            (width (number arguments "width" 1237))
            (target (target-of gpu width (height-at resources width)))

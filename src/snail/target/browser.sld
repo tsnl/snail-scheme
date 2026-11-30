@@ -15,7 +15,7 @@
 ;;
 ;; - Host-Events, the page's input and its lifecycle;
 ;; - Host-Storage, the page's saved state;
-;; - Gpu, the page's WebGPU device;
+;; - Host-Gpu, the page's WebGPU device;
 ;; - Page-Dom, the page's document;
 ;; - Page-Fetch, requests to a server;
 ;; - Page-Static-Resources, verified files from a published catalog;
@@ -44,7 +44,7 @@
    (only (snail core task) Scheduler dispatch-in)
    (only (snail shell resource) Host-Resources host-resources)
    (only (snail shell page) Host-Events Host-Storage host-events host-storage)
-   (only (snail shell gpu) Gpu host-gpu)
+   (only (snail shell gpu) Host-Gpu host-gpu)
 
    (only (snail shell dom page) page-dom Page-Dom)
 
@@ -100,7 +100,7 @@
     (define (provide-storage) (→ Host-Storage)
       (host-storage root))
 
-    (define (provide-gpu) (→ Gpu)
+    (define (provide-gpu) (→ Host-Gpu)
       (host-gpu root))
 
     ;; The document delivers its events through the page's.

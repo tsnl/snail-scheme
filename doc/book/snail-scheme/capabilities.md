@@ -113,6 +113,7 @@ The standard libraries' capabilities:
 | `Static-Resources` | `Page-Static-Resources` | `(snail shell static-resource)`, `(snail shell fetch page)` | verified files from a published catalog |
 | `File-Picker` | `Page-File-Picker` | `(snail shell files)`, `(snail shell files page)` | the files a user chooses |
 | `Dom` | `Page-Dom`, and `Memory-Dom` for tests | `(snail shell dom)`, `(snail shell dom page)` | a document |
+| `Gpu` | `Host-Gpu`, and `Recorded-Gpu` for tests | `(snail shell gpu)` | the WebGPU device |
 
 A page's types are in libraries of their own, `(snail shell fetch page)`
 for one, which declare the page's imports, so a program that names none
@@ -123,15 +124,11 @@ host's capabilities; `Arguments`, the command line, which is data; and
 `Fs`, which holds nothing: it is the host's file system whole, and having
 one is the permission.
 
-The rest are still records of their operations, each a field holding a
-function and called through it, `((● gpu submit) buffers)`, so that
-another implementation is another record. They are becoming classes as
-the ones above did:
-
-| Capability | Library | What holding one allows |
-| --- | --- | --- |
-| `Tcp`, `Udp` | `(snail shell socket)` | sockets |
-| `Gpu` | `(snail shell gpu)` | the WebGPU device |
+Two are still records of their operations, each a field holding a
+function and called through it, `((● tcp listen) endpoint)`: `Tcp` and
+`Udp`, of `(snail shell socket)`. A `(Tcp L C)` is generic in the listeners
+and connections it hands out, which a class of one parameter cannot say
+([#1022](https://github.com/tsnl/snail-scheme/issues/1022)).
 
 ### Making one's own
 
@@ -146,7 +143,7 @@ memory that `(snail core io)` gives (`tests/programs/ports.scm`):
 So a test double is a value the test makes and passes: a clock that
 answers a fixed time (`tests/programs/directories.scm`), a `Tcp` whose
 connections are buffers
-(`tests/programs/tcp-handler.scm`), the `Gpu` of
+(`tests/programs/tcp-handler.scm`), the `Recorded-Gpu` of
 `with-recorded-gpu`, which records each command instead of running
 it, or the `Memory-Dom` of `with-memory-dom`, a document in memory. Two
 ports compose into one that writes both; a port over another adds a
@@ -184,7 +181,7 @@ target's `finish` reports by its message, failing the program.
 | --- | --- |
 | both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
 | `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
-| `browser` | `Host-Events`, `Host-Storage`, `Gpu`, `Page-Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
+| `browser` | `Host-Events`, `Host-Storage`, `Host-Gpu`, `Page-Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
 type the target provides is supplied, and the rest are the host's

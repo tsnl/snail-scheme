@@ -141,7 +141,7 @@
         (height (● (● scene camera) height))
         (capacity entries)))
 
-    (define (programs-for (gpu Gpu) (scene Scene) (capacity I64) (entries I64)) (→ Programs)
+    (define (programs-for (gpu Host-Gpu) (scene Scene) (capacity I64) (entries I64)) (→ Programs)
       (let* ((cloud (splat-params capacity))
              (sensor (sensor-of scene entries))
              (training (training-step cloud sensor))
@@ -161,7 +161,7 @@
                              (● (fuse-program (Nil) (opacity-reset cloud)) second)
                              (given-by step))))))
 
-    (define (release-programs (gpu Gpu) (p Programs)) (→ Unit)
+    (define (release-programs (gpu Host-Gpu) (p Programs)) (→ Unit)
       (release-program gpu (● p reset))
       (release-program gpu (● p densify))
       (release-program gpu (● p step)))
@@ -179,7 +179,7 @@
     ;; point's, its scale the root of the mean squared distance to its
     ;; three nearest neighbours, unrotated, with opacity 0.1, and only
     ;; degree 0 shading, as the reference starts.
-    (define (start-cloud (gpu Gpu) (p Programs) (scene Scene)) (→ Unit)
+    (define (start-cloud (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Unit)
       (let* ((points (list->array (● scene points)))
              (count (array-length points))
              (capacity (● p capacity))
@@ -215,7 +215,7 @@
 
     ;; log(sqrt(d)) of each point's mean squared distance to its three
     ;; nearest, at least 1e-7.
-    (define (initial-scales (gpu Gpu) (points (Array Colmap-Point))) (→ (Array F64))
+    (define (initial-scales (gpu Host-Gpu) (points (Array Colmap-Point))) (→ (Array F64))
       (let* ((count (array-length points))
              (view (param "points" (list count 3) (Float)))
              (program (lower gpu "nearest" (fuse (list (nearest-distances view))) (Nil))))
@@ -232,7 +232,7 @@
 
     ;; One step on a photograph: its texels copied into the target, its
     ;; camera and the centers' rate written, then the step's program.
-    (define (step-on (gpu Gpu)
+    (define (step-on (gpu Host-Gpu)
                      (p Programs)
                      (scene Scene)
                      (image Colmap-Image)
@@ -247,7 +247,7 @@
     ;; copy is submitted here, so the photograph may be let go after. A
     ;; photograph of another size than the scene's camera cannot be
     ;; copied, and stops the run.
-    (define (aim (gpu Gpu)
+    (define (aim (gpu Host-Gpu)
                  (program Program)
                  (sensor Sensor)
                  (scene Scene)
@@ -257,15 +257,15 @@
       (unless (and (= (i32->i64 (● photo width)) (● sensor width))
                    (= (i32->i64 (● photo height)) (● sensor height)))
         (panic (string-append (● image name) " is not the size of the scene's camera")))
-      (let ((encoder ((● gpu create-command-encoder))))
-        ((● gpu copy-texture-to-buffer) encoder
-         (whole-texture (● photo texture))
-         (param-buffer program "target")
-         0
-         (i64->i32 (* 4 (texel-pitch (● sensor width))))
-         (i64->i32 (● sensor width))
-         (i64->i32 (● sensor height)))
-        ((● gpu submit) (list ((● gpu finish) encoder)))
+      (let ((encoder (create-command-encoder gpu)))
+        (copy-texture-to-buffer gpu encoder
+                                (whole-texture (● photo texture))
+                                (param-buffer program "target")
+                                0
+                                (i64->i32 (* 4 (texel-pitch (● sensor width))))
+                                (i64->i32 (● sensor width))
+                                (i64->i32 (● sensor height)))
+        (submit gpu (list (finish gpu encoder)))
         (write-param gpu program
                      "camera"
                      (floats (camera-values (● scene camera) image)))))
@@ -274,8 +274,8 @@
     ;; the device timed: the twelve slowest, with the seconds each took
     ;; and its kernel, and the step's twelve largest kinds of buffer. It
     ;; trains that step twice.
-    (define (profile (gpu Gpu) (out Standard-Output) (p Programs)) (→ Unit)
-      ((● gpu work-done))
+    (define (profile (gpu Host-Gpu) (out Standard-Output) (p Programs)) (→ Unit)
+      (work-done gpu)
       (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                               (profile-program gpu (● p step)))))
         (ok-or-panic (write-line out (string-append (repr (length times))
@@ -309,7 +309,7 @@
     ;; Densifying, then programs for twice the capacity once more than
     ;; half of it is live, up to `most` gaussians, with at least eight
     ;; entries a gaussian. A full cloud densifies only as far as its room.
-    (define (densified (gpu Gpu) (p Programs) (scene Scene) (step I64) (most I64))
+    (define (densified (gpu Host-Gpu) (p Programs) (scene Scene) (step I64) (most I64))
       (→ (Pair Programs I64))
       (write-param gpu (● p densify) "prune-big" (floats (list (if (> step 3000) 1.0 0.0))))
       (write-param gpu (● p densify)
@@ -326,7 +326,7 @@
 
     ;; Programs twice as roomy for entries once the last step's binning
     ;; asked for more than three quarters of them, up to 2^27.
-    (define (roomy (gpu Gpu) (p Programs) (scene Scene)) (→ Programs)
+    (define (roomy (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Programs)
       (let ((entries (scalar-of (read-sink gpu (● p step) 2))) (room (● p sensor capacity)))
         (if (and (> (* 4.0 entries) (* 3.0 (i64->f64 room))) (< room 134217728))
             (grown gpu p scene (● p capacity) (* 2 room))
@@ -335,7 +335,7 @@
     ;; Larger programs on the same params: stashed, the old programs
     ;; released, and given back, so only one set of scratch is ever held.
     ;; Densification's own params are written as it runs, but the extent.
-    (define (grown (gpu Gpu) (p Programs) (scene Scene) (capacity I64) (entries I64))
+    (define (grown (gpu Host-Gpu) (p Programs) (scene Scene) (capacity I64) (entries I64))
       (→ Programs)
       (let ((stash (stash-params gpu (● p step))))
         (release-programs gpu p)
@@ -350,79 +350,79 @@
       ((pipeline Gpu-Render-Pipeline)
        (sizes Gpu-Buffer)))
 
-    (define (make-presenter (gpu Gpu) (format Texture-Format)) (→ Presenter)
+    (define (make-presenter (gpu Host-Gpu) (format Texture-Format)) (→ Presenter)
       (new Presenter
-        (pipeline ((● gpu create-render-pipeline)
-                   (new Render-Pipeline-Descriptor
-                     (label "present")
-                     (module ((● gpu create-shader-module)
-                              (new Shader-Module-Descriptor
-                                (label "present")
-                                (code present-shader))))
-                     (vertex-entry "present_vertex")
-                     (buffers (Nil))
-                     (fragment (Some (new Fragment-State
-                                       (entry "present_fragment")
-                                       (targets (list (Some (new Color-Target
-                                                              (format format)
-                                                              (blend
-                                                               (None)))))))))
-                     (topology (Triangle-List))
-                     (cull (Cull-None))
-                     (depth (None)))))
-        (sizes ((● gpu create-buffer) (new Buffer-Descriptor
-                                        (label "present/sizes")
-                                        (size 16)
-                                        (usage (list (Uniform) (Copy-Dst))))))))
+        (pipeline (create-render-pipeline gpu
+                                          (new Render-Pipeline-Descriptor
+                                            (label "present")
+                                            (module (create-shader-module gpu
+                                                                          (new Shader-Module-Descriptor
+                                                                            (label "present")
+                                                                            (code present-shader))))
+                                            (vertex-entry "present_vertex")
+                                            (buffers (Nil))
+                                            (fragment (Some (new Fragment-State
+                                                              (entry "present_fragment")
+                                                              (targets (list (Some (new Color-Target
+                                                                                     (format format)
+                                                                                     (blend
+                                                                                      (None)))))))))
+                                            (topology (Triangle-List))
+                                            (cull (Cull-None))
+                                            (depth (None)))))
+        (sizes (create-buffer gpu (new Buffer-Descriptor
+                                    (label "present/sizes")
+                                    (size 16)
+                                    (usage (list (Uniform) (Copy-Dst))))))))
 
     ;; The step's image drawn into the canvas.
     ;; How a page shows a step: its image on the canvas, whose format is
     ;; `format`. And how a host without a screen does.
-    (define (shown-on-canvas (gpu Gpu) (format Texture-Format))
+    (define (shown-on-canvas (gpu Host-Gpu) (format Texture-Format))
       (→ (Fn Programs → Unit))
       (let ((presenter (make-presenter gpu format)))
         (lambda ((p Programs)) (→ Unit) (present gpu presenter p))))
 
     (define (shown-nowhere (p Programs)) (→ Unit) (unit))
 
-    (define (present (gpu Gpu) (presenter Presenter) (p Programs)) (→ Unit)
-      (let* ((canvas ((● gpu current-texture)))
+    (define (present (gpu Host-Gpu) (presenter Presenter) (p Programs)) (→ Unit)
+      (let* ((canvas (current-texture gpu))
              (sensor (● p sensor))
-             (group ((● gpu create-bind-group) (new Bind-Group-Descriptor
-                                                 (label "present")
-                                                 (pipeline (Render-Pipeline (● presenter pipeline)))
-                                                 (group 0)
-                                                 (entries
-                                                  (list (Buffer-Entry 0 (● presenter sizes) 0 0)
-                                                        (Buffer-Entry 1
-                                                                      (sink-buffer (● p step) 1)
-                                                                      0
-                                                                      0))))))
-             (encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-render-pass) encoder
-                    (new Render-Pass-Descriptor
-                      (colors (list (Some (new Color-Attachment (resolve (None))
-                                               (view
-                                                (view-of gpu
-                                                         (● canvas texture)
-                                                         1))
-                                               (load (Clear (new Color
-                                                              (red 0.0)
-                                                              (green 0.0)
-                                                              (blue 0.0)
-                                                              (alpha 1.0))))
-                                               (store #t)))))
-                      (depth (None))))))
-        ((● gpu write-buffer) (● presenter sizes) 0 (floats (list (i32->f64 (● canvas width))
-                                                                  (i32->f64 (● canvas height))
-                                                                  (i64->f64 (● sensor width))
-                                                                  (i64->f64 (● sensor height)))))
-        ((● gpu set-pipeline) pass (● presenter pipeline))
-        ((● gpu set-bind-group) pass 0 group)
-        ((● gpu draw) pass 3 1 0 0)
-        ((● gpu end-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        ((● gpu destroy) (Bind-Group-Object group))))
+             (group (create-bind-group gpu (new Bind-Group-Descriptor
+                                             (label "present")
+                                             (pipeline (Render-Pipeline (● presenter pipeline)))
+                                             (group 0)
+                                             (entries
+                                              (list (Buffer-Entry 0 (● presenter sizes) 0 0)
+                                                    (Buffer-Entry 1
+                                                                  (sink-buffer (● p step) 1)
+                                                                  0
+                                                                  0))))))
+             (encoder (create-command-encoder gpu))
+             (pass (begin-render-pass gpu encoder
+                                      (new Render-Pass-Descriptor
+                                        (colors (list (Some (new Color-Attachment (resolve (None))
+                                                                 (view
+                                                                  (view-of gpu
+                                                                           (● canvas texture)
+                                                                           1))
+                                                                 (load (Clear (new Color
+                                                                                (red 0.0)
+                                                                                (green 0.0)
+                                                                                (blue 0.0)
+                                                                                (alpha 1.0))))
+                                                                 (store #t)))))
+                                        (depth (None))))))
+        (write-buffer gpu (● presenter sizes) 0 (floats (list (i32->f64 (● canvas width))
+                                                              (i32->f64 (● canvas height))
+                                                              (i64->f64 (● sensor width))
+                                                              (i64->f64 (● sensor height)))))
+        (set-pipeline gpu pass (● presenter pipeline))
+        (set-bind-group gpu pass 0 group)
+        (draw gpu pass 3 1 0 0)
+        (end-pass gpu pass)
+        (submit gpu (list (finish gpu encoder)))
+        (destroy gpu (Bind-Group-Object group))))
 
     ;; ---- Training ----
 
@@ -450,7 +450,7 @@
     ;; step's image and the last shown by `shown`. It answers the programs
     ;; it trained, whose cloud `trained-cloud` reads.
     (define (train (photographs Photographs)
-                   (gpu Gpu)
+                   (gpu Host-Gpu)
                    (clock Host-Clock)
                    (out Standard-Output)
                    (scene Scene)
@@ -498,7 +498,7 @@
 
     ;; The cloud the programs trained, its params read back from the
     ;; device as they are.
-    (define (trained-cloud (gpu Gpu) (p Programs)) (→ Trained)
+    (define (trained-cloud (gpu Host-Gpu) (p Programs)) (→ Trained)
       (let ((param (lambda (name) (read-param gpu (● p step) name))))
         (new Trained
           (live (param "live"))
@@ -527,7 +527,7 @@
 
     (define (trained
              (photographs Photographs)
-             (gpu Gpu)
+             (gpu Host-Gpu)
              (clock Host-Clock)
              (out Standard-Output)
              (run Run)
@@ -557,7 +557,7 @@
     ;; One step, on the photograph that has arrived for it, and what its
     ;; number asks for after it: densifying, an opacity reset, another
     ;; degree of harmonics, a wait, the canvas, a report.
-    (define (stepped (gpu Gpu) (clock Host-Clock) (out Standard-Output) (run Run)
+    (define (stepped (gpu Host-Gpu) (clock Host-Clock) (out Standard-Output) (run Run)
                      (scene Scene)
                      (options Options)
                      (shown (Fn Programs → Unit))
@@ -569,7 +569,7 @@
                  (● next image)
                  photo
                  (rate-of-means step (● options steps) (● scene extent)))
-        ((● gpu destroy) (Texture-Object (● photo texture)))
+        (destroy gpu (Texture-Object (● photo texture)))
         (when (= step (● options profile)) (profile gpu out p))
         (when (= (remainder step 1000) 0)
           (write-param gpu (● p step)
@@ -584,14 +584,14 @@
                           (Pair roomier (● run live)))))
           (when (and (= (remainder step 3000) 0) (<= step 15000))
             (run-program gpu (● (● after first) reset)))
-          (when (= (remainder step 10) 0) ((● gpu work-done)))
+          (when (= (remainder step 10) 0) (work-done gpu))
           (when (= (remainder step 50) 0) (shown (● after first)))
           (Run-step-set (Run-live-set (Run-programs-set run (● after first)) (● after second))
                         (+ step 1)))))
 
     ;; The step's loss, the gaussians live and the entries they were
     ;; binned into, each against its capacity, and the seconds so far.
-    (define (report (gpu Gpu) (clock Host-Clock) (out Standard-Output) (run Run) (p Programs))
+    (define (report (gpu Host-Gpu) (clock Host-Clock) (out Standard-Output) (run Run) (p Programs))
       (→ Unit)
       (let ((loss (scalar-of (read-sink gpu (● p step) 0)))
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
@@ -614,7 +614,7 @@
     ;; The mean PSNR over the held-out photographs, each rendered from its
     ;; camera by a program on the trained params and clamped to 1, as the
     ;; reference measures.
-    (define (held-out-psnr (photographs Photographs) (gpu Gpu) (p Programs) (scene Scene))
+    (define (held-out-psnr (photographs Photographs) (gpu Host-Gpu) (p Programs) (scene Scene))
       (→ F64)
       (let* ((cloud (splat-params (● p capacity)))
              (sensor (● p sensor))
@@ -628,7 +628,7 @@
              (psnrs (map (lambda (image)
                            (let ((photo ((● photographs photograph) image)))
                              (aim gpu program sensor scene image photo)
-                             ((● gpu destroy) (Texture-Object (● photo texture))))
+                             (destroy gpu (Texture-Object (● photo texture))))
                            (run-program gpu program)
                            (* -10.0 (/ (log (scalar-of (read-sink gpu program 0))) (log 10.0))))
                          (● scene held))))

@@ -12,9 +12,9 @@ Use `(snail shell graphics renderer)` to draw frames of resources into a texture
 
 ## `(snail shell gpu)`
 
-`Gpu`, a record of WebGPU's own operations, so code that uses it reads
-like WebGPU, and a `Gpu` parameter says exactly which functions touch the
-device:
+`Gpu`, a class of WebGPU's own operations, each a function of the device,
+`(create-buffer gpu descriptor)`, so code that uses it reads like WebGPU,
+and a `Gpu` parameter says exactly which functions touch the device:
 
 - **Device access** starts with `request-device`, once: asking again opens
   another device. Its `Device-Info` reports the canvas format, enabled
@@ -34,14 +34,16 @@ device:
   `elapsed-seconds` read a timed pass's device time.
 - **The canvas**: `current-texture`.
 
-`host-gpu` makes the host's from a `Host`: the page's, or wgpu's on Node.
+`host-gpu` makes the host's, a `Host-Gpu`, from a `Host`: the page's, or
+wgpu's on Node. A library is generic over the class, so it runs on either
+device and on a recording one.
 
 It is WebGPU itself, without bookkeeping, and three rules follow:
 
 - **The program keeps its objects.** A handle is the id of an object the
   host holds, kept for as long as the program uses it, across frames. Its
   id is in a case the library does not export, so holding a buffer reaches
-  that buffer and no other; a `Gpu`'s maker makes and reads them with
+  that buffer and no other; a type with a `Gpu` instance makes and reads them with
   `unsafe-gpu-handle` and `gpu-handle-id`.
   `destroy` lets an object go at the next `submit`, after the commands that
   use it. An encoder, a pass and a command buffer go once used, and the
@@ -62,7 +64,7 @@ again each frame cost Siegework more than its old JavaScript renderer spent
 drawing, so the program keeps what it makes
 ([WebGPU through a capability](../graphics/plan.md#webgpu-through-a-capability)).
 
-`with-recorded-gpu` hands its work a `Gpu` that runs nothing: it numbers
+`with-recorded-gpu` hands its work a `Recorded-Gpu`, a `Gpu` that runs nothing: it numbers
 the objects made and records a line for each operation a page would send to
 its host, so a graphics library's test reads what it asked of WebGPU. A
 buffer reads back as zeros, an image is as large as its PNG header says,

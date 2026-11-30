@@ -12,12 +12,12 @@ here depends on an engine extension.
 ## WebGPU through a capability
 
 The `Gpu` of `(snail shell gpu)` mirrors WebGPU's own operations and
-descriptors, each a field of the `Gpu`:
+descriptors, each a function of the class `Gpu`:
 
 ```scheme
-(let* ((encoder ((● gpu create-command-encoder)))
-       (frame ((● gpu current-texture)))
-       (pass ((● gpu begin-render-pass)
+(let* ((encoder (create-command-encoder gpu))
+       (frame (current-texture gpu))
+       (pass (begin-render-pass gpu
               encoder
               (new Render-Pass-Descriptor
                 (colors (list (Some (new Color-Attachment
@@ -26,11 +26,11 @@ descriptors, each a field of the `Gpu`:
                                 (load (Clear (new Color (red 0.0) (green 0.0) (blue 0.0) (alpha 1.0))))
                                 (store #t)))))
                 (depth (None))))))
-  ((● gpu set-pipeline) pass pipeline)
-  ((● gpu set-bind-group) pass 0 group)
-  ((● gpu draw) pass 3 1 0 0)
-  ((● gpu end-pass) pass)
-  ((● gpu submit) (list ((● gpu finish) encoder))))
+  (set-pipeline gpu pass pipeline)
+  (set-bind-group gpu pass 0 group)
+  (draw gpu pass 3 1 0 0)
+  (end-pass gpu pass)
+  (submit gpu (list (finish gpu encoder))))
 ```
 
 Its operations make buffers, textures, views, samplers, shader modules,
@@ -366,11 +366,11 @@ on lavapipe. A program on Node makes the `Gpu` itself, as
 
 ```scheme
 (define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
-  (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
+  (let* ((gpu (host-gpu host)) (info (request-device gpu)))
     (result-let* ((_ (write-line out
                                  (string-append "format: " (texture-format-name (● info format)))))
                   (_ (device-checks gpu out)))
-      ((● gpu work-done))
+      (work-done gpu)
       (Ok (unit)))))
 ```
 

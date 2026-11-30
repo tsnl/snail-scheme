@@ -10,7 +10,7 @@
    (snail core base)
    (snail core io)
    (snail core table)
-   (only (snail shell gpu) Gpu)
+   (only (snail shell gpu) Host-Gpu)
    (only (snail shell math) exp log sin)
    (rename (snail shell tensor)
            (exp tensor-exp)
@@ -24,7 +24,7 @@
    (gpu-test splat-fit))
   (begin
 
-    (define (splat-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (splat-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (string-append "splat forward: " (splat-forward-check gpu))))
                     (_ (write-line out (string-append "shared fill: " (repr (shared-fill gpu)))))
                     (_
@@ -35,7 +35,7 @@
 
     ;; These two runs exhaust SwiftShader's pool of 8,192 stacks for workgroups
     ;; with barriers (#856). The browser runs the other checks. Node runs all of them.
-    (define (training-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (training-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out
                                    (string-append "splat gradients: " (splat-gradient-check gpu)))))
         (write-line out (string-append "splat fit: " (splat-fit-check gpu)))))
@@ -98,7 +98,7 @@
       (map (lambda (s) (Splat-scale-set s (+ (● s scale) 2.1))) three))
 
     ;; The cloud's rows, their live mask, every degree shading, and the camera.
-    (define (written (gpu Gpu)
+    (define (written (gpu Host-Gpu)
                      (program Program)
                      (values (List (Pair String (Array F64))))
                      (live (List F64)))
@@ -111,7 +111,7 @@
       (write-param gpu program "degrees" (values->bytes (list->array (list 1.0 1.0 1.0)) (Float)))
       (write-param gpu program "camera" (values->bytes camera-values (Float))))
 
-    (define (scalar-sink (gpu Gpu) (program Program)) (→ F64)
+    (define (scalar-sink (gpu Host-Gpu) (program Program)) (→ F64)
       (array-ref (bytes->values (read-sink gpu program 0) (Float)) 0))
 
     ;; ---- Forward ----
@@ -121,7 +121,7 @@
     ;; half a pixel from its center on each axis, rendered for training
     ;; and for viewing.
 
-    (define (splat-forward-check (gpu Gpu)) (→ String)
+    (define (splat-forward-check (gpu Host-Gpu)) (→ String)
       (let* ((variance (+ 6.25 0.3))
              (alpha (* 0.5 (exp (* -0.5 (/ 0.5 variance)))))
              (expected
@@ -135,7 +135,7 @@
             "blends as the paper does, for training and for viewing"
             (string-join (map f64->string (append training viewing)) " "))))
 
-    (define (forward-pixel (gpu Gpu) (purpose Purpose)) (→ (List F64))
+    (define (forward-pixel (gpu Host-Gpu) (purpose Purpose)) (→ (List F64))
       (let* ((cloud (splat-params 1))
              (image (● (render cloud (camera-param) sensor purpose) image))
              (program (lower gpu "forward" (list image) (Nil))))
@@ -160,7 +160,7 @@
     ;; an image's SSIM with itself is 1, so the sum is 4. Its contrast term
     ;; divides the difference of two nearly equal sums by C2 = 9e-4, which
     ;; magnifies their rounding: lavapipe gives 3.9997.
-    (define (shared-fill (gpu Gpu)) (→ Bool)
+    (define (shared-fill (gpu Host-Gpu)) (→ Bool)
       (let* ((v (fill 3.0 (list 11 11 1) (Float)))
              (center (narrow (narrow (+ v (ssim v v)) 0 5 1) 1 5 1))
              (program (lower gpu "shared fill" (list center) (Nil))))
@@ -171,7 +171,7 @@
 
     ;; Four splats touch one tile each, in depth order 0, 65536, 0, 65535.
     ;; Read the rasterizer's ranges input so the large image needs no buffer.
-    (define (splat-tile-ranges (gpu Gpu)) (→ String)
+    (define (splat-tile-ranges (gpu Host-Gpu)) (→ String)
       (let* ((sensor (new Sensor (width 4096) (height 4112) (capacity 8)))
              (image (● (render (splat-params 4) (camera-param) sensor (Viewing)) image))
              (ranges (list-ref (● image node args) 1))
@@ -199,7 +199,7 @@
                         (param "target" (list 48 64 3) (Float))
                         0.2))
 
-    (define (splat-gradient-check (gpu Gpu)) (→ String)
+    (define (splat-gradient-check (gpu Host-Gpu)) (→ String)
       (let* ((cloud (splat-params 3))
              (loss (loss-of cloud))
              (grads (lower gpu "grads" (grad loss (cloud-views cloud)) (Nil)))
@@ -223,7 +223,7 @@
 
     ;; Whether a param's gradient agrees with central differences, to 5%
     ;; of the larger and 2e-5, element by element.
-    (define (group-report (gpu Gpu) (grads Program)
+    (define (group-report (gpu Host-Gpu) (grads Program)
                           (losses Program)
                           (values (List (Pair String (Array F64))))
                           (k I64)
@@ -242,7 +242,7 @@
                           (f64->string (difference gpu losses name base i))))
           ((None) (string-append name " agree")))))
 
-    (define (difference (gpu Gpu) (losses Program) (name String) (base (Array F64)) (i I64))
+    (define (difference (gpu Host-Gpu) (losses Program) (name String) (base (Array F64)) (i I64))
       (→ F64)
       (let* ((h 0.01)
              (at (lambda (delta)
@@ -265,7 +265,7 @@
     ;; Mean SSIM of a 20x24 image against another, against the CPU's to a
     ;; part in 10,000; and its gradient at pixels in each of its four
     ;; tiles and across their borders, against central differences, to 2%.
-    (define (splat-ssim-check (gpu Gpu)) (→ String)
+    (define (splat-ssim-check (gpu Host-Gpu)) (→ String)
       (let* ((x (param "x" (list 20 24 3) (Float)))
              (y (param "y" (shape-of x) (Float)))
              (loss (mean (ssim x y)))
@@ -334,7 +334,7 @@
 
     ;; The three gaussians rendered as a target, then a cloud started half
     ;; a scale smaller and dimmer fitted to it by Adam for 200 steps.
-    (define (splat-fit-check (gpu Gpu)) (→ String)
+    (define (splat-fit-check (gpu Host-Gpu)) (→ String)
       (let* ((truth (splat-params 3))
              (target-program
               (lower gpu "truth"
@@ -346,7 +346,7 @@
           (release-program gpu target-program)
           (fitted gpu target))))
 
-    (define (fitted (gpu Gpu) (target Bytes)) (→ String)
+    (define (fitted (gpu Host-Gpu) (target Bytes)) (→ String)
       (let* ((cloud (splat-params 4))
              (loss (loss-of cloud))
              (grads (grad loss (cloud-views cloud)))
@@ -386,7 +386,7 @@
         (Pair (● pair first)
               (array-append values (make-array (quotient (array-length values) 3) 0.0)))))
 
-    (define (spare-row-zero? (gpu Gpu) (program Program) (name String)) (→ Bool)
+    (define (spare-row-zero? (gpu Host-Gpu) (program Program) (name String)) (→ Bool)
       (let* ((values (bytes->values (read-param gpu program name) (Float)))
              (size (array-length values)))
         (every? (lambda (x) (= x 0.0))

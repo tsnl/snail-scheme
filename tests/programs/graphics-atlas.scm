@@ -127,19 +127,19 @@
      (Cons (substring text 0 at) (words-of (substring text (+ at 1) (string-length text)))))
     ((None) (list text))))
 
-(define (compose (gpu Gpu) (atlas Atlas) (pictures (List Picture))) (→ Atlas)
-  (let* ((encoder ((● gpu create-command-encoder)))
+(define (compose (gpu Recorded-Gpu) (atlas Atlas) (pictures (List Picture))) (→ Atlas)
+  (let* ((encoder (create-command-encoder gpu))
          (next (atlas-pictures gpu atlas encoder pictures)))
-    ((● gpu submit) (list ((● gpu finish) encoder)))
+    (submit gpu (list (finish gpu encoder)))
     next))
 
 ;; Composed a call at a time, `calls` times.
-(define (settled (gpu Gpu) (atlas Atlas) (pictures (List Picture)) (calls I64))
+(define (settled (gpu Recorded-Gpu) (atlas Atlas) (pictures (List Picture)) (calls I64))
   (→ Atlas)
   (if (= calls 0) atlas (settled gpu (compose gpu atlas pictures) pictures (- calls 1))))
 
-(define (frames (gpu Gpu)) (→ (List Atlas))
-  ((● gpu request-device))
+(define (frames (gpu Recorded-Gpu)) (→ (List Atlas))
+  (request-device gpu)
   (let* ((first (settled gpu (make-atlas gpu "test" 64 2)
                          (list (picture 1 1 30 20) (picture 2 1 30 20) (picture 3 1 30 40))
                          3))

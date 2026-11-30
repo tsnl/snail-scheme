@@ -10,7 +10,20 @@
  (snail shell wire)
  (only (snail core io) Host-Clock)
 
- (only (snail shell gpu) Gpu Render-Pass-Descriptor Color-Attachment Clear Color view-of)
+ (only (snail shell gpu)
+       Host-Gpu
+       Render-Pass-Descriptor
+       Color-Attachment
+       Clear
+       Color
+       view-of
+       begin-render-pass
+       create-command-encoder
+       current-texture
+       end-pass
+       finish
+       request-device
+       submit)
  (only (snail shell page) Host-Events Host-Storage))
 
 (record Counter
@@ -39,24 +52,24 @@
     (_ counter)))
 
 ;; A frame clears the canvas: the check counts the frames the page submits.
-(define (cleared (gpu Gpu)) (→ Unit)
-  ((● gpu request-device))
-  (let* ((canvas ((● gpu current-texture)))
-         (encoder ((● gpu create-command-encoder)))
-         (pass ((● gpu begin-render-pass) encoder
-                (new Render-Pass-Descriptor
-                  (colors (list (Some (new Color-Attachment
-                                        (view (view-of gpu (● canvas texture) 1))
-                                        (resolve (None))
-                                        (load (Clear (new Color
-                                                       (red 0.06)
-                                                       (green 0.08)
-                                                       (blue 0.11)
-                                                       (alpha 1.0))))
-                                        (store #t)))))
-                  (depth (None))))))
-    ((● gpu end-pass) pass)
-    ((● gpu submit) (list ((● gpu finish) encoder)))))
+(define (cleared (gpu Host-Gpu)) (→ Unit)
+  (request-device gpu)
+  (let* ((canvas (current-texture gpu))
+         (encoder (create-command-encoder gpu))
+         (pass (begin-render-pass gpu encoder
+                                  (new Render-Pass-Descriptor
+                                    (colors (list (Some (new Color-Attachment
+                                                          (view (view-of gpu (● canvas texture) 1))
+                                                          (resolve (None))
+                                                          (load (Clear (new Color
+                                                                         (red 0.06)
+                                                                         (green 0.08)
+                                                                         (blue 0.11)
+                                                                         (alpha 1.0))))
+                                                          (store #t)))))
+                                    (depth (None))))))
+    (end-pass gpu pass)
+    (submit gpu (list (finish gpu encoder)))))
 
 (define (panels (counter Counter)) (→ (List Panel))
   (list (new Panel (key "counter") (place (At (Top-Left) 0))
@@ -66,7 +79,7 @@
                                     (button "trap" "Trap" 2))
                               (if (● counter leaving?) (list (button "leave" "Leave" 3)) (Nil)))))))
 
-(define (counter (gpu Gpu)) (→ (Scene-Handler Counter Unit))
+(define (counter (gpu Host-Gpu)) (→ (Scene-Handler Counter Unit))
   (new Scene-Handler
     (initialize (lambda (seed width height) (counting 0)))
     (update step)
@@ -77,7 +90,7 @@
     (save (lambda (counter) (serialize (new Save (count (● counter count))))))
     (restore (lambda (bytes) (counting (● (ann (deserialize bytes) Save) count))))))
 
-(define (main (gpu Gpu) (dom Page-Dom) (events Host-Events) (storage Host-Storage))
+(define (main (gpu Host-Gpu) (dom Page-Dom) (events Host-Events) (storage Host-Storage))
   (→ Unit)
   ;; A task keeps what it closed over across its waits.
   (let ((marker 17))

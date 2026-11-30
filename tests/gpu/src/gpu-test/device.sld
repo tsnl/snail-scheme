@@ -45,7 +45,7 @@
 
     ;; ---- Checks ----
 
-    (define (device-checks (gpu Gpu) (out Standard-Output) (resources Host-Resources))
+    (define (device-checks (gpu Host-Gpu) (out Standard-Output) (resources Host-Resources))
       (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (forward-material-check gpu resources)))
                     (_ (write-line out (string-append "decoded: " (texels (decoded-texels gpu)))))
@@ -84,19 +84,19 @@
 
     ;; ---- Objects ----
 
-    (define (buffer-named (gpu Gpu) (name String) (size I32) (usage (List Buffer-Usage)))
+    (define (buffer-named (gpu Host-Gpu) (name String) (size I32) (usage (List Buffer-Usage)))
       (→ Gpu-Buffer)
-      ((● gpu create-buffer) (new Buffer-Descriptor (label name) (size size) (usage usage))))
+      (create-buffer gpu (new Buffer-Descriptor (label name) (size size) (usage usage))))
 
-    (define (texture-named (gpu Gpu) (name String) (width I32) (height I32)) (→ Gpu-Texture)
-      ((● gpu create-texture) (new Texture-Descriptor
-                                (label name)
-                                (width width)
-                                (height height)
-                                (layers 1)
-                                (mips 1)
-                                (format (Rgba8-Unorm))
-                                (usage (list (Render-Attachment) (Texture-Copy-Src))))))
+    (define (texture-named (gpu Host-Gpu) (name String) (width I32) (height I32)) (→ Gpu-Texture)
+      (create-texture gpu (new Texture-Descriptor
+                            (label name)
+                            (width width)
+                            (height height)
+                            (layers 1)
+                            (mips 1)
+                            (format (Rgba8-Unorm))
+                            (usage (list (Render-Attachment) (Texture-Copy-Src))))))
 
     ;; A red texel beside a green one, as a PNG.
     (define two-texels (→ Bytes)
@@ -172,22 +172,22 @@
 
     ;; The PNG's texels as the host decodes them: the browser, or
     ;; @napi-rs/canvas on Node.
-    (define (decoded-texels (gpu Gpu)) (→ Bytes)
-      (match ((● gpu decode-image) two-texels)
+    (define (decoded-texels (gpu Host-Gpu)) (→ Bytes)
+      (match (decode-image gpu two-texels)
         ((Some image)
          (let ((readback (buffer-named gpu "image-readback" 256 (list (Map-Read) (Copy-Dst))))
-               (encoder ((● gpu create-command-encoder))))
-           ((● gpu copy-texture-to-buffer) encoder
-            (whole-texture (● image texture))
-            readback
-            0
-            256
-            2
-            1)
-           ((● gpu submit) (list ((● gpu finish) encoder)))
-           (let ((read ((● gpu read-buffer) readback 0 8)))
-             ((● gpu destroy) (Buffer-Object readback))
-             ((● gpu destroy) (Texture-Object (● image texture)))
+               (encoder (create-command-encoder gpu)))
+           (copy-texture-to-buffer gpu encoder
+                                   (whole-texture (● image texture))
+                                   readback
+                                   0
+                                   256
+                                   2
+                                   1)
+           (submit gpu (list (finish gpu encoder)))
+           (let ((read (read-buffer gpu readback 0 8)))
+             (destroy gpu (Buffer-Object readback))
+             (destroy gpu (Texture-Object (● image texture)))
              read)))
         ((None) (panic "the two texels did not decode"))))
 
@@ -222,7 +222,7 @@
                  (Parallel 2.0)
                  1.0))
 
-    (define (scene-frame (gpu Gpu) (curve Tone)) (→ Bytes)
+    (define (scene-frame (gpu Host-Gpu) (curve Tone)) (→ Bytes)
       (let* ((r (api:make-renderer gpu (None)))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (tile (shape-gltf (Tile) (list default-material) 0))
@@ -245,32 +245,34 @@
     ;; 1 to 100, squared by 64-wide workgroups, two of them, and the first
     ;; four and the last read back.
 
-    (define (squares (gpu Gpu)) (→ Bytes)
+    (define (squares (gpu Host-Gpu)) (→ Bytes)
       (let ((bytes (compute-words gpu square "square_main" 100 2)))
         (array-append (subarray bytes 0 16) (subarray bytes 396 400))))
 
-    (define (compute-words (gpu Gpu) (source String) (entry String) (count I64) (groups I32))
+    (define (compute-words (gpu Host-Gpu) (source String) (entry String) (count I64) (groups I32))
       (→ Bytes)
-      (let* ((module ((● gpu create-shader-module)
-                      (new Shader-Module-Descriptor (label entry) (code source))))
+      (let* ((module (create-shader-module gpu
+                                           (new Shader-Module-Descriptor
+                                             (label entry)
+                                             (code source))))
              (pipeline (compute-kernel gpu module entry entry))
              (size (* 4 (i64->i32 count)))
              (numbers (buffer-named gpu entry size (list (Storage) (Copy-Src) (Copy-Dst))))
              (readback (buffer-named gpu "words-readback" size (list (Map-Read) (Copy-Dst))))
              (group (kernel-group gpu pipeline 0 entry (list (Buffer-Entry 0 numbers 0 0))))
-             (encoder ((● gpu create-command-encoder))) (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu write-buffer)
-         numbers
-         0
-         (pack (shape) (map (lambda (n) (+ 1 (i64->i32 n))) (iota count))))
-        ((● gpu set-compute-pipeline) pass pipeline)
-        ((● gpu set-compute-bind-group) pass 0 group)
-        ((● gpu dispatch-workgroups) pass groups 1 1)
-        ((● gpu end-compute-pass) pass)
-        ((● gpu copy-buffer-to-buffer) encoder numbers 0 readback 0 size)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        (let ((bytes ((● gpu read-buffer) readback 0 size)))
-          (for-each (● gpu destroy)
+             (encoder (create-command-encoder gpu)) (pass (begin-compute-pass gpu encoder)))
+        (write-buffer gpu
+                      numbers
+                      0
+                      (pack (shape) (map (lambda (n) (+ 1 (i64->i32 n))) (iota count))))
+        (set-compute-pipeline gpu pass pipeline)
+        (set-compute-bind-group gpu pass 0 group)
+        (dispatch-workgroups gpu pass groups 1 1)
+        (end-compute-pass gpu pass)
+        (copy-buffer-to-buffer gpu encoder numbers 0 readback 0 size)
+        (submit gpu (list (finish gpu encoder)))
+        (let ((bytes (read-buffer gpu readback 0 size)))
+          (for-each (lambda (object) (destroy gpu object))
                     (list (Buffer-Object readback) (Buffer-Object numbers) (Bind-Group-Object group)
                           (Compute-Pipeline-Object pipeline) (Module-Object module)))
           bytes)))
@@ -288,22 +290,22 @@
 
     ;; ---- Scans, sorts and splats ----
 
-    (define (storage-buffer (gpu Gpu) (name String) (count I64)) (→ Gpu-Buffer)
+    (define (storage-buffer (gpu Host-Gpu) (name String) (count I64)) (→ Gpu-Buffer)
       (buffer-named gpu name (i64->i32 (* 4 count)) (list (Storage) (Copy-Src) (Copy-Dst))))
 
     ;; The buffer's first `count` numbers, read back.
 
-    (define (read-numbers (gpu Gpu) (buffer Gpu-Buffer) (count I64)) (→ Bytes)
+    (define (read-numbers (gpu Host-Gpu) (buffer Gpu-Buffer) (count I64)) (→ Bytes)
       (let ((readback
              (buffer-named gpu
                            "numbers-readback"
                            (i64->i32 (* 4 count))
                            (list (Map-Read) (Copy-Dst))))
-            (encoder ((● gpu create-command-encoder))))
-        ((● gpu copy-buffer-to-buffer) encoder buffer 0 readback 0 (i64->i32 (* 4 count)))
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        (let ((bytes ((● gpu read-buffer) readback 0 (i64->i32 (* 4 count)))))
-          ((● gpu destroy) (Buffer-Object readback))
+            (encoder (create-command-encoder gpu)))
+        (copy-buffer-to-buffer gpu encoder buffer 0 readback 0 (i64->i32 (* 4 count)))
+        (submit gpu (list (finish gpu encoder)))
+        (let ((bytes (read-buffer gpu readback 0 (i64->i32 (* 4 count)))))
+          (destroy gpu (Buffer-Object readback))
           bytes)))
 
     ;; Number `index` of the bytes, unsigned.
@@ -321,19 +323,19 @@
     (define (scanned-before (index I64)) (→ I64)
       (+ (* 3 (quotient index 3)) (if (= (remainder index 3) 2) 1 0)))
 
-    (define (scan-frame (gpu Gpu)) (→ String)
+    (define (scan-frame (gpu Host-Gpu)) (→ String)
       (let* ((count 300000)
              (numbers (storage-buffer gpu "scanned" count))
              (scan (make-scan gpu "test" numbers count))
-             (encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu write-buffer) numbers
-         0
-         (pack (shape)
-               (map (lambda (i) (i64->i32 (remainder i 3))) (iota count))))
+             (encoder (create-command-encoder gpu))
+             (pass (begin-compute-pass gpu encoder)))
+        (write-buffer gpu numbers
+                      0
+                      (pack (shape)
+                            (map (lambda (i) (i64->i32 (remainder i 3))) (iota count))))
         (dispatch-scan gpu pass scan)
-        ((● gpu end-compute-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
+        (end-compute-pass gpu pass)
+        (submit gpu (list (finish gpu encoder)))
         (let ((bytes (read-numbers gpu numbers count)))
           (string-append (string-join (map (lambda (index) (repr (number-at bytes index)))
                                            (list 0 1 2 3 511 512 513 262144 299999))
@@ -353,22 +355,22 @@
     (define (as-i32 (value I64)) (→ I32)
       (i64->i32 (if (>= value 2147483648) (- value 4294967296) value)))
 
-    (define (sort-frame (gpu Gpu)) (→ String)
+    (define (sort-frame (gpu Host-Gpu)) (→ String)
       (let* ((count 5000)
              (keys (storage-buffer gpu "sort-keys" count))
              (values (storage-buffer gpu "sort-values" count))
              (lane (new Sort-Lane (keys keys) (values values)))
              (sorter (make-sorter gpu "test" lane lane count 32 (None)))
-             (encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu write-buffer)
-         keys
-         0
-         (pack (shape) (map (lambda (i) (as-i32 (test-key i))) (iota count))))
-        ((● gpu write-buffer) values 0 (pack (shape) (map i64->i32 (iota count))))
+             (encoder (create-command-encoder gpu))
+             (pass (begin-compute-pass gpu encoder)))
+        (write-buffer gpu
+                      keys
+                      0
+                      (pack (shape) (map (lambda (i) (as-i32 (test-key i))) (iota count))))
+        (write-buffer gpu values 0 (pack (shape) (map i64->i32 (iota count))))
         (dispatch-sort gpu pass sorter)
-        ((● gpu end-compute-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
+        (end-compute-pass gpu pass)
+        (submit gpu (list (finish gpu encoder)))
         (sort-verdict (read-numbers gpu keys count) (read-numbers gpu values count) count)))
 
     ;; Whether each key is its value's, the keys ascend, equal keys keep their
@@ -436,26 +438,26 @@
                     16
                     16))
 
-    (define (splat-texels (gpu Gpu) (splats Splats) (target Gpu-Texture) (readback Gpu-Buffer))
+    (define (splat-texels (gpu Host-Gpu) (splats Splats) (target Gpu-Texture) (readback Gpu-Buffer))
       (→ Bytes)
-      (let ((encoder ((● gpu create-command-encoder))))
-        (let ((pass ((● gpu begin-compute-pass) encoder)))
+      (let ((encoder (create-command-encoder gpu)))
+        (let ((pass (begin-compute-pass gpu encoder)))
           (sort-splats gpu pass splats splats-camera)
-          ((● gpu end-compute-pass) pass))
-        (let ((pass ((● gpu begin-render-pass) encoder (cleared (view-of gpu target 1) black))))
+          (end-compute-pass gpu pass))
+        (let ((pass (begin-render-pass gpu encoder (cleared (view-of gpu target 1) black))))
           (draw-splats gpu pass splats)
-          ((● gpu end-pass) pass))
+          (end-pass gpu pass))
         (four-texels gpu encoder target readback)))
 
     ;; The four texels the splat checks read, once the encoder is submitted.
-    (define (four-texels (gpu Gpu)
+    (define (four-texels (gpu Host-Gpu)
                          (encoder Gpu-Command-Encoder)
                          (target Gpu-Texture)
                          (readback Gpu-Buffer))
       (→ Bytes)
-      ((● gpu copy-texture-to-buffer) encoder (whole-texture target) readback 0 256 16 16)
-      ((● gpu submit) (list ((● gpu finish) encoder)))
-      (let ((bytes ((● gpu read-buffer) readback 0 4096)))
+      (copy-texture-to-buffer gpu encoder (whole-texture target) readback 0 256 16 16)
+      (submit gpu (list (finish gpu encoder)))
+      (let ((bytes (read-buffer gpu readback 0 4096)))
         (array-concatenate (map (lambda (texel)
                                   (subarray bytes
                                             (+ (* 256 (● texel second)) (* 4 (● texel first)))
@@ -466,7 +468,7 @@
                                       (Pair 12 8)
                                       (Pair 8 4))))))
 
-    (define (three-splats (gpu Gpu)) (→ Splats)
+    (define (three-splats (gpu Host-Gpu)) (→ Splats)
       ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
       ;; final partial group changes the green and blue pixels.
       (let ((splats (make-splats gpu "test" (Rgba8-Unorm) 258 3)))
@@ -481,12 +483,12 @@
 
     ;; Each frame drawn by `draw`, under the transforms, then with the red
     ;; one's turned.
-    (define (posed-frames (gpu Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
+    (define (posed-frames (gpu Host-Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
       (let ((level (draw)))
         (write-transforms gpu splats (list quarter-turn))
         (Pair level (draw))))
 
-    (define (splat-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
+    (define (splat-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
       (let ((splats (three-splats gpu))
             (target (texture-named gpu "splats" 16 16))
             (readback (buffer-named gpu "splats-readback" 4096 (list (Map-Read) (Copy-Dst)))))
@@ -494,7 +496,7 @@
 
     ;; The same, drawn by the training renderer.
 
-    (define (viewed-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
+    (define (viewed-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
       (let* ((splats (three-splats gpu))
              (view (make-splat-view gpu splats (Rgba8-Unorm) 16 16 64))
              (target (texture-named gpu "viewed" 16 16))
@@ -504,16 +506,19 @@
         (release-splat-view gpu view)
         frames))
 
-    (define (viewed-texels (gpu Gpu) (view Splat-View) (target Gpu-Texture) (readback Gpu-Buffer))
+    (define (viewed-texels (gpu Host-Gpu)
+                           (view Splat-View)
+                           (target Gpu-Texture)
+                           (readback Gpu-Buffer))
       (→ Bytes)
-      (let ((encoder ((● gpu create-command-encoder))))
+      (let ((encoder (create-command-encoder gpu)))
         (write-view-camera gpu view splats-camera)
-        (let ((pass ((● gpu begin-compute-pass) encoder)))
+        (let ((pass (begin-compute-pass gpu encoder)))
           (encode-splat-view gpu pass view)
-          ((● gpu end-compute-pass) pass))
-        (let ((pass ((● gpu begin-render-pass) encoder (cleared (view-of gpu target 1) black))))
+          (end-compute-pass gpu pass))
+        (let ((pass (begin-render-pass gpu encoder (cleared (view-of gpu target 1) black))))
           (present-splat-view gpu pass view)
-          ((● gpu end-pass) pass))
+          (end-pass gpu pass))
         (four-texels gpu encoder target readback)))
 
     ;; ---- Timestamps ----
@@ -521,21 +526,21 @@
     ;; A render pass that clears a texture, timed as it begins and as it
     ;; ends. A time on the device need only be plausible here: at least
     ;; none and under a second.
-    (define (timed-pass (gpu Gpu)) (→ String)
+    (define (timed-pass (gpu Host-Gpu)) (→ String)
       (let* ((target (texture-named gpu "timed" 4 4))
              (queries
-              ((● gpu create-query-set) (new Query-Set-Descriptor (label "timed") (count 2))))
-             (encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-timed-render-pass) encoder
-                    (cleared (view-of gpu target 1) red)
-                    (new Timestamp-Writes
-                      (query-set queries)
-                      (beginning 0)
-                      (end 1)))))
-        ((● gpu end-pass) pass)
+              (create-query-set gpu (new Query-Set-Descriptor (label "timed") (count 2))))
+             (encoder (create-command-encoder gpu))
+             (pass (begin-timed-render-pass gpu encoder
+                                            (cleared (view-of gpu target 1) red)
+                                            (new Timestamp-Writes
+                                              (query-set queries)
+                                              (beginning 0)
+                                              (end 1)))))
+        (end-pass gpu pass)
         (let ((seconds (elapsed-seconds (submit-timed gpu encoder queries 2) 0 1)))
-          ((● gpu destroy) (Query-Set-Object queries))
-          ((● gpu destroy) (Texture-Object target))
+          (destroy gpu (Query-Set-Object queries))
+          (destroy gpu (Texture-Object target))
           (if (and (>= seconds 0.0) (< seconds 1.0))
               "a render pass between 0 and 1 seconds"
               (f64->string seconds)))))

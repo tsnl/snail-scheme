@@ -26,7 +26,7 @@
   (import
    (snail core base)
    (only (snail shell resource) Resource Host-Resources read-resource)
-   (only (snail shell gpu) Gpu Image Texture-Object)
+   (only (snail shell gpu) Host-Gpu Image Texture-Object decode-image destroy)
    (snail shell graphics splat-train)
    (only (apps train trainer) Scene make-scene Options))
   (begin
@@ -98,7 +98,7 @@
     ;; name, every eighth held out, and its sparse points. The first
     ;; photograph is decoded for the size they share, which the camera is
     ;; scaled to.
-    (define (dataset-scene (gpu Gpu) (dataset Dataset)) (→ Scene)
+    (define (dataset-scene (gpu Host-Gpu) (dataset Dataset)) (→ Scene)
       (let* ((sparse (lambda (file) ((● dataset read) (string-append "sparse/0/" file))))
              (camera (list-ref (parsed (read-cameras (sparse "cameras.bin"))) 0))
              (images (list-sort (lambda (a b) (< (● a name) (● b name)))
@@ -106,7 +106,7 @@
              (points (parsed (read-points (sparse "points3D.bin"))))
              (first (dataset-photograph gpu dataset (list-ref images 0)))
              (held? (lambda (k) (= (remainder k 8) 0))))
-        ((● gpu destroy) (Texture-Object (● first texture)))
+        (destroy gpu (Texture-Object (● first texture)))
         (make-scene (camera-sized camera (i32->i64 (● first width)) (i32->i64 (● first height)))
                     (filter-indexed (lambda (k) (not (held? k))) images)
                     (filter-indexed held? images)
@@ -122,9 +122,9 @@
            (filter (lambda (pair) (keep (● pair first))) (zip (iota (length items)) items))))
 
     ;; An image's photograph, read and decoded onto the device.
-    (define (dataset-photograph (gpu Gpu) (dataset Dataset) (image Colmap-Image)) (→ Image)
+    (define (dataset-photograph (gpu Host-Gpu) (dataset Dataset) (image Colmap-Image)) (→ Image)
       (let ((path (string-append (● dataset photographs) "/" (● image name))))
-        (match ((● gpu decode-image) ((● dataset read) path))
+        (match (decode-image gpu ((● dataset read) path))
           ((Some photo) photo)
           ((None) (panic (string-append path " is no image the host decodes"))))))
 

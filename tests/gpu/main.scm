@@ -33,51 +33,51 @@
 
 (define shader (→ String) (string-append (declarations paint-shape) paint))
 
-(define (pipeline-for (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
+(define (pipeline-for (gpu Host-Gpu) (module Gpu-Shader-Module) (format Texture-Format))
   (→ Gpu-Render-Pipeline)
-  ((● gpu create-render-pipeline)
-   (new Render-Pipeline-Descriptor
-     (label "test")
-     (module module)
-     (vertex-entry "vertex_main")
-     (buffers (Nil))
-     (fragment (Some (new Fragment-State
-                       (entry "fragment_main")
-                       (targets (list (Some (new Color-Target
-                                              (format format)
-                                              (blend (None)))))))))
-     (topology (Triangle-List))
-     (cull (Cull-None))
-     (depth (None)))))
+  (create-render-pipeline gpu
+                          (new Render-Pipeline-Descriptor
+                            (label "test")
+                            (module module)
+                            (vertex-entry "vertex_main")
+                            (buffers (Nil))
+                            (fragment (Some (new Fragment-State
+                                              (entry "fragment_main")
+                                              (targets (list (Some (new Color-Target
+                                                                     (format format)
+                                                                     (blend (None)))))))))
+                            (topology (Triangle-List))
+                            (cull (Cull-None))
+                            (depth (None)))))
 
-(define (group-for (gpu Gpu) (pipeline Gpu-Render-Pipeline) (color Gpu-Buffer))
+(define (group-for (gpu Host-Gpu) (pipeline Gpu-Render-Pipeline) (color Gpu-Buffer))
   (→ Gpu-Bind-Group)
-  ((● gpu create-bind-group) (new Bind-Group-Descriptor
-                               (label "test")
-                               (pipeline (Render-Pipeline pipeline))
-                               (group 0)
-                               (entries (list (Buffer-Entry 0 color 0 0))))))
+  (create-bind-group gpu (new Bind-Group-Descriptor
+                           (label "test")
+                           (pipeline (Render-Pipeline pipeline))
+                           (group 0)
+                           (entries (list (Buffer-Entry 0 color 0 0))))))
 
-(define (fill (gpu Gpu) (encoder Gpu-Command-Encoder)
+(define (fill (gpu Host-Gpu) (encoder Gpu-Command-Encoder)
               (view Gpu-Texture-View)
               (pipeline Gpu-Render-Pipeline)
               (group Gpu-Bind-Group))
   (→ Unit)
-  (let ((pass ((● gpu begin-render-pass) encoder
-               (new Render-Pass-Descriptor
-                 (colors (list (Some (new Color-Attachment (resolve (None))
-                                          (view view)
-                                          (load (Clear (new Color
-                                                         (red 0.0)
-                                                         (green 0.0)
-                                                         (blue 1.0)
-                                                         (alpha 1.0))))
-                                          (store #t)))))
-                 (depth (None))))))
-    ((● gpu set-pipeline) pass pipeline)
-    ((● gpu set-bind-group) pass 0 group)
-    ((● gpu draw) pass 3 1 0 0)
-    ((● gpu end-pass) pass)))
+  (let ((pass (begin-render-pass gpu encoder
+                                 (new Render-Pass-Descriptor
+                                   (colors (list (Some (new Color-Attachment (resolve (None))
+                                                            (view view)
+                                                            (load (Clear (new Color
+                                                                           (red 0.0)
+                                                                           (green 0.0)
+                                                                           (blue 1.0)
+                                                                           (alpha 1.0))))
+                                                            (store #t)))))
+                                   (depth (None))))))
+    (set-pipeline gpu pass pipeline)
+    (set-bind-group gpu pass 0 group)
+    (draw gpu pass 3 1 0 0)
+    (end-pass gpu pass)))
 
 ;; What the first frame makes and the second uses again: the texture, the
 ;; image, the paint's uniform, a buffer to read back into, and a pipeline
@@ -92,23 +92,23 @@
    (onscreen Gpu-Render-Pipeline)
    (onscreen-group Gpu-Bind-Group)))
 
-(define (painting (gpu Gpu) (info Device-Info)) (→ Painting)
+(define (painting (gpu Host-Gpu) (info Device-Info)) (→ Painting)
   (let* ((module
-          ((● gpu create-shader-module)
-           (new Shader-Module-Descriptor (label "test") (code shader))))
+          (create-shader-module gpu
+                                (new Shader-Module-Descriptor (label "test") (code shader))))
          (target (texture-named gpu "target" 4 4))
          (color (buffer-named gpu "paint" 16 (list (Uniform) (Copy-Dst))))
          (offscreen (pipeline-for gpu module (Rgba8-Unorm)))
          (onscreen (pipeline-for gpu module (● info format))))
-    ((● gpu write-buffer) color
-     0
-     (pod-bytes paint-shape
-                (new Paint-Uniform
-                  (color (new Vec4f (x 1.0) (y 0.0) (z 0.0) (w 1.0))))))
+    (write-buffer gpu color
+                  0
+                  (pod-bytes paint-shape
+                             (new Paint-Uniform
+                               (color (new Vec4f (x 1.0) (y 0.0) (z 0.0) (w 1.0))))))
     (new Painting
       (target target)
       (target-view (view-of gpu target 1))
-      (image (match ((● gpu decode-image) two-texels)
+      (image (match (decode-image gpu two-texels)
                ((Some image) image)
                ((None) (panic "the two texels did not decode"))))
       (readback (buffer-named gpu "readback" 1280 (list (Map-Read) (Copy-Dst))))
@@ -120,25 +120,25 @@
 ;; The texels of the texture's first row and the image's, each row copied
 ;; at 256 bytes, the alignment a copy into a buffer needs.
 
-(define (frame (gpu Gpu) (p Painting)) (→ (Pair Bytes Bytes))
-  (let ((encoder ((● gpu create-command-encoder))) (readback (● p readback)))
+(define (frame (gpu Host-Gpu) (p Painting)) (→ (Pair Bytes Bytes))
+  (let ((encoder (create-command-encoder gpu)) (readback (● p readback)))
     (fill gpu encoder (● p target-view) (● p offscreen) (● p offscreen-group))
     (fill gpu
           encoder
-          (view-of gpu (● ((● gpu current-texture)) texture) 1)
+          (view-of gpu (● (current-texture gpu) texture) 1)
           (● p onscreen)
           (● p onscreen-group))
-    ((● gpu copy-texture-to-buffer) encoder (whole-texture (● p target)) readback 0 256 4 4)
-    ((● gpu copy-texture-to-buffer)
-     encoder
-     (whole-texture (● p image texture))
-     readback
-     1024
-     256
-     2
-     1)
-    ((● gpu submit) (list ((● gpu finish) encoder)))
-    (Pair ((● gpu read-buffer) readback 0 16) ((● gpu read-buffer) readback 1024 8))))
+    (copy-texture-to-buffer gpu encoder (whole-texture (● p target)) readback 0 256 4 4)
+    (copy-texture-to-buffer gpu
+                            encoder
+                            (whole-texture (● p image texture))
+                            readback
+                            1024
+                            256
+                            2
+                            1)
+    (submit gpu (list (finish gpu encoder)))
+    (Pair (read-buffer gpu readback 0 16) (read-buffer gpu readback 1024 8))))
 
 ;; The two texels composed into an atlas with red swapped for blue: blue
 ;; on the left, green on the right.
@@ -159,10 +159,10 @@
                       (swaps (list (Pair 16711680 255)))))))))
 
 ;; The picture as a PNG data URL, read back from the atlas.
-(define (picture-url (gpu Gpu)) (→ String)
-  (let* ((encoder ((● gpu create-command-encoder)))
+(define (picture-url (gpu Host-Gpu)) (→ String)
+  (let* ((encoder (create-command-encoder gpu))
          (atlas (atlas-pictures gpu (make-atlas gpu "test" 16 1) encoder (list two-texel-picture))))
-    ((● gpu submit) (list ((● gpu finish) encoder)))
+    (submit gpu (list (finish gpu encoder)))
     (atlas-url gpu atlas 1 (new Rect (x 0) (y 0) (width 2) (height 1)))))
 
 ;; ---- Files and waits ----
@@ -181,12 +181,12 @@
                    ((Err message) message))))
 
 (define (main (resources Host-Resources)
-              (gpu Gpu)
+              (gpu Host-Gpu)
               (fetch Page-Fetch)
               (events Host-Events)
               (out Standard-Output))
   (→ (Result Unit Io-Error))
-  (result-let* ((_ (let* ((info ((● gpu request-device))) (p (painting gpu info)))
+  (result-let* ((_ (let* ((info (request-device gpu)) (p (painting gpu info)))
                      (result-let* ((_ (write-line out
                                                   (string-append "format: "
                                                                  (texture-format-name
@@ -210,7 +210,7 @@
                        (ok-or-panic (device-checks gpu out resources))
                        (ok-or-panic (tensor-checks gpu out))
                        (ok-or-panic (splat-checks gpu out))
-                       ((● gpu work-done))
+                       (work-done gpu)
                        (result-let* ((_
                                       (write-line out (string-append "fetched: " (fetched fetch)))))
                          (report-ready events)
