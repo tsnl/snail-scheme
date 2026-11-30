@@ -51,10 +51,12 @@ export const tensorLines = [
 ];
 
 // Halves, which Node's device computes and a page's may not: each
-// operation on them, and products of them in each blocking.
+// operation on them, products of them in each blocking, and a line fitted
+// through them with its loss scaled.
 export const halfLines = [
   'halves: 26 sinks agree',
   'half matmul: 6 sinks agree in each blocking and as swept',
+  'scaled fit: from above 1 to below 1e-3, some steps skipped',
 ];
 
 export const splatLines = [

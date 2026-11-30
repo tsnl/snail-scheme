@@ -291,8 +291,11 @@
     ;; past where e^2x overflows a float, and erf, in floats; a gradient
     ;; through halves; and products of halves in each blocking.
     (define (half-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
-      (result-let* ((_ (write-line out (string-append "halves: " (half-agreement gpu)))))
-        (write-line out (string-append "half matmul: " (blockings-agreement gpu (half-products))))))
+      (result-let* ((_ (write-line out (string-append "halves: " (half-agreement gpu))))
+                    (_ (write-line out
+                                   (string-append "half matmul: "
+                                                  (blockings-agreement gpu (half-products))))))
+        (write-line out (string-append "scaled fit: " (scaled-fit gpu)))))
 
     (define (half-params) (→ (List View))
       (list (param "x" (list 64 48) (Float))
@@ -367,6 +370,51 @@
                       (matmul (half "batched" (list 3 40 33) 3) (half "shared" (list 33 64) 4))
                       (matmul (half "s1" (list 5 3) 11) (half "s2" (list 3 4) 12)))
                 (grad (sum-all (convert (square (matmul z w)) (Float))) (list z w)))))
+
+    ;; A line fitted through halves with its loss scaled, from 2^16, which
+    ;; doubles every 50 good steps until the gradients overflow halves: the
+    ;; loss falls as in floats, some steps are skipped, and none of them
+    ;; leaves an infinity in the params.
+    (define (scaled-fit (gpu Host-Gpu)) (→ String)
+      (let* ((x (param "points" (list 256 3) (Float)))
+             (y (param "targets" (list 256 1) (Float)))
+             (w (param "w" (list 3 1) (Float)))
+             (b (param "b" (list 1) (Float)))
+             (half (lambda (v) (convert v (Half))))
+             (predicted (convert (+ (matmul (half x) (half w)) (half b)) (Float)))
+             (loss (mean (square (- predicted y))))
+             (scaling (new Loss-Scaling (prefix "scale") (initial 65536.0) (interval 50)))
+             (grads (grad (scaled-loss scaling loss) (list w b)))
+             (trained (lambda (p g) (new Trained (param p) (grad g) (rate (scalar 0.05)))))
+             (step (scaled-adam-updates "adam"
+                                        (adam 0.9 0.999 1e-8)
+                                        scaling
+                                        (list (trained w (list-ref grads 0))
+                                              (trained b (list-ref grads 1)))))
+             (program (lower gpu "scaled fit" (list loss (● step skipped)) (● step updates)))
+             (points (wave (* 256 3) 1.0))
+             (value
+              (lambda (k etype) (array-ref (bytes->values (read-sink gpu program k) etype) 0))))
+        (write-param gpu program "points" (values->bytes points (Float)))
+        (write-param gpu program
+                     "targets"
+                     (values->bytes (array-generate 256 (lambda (i) (target points i))) (Float)))
+        (run-program gpu program)
+        (let* ((first-loss (value 0 (Float)))
+               (skips (fold-left (lambda (count _)
+                                   (run-program gpu program)
+                                   (+ count (f64->i64 (value 1 (Unsigned)))))
+                                 0
+                                 (iota 1000)))
+               (last-loss (value 0 (Float))))
+          (release-program gpu program)
+          (string-append (if (> first-loss 1.0) "from above 1" "from below 1")
+                         (if (< last-loss 0.001)
+                             " to below 1e-3"
+                             (string-append " to " (f64->string last-loss)))
+                         (if (and (> skips 0) (< skips 100))
+                             ", some steps skipped"
+                             (string-append ", " (repr skips) " steps skipped"))))))
 
     ;; ---- Profiling ----
 
