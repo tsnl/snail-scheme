@@ -102,6 +102,7 @@
          create-query-set
          create-shader-module
          destroy
+         device-features
          dispatch-workgroups
          end-compute-pass
          finish
@@ -626,6 +627,7 @@
           ((Prefix-Sum) (scan-steps gpu b n))
           ((Compact) (generated gpu b n (compact-code n) (tiles (element-count (arg 0)) 256)))
           ((Custom-Kind c) (custom-steps gpu b n c))
+          ((Matrix-Product half) (product-steps gpu b n half))
           (_ (if (every? (lambda (p) (member? 0 (● p shape))) (● n ports))
                  b
                  (generated gpu b n (thread-code n) (tiles (threads n) 256)))))))
@@ -788,6 +790,360 @@
       (match value
         ((Some _) #t)
         ((None) #f)))
+
+    ;; ---- Matrix products ----
+
+    ;; A matrix product's operands are packed into dense scratch first,
+    ;; each matrix padded with zeros to whole blocks: rows and columns to
+    ;; multiples of 64, and k to a multiple of 16. Packing reads a view of
+    ;; any accessor, transposed, broadcast or offset, in one place, so the
+    ;; product reads whole blocks with no bound to check, for one pass over
+    ;; each operand, little beside the product. An operand broadcast on
+    ;; every leading axis is packed once, and every batch reads it. The
+    ;; product writes the port itself when its matrices are whole blocks,
+    ;; and otherwise scratch, which is cropped into the port.
+    ;;
+    ;; The product is computed a block of 64 x 64 at a time. On a device
+    ;; with cooperative matrices of halves summed in floats, 16 x 16 or 8 x
+    ;; 8, a product of halves is packed as halves, and one subgroup
+    ;; computes each block as cooperative matrices of the larger side the
+    ;; device has, multiplied and added a side along k at a time: of 16 x
+    ;; 16, 4 x 4 of them, 146 TFLOPS of 4096 x 4096 x 4096 on an RTX 5090,
+    ;; 70% of its 209.5; lavapipe, which CI runs on, has only 8 x 8. Anywhere else a workgroup of 256 threads computes
+    ;; each block through workgroup memory, 4 x 4 a thread, 16 along k at
+    ;; a time: 25 TFLOPS of the same product in floats there. A product of
+    ;; halves on that path packs the halves' values as floats, so both
+    ;; paths multiply the same values and differ only in the order of the
+    ;; sums.
+
+    ;; The side of the cooperative matrices of halves summed in floats the
+    ;; device has, the larger where it has both, if it has them and halves
+    ;; in shaders.
+    (define (cooperative-side (gpu G)) (→ (Option I64)) (∀ (G)) (⊨ (Gpu G))
+      (let* ((features (device-features gpu))
+             (has (lambda (side)
+                    (member? (string-append "wgpu-cooperative-matrix-"
+                                            (repr side) "x" (repr side) "x" (repr side) "-f16-f32")
+                             features))))
+        (cond ((not (member? "shader-f16" features)) (None))
+              ((has 16) (Some 16))
+              ((has 8) (Some 8))
+              (else (None)))))
+
+    (define (some-side? (side (Option I64))) (→ Bool)
+      (match side
+        ((Some _) #t)
+        ((None) #f)))
+
+    (define (padded (n I64) (block I64)) (→ I64)
+      (* block (quotient (+ n (- block 1)) block)))
+
+    ;; Whether a view differs from batch to batch: whether any leading axis
+    ;; has a pitch.
+    (define (batch-varies? (v View)) (→ Bool)
+      (let ((pitch (● v accessor pitch)))
+        (any? (lambda (p) (not (= p 0))) (take pitch (- (length pitch) 2)))))
+
+    (define (batches-of (v View)) (→ I64)
+      (let ((shape (shape-of v)))
+        (if (batch-varies? v) (product (take shape (- (length shape) 2))) 1)))
+
+    ;; Both operands packed, the product, and the crop, the scratch then
+    ;; back in the pool.
+    (define (product-steps (gpu G) (b Build) (n Node) (half Bool)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (let* ((a (list-ref (● n args) 0))
+             (w (list-ref (● n args) 1))
+             (shape (● (port-of n default-port) shape))
+             (r (length shape))
+             (batches (product (take shape (- r 2))))
+             (m (list-ref shape (- r 2)))
+             (k (list-ref (shape-of a) (- r 1)))
+             (c (list-ref shape (- r 1)))
+             (mp (padded m 64))
+             (kp (padded k 16))
+             (cp (padded c 64))
+             (side (if half (cooperative-side gpu) (None)))
+             (halves (some-side? side))
+             (width (if halves 2 4))
+             (left-size (* width (* (batches-of a) (* mp kp))))
+             (right-size (* width (* (batches-of w) (* kp cp))))
+             (left (taken gpu b "product/left" left-size))
+             (right (taken gpu (● left first) "product/right" right-size))
+             (packed (packed-into gpu
+                                  (packed-into gpu
+                                               (● right first)
+                                               a
+                                               (● left second)
+                                               half
+                                               halves
+                                               mp
+                                               kp)
+                                  w
+                                  (● right second)
+                                  half
+                                  halves
+                                  kp
+                                  cp))
+             (whole (and (= m mp) (= c cp)))
+             (out-size (* 4 (* batches (* mp cp))))
+             (out (if whole
+                      (Pair packed (buffer-of b n default-port))
+                      (taken gpu packed "product/out" out-size)))
+             (strides (list (if (batch-varies? a) (* mp kp) 0) (if (batch-varies? w) (* kp cp) 0)))
+             (code (match side
+                     ((Some side) (cooperative-code batches mp kp cp strides side))
+                     ((None) (block-code batches mp kp cp strides))))
+             (multiplied (dispatched gpu (● out first)
+                                     code
+                                     "main"
+                                     (list (Pair 0 (● left second))
+                                           (Pair 1 (● right second))
+                                           (Pair 2 (● out second)))
+                                     (* batches (* (quotient mp 64) (quotient cp 64)))))
+             (done (if whole
+                       multiplied
+                       (given-back (dispatched gpu multiplied
+                                               (crop-code batches m c mp cp)
+                                               "main"
+                                               (list (Pair 0 (● out second))
+                                                     (Pair 1 (buffer-of b n default-port)))
+                                               (tiles (* batches (* m c)) 256))
+                                   out-size
+                                   (● out second)))))
+        (given-back (given-back done left-size (● left second)) right-size (● right second))))
+
+    ;; A view's matrices packed into `into`, `rows` by `columns` each, the
+    ;; rest zeros: as floats, rounded to halves when `half`, or as halves,
+    ;; two a word.
+    (define (packed-into (gpu G) (b Build)
+                         (v View)
+                         (into Gpu-Buffer)
+                         (half Bool)
+                         (halves Bool)
+                         (rows I64)
+                         (columns I64))
+      (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (dispatched gpu b
+                  (pack-code v half halves rows columns)
+                  "main"
+                  (if (fill? v)
+                      (list (Pair 1 into))
+                      (list (Pair 0 (view-buffer b v)) (Pair 1 into)))
+                  (tiles (* (batches-of v) (* rows (if halves (quotient columns 2) columns))) 256)))
+
+    ;; A thread a word: its matrix, row and column, the view's element
+    ;; there if it has one.
+    (define (pack-code (v View) (half Bool) (halves Bool) (rows I64) (columns I64)) (→ String)
+      (let* ((shape (shape-of v))
+             (r (length shape))
+             (lead (take shape (- r 2)))
+             (units (if halves (quotient columns 2) columns))
+             (count (* (batches-of v) (* rows units)))
+             (batch (if (batch-varies? v) (indices "bt" lead) (map (lambda (_) "0u") lead)))
+             (element
+                 (lambda (column)
+                   (let ((at (address (● v accessor) (append batch (list "row" column)))))
+                     (string-append "select(0.0f, "
+                                    (match (● v node kind)
+                                      ((Fill value) (literal (Float) value))
+                                      (_ (string-append "a0[" at "]")))
+                                    ", row < " (u (list-ref shape (- r 2)))
+                                    " && " column " < " (u (list-ref shape (- r 1))) ")"))))
+             (value (lambda (column) (if (and half (not halves))
+                                         (half-text (element column))
+                                         (element column)))))
+        (thread-kernel
+         (string-append (if (fill? v) "" (storage 0 "a0" "read" "f32"))
+                        (storage 1 "out" "read_write" (if halves "u32" "f32")))
+         count
+         (string-append "  let bt = i / " (u (* rows units)) ";\n"
+                        "  let row = (i / " (u units) ") % " (u rows) ";\n"
+                        "  let unit = i % " (u units) ";\n"
+                        (if halves
+                            (string-append "  out[i] = pack2x16float(vec2f("
+                                           (clamped (value "(2u * unit)"))
+                                           ", "
+                                           (clamped (value "(2u * unit + 1u)"))
+                                           "));\n")
+                            (string-append "  out[i] = " (value "unit") ";\n"))))))
+
+    ;; A float rounded to the nearest half and kept a float, saturating at
+    ;; the largest half, 65504, as `Half-Round` does.
+    (define (half-text (x String)) (→ String)
+      (string-append "unpack2x16float(pack2x16float(vec2f(" (clamped x) ", 0.0f))).x"))
+
+    (define (clamped (x String)) (→ String)
+      (string-append "clamp(" x ", -65504.0f, 65504.0f)"))
+
+    ;; The block a workgroup computes: its batch, and its first row and
+    ;; column; then the base of each operand's matrix and of the output's.
+    (define (block-header (batches I64) (mp I64) (cp I64) (strides (List I64))) (→ String)
+      (let ((per (* (quotient mp 64) (quotient cp 64))))
+        (string-append
+         "  let block = wid.y * nwg.x + wid.x;\n"
+         "  if (block >= " (u (* batches per)) ") { return; }\n"
+         "  let batch = block / " (u per) ";\n"
+         "  let row0 = ((block % " (u per) ") / " (u (quotient cp 64)) ") * 64u;\n"
+         "  let col0 = ((block % " (u per) ") % " (u (quotient cp 64)) ") * 64u;\n"
+         "  let abase = batch * " (u (list-ref strides 0)) ";\n"
+         "  let bbase = batch * " (u (list-ref strides 1)) ";\n"
+         "  let obase = batch * " (u (* mp cp)) ";\n")))
+
+    (define (product-bindings (element String)) (→ String)
+      (string-append (storage 0 "a" "read" element)
+                     (storage 1 "b" "read" element)
+                     (storage 2 "out" "read_write" "f32")))
+
+    ;; A workgroup a block: each of its 256 threads 4 x 4 of it, from
+    ;; slices of 64 x 16 of a and 16 x 64 of b in workgroup memory, a's
+    ;; transposed so that a thread reads its four rows' values together.
+    (define (block-code (batches I64) (mp I64) (kp I64) (cp I64) (strides (List I64))) (→ String)
+      (let ((four (iota 4)))
+        (string-append
+         (product-bindings "f32")
+         "var<workgroup> ta: array<f32, 1024>;\n"
+         "var<workgroup> tb: array<f32, 1024>;\n"
+         "@compute @workgroup_size(256)\n"
+         "fn main(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nwg: vec3u,\n"
+         "        @builtin(local_invocation_index) t: u32) {\n"
+         (block-header batches mp cp strides)
+         "  let tr = (t / 16u) * 4u;\n"
+         "  let tc = (t % 16u) * 4u;\n"
+         (string-concatenate
+          (map (lambda (i) (string-append "  var c" (repr i) " = vec4f();\n")) four))
+         "  for (var k0 = 0u; k0 < " (u kp) "; k0 += 16u) {\n"
+         "    for (var q = 0u; q < 4u; q++) {\n"
+         "      let e = t + q * 256u;\n"
+         "      ta[(e % 16u) * 64u + e / 16u] = a[abase + (row0 + e / 16u) * "
+         (u kp)
+         " + k0 + e % 16u];\n"
+         "      tb[e] = b[bbase + (k0 + e / 64u) * " (u cp) " + col0 + e % 64u];\n"
+         "    }\n"
+         "    workgroupBarrier();\n"
+         "    for (var kk = 0u; kk < 16u; kk++) {\n"
+         "      let x = vec4f(ta[kk * 64u + tr], ta[kk * 64u + tr + 1u], ta[kk * 64u + tr + 2u], ta[kk * 64u + tr + 3u]);\n"
+         "      let y = vec4f(tb[kk * 64u + tc], tb[kk * 64u + tc + 1u], tb[kk * 64u + tc + 2u], tb[kk * 64u + tc + 3u]);\n"
+         (string-concatenate
+          (map (lambda (i)
+                 (string-append "      c"
+                                (repr i)
+                                " = fma(vec4f(x["
+                                (repr i)
+                                "]), y, c"
+                                (repr i)
+                                ");\n"))
+               four))
+         "    }\n"
+         "    workgroupBarrier();\n"
+         "  }\n"
+         (string-concatenate
+          (map (lambda (i)
+                 (string-concatenate
+                  (map (lambda (j)
+                         (string-append "  out[obase + (row0 + tr + " (u i) ") * " (u cp)
+                                        " + col0 + tc + "
+                                        (u j)
+                                        "] = c"
+                                        (repr i)
+                                        "["
+                                        (repr j)
+                                        "];\n"))
+                       four)))
+               four))
+         "}\n")))
+
+    ;; A subgroup a block: cooperative matrices of floats, `side` square,
+    ;; each step of `side` along k loading a column of tiles of a and a row
+    ;; of b, halves, and multiplying and adding each pair. A workgroup is
+    ;; one subgroup of up to 32 invocations, as NVIDIA's, Intel's and
+    ;; lavapipe's are; where a subgroup is smaller, each computes the same
+    ;; block.
+    (define (cooperative-code (batches I64)
+                              (mp I64)
+                              (kp I64)
+                              (cp I64)
+                              (strides (List I64))
+                              (side I64))
+      (→ String)
+      (let* ((sides (iota (quotient 64 side)))
+             (matrix (lambda (role element)
+                       (string-append "coop_mat"
+                                      (repr side)
+                                      "x"
+                                      (repr side)
+                                      "<"
+                                      element
+                                      ", "
+                                      role
+                                      ">")))
+             (tile (lambda (i j) (string-append "c" (repr i) "_" (repr j))))
+             (pairs (concatenate (map (lambda (i) (map (lambda (j) (Pair i j)) sides)) sides))))
+        (string-append
+         "enable f16;\n"
+         "enable wgpu_cooperative_matrix;\n"
+         (product-bindings "f16")
+         "@compute @workgroup_size(32)\n"
+         "fn main(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nwg: vec3u) {\n"
+         (block-header batches mp cp strides)
+         (string-concatenate (map (lambda (p)
+                                    (string-append "  var " (tile (● p first) (● p second))
+                                                   " = " (matrix "C" "f32") "();\n")) pairs))
+         "  for (var k = 0u; k < " (u kp) "; k += " (u side) ") {\n"
+         (string-concatenate (map (lambda (i)
+                                    (string-append "    let a"
+                                                   (repr i)
+                                                   " = coopLoadT<"
+                                                   (matrix "A" "f16")
+                                                   ">(&a[abase + (row0 + "
+                                                   (u (* side i))
+                                                   ") * "
+                                                   (u kp)
+                                                   " + k], "
+                                                   (u kp) ");\n")) sides))
+         (string-concatenate (map (lambda (j)
+                                    (string-append "    let b"
+                                                   (repr j)
+                                                   " = coopLoadT<"
+                                                   (matrix "B" "f16")
+                                                   ">(&b[bbase + k * "
+                                                   (u cp)
+                                                   " + col0 + "
+                                                   (u (* side j))
+                                                   "], "
+                                                   (u cp) ");\n")) sides))
+         (string-concatenate (map (lambda (p)
+                                    (let ((name (tile (● p first) (● p second))))
+                                      (string-append "    "
+                                                     name
+                                                     " = coopMultiplyAdd(a"
+                                                     (repr (● p first))
+                                                     ", b" (repr (● p second)) ", " name ");\n")))
+                                  pairs))
+         "  }\n"
+         (string-concatenate (map (lambda (p)
+                                    (string-append "  coopStoreT(" (tile (● p first) (● p second))
+                                                   ", &out[obase + (row0 + "
+                                                   (u (* side (● p first)))
+                                                   ") * "
+                                                   (u cp)
+                                                   " + col0 + "
+                                                   (u (* side (● p second)))
+                                                   "], "
+                                                   (u cp)
+                                                   ");\n"))
+                                  pairs))
+         "}\n")))
+
+    ;; The product's matrices, padded, into the port's, a thread an
+    ;; element.
+    (define (crop-code (batches I64) (m I64) (c I64) (mp I64) (cp I64)) (→ String)
+      (thread-kernel (string-append (storage 0 "a0" "read" "f32")
+                                    (storage 1 "out" "read_write" "f32"))
+                     (* batches (* m c))
+                     (string-append "  let bt = i / " (u (* m c)) ";\n"
+                                    "  let row = (i / " (u c) ") % " (u m) ";\n"
+                                    "  out[i] = a0[bt * " (u (* mp cp)) " + row * " (u cp)
+                                    " + i % " (u c) "];\n")))
 
     ;; ---- Sinks and updates ----
 
@@ -1632,6 +1988,7 @@
           ((Abs) (call "abs"))
           ((Floor) (call "floor"))
           ((Round) (call "round"))
+          ((Half-Round) (half-text a))
           ((Sign) (call "sign"))
           ((Add) (infix "+"))
           ((Sub) (infix "-"))

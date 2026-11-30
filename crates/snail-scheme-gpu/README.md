@@ -22,4 +22,9 @@ has two of wgpu's own when the adapter does, which a program sees in
 `device-features`: `wgpu-cooperative-matrix`, WGSL's
 `enable wgpu_cooperative_matrix;` with `coop_mat16x16` and its
 `coopLoad`, `coopMultiplyAdd` and `coopStore`, and `wgpu-int16`.
+It also names each cooperative matrix configuration the device has, as
+`wgpu-cooperative-matrix-16x16x16-f16-f32`, which `matmul/f16` looks for.
 `tests/gpu/node-matrices.scm` multiplies f16 matrices with them.
+`SNAIL_GPU_WITHOUT` names optional features, separated by spaces, that
+the device is opened without, as `tests/gpu.mjs` opens it once without
+cooperative matrices.

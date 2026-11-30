@@ -15,7 +15,7 @@
   (import
    (snail core base)
    (snail core table)
-   (only (snail shell math) exp log sin cos expt half-value)
+   (only (snail shell math) exp log sin cos expt half-bits half-value)
    (rename (snail shell tensor)
            (exp tensor-exp)
            (log tensor-log)
@@ -105,6 +105,10 @@
           ((Sort bits) (sorted ports (arg 0) (arg 1) (sort-count ports n) bits))
           ((Prefix-Sum) (list (scanned ports (arg 0))))
           ((Compact) (compacted ports (arg 0)))
+          ((Matrix-Product half)
+           (list (dense-of n
+                           default-port
+                           (lambda (index) (product-at ports (arg 0) (arg 1) half index)))))
           ((Custom-Kind c)
            (panic (string-append "eval: custom node " (● c name) " has no CPU form"))))))
 
@@ -337,6 +341,7 @@
                    ((Abs) (abs a))
                    ((Floor) (floor a))
                    ((Round) (round a))
+                   ((Half-Round) (half-rounded a))
                    ((Sign) (cond ((> a 0.0) 1.0) ((< a 0.0) -1.0) (else 0.0)))
                    ((Add) (+ a b))
                    ((Sub) (- a b))
@@ -391,6 +396,34 @@
 
     ;; A value as its type holds it: single precision, or wrapped to 32
     ;; bits.
+    ;; Element (..., i, j) of a's matrix product by b: the sum over k of
+    ;; a's (..., i, k) times b's (..., k, j), each rounded to binary16
+    ;; first when `half`, summed exactly and rounded to a float once.
+    (define (product-at (ports (Table (Array F64)))
+                        (a View)
+                        (b View)
+                        (half Bool)
+                        (index (List I64)))
+      (→ F64)
+      (let* ((n (length index))
+             (lead (take index (- n 2)))
+             (i (list-ref index (- n 2)))
+             (j (list-ref index (- n 1)))
+             (operand (lambda (x) (if half (half-rounded x) x)))
+             (k (list-ref (shape-of a) (- n 1))))
+        (rounded (Float)
+                 (fold-left (lambda (total kk)
+                              (+ total
+                                 (* (operand (element ports a (append lead (list i kk))))
+                                    (operand (element ports b (append lead (list kk j)))))))
+                            0.0
+                            (iota k)))))
+
+    ;; A float rounded to the nearest binary16, as `Half-Round` does,
+    ;; saturating at 65504.
+    (define (half-rounded (x F64)) (→ F64)
+      (half-value (half-bits (f64->f32 (max -65504.0 (min 65504.0 x))))))
+
     (define (rounded (etype Etype) (value F64)) (→ F64)
       (match etype
         ((Float) (f32->f64 (f64->f32 value)))
