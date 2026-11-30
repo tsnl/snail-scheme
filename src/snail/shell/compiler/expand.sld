@@ -2150,7 +2150,9 @@
     ;; operation the backend implements, as `extern` declares a foreign
     ;; function: it binds `name` to the global `prim:name`, the name the
     ;; checker, mono and `emit-primitive` know it by, and the value there is
-    ;; a Primitive of the type's scheme. Elsewhere the form is an error.
+    ;; a Primitive of the type's scheme. A third item names the one Wasm
+    ;; instruction that is the whole operation. Elsewhere the form is an
+    ;; error.
 
     (define (primitive-library? (cx Context)) (→ Bool)
       (string=? (● cx prefix) "snail.core.primitive"))
@@ -2160,11 +2162,22 @@
         (compile-error (syntax-loc form)
                        "(snail core primitive) holds only primitive declarations"))
       (match form
-        ((Form (Cons _ (Cons name (Cons type (Nil)))) _)
+        ((Form (Cons _ (Cons name (Cons type instruction))) _)
          (let* ((global (primitive-global (expect-name name "a primitive name")))
                 (cx (bind-top cx env name (Global global))))
-           (add-value cx global (Primitive (resolve-scheme cx env type)))))
-        (_ (compile-error (syntax-loc form) "expected (primitive name type)"))))
+           (add-value cx
+                      global
+                      (Primitive (resolve-scheme cx env type)
+                                 (primitive-instruction form instruction)))))
+        (_ (compile-error (syntax-loc form) primitive-usage))))
+
+    (define primitive-usage (→ String) "expected (primitive name type [\"instruction\"])")
+
+    (define (primitive-instruction (form Syntax) (items (List Syntax))) (→ (Option String))
+      (match items
+        ((Nil) (None))
+        ((Cons (Atom (D-String instruction) _) (Nil)) (Some instruction))
+        (_ (compile-error (syntax-loc form) primitive-usage))))
 
     ;; ---- Types ----
 
@@ -3378,7 +3391,7 @@
 
       (define primitive-scheme
         (lambda (program name) (match (program-value program (string-append "prim:" name))
-                                 ((Some (Primitive scheme))
+                                 ((Some (Primitive scheme _))
                                   (list (● scheme vars) (type->string (● scheme type))))
                                  (_ (list)))))))
    (else)))
