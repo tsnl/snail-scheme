@@ -1,15 +1,15 @@
 # `snail-scheme`
 
-**`snail-scheme` is a statically-typed Scheme successor.** It has S-expressions, hygienic
-macros, explicit types, and capabilities passed as values. Records are mutable heap objects
-that any number of names may share; primitive values stay unboxed, and the
-collector reclaims what nothing reaches. Functions use the `Fn` type former
-with the Unicode `→` separator.
+**`snail-scheme` is a statically-typed Scheme successor.** It has S-expressions,
+hygienic macros, explicit types and capabilities passed as values. Ordinary
+records and fixed-length arrays are immutable by default. Updating a shared
+value preserves the version held by its other readers. The engine collects
+heap objects and keeps primitive values unboxed.
 
-A top-level definition is a value: its initializer runs at most once, on the
-first read, changes nothing, and every read shares the result. A function
-definition is shorthand for defining a lambda. Arrays have a fixed length
-and mutable elements.
+A function type uses `Fn` and the Unicode `→` separator. Its effect row
+includes operations reached through callbacks. A handler can supply those
+operations and, for control operations, resume the computation. A top-level
+value is initialized on its first read and every reader shares the result.
 
 This is one language, with no R7RS compatibility layer, `call/cc` or
 `dynamic-wind`. The compiler emits WasmGC and compiles itself; a small Chez
@@ -21,11 +21,9 @@ These chapters describe the language:
 - [Types](types.md): scalars, data, typeclasses, foreign functions, linked
   files and dynamic values.
 - [Capabilities](capabilities.md): capabilities as values, how `main`
-  asks its target for them, and what a signature does not say.
-- [Suspension](suspension.md): prompts, exceptions, generators and a
-  one-shot `resume`.
-- [Values](values.md): sharing, mutable records, closures, resources and
-  their representation.
+  asks its target for them and how effect rows describe calls.
+- [Suspension](suspension.md): declared effects, handlers, prompts and one-shot resumptions.
+- [Values](values.md): immutable updates, sharing, closures and runtime resources.
 - [Macros and generated libraries](macros.md): hygienic expansion and explicit
   build-time producers.
 - [Notable omissions](omissions.md): what was left out, and why.

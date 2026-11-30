@@ -6,8 +6,6 @@
  (snail shell gpu)
  (snail shell graphics pod))
 
-(legacy-mutation)
-
 ;; An F32 after a vec3f shares its 16 bytes; the next vec4f aligns to 16.
 (record Sun-Light
   ((direction Vec3f)

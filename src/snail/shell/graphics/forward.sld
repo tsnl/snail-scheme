@@ -2554,23 +2554,20 @@
                                 width
                                 height)
         (submit gpu (list (finish gpu encoder)))
-        (let* ((padded (read-buffer gpu buffer 0 size))
-               (pixels (make-array (* row h) (i32->u8 0))))
+        (let ((padded (read-buffer gpu buffer 0 size)))
           (destroy gpu (Buffer-Object buffer))
-          (for-each (lambda (y) (array-copy! pixels (* y row) padded (* y pitch) row)) (iota h))
-          pixels)))
+          (let fill ((y 0) (pixels (make-array (* row h) (i32->u8 0))))
+            (if (= y h) pixels
+                (fill (+ y 1) (array-replace-range pixels (* y row) padded (* y pitch) row)))))))
 
     ;; The on-disk comparison format is little-endian RGBA32F, in linear light.
     (define (read-linear (gpu G) (r (Forward G))) (→ Bytes) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((t (● r target)) (light (● t post targets))
              (p (new Plane (texture (● light light)) (view (● light light-view))))
-             (half (read-plane gpu p (● t w) (● t h) 8))
-             (bytes (make-array (* 2 (array-length half)) (i32->u8 0))))
-        (let loop ((at 0))
-          (when (< at (array-length half))
-            (pod-write (f64->f32 (half-value (u16 half at))) bytes (* 2 at))
-            (loop (+ at 2))))
-        bytes))
+             (half (read-plane gpu p (● t w) (● t h) 8)))
+        (words->bytes (array-generate (quotient (array-length half) 2)
+                                      (lambda (i)
+                                        (f32->bits (f64->f32 (half-value (u16 half (* 2 i))))))))))
 
     ;; ---- Scenery ----
 

@@ -1,10 +1,10 @@
 # `snail-scheme`
 
 **`snail-scheme` is a statically-typed Scheme successor.** It compiles to
-WasmGC, and has structs, enums, pattern matching, typeclasses with generic
-instances, capabilities passed as values, one-shot suspension, and wire types with stable
-schema identities. The compiler is written in `snail-scheme` and compiles itself; Chibi
-Scheme runs its source to start the first bootstrap.
+WasmGC. It has immutable data by default, pattern matching, typeclasses,
+capabilities, effect rows and one-shot control handlers. Wire types carry
+stable schema identities. The compiler is written in `snail-scheme`, and
+Chez Scheme runs its source to start the bootstrap.
 
 ```scheme
 (import
@@ -14,7 +14,7 @@ Scheme runs its source to start the first bootstrap.
 (define (fibonacci (n I64)) (→ I64)
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (repr (fibonacci 30))))
 ```
 

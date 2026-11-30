@@ -9,7 +9,7 @@
    gaussian-word
    harmonic-words
    harmonic-half
-   write-harmonics!
+   harmonic-bytes
    Cloud
    pack-cloud
    cloud-center
@@ -106,16 +106,15 @@
             ((< k 9) 2)
             (else 3)))
 
-    ;; Gaussian i's words from up to 48 floats of coefficients from color
-    ;; 0, each rounded to the nearest half; those missing are 0.
-    (define (write-harmonics! (bytes Bytes) (i I64) (floats (List F32))) (→ Unit)
+    ;; Up to 48 coefficient floats in the shader's order, two half-precision values per word.
+    (define (harmonic-bytes (floats (List F32))) (→ Bytes)
       (let ((values (list->array floats)))
-        (for-each (lambda (w)
-                    (write-word! bytes
-                                 (* 4 (+ (* i harmonic-words) w))
-                                 (i64-or (half-at values (* 2 w))
-                                         (i64-shift-left (half-at values (+ (* 2 w) 1)) 16))))
-                  (iota harmonic-words))))
+        (words->bytes
+         (array-generate harmonic-words
+                         (lambda (w)
+                           (i64->i32 (i64-or (half-at values (* 2 w))
+                                             (i64-shift-left (half-at values (+ (* 2 w) 1))
+                                                             16))))))))
 
     ;; The bits of the half at place h of a gaussian's words: the float of
     ;; its degree's colors there, or 0 for the padding and for floats not
@@ -131,16 +130,6 @@
             0
             (half-bits (array-ref values f)))))
 
-    (define (write-word! (bytes Bytes) (at I64) (word I64)) (→ Unit)
-      (for-each (lambda (k)
-                  (array-set! bytes
-                              (+ at k)
-                              (i32->u8 (i64->i32 (i64-and (i64-shift-right/logical word (* 8 k))
-                                                          255)))))
-                (iota 4)))
-
-    ;; Channel c of color k of gaussian i's coefficients, as its half holds
-    ;; it.
     (define (cloud-coefficient (cloud Cloud) (i I64) (k I64) (c I64)) (→ F64)
       (let* ((h (+ (harmonic-half k) c))
              (at (* 4 (+ (* i harmonic-words) (quotient h 2))))
@@ -174,17 +163,18 @@
     ;; Gaussians with their coefficients, each a list of up to 16 colors
     ;; from degree 0; those missing are 0.
 
+    (define (packed-colors (count I64) (colors (List (List Vec3f)))) (→ Bytes)
+      (let ((step (* 4 harmonic-words)))
+        (let fill ((rest colors) (at 0) (out (make-array (* count step) (i32->u8 0))))
+          (match rest
+            ((Nil) out)
+            ((Cons row tail)
+             (let ((bytes (harmonic-bytes (concatenate (map color-floats row)))))
+               (fill tail (+ at step) (array-replace-range out at bytes 0 step))))))))
+
     (define (pack-cloud (gaussians (List Gaussian)) (harmonics (List (List Vec3f)))) (→ Cloud)
-      (let ((bytes (make-array (* (length gaussians) (* 4 harmonic-words)) (i32->u8 0))))
-        (for-each (lambda (pair)
-                    (write-harmonics! bytes
-                                      (● pair first)
-                                      (concatenate (map color-floats (● pair second)))))
-                  (zip (iota (length harmonics)) harmonics))
-        (new Cloud
-          (count (length gaussians))
-          (gaussians (pack gaussian-shape gaussians))
-          (harmonics bytes))))
+      (new Cloud (count (length gaussians)) (gaussians (pack gaussian-shape gaussians))
+           (harmonics (packed-colors (length gaussians) harmonics))))
 
     ;; Gaussian `i`'s center, read back from its packed record, whose
     ;; first field it is.
@@ -726,20 +716,22 @@
                    (Err "ply: the file ends before its last vertex")
                    (Ok (cloud-of bytes p transform))))))))))
 
-    ;; Each gaussian and its coefficients written where the GPU reads them,
-    ;; into arrays local to this call.
+    ;; Each row has a fixed width and can be produced on demand. Only the
+    ;; completed dense array is shared with the GPU.
+    (define (pack-rows (count I64) (width I64) (row (Fn I64 → Bytes))) (→ Bytes)
+      (let fill ((i 0) (out (make-array (* count width) (i32->u8 0))))
+        (if (= i count) out
+            (fill (+ i 1) (array-replace-range out (* i width) (row i) 0 width)))))
 
     (define (cloud-of (bytes Bytes) (p Properties) (transform I32)) (→ Cloud)
-      (let* ((gaussians (make-array (* (● p count) (stride gaussian-shape)) (i32->u8 0)))
-             (harmonics (make-array (* (● p count) (* 4 harmonic-words)) (i32->u8 0))))
-        (for-each (lambda (i)
-                    (let ((float (lambda (property) (float-at bytes p i property))))
-                      (pod-write (gaussian-of float p transform)
-                                 gaussians
-                                 (* i (stride gaussian-shape)))
-                      (write-harmonics! harmonics i (coefficients float p))))
-                  (iota (● p count)))
-        (new Cloud (count (● p count)) (gaussians gaussians) (harmonics harmonics))))
+      (let ((float (lambda (i) (lambda (property) (float-at bytes p i property))))
+            (count (● p count)))
+        (new Cloud (count count)
+             (gaussians (pack-rows count (stride gaussian-shape)
+                                   (lambda (i) (pod-bytes gaussian-shape
+                                                          (gaussian-of (float i) p transform)))))
+             (harmonics (pack-rows count (* 4 harmonic-words)
+                                   (lambda (i) (harmonic-bytes (coefficients (float i) p))))))))
 
     ;; Vertex i's float at property index `property`, little-endian.
 
@@ -878,29 +870,30 @@
     ;; The file of a trained cloud's live gaussians, in their order: its
     ;; header, which says how many, then each one's floats.
     (define (write-ply (cloud Trained)) (→ Bytes)
-      (let* ((count (live-count cloud))
-             (head (written-header count))
-             (ply-columns (ply-columns cloud)))
-        (let ((file (make-array (+ (array-length head) (* count (* 4 vertex-floats)))
-                                (i32->u8 0))))
-          (array-copy! file 0 head 0 (array-length head))
-          (let loop ((i 0) (at (array-length head)))
-            (cond ((>= i (quotient (array-length (● cloud live)) 4)) file)
-                  ((live? cloud i)
-                   (for-each (lambda (column) (place! file at column i)) ply-columns)
-                   (loop (+ i 1) (+ at (* 4 vertex-floats))))
-                  (else (loop (+ i 1) at)))))))
+      (let* ((count (live-count cloud)) (head (written-header count)) (start (array-length head))
+             (step (* 4 vertex-floats)) (columns (ply-columns cloud))
+             (rows (quotient (array-length (● cloud live)) 4))
+             (size (+ start (* count step))))
+        (let fill ((i -1) (at start) (file (make-array size (i32->u8 0))))
+          (cond ((< i 0) (fill 0 at (array-replace-range file 0 head 0 start)))
+                ((= i rows) file)
+                ((live? cloud i)
+                 (fill (+ i 1)
+                       (+ at step)
+                       (array-replace-range file at (vertex-row columns i) 0 step)))
+                (else (fill (+ i 1) at file))))))
 
-    ;; Row `i` of a column, each float where it goes in the vertex at `at`.
-    (define (place! (file Bytes) (at I64) (column Column) (i I64)) (→ Unit)
-      (let ((width (array-length (● column places))))
-        (let loop ((k 0))
-          (when (< k width)
-            (array-copy! file
-                         (+ at (* 4 (array-ref (● column places) k)))
-                         (● column floats)
-                         (* 4 (+ (* i width) k))
-                         4)
-            (loop (+ k 1))))))
+    ;; Each column provides four little-endian bytes for one vertex field.
+    ;; The normal occupies the columns left at zero.
+    (define (vertex-row (columns (List Column)) (row I64)) (→ Bytes)
+      (let place ((columns columns) (k 0) (bytes (make-array (* 4 vertex-floats) (i32->u8 0))))
+        (match columns
+          ((Nil) bytes)
+          ((Cons column rest)
+           (let ((width (array-length (● column places))))
+             (if (= k width) (place rest 0 bytes)
+                 (place columns (+ k 1)
+                        (array-replace-range bytes (* 4 (array-ref (● column places) k))
+                                             (● column floats) (* 4 (+ (* row width) k)) 4))))))))
 
     ))

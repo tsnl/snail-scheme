@@ -7,8 +7,6 @@
  (snail core io)
  (snail shell gpu))
 
-(legacy-mutation)
-
 (define shader (→ String) "@vertex fn v() -> @builtin(position) vec4f { return vec4f(); }")
 
 (define counting (→ String) "@compute @workgroup_size(64) fn c() {}")

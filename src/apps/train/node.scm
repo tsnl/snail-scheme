@@ -31,8 +31,6 @@
  (apps train trainer)
  (only (datasets mipnerf360 bicycle) files photographs))
 
-(legacy-mutation)
-
 (define (main (host Host)
               (arguments Arguments)
               (resources Host-Resources)

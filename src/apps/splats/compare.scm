@@ -62,8 +62,6 @@
  (only (snail shell tensor lower) profile-program)
  (only (datasets mipnerf360 bicycle) files photographs))
 
-(legacy-mutation)
-
 ;; ---- Settings ----
 
 ;; The value of `name=value` among the arguments.

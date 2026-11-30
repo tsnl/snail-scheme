@@ -258,6 +258,8 @@
    (snail core base)
    (only (snail core io) Host)
    (only (snail core task) through-host)
+   (only (snail runtime channel) Sender Stream Stream-Item make-channel channel-sender
+         channel-stream send stream-poll unfold-iterator iterator->stream)
    (prefix (snail runtime gpu) host-))
   (begin
 
@@ -1718,24 +1720,31 @@
 
     ;; ---- Recording ----
 
-    (record Recorded-Gpu
-      ((next I32)
-       (lines (List String))))
+    (enum Recorded-Gpu
+      (Recording ((ids (Stream I32))
+                  (log (Sender String)))))
 
-    (define (note! (recording Recorded-Gpu) (words (List String))) (→ Unit)
-      (set! (● recording lines) (Cons (string-join words " ") (● recording lines))))
+    (define (note! (recording Recorded-Gpu) (words (List String))) (→ Unit) (! IO)
+      (match recording
+        ((Recording _ log) (ok-or-panic (send log (string-join words " "))))))
 
-    ;; The work's answer and the lines it recorded, in order.
+    (define (recorded-lines (lines (Stream String))) (→ (List String)) (! IO)
+      (let collect ((found (Nil)))
+        (match (stream-poll lines)
+          ((Stream-Item line) (collect (Cons line found)))
+          (_ (reverse found)))))
 
+    ;; Every recording has its own sequence of ids. Polling the log takes
+    ;; exactly the lines emitted by the time its work returns.
     (define (with-recorded-gpu (work (Fn Recorded-Gpu → T ! IO Suspend)))
-      (→ (Pair T (List String))) (! IO Suspend)
-      (∀ (T))
-      (let* ((recording (new Recorded-Gpu (next 1) (lines (Nil))))
-             (value (work recording)))
-        (Pair value (reverse (● recording lines)))))
+      (→ (Pair T (List String))) (! IO Suspend) (∀ (T))
+      (let* ((lines (make-channel))
+             (ids (unfold-iterator (ann 1 I32) (lambda (n) (Some (Pair n (+ n 1))))))
+             (value (work (Recording (iterator->stream ids) (channel-sender lines)))))
+        (Pair value (recorded-lines (channel-stream lines)))))
 
     (instance (Gpu Recorded-Gpu)
-      (define (request-device (recording Recorded-Gpu)) (→ Device-Info)
+      (define (request-device (recording Recorded-Gpu)) (→ Device-Info) (! IO)
         (note! recording (list "request-device"))
         (new Device-Info
           (format (Bgra8-Unorm))
@@ -1745,18 +1754,20 @@
         134217728)
       (define (device-features (recording Recorded-Gpu)) (→ (List String))
         (Nil))
-      (define (create-buffer (recording Recorded-Gpu) (descriptor Buffer-Descriptor)) (→ Gpu-Buffer)
+      (define (create-buffer (recording Recorded-Gpu) (descriptor Buffer-Descriptor))
+        (→ Gpu-Buffer)
+        (! IO)
         (unsafe-gpu-handle
          (made! recording "buffer" (buffer-fields descriptor))))
       (define (write-buffer (recording Recorded-Gpu) (buffer Gpu-Buffer) (offset I32) (bytes Bytes))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "write-buffer"
                      (repr (gpu-handle-id buffer))
                      (repr offset)
                      (repr (array-length bytes)))))
       (define (read-buffer (recording Recorded-Gpu) (buffer Gpu-Buffer) (offset I32) (size I32))
-        (→ Bytes)
+        (→ Bytes) (! IO)
         (note! recording
                (list "read-buffer"
                      (repr (gpu-handle-id buffer))
@@ -1766,7 +1777,7 @@
       (define (create-multisample-texture (recording Recorded-Gpu)
                                           (samples I32)
                                           (desc Texture-Descriptor))
-        (→ Gpu-Texture)
+        (→ Gpu-Texture) (! IO)
         (unsafe-gpu-handle (made! recording
                                   "texture"
                                   (Cons
@@ -1776,7 +1787,7 @@
       (define (create-layout (recording Recorded-Gpu)
                              (label String)
                              (groups (List (List Binding-Kind))))
-        (→ Gpu-Pipeline-Layout)
+        (→ Gpu-Pipeline-Layout) (! IO)
         (unsafe-gpu-handle (made! recording
                                   "pipeline-layout"
                                   (layout-binding-fields label
@@ -1785,7 +1796,7 @@
                                       (layout Gpu-Pipeline-Layout)
                                       (samples I32)
                                       (desc Render-Pipeline-Descriptor))
-        (→ Gpu-Render-Pipeline)
+        (→ Gpu-Render-Pipeline) (! IO)
         (unsafe-gpu-handle
          (made! recording "render-pipeline"
                 (Cons (Word (gpu-handle-id layout))
@@ -1793,13 +1804,13 @@
                             (pipeline-fields
                              desc))))))
       (define (create-texture (recording Recorded-Gpu) (descriptor Texture-Descriptor))
-        (→ Gpu-Texture)
+        (→ Gpu-Texture) (! IO)
         (unsafe-gpu-handle
          (made! recording "texture" (texture-fields descriptor))))
       (define (create-view (recording Recorded-Gpu)
                            (texture Gpu-Texture)
                            (descriptor Texture-View-Descriptor))
-        (→ Gpu-Texture-View)
+        (→ Gpu-Texture-View) (! IO)
         (unsafe-gpu-handle (made! recording
                                   "view"
                                   (Cons
@@ -1811,7 +1822,7 @@
                              (width I32)
                              (height I32)
                              (bytes Bytes))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "write-texture"
                      (repr (gpu-handle-id (● copy texture)))
@@ -1820,29 +1831,29 @@
                      (repr width)
                      (repr height)
                      (repr (array-length bytes)))))
-      (define (decode-image (recording Recorded-Gpu) (bytes Bytes)) (→ (Option Image))
+      (define (decode-image (recording Recorded-Gpu) (bytes Bytes)) (→ (Option Image)) (! IO)
         (decoded! recording bytes))
       (define (create-sampler (recording Recorded-Gpu) (descriptor Sampler-Descriptor))
-        (→ Gpu-Sampler)
+        (→ Gpu-Sampler) (! IO)
         (unsafe-gpu-handle
          (made! recording "sampler" (sampler-fields descriptor))))
       (define (create-shader-module (recording Recorded-Gpu) (descriptor Shader-Module-Descriptor))
-        (→ Gpu-Shader-Module)
+        (→ Gpu-Shader-Module) (! IO)
         (unsafe-gpu-handle
          (made! recording "shader" (module-fields descriptor))))
       (define (create-render-pipeline (recording Recorded-Gpu)
                                       (descriptor Render-Pipeline-Descriptor))
-        (→ Gpu-Render-Pipeline)
+        (→ Gpu-Render-Pipeline) (! IO)
         (unsafe-gpu-handle (made! recording
                                   "render-pipeline"
                                   (pipeline-fields descriptor))))
       (define (create-bind-group (recording Recorded-Gpu) (descriptor Bind-Group-Descriptor))
-        (→ Gpu-Bind-Group)
+        (→ Gpu-Bind-Group) (! IO)
         (unsafe-gpu-handle (made!
                             recording
                             "bind-group"
                             (bind-group-fields descriptor))))
-      (define (create-command-encoder (recording Recorded-Gpu)) (→ Gpu-Command-Encoder)
+      (define (create-command-encoder (recording Recorded-Gpu)) (→ Gpu-Command-Encoder) (! IO)
         (unsafe-gpu-handle (transient! recording "encoder" (Nil))))
       (define (copy-buffer-to-buffer (recording Recorded-Gpu)
                                      (encoder Gpu-Command-Encoder)
@@ -1851,7 +1862,7 @@
                                      (destination Gpu-Buffer)
                                      (destination-offset I32)
                                      (size I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "copy-buffer-to-buffer"
                      (repr (gpu-handle-id encoder))
@@ -1868,7 +1879,7 @@
                                       (bytes-per-row I32)
                                       (width I32)
                                       (height I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "copy-texture-to-buffer"
                      (repr (gpu-handle-id encoder))
@@ -1885,7 +1896,7 @@
                                        (destination Texture-Copy)
                                        (width I32)
                                        (height I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "copy-texture-to-texture"
                      (repr (gpu-handle-id encoder))
@@ -1898,7 +1909,7 @@
       (define (begin-render-pass (recording Recorded-Gpu)
                                  (encoder Gpu-Command-Encoder)
                                  (descriptor Render-Pass-Descriptor))
-        (→ Gpu-Render-Pass)
+        (→ Gpu-Render-Pass) (! IO)
         (let* ((encoder (repr (gpu-handle-id encoder)))
                (attachments (pass-words descriptor)))
           (unsafe-gpu-handle (transient!
@@ -1908,7 +1919,7 @@
       (define (set-pipeline (recording Recorded-Gpu)
                             (pass Gpu-Render-Pass)
                             (pipeline Gpu-Render-Pipeline))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-pipeline"
                      (repr (gpu-handle-id pass))
@@ -1917,7 +1928,7 @@
                               (pass Gpu-Render-Pass)
                               (index I32)
                               (group Gpu-Bind-Group))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-bind-group"
                      (repr (gpu-handle-id pass))
@@ -1928,7 +1939,7 @@
                                  (slot I32)
                                  (buffer Gpu-Buffer)
                                  (offset I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-vertex-buffer"
                      (repr (gpu-handle-id pass))
@@ -1940,7 +1951,7 @@
                                 (buffer Gpu-Buffer)
                                 (format Index-Format)
                                 (offset I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-index-buffer"
                      (repr (gpu-handle-id pass))
@@ -1955,7 +1966,7 @@
                                 (y I32)
                                 (width I32)
                                 (height I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-scissor-rect"
                      (repr (gpu-handle-id pass))
@@ -1969,7 +1980,7 @@
                     (instances I32)
                     (first-vertex I32)
                     (first-instance I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "draw"
                      (repr (gpu-handle-id pass))
@@ -1984,7 +1995,7 @@
                             (first-index I32)
                             (base-vertex I32)
                             (first-instance I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "draw-indexed"
                      (repr (gpu-handle-id pass))
@@ -1997,22 +2008,22 @@
                                      (pass Gpu-Render-Pass)
                                      (buffer Gpu-Buffer)
                                      (offset I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "draw-indexed-indirect"
                      (repr (gpu-handle-id pass))
                      (repr (gpu-handle-id buffer))
                      (repr offset))))
-      (define (end-pass (recording Recorded-Gpu) (pass Gpu-Render-Pass)) (→ Unit)
+      (define (end-pass (recording Recorded-Gpu) (pass Gpu-Render-Pass)) (→ Unit) (! IO)
         (note! recording (list "end-pass" (repr (gpu-handle-id pass)))))
       (define (create-compute-pipeline (recording Recorded-Gpu)
                                        (descriptor Compute-Pipeline-Descriptor))
-        (→ Gpu-Compute-Pipeline)
+        (→ Gpu-Compute-Pipeline) (! IO)
         (unsafe-gpu-handle (made! recording
                                   "compute-pipeline"
                                   (compute-pipeline-fields descriptor))))
       (define (begin-compute-pass (recording Recorded-Gpu) (encoder Gpu-Command-Encoder))
-        (→ Gpu-Compute-Pass)
+        (→ Gpu-Compute-Pass) (! IO)
         (unsafe-gpu-handle (transient! recording
                                        "compute-pass"
                                        (list
@@ -2020,7 +2031,7 @@
       (define (begin-timed-compute-pass (recording Recorded-Gpu)
                                         (encoder Gpu-Command-Encoder)
                                         (writes Timestamp-Writes))
-        (→ Gpu-Compute-Pass)
+        (→ Gpu-Compute-Pass) (! IO)
         (unsafe-gpu-handle (transient! recording
                                        "compute-pass"
                                        (Cons (repr (gpu-handle-id encoder))
@@ -2029,7 +2040,7 @@
                                        (encoder Gpu-Command-Encoder)
                                        (descriptor Render-Pass-Descriptor)
                                        (writes Timestamp-Writes))
-        (→ Gpu-Render-Pass)
+        (→ Gpu-Render-Pass) (! IO)
         (let* ((encoder (repr (gpu-handle-id encoder)))
                (attachments (pass-words descriptor)))
           (unsafe-gpu-handle (transient! recording
@@ -2039,7 +2050,7 @@
                                                        (timestamp-words
                                                         writes)))))))
       (define (create-query-set (recording Recorded-Gpu) (descriptor Query-Set-Descriptor))
-        (→ Gpu-Query-Set)
+        (→ Gpu-Query-Set) (! IO)
         (unsafe-gpu-handle
          (made! recording "query-set" (query-set-fields descriptor))))
       (define (resolve-query-set (recording Recorded-Gpu)
@@ -2049,7 +2060,7 @@
                                  (count I32)
                                  (buffer Gpu-Buffer)
                                  (offset I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "resolve-query-set"
                      (repr (gpu-handle-id encoder))
@@ -2061,7 +2072,7 @@
       (define (set-compute-pipeline (recording Recorded-Gpu)
                                     (pass Gpu-Compute-Pass)
                                     (pipeline Gpu-Compute-Pipeline))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-compute-pipeline"
                      (repr (gpu-handle-id pass))
@@ -2070,7 +2081,7 @@
                                       (pass Gpu-Compute-Pass)
                                       (index I32)
                                       (group Gpu-Bind-Group))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "set-compute-bind-group"
                      (repr (gpu-handle-id pass))
@@ -2081,7 +2092,7 @@
                                    (x I32)
                                    (y I32)
                                    (z I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "dispatch-workgroups"
                      (repr (gpu-handle-id pass))
@@ -2092,30 +2103,32 @@
                                             (pass Gpu-Compute-Pass)
                                             (buffer Gpu-Buffer)
                                             (offset I32))
-        (→ Unit)
+        (→ Unit) (! IO)
         (note! recording
                (list "dispatch-workgroups-indirect"
                      (repr (gpu-handle-id pass))
                      (repr (gpu-handle-id buffer))
                      (repr offset))))
-      (define (end-compute-pass (recording Recorded-Gpu) (pass Gpu-Compute-Pass)) (→ Unit)
+      (define (end-compute-pass (recording Recorded-Gpu) (pass Gpu-Compute-Pass)) (→ Unit) (! IO)
         (note! recording
                (list "end-compute-pass" (repr (gpu-handle-id pass)))))
-      (define (finish (recording Recorded-Gpu) (encoder Gpu-Command-Encoder)) (→ Gpu-Command-Buffer)
+      (define (finish (recording Recorded-Gpu) (encoder Gpu-Command-Encoder))
+        (→ Gpu-Command-Buffer)
+        (! IO)
         (let ((encoder (repr (gpu-handle-id encoder))))
           (unsafe-gpu-handle
            (transient! recording "command-buffer" (list encoder)))))
-      (define (submit (recording Recorded-Gpu) (buffers (List Gpu-Command-Buffer))) (→ Unit)
+      (define (submit (recording Recorded-Gpu) (buffers (List Gpu-Command-Buffer))) (→ Unit) (! IO)
         (submitted! recording buffers))
-      (define (work-done (recording Recorded-Gpu)) (→ Unit)
+      (define (work-done (recording Recorded-Gpu)) (→ Unit) (! IO)
         (note! recording (list "work-done")))
-      (define (current-texture (recording Recorded-Gpu)) (→ Image)
+      (define (current-texture (recording Recorded-Gpu)) (→ Image) (! IO)
         (new Image
           (texture
            (unsafe-gpu-handle (transient! recording "canvas" (Nil))))
           (width 640)
           (height 480)))
-      (define (destroy (recording Recorded-Gpu) (object Gpu-Object)) (→ Unit)
+      (define (destroy (recording Recorded-Gpu) (object Gpu-Object)) (→ Unit) (! IO)
         (note!
          recording
          (list "destroy" (repr (object-id object))))))
@@ -2124,19 +2137,21 @@
 
     ;; Objects are numbered from 1 in the order they are made.
 
-    (define (numbered! (recording Recorded-Gpu)) (→ I32)
-      (let ((id (● recording next)))
-        (set! (● recording next) (+ id 1))
-        id))
+    (define (numbered! (recording Recorded-Gpu)) (→ I32) (! IO)
+      (match recording
+        ((Recording ids _)
+         (match (stream-poll ids)
+           ((Stream-Item id) id)
+           (_ (panic "GPU recording exhausted its id stream"))))))
 
-    (define (made! (recording Recorded-Gpu) (kind String) (fields (List Field))) (→ I32)
+    (define (made! (recording Recorded-Gpu) (kind String) (fields (List Field))) (→ I32) (! IO)
       (let ((id (numbered! recording)))
         (note! recording (list "create" kind (repr id) (fields-text fields)))
         id))
 
     ;; A frame's object, recorded with what it was made from.
 
-    (define (transient! (recording Recorded-Gpu) (kind String) (words (List String))) (→ I32)
+    (define (transient! (recording Recorded-Gpu) (kind String) (words (List String))) (→ I32) (! IO)
       (let ((id (numbered! recording)))
         (note! recording (append (list kind (repr id)) words))
         id))
@@ -2191,7 +2206,9 @@
                      " layer "
                      (repr (● copy layer))))
 
-    (define (submitted! (recording Recorded-Gpu) (buffers (List Gpu-Command-Buffer))) (→ Unit)
+    (define (submitted! (recording Recorded-Gpu) (buffers (List Gpu-Command-Buffer)))
+      (→ Unit)
+      (! IO)
       (note! recording
              (Cons "submit" (map (lambda (buffer) (repr (gpu-handle-id buffer))) buffers))))
 
@@ -2200,7 +2217,7 @@
     ;; A PNG's size is in its header, big-endian after the signature and
     ;; the header's length and type; anything else is one texel.
 
-    (define (decoded! (recording Recorded-Gpu) (bytes Bytes)) (→ (Option Image))
+    (define (decoded! (recording Recorded-Gpu) (bytes Bytes)) (→ (Option Image)) (! IO)
       (let* ((png? (and (>= (array-length bytes) 24) (= (array-ref bytes 1) 80)))
              (width (if png? (big-endian bytes 16) 1))
              (height (if png? (big-endian bytes 20) 1)))

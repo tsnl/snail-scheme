@@ -68,7 +68,9 @@ drawing, so the program keeps what it makes
 the objects made and records a line for each operation a page would send to
 its host, so a graphics library's test reads what it asked of WebGPU. A
 buffer reads back as zeros, an image is as large as its PNG header says,
-and the canvas is 640 by 480 (`tests/programs/gpu-record.scm`).
+and the canvas is 640 by 480 (`tests/programs/gpu-record.scm`). Each recording draws
+object IDs from its own iterator-backed stream. It sends command lines to
+a runtime channel and drains them in FIFO order when the callback returns.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/gpu.sld)
 
@@ -79,7 +81,11 @@ bytes packed here read in a shader as the struct it declares. A record of
 `F32`, `I32`, `Vec2f` to `Vec4f`, `Vec2i`, `Vec4i`, `Mat4x4f` and other such
 records derives `Pod`; its `Shape`, found by type with `(shape)`, gives its
 WGSL `declarations`, its `stride` and alignment, and its `vertex-layout`.
-`pack` writes a list of values at the stride, and `pod-bytes` one value:
+`pack` gives each value its stride, including trailing zero padding.
+`pod-bytes` produces one such value. A derived `pod-write` threads an
+immutable prefix of 32-bit words through the fields. A three-component
+vector contributes 12 bytes, so a scalar following it can share its
+16-byte alignment slot.
 
 ```scheme
 (record Vertex

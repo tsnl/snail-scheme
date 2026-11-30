@@ -5,8 +5,6 @@
  (snail shell tensor)
  (snail shell tensor lower))
 
-(legacy-mutation)
-
 (define (main) (→ Unit) (! IO Suspend)
   (with-recorded-gpu
    (lambda (gpu)

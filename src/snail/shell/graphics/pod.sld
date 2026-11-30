@@ -27,6 +27,8 @@
    shape
    pod-align
    pod-write
+   Packed-Words
+   words->bytes
    derive-pod
    Shape
    Layout
@@ -73,13 +75,15 @@
     (record (Shape T)
       ((layout Layout)))
 
-    ;; `pod-write` writes a value at `at`, already aligned, and answers
-    ;; where it ends; `pod-align` is the alignment its type has, read from
-    ;; a value so that writing never builds a Shape.
+    ;; A value appends its words to the preceding fields in a buffer. The
+    ;; byte count places the next field. The reversed prefix grows in O(1)
+    ;; per word and may be shared with an earlier layout.
+    (type Packed-Words (Pair I64 (List I32)))
+
     (typeclass (Pod T)
       (declare (shape) (→ (Shape T)))
       (declare (pod-align (value T)) (→ I64))
-      (declare (pod-write (value T) (bytes Bytes) (at I64)) (→ I64)))
+      (declare (pod-write (value T) (prefix Packed-Words)) (→ Packed-Words)))
 
     (define (align-up (at I64) (align I64)) (→ I64)
       (* (quotient (+ at (- align 1)) align) align))
@@ -168,8 +172,16 @@
 
     ;; Each field at the next multiple of its alignment.
 
-    (define (place (value T) (bytes Bytes) (at I64)) (→ I64) (∀ (T)) (⊨ (Pod T))
-      (pod-write value bytes (align-up at (pod-align value))))
+    (define (pad-to (prefix Packed-Words) (end I64)) (→ Packed-Words)
+      (cond ((= (● prefix first) end) prefix)
+            ((> (● prefix first) end) (panic "pod: words exceed their layout"))
+            (else (pad-to (word prefix 0) end))))
+
+    (define (aligned (prefix Packed-Words) (align I64)) (→ Packed-Words)
+      (pad-to prefix (align-up (● prefix first) align)))
+
+    (define (place (value T) (prefix Packed-Words)) (→ Packed-Words) (∀ (T)) (⊨ (Pod T))
+      (pod-write value (aligned prefix (pod-align value))))
 
     ;; A record of Pod fields, without parameters, derives Pod.
 
@@ -187,11 +199,11 @@
                (match value
                  ((case field ...) (fold-left max 1 (list (pod-align field) ...))))))
            (define pod-write
-             (lambda (value bytes at)
+             (lambda (value prefix)
                (match value
                  ((case field ...)
-                  (let* ((end at) (end (place field bytes end)) ...)
-                    (align-up end (pod-align value)))))))))))
+                  (let* ((end prefix) (end (place field end)) ...)
+                    (aligned end (pod-align value)))))))))))
 
     ;; ---- Packing ----
 
@@ -203,21 +215,28 @@
     (define (stride (shape (Shape T))) (→ I64) (∀ (T))
       (align-up (● shape layout size) (● shape layout align)))
 
-    ;; The bytes are local to this call, so packing is pure.
-
+    ;; Place each value's byte block into one private output array.
     (define (pack (shape (Shape T)) (values (List T))) (→ Bytes) (∀ (T)) (⊨ (Pod T))
-      (let* ((step (stride shape))
-             (bytes (make-array (* step (length values)) (i32->u8 0))))
-        (fold-left
-         (lambda (at value) (pod-write value bytes at) (+ at step))
-         0
-         values)
-        bytes))
-
-    ;; One value, as a uniform buffer holds it.
+      (let ((step (stride shape)))
+        (let fill ((rest values) (at 0) (bytes (make-array (* step (length values)) (i32->u8 0))))
+          (match rest
+            ((Nil) bytes)
+            ((Cons value tail)
+             (fill tail
+                   (+ at step)
+                   (array-replace-range bytes at (pod-bytes shape value) 0 step)))))))
 
     (define (pod-bytes (shape (Shape T)) (value T)) (→ Bytes) (∀ (T)) (⊨ (Pod T))
-      (pack shape (list value)))
+      (let ((packed (pad-to (pod-write value (Pair 0 (Nil))) (stride shape))))
+        (words->bytes (list->array (reverse (● packed second))))))
+
+    ;; Buffer words are little endian on every host.
+    (define (words->bytes (words (Array I32))) (→ Bytes)
+      (array-generate (* 4 (array-length words))
+                      (lambda (at)
+                        (let ((word (array-ref words (quotient at 4)))
+                              (shift (i64->i32 (* 8 (modulo at 4)))))
+                          (i32->u8 (i32-and (i32-shift-right/logical word shift) 255))))))
 
     ;; A vertex buffer of T: each field an attribute, at consecutive
     ;; locations from `first`. Every field must have a vertex format.
@@ -249,25 +268,18 @@
 
     ;; ---- Scalars ----
 
-    (define (write-word! (bytes Bytes) (at I64) (word I32)) (→ I64)
-      (for-each (lambda (index)
-                  (array-set! bytes
-                              (+ at index)
-                              (i32->u8
-                               (i32-and (i32-shift-right/logical word (i64->i32 (* 8 index)))
-                                        255))))
-                (iota 4))
-      (+ at 4))
+    (define (word (prefix Packed-Words) (value I32)) (→ Packed-Words)
+      (Pair (+ (● prefix first) 4) (Cons value (● prefix second))))
 
     (instance (Pod F32)
       (define shape (lambda () (scalar-shape "f32" 4 4 (Float32))))
       (define pod-align (lambda (value) 4))
-      (define pod-write (lambda (value bytes at) (write-word! bytes at (f32->bits value)))))
+      (define pod-write (lambda (value prefix) (word prefix (f32->bits value)))))
 
     (instance (Pod I32)
       (define shape (lambda () (scalar-shape "i32" 4 4 (Sint32))))
       (define pod-align (lambda (value) 4))
-      (define pod-write (lambda (value bytes at) (write-word! bytes at value))))
+      (define pod-write (lambda (value prefix) (word prefix value))))
 
     ;; ---- Vectors and matrices ----
 
@@ -320,39 +332,38 @@
        (w Vec4f))
       (deriving Repr Serialize Deserialize))
 
-    (define (words (bytes Bytes) (at I64) (values (List I32))) (→ I64)
-      (fold-left (lambda (at value) (write-word! bytes at value)) at values))
+    (define (words (prefix Packed-Words) (values (List I32))) (→ Packed-Words)
+      (fold-left word prefix values))
 
-    (define (floats (bytes Bytes) (at I64) (values (List F32))) (→ I64)
-      (words bytes at (map f32->bits values)))
+    (define (floats (prefix Packed-Words) (values (List F32))) (→ Packed-Words)
+      (fold-left (lambda (out value) (word out (f32->bits value))) prefix values))
 
     (instance (Pod Vec2f)
       (define shape (lambda () (scalar-shape "vec2f" 8 8 (Float32x2))))
       (define pod-align (lambda (value) 8))
       (define pod-write
-        (lambda (value bytes at) (floats bytes at (list (● value x) (● value y))))))
+        (lambda (value prefix) (floats prefix (list (● value x) (● value y))))))
 
     (instance (Pod Vec3f)
       (define shape (lambda () (scalar-shape "vec3f" 12 16 (Float32x3))))
       (define pod-align (lambda (value) 16))
       (define pod-write
-        (lambda (value bytes at)
-          (floats bytes at (list (● value x) (● value y) (● value z))))))
+        (lambda (value prefix)
+          (floats prefix (list (● value x) (● value y) (● value z))))))
 
     (instance (Pod Vec4f)
       (define shape (lambda () (scalar-shape "vec4f" 16 16 (Float32x4))))
       (define pod-align (lambda (value) 16))
       (define pod-write
-        (lambda (value bytes at)
-          (floats bytes at (list (● value x) (● value y) (● value z) (● value w))))))
+        (lambda (value prefix)
+          (floats prefix (list (● value x) (● value y) (● value z) (● value w))))))
 
     (instance (Pod Vec4h)
       (define shape (lambda () (scalar-shape "vec2u" 8 8 (Uint32x2))))
       (define pod-align (lambda (value) 8))
       (define pod-write
-        (lambda (value bytes at)
-          (words bytes
-                 at
+        (lambda (value prefix)
+          (words prefix
                  (list (halves-word (● value x) (● value y))
                        (halves-word (● value z) (● value w)))))))
 
@@ -364,14 +375,14 @@
       (define shape (lambda () (scalar-shape "vec2i" 8 8 (Sint32x2))))
       (define pod-align (lambda (value) 8))
       (define pod-write
-        (lambda (value bytes at) (words bytes at (list (● value x) (● value y))))))
+        (lambda (value prefix) (words prefix (list (● value x) (● value y))))))
 
     (instance (Pod Vec4i)
       (define shape (lambda () (scalar-shape "vec4i" 16 16 (Sint32x4))))
       (define pod-align (lambda (value) 16))
       (define pod-write
-        (lambda (value bytes at)
-          (words bytes at (list (● value x) (● value y) (● value z) (● value w))))))
+        (lambda (value prefix)
+          (words prefix (list (● value x) (● value y) (● value z) (● value w))))))
 
     ;; A matrix is no vertex attribute; an instance's transform is four.
 
@@ -388,9 +399,9 @@
                       (structs (Nil)))))))
       (define pod-align (lambda (value) 16))
       (define pod-write
-        (lambda (value bytes at)
-          (fold-left (lambda (at column) (pod-write column bytes at))
-                     at
+        (lambda (value prefix)
+          (fold-left (lambda (out column) (pod-write column out))
+                     prefix
                      (list (● value x) (● value y) (● value z) (● value w))))))
 
     ))

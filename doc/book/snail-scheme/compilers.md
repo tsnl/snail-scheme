@@ -239,7 +239,11 @@ emits stores for a same-layout record replacement or a flat `array-set` or `arra
 and carries the allocation around the loop. The new fields are evaluated
 before the first store, so swapping two fields reads both old values.
 A later argument that uses the old version also keeps the update persistent.
-The GC needs no reference count or uniqueness test.
+For a bulk update the private array may also supply the source range.
+Wasm `array.copy` preserves the original contents of overlapping ranges.
+The proof uses the program's uses of the allocation, so it works with
+WasmGC. Perceus also supports reuse when a runtime reference count proves
+uniqueness. [Perceus paper](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse/).
 
 A pure replacement creates a shallow copy of the record with one field
 replaced. A mutable update writes the field in place, after both its receiver

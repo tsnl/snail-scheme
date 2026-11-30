@@ -1006,12 +1006,7 @@
       (if (<= size part-size) (if (= size 0) (array) (read-part in size))
           (let loop ((left size) (parts (ann (Nil) (List Bytes))))
             (if (= left 0)
-                (let ((bytes (make-array size (i32->u8 0))))
-                  (fold-left (lambda (end part) (let ((n (array-length part)))
-                                                  (array-copy! bytes (- end n) part 0 n) (- end n)))
-                             size
-                             parts)
-                  bytes)
+                (array-concatenate (reverse parts))
                 (let* ((n (min left part-size)) (part (read-part in n)))
                   (loop (- left n) (Cons part parts)))))))
     (define (member (json Json) (key String)) (→ Json)

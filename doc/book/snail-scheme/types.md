@@ -328,16 +328,16 @@ with `(deriving Repr)`; see [ports](../libraries/core.md#ports).
 
 ## What a call may do
 
-A function's type does not say. A function reaches the host only through
-a capability it holds, and suspends only to a prompt it can name:
-[capabilities](capabilities.md) covers the first, and what a signature
-leaves out, and [suspension](suspension.md) prompts and their one-shot
-`resume`.
+A function type includes its effect row. `(Fn → Unit ! IO Suspend)` describes
+a call that may perform I/O or suspend. A function can obtain a particular
+port from a parameter or a closure and its row still records a write.
+A nominal handler can discharge its declared effect. See
+[capabilities](capabilities.md) and [declared effects](suspension.md#declared-effects).
 
 ## Functions
 
-A closure may capture any value, including mutable records, and may be
-called any number of times.
+A closure can capture an ordinary value or a runtime handle and can be called
+multiple times. Its effect row applies on every invocation.
 
 ```scheme
 (define (twice (function (Fn I64 → I64)) (value I64)) (→ I64)
