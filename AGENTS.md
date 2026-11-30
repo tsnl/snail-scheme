@@ -189,6 +189,10 @@ image and inspect the affected area. Summary statistics can help you choose
 what to inspect, such as a typical stride and the recovery with the largest
 tracking error.
 
+On the training PC, store newly generated iygtw motion datasets and their seed
+manifests in a named subdirectory of `/mnt/Data/Datasets/iygtw/`. Keep the
+deterministic regeneration scripts in the repository.
+
 Measure performance from traces ([Traces](doc/book/snail-scheme/toolchain.md#traces)):
 `SNAIL_TRACE=FILE` on Node, `TRACE=FILE node tests/browser/page.mjs ...`
 for a page, opened in Perfetto. Benchmark from the spans the code already

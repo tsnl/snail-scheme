@@ -1,0 +1,5 @@
+Euler samples the evolving state at the left endpoints
+Policy ratios clip the improving side of each signed advantage
+Conditioning respects time, padding and batch boundaries
+Flow loss differentiates through attention
+One CPU update lowers loss and eight flow steps produce bounded targets
