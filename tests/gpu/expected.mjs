@@ -32,10 +32,6 @@ export const deviceLines = [
   // stands it up.
   'scan: 0 0 1 3 510 511 513 262143 299998 all',
   'sort: paired sorted stable permutation',
-  'splats: 96 2 0 255 40 209 0 255 8 0 219 255 0 2 0 255',
-  'turned: 0 2 0 255 40 209 0 255 0 0 219 255 96 2 0 255',
-  // The same splats drawn by the training renderer, which blends in
-  // floats, agree with the quads within the same slack.
   'viewed splats: 96 2 0 255 40 209 0 255 8 0 219 255 0 2 0 255',
   'viewed turned: 0 2 0 255 40 209 0 255 0 0 219 255 96 2 0 255',
   'timed: a render pass between 0 and 1 seconds',
@@ -76,7 +72,7 @@ export const trainingLines = [
 // The page's own first bytes, and the server's 404 for a file it lacks.
 export const fetchedLine = 'fetched: <!doctype 404 fetching missing.bin';
 
-const slack = {scene: 2, filmic: 2, photographic: 2, splats: 2, turned: 2, 'viewed splats': 2, 'viewed turned': 2};
+const slack = {scene: 2, filmic: 2, photographic: 2, 'viewed splats': 2, 'viewed turned': 2};
 
 // The printed lines, each as its expected line says.
 export function assertLines(printed, expected) {

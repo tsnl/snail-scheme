@@ -1,27 +1,19 @@
 # Gaussian splats
 
-3D Gaussian Splatting (Kerbl et al., 2023), drawn two ways and trained on
-photographs. `(snail shell graphics splat)` draws gaussians as sorted
-quads, the fast way to view a cloud, and reads and writes their PLY files.
-`(snail shell graphics splat-train)` is the differentiable renderer,
-drawing tile by tile, that training descends through, with the training
-step, a view that draws a cloud as training saw it, and the COLMAP
-reconstructions training starts from. `src/apps/splats` views clouds and `src/apps/train` trains
-them ([scans, sorts and gaussian splats](../graphics/plan.md#scans-sorts-and-gaussian-splats),
-[tensors and training](../graphics/tensors.md)).
+Training and viewing use one tiled renderer for 3D Gaussian Splatting
+(Kerbl et al., 2023). `(snail shell graphics splat)` manages Gaussian
+clouds and their PLY files. `(snail shell graphics splat-train)` provides
+the differentiable renderer, a viewing mode, and the COLMAP reader used
+to load the training cameras. `src/apps/splats` views clouds and
+`src/apps/train` trains them. [Tensors and training](../graphics/tensors.md)
 
 ## `(snail shell graphics splat)`
 
-Gaussians as middleware: a storage buffer of `Gaussian` `Pod` records, each
-placed by its row of a transforms table, projected to screen-space ellipses
-by a compute pass (EWA splatting, with spherical harmonics to degree 3),
-sorted far to near by `(snail shell graphics kernel)`, and blended in one
-instanced draw. A program makes its `Splats` once (`make-splats`) with room
-for its gaussians and transforms, writes `Cloud`s where it likes
-(`write-cloud`, `pack-cloud`) and writes the transforms whenever they move
-(`write-transforms`), so clouds are posed and composed without touching
-their gaussians. A frame is `sort-splats` in a compute pass and
-`draw-splats` in a render pass, both the caller's.
+Each `Gaussian` occupies one record in a storage buffer and is placed
+by a row in the transforms table. A program allocates those buffers
+with `make-splats`, uploads clouds with `write-cloud`, and can pose
+them by changing the transforms with `write-transforms`. The renderer
+reads these buffers on every frame.
 
 A `Gaussian` keeps its center as floats and its rotation and its scale
 with its opacity as f16s (`Vec4h`), 32 bytes a record; `cloud-gaussian`
@@ -97,18 +89,14 @@ cameras' ups, the up a reconstruction lacks.
 
 ### Viewing as training draws
 
-A `Splats`'s gaussians drawn tile by tile, by `splat-train`'s graph
-rendered for viewing, lowered to a program that reads the splats' own
-buffers, so writing a cloud or its transforms changes what both draw.
-`make-splat-view` makes it, `write-view-camera` writes the camera the quads
-use, `encode-splat-view` projects, bins and blends in the caller's compute
-pass, and `present-splat-view` puts the image on the caller's target.
+`make-splat-view` lowers the renderer's viewing mode to a program that
+reads the cloud's GPU buffers. Write the camera with `write-view-camera`,
+project, bin, and blend in a compute pass with `encode-splat-view`, then
+present the image with `present-splat-view` in a render pass.
 
-It blends front to back in floats over black, stopping where a pixel's
-transmittance would fall under 1e-4, as training does; the quads blend back
-to front in the target's precision. So it is closer to the photographs a
-cloud was trained on, and slower
-([the measurements](../graphics/plan.md#scans-sorts-and-gaussian-splats)).
+The renderer blends front to back in floats over black. It stops when
+a pixel's transmittance would fall below 1e-4. The view specifies the
+number of tile entries it can hold.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/splat-train.sld)
 

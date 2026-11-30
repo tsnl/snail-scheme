@@ -119,7 +119,7 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell graphics splat)`](splats.md#snail-shell-graphics-splat) | Gaussians drawn as sorted, blended quads, and 3D Gaussian Splatting's PLY files |
+| [`(snail shell graphics splat)`](splats.md#snail-shell-graphics-splat) | Gaussian cloud buffers, transforms, and PLY files |
 | [`(snail shell graphics splat-train)`](splats.md#snail-shell-graphics-splat-train) | The differentiable splat renderer as a tensor graph, training with densification and the opacity reset, a view drawn tile by tile, and COLMAP's sparse reconstructions |
 
 ### Game simulation
