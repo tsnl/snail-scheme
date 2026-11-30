@@ -29,7 +29,7 @@ the ticket its completion wakes, through `(snail core task)`'s
 ## `(snail runtime gpu)`
 
 The host's WebGPU device, as `host/browser/gpu.mjs` provides it on the page
-and, over Dawn, on Node (`host/native/gpu.mjs`): each object an `I32` id the
+and, over wgpu, on Node (`host/native/gpu.mjs`): each object an `I32` id the
 host gives it when it makes it, a descriptor staged as `Bytes` of words and
 texts, and the device, reads and image decodes waited for by ticket. A
 submit lets go of each object destroyed since the last one.

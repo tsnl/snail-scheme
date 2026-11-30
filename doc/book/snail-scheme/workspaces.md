@@ -118,8 +118,9 @@ build/apps/hello/main/
   main.mjs          runs main.wasm with its arguments
   main.wasm
   store/            the files the program links, if any
-  host/native/      the Node host, as the repository keeps it
-  host/browser/     the three files of the browser host it shares
+  host/native/      the Node host, as the repository keeps it, and for a
+                    program that may ask for a device, the GPU host's addon
+  host/browser/     the files of the browser host it shares
 ```
 
 npm runs it as Cargo runs a crate:
@@ -137,13 +138,16 @@ package's folder, where Cargo stays in the caller's. `node main.mjs
 ARGUMENT ...` runs the program in the caller's directory, as `snail-scheme
 run` does, with nothing to install. A program that holds
 `(snail runtime gpu)` may ask for a device and decode an image, so its
-package depends on npm's `webgpu` and `@napi-rs/canvas` packages, at the versions
-the repository's `package.json` pins, and loads each when it is first
-needed, at the program's first `request-device` and its first
-`decode-image` ([WebGPU on Node](../graphics/plan.md#webgpu-on-node)).
-Inside the repository, Node finds the copies `npm ci` installed;
-elsewhere, `npm install` in the package fetches them. Other programs
-depend on nothing.
+package holds the GPU host, an addon over wgpu that the builder compiles
+for its own machine, as `host/native/snail-scheme-gpu.node`, and depends
+on npm's `@napi-rs/canvas` package, at the version the repository's
+`package.json` pins. It loads each when it is first needed, at the
+program's first `request-device` and its first `decode-image`
+([WebGPU on Node](../graphics/plan.md#webgpu-on-node)). The addon is
+native code, so such a package runs on machines of its builder's system
+and architecture. Inside the repository, Node finds the copy of the canvas
+package `npm ci` installed; elsewhere, `npm install` in the package
+fetches it. Other programs depend on nothing.
 
 The package is private, so npm will not publish it until its author gives
 it a name and a version of their own. What becomes of it after that is

@@ -1,7 +1,7 @@
 // Build and run a shipped Node package per GPU workload. The compiler
 // analyzes possible suspensions across a whole program. Combining graphics,
 // tensors and splat training makes a single build much more expensive.
-// Dawn uses the machine's GPU or the software driver lavapipe in CI.
+// wgpu uses the machine's GPU or the software driver lavapipe in CI.
 //
 //   node tests/gpu.mjs ROOT [DIRECTORY-OF-BUILT-PACKAGES]
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ async function buildPackage(name) {
 async function packageDirectory(name) {
   const built = packages ? join(packages, name) : await buildPackage(name);
   const manifest = JSON.parse(await readFile(join(built, 'package.json'), 'utf8'));
-  assert.ok(manifest.dependencies.webgpu && manifest.dependencies['@napi-rs/canvas'], `GPU dependencies in ${name}`);
+  assert.ok(manifest.dependencies['@napi-rs/canvas'], `GPU dependencies in ${name}`);
   return built;
 }
 
@@ -61,6 +61,16 @@ async function checkTensorReference() {
   await checkAxes(built);
 }
 
+// Tensor cores, where the device has cooperative matrices and f16: a
+// 256 x 256 product on them agrees exactly with one in f32. A device
+// without them says so, which passes.
+async function checkMatrices() {
+  const lines = await runPackage(await packageDirectory('node-matrices'), ['256']);
+  const last = lines.at(-1);
+  if (last.startsWith('this device lacks')) console.log(`node-matrices: ${last}`);
+  else assert.equal(last, 'elements that differ: 0', 'cooperative and f32 products');
+}
+
 async function checkAxes(built) {
   const run = (op, axis) => execute(process.execPath, [join(built, 'main.mjs'), 'axis', op, String(axis)], {cwd: root});
   const fails = (op, axis, reason) => assert.rejects(run(op, axis), error => {
@@ -88,3 +98,4 @@ await checkPackage('node', ['format: rgba8unorm', ...deviceLines]);
 await checkPackage('node-tensors', tensorLines);
 await checkTensorReference();
 await checkPackage('node-splat-training', [...splatLines, ...trainingLines]);
+await checkMatrices();
