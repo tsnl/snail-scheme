@@ -102,27 +102,43 @@
     (enum (State T)
       (Live ((value T)))
       (Disposed))
-    ;; A resource as every holder names it, one shared record: its ID, never
-    ;; reused; the kind of thing it is and its name, for what a tombstone
-    ;; says; its state; and what lets its GPU objects go.
-    (record (Handle T)
-      ((id I64)
-       (kind String)
-       (name String)
-       (state (State T))
+    ;; A resource as every holder names it: its ID, never reused; the kind
+    ;; of thing it is and its name, for what a tombstone says; and the one
+    ;; slot every alias shares, which holds its state and what lets its GPU
+    ;; objects go. The handle is an enum whose case this library does not
+    ;; export, so a holder neither makes one, nor reads or changes what it
+    ;; holds: only `dispose!` turns its slot into a tombstone, and nothing
+    ;; brings one back.
+    (record (Slot T)
+      ((state (State T))
        (release (Fn T → Unit))))
-    (define (handle-id (h (Handle T))) (→ I64) (∀ (T)) (● h id))
-    (define (handle-name (h (Handle T))) (→ String) (∀ (T)) (● h name))
+    (enum (Handle T)
+      (Handle-Of
+       ((id I64)
+        (kind String)
+        (name String)
+        (slot (Slot T)))))
+    (define (handle-id (h (Handle T))) (→ I64) (∀ (T))
+      (match h
+        ((Handle-Of id _ _ _) id)))
+    (define (handle-name (h (Handle T))) (→ String) (∀ (T))
+      (match h
+        ((Handle-Of _ _ name _) name)))
+    (define (handle-slot (h (Handle T))) (→ (Slot T)) (∀ (T))
+      (match h
+        ((Handle-Of _ _ _ slot) slot)))
     (define (described (h (Handle T))) (→ String) (∀ (T))
-      (string-append (● h kind) (if (string=? (● h name) "") "" (string-append " " (● h name)))
-                     " (" (show (● h id)) ")"))
+      (match h
+        ((Handle-Of id kind name _)
+         (string-append kind (if (string=? name "") "" (string-append " " name))
+                        " (" (show id) ")"))))
     ;; What a live resource is; a tombstone's use fails.
     (define (handle-value (h (Handle T))) (→ T) (∀ (T))
-      (match (● h state)
+      (match (● (handle-slot h) state)
         ((Live v) v)
         ((Disposed) (panic (string-append (described h) " was disposed, and is used")))))
     (define (live? (h (Handle T))) (→ Bool) (∀ (T))
-      (match (● h state) ((Live _) #t) ((Disposed) #f)))
+      (match (● (handle-slot h) state) ((Live _) #t) ((Disposed) #f)))
 
     ;; ---- Frames ----
 
@@ -332,22 +348,25 @@
       (∀ (T))
       (let ((id (● r next)))
         (set! (● r next) (+ id 1))
-        (new Handle (id id) (kind kind) (name name) (state (Live value)) (release release))))
+        (Handle-Of id kind name (new Slot (state (Live value)) (release release)))))
     ;; The handle under its name, which no live resource may hold.
     (define (named (table (Table (Handle T))) (h (Handle T))) (→ (Table (Handle T))) (∀ (T))
-      (match (table-ref table (● h name))
+      (match (table-ref table (handle-name h))
         ((Some old)
-         (when (live? old) (panic (string-append "a " (● h kind) " named " (● h name) " exists"))))
+         (when (live? old)
+           (match h
+             ((Handle-Of _ kind name _)
+              (panic (string-append "a " kind " named " name " exists"))))))
         ((None) (unit)))
-      (table-set table (● h name) h))
+      (table-set table (handle-name h) h))
     ;; The resource's handle a tombstone, then its GPU objects let go.
     (define (discard! (h (Handle T))) (→ Unit) (∀ (T))
-      (let ((value (handle-value h)))
-        (set! (● h state) (Disposed))
-        ((● h release) value)))
+      (let ((value (handle-value h)) (slot (handle-slot h)))
+        (set! (● slot state) (Disposed))
+        ((● slot release) value)))
     (define (dispose! (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
       (discard! h)
-      (recorded! r (Dispose (● h id))))
+      (recorded! r (Dispose (handle-id h))))
 
     ;; ---- Frame tables ----
 
@@ -495,7 +514,7 @@
                         (zip (● g buffers) buffers)))
           (placed (● g placed))
           (skin skin)
-          (palette (● palette id)))))
+          (palette (handle-id palette)))))
     ;; A mesh of a glTF's placements, drawn with `palette`, and its skin,
     ;; whose joints follow each instance's root.
     (define (create-mesh! (r Renderer)
@@ -687,9 +706,10 @@
       (let* ((resolved (resolved-lights r placements))
              (fixtures (placed #t resolved))
              (moving (placed #f resolved))
-             (key (serialize (map (lambda (p) (new Placed-Lights (lights (show (● p handle id)))
-                                                   (transform (● p placed transform))))
-                                  (filter fixture? resolved))))
+             (key (serialize
+                   (map (lambda (p) (new Placed-Lights (lights (show (handle-id (● p handle))))
+                                         (transform (● p placed transform))))
+                        (filter fixture? resolved))))
              (grid (match (● r grid)
                      ((Some g) (if (and (bytes=? (● g key) key) (<= (length moving) (● g capacity)))
                                    g
@@ -823,7 +843,7 @@
        (disposals (Table (Fn → Unit)))))
     (define (kept! (state Replaying) (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
       (set! (● state disposals)
-            (table-set (● state disposals) (show (● h id)) (lambda () (dispose! r h)))))
+            (table-set (● state disposals) (show (handle-id h)) (lambda () (dispose! r h)))))
     (define (replayed! (r Renderer) (state Replaying) (change Change)) (→ Unit)
       (match change
         ((Palette-Made id source)
