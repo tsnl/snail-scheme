@@ -322,11 +322,11 @@
     ;; the draw reads the camera, the projected gaussians, and the values
     ;; in sorted order.
 
-    (define (make-splats (gpu Gpu) (label String)
+    (define (make-splats (gpu G) (label String)
                          (format Texture-Format)
                          (capacity I64)
                          (transform-capacity I64))
-      (→ Splats)
+      (→ Splats) (∀ (G)) (⊨ (Gpu G))
       (let* ((buffer (lambda (name size) (splat-buffer gpu (string-append label "/" name) size)))
              (camera (camera-buffer gpu label))
              (gaussians (buffer "gaussians" (* capacity (stride gaussian-shape))))
@@ -339,10 +339,10 @@
              (project-pipeline (project-pipeline-of gpu project-module))
              (draw-module (module-of gpu "splat/draw" draw-code))
              (draw-pipeline (draw-pipeline-of gpu draw-module format)))
-        ((● gpu write-buffer) transforms
-         0
-         (pack transform-shape
-               (map (lambda (_) identity) (iota transform-capacity))))
+        (write-buffer gpu transforms
+                      0
+                      (pack transform-shape
+                            (map (lambda (_) identity) (iota transform-capacity))))
         (new Splats
           (capacity capacity)
           (transform-capacity transform-capacity)
@@ -369,17 +369,17 @@
                         (Render-Pipeline draw-pipeline)
                         (list camera projected values))))))
 
-    (define (splat-buffer (gpu Gpu) (label String) (size I64)) (→ Gpu-Buffer)
-      ((● gpu create-buffer) (new Buffer-Descriptor
-                               (label label)
-                               (size (i64->i32 size))
-                               (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
+    (define (splat-buffer (gpu G) (label String) (size I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+      (create-buffer gpu (new Buffer-Descriptor
+                           (label label)
+                           (size (i64->i32 size))
+                           (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    (define (camera-buffer (gpu Gpu) (label String)) (→ Gpu-Buffer)
-      ((● gpu create-buffer) (new Buffer-Descriptor
-                               (label (string-append label "/camera"))
-                               (size (i64->i32 (stride camera-shape)))
-                               (usage (list (Uniform) (Copy-Dst))))))
+    (define (camera-buffer (gpu G) (label String)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+      (create-buffer gpu (new Buffer-Descriptor
+                           (label (string-append label "/camera"))
+                           (size (i64->i32 (stride camera-shape)))
+                           (usage (list (Uniform) (Copy-Dst))))))
 
     (define identity
       (→ Mat4x4f)
@@ -387,51 +387,57 @@
 
     ;; A group binding each buffer whole, at bindings 0, 1, and so on.
 
-    (define (splat-group (gpu Gpu)
+    (define (splat-group (gpu G)
                          (label String)
                          (pipeline Gpu-Pipeline)
                          (buffers (List Gpu-Buffer)))
-      (→ Gpu-Bind-Group)
-      ((● gpu create-bind-group) (new Bind-Group-Descriptor
-                                   (label (string-append "splat/" label))
-                                   (pipeline pipeline)
-                                   (group 0)
-                                   (entries (map-indexed (lambda (binding buffer)
-                                                           (Buffer-Entry (i64->i32 binding)
-                                                                         buffer
-                                                                         0
-                                                                         0))
-                                                         buffers)))))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (create-bind-group gpu (new Bind-Group-Descriptor
+                               (label (string-append "splat/" label))
+                               (pipeline pipeline)
+                               (group 0)
+                               (entries (map-indexed (lambda (binding buffer)
+                                                       (Buffer-Entry (i64->i32 binding)
+                                                                     buffer
+                                                                     0
+                                                                     0))
+                                                     buffers)))))
 
-    (define (module-of (gpu Gpu) (label String) (code String)) (→ Gpu-Shader-Module)
-      ((● gpu create-shader-module) (new Shader-Module-Descriptor (label label) (code code))))
+    (define (module-of (gpu G) (label String) (code String))
+      (→ Gpu-Shader-Module)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (create-shader-module gpu (new Shader-Module-Descriptor (label label) (code code))))
 
-    (define (project-pipeline-of (gpu Gpu) (module Gpu-Shader-Module)) (→ Gpu-Compute-Pipeline)
-      ((● gpu create-compute-pipeline)
-       (new Compute-Pipeline-Descriptor
-         (label "splat/project")
-         (module module)
-         (entry "project"))))
+    (define (project-pipeline-of (gpu G) (module Gpu-Shader-Module))
+      (→ Gpu-Compute-Pipeline)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (create-compute-pipeline gpu
+                               (new Compute-Pipeline-Descriptor
+                                 (label "splat/project")
+                                 (module module)
+                                 (entry "project"))))
 
     ;; Squares blended over what is drawn, untested by depth.
 
-    (define (draw-pipeline-of (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
-      (→ Gpu-Render-Pipeline)
-      ((● gpu create-render-pipeline)
-       (new Render-Pipeline-Descriptor
-         (label "splat/draw")
-         (module module)
-         (vertex-entry "splat_vertex")
-         (buffers (Nil))
-         (fragment (Some (new Fragment-State
-                           (entry "splat_fragment")
-                           (targets
-                            (list (Some (new Color-Target
-                                          (format format)
-                                          (blend (Some over)))))))))
-         (topology (Triangle-Strip))
-         (cull (Cull-None))
-         (depth (None)))))
+    (define (draw-pipeline-of (gpu G) (module Gpu-Shader-Module) (format Texture-Format))
+      (→ Gpu-Render-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (create-render-pipeline gpu
+                              (new Render-Pipeline-Descriptor
+                                (label "splat/draw")
+                                (module module)
+                                (vertex-entry "splat_vertex")
+                                (buffers (Nil))
+                                (fragment (Some (new Fragment-State
+                                                  (entry "splat_fragment")
+                                                  (targets
+                                                   (list (Some (new Color-Target
+                                                                 (format format)
+                                                                 (blend (Some over)))))))))
+                                (topology (Triangle-Strip))
+                                (cull (Cull-None))
+                                (depth (None)))))
 
     ;; ---- Writing splats ----
 
@@ -440,7 +446,10 @@
     ;; way to the device, and a trained scene's coefficients run to
     ;; hundreds of megabytes.
 
-    (define (write-cloud (gpu Gpu) (splats Splats) (first I64) (cloud Cloud)) (→ Unit)
+    (define (write-cloud (gpu G) (splats Splats) (first I64) (cloud Cloud))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
       (unless (<= (+ first (● cloud count)) (● splats capacity))
         (panic "splat: the cloud does not fit in its splats"))
       (for-each (lambda (from)
@@ -461,51 +470,54 @@
 
     ;; Rows `from` to `to` of `bytes`, each `width` bytes, written at row
     ;; `at` of a buffer.
-    (define (write-rows (gpu Gpu) (buffer Gpu-Buffer)
+    (define (write-rows (gpu G) (buffer Gpu-Buffer)
                         (width I64)
                         (at I64)
                         (bytes Bytes)
                         (from I64)
                         (to I64))
-      (→ Unit)
-      ((● gpu write-buffer)
-       buffer
-       (i64->i32 (* at width))
-       (subarray bytes (* from width) (* to width))))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (write-buffer gpu
+                    buffer
+                    (i64->i32 (* at width))
+                    (subarray bytes (* from width) (* to width))))
 
     ;; The transforms table from its first row; rows not given keep theirs.
 
-    (define (write-transforms (gpu Gpu) (splats Splats) (transforms (List Mat4x4f)))
-      (→ Unit)
+    (define (write-transforms (gpu G) (splats Splats) (transforms (List Mat4x4f)))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (unless (<= (length transforms) (● splats transform-capacity))
         (panic "splat: more transforms than the splats have room for"))
-      ((● gpu write-buffer) (● splats transforms) 0 (pack transform-shape transforms)))
+      (write-buffer gpu (● splats transforms) 0 (pack transform-shape transforms)))
 
     ;; ---- Drawing ----
 
     ;; Every gaussian projected under the camera and sorted far to near,
     ;; in the caller's compute pass.
 
-    (define (sort-splats (gpu Gpu) (pass Gpu-Compute-Pass) (splats Splats) (camera Splat-Camera))
-      (→ Unit)
-      ((● gpu write-buffer) (● splats camera) 0 (pod-bytes camera-shape camera))
-      ((● gpu set-compute-pipeline) pass (● splats project-pipeline))
-      ((● gpu set-compute-bind-group) pass 0 (● splats project-group))
-      ((● gpu dispatch-workgroups) pass (i64->i32 (quotient (+ (● splats capacity) 255) 256)) 1 1)
+    (define (sort-splats (gpu G) (pass Gpu-Compute-Pass) (splats Splats) (camera Splat-Camera))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (write-buffer gpu (● splats camera) 0 (pod-bytes camera-shape camera))
+      (set-compute-pipeline gpu pass (● splats project-pipeline))
+      (set-compute-bind-group gpu pass 0 (● splats project-group))
+      (dispatch-workgroups gpu pass (i64->i32 (quotient (+ (● splats capacity) 255) 256)) 1 1)
       (dispatch-sort gpu pass (● splats sorter)))
 
     ;; Every gaussian, in the order the last `sort-splats` found, onto a
     ;; target whose size the camera gave.
 
-    (define (draw-splats (gpu Gpu) (pass Gpu-Render-Pass) (splats Splats)) (→ Unit)
-      ((● gpu set-pipeline) pass (● splats draw-pipeline))
-      ((● gpu set-bind-group) pass 0 (● splats draw-group))
-      ((● gpu draw) pass 4 (i64->i32 (● splats capacity)) 0 0))
+    (define (draw-splats (gpu G) (pass Gpu-Render-Pass) (splats Splats))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (set-pipeline gpu pass (● splats draw-pipeline))
+      (set-bind-group gpu pass 0 (● splats draw-group))
+      (draw gpu pass 4 (i64->i32 (● splats capacity)) 0 0))
 
     ;; Everything the splats made goes at the next submit.
-    (define (release-splats (gpu Gpu) (s Splats)) (→ Unit)
+    (define (release-splats (gpu G) (s Splats)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (release-sorter gpu (● s sorter))
-      (for-each (lambda (object) ((● gpu destroy) object))
+      (for-each (lambda (object) (destroy gpu object))
                 (append (map Buffer-Object
                              (list (● s gaussians)
                                    (● s harmonics)

@@ -8,9 +8,9 @@
 
 (define (main (resources Host-Resources) (host Host) (out Standard-Output))
   (→ (Result Unit Io-Error))
-  (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
+  (let* ((gpu (host-gpu host)) (info (request-device gpu)))
     (result-let* ((_ (write-line out
                                  (string-append "format: " (texture-format-name (● info format)))))
                   (_ (device-checks gpu out resources)))
-      ((● gpu work-done))
+      (work-done gpu)
       (Ok (unit)))))

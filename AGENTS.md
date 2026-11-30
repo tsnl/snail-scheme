@@ -80,10 +80,11 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   operations are the class's functions, `(monotonic-nanoseconds clock)`,
   that a function is handed, may keep and may pass on. A library is
   generic over the class, and a program names the host's type
-  (`Host-Clock`, `Standard-Output`). A new capability is a class; those
-  not yet moved are records of functions (`Gpu`, `Tcp`) called through
-  their fields, `((● gpu submit) buffers)`. A port's operations
-  answer a `Result`, which a body may not drop: chain them with
+  (`Host-Clock`, `Host-Gpu`, `Standard-Output`). A new capability is a
+  class; only `Tcp` and `Udp` are still records of functions, called
+  through their fields, `((● tcp listen) endpoint)`
+  ([#1022](https://github.com/tsnl/snail-scheme/issues/1022)). A port's
+  operations answer a `Result`, which a body may not drop: chain them with
   `result-let*`. `main` asks
   for what it needs by its parameters' types, and its target provides each
   (`src/snail/target/`, "Entries" in `src/snail/shell/compiler/expand.sld`).
@@ -253,7 +254,7 @@ time. What matters when writing code:
   ([datasets](doc/book/libraries/datasets.md)).
 - A program's entry is its `main`, and the parameters of `main` are the
   capabilities it asks its target for: `(define (main (out Standard-Output)
-  (gpu Gpu)) ...)`, which answers `Unit` or a `(Result Unit E)`. A top
+  (gpu Host-Gpu)) ...)`, which answers `Unit` or a `(Result Unit E)`. A top
   level holds definitions alone.
 - Every top-level definition states its type and is checked alone against
   it, so no use decides a definition's type, in its library or an

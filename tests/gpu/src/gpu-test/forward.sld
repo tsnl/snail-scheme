@@ -45,7 +45,7 @@
                (direction toward)
                (irradiance (v3 0.0 0.0 0.0))
                (disc 1.0)))))
-    (define (frame (gpu Gpu) (r api:Renderer) (f api:Renderer-Frame)) (→ Bytes)
+    (define (frame (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (f api:Renderer-Frame)) (→ Bytes)
       (api:render! r f)
       (read-linear gpu (api:renderer-forward r)))
     (define (value (bytes Bytes) (x I64) (channel I64)) (→ F64)
@@ -68,14 +68,14 @@
         (check (< (abs (- actual (/ (● p z) (● p w)))) 0.00004)
                "camera or shadow depth disagrees with the alpha-tested silhouette")))
     ;; The sun's cascades, which the renderer made with it.
-    (define (sun-cascades (r api:Renderer)) (→ Cascades)
+    (define (sun-cascades (r (api:Renderer Host-Gpu))) (→ Cascades)
       (match (table-ref (● r directional) "sun")
         ((Some light)
          (match (● (api:handle-value light) cascades)
            ((Some c) c)
            ((None) (panic "the sun casts no shadow"))))
         ((None) (panic "the renderer has no sun"))))
-    (define (cutout-depths (gpu Gpu) (r api:Renderer)) (→ Unit)
+    (define (cutout-depths (gpu Host-Gpu) (r (api:Renderer Host-Gpu))) (→ Unit)
       (let* ((cam (camera 8.0))
              (depth (read-plane gpu (● (api:renderer-forward r) target depth) 96 32 4))
              (cascades (sun-cascades r))
@@ -90,7 +90,11 @@
       (check (> (- (value a 48 0) (value a 48 2)) 0.20) "near red shell blends over blue")
       (check (> (- (value b 48 2) (value b 48 0)) 0.20) "blue becomes the nearer shell"))
     ;; The scene crosses a trace as bytes and comes back the same.
-    (define (occlusion (gpu Gpu) (r api:Renderer) (parts (List I64)) (ambient Bytes)) (→ Unit)
+    (define (occlusion (gpu Host-Gpu)
+                       (r (api:Renderer Host-Gpu))
+                       (parts (List I64))
+                       (ambient Bytes))
+      (→ Unit)
       (check (> (- (value ambient 88 0) (value ambient 72 0)) 0.80)
              "red ORM channel modulates ambient")
       (let* ((lit (api:Renderer-Frame-shining-set
@@ -106,7 +110,7 @@
         (check (and (> dark 0.40) (< (abs (- dark open)) 0.04)) "AO leaves direct light intact")))
     ;; The output is scaled and swizzled by the compositor. A raw byte copy
     ;; between this RGBA16F source and BGRA8 destination would be invalid.
-    (define (composition (gpu Gpu)) (→ Unit)
+    (define (composition (gpu Host-Gpu)) (→ Unit)
       (let* ((input (make-plane gpu
                                 "test/float"
                                 1
@@ -119,12 +123,12 @@
                                  4
                                  (Bgra8-Unorm)
                                  (list (Render-Attachment) (Texture-Copy-Src))))
-             (blit (make-compositor gpu (Bgra8-Unorm))) (encoder ((● gpu create-command-encoder)))
+             (blit (make-compositor gpu (Bgra8-Unorm))) (encoder (create-command-encoder gpu))
              (pixels (map (lambda (n) (i32->u8 (i64->i32 n)))
                           (list 0 60 0 52 0 56 0 60 0 0 0 60 0 0 0 60))))
-        ((● gpu write-texture) (whole-texture (● input texture)) 8 1 2 (list->array pixels))
+        (write-texture gpu (whole-texture (● input texture)) 8 1 2 (list->array pixels))
         (composite! gpu blit encoder (● input view) (● output view))
-        ((● gpu submit) (list ((● gpu finish) encoder)))
+        (submit gpu (list (finish gpu encoder)))
         (let ((read (read-rgba gpu output 3 4)))
           (check (and (<= (abs (- (u8->i32 (array-ref read 0)) 128)) 1)
                       (= (u8->i32 (array-ref read 1)) 64)
@@ -154,7 +158,7 @@
               (< (abs (- (- (list-ref (● b second) 1) (list-ref (● a second) 1)) 3.0)) 0.001))
          "recorded group hierarchy composes transforms and shares model buffers")))
     ;; The shells placed apart by their bones: the blue one comes nearer.
-    (define (moving-painter (gpu Gpu) (r api:Renderer) (parts (List I64))) (→ Unit)
+    (define (moving-painter (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (parts (List I64))) (→ Unit)
       (painter (frame gpu r (seen 8.0 "flat" (still parts)))
                (frame gpu r (seen 8.0 "flat"
                                   (drawn parts (list unit-matrix unit-matrix unit-matrix
@@ -163,7 +167,8 @@
                                                      unit-matrix))))))
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
-    (define (parts-renderer (gpu Gpu) (recording (Option api:Recording)) (g Gltf)) (→ api:Renderer)
+    (define (parts-renderer (gpu Host-Gpu) (recording (Option api:Recording)) (g Gltf))
+      (→ (api:Renderer Host-Gpu))
       (let* ((r (api:make-renderer gpu recording))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (api:create-gltf-palette! r g none (None))))
@@ -181,7 +186,7 @@
     ;; A frame without the opaque and masked parts shows the blended box
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
-    (define (selected-parts (gpu Gpu) (g Gltf)) (→ Unit)
+    (define (selected-parts (gpu Host-Gpu) (g Gltf)) (→ Unit)
       (let* ((trace (byte-writer))
              (r (parts-renderer gpu (Some (api:recording-to trace)) g))
              (parts (iota (length (● g placed))))
@@ -201,7 +206,7 @@
           (coverage (read-linear gpu (api:renderer-forward replay)))
           (cutout-depths gpu replay)
           (api:release-renderer! replay))))
-    (define (forward-material-check (gpu Gpu) (resources Host-Resources)) (→ String)
+    (define (forward-material-check (gpu Host-Gpu) (resources Host-Resources)) (→ String)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
              (r (parts-renderer gpu (None) model))
              (parts (iota (length (● model placed))))

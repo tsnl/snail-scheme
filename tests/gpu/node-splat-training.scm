@@ -6,8 +6,8 @@
 
 (define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)))
-    ((● gpu request-device))
+    (request-device gpu)
     (ok-or-panic (splat-checks gpu out))
     (ok-or-panic (training-checks gpu out))
-    ((● gpu work-done)))
+    (work-done gpu))
   (Ok (unit)))

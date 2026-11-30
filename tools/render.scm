@@ -39,7 +39,8 @@
        (z (coordinate (list-ref xs 2)))))
     (_ (panic "camera positions need x,y,z"))))
 
-(define (read-model (r api:Renderer) (fs Fs) (path String)) (→ (api:Handle api:Mesh-Resource))
+(define (read-model (r (api:Renderer Host-Gpu)) (fs Fs) (path String))
+  (→ (api:Handle api:Mesh-Resource))
   (let ((read (lambda ((paths (List String)))
                 (→ (List Bytes))
                 (map (lambda (p) (read-bytes fs p)) paths))))
@@ -73,14 +74,14 @@
 
 ;; Each duration ends when the last submitted draw finishes. Readback and
 ;; encoding are separate from timing. All iterations reuse the same scene.
-(define (benchmark (gpu Gpu) (r api:Renderer) (view api:Renderer-Frame)
+(define (benchmark (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (view api:Renderer-Frame)
                    (clock Host-Clock) (started I64) (fs Fs) (path String)) (→ Unit)
                    (let* ((now (lambda () (monotonic-nanoseconds clock)))
                           (frame (lambda () (let ((start (now)))
                                               (api:render! r view)
-                                              ((● gpu work-done))
+                                              (work-done gpu)
                                               (/ (i64->f64 (- (now) start)) 1e9)))))
-                     ((● gpu work-done))
+                     (work-done gpu)
                      (let* ((setup (/ (i64->f64 (- (now) started)) 1e9))
                             (warmup (frame)) (times (map (lambda (_) (repr (frame))) (iota 5))))
                        (write-file fs (string-append path ".json")
@@ -127,7 +128,8 @@
 
 ;; The scene's sky and its sun, which casts shadows unless the arguments
 ;; say otherwise.
-(define (light-scene! (args Arguments) (fs Fs) (r api:Renderer) (sky Sky-Source)) (→ Unit)
+(define (light-scene! (args Arguments) (fs Fs) (r (api:Renderer Host-Gpu)) (sky Sky-Source))
+  (→ Unit)
   (let ((shadows (setting args "shadows" "on")))
     (api:create-directional-light! r "sun" (cond ((= shadows "on") (Some 1024))
                                                  ((= shadows "off") (None))
@@ -141,7 +143,12 @@
       (Some (number args "commands" 0 0 2147483647))))
 
 ;; The arguments' scene drawn, or the recording made and drawn again.
-(define (drawn! (args Arguments) (fs Fs) (gpu Gpu) (clock Host-Clock) (r api:Renderer)) (→ Unit)
+(define (drawn! (args Arguments)
+                (fs Fs)
+                (gpu Host-Gpu)
+                (clock Host-Clock)
+                (r (api:Renderer Host-Gpu)))
+  (→ Unit)
   (let ((replay (setting args "replay" ""))
         (timing (setting args "timing" ""))
         (started (monotonic-nanoseconds clock)))
@@ -168,7 +175,7 @@
 (define (run-renderer (args Arguments)
                       (fs Fs)
                       (out Standard-Output)
-                      (gpu Gpu)
+                      (gpu Host-Gpu)
                       (clock Host-Clock)
                       (port (Option api:Recording)))
   (→ (Result Unit Io-Error))
@@ -195,7 +202,7 @@
 (define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Host-Clock))
   (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)) (record (setting args "record" "")))
-    ((● gpu request-device))
+    (request-device gpu)
     (cond ((= record "") (run-renderer args fs out gpu clock (None)))
           ((= record (setting args "replay" ""))
            (panic "input and output trace must be different files"))

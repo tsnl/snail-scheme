@@ -22,7 +22,7 @@
  (only (snail shell fetch) fetch-all-bytes page-address)
  (only (snail shell dom) document-root set-text)
  (snail shell files)
- (only (snail shell gpu) Gpu view-of View-Object Texture-Format)
+ (only (snail shell gpu) Host-Gpu view-of View-Object Texture-Format current-texture work-done)
  (snail shell graphics pod)
  (snail shell graphics forward)
  (snail shell graphics gltf)
@@ -114,7 +114,7 @@
 ;; fly, the settings and the frame count are what change from one event
 ;; to the next; what the loop reaches the page through, and how it saves
 ;; the settings, it is handed once.
-(define (view-loop (gpu Gpu) (r api:Renderer)
+(define (view-loop (gpu Host-Gpu) (r (api:Renderer Host-Gpu))
                    (dom Page-Dom)
                    (picker Page-File-Picker)
                    (events Host-Events)
@@ -134,7 +134,7 @@
           ;; at most one frame waits on the device, and the device starts this
           ;; frame as soon as the last is done rather than at the next display
           ;; refresh after it.
-          ((● gpu work-done))
+          (work-done gpu)
           (let* ((fly (flown fly elapsed))
                  (_ (drawn gpu r shown fly settings)))
             (report-ready events)
@@ -177,13 +177,13 @@
       ((Save-Requested) (save settings) (loop view fly settings timing))
       (_ (loop view fly settings timing)))))
 
-(define (drawn (gpu Gpu)
-               (r api:Renderer)
+(define (drawn (gpu Host-Gpu)
+               (r (api:Renderer Host-Gpu))
                (view View)
                (fly Fly)
                (settings Settings))
   (→ Unit)
-  (let* ((surface ((● gpu current-texture))) (w (● surface width)) (h (● surface height))
+  (let* ((surface (current-texture gpu)) (w (● surface width)) (h (● surface height))
          (frame (api:renderer-frame (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
                                     (i64->i32 (● settings samples))
                                     (fly-exposure fly)
@@ -214,7 +214,7 @@
 ;; cannot be shown. The loop waits here, so one choice is read at a time,
 ;; and one that arrives meanwhile is read next. Shown, the page says the
 ;; settings unless they are the first ones, which a visit may have saved.
-(define (opened (r api:Renderer)
+(define (opened (r (api:Renderer Host-Gpu))
                 (dom Page-Dom)
                 (fetch Page-Fetch)
                 (out Standard-Output)
@@ -247,7 +247,7 @@
 ;; The view of the files chosen: the mesh among them, or the view's; in
 ;; the light among them, or the view's, or daylight for the first view.
 ;; What the old view showed that the new one does not is disposed of.
-(define (replaced (r api:Renderer)
+(define (replaced (r (api:Renderer Host-Gpu))
                   (view (Option View))
                   (mesh (Option (api:Handle api:Mesh-Resource)))
                   (lighting (Option Lighting)))
@@ -269,7 +269,7 @@
        ((None) (panic "a light with no view to light"))))))
 
 ;; The high sun's sky and key light.
-(define (daylit (r api:Renderer)) (→ Lighting)
+(define (daylit (r (api:Renderer Host-Gpu))) (→ Lighting)
   (let ((d (daylight 1)))
     (new Lighting
       (sky (api:create-sky! r "sky" (daylight-bytes 1)))
@@ -290,7 +290,7 @@
 ;; a light with no view to light. The light's file is read before the
 ;; scene is loaded, and nothing after the scene refuses, so files refused
 ;; leave nothing on the device.
-(define (chosen (r api:Renderer)
+(define (chosen (r (api:Renderer Host-Gpu))
                 (fetch Page-Fetch)
                 (out Standard-Output)
                 (view (Option View))
@@ -358,7 +358,7 @@
     ((Err why) (unreadable (string-append name ": " why)))))
 
 ;; A panorama's light, which has no key light of its own.
-(define (hdr-light (r api:Renderer) (name String) (hdr Hdr)) (→ Lighting)
+(define (hdr-light (r (api:Renderer Host-Gpu)) (name String) (hdr Hdr)) (→ Lighting)
   (new Lighting
     (sky (api:create-sky! r name (hdr-bytes hdr)))
     (key (new api:Shining (light "sun") (direction (v3 0.0 1.0 0.0)) (irradiance (v3 0.0 0.0 0.0))
@@ -391,7 +391,7 @@
 
 
 ;; A scene, and a line saying how large it is.
-(define (loaded-scene (r api:Renderer) (name String) (out Standard-Output)
+(define (loaded-scene (r (api:Renderer Host-Gpu)) (name String) (out Standard-Output)
                       (read (Fn (List String) → (List Bytes))) (path String))
   (→ (api:Handle api:Mesh-Resource))
   (let* ((h (api:create-scene-mesh! r name read (Model-Node path)))
@@ -410,7 +410,7 @@
 
 ;; ---- The page ----
 
-(define (main (gpu Gpu)
+(define (main (gpu Host-Gpu)
               (dom Page-Dom)
               (fetch Page-Fetch)
               (picker Page-File-Picker)
@@ -429,7 +429,7 @@
 
 ;; The page from its query's files, or from nothing, with the settings it
 ;; saved.
-(define (viewed (gpu Gpu)
+(define (viewed (gpu Host-Gpu)
                 (dom Page-Dom)
                 (fetch Page-Fetch)
                 (picker Page-File-Picker)

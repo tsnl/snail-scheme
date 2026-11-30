@@ -123,7 +123,7 @@ A page adds itself:
 | The page's capability | Library |
 | --- | --- |
 | `Host-Events`, `Host-Storage` | `(snail shell page)` |
-| `Gpu` | `(snail shell gpu)` |
+| `Host-Gpu` | `(snail shell gpu)` |
 | `Page-Dom` | `(snail shell dom page)` |
 | `Page-Fetch` | `(snail shell fetch page)` |
 | `Page-File-Picker` | `(snail shell files page)` |

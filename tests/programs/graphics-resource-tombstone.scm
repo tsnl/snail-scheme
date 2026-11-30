@@ -9,7 +9,7 @@
  (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
-(define (dangling (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (dangling (gpu Recorded-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((r (api:make-renderer gpu (None)))
          (box (api:create-gltf-mesh! r "box" (shape-gltf (Box) (list default-material) 0)
                                      (lambda (_) (Nil)) (None))))

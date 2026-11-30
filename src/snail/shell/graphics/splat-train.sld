@@ -77,7 +77,14 @@
          Buffer-Entry
          Bind-Group-Object
          Pipeline-Object
-         Module-Object)
+         Module-Object
+         create-bind-group
+         create-render-pipeline
+         create-shader-module
+         destroy
+         draw
+         set-bind-group
+         set-pipeline)
    (snail shell graphics pod)
    (only (snail shell graphics splat)
          Splats
@@ -1228,12 +1235,12 @@
     ;; `format`, `width` by `height` pixels, binning at most `entries`
     ;; tile entries. The program is given the splats' gaussians,
     ;; coefficients and transforms, and makes the rest.
-    (define (make-splat-view (gpu Gpu) (splats Splats)
+    (define (make-splat-view (gpu G) (splats Splats)
                              (format Texture-Format)
                              (width I64)
                              (height I64)
                              (entries I64))
-      (→ Splat-View)
+      (→ Splat-View) (∀ (G)) (⊨ (Gpu G))
       (let* ((p (viewed-params splats))
              (sensor (new Sensor (width width) (height height) (capacity entries)))
              (drawn (render (viewed-cloud p) (camera-param) sensor (Viewing)))
@@ -1244,79 +1251,88 @@
              (module (present-module-of gpu width)))
         (presenting gpu program sensor module (present-pipeline-of gpu module format))))
 
-    (define (presenting (gpu Gpu) (program Program)
+    (define (presenting (gpu G) (program Program)
                         (sensor Sensor)
                         (module Gpu-Shader-Module)
                         (pipeline Gpu-Render-Pipeline))
-      (→ Splat-View)
+      (→ Splat-View) (∀ (G)) (⊨ (Gpu G))
       (new Splat-View
         (program program)
         (width (● sensor width))
         (height (● sensor height))
         (present-module module)
         (present-pipeline pipeline)
-        (present-group ((● gpu create-bind-group)
-                        (new Bind-Group-Descriptor
-                          (label "splat/present")
-                          (pipeline (Render-Pipeline pipeline))
-                          (group 0)
-                          (entries (list (Buffer-Entry 0
-                                                       (sink-buffer program 0)
-                                                       0
-                                                       0))))))))
+        (present-group (create-bind-group gpu
+                                          (new Bind-Group-Descriptor
+                                            (label "splat/present")
+                                            (pipeline (Render-Pipeline pipeline))
+                                            (group 0)
+                                            (entries (list (Buffer-Entry 0
+                                                                         (sink-buffer program 0)
+                                                                         0
+                                                                         0))))))))
 
-    (define (present-module-of (gpu Gpu) (width I64)) (→ Gpu-Shader-Module)
-      ((● gpu create-shader-module)
-       (new Shader-Module-Descriptor
-         (label "splat/present")
-         (code (string-append "const WIDTH = "
-                              (repr width)
-                              "u;\n"
-                              splat-present-shader)))))
+    (define (present-module-of (gpu G) (width I64)) (→ Gpu-Shader-Module) (∀ (G)) (⊨ (Gpu G))
+      (create-shader-module gpu
+                            (new Shader-Module-Descriptor
+                              (label "splat/present")
+                              (code (string-append "const WIDTH = "
+                                                   (repr width)
+                                                   "u;\n"
+                                                   splat-present-shader)))))
 
-    (define (present-pipeline-of (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
-      (→ Gpu-Render-Pipeline)
-      ((● gpu create-render-pipeline)
-       (new Render-Pipeline-Descriptor
-         (label "splat/present")
-         (module module)
-         (vertex-entry "present_vertex")
-         (buffers (Nil))
-         (fragment (Some (new Fragment-State
-                           (entry "present_fragment")
-                           (targets
-                            (list (Some (new Color-Target
-                                          (format format)
-                                          (blend (None)))))))))
-         (topology (Triangle-List))
-         (cull (Cull-None))
-         (depth (None)))))
+    (define (present-pipeline-of (gpu G) (module Gpu-Shader-Module) (format Texture-Format))
+      (→ Gpu-Render-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (create-render-pipeline gpu
+                              (new Render-Pipeline-Descriptor
+                                (label "splat/present")
+                                (module module)
+                                (vertex-entry "present_vertex")
+                                (buffers (Nil))
+                                (fragment (Some (new Fragment-State
+                                                  (entry "present_fragment")
+                                                  (targets
+                                                   (list (Some (new Color-Target
+                                                                 (format format)
+                                                                 (blend (None)))))))))
+                                (topology (Triangle-List))
+                                (cull (Cull-None))
+                                (depth (None)))))
 
     ;; ---- A frame ----
 
     ;; The camera the next frame is seen from.
-    (define (write-view-camera (gpu Gpu) (view Splat-View) (camera Splat-Camera)) (→ Unit)
+    (define (write-view-camera (gpu G) (view Splat-View) (camera Splat-Camera))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
       (write-param gpu (● view program) "camera" (pack (shape) (colmap-camera camera))))
 
     ;; Projecting, binning and blending, into the caller's compute pass.
-    (define (encode-splat-view (gpu Gpu) (pass Gpu-Compute-Pass) (view Splat-View)) (→ Unit)
+    (define (encode-splat-view (gpu G) (pass Gpu-Compute-Pass) (view Splat-View))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
       (encode-steps gpu pass (● view program)))
 
     ;; How many tile entries the last frame's binning asked for, which past
     ;; the view's room for them dropped the rest.
-    (define (view-entries (gpu Gpu) (view Splat-View)) (→ I64)
+    (define (view-entries (gpu G) (view Splat-View)) (→ I64) (∀ (G)) (⊨ (Gpu G))
       (f64->i64 (array-ref (bytes->values (read-sink gpu (● view program) 1) (Float)) 0)))
 
     ;; The image blended, covering the caller's render pass's target.
-    (define (present-splat-view (gpu Gpu) (pass Gpu-Render-Pass) (view Splat-View)) (→ Unit)
-      ((● gpu set-pipeline) pass (● view present-pipeline))
-      ((● gpu set-bind-group) pass 0 (● view present-group))
-      ((● gpu draw) pass 3 1 0 0))
+    (define (present-splat-view (gpu G) (pass Gpu-Render-Pass) (view Splat-View))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (set-pipeline gpu pass (● view present-pipeline))
+      (set-bind-group gpu pass 0 (● view present-group))
+      (draw gpu pass 3 1 0 0))
 
     ;; What the view made goes at the next submit; the splats' buffers stay.
-    (define (release-splat-view (gpu Gpu) (view Splat-View)) (→ Unit)
+    (define (release-splat-view (gpu G) (view Splat-View)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (release-program gpu (● view program))
-      (for-each (lambda (object) ((● gpu destroy) object))
+      (for-each (lambda (object) (destroy gpu object))
                 (list (Bind-Group-Object (● view present-group))
                       (Pipeline-Object (● view present-pipeline))
                       (Module-Object (● view present-module)))))

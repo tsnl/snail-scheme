@@ -298,25 +298,25 @@
       ((texture Gpu-Texture)
        (view Gpu-Texture-View)))
 
-    (define (make-plane (gpu Gpu) (label String)
+    (define (make-plane (gpu G) (label String)
                         (width I32)
                         (height I32)
                         (format Texture-Format)
                         (usage (List Texture-Usage)))
-      (→ Plane)
-      (let ((texture ((● gpu create-texture) (new Texture-Descriptor
-                                               (label label)
-                                               (width (max 1 width))
-                                               (height (max 1 height))
-                                               (layers 1)
-                                               (mips 1)
-                                               (format format)
-                                               (usage usage)))))
+      (→ Plane) (∀ (G)) (⊨ (Gpu G))
+      (let ((texture (create-texture gpu (new Texture-Descriptor
+                                           (label label)
+                                           (width (max 1 width))
+                                           (height (max 1 height))
+                                           (layers 1)
+                                           (mips 1)
+                                           (format format)
+                                           (usage usage)))))
         (new Plane (texture texture) (view (view-of gpu texture 1)))))
 
-    (define (release-plane (gpu Gpu) (plane Plane)) (→ Unit)
-      ((● gpu destroy) (View-Object (● plane view)))
-      ((● gpu destroy) (Texture-Object (● plane texture))))
+    (define (release-plane (gpu G) (plane Plane)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (destroy gpu (View-Object (● plane view)))
+      (destroy gpu (Texture-Object (● plane texture))))
 
     ;; ---- Full-screen passes ----
 
@@ -361,25 +361,25 @@
        (tone-group Gpu-Bind-Group)
        (fxaa-group Gpu-Bind-Group)))
 
-    (define (make-post (gpu Gpu) (format Texture-Format) (width I32) (height I32) (curve Tone))
-      (→ Post)
+    (define (make-post (gpu G) (format Texture-Format) (width I32) (height I32) (curve Tone))
+      (→ Post) (∀ (G)) (⊨ (Gpu G))
       (let* ((module
-              ((● gpu create-shader-module)
-               (new Shader-Module-Descriptor (label "post")
-                    (code (string-append tone-shader post-shader)))))
+              (create-shader-module gpu
+                                    (new Shader-Module-Descriptor (label "post")
+                                         (code (string-append tone-shader post-shader)))))
              (tone (compute-kernel gpu module "post"
                                    (match curve
                                      ((Neutral) "tone_neutral")
                                      ((Filmic) "tone_filmic")
                                      ((Photographic) "tone_photographic"))))
              (fxaa (screen-pipeline gpu module "fxaa_fragment" format))
-             (sampler ((● gpu create-sampler) (new Sampler-Descriptor
-                                                (label "post/bilinear")
-                                                (mag-filter (Linear))
-                                                (min-filter (Linear))
-                                                (mipmap-filter (Nearest))
-                                                (address (Clamp-To-Edge))))))
-        ((● gpu destroy) (Module-Object module))
+             (sampler (create-sampler gpu (new Sampler-Descriptor
+                                            (label "post/bilinear")
+                                            (mag-filter (Linear))
+                                            (min-filter (Linear))
+                                            (mipmap-filter (Nearest))
+                                            (address (Clamp-To-Edge))))))
+        (destroy gpu (Module-Object module))
         (new Post
           (curve curve)
           (tone tone)
@@ -388,13 +388,13 @@
           (targets (post-targets gpu tone fxaa sampler width height)))))
 
     ;; Targets of the new size; the old go.
-    (define (resize-post (gpu Gpu) (post Post) (width I32) (height I32)) (→ Post)
+    (define (resize-post (gpu G) (post Post) (width I32) (height I32)) (→ Post) (∀ (G)) (⊨ (Gpu G))
       (let ((old (● post targets)))
-        (for-each (lambda (group) ((● gpu destroy) (Bind-Group-Object group)))
+        (for-each (lambda (group) (destroy gpu (Bind-Group-Object group)))
                   (list (● old tone-group) (● old fxaa-group)))
-        (for-each (lambda (view) ((● gpu destroy) (View-Object view)))
+        (for-each (lambda (view) (destroy gpu (View-Object view)))
                   (list (● old light-view) (● old toned-view)))
-        (for-each (lambda (texture) ((● gpu destroy) (Texture-Object texture)))
+        (for-each (lambda (texture) (destroy gpu (Texture-Object texture)))
                   (list (● old light) (● old toned)))
         (Post-targets-set post
                           (post-targets gpu (● post tone)
@@ -403,28 +403,31 @@
                                         width
                                         height))))
 
-    (define (release-post (gpu Gpu) (post Post)) (→ Unit)
+    (define (release-post (gpu G) (post Post)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((t (● post targets)))
-        (for-each (lambda (obj) ((● gpu destroy) obj))
+        (for-each (lambda (obj) (destroy gpu obj))
                   (list (Compute-Pipeline-Object (● post tone))
                         (Pipeline-Object (● post fxaa))
                         (Sampler-Object (● post sampler))
                         (Bind-Group-Object (● t tone-group)) (Bind-Group-Object (● t fxaa-group))
                         (View-Object (● t light-view)) (View-Object (● t toned-view))
                         (Texture-Object (● t light)) (Texture-Object (● t toned))))))
-    (define (post-targets (gpu Gpu) (tone Gpu-Compute-Pipeline)
+    (define (post-targets (gpu G) (tone Gpu-Compute-Pipeline)
                           (fxaa Gpu-Render-Pipeline)
                           (sampler Gpu-Sampler)
                           (width I32)
                           (height I32))
-      (→ Post-Targets)
+      (→ Post-Targets) (∀ (G)) (⊨ (Gpu G))
       (let* ((light (screen-target gpu "post/light" width height light-format))
-             (toned ((● gpu create-texture)
-                     (new Texture-Descriptor (label "post/toned") (width width) (height height)
-                          (layers 1)
-                          (mips 1)
-                          (format (Rgba8-Unorm))
-                          (usage (list (Storage-Binding) (Texture-Binding))))))
+             (toned (create-texture gpu
+                                    (new Texture-Descriptor
+                                      (label "post/toned")
+                                      (width width)
+                                      (height height)
+                                      (layers 1)
+                                      (mips 1)
+                                      (format (Rgba8-Unorm))
+                                      (usage (list (Storage-Binding) (Texture-Binding))))))
              (light-view (view-of gpu light 1))
              (toned-view (view-of gpu toned 1)))
         (new Post-Targets (width width) (height height)
@@ -444,86 +447,86 @@
                                              (Sampler-Entry 2 sampler)))))))
 
     ;; The light tone-mapped, then smoothed into `canvas`.
-    (define (draw-post (gpu Gpu)
+    (define (draw-post (gpu G)
                        (encoder Gpu-Command-Encoder)
                        (canvas Gpu-Texture-View)
                        (post Post))
-      (→ Unit)
-      (let ((pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu set-compute-pipeline) pass (● post tone))
-        ((● gpu set-compute-bind-group) pass 0 (● post targets tone-group))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (let ((pass (begin-compute-pass gpu encoder)))
+        (set-compute-pipeline gpu pass (● post tone))
+        (set-compute-bind-group gpu pass 0 (● post targets tone-group))
         (dispatch-texels gpu pass (● post targets width) (● post targets height))
-        ((● gpu end-compute-pass) pass))
+        (end-compute-pass gpu pass))
       (screen-pass gpu encoder canvas (● post fxaa) (● post targets fxaa-group)))
 
     ;; One triangle over `target`, every pixel of which it writes.
-    (define (screen-pass (gpu Gpu) (encoder Gpu-Command-Encoder)
+    (define (screen-pass (gpu G) (encoder Gpu-Command-Encoder)
                          (target Gpu-Texture-View)
                          (pipeline Gpu-Render-Pipeline)
                          (group Gpu-Bind-Group))
-      (→ Unit)
-      (let ((pass ((● gpu begin-render-pass) encoder
-                   (new Render-Pass-Descriptor
-                     (colors (list (Some (new Color-Attachment (resolve (None))
-                                              (view target)
-                                              (load (Clear (new Color
-                                                             (red 0.0)
-                                                             (green 0.0)
-                                                             (blue 0.0)
-                                                             (alpha 1.0))))
-                                              (store #t)))))
-                     (depth (None))))))
-        ((● gpu set-pipeline) pass pipeline)
-        ((● gpu set-bind-group) pass 0 group)
-        ((● gpu draw) pass 3 1 0 0)
-        ((● gpu end-pass) pass)))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (let ((pass (begin-render-pass gpu encoder
+                                     (new Render-Pass-Descriptor
+                                       (colors (list (Some (new Color-Attachment (resolve (None))
+                                                                (view target)
+                                                                (load (Clear (new Color
+                                                                               (red 0.0)
+                                                                               (green 0.0)
+                                                                               (blue 0.0)
+                                                                               (alpha 1.0))))
+                                                                (store #t)))))
+                                       (depth (None))))))
+        (set-pipeline gpu pass pipeline)
+        (set-bind-group gpu pass 0 group)
+        (draw gpu pass 3 1 0 0)
+        (end-pass gpu pass)))
 
-    (define (screen-pipeline (gpu Gpu)
+    (define (screen-pipeline (gpu G)
                              (module Gpu-Shader-Module)
                              (entry String)
                              (format Texture-Format))
-      (→ Gpu-Render-Pipeline)
-      ((● gpu create-render-pipeline)
-       (new Render-Pipeline-Descriptor
-         (label (string-append "post/" entry))
-         (module module)
-         (vertex-entry "post_vertex")
-         (buffers (Nil))
-         (fragment (Some (new Fragment-State
-                           (entry entry)
-                           (targets
-                            (list (Some (new Color-Target
-                                          (format format)
-                                          (blend (None)))))))))
-         (topology (Triangle-List))
-         (cull (Cull-None))
-         (depth (None)))))
+      (→ Gpu-Render-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (create-render-pipeline gpu
+                              (new Render-Pipeline-Descriptor
+                                (label (string-append "post/" entry))
+                                (module module)
+                                (vertex-entry "post_vertex")
+                                (buffers (Nil))
+                                (fragment (Some (new Fragment-State
+                                                  (entry entry)
+                                                  (targets
+                                                   (list (Some (new Color-Target
+                                                                 (format format)
+                                                                 (blend (None)))))))))
+                                (topology (Triangle-List))
+                                (cull (Cull-None))
+                                (depth (None)))))
 
-    (define (screen-target (gpu Gpu)
+    (define (screen-target (gpu G)
                            (label String)
                            (width I32)
                            (height I32)
                            (format Texture-Format))
-      (→ Gpu-Texture)
-      ((● gpu create-texture) (new Texture-Descriptor
-                                (label label)
-                                (width width)
-                                (height height)
-                                (layers 1)
-                                (mips 1)
-                                (format format)
-                                (usage
-                                 (list (Render-Attachment) (Texture-Binding) (Texture-Copy-Src))))))
+      (→ Gpu-Texture) (∀ (G)) (⊨ (Gpu G))
+      (create-texture gpu (new Texture-Descriptor
+                            (label label)
+                            (width width)
+                            (height height)
+                            (layers 1)
+                            (mips 1)
+                            (format format)
+                            (usage
+                             (list (Render-Attachment) (Texture-Binding) (Texture-Copy-Src))))))
 
-    (define (screen-group (gpu Gpu) (label String)
+    (define (screen-group (gpu G) (label String)
                           (pipeline Gpu-Render-Pipeline)
                           (entries (List Bind-Group-Entry)))
-      (→ Gpu-Bind-Group)
-      ((● gpu create-bind-group) (new Bind-Group-Descriptor
-                                   (label label)
-                                   (pipeline (Render-Pipeline pipeline))
-                                   (group 0)
-                                   (entries entries))))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (create-bind-group gpu (new Bind-Group-Descriptor
+                               (label label)
+                               (pipeline (Render-Pipeline pipeline))
+                               (group 0)
+                               (entries entries))))
 
     ;; ---- Copying between textures ----
 
@@ -534,25 +537,36 @@
       ((pipeline Gpu-Render-Pipeline)
        (sampler Gpu-Sampler)
        (bound (Option (Pair Gpu-Texture-View Gpu-Bind-Group)))))
-    (define (make-compositor (gpu Gpu) (format Texture-Format)) (→ Compositor)
-      (let* ((module ((● gpu create-shader-module)
-                      (new Shader-Module-Descriptor (label "compositor") (code blit-shader))))
-             (pipeline ((● gpu create-render-pipeline)
-                        (new Render-Pipeline-Descriptor (label "compositor/blit") (module module)
-                             (vertex-entry "blit_vertex") (buffers (Nil))
-                             (fragment (Some (new Fragment-State (entry "blit_fragment")
-                                                  (targets (list (Some (new Color-Target
-                                                                         (format format)
-                                                                         (blend (None)))))))))
-                             (topology (Triangle-List)) (cull (Cull-None)) (depth (None)))))
-             (sampler ((● gpu create-sampler) (new Sampler-Descriptor (label "compositor/linear")
-                                                   (mag-filter (Linear))
-                                                   (min-filter (Linear))
-                                                   (mipmap-filter (Nearest))
-                                                   (address (Clamp-To-Edge))))))
-        ((● gpu destroy) (Module-Object module))
+    (define (make-compositor (gpu G) (format Texture-Format)) (→ Compositor) (∀ (G)) (⊨ (Gpu G))
+      (let* ((module (create-shader-module gpu
+                                           (new Shader-Module-Descriptor
+                                             (label "compositor")
+                                             (code blit-shader))))
+             (pipeline (create-render-pipeline gpu
+                                               (new Render-Pipeline-Descriptor
+                                                 (label "compositor/blit")
+                                                 (module module)
+                                                 (vertex-entry "blit_vertex") (buffers (Nil))
+                                                 (fragment
+                                                  (Some (new Fragment-State (entry "blit_fragment")
+                                                             (targets (list (Some (new Color-Target
+                                                                                    (format format)
+                                                                                    (blend
+                                                                                     (None)))))))))
+                                                 (topology (Triangle-List))
+                                                 (cull (Cull-None))
+                                                 (depth (None)))))
+             (sampler (create-sampler gpu (new Sampler-Descriptor (label "compositor/linear")
+                                               (mag-filter (Linear))
+                                               (min-filter (Linear))
+                                               (mipmap-filter (Nearest))
+                                               (address (Clamp-To-Edge))))))
+        (destroy gpu (Module-Object module))
         (new Compositor (pipeline pipeline) (sampler sampler) (bound (None)))))
-    (define (source-group! (gpu Gpu) (c Compositor) (source Gpu-Texture-View)) (→ Gpu-Bind-Group)
+    (define (source-group! (gpu G) (c Compositor) (source Gpu-Texture-View))
+      (→ Gpu-Bind-Group)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((bind (lambda ()
                     (let ((g (screen-group gpu "compositor/input" (● c pipeline)
                                            (list (Texture-Entry 0 source)
@@ -560,28 +574,31 @@
                       (set! (● c bound) (Some (Pair source g))) g))))
         (match (● c bound)
           ((Some (Pair view group)) (if (= (gpu-handle-id source) (gpu-handle-id view)) group
-                                        (begin ((● gpu destroy) (Bind-Group-Object group)) (bind))))
+                                        (begin (destroy gpu (Bind-Group-Object group)) (bind))))
           ((None) (bind)))))
-    (define (composite! (gpu Gpu) (c Compositor) (encoder Gpu-Command-Encoder)
-                        (source Gpu-Texture-View) (target Gpu-Texture-View)) (→ Unit)
-                        (screen-pass gpu
-                                     encoder
-                                     target
-                                     (● c pipeline)
-                                     (source-group! gpu c source)))
+    (define (composite! (gpu G) (c Compositor) (encoder Gpu-Command-Encoder)
+                        (source Gpu-Texture-View) (target Gpu-Texture-View))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (screen-pass gpu
+                   encoder
+                   target
+                   (● c pipeline)
+                   (source-group! gpu c source)))
     ;; The host owns the acquired surface image. Its temporary view is only
     ;; needed until this command buffer is submitted.
-    (define (present! (gpu Gpu) (c Compositor) (encoder Gpu-Command-Encoder)
-                      (source Gpu-Texture-View) (surface Image)) (→ Unit)
+    (define (present! (gpu G) (c Compositor) (encoder Gpu-Command-Encoder)
+                      (source Gpu-Texture-View) (surface Image)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
                       (let ((view (view-of gpu (● surface texture) 1)))
                         (composite! gpu c encoder source view)
-                        ((● gpu destroy) (View-Object view))))
-    (define (release-compositor (gpu Gpu) (c Compositor)) (→ Unit)
+                        (destroy gpu (View-Object view))))
+    (define (release-compositor (gpu G) (c Compositor)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (● c bound)
-        ((Some item) ((● gpu destroy) (Bind-Group-Object (● item second))))
+        ((Some item) (destroy gpu (Bind-Group-Object (● item second))))
         (_ (unit)))
-      ((● gpu destroy) (Sampler-Object (● c sampler)))
-      ((● gpu destroy) (Pipeline-Object (● c pipeline))))
+      (destroy gpu (Sampler-Object (● c sampler)))
+      (destroy gpu (Pipeline-Object (● c pipeline))))
 
     ;; ---- Radiance images ----
 
@@ -701,32 +718,34 @@
       ((baked Bytes)
        (cube Plane)
        (diffuse Gpu-Buffer)))
-    (define (make-sky (gpu Gpu) (bytes Bytes)) (→ Sky)
+    (define (make-sky (gpu G) (bytes Bytes)) (→ Sky) (∀ (G)) (⊨ (Gpu G))
       (unless (= (array-length bytes) 65664) (panic "invalid baked environment"))
-      (let* ((texture ((● gpu create-texture) (new Texture-Descriptor (label "ibl/specular")
-                                                   (width 32)
-                                                   (height 32)
-                                                   (layers 6)
-                                                   (mips 6)
-                                                   (format (Rgba16-Float))
-                                                   (usage
-                                                    (list (Texture-Binding) (Texture-Copy-Dst))))))
-             (view ((● gpu create-view) texture (new Texture-View-Descriptor (dimension (View-Cube))
-                                                     (base-layer 0)
-                                                     (layers 6)
-                                                     (base-mip 0)
-                                                     (mips 6)))))
+      (let* ((texture (create-texture gpu (new Texture-Descriptor (label "ibl/specular")
+                                               (width 32)
+                                               (height 32)
+                                               (layers 6)
+                                               (mips 6)
+                                               (format (Rgba16-Float))
+                                               (usage
+                                                (list (Texture-Binding) (Texture-Copy-Dst))))))
+             (view (create-view gpu texture (new Texture-View-Descriptor (dimension (View-Cube))
+                                                 (base-layer 0)
+                                                 (layers 6)
+                                                 (base-mip 0)
+                                                 (mips 6)))))
         (let loop ((level 0) (side 32) (start 144))
           (when (< level 6)
             (let ((stride (* 8 (* side side))))
               (for-each (lambda (face) (let ((at (+ start (* face stride))))
-                                         ((● gpu write-texture)
-                                          (new Texture-Copy (texture texture) (mip (i64->i32 level))
-                                               (x 0) (y 0) (layer (i64->i32 face)))
-                                          (i64->i32 (* 8 side))
-                                          (i64->i32 side)
-                                          (i64->i32 side)
-                                          (subarray bytes at (+ at stride)))))
+                                         (write-texture gpu
+                                                        (new Texture-Copy
+                                                          (texture texture)
+                                                          (mip (i64->i32 level))
+                                                          (x 0) (y 0) (layer (i64->i32 face)))
+                                                        (i64->i32 (* 8 side))
+                                                        (i64->i32 side)
+                                                        (i64->i32 side)
+                                                        (subarray bytes at (+ at stride)))))
                         (iota 6))
               (loop (+ level 1) (quotient side 2) (+ start (* 6 stride))))))
         (new Sky (baked bytes) (cube (new Plane (texture texture) (view view)))
@@ -748,16 +767,16 @@
         (disc (if (= id 3) 0.997 0.99985))))
     ;; A baked sky of unit radiance everywhere.
     (define furnace-bytes (→ Bytes) white-sky)
-    (define (release-sky (gpu Gpu) (sky Sky)) (→ Unit)
-      (release-plane gpu (● sky cube)) ((● gpu destroy) (Buffer-Object (● sky diffuse))))
-    (define (make-brdf (gpu Gpu)) (→ Plane)
+    (define (release-sky (gpu G) (sky Sky)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (release-plane gpu (● sky cube)) (destroy gpu (Buffer-Object (● sky diffuse))))
+    (define (make-brdf (gpu G)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
       (let ((p (make-plane gpu
                            "ibl/brdf"
                            32
                            32
                            (Rgba16-Float)
                            (list (Texture-Binding) (Texture-Copy-Dst)))))
-        ((● gpu write-texture) (whole-texture (● p texture)) 256 32 32 brdf-lut) p))
+        (write-texture gpu (whole-texture (● p texture)) 256 32 32 brdf-lut) p))
 
     ;; A dropped RGBE panorama is decoded once and passed through the bake used by the producer.
     (define (byte (b Bytes) (i I64)) (→ I64) (i32->i64 (u8->i32 (array-ref b i))))
@@ -805,7 +824,7 @@
     ;; Every forward pass writes to a renderer-owned view. Geometry chooses its
     ;; own pipeline and projection. Only the compositor knows the surface format.
 
-    (define (display-plane (gpu Gpu) (w I32) (h I32)) (→ Plane)
+    (define (display-plane (gpu G) (w I32) (h I32)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
       (make-plane gpu "forward/output" w h (Rgba8-Unorm)
                   (list (Render-Attachment)
                         (Texture-Binding)
@@ -819,20 +838,22 @@
         (new Color (red (channel 16)) (green (channel 8)) (blue (channel 0)) (alpha 1.0))))
     ;; A multisampled color attachment resolves into target. Depth can be
     ;; cleared for lit meshes, read after a prepass, or absent for ordered sprites.
-    (define (begin-forward-pass (gpu Gpu) (encoder Gpu-Command-Encoder) (target Gpu-Texture-View)
+    (define (begin-forward-pass (gpu G) (encoder Gpu-Command-Encoder) (target Gpu-Texture-View)
                                 (multi (Option Plane))
                                 (background Color)
                                 (depth (Option Depth-Attachment)))
-      (→ Gpu-Render-Pass)
+      (→ Gpu-Render-Pass) (∀ (G)) (⊨ (Gpu G))
       (let ((color (match multi
                      ((None) (new Color-Attachment (view target) (resolve (None))
                                   (load (Clear background)) (store #t)))
                      ((Some plane)
                       (new Color-Attachment (view (● plane view)) (resolve (Some target))
                            (load (Clear background)) (store #f))))))
-        ((● gpu begin-render-pass)
-         encoder
-         (new Render-Pass-Descriptor (colors (list (Some color))) (depth depth)))))
+        (begin-render-pass gpu
+                           encoder
+                           (new Render-Pass-Descriptor
+                             (colors (list (Some color)))
+                             (depth depth)))))
 
     ;; ---- Point and spot lights ----
 
@@ -892,8 +913,8 @@
                                    (loop tail
                                          (+ at (* 3 n))
                                          (Cons (v4 (as-float at) (as-float n) 0.0 0.0) out)))))))
-    (define (upload-grid (gpu Gpu) (frame Vec4f) (cells (List (List Punctual))) (capacity I64))
-      (→ Light-Grid)
+    (define (upload-grid (gpu G) (frame Vec4f) (cells (List (List Punctual))) (capacity I64))
+      (→ Light-Grid) (∀ (G)) (⊨ (Gpu G))
       (let* ((fixtures (concatenate (map punctual-words (concatenate cells))))
              (static (+ 1 (+ (length cells) (length fixtures))))
              (width (max (+ 1 (* 3 capacity)) (f64->i64 (ceiling (sqrt (i64->f64 static))))))
@@ -909,12 +930,16 @@
           (panic "light grid exceeds texture capacity"))
         (let ((plane (make-plane gpu "forward/local-lights" (i64->i32 width) (i64->i32 height)
                                  (Rgba32-Float) (list (Texture-Binding) (Texture-Copy-Dst)))))
-          ((● gpu write-texture) (whole-texture (● plane texture)) (i64->i32 (* width 16))
-           (i64->i32 width) (i64->i32 height)
-           (array-append bytes
-                         (make-array (- (* 16 (* width height)) (array-length bytes)) (i32->u8 0))))
+          (write-texture gpu (whole-texture (● plane texture)) (i64->i32 (* width 16))
+                         (i64->i32 width) (i64->i32 height)
+                         (array-append bytes
+                                       (make-array (- (* 16 (* width height)) (array-length bytes))
+                                                   (i32->u8 0))))
           (new Light-Grid (plane plane) (moving-capacity capacity)))))
-    (define (light-grid (gpu Gpu) (lights (List Punctual)) (capacity I64)) (→ Light-Grid)
+    (define (light-grid (gpu G) (lights (List Punctual)) (capacity I64))
+      (→ Light-Grid)
+      (∀ (G))
+      (⊨ (Gpu G))
       (unless (and (>= capacity 0) (<= capacity 2730))
         (panic "moving lights must fit the texture's first row"))
       (let* ((b (if (null? lights) (v4 0.0 0.0 0.0 0.0) (bounds lights)))
@@ -923,12 +948,15 @@
              (step (max 1.0 (/ span (as-float side)))))
         (upload-grid gpu (v4 (● b x) (● b y) step (as-float side))
                      (array->list (cell-lights lights b step side)) capacity)))
-    (define (update-moving-lights! (gpu Gpu) (g Light-Grid) (lights (List Punctual))) (→ Unit)
+    (define (update-moving-lights! (gpu G) (g Light-Grid) (lights (List Punctual)))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((n (length lights)) (width (i64->i32 (+ 1 (* 3 n)))))
         (when (> n (● g moving-capacity)) (panic "moving lights exceed the scene capacity"))
-        ((● gpu write-texture) (whole-texture (● g plane texture)) (* 16 width) width 1
-         (pack texel (Cons (v4 (as-float n) 0.0 0.0 0.0)
-                           (concatenate (map punctual-words lights)))))))
+        (write-texture gpu (whole-texture (● g plane texture)) (* 16 width) width 1
+                       (pack texel (Cons (v4 (as-float n) 0.0 0.0 0.0)
+                                         (concatenate (map punctual-words lights)))))))
 
     ;; ---- Transparent shells ----
 
@@ -1210,11 +1238,11 @@
       (map (lambda (m) (list default-frame)) materials))
     ;; A palette of `materials`, the images they index decoded, and at least
     ;; one frame a material.
-    (define (make-palette (gpu Gpu)
+    (define (make-palette (gpu G)
                           (materials (List Material))
                           (images (List Bytes))
                           (frames (List (List Material-Frame))))
-      (→ Palette)
+      (→ Palette) (∀ (G)) (⊨ (Gpu G))
       (unless (and (= (length frames) (length materials))
                    (every? (lambda (t) (not (null? t))) frames))
         (panic "a palette needs at least one frame for each material"))
@@ -1225,13 +1253,13 @@
 
     ;; The glTF's primitives unpacked into one vertex and one index buffer,
     ;; their node matrices applied, so the model's space is the asset's.
-    (define (upload-model (gpu Gpu)
+    (define (upload-model (gpu G)
                           (kernels Unpacker)
                           (gltf Gltf)
                           (buffers (List Bytes))
                           (palette Palette)
                           (skin (Option Skin-Layout)))
-      (→ Model)
+      (→ Model) (∀ (G)) (⊨ (Gpu G))
       (when (null? (● gltf placed)) (unreadable "the scene has no triangles"))
       (let* ((counts (placed-counts gltf))
              (geometry (unpack-geometry gpu kernels gltf counts buffers))
@@ -1251,17 +1279,17 @@
           (low (● bounds first))
           (high (● bounds second)))))
 
-    (define (release-model (gpu Gpu) (model Model)) (→ Unit)
-      ((● gpu destroy) (Buffer-Object (● model vertices)))
-      ((● gpu destroy) (Buffer-Object (● model indices))))
+    (define (release-model (gpu G) (model Model)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (destroy gpu (Buffer-Object (● model vertices)))
+      (destroy gpu (Buffer-Object (● model indices))))
 
-    (define (release-palette (gpu Gpu) (palette Palette)) (→ Unit)
+    (define (release-palette (gpu G) (palette Palette)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (release-scene-images gpu (● palette images)))
-    (define (release-scene-images (gpu Gpu) (images Scene-Images)) (→ Unit)
-      (for-each (lambda (map) ((● gpu destroy) (View-Object (● map view)))
-                        ((● gpu destroy) (Texture-Object (● map texture))))
+    (define (release-scene-images (gpu G) (images Scene-Images)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (for-each (lambda (map) (destroy gpu (View-Object (● map view)))
+                        (destroy gpu (Texture-Object (● map texture))))
                 (array->list (● images maps)))
-      ((● gpu destroy) (Sampler-Object (● images sampler))))
+      (destroy gpu (Sampler-Object (● images sampler))))
     ;; ---- Skins and poses ----
 
     ;; Position and cosine of yaw, then positive scale and sine of yaw.
@@ -1485,17 +1513,17 @@
 
     ;; The scene's buffers laid end to end on the device, unpacked into the
     ;; vertex and index buffers.
-    (define (unpacked (gpu Gpu) (gltf Gltf) (counts (Pair I64 I64)) (buffers (List Bytes)))
-      (→ (Pair Gpu-Buffer Gpu-Buffer))
+    (define (unpacked (gpu G) (gltf Gltf) (counts (Pair I64 I64)) (buffers (List Bytes)))
+      (→ (Pair Gpu-Buffer Gpu-Buffer)) (∀ (G)) (⊨ (Gpu G))
       (let* ((kernels (make-unpacker gpu))
              (geometry (unpack-geometry gpu kernels gltf counts buffers)))
         (release-unpacker gpu kernels) geometry))
-    (define (unpack-geometry (gpu Gpu)
+    (define (unpack-geometry (gpu G)
                              (kernels Unpacker)
                              (gltf Gltf)
                              (counts (Pair I64 I64))
                              (buffers (List Bytes)))
-      (→ (Pair Gpu-Buffer Gpu-Buffer))
+      (→ (Pair Gpu-Buffer Gpu-Buffer)) (∀ (G)) (⊨ (Gpu G))
       (let* ((data (storage-buffer gpu "scene/data" (● gltf size) (list (Copy-Dst))))
              (unpacks (storage-of gpu "scene/unpacks" (pack unpack-shape (unpacks-of gltf))))
              (vertices
@@ -1505,9 +1533,9 @@
                               (list (Vertex) (Copy-Src))))
              (indices (storage-buffer gpu "scene/indices" (* 4 (● counts second)) (list (Index)))))
         (for-each (lambda (laid)
-                    ((● gpu write-buffer) data
-                     (i64->i32 (● laid first start))
-                     (padded-bytes (● laid second))))
+                    (write-buffer gpu data
+                                  (i64->i32 (● laid first start))
+                                  (padded-bytes (● laid second))))
                   (zip (● gltf buffers) buffers))
         (run-unpack gpu kernels
                     data
@@ -1516,8 +1544,8 @@
                     indices
                     (● counts first)
                     (quotient (● counts second) 3))
-        ((● gpu destroy) (Buffer-Object data))
-        ((● gpu destroy) (Buffer-Object unpacks))
+        (destroy gpu (Buffer-Object data))
+        (destroy gpu (Buffer-Object unpacks))
         (Pair vertices indices)))
 
     ;; A write's size is a multiple of 4.
@@ -1525,26 +1553,26 @@
       (let ((extra (remainder (- 4 (remainder (array-length bytes) 4)) 4)))
         (if (= extra 0) bytes (array-append bytes (make-array extra (i32->u8 0))))))
 
-    (define (make-unpacker (gpu Gpu)) (→ Unpacker)
+    (define (make-unpacker (gpu G)) (→ Unpacker) (∀ (G)) (⊨ (Gpu G))
       (let* ((module
-              ((● gpu create-shader-module) (new Shader-Module-Descriptor (label "scene/unpack")
-                                                 (code (string-append (declarations unpack-shape)
-                                                                      unpack-shader)))))
+              (create-shader-module gpu (new Shader-Module-Descriptor (label "scene/unpack")
+                                             (code (string-append (declarations unpack-shape)
+                                                                  unpack-shader)))))
              (kernels (new Unpacker (vertices (compute-kernel gpu module "scene" "unpack_vertices"))
                            (triangles (compute-kernel gpu module "scene" "unpack_triangles")))))
-        ((● gpu destroy) (Module-Object module)) kernels))
-    (define (release-unpacker (gpu Gpu) (kernels Unpacker)) (→ Unit)
-      ((● gpu destroy) (Compute-Pipeline-Object (● kernels vertices)))
-      ((● gpu destroy) (Compute-Pipeline-Object (● kernels triangles))))
-    (define (run-unpack (gpu Gpu) (kernels Unpacker) (data Gpu-Buffer)
+        (destroy gpu (Module-Object module)) kernels))
+    (define (release-unpacker (gpu G) (kernels Unpacker)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (destroy gpu (Compute-Pipeline-Object (● kernels vertices)))
+      (destroy gpu (Compute-Pipeline-Object (● kernels triangles))))
+    (define (run-unpack (gpu G) (kernels Unpacker) (data Gpu-Buffer)
                         (unpacks Gpu-Buffer)
                         (vertices Gpu-Buffer)
                         (indices Gpu-Buffer)
                         (vertex-count I64)
                         (triangle-count I64))
-      (→ Unit)
-      (let* ((encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-compute-pass) encoder))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (let* ((encoder (create-command-encoder gpu))
+             (pass (begin-compute-pass gpu encoder))
              (read (list (Buffer-Entry 0 data 0 0) (Buffer-Entry 1 unpacks 0 0))))
         (unpack gpu pass
                 (● kernels vertices)
@@ -1554,29 +1582,29 @@
                 (● kernels triangles)
                 triangle-count
                 (append read (list (Buffer-Entry 3 indices 0 0))))
-        ((● gpu end-compute-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))))
+        (end-compute-pass gpu pass)
+        (submit gpu (list (finish gpu encoder)))))
 
-    (define (unpack (gpu Gpu) (pass Gpu-Compute-Pass)
+    (define (unpack (gpu G) (pass Gpu-Compute-Pass)
                     (kernel Gpu-Compute-Pipeline)
                     (count I64)
                     (entries (List Bind-Group-Entry)))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((group (kernel-group gpu kernel 0 "scene/unpack" entries)))
-        ((● gpu set-compute-pipeline) pass kernel)
-        ((● gpu set-compute-bind-group) pass 0 group)
+        (set-compute-pipeline gpu pass kernel)
+        (set-compute-bind-group gpu pass 0 group)
         (dispatch-items gpu pass count 256)
-        ((● gpu destroy) (Bind-Group-Object group))))
+        (destroy gpu (Bind-Group-Object group))))
 
-    (define (storage-of (gpu Gpu) (label String) (bytes Bytes)) (→ Gpu-Buffer)
+    (define (storage-of (gpu G) (label String) (bytes Bytes)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
       (let ((buffer (storage-buffer gpu label (array-length bytes) (list (Copy-Dst)))))
-        ((● gpu write-buffer) buffer 0 bytes)
+        (write-buffer gpu buffer 0 bytes)
         buffer))
 
     ;; ---- Texture maps ----
     ;; A real 2D texture per glTF image. The last entry is a white texel
     ;; bound to missing maps. The material controls which inputs it uses.
-    (define (scene-maps (gpu Gpu) (images (List Bytes))) (→ (Array Map-Image))
+    (define (scene-maps (gpu G) (images (List Bytes))) (→ (Array Map-Image)) (∀ (G)) (⊨ (Gpu G))
       (let* ((decoded (decode-maps gpu images (Nil))) (blit (make-compositor gpu (Rgba8-Unorm)))
              (maps (map (lambda (im) (upload-map gpu blit im)) decoded))
              (white (make-plane gpu
@@ -1586,53 +1614,59 @@
                                 (Rgba8-Unorm)
                                 (list (Texture-Binding) (Texture-Copy-Dst)))))
         (release-compositor gpu blit)
-        ((● gpu write-texture) (whole-texture (● white texture)) 4 1 1 (make-array 4 (i32->u8 255)))
+        (write-texture gpu (whole-texture (● white texture)) 4 1 1 (make-array 4 (i32->u8 255)))
         (list->array
          (append maps (list (new Map-Image (texture (● white texture)) (view (● white view))))))))
-    (define (decode-maps (gpu Gpu) (bytes (List Bytes)) (ready (List Image))) (→ (List Image))
+    (define (decode-maps (gpu G) (bytes (List Bytes)) (ready (List Image)))
+      (→ (List Image))
+      (∀ (G))
+      (⊨ (Gpu G))
       (match bytes ((Nil) (reverse ready))
              ((Cons data more)
-              (match ((● gpu decode-image) data)
+              (match (decode-image gpu data)
                 ((Some im) (decode-maps gpu more (Cons im ready)))
                 ((None)
-                 (for-each (lambda (im) ((● gpu destroy) (Texture-Object (● im texture)))) ready)
+                 (for-each (lambda (im) (destroy gpu (Texture-Object (● im texture)))) ready)
                  (unreadable "unsupported material image"))))))
-    (define (upload-map (gpu Gpu) (blit Compositor) (im Image)) (→ Map-Image)
+    (define (upload-map (gpu G) (blit Compositor) (im Image)) (→ Map-Image) (∀ (G)) (⊨ (Gpu G))
       (let* ((w (● im width)) (h (● im height)) (mips (levels (max w h)))
-             (texture ((● gpu create-texture) (new Texture-Descriptor (label "material/image")
-                                                   (width w)
-                                                   (height h)
-                                                   (layers 1)
-                                                   (mips mips)
-                                                   (format (Rgba8-Unorm))
-                                                   (usage
-                                                    (list (Texture-Binding) (Render-Attachment))))))
-             (encoder ((● gpu create-command-encoder))))
+             (texture (create-texture gpu (new Texture-Descriptor (label "material/image")
+                                               (width w)
+                                               (height h)
+                                               (layers 1)
+                                               (mips mips)
+                                               (format (Rgba8-Unorm))
+                                               (usage
+                                                (list (Texture-Binding) (Render-Attachment))))))
+             (encoder (create-command-encoder gpu)))
         (let loop ((level 0) (source (view-of gpu (● im texture) 1)))
-          (if (= level mips) ((● gpu destroy) (View-Object source))
+          (if (= level mips) (destroy gpu (View-Object source))
               (let ((target (level-view gpu texture level)))
                 (composite! gpu blit encoder source target)
-                ((● gpu destroy) (View-Object source))
+                (destroy gpu (View-Object source))
                 (loop (+ level 1) target))))
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        ((● gpu destroy) (Texture-Object (● im texture)))
+        (submit gpu (list (finish gpu encoder)))
+        (destroy gpu (Texture-Object (● im texture)))
         (new Map-Image (texture texture) (view (view-of gpu texture mips)))))
     ;; Levels down to 1 by 1.
     (define (levels (size I32)) (→ I32) (if (<= size 1) 1 (+ 1 (levels (quotient size 2)))))
 
-    (define (level-view (gpu Gpu) (texture Gpu-Texture) (level I32)) (→ Gpu-Texture-View)
-      ((● gpu create-view) texture (new Texture-View-Descriptor (dimension (View-2d))
-                                        (base-mip level) (mips 1) (base-layer 0) (layers 1))))
+    (define (level-view (gpu G) (texture Gpu-Texture) (level I32))
+      (→ Gpu-Texture-View)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (create-view gpu texture (new Texture-View-Descriptor (dimension (View-2d))
+                                    (base-mip level) (mips 1) (base-layer 0) (layers 1))))
     ;; An image table of no images: its one map is the white texel.
-    (define (blank-images (gpu Gpu)) (→ Scene-Images)
+    (define (blank-images (gpu G)) (→ Scene-Images) (∀ (G)) (⊨ (Gpu G))
       (new Scene-Images (maps (scene-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
-    (define (repeating-sampler (gpu Gpu)) (→ Gpu-Sampler)
-      ((● gpu create-sampler) (new Sampler-Descriptor
-                                (label "scene/repeat")
-                                (mag-filter (Linear))
-                                (min-filter (Linear))
-                                (mipmap-filter (Linear))
-                                (address (Repeat)))))
+    (define (repeating-sampler (gpu G)) (→ Gpu-Sampler) (∀ (G)) (⊨ (Gpu G))
+      (create-sampler gpu (new Sampler-Descriptor
+                            (label "scene/repeat")
+                            (mag-filter (Linear))
+                            (min-filter (Linear))
+                            (mipmap-filter (Linear))
+                            (address (Repeat)))))
 
     ;; ---- The frame ----
 
@@ -1712,8 +1746,8 @@
     ;; time a frame asks for them, the shadow inspector, the BRDF table,
     ;; the image and material bound where a draw has none, and the texel of
     ;; cascades bound when a frame's key light casts no shadows.
-    (record Forward-Device
-      ((gpu Gpu)
+    (record (Forward-Device G)
+      ((gpu G)
        (module Gpu-Shader-Module)
        (layouts (List Gpu-Pipeline-Layout))
        (depth-1x Depth-Pipelines)
@@ -1727,17 +1761,17 @@
        (unshadowed Cascades)))
     (define camera-shape (→ (Shape Camera-3D)) (shape))
     (define light-shape (→ (Shape Lighting)) (shape))
-    (define (uniform (gpu Gpu) (name String) (size I64)) (→ Gpu-Buffer)
+    (define (uniform (gpu G) (name String) (size I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
       (uniform-buffer gpu name (make-array size (i32->u8 0))))
-    (define (group (gpu Gpu)
+    (define (group (gpu G)
                    (pipe Gpu-Render-Pipeline)
                    (index I32)
                    (label String)
                    (items (List Bind-Group-Entry)))
-      (→ Gpu-Bind-Group)
-      ((● gpu create-bind-group) (new Bind-Group-Descriptor (pipeline (Render-Pipeline pipe))
-                                      (group index) (label label) (entries items))))
-    (define (layouts (gpu Gpu)) (→ (List Gpu-Pipeline-Layout))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (create-bind-group gpu (new Bind-Group-Descriptor (pipeline (Render-Pipeline pipe))
+                                  (group index) (label label) (entries items))))
+    (define (layouts (gpu G)) (→ (List Gpu-Pipeline-Layout)) (∀ (G)) (⊨ (Gpu G))
       (let* ((camera (list (Uniform-Binding) (Read-Storage) (Read-Storage) (Read-Storage)))
              (material (list (Uniform-Binding) (Filter-Sampler) (Float-Texture) (Float-Texture)
                              (Float-Texture) (Float-Texture) (Float-Texture)))
@@ -1746,7 +1780,7 @@
                     (Uniform-Binding)
                     (Uniform-Binding)
                     (Unfilterable-Texture))))
-        (map (lambda (groups) ((● gpu create-layout) "forward/layout" groups))
+        (map (lambda (groups) (create-layout gpu "forward/layout" groups))
              (list (list camera) (list camera material) (list camera material light)))))
     ;; A mesh's vertices, then each instance's record.
     (define (attributes) (→ (List Vertex-Buffer-Layout))
@@ -1762,80 +1796,96 @@
                (list (new Vertex-Attribute (format (Uint32x4)) (location 3) (offset 0)))))))
     ;; Depth pipelines depend only on vertex layout, coverage, culling, and
     ;; sample count. Camera and light views bind the same geometry and uniforms.
-    (define (depth-pipelines (gpu Gpu) (module Gpu-Shader-Module) (ls (List Gpu-Pipeline-Layout))
-                             (samples I32)) (→ Depth-Pipelines)
+    (define (depth-pipelines (gpu G) (module Gpu-Shader-Module) (ls (List Gpu-Pipeline-Layout))
+                             (samples I32)) (→ Depth-Pipelines) (∀ (G)) (⊨ (Gpu G))
                              (let ((pipe (lambda ((label String) (mask Bool) (cull Cull-Mode))
                                            (→ Gpu-Render-Pipeline)
-                                           ((● gpu create-raster-pipeline)
-                                            (list-ref ls (if mask 1 0))
-                                            samples
-                                            (new Render-Pipeline-Descriptor
-                                              (label label)
-                                              (module module)
-                                              (vertex-entry
-                                               (if mask "cutout_vertex" "depth_vertex"))
-                                              (buffers (attributes))
-                                              (fragment (if mask
-                                                            (Some (new Fragment-State
-                                                                    (entry "cutout_depth")
-                                                                    (targets (Nil))))
-                                                            (None)))
-                                              (topology (Triangle-List)) (cull cull)
-                                              (depth (Some (new Depth-State
-                                                             (format (Depth32-Float))
-                                                             (write #t)
-                                                             (compare (Compare-Less))))))))))
+                                           (create-raster-pipeline gpu
+                                                                   (list-ref ls (if mask 1 0))
+                                                                   samples
+                                                                   (new Render-Pipeline-Descriptor
+                                                                     (label label)
+                                                                     (module module)
+                                                                     (vertex-entry
+                                                                      (if mask
+                                                                          "cutout_vertex"
+                                                                          "depth_vertex"))
+                                                                     (buffers (attributes))
+                                                                     (fragment (if mask
+                                                                                   (Some
+                                                                                    (new Fragment-State
+                                                                                      (entry
+                                                                                       "cutout_depth")
+                                                                                      (targets
+                                                                                       (Nil))))
+                                                                                   (None)))
+                                                                     (topology (Triangle-List))
+                                                                     (cull cull)
+                                                                     (depth (Some (new Depth-State
+                                                                                    (format
+                                                                                     (Depth32-Float))
+                                                                                    (write #t)
+                                                                                    (compare
+                                                                                     (Compare-Less))))))))))
                                (new Depth-Pipelines (solid (pipe "depth/opaque" #f (Cull-Back)))
                                     (two-sided (pipe "depth/two-sided" #f (Cull-None)))
                                     (mask (pipe "depth/cutout" #t (Cull-None))))))
-    (define (pipelines (gpu Gpu) (module Gpu-Shader-Module) (ls (List Gpu-Pipeline-Layout))
-                       (one Depth-Pipelines) (samples I32)) (→ Pipelines)
+    (define (pipelines (gpu G) (module Gpu-Shader-Module) (ls (List Gpu-Pipeline-Layout))
+                       (one Depth-Pipelines) (samples I32)) (→ Pipelines) (∀ (G)) (⊨ (Gpu G))
                        (let ((pipe (lambda ((name String)
                                             (vertex String)
                                             (fragment String)
                                             (cull Cull-Mode)
                                             (blend Bool))
                                      (→ Gpu-Render-Pipeline)
-                                     ((● gpu create-raster-pipeline) (list-ref ls 2) samples
-                                      (new Render-Pipeline-Descriptor
-                                        (label (string-append "forward/" name))
-                                        (module module)
-                                        (vertex-entry vertex)
-                                        (buffers (if (= vertex "background_vertex")
-                                                     (Nil)
-                                                     (attributes)))
-                                        (fragment (Some (new Fragment-State
-                                                          (entry fragment)
-                                                          (targets (list (Some (new Color-Target
-                                                                                 (format
-                                                                                  (Rgba16-Float))
-                                                                                 (blend (if blend
-                                                                                            (Some
-                                                                                             over)
-                                                                                            (None))))))))))
-                                        (topology (Triangle-List))
-                                        (cull cull)
-                                        (depth (Some (new Depth-State (format (Depth32-Float))
-                                                          (write #f)
-                                                          (compare (if blend
-                                                                       (Compare-Less-Equal)
-                                                                       (Compare-Equal)))))))))))
+                                     (create-raster-pipeline gpu (list-ref ls 2) samples
+                                                             (new Render-Pipeline-Descriptor
+                                                               (label
+                                                                (string-append "forward/" name))
+                                                               (module module)
+                                                               (vertex-entry vertex)
+                                                               (buffers
+                                                                (if (= vertex "background_vertex")
+                                                                    (Nil)
+                                                                    (attributes)))
+                                                               (fragment (Some (new Fragment-State
+                                                                                 (entry fragment)
+                                                                                 (targets
+                                                                                  (list
+                                                                                   (Some
+                                                                                    (new Color-Target
+                                                                                      (format
+                                                                                       (Rgba16-Float))
+                                                                                      (blend
+                                                                                       (if blend
+                                                                                           (Some
+                                                                                            over)
+                                                                                           (None))))))))))
+                                                               (topology (Triangle-List))
+                                                               (cull cull)
+                                                               (depth (Some (new Depth-State
+                                                                              (format
+                                                                               (Depth32-Float))
+                                                                              (write #f)
+                                                                              (compare (if blend
+                                                                                           (Compare-Less-Equal)
+                                                                                           (Compare-Equal)))))))))))
                          (new Pipelines
                            (depth (if (= samples 1) one (depth-pipelines gpu module ls samples)))
                            (color (pipe "opaque-color" "mesh_vertex" "shade" (Cull-None) #f))
                            (back (pipe "transparent-back" "mesh_vertex" "shade" (Cull-Front) #t))
                            (front (pipe "transparent-front" "mesh_vertex" "shade" (Cull-Back) #t))
                            (sky (pipe "sky" "background_vertex" "background" (Cull-None) #f)))))
-    (define (make-forward-device (gpu Gpu)) (→ Forward-Device)
-      (let* ((module ((● gpu create-shader-module)
-                      (new Shader-Module-Descriptor (label "forward/material")
-                           (code (string-append (declarations camera-shape)
-                                                (declarations frame-shape)
-                                                (declarations influence-shape)
-                                                (declarations material-shape)
-                                                (declarations light-shape)
-                                                forward-shader
-                                                water-shader)))))
+    (define (make-forward-device (gpu G)) (→ (Forward-Device G)) (∀ (G)) (⊨ (Gpu G))
+      (let* ((module (create-shader-module gpu
+                                           (new Shader-Module-Descriptor (label "forward/material")
+                                                (code (string-append (declarations camera-shape)
+                                                                     (declarations frame-shape)
+                                                                     (declarations influence-shape)
+                                                                     (declarations material-shape)
+                                                                     (declarations light-shape)
+                                                                     forward-shader
+                                                                     water-shader)))))
              (ls (layouts gpu)) (one (depth-pipelines gpu module ls 1))
              (p (pipelines gpu module ls one 1))
              (blank (blank-images gpu)))
@@ -1847,19 +1897,19 @@
           (pipes-1x p)
           (pipes-4x (None))
           (inspector (compute-kernel gpu module "shadow" "inspect_cascade"))
-          (ibl-sampler ((● gpu create-sampler)
-                        (new Sampler-Descriptor
-                          (label "ibl/clamp")
-                          (mag-filter (Linear))
-                          (min-filter (Linear))
-                          (mipmap-filter (Linear))
-                          (address (Clamp-To-Edge)))))
+          (ibl-sampler (create-sampler gpu
+                                       (new Sampler-Descriptor
+                                         (label "ibl/clamp")
+                                         (mag-filter (Linear))
+                                         (min-filter (Linear))
+                                         (mipmap-filter (Linear))
+                                         (address (Clamp-To-Edge)))))
           (lut (make-brdf gpu))
           (blank (bind-material gpu blank (● p color) default-material 0))
           (blank-images blank)
           (unshadowed (make-cascades gpu 1)))))
     ;; The pipelines for `samples`, 1 or 4.
-    (define (pipes-for! (d Forward-Device) (samples I32)) (→ Pipelines)
+    (define (pipes-for! (d (Forward-Device G)) (samples I32)) (→ Pipelines) (∀ (G)) (⊨ (Gpu G))
       (cond
        ((= samples 1) (● d pipes-1x))
        ((= samples 4)
@@ -1869,15 +1919,15 @@
                     (set! (● d pipes-4x) (Some p))
                     p))))
        (else (panic "raster samples must be 1 or 4"))))
-    (define (release-depth (gpu Gpu) (p Depth-Pipelines)) (→ Unit)
-      (for-each (lambda (pipe) ((● gpu destroy) (Pipeline-Object pipe)))
+    (define (release-depth (gpu G) (p Depth-Pipelines)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (for-each (lambda (pipe) (destroy gpu (Pipeline-Object pipe)))
                 (list (● p solid) (● p two-sided) (● p mask))))
-    (define (release-pipes (gpu Gpu) (p Pipelines) (samples I32)) (→ Unit)
+    (define (release-pipes (gpu G) (p Pipelines) (samples I32)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       ;; The 1x depth pipelines are the device's, whatever the sample count.
       (unless (= samples 1) (release-depth gpu (● p depth)))
-      (for-each (lambda (pipe) ((● gpu destroy) (Pipeline-Object pipe)))
+      (for-each (lambda (pipe) (destroy gpu (Pipeline-Object pipe)))
                 (list (● p color) (● p back) (● p front) (● p sky))))
-    (define (release-forward-device (d Forward-Device)) (→ Unit)
+    (define (release-forward-device (d (Forward-Device G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((gpu (● d gpu)))
         (release-pipes gpu (● d pipes-1x) 1)
         (match (● d pipes-4x) ((Some p) (release-pipes gpu p 4)) ((None) (unit)))
@@ -1886,8 +1936,8 @@
         (release-scene-images gpu (● d blank-images))
         (release-cascades gpu (● d unshadowed))
         (release-plane gpu (● d lut))
-        (for-each (lambda (layout) ((● gpu destroy) (Pipeline-Layout-Object layout))) (● d layouts))
-        (for-each (lambda (obj) ((● gpu destroy) obj))
+        (for-each (lambda (layout) (destroy gpu (Pipeline-Layout-Object layout))) (● d layouts))
+        (for-each (lambda (obj) (destroy gpu obj))
                   (list (Compute-Pipeline-Object (● d inspector))
                         (Module-Object (● d module))
                         (Sampler-Object (● d ibl-sampler))))))
@@ -1898,8 +1948,8 @@
     ;; placements, the views of its camera and of the key light's three
     ;; cascades, its targets, its frame's lighting and directional lights,
     ;; and the lighting group it last bound.
-    (record Forward
-      ((device Forward-Device)
+    (record (Forward G)
+      ((device (Forward-Device G))
        (placements Placements)
        (camera View)
        (shadow-cameras (List View))
@@ -1910,18 +1960,21 @@
        (sources Gpu-Buffer)
        (directions I64)
        (lit (Option Lit))))
-    (define (make-view (gpu Gpu) (pipe Gpu-Render-Pipeline) (placements Placements)) (→ View)
+    (define (make-view (gpu G) (pipe Gpu-Render-Pipeline) (placements Placements))
+      (→ View)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((b (uniform gpu "forward/view" (stride camera-shape))))
         (new View (buffer b) (group (view-group gpu pipe b placements)))))
-    (define (view-group (gpu Gpu) (pipe Gpu-Render-Pipeline) (camera Gpu-Buffer) (p Placements))
-      (→ Gpu-Bind-Group)
+    (define (view-group (gpu G) (pipe Gpu-Render-Pipeline) (camera Gpu-Buffer) (p Placements))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
       (group gpu pipe 0 "forward/view"
              (list (Buffer-Entry 0 camera 0 0)
                    (Buffer-Entry 1 (● p bones buffer) 0 0)
                    (Buffer-Entry 2 (● p frames buffer) 0 0)
                    (Buffer-Entry 3 (● p influences buffer) 0 0))))
     ;; A context of 1x1 targets, which its first frame sizes.
-    (define (make-forward (d Forward-Device) (curve Tone)) (→ Forward)
+    (define (make-forward (d (Forward-Device G)) (curve Tone)) (→ (Forward G)) (∀ (G)) (⊨ (Gpu G))
       (let* ((gpu (● d gpu)) (placements (make-placements gpu)) (solid (● d depth-1x solid)))
         (new Forward
           (device d)
@@ -1934,69 +1987,72 @@
           (sources (uniform gpu "forward/sources" 96))
           (directions 0)
           (lit (None)))))
-    (define (release-forward (r Forward)) (→ Unit)
+    (define (release-forward (r (Forward G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((gpu (● r device gpu)))
         (release-placements gpu (● r placements))
         (release-targets gpu (● r target))
         (release-post gpu (● r target post))
-        (for-each (lambda (v) ((● gpu destroy) (Buffer-Object (● v buffer)))
-                          ((● gpu destroy) (Bind-Group-Object (● v group))))
+        (for-each (lambda (v) (destroy gpu (Buffer-Object (● v buffer)))
+                          (destroy gpu (Bind-Group-Object (● v group))))
                   (Cons (● r camera) (● r shadow-cameras)))
         (match (● r lit)
-          ((Some kept) ((● gpu destroy) (Bind-Group-Object (● kept group))))
+          ((Some kept) (destroy gpu (Bind-Group-Object (● kept group))))
           ((None) (unit)))
-        (for-each (lambda (b) ((● gpu destroy) (Buffer-Object b)))
+        (for-each (lambda (b) (destroy gpu (Buffer-Object b)))
                   (list (● r frame) (● r sources)))))
 
     ;; ---- Placements ----
 
-    (define (sized (gpu Gpu) (label String) (size I64) (usage Buffer-Usage)) (→ Sized)
+    (define (sized (gpu G) (label String) (size I64) (usage Buffer-Usage))
+      (→ Sized)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((capacity (max 64 size)))
         (new Sized
-          (buffer ((● gpu create-buffer) (new Buffer-Descriptor (label label)
-                                              (size (i64->i32 capacity))
-                                              (usage (list usage (Copy-Dst))))))
+          (buffer (create-buffer gpu (new Buffer-Descriptor (label label)
+                                          (size (i64->i32 capacity))
+                                          (usage (list usage (Copy-Dst))))))
           (capacity capacity))))
-    (define (make-placements (gpu Gpu)) (→ Placements)
+    (define (make-placements (gpu G)) (→ Placements) (∀ (G)) (⊨ (Gpu G))
       (new Placements
         (bones (sized gpu "forward/bones" 64 (Storage)))
         (frames (sized gpu "forward/frames" 64 (Storage)))
         (influences (sized gpu "forward/influences" 64 (Storage)))
         (records (sized gpu "forward/records" 64 (Vertex)))))
-    (define (release-placements (gpu Gpu) (p Placements)) (→ Unit)
-      (for-each (lambda (b) ((● gpu destroy) (Buffer-Object (● b buffer))))
+    (define (release-placements (gpu G) (p Placements)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (for-each (lambda (b) (destroy gpu (Buffer-Object (● b buffer))))
                 (list (● p bones) (● p frames) (● p influences) (● p records))))
     ;; `bytes` written to `current`, or to a new buffer twice their size when
     ;; they do not fit, which is answered.
-    (define (fitted (gpu Gpu) (current Sized) (label String) (usage Buffer-Usage) (bytes Bytes))
-      (→ (Option Sized))
+    (define (fitted (gpu G) (current Sized) (label String) (usage Buffer-Usage) (bytes Bytes))
+      (→ (Option Sized)) (∀ (G)) (⊨ (Gpu G))
       (if (<= (array-length bytes) (● current capacity))
-          (begin ((● gpu write-buffer) (● current buffer) 0 bytes) (None))
+          (begin (write-buffer gpu (● current buffer) 0 bytes) (None))
           (let ((b (sized gpu label (* 2 (array-length bytes)) usage)))
-            ((● gpu destroy) (Buffer-Object (● current buffer)))
-            ((● gpu write-buffer) (● b buffer) 0 bytes)
+            (destroy gpu (Buffer-Object (● current buffer)))
+            (write-buffer gpu (● b buffer) 0 bytes)
             (Some b))))
     ;; A buffer grown rebinds the four views; the records are a vertex buffer
     ;; and bound per pass.
-    (define (rebind-views! (r Forward)) (→ Unit)
+    (define (rebind-views! (r (Forward G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((gpu (● r device gpu)))
         (for-each (lambda (v)
-                    ((● gpu destroy) (Bind-Group-Object (● v group)))
+                    (destroy gpu (Bind-Group-Object (● v group)))
                     (set! (● v group)
                           (view-group gpu
                                       (● r device depth-1x solid)
                                       (● v buffer)
                                       (● r placements))))
                   (Cons (● r camera) (● r shadow-cameras)))))
-    (define (write-bones! (r Forward) (bytes Bytes)) (→ Unit)
+    (define (write-bones! (r (Forward G)) (bytes Bytes)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (fitted (● r device gpu) (● r placements bones) "forward/bones" (Storage) bytes)
         ((Some b) (set! (● r placements bones) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-frames! (r Forward) (bytes Bytes)) (→ Unit)
+    (define (write-frames! (r (Forward G)) (bytes Bytes)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (fitted (● r device gpu) (● r placements frames) "forward/frames" (Storage) bytes)
         ((Some b) (set! (● r placements frames) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-influences! (r Forward) (bytes Bytes)) (→ Unit)
+    (define (write-influences! (r (Forward G)) (bytes Bytes)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (fitted (● r device gpu)
                      (● r placements influences)
                      "forward/influences"
@@ -2004,7 +2060,7 @@
                      bytes)
         ((Some b) (set! (● r placements influences) b) (rebind-views! r))
         ((None) (unit))))
-    (define (write-records! (r Forward) (bytes Bytes)) (→ Unit)
+    (define (write-records! (r (Forward G)) (bytes Bytes)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (fitted (● r device gpu) (● r placements records) "forward/records" (Vertex) bytes)
         ((Some b) (set! (● r placements records) b))
         ((None) (unit))))
@@ -2014,9 +2070,9 @@
     (define (map-entry (images Scene-Images) (slot I32) (index I64)) (→ Bind-Group-Entry)
       (let ((i (if (< index 0) (- (array-length (● images maps)) 1) index)))
         (Texture-Entry slot (● (array-ref (● images maps) i) view))))
-    (define (bind-material (gpu Gpu) (images Scene-Images) (pipe Gpu-Render-Pipeline) (m Material)
+    (define (bind-material (gpu G) (images Scene-Images) (pipe Gpu-Render-Pipeline) (m Material)
                            (base I64))
-      (→ Bound-Material)
+      (→ Bound-Material) (∀ (G)) (⊨ (Gpu G))
       (let* ((b (uniform-buffer gpu
                                 "forward/material"
                                 (pod-bytes material-shape (surface-material m base))))
@@ -2033,8 +2089,8 @@
         (new Bound-Material (group bg) (uniform b) (alpha (● m alpha)) (both (● m double-sided)))))
     ;; A palette's materials, each a bind group, its frames beginning at
     ;; `bases`, one a material, in the renderer's frame table.
-    (define (bind-palette (d Forward-Device) (palette Palette) (bases (List I64)))
-      (→ (Array Bound-Material))
+    (define (bind-palette (d (Forward-Device G)) (palette Palette) (bases (List I64)))
+      (→ (Array Bound-Material)) (∀ (G)) (⊨ (Gpu G))
       (list->array (map (lambda (pair)
                           (bind-material (● d gpu)
                                          (● palette images)
@@ -2044,45 +2100,53 @@
                         (zip (● palette materials) bases))))
     ;; The same materials after the frame table moved: their uniforms
     ;; rewritten with where their frames now begin.
-    (define (rebase-palette! (gpu Gpu)
+    (define (rebase-palette! (gpu G)
                              (bound (Array Bound-Material))
                              (palette Palette)
                              (bases (List I64)))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (for-each (lambda (pair)
-                  ((● gpu write-buffer) (● (array-ref bound (● pair first)) uniform) 0
-                   (pod-bytes material-shape
-                              (surface-material (● pair second first) (● pair second second)))))
+                  (write-buffer gpu (● (array-ref bound (● pair first)) uniform) 0
+                                (pod-bytes material-shape
+                                           (surface-material (● pair second first)
+                                                             (● pair second second)))))
                 (map-indexed (lambda (i pair) (Pair i pair))
                              (zip (● palette materials) bases))))
-    (define (release-materials (gpu Gpu) (mats (Array Bound-Material))) (→ Unit)
-      (for-each (lambda (m) ((● gpu destroy) (Bind-Group-Object (● m group)))
-                        ((● gpu destroy) (Buffer-Object (● m uniform)))) (array->list mats)))
+    (define (release-materials (gpu G) (mats (Array Bound-Material))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (for-each (lambda (m) (destroy gpu (Bind-Group-Object (● m group)))
+                        (destroy gpu (Buffer-Object (● m uniform)))) (array->list mats)))
 
     ;; ---- Targets ----
 
-    (define (multi-plane (gpu Gpu) (name String) (fmt Texture-Format) (samples I32) (w I32) (h I32))
-      (→ Plane)
-      (let ((t ((● gpu create-multisample-texture)
-                samples
-                (new Texture-Descriptor (label name) (width w)
-                     (height h) (mips 1) (layers 1) (format fmt)
-                     (usage (if (= samples 1)
-                                (list (Render-Attachment) (Texture-Copy-Src))
-                                (list (Render-Attachment))))))))
+    (define (multi-plane (gpu G) (name String) (fmt Texture-Format) (samples I32) (w I32) (h I32))
+      (→ Plane) (∀ (G)) (⊨ (Gpu G))
+      (let ((t (create-multisample-texture gpu
+                                           samples
+                                           (new Texture-Descriptor (label name) (width w)
+                                                (height h) (mips 1) (layers 1) (format fmt)
+                                                (usage (if (= samples 1)
+                                                           (list (Render-Attachment)
+                                                                 (Texture-Copy-Src))
+                                                           (list (Render-Attachment))))))))
         (new Plane (texture t) (view (view-of gpu t 1)))))
-    (define (targets (gpu Gpu) (post Post) (w I32) (h I32) (samples I32)) (→ Targets)
+    (define (targets (gpu G) (post Post) (w I32) (h I32) (samples I32))
+      (→ Targets)
+      (∀ (G))
+      (⊨ (Gpu G))
       (new Targets (w w) (h h) (samples samples) (post post)
            (output (display-plane gpu w h))
            (depth (multi-plane gpu "forward/depth" (Depth32-Float) samples w h))
            (multi (if (= samples 1)
                       (None)
                       (Some (multi-plane gpu "forward/msaa" (Rgba16-Float) samples w h))))))
-    (define (release-targets (gpu Gpu) (t Targets)) (→ Unit)
+    (define (release-targets (gpu G) (t Targets)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (release-plane gpu (● t output))
       (release-plane gpu (● t depth))
       (match (● t multi) ((Some p) (release-plane gpu p)) ((None) (unit))))
-    (define (resize-forward (r Forward) (w I32) (h I32) (samples I32)) (→ Forward)
+    (define (resize-forward (r (Forward G)) (w I32) (h I32) (samples I32))
+      (→ (Forward G))
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((t (● r target)) (gpu (● r device gpu)))
         (unless (and (= w (● t w)) (= h (● t h)) (= samples (● t samples)))
           (unless (or (= samples 1) (= samples 4)) (panic "raster samples must be 1 or 4"))
@@ -2090,7 +2154,7 @@
           (set! (● r target) (targets gpu (resize-post gpu (● t post) w h) w h samples)))
         r))
     ;; The same targets under another tone curve.
-    (define (retone-forward! (r Forward) (curve Tone)) (→ Unit)
+    (define (retone-forward! (r (Forward G)) (curve Tone)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let ((t (● r target)) (gpu (● r device gpu)))
         (release-post gpu (● t post))
         (set! (● t post) (make-post gpu (Rgba8-Unorm) (● t w) (● t h) curve))))
@@ -2105,24 +2169,26 @@
        (view Gpu-Texture-View)
        (layers (List Gpu-Texture-View))))
     (define (cascade-side (c Cascades)) (→ I32) (● c side))
-    (define (make-cascades (gpu Gpu) (side I32)) (→ Cascades)
-      (let ((t ((● gpu create-texture)
-                (new Texture-Descriptor
-                  (label (if (= side 1) "forward/unshadowed" "shadow/cascades"))
-                  (width side)
-                  (height side)
-                  (layers 3)
-                  (mips 1)
-                  (format (Depth32-Float))
-                  (usage (list (Texture-Binding) (Render-Attachment) (Texture-Copy-Src)))))))
+    (define (make-cascades (gpu G) (side I32)) (→ Cascades) (∀ (G)) (⊨ (Gpu G))
+      (let ((t (create-texture gpu
+                               (new Texture-Descriptor
+                                 (label (if (= side 1) "forward/unshadowed" "shadow/cascades"))
+                                 (width side)
+                                 (height side)
+                                 (layers 3)
+                                 (mips 1)
+                                 (format (Depth32-Float))
+                                 (usage (list (Texture-Binding)
+                                              (Render-Attachment)
+                                              (Texture-Copy-Src)))))))
         (new Cascades
           (side side)
           (texture t)
           (view (array-view gpu t))
           (layers (map (lambda (i) (layer-view gpu t (i64->i32 i))) (iota 3))))))
-    (define (release-cascades (gpu Gpu) (c Cascades)) (→ Unit)
-      (for-each (lambda (v) ((● gpu destroy) (View-Object v))) (Cons (● c view) (● c layers)))
-      ((● gpu destroy) (Texture-Object (● c texture))))
+    (define (release-cascades (gpu G) (c Cascades)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (for-each (lambda (v) (destroy gpu (View-Object v))) (Cons (● c view) (● c layers)))
+      (destroy gpu (Texture-Object (● c texture))))
 
     ;; The frame's key light: the direction toward it, its irradiance, the
     ;; cosine of its disc's radius in the sky, and the cascades of its
@@ -2139,15 +2205,16 @@
         (z (f64->f32 (● p z)))
         (w (f64->f32 w))))
     ;; The frame's other directional lights, which cast no shadows.
-    (define (set-directional-lights! (r Forward) (directions (List Beam)))
-      (→ Unit)
+    (define (set-directional-lights! (r (Forward G)) (directions (List Beam)))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (when (> (length directions) 3) (panic "too many directional lights"))
       (unless (null? directions)
-        ((● r device gpu write-buffer) (● r sources) 0
-         (pack (ann (shape) (Shape Vec4f))
-               (concatenate
-                (map (lambda (l) (list (f4 (● l direction) 0.0) (f4 (● l irradiance) 0.0)))
-                     directions)))))
+        (write-buffer (● r device gpu) (● r sources) 0
+                      (pack (ann (shape) (Shape Vec4f))
+                            (concatenate
+                             (map
+                              (lambda (l) (list (f4 (● l direction) 0.0) (f4 (● l irradiance) 0.0)))
+                              directions)))))
       (set! (● r directions) (length directions)))
     (define (as-v3 (p Vec4f)) (→ V3) (v3 (f32->f64 (● p x)) (f32->f64 (● p y)) (f32->f64 (● p z))))
     (define (gpu-point (p V3)) (→ Vec3f)
@@ -2171,8 +2238,8 @@
                  (Pair 91.0 178.0))))
     ;; What a frame's lighting group binds besides the renderer's own: the
     ;; sky, the key light's cascades and the light grid.
-    (define (lighting-group (r Forward) (sky Sky) (cascades Cascades) (grid Plane))
-      (→ Gpu-Bind-Group)
+    (define (lighting-group (r (Forward G)) (sky Sky) (cascades Cascades) (grid Plane))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
       (let ((d (● r device)))
         (group (● d gpu) (● d pipes-1x color) 2 "forward/lighting"
                (list (Buffer-Entry 0 (● r frame) 0 0) (Texture-Entry 1 (● cascades view))
@@ -2184,7 +2251,10 @@
                      (Texture-Entry 7 (● grid view))))))
     ;; The frame's lighting group: the one kept, when it binds the same
     ;; textures, or one made for these.
-    (define (lit! (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ Gpu-Bind-Group)
+    (define (lit! (r (Forward G)) (sky Sky) (cascades Cascades) (grid Plane))
+      (→ Gpu-Bind-Group)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((key (string-join (map (lambda (t) (repr (gpu-handle-id t)))
                                    (list (● sky cube texture)
                                          (● grid texture)
@@ -2194,32 +2264,35 @@
           ((Some kept)
            (if (= (● kept key) key) (● kept group) (relit! r key sky cascades grid)))
           ((None) (relit! r key sky cascades grid)))))
-    (define (relit! (r Forward) (key String) (sky Sky) (cascades Cascades) (grid Plane))
-      (→ Gpu-Bind-Group)
+    (define (relit! (r (Forward G)) (key String) (sky Sky) (cascades Cascades) (grid Plane))
+      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
       (let ((g (lighting-group r sky cascades grid)))
         (match (● r lit)
-          ((Some old) ((● r device gpu destroy) (Bind-Group-Object (● old group))))
+          ((Some old) (destroy (● r device gpu) (Bind-Group-Object (● old group))))
           ((None) (unit)))
         (set! (● r lit) (Some (new Lit (key key) (group g))))
         g))
 
     ;; ---- Drawing ----
 
-    (define (bind-model (gpu Gpu) (pass Gpu-Render-Pass) (r Forward) (d Instanced)) (→ Unit)
-      ((● gpu set-vertex-buffer) pass 0 (● d model vertices) 0)
-      ((● gpu set-vertex-buffer) pass 1 (● r placements records buffer) 0)
-      ((● gpu set-index-buffer) pass (● d model indices) (Uint32-Index) 0))
+    (define (bind-model (gpu G) (pass Gpu-Render-Pass) (r (Forward G)) (d Instanced))
+      (→ Unit)
+      (∀ (G))
+      (⊨ (Gpu G))
+      (set-vertex-buffer gpu pass 0 (● d model vertices) 0)
+      (set-vertex-buffer gpu pass 1 (● r placements records buffer) 0)
+      (set-index-buffer gpu pass (● d model indices) (Uint32-Index) 0))
     (define (material-of (d Instanced) (range Draw-Range)) (→ Bound-Material)
       (array-ref (● d bound) (● range material)))
     (define (opaque? (m Bound-Material)) (→ Bool) (not (blended-material? (● m alpha))))
     ;; Every model's opaque and masked primitives, each one draw of all the
     ;; model's instances, after `material!` binds its material.
-    (define (draw-opaque (gpu Gpu)
+    (define (draw-opaque (gpu G)
                          (pass Gpu-Render-Pass)
-                         (r Forward)
+                         (r (Forward G))
                          (draws (List Instanced))
                          (material! (Fn Bound-Material → Unit)))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (for-each (lambda (d)
                   (when (> (● d count) 0)
                     (bind-model gpu pass r d)
@@ -2227,12 +2300,12 @@
                                 (let ((m (material-of d range)))
                                   (when (opaque? m)
                                     (material! m)
-                                    ((● gpu draw-indexed)
-                                     pass
-                                     (● range count)
-                                     (● d count)
-                                     (● range first)
-                                     0 (● d first)))))
+                                    (draw-indexed gpu
+                                                  pass
+                                                  (● range count)
+                                                  (● d count)
+                                                  (● range first)
+                                                  0 (● d first)))))
                               (● d model draws))))
                 draws))
     ;; A blended primitive of one instance, and how far its center, under the
@@ -2271,40 +2344,40 @@
                                         (● d roots))))
                      (● d model draws))))
              draws))))
-    (define (depth-material! (gpu Gpu)
+    (define (depth-material! (gpu G)
                              (pass Gpu-Render-Pass)
                              (p Depth-Pipelines)
                              (m Bound-Material))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (match (● m alpha)
         ((Masked-Material)
-         ((● gpu set-pipeline) pass (● p mask))
-         ((● gpu set-bind-group) pass 1 (● m group)))
-        ((Opaque-Material) ((● gpu set-pipeline) pass (if (● m both) (● p two-sided) (● p solid))))
+         (set-pipeline gpu pass (● p mask))
+         (set-bind-group gpu pass 1 (● m group)))
+        ((Opaque-Material) (set-pipeline gpu pass (if (● m both) (● p two-sided) (● p solid))))
         ((Blended-Material) (panic "blended mesh in opaque depth list"))))
-    (define (draw-depth (gpu Gpu)
-                        (r Forward)
+    (define (draw-depth (gpu G)
+                        (r (Forward G))
                         (encoder Gpu-Command-Encoder)
                         (target Gpu-Texture-View)
                         (view View)
                         (p Depth-Pipelines)
                         (draws (List Instanced)))
-      (→ Unit)
-      (let ((pass ((● gpu begin-render-pass) encoder (new Render-Pass-Descriptor (colors (Nil))
-                                                          (depth (Some (new Depth-Attachment
-                                                                         (view target)
-                                                                         (load (Clear-Depth 1.0))
-                                                                         (store #t))))))))
-        ((● gpu set-bind-group) pass 0 (● view group))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (let ((pass (begin-render-pass gpu encoder (new Render-Pass-Descriptor (colors (Nil))
+                                                      (depth (Some (new Depth-Attachment
+                                                                     (view target)
+                                                                     (load (Clear-Depth 1.0))
+                                                                     (store #t))))))))
+        (set-bind-group gpu pass 0 (● view group))
         (draw-opaque gpu pass r draws (lambda (m) (depth-material! gpu pass p m)))
-        ((● gpu end-pass) pass)))
-    (define (draw-color (gpu Gpu)
-                        (r Forward)
+        (end-pass gpu pass)))
+    (define (draw-color (gpu G)
+                        (r (Forward G))
                         (encoder Gpu-Command-Encoder)
                         (cam Camera-3D)
                         (draws (List Instanced))
                         (lighting Gpu-Bind-Group))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let* ((t (● r target)) (hdr (● t post targets light-view))
              (p (pipes-for! (● r device) (● t samples)))
              (pass (begin-forward-pass gpu encoder hdr (● t multi)
@@ -2313,51 +2386,54 @@
                                                (view (● t depth view))
                                                (load (Read-Only-Depth))
                                                (store #t))))))
-        ((● gpu set-bind-group) pass 0 (● r camera group))
-        ((● gpu set-bind-group) pass 2 lighting)
-        ((● gpu set-pipeline) pass (● p sky))
-        ((● gpu set-bind-group) pass 1 (● r device blank group))
-        ((● gpu draw) pass 3 1 0 0)
-        ((● gpu set-pipeline) pass (● p color))
-        (draw-opaque gpu pass r draws (lambda (m) ((● gpu set-bind-group) pass 1 (● m group))))
+        (set-bind-group gpu pass 0 (● r camera group))
+        (set-bind-group gpu pass 2 lighting)
+        (set-pipeline gpu pass (● p sky))
+        (set-bind-group gpu pass 1 (● r device blank group))
+        (draw gpu pass 3 1 0 0)
+        (set-pipeline gpu pass (● p color))
+        (draw-opaque gpu pass r draws (lambda (m) (set-bind-group gpu pass 1 (● m group))))
         (for-each (lambda (b)
                     (let ((d (● b draw))
                           (m (material-of (● b draw) (● b range)))
                           (range (● b range)))
                       (bind-model gpu pass r d)
-                      ((● gpu set-bind-group) pass 1 (● m group))
+                      (set-bind-group gpu pass 1 (● m group))
                       (when (● m both)
-                        ((● gpu set-pipeline) pass (● p back))
-                        ((● gpu draw-indexed) pass (● range count) 1 (● range first) 0
-                         (+ (● d first) (● b instance))))
-                      ((● gpu set-pipeline) pass (● p front))
-                      ((● gpu draw-indexed) pass (● range count) 1 (● range first) 0
-                       (+ (● d first) (● b instance)))))
+                        (set-pipeline gpu pass (● p back))
+                        (draw-indexed gpu pass (● range count) 1 (● range first) 0
+                                      (+ (● d first) (● b instance))))
+                      (set-pipeline gpu pass (● p front))
+                      (draw-indexed gpu pass (● range count) 1 (● range first) 0
+                                    (+ (● d first) (● b instance)))))
                   (back-to-front draws (● cam eye)))
-        ((● gpu end-pass) pass)))
+        (end-pass gpu pass)))
     ;; A diagnostic copies the chosen cascade into the same owned output.
-    (define (draw-inspector (gpu Gpu) (encoder Gpu-Command-Encoder) (r Forward) (cascades Cascades))
-      (→ Unit)
+    (define (draw-inspector (gpu G)
+                            (encoder Gpu-Command-Encoder)
+                            (r (Forward G))
+                            (cascades Cascades))
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (let* ((t (● r target)) (p (● r device inspector))
              (g (kernel-group gpu p 0 "shadow/inspect"
                               (list (Texture-Entry 4 (● cascades view))
                                     (Texture-Entry 5 (● t output view))
                                     (Buffer-Entry 6 (● r frame) 0 0))))
-             (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu set-compute-pipeline) pass p) ((● gpu set-compute-bind-group) pass 0 g)
-        (dispatch-texels gpu pass (● t w) (● t h)) ((● gpu end-compute-pass) pass)
-        ((● gpu destroy) (Bind-Group-Object g))))
+             (pass (begin-compute-pass gpu encoder)))
+        (set-compute-pipeline gpu pass p) (set-compute-bind-group gpu pass 0 g)
+        (dispatch-texels gpu pass (● t w) (● t h)) (end-compute-pass gpu pass)
+        (destroy gpu (Bind-Group-Object g))))
     ;; The cascades of the key light's shadows, the frame's opaque draws
     ;; seen from each, when it casts them.
-    (define (draw-cascades (gpu Gpu)
+    (define (draw-cascades (gpu G)
                            (encoder Gpu-Command-Encoder)
-                           (r Forward)
+                           (r (Forward G))
                            (cams (List Camera-3D))
                            (cascades Cascades) (draws (List Instanced)))
-      (→ Unit)
+      (→ Unit) (∀ (G)) (⊨ (Gpu G))
       (for-each (lambda (i)
                   (let ((v (list-ref (● r shadow-cameras) i)))
-                    ((● gpu write-buffer) (● v buffer) 0 (pod-bytes camera-shape (list-ref cams i)))
+                    (write-buffer gpu (● v buffer) 0 (pod-bytes camera-shape (list-ref cams i)))
                     (draw-depth gpu
                                 r
                                 encoder
@@ -2370,7 +2446,7 @@
     ;; the frame's opaque draws, then its colors under the sky and the light
     ;; grid, whose local lights shade it when `local` holds.
     (define (draw-forward (encoder Gpu-Command-Encoder)
-                          (r Forward)
+                          (r (Forward G))
                           (draws (List Instanced))
                           (sky Sky)
                           (key Key-Light)
@@ -2378,7 +2454,7 @@
                           (local Bool)
                           (cam Camera-3D)
                           (exposure F32))
-      (→ Plane)
+      (→ Plane) (∀ (G)) (⊨ (Gpu G))
       (let* ((gpu (● r device gpu))
              (cascades (match (● key cascades) ((Some c) c) ((None) (● r device unshadowed))))
              (cams (cascade-views cam (● key direction) (● cascades side)))
@@ -2398,8 +2474,8 @@
                                 (w (i32->f32 (● r inspect))))))))
         (when (and (>= (● r inspect) 0) (not shadows))
           (panic "a frame inspects a cascade its key light lacks"))
-        ((● gpu write-buffer) (● r frame) 0 (pod-bytes light-shape frame))
-        ((● gpu write-buffer) (● r camera buffer) 0 (pod-bytes camera-shape cam))
+        (write-buffer gpu (● r frame) 0 (pod-bytes light-shape frame))
+        (write-buffer gpu (● r camera buffer) 0 (pod-bytes camera-shape cam))
         (when shadows (draw-cascades gpu encoder r cams cascades draws))
         (if (>= (● r inspect) 0)
             (draw-inspector gpu encoder r cascades)
@@ -2414,38 +2490,41 @@
 
     ;; Read the display image or the scene-linear HDR attachment of a forward frame.
 
-    (define (read-rgba (gpu Gpu) (target Plane) (width I32) (height I32)) (→ Bytes)
+    (define (read-rgba (gpu G) (target Plane) (width I32) (height I32))
+      (→ Bytes)
+      (∀ (G))
+      (⊨ (Gpu G))
       (read-plane gpu target width height 4))
 
     ;; Native texture bytes in top-to-bottom rows, without WebGPU pitch padding.
-    (define (read-plane (gpu Gpu) (target Plane) (width I32) (height I32) (texel-size I64))
-      (→ Bytes)
+    (define (read-plane (gpu G) (target Plane) (width I32) (height I32) (texel-size I64))
+      (→ Bytes) (∀ (G)) (⊨ (Gpu G))
       (read-region gpu (whole-texture (● target texture)) width height texel-size))
-    (define (read-region (gpu Gpu) (source Texture-Copy) (width I32) (height I32) (texel-size I64))
-      (→ Bytes)
+    (define (read-region (gpu G) (source Texture-Copy) (width I32) (height I32) (texel-size I64))
+      (→ Bytes) (∀ (G)) (⊨ (Gpu G))
       (let* ((row (* texel-size (i32->i64 width))) (h (i32->i64 height))
              (pitch (* 256 (quotient (+ row 255) 256))) (size (i64->i32 (* pitch h)))
              (buffer
-              ((● gpu create-buffer) (new Buffer-Descriptor (label "still/readback") (size size)
-                                          (usage (list (Copy-Dst) (Map-Read))))))
-             (encoder ((● gpu create-command-encoder))))
-        ((● gpu copy-texture-to-buffer)
-         encoder
-         source
-         buffer
-         0
-         (i64->i32 pitch)
-         width
-         height)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        (let* ((padded ((● gpu read-buffer) buffer 0 size))
+              (create-buffer gpu (new Buffer-Descriptor (label "still/readback") (size size)
+                                      (usage (list (Copy-Dst) (Map-Read))))))
+             (encoder (create-command-encoder gpu)))
+        (copy-texture-to-buffer gpu
+                                encoder
+                                source
+                                buffer
+                                0
+                                (i64->i32 pitch)
+                                width
+                                height)
+        (submit gpu (list (finish gpu encoder)))
+        (let* ((padded (read-buffer gpu buffer 0 size))
                (pixels (make-array (* row h) (i32->u8 0))))
-          ((● gpu destroy) (Buffer-Object buffer))
+          (destroy gpu (Buffer-Object buffer))
           (for-each (lambda (y) (array-copy! pixels (* y row) padded (* y pitch) row)) (iota h))
           pixels)))
 
     ;; The on-disk comparison format is little-endian RGBA32F, in linear light.
-    (define (read-linear (gpu Gpu) (r Forward)) (→ Bytes)
+    (define (read-linear (gpu G) (r (Forward G))) (→ Bytes) (∀ (G)) (⊨ (Gpu G))
       (let* ((t (● r target)) (light (● t post targets))
              (p (new Plane (texture (● light light)) (view (● light light-view))))
              (half (read-plane gpu p (● t w) (● t h) 8))

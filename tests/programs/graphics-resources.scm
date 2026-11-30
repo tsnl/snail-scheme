@@ -10,10 +10,11 @@
  (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
-(define (shape (r api:Renderer) (name String) (s Mesh)) (→ (api:Handle api:Mesh-Resource))
+(define (shape (r (api:Renderer Recorded-Gpu)) (name String) (s Mesh))
+  (→ (api:Handle api:Mesh-Resource))
   (api:create-gltf-mesh! r name (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))
 
-(define (drawn (r api:Renderer)) (→ Unit)
+(define (drawn (r (api:Renderer Recorded-Gpu))) (→ Unit)
   (api:render! r (api:renderer-frame (camera-3d (new Vec3f (x 0.0) (y 5.0) (z 0.0))
                                                 (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                                                 (Parallel 2.0)
@@ -25,7 +26,7 @@
                                              (frames (list 0))))))
   (unit))
 
-(define (swapped (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (swapped (gpu Recorded-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((r (api:make-renderer gpu (None)))
          (box (shape r "shape" (Box))))
     (api:create-sky! r "sky" furnace-bytes)

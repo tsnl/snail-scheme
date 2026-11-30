@@ -129,7 +129,7 @@
     ;; key and in order; the shapes; and the batches kept.
     (record Drawing
       ((recording (Option api:Recording))
-       (renderer (Option api:Renderer))
+       (renderer (Option (api:Renderer Host-Gpu)))
        (sky (Option (Pair (Pair I32 F32) (api:Handle api:Sky))))
        (paints (Table I64))
        (seen (List Paint))
@@ -250,7 +250,7 @@
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
       (string-append (repr shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
-    (define (make-shapes (r api:Renderer) (paints (List Paint))) (→ Shapes)
+    (define (make-shapes (r (api:Renderer Host-Gpu)) (paints (List Paint))) (→ Shapes)
       (let* ((table (looks paints))
              (palette
               (api:create-palette! r (new api:Palette-Source (materials materials) (images (Nil))
@@ -268,7 +268,7 @@
                                   (list 0 1)))
                            all-meshes))))
         (new Shapes (paints (length paints)) (palette palette) (meshes meshes))))
-    (define (dispose-shapes! (r api:Renderer) (shapes Shapes)) (→ Unit)
+    (define (dispose-shapes! (r (api:Renderer Host-Gpu)) (shapes Shapes)) (→ Unit)
       (for-each (lambda (mesh) (api:dispose! r mesh)) (● shapes meshes))
       (api:dispose! r (● shapes palette)))
 
@@ -284,7 +284,7 @@
         (array-append (subarray (uniform (v3 a a a)) 0 144) (subarray sky 144 (array-length sky)))))
     ;; The drawing's sky for this background and ambient light, baked again
     ;; only when either changes, the old one disposed of.
-    (define (sky! (d Drawing) (r api:Renderer) (background I32) (ambient F32)) (→ Unit)
+    (define (sky! (d Drawing) (r (api:Renderer Host-Gpu)) (background I32) (ambient F32)) (→ Unit)
       (unless (match (● d sky)
                 ((Some s) (and (= (● s first first) background) (= (● s first second) ambient)))
                 ((None) #f))
@@ -309,7 +309,7 @@
 
     ;; The shapes with every paint seen so far: when there are more paints,
     ;; the old shapes are disposed of and new ones made.
-    (define (shapes! (d Drawing) (r api:Renderer)) (→ Unit)
+    (define (shapes! (d Drawing) (r (api:Renderer Host-Gpu))) (→ Unit)
       (match (● d shapes)
         ((Some s) (unless (= (● s paints) (length (● d seen)))
                     (dispose-shapes! r s)
@@ -352,15 +352,15 @@
          (list (sunlight (● frame light))))))
     ;; A view drawn onto the canvas, the first frame making the renderer and
     ;; the sun.
-    (define (draw! (gpu Gpu) (frame Frame) (d Drawing)) (→ Drawing)
+    (define (draw! (gpu Host-Gpu) (frame Frame) (d Drawing)) (→ Drawing)
       (let ((r (match (● d renderer)
                  ((Some r) r)
-                 ((None) ((● gpu request-device))
+                 ((None) (request-device gpu)
                   (let ((r (api:make-renderer gpu (● d recording))))
                     (api:create-directional-light! r "sun" (None))
                     (set! (● d renderer) (Some r))
                     r))))
-            (canvas ((● gpu current-texture))))
+            (canvas (current-texture gpu)))
         (sky! d r (● frame background) (● frame light ambient))
         (let ((f (renderer-frame! d frame (● canvas width) (● canvas height))))
           (shapes! d r)

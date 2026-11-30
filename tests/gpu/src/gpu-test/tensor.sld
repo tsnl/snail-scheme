@@ -17,11 +17,18 @@
    (snail core io)
    (snail core table)
    (only (snail shell gpu)
-         Gpu
+         Host-Gpu
          Buffer-Descriptor
          Storage
          Copy-Src
-         Copy-Dst)
+         Copy-Dst
+         begin-compute-pass
+         create-buffer
+         create-command-encoder
+         end-compute-pass
+         finish
+         submit
+         write-buffer)
    (only (snail shell math) sin half-bits)
    (rename (snail shell tensor)
            (exp tensor-exp)
@@ -33,7 +40,7 @@
    (snail shell tensor adam))
   (begin
 
-    (define (tensor-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (tensor-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (string-append "tensor: " (tensor-agreement gpu))))
                     (_ (write-line out (string-append "fused tensor: " (fused-agreement gpu))))
                     (_ (write-line out (string-append "profiled: " (profiled-steps gpu))))
@@ -158,14 +165,14 @@
 
     ;; Integer sinks agree exactly. Float sinks agree to a part in a thousand.
 
-    (define (tensor-agreement (gpu Gpu)) (→ String)
+    (define (tensor-agreement (gpu Host-Gpu)) (→ String)
       (agreement gpu "agreement" (sinks)))
 
     ;; The same sinks fused, against the unfused graph's evaluation.
-    (define (fused-agreement (gpu Gpu)) (→ String)
+    (define (fused-agreement (gpu Host-Gpu)) (→ String)
       (agreement gpu "fused agreement" (fuse (sinks))))
 
-    (define (agreement (gpu Gpu) (label String) (roots (List View))) (→ String)
+    (define (agreement (gpu Host-Gpu) (label String) (roots (List View))) (→ String)
       (let* ((program (lower gpu label roots (Nil)))
              (expected (evaluate (sinks) inputs)))
         (for-each (lambda (p)
@@ -194,7 +201,7 @@
         ((Float) (< (abs (- got want)) (* 0.001 (max 1.0 (abs want)))))
         (_ (= got want))))
 
-    (define (disagreement (gpu Gpu) (program Program)
+    (define (disagreement (gpu Host-Gpu) (program Program)
                           (roots (List View))
                           (expected (List (Array F64)))
                           (k I64))
@@ -220,7 +227,7 @@
     ;; A time for each step of the agreement program, each at least none
     ;; and under a second, as a time on the device need only plausibly be:
     ;; bytes read wrongly make a time of centuries, or one before its start.
-    (define (profiled-steps (gpu Gpu)) (→ String)
+    (define (profiled-steps (gpu Host-Gpu)) (→ String)
       (let* ((program (lower gpu "profiled" (sinks) (Nil)))
              (times (map (lambda (pair) (● pair second)) (profile-program gpu program)))
              (steps (length (● program steps))))
@@ -239,7 +246,7 @@
                    " "))
 
     ;; A takes B transposed, B takes A, and the sink keeps A before the swap.
-    (define (swapped-params (gpu Gpu)) (→ String)
+    (define (swapped-params (gpu Host-Gpu)) (→ String)
       (let* ((a (param "a" (list 2 2) (Signed)))
              (b (param "b" (list 2 2) (Signed)))
              (program (lower gpu "swap" (list a)
@@ -256,7 +263,7 @@
           report)))
 
     ;; An assignment can be the only reference to the destination.
-    (define (assigned-param (gpu Gpu)) (→ String)
+    (define (assigned-param (gpu Host-Gpu)) (→ String)
       (let* ((a (param "a" (Nil) (Signed)))
              (program (lower gpu "assign" (Nil)
                              (list
@@ -270,27 +277,27 @@
     ;; sink and adds one to it, its steps encoded into the caller's own
     ;; pass. Released, it leaves the buffer, which a second program bound
     ;; to it reads back.
-    (define (bound-param (gpu Gpu)) (→ String)
+    (define (bound-param (gpu Host-Gpu)) (→ String)
       (let* ((a (param "a" (list 4) (Signed)))
-             (buffer ((● gpu create-buffer) (new Buffer-Descriptor
-                                              (label "caller's a")
-                                              (size 16)
-                                              (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
+             (buffer (create-buffer gpu (new Buffer-Descriptor
+                                          (label "caller's a")
+                                          (size 16)
+                                          (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
              (given (bound nothing-given a buffer))
              (program (lower-with gpu "bound"
                                   (list (+ a a))
                                   (list
                                    (Pair a (+ a (fill 1.0 (list 4) (Signed)))))
                                   given))
-             (encoder ((● gpu create-command-encoder)))
-             (pass ((● gpu begin-compute-pass) encoder)))
-        ((● gpu write-buffer)
-         buffer
-         0
-         (values->bytes (list->array (list 1.0 2.0 3.0 4.0)) (Signed)))
+             (encoder (create-command-encoder gpu))
+             (pass (begin-compute-pass gpu encoder)))
+        (write-buffer gpu
+                      buffer
+                      0
+                      (values->bytes (list->array (list 1.0 2.0 3.0 4.0)) (Signed)))
         (encode-steps gpu pass program)
-        ((● gpu end-compute-pass) pass)
-        ((● gpu submit) (list ((● gpu finish) encoder)))
+        (end-compute-pass gpu pass)
+        (submit gpu (list (finish gpu encoder)))
         (let ((doubled (signed-words (read-sink gpu program 0))))
           (release-program gpu program)
           (let* ((reader (lower-with gpu "reader" (list a) (Nil) given))
@@ -303,7 +310,7 @@
 
     ;; y = 2 x0 - 3 x1 + 0.5 x2 + 1 over 256 points, fitted from zeros.
 
-    (define (fitted-line (gpu Gpu)) (→ String)
+    (define (fitted-line (gpu Host-Gpu)) (→ String)
       (let* ((x (param "points" (list 256 3) (Float)))
              (y (param "targets" (list 256 1) (Float)))
              (w (param "w" (list 3 1) (Float)))

@@ -13,11 +13,11 @@
  (apps train dataset)
  (apps train trainer)
  (only (datasets mipnerf360 bicycle) files photographs)
- (only (snail shell gpu) Gpu)
+ (only (snail shell gpu) Host-Gpu request-device)
  (only (snail shell page) Host-Events report-ready)
  (only (snail core io) Host-Clock Standard-Output Io-Error))
 
-(define (main (gpu Gpu)
+(define (main (gpu Host-Gpu)
               (fetch Page-Fetch)
               (resources Host-Resources)
               (events Host-Events)
@@ -26,7 +26,7 @@
   (→ Unit)
   (report-ready events)
   (let ((dataset (linked-dataset resources files photographs))
-        (format (● ((● gpu request-device)) format)))
+        (format (● (request-device gpu) format)))
     (train (new Photographs (photograph (lambda (image) (dataset-photograph gpu dataset image))))
            gpu
            clock
