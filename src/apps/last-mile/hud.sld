@@ -19,7 +19,7 @@
           Set-Sensitivity)
   (import
    (snail core base)
-   (only (snail core io) Clock)
+   (only (snail core io) Host-Clock)
    (only (snail shell page) Page-Storage)
    (only (snail shell app) Game-Display game-display meter-view Display-Change display-settings)
    (snail shell dom)
@@ -38,7 +38,7 @@
       (Choose-Stand ((index I64))))
     (record Hud
       ((view (ui:Root Hud-Action))
-       (display Game-Display)
+       (display (Game-Display Host-Clock))
        (map-image String)
        (stations (List (ui:Html Hud-Action)))
        (gps Gps)
@@ -141,7 +141,8 @@
                                             (ui:Flag-Property "selected" (= value selected)))
                                            (list (ui:Text value))))
                              choices))))
-    (define (menu-card (s Shift) (display Game-Display) (status String)) (→ (ui:Html Hud-Action))
+    (define (menu-card (s Shift) (display (Game-Display Host-Clock)) (status String))
+      (→ (ui:Html Hud-Action))
       (let* ((g (● s graphics))
              (dialog (list (ui:Attr "class" "pause-card") (ui:Attr "role" "dialog")
                            (ui:Attr "aria-modal" "true") (ui:Attr "aria-labelledby" "pause-title")))
@@ -185,7 +186,7 @@
                                                                (Menu (Resume)))
                                              look
                                              actions))))))
-    (define (pause-menu (s Shift) (paused Bool) (display Game-Display) (status String))
+    (define (pause-menu (s Shift) (paused Bool) (display (Game-Display Host-Clock)) (status String))
       (→ (List (ui:Html Hud-Action)))
       (list (menu-button "pause-toggle" "Pause" (Pause) (list (ui:Flag-Property "hidden" paused)))
             (ui:Element "div"
@@ -203,7 +204,11 @@
                           (ui:Attr "style" (map-pin a (● s stop)))
                           (ui:Attr "title" (● s name)) (ui:Attr "aria-label" (● s name))
                           (ui:On "click" (Nil) (Allow) (lambda (_) (Choose-Stand i)))) (Nil))))
-    (define (make-hud (d Dom) (clock Clock) (storage Page-Storage) (a Atlas) (map-image String))
+    (define (make-hud (d Dom)
+                      (clock Host-Clock)
+                      (storage Page-Storage)
+                      (a Atlas)
+                      (map-image String))
       (→ Hud)
       (new Hud
         (view (ui:render-root d ((● d document-root))))

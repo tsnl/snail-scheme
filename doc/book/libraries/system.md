@@ -2,8 +2,8 @@
 
 The libraries that wait on the world. Each operation that waits suspends
 the task that called it, through `(snail core task)`, while the host does
-the work; each capability is a record of its operations, so a test makes
-its own ([runtimes](../runtimes/index.md)).
+the work; each capability is a class of its operations, or still a record
+of them, so a test makes its own ([runtimes](../runtimes/index.md)).
 
 ## `(snail shell resource)`
 
@@ -49,7 +49,7 @@ spawn a `Command` with piped standard streams, whose `child-input` and
 `child-output` are ports to write and read, close its input, signal it and
 wait for its `Exit` (`Exited` or `Signaled`); `run` a command to its end and
 answer what it `Captured`; or `exec` one in place of the program. Each
-fails with an `Io-Error`. `Signals`, made by `host-signals`,
+fails with an `Io-Error`. `Host-Signals`, made by `host-signals`,
 answers the termination signal the program was sent
 ([child processes](../runtimes/networking.md#child-processes)).
 
@@ -95,9 +95,10 @@ close, as `serve-one` does.
 
 ## `(snail shell web)`
 
-`Web`, the web as a program on Node reads it, made by `host-web`:
-`((● web size) url)` answers the length of the file at a URL, and
-`((● web parts) url spans)` the bytes of each `Span` of it, asked for
+`Web`, the web as a program on Node reads it, a class whose instance for
+Node is `Host-Web`, made by `host-web`:
+`(web-size web url)` answers the length of the file at a URL, and
+`(web-parts web url spans)` the bytes of each `Span` of it, asked for
 together, each a GET with a Range header. Node's fetch makes the requests
 (`host/native/web-imports.mjs`), over HTTPS or HTTP, following redirects,
 while the task that asked waits. A server must answer a part with exactly

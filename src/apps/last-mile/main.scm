@@ -234,7 +234,7 @@
       ((Some bytes) bytes)
       ((None) (panic (string-append "city catalog is missing " name))))))
 
-(define (drive-city (recording (Option api:Recording)) (clock Clock)
+(define (drive-city (recording (Option api:Recording)) (clock Host-Clock)
                     (events Events)
                     (gpu Gpu)
                     (dom Dom)
@@ -265,7 +265,12 @@
       ((Ok renderer) (play events gpu dom renderer hud g roads w storage))
       ((Err why) (ignore (write-line out why)) (panic why)))))
 
-(define (main (clock Clock) (events Events) (gpu Gpu) (dom Dom) (fetch Fetch) (picker File-Picker)
+(define (main (clock Host-Clock)
+              (events Events)
+              (gpu Gpu)
+              (dom Dom)
+              (fetch Fetch)
+              (picker File-Picker)
               (store Static-Resources) (storage Page-Storage) (out Standard-Output))
   (→ Unit)
   (let ((loading (loading-screen dom)))

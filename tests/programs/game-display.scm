@@ -8,8 +8,12 @@
   ((now I64)
    (divisor I32)
    (meter I32)))
-(define (panel (device Device)) (→ Game-Display)
-  (game-display (new Clock (monotonic-nanoseconds (lambda () (● device now))))
+;; The device is the clock: the time is what the test last set.
+(instance (Clock Device)
+  (define (monotonic-nanoseconds (clock Device)) (→ I64)
+    (● clock now)))
+(define (panel (device Device)) (→ (Game-Display Device))
+  (game-display device
                 (new Page-Storage
                   (read-setting (lambda (name _)
                                   (if (= name "refresh-divisor")
@@ -23,7 +27,7 @@
                   (loaded-byte (lambda (_) (panic "unexpected slot read")))
                   (store-save (lambda (_) (panic "display settings wrote the game slot"))))))
 (define (expect (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
-(define (tick-refreshes (d Game-Display) (divisor I64) (hz I64)) (→ Unit)
+(define (tick-refreshes (d (Game-Display Device)) (divisor I64) (hz I64)) (→ Unit)
   (change-display! d (Refresh-Divisor (repr divisor)))
   (let loop ((i 0) (previous 0) (drawn 0))
     (when (< i (* 2 hz))

@@ -308,8 +308,8 @@ program and report failures as `spawn` does
 
 ### Termination
 
-`Signals`, also in `(snail shell process)`, has one operation,
-`((● signals termination))`, which waits for SIGINT or SIGTERM and returns
+`Signals`, also in `(snail shell process)`, is a class of one operation,
+`(termination signals)`, which waits for SIGINT or SIGTERM and returns
 `(Interrupt)` or `(Terminate)`. A program opts in by waiting: a signal that
 arrives while tasks wait in `termination` is the result of every such wait,
 and one that arrives while none waits ends the program, as it always has.
@@ -319,7 +319,7 @@ order, here by terminating a child and waiting for it:
 ```scheme
 (dispatch
  (lambda ()
-   ((● signals termination))
+   (termination signals)
    ((● processes send-signal) child (Terminate))
    ((● processes wait-exit) child)))
 ```

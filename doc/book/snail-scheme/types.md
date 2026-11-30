@@ -338,7 +338,7 @@ package's data, and the library reads it when it needs it:
 (define (hero) (→ Resource) (link-file "art/hero.png"))
 
 
-(define (hero-bytes (resources Resources)) (→ Bytes)
+(define (hero-bytes (resources Host-Resources)) (→ Bytes)
   (read-resource resources (hero)))
 ```
 

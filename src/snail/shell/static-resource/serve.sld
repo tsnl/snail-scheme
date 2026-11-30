@@ -37,8 +37,8 @@
       (list (new Header (name "content-type") (value type))
             (new Header (name "cache-control") (value policy))))
 
-    (define (static-resource-service (resources Resources) (files (List (Pair String Resource))))
-      (→ (Fn String (List String) → (Option Response)))
+    (define (static-resource-service (resources R) (files (List (Pair String Resource))))
+      (→ (Fn String (List String) → (Option Response))) (∀ (R)) (⊨ (Resources R))
       (let ((routes (fold-left (lambda (t f) (table-set t (● f first) (● f second)))
                                (empty-table) files)))
         (lambda (method path)

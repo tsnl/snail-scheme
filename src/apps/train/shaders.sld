@@ -5,6 +5,6 @@
                    (snail core base)
                    (snail shell resource)
                    (snail shell graphics wgsl))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (shader-library resources (list "apps" "train" "shaders")
                                     (list (Pair "present-shader" (link-file "present.wgsl.scm"))))))

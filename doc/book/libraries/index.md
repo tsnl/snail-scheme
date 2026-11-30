@@ -32,9 +32,10 @@ For anything finer, read the source, which each section links.
 
 Three conventions run through the shell:
 
-- **A capability is a record of functions** a function is handed, such as
-  a `Gpu` or a `Dom`, or a port, a value of a type with a `Write-Port` or
-  `Read-Port` instance, such as `Standard-Output`. `host-NAME` makes the host's from a
+- **A capability is a value** a function is handed: one of a type with an
+  instance of the capability's class, such as a `Clock` or a port, a
+  `Write-Port` or `Read-Port`, or, for those not yet classes, a record of
+  functions, such as a `Gpu` or a `Dom`. `host-NAME` makes the host's from a
   `Host`, which only a target holds, and `main` asks its target for what it
   needs by its parameters' types ([capabilities](../snail-scheme/capabilities.md)).
 - **A page variant and a test variant.** `(… page)` libraries make a

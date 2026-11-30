@@ -179,7 +179,11 @@
                    ((Ok _) "found")
                    ((Err message) message))))
 
-(define (main (resources Resources) (gpu Gpu) (fetch Fetch) (events Events) (out Standard-Output))
+(define (main (resources Host-Resources)
+              (gpu Gpu)
+              (fetch Fetch)
+              (events Events)
+              (out Standard-Output))
   (→ (Result Unit Io-Error))
   (result-let* ((_ (let* ((info ((● gpu request-device))) (p (painting gpu info)))
                      (result-let* ((_ (write-line out

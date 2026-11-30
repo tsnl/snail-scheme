@@ -8,8 +8,8 @@
  (apps last-mile assets)
  (apps last-mile game))
 
-(define (sample (g Area) (r Roads) (clock Clock)) (→ I64)
-  (let ((w (new-world)) (c (neutral-driver)) (now (● clock monotonic-nanoseconds)))
+(define (sample (g Area) (r Roads) (clock Host-Clock)) (→ I64)
+  (let ((w (new-world)) (c (neutral-driver)) (now (lambda () (monotonic-nanoseconds clock))))
     (populate! g r w)
     (ensure-cars! g r w)
     (unless (= (length (● w cars)) 6) (panic "benchmark needs the full fleet"))
@@ -24,7 +24,8 @@
           (loop (+ tick 1))))
       (- (now) start))))
 
-(define (main (out Standard-Output) (resources Resources) (clock Clock)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (resources Host-Resources) (clock Host-Clock))
+  (→ (Result Unit Io-Error))
   (let* ((atlas (read-atlas (read-resources resources city-bands)))
          (r (read-roads (read-resource resources streets-model)))
          (g (open-area atlas (● (new-world) game cab position))))

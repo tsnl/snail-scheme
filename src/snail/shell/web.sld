@@ -5,14 +5,17 @@
 ;; (host/native/web-imports.mjs), over HTTPS or HTTP, following
 ;; redirects, while the task that asked waits and the others run.
 ;;
-;; `size url` answers the file's length. `parts url spans` answers the
+;; `web-size` answers the file's length. `web-parts` answers the
 ;; bytes of each span of the file, asked for together, in the order given;
 ;; a span the server cannot answer with exactly those bytes, as when it
 ;; answers with the whole file instead, is why it has none.
 (define-library (snail shell web)
   (export
    Web
+   web-size
+   web-parts
    Span
+   Host-Web
    host-web)
   (import
    (snail core base)
@@ -28,14 +31,26 @@
       ((start I64)
        (count I64)))
 
-    (record Web
-      ((size (Fn String → (Result I64 String)))
-       (parts (Fn String (List Span) → (List (Result Bytes String))))))
+    ;; The length of the file at a URL, and the bytes of each span of it,
+    ;; asked for together.
+    (typeclass (Web W)
+      (declare (web-size (web W) (url String)) (→ (Result I64 String)))
+      (declare (web-parts (web W) (url String) (spans (List Span)))
+        (→ (List (Result Bytes String)))))
 
-    (define (host-web (host Host)) (→ Web)
-      (new Web
-        (size native-size)
-        (parts native-parts)))
+    ;; Node's web, which only a Host makes.
+    (enum Host-Web
+      (The-Web))
+
+    (define (host-web (host Host)) (→ Host-Web)
+      (The-Web))
+
+    (instance (Web Host-Web)
+      (define (web-size (web Host-Web) (url String)) (→ (Result I64 String))
+        (native-size url))
+      (define (web-parts (web Host-Web) (url String) (spans (List Span)))
+        (→ (List (Result Bytes String)))
+        (native-parts url spans)))
 
     ;; ---- Requests ----
 

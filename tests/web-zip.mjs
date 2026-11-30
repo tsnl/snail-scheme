@@ -80,11 +80,11 @@ const put = async (name, text) => {
 const recipe = (address, end) => `(generate-library (sample notes)
   (import
    (snail core base)
-   (only (snail core io) Fs Process-Environment)
-   (only (snail shell web) Web)
+   (only (snail core io) Fs Host-Environment)
+   (only (snail shell web) Host-Web)
    (snail shell web zip)
    (snail shell syntax))
-  (lambda ((fs Fs) (web Web) (environment Process-Environment))
+  (lambda ((fs Fs) (web Host-Web) (environment Host-Environment))
     (library-syntax (list "sample" "notes")
                     (list "notes")
                     (list (list "snail" "core" "base") (list "snail" "shell" "resource"))
@@ -99,7 +99,7 @@ const program = `(import
  (snail shell resource)
  (sample notes))
 
-(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-for-each (lambda (note)
               (write-line out (string-append (● note first) " "
                                              (repr (array-length (read-resource resources (● note second)))))))

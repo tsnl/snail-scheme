@@ -75,10 +75,14 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
 - There are no effect declarations, no handlers and no effect rows
   ([#877](https://github.com/tsnl/snail-scheme/issues/877)). What a
   function may do to the world is in what it is handed. A **capability**
-  is an ordinary value, usually a record of functions (`Gpu`, `Clock`)
-  called through its fields, `((● gpu submit) buffers)`, or a port, a value
-  of a type with a `Write-Port` or `Read-Port` instance (`Standard-Output`),
-  that a function is handed, may keep and may pass on. A port's operations
+  is an ordinary value of a type with an instance of the capability's
+  class (`Clock`, or a port's `Write-Port` and `Read-Port`), whose
+  operations are the class's functions, `(monotonic-nanoseconds clock)`,
+  that a function is handed, may keep and may pass on. A library is
+  generic over the class, and a program names the host's type
+  (`Host-Clock`, `Standard-Output`). A new capability is a class; those
+  not yet moved are records of functions (`Gpu`, `Dom`) called through
+  their fields, `((● gpu submit) buffers)`. A port's operations
   answer a `Result`, which a body may not drop: chain them with
   `result-let*`. `main` asks
   for what it needs by its parameters' types, and its target provides each

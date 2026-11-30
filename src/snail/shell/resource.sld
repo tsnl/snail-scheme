@@ -14,6 +14,8 @@
    Resource
    link-file
    Resources
+   resource-bytes
+   Host-Resources
    host-resources
    read-resource
    read-resources)
@@ -45,13 +47,20 @@
     ;; Linked files' bytes, by handle, in the order asked. `host-resources`
     ;; has the host read each file, an object of the program's store, the
     ;; first time a task asks for it, and the task waits until it has;
-    ;; another `Resources` can serve them otherwise.
-    (record Resources
-      ((resource-bytes (Fn (List I32) → (List Bytes)))))
+    ;; another type with an instance can serve them otherwise.
+    (typeclass (Resources R)
+      (declare (resource-bytes (resources R) (handles (List I32))) (→ (List Bytes))))
 
-    (define (host-resources (host Host)) (→ Resources)
-      (new Resources
-        (resource-bytes host-bytes)))
+    ;; The host's linked files, which only a Host makes.
+    (enum Host-Resources
+      (The-Resources))
+
+    (define (host-resources (host Host)) (→ Host-Resources)
+      (The-Resources))
+
+    (instance (Resources Host-Resources)
+      (define (resource-bytes (resources Host-Resources) (handles (List I32))) (→ (List Bytes))
+        (host-bytes handles)))
 
     ;; Every read starts, under a ticket of its own, before the task waits,
     ;; so the host reads the files together; the task waits once, for all
@@ -70,13 +79,13 @@
 
     ;; The file's bytes, as they were when the host first read them.
 
-    (define (read-resource (resources Resources) (linked Resource)) (→ Bytes)
+    (define (read-resource (resources R) (linked Resource)) (→ Bytes) (∀ (R)) (⊨ (Resources R))
       (list-ref (read-resources resources (list linked)) 0))
 
     ;; Each file's bytes, in the order given, the files read together.
 
-    (define (read-resources (resources Resources) (linked (List Resource)))
-      (→ (List Bytes))
-      ((● resources resource-bytes) (map (lambda (file) ((● file handle))) linked)))
+    (define (read-resources (resources R) (linked (List Resource)))
+      (→ (List Bytes)) (∀ (R)) (⊨ (Resources R))
+      (resource-bytes resources (map (lambda (file) ((● file handle))) linked)))
 
     ))

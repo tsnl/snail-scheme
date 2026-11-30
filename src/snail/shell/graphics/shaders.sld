@@ -4,7 +4,7 @@
                    (snail core base)
                    (snail shell resource)
                    (snail shell graphics wgsl))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (shader-library resources (list "snail" "shell" "graphics" "shaders")
                                     (list (Pair "blit-shader" (link-file "blit.wgsl.scm"))
                                           (Pair "atlas-shader" (link-file "atlas.wgsl.scm"))

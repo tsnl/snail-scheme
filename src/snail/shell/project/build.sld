@@ -109,7 +109,10 @@
        (workspace String)))
 
     ;; The script at `path`, taken from the working directory if relative.
-    (define (script-at (fs Fs) (environment Process-Environment) (path String)) (→ Script)
+    (define (script-at (fs Fs) (environment E) (path String))
+      (→ Script)
+      (∀ (E))
+      (⊨ (Process-Environment E))
       (script-file fs (from-working-directory environment path)))
 
     ;; The script at an absolute path.
@@ -130,10 +133,13 @@
 
     ;; A path made absolute against the working directory.
 
-    (define (from-working-directory (environment Process-Environment) (path String)) (→ String)
+    (define (from-working-directory (environment E) (path String))
+      (→ String)
+      (∀ (E))
+      (⊨ (Process-Environment E))
       (if (string-prefix? "/" path)
           path
-          (string-append (match ((● environment directory))
+          (string-append (match (working-directory environment)
                            ((Some directory) directory)
                            ((None) (panic "there is no working directory")))
                          "/"
@@ -173,12 +179,12 @@
 
     (define (build-script (processes Processes)
                           (fs Fs)
-                          (clock Clock)
+                          (clock C)
                           (tools Tools)
                           (script Script)
                           (platform Platform)
                           (mode Mode))
-      (→ String)
+      (→ String) (∀ (C)) (⊨ (Clock C))
       (match (with-builder fs clock (building-script tools script)
                            (● script workspace)
                            mode
@@ -232,11 +238,11 @@
 
     (define (check-script (processes Processes)
                           (fs Fs)
-                          (clock Clock)
+                          (clock C)
                           (tools Tools)
                           (script Script)
                           (platform Platform))
-      (→ (Result Typed Failure))
+      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
       (checking processes fs clock (building-script tools script)
                 (● script workspace)
                 (lambda (working) (script-target fs script platform))))
@@ -246,11 +252,11 @@
 
     (define (check-library (processes Processes)
                            (fs Fs)
-                           (clock Clock)
+                           (clock C)
                            (tools Tools)
                            (workspace String)
                            (name (List String)))
-      (→ (Result Typed Failure))
+      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
       (checking processes fs clock tools
                 workspace
                 (lambda (working)
@@ -268,11 +274,11 @@
 
     (define (checking (processes Processes)
                       (fs Fs)
-                      (clock Clock)
+                      (clock C)
                       (tools Tools)
                       (workspace String)
                       (target (Fn String → Target)))
-      (→ (Result Typed Failure))
+      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
       (with-builder fs clock tools
                     workspace
                     (Debug)
@@ -364,12 +370,12 @@
     ;; the repository's build/snail-run/, removed after; a failure is its
     ;; Result.
 
-    (define (with-builder (fs Fs) (clock Clock) (tools Tools)
+    (define (with-builder (fs Fs) (clock C) (tools Tools)
                           (workspace String)
                           (mode Mode)
                           (work (Fn Builder → T)))
       (→ (Result T Failure))
-      (∀ (T))
+      (∀ (T C)) (⊨ (Clock C))
       (match (attempt (lambda ()
                         (fresh-scratch fs clock (string-append (● tools root) "/build/snail-run"))))
         ((Err failure) (Err failure))
@@ -379,9 +385,9 @@
                 (_ (remove-tree fs scratch)))
            result))))
 
-    (define (fresh-scratch (fs Fs) (clock Clock) (scratch String)) (→ String)
+    (define (fresh-scratch (fs Fs) (clock C) (scratch String)) (→ String) (∀ (C)) (⊨ (Clock C))
       (expect-done (make-directories fs scratch) (string-append "cannot make " scratch))
-      (fresh-directory fs (string-append scratch "/build-") "" ((● clock monotonic-nanoseconds))))
+      (fresh-directory fs (string-append scratch "/build-") "" (monotonic-nanoseconds clock)))
 
     ;; ---- A build ----
 
@@ -408,10 +414,10 @@
 
     (define (build-target (processes Processes)
                           (fs Fs)
-                          (clock Clock)
+                          (clock C)
                           (builder Builder)
                           (target Target))
-      (→ Output)
+      (→ Output) (∀ (C)) (⊨ (Clock C))
       (let* ((name (● target name))
              (directory (prepare-generation fs clock builder name)))
         (removing fs directory
@@ -1130,8 +1136,8 @@
     ;; named for its path, so its link and generation may lie below build/.
     ;; The output link, if any, must be one a build published.
 
-    (define (prepare-generation (fs Fs) (clock Clock) (builder Builder) (name String))
-      (→ String)
+    (define (prepare-generation (fs Fs) (clock C) (builder Builder) (name String))
+      (→ String) (∀ (C)) (⊨ (Clock C))
       (let* ((build (string-append (● builder workspace) "/build"))
              (output (string-append build "/" name))
              (beside (directory-part output)))
@@ -1141,7 +1147,7 @@
         (check-output fs output name)
         (let ((directory (fresh-directory fs (string-append beside "/.snail-")
                                           (string-append "-" (base-name name))
-                                          ((● clock monotonic-nanoseconds)))))
+                                          (monotonic-nanoseconds clock))))
           (write-file fs (string-append directory "/.snail-target") name)
           directory)))
 

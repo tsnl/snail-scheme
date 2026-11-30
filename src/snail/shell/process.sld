@@ -8,7 +8,7 @@
 (define-library (snail shell process)
   (export
    Processes
-   Signals
+   Signals termination Host-Signals
    host-processes host-signals
    Command
    Process process-id
@@ -28,7 +28,7 @@
          Read-Port
          read-some
          Write-Port
-         write-all)
+         write-all environment-variable)
    (prefix (snail runtime native process) host-)
    (only (snail core task) through-host))
   (begin
@@ -193,14 +193,19 @@
     ;; as it always has. A wait ends with its signal, so a second signal
     ;; during an orderly shutdown still ends the program at once, unless a
     ;; task waits again.
-    (record Signals
-      ((termination (Fn → Signal))))
+    (typeclass (Signals S)
+      (declare (termination (signals S)) (→ Signal)))
 
-    ;; Node's termination signals.
-    (define (host-signals (host Host)) (→ Signals)
-      (new Signals
-        (termination (lambda ()
-                       (received-signal (through-host host-start-termination host-finish))))))
+    ;; Node's termination signals, which only a Host makes.
+    (enum Host-Signals
+      (The-Signals))
+
+    (define (host-signals (host Host)) (→ Host-Signals)
+      (The-Signals))
+
+    (instance (Signals Host-Signals)
+      (define (termination (signals Host-Signals)) (→ Signal)
+        (received-signal (through-host host-start-termination host-finish))))
 
     ;; Only SIGINT (2) and SIGTERM (15) are delivered to `termination`.
 
@@ -241,8 +246,8 @@
     ;; child takes it. With no PATH, nothing is found. Finding it here gives
     ;; spawn, run and exec one rule, and the host runs the path it is given.
 
-    (define (located (environment Process-Environment) (command Command))
-      (→ (Result String Io-Error))
+    (define (located (environment E) (command Command))
+      (→ (Result String Io-Error)) (∀ (E)) (⊨ (Process-Environment E))
       (let ((program (● command program)))
         (match (string-index program #\/)
           ((Some _) (Ok program))
@@ -255,14 +260,17 @@
 
     ;; Where each entry of PATH, in order, would hold `program`.
 
-    (define (candidates (environment Process-Environment) (program String)) (→ (List String))
+    (define (candidates (environment E) (program String))
+      (→ (List String))
+      (∀ (E))
+      (⊨ (Process-Environment E))
       (map (lambda (entry) (string-append (if (= entry "") "." entry) "/" program))
            (path-entries environment)))
 
     ;; PATH's entries, empty ones included.
 
-    (define (path-entries (environment Process-Environment)) (→ (List String))
-      (match ((● environment variable) "PATH")
+    (define (path-entries (environment E)) (→ (List String)) (∀ (E)) (⊨ (Process-Environment E))
+      (match (environment-variable environment "PATH")
         ((Some text) (split-entries text))
         ((None) (Nil))))
 

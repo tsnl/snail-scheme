@@ -12,7 +12,7 @@
 
 (define (image) (→ Resource) (link-file "data/./pixel.png"))
 
-(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch
    (lambda ()
      (ok-or-panic (write-line out (greeting-text resources)))

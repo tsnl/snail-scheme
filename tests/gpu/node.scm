@@ -6,7 +6,8 @@
  (snail shell gpu)
  (gpu-test device))
 
-(define (main (resources Resources) (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (host Host) (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
     (result-let* ((_ (write-line out
                                  (string-append "format: " (texture-format-name (● info format)))))

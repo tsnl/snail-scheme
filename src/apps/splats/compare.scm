@@ -28,7 +28,7 @@
        command-line
        read-bytes
        write-line)
- (only (snail shell resource) Resources read-resource)
+ (only (snail shell resource) Host-Resources read-resource)
  (only (snail shell math) log)
  (snail shell gpu)
  (snail shell graphics pod)
@@ -265,14 +265,14 @@
    (photo (Option Bytes))))
 
 ;; A file of the scene, by its path in it.
-(define (scene-file (resources Resources) (path String)) (→ Bytes)
+(define (scene-file (resources Host-Resources) (path String)) (→ Bytes)
   (match (find (lambda (file) (= (● file first) path)) files)
     ((Some file) (read-resource resources (● file second)))
     ((None) (panic (string-append "compare: the scene has no file " path)))))
 
 ;; A photograph decoded and read back as the target's image is, when it is
 ;; the target's size.
-(define (photograph (resources Resources) (gpu Gpu) (path String) (target Target))
+(define (photograph (resources Host-Resources) (gpu Gpu) (path String) (target Target))
   (→ (Option Bytes))
   (match ((● gpu decode-image) (scene-file resources path))
     ((Some image)
@@ -416,7 +416,7 @@
 
 ;; The views, `views` of them evenly through the scene's images, each with
 ;; its photograph when that is the target's size.
-(define (poses-of (arguments Arguments) (resources Resources) (gpu Gpu) (target Target))
+(define (poses-of (arguments Arguments) (resources Host-Resources) (gpu Gpu) (target Target))
   (→ (List Pose))
   (let* ((cameras (told "cameras" (read-cameras (scene-file resources "sparse/0/cameras.bin"))))
          (images (evenly (told "images" (read-images (scene-file resources "sparse/0/images.bin")))
@@ -436,13 +436,17 @@
 
 ;; The target's height at `width`, rounded, as a dataset's smaller
 ;; photographs are: the first camera's aspect.
-(define (height-at (resources Resources) (width I64)) (→ I64)
+(define (height-at (resources Host-Resources) (width I64)) (→ I64)
   (let ((camera
          (list-ref (told "cameras" (read-cameras (scene-file resources "sparse/0/cameras.bin")))
                    0)))
     (quotient (+ (* width (● camera height)) (quotient (● camera width) 2)) (● camera width))))
 
-(define (main (arguments Arguments) (fs Fs) (resources Resources) (out Standard-Output) (host Host))
+(define (main (arguments Arguments)
+              (fs Fs)
+              (resources Host-Resources)
+              (out Standard-Output)
+              (host Host))
   (→ Unit)
   (let ((gpu (host-gpu host)))
     ((● gpu request-device))

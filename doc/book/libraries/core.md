@@ -99,10 +99,11 @@ scheduler](../runtimes/scheduling.md) describe the model in full.
 ## `(snail core io)`
 
 The capabilities a program starts with: `Host`, the standard streams
-`Standard-Output`, `Standard-Error` and `Standard-Input`, `Fs`, `Clock`,
-`Arguments` and `Process-Environment`. A clock, the arguments and the
-environment are records of functions, which a program may make for itself,
-to fix the time or the arguments. A port is a value of a type with a
+`Standard-Output`, `Standard-Error` and `Standard-Input`, `Fs`,
+`Host-Clock`, `Arguments` and `Host-Environment`. A clock and an
+environment are values of types with instances of the classes `Clock` and
+`Process-Environment`, so a program gives a type of its own an instance to
+fix the time or the variables. A port is a value of a type with a
 `Write-Port` or `Read-Port` instance, so a program makes its own as it
 makes any type. `Fs` holds nothing: having it is the permission to use the
 host's file system. The host's own are made from a `Host` by
@@ -253,14 +254,14 @@ so every path operation there fails with `Other-Error`.
 
 ### The clock, arguments and environment
 
-`((● clock monotonic-nanoseconds))` reads a `Clock`. The host's is WASI's
+`(monotonic-nanoseconds clock)` reads a `Clock`. The host's is WASI's
 monotonic clock, from an origin the host chooses, so only differences mean
 anything.
 
 `(command-line arguments)` lists what the program was started with.
-`((● environment variable) name)` is a variable of the `Process-Environment`
-the program started with, or `None` when it is unset, and
-`((● environment directory))` the working directory, against which a
+`(environment-variable environment name)` is a variable of the
+`Process-Environment` the program started with, or `None` when it is unset,
+and `(working-directory environment)` the working directory, against which a
 relative path resolves, or `None` on a host with no file system. The host's
 own channel for the working directory, `SNAIL_CWD`, reads as unset.
 

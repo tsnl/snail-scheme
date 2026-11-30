@@ -6,10 +6,10 @@
 ;; it. What every host has:
 ;;
 ;; - Host, to make a capability later or not at all;
-;; - Arguments and Process-Environment, what the program was started with;
+;; - Arguments and Host-Environment, what the program was started with;
 ;; - Standard-Output and Standard-Error, the console;
-;; - Clock, the monotonic clock;
-;; - Resources, the files the program links;
+;; - Host-Clock, the monotonic clock;
+;; - Host-Resources, the files the program links;
 ;;
 ;; and the page's:
 ;;
@@ -42,7 +42,7 @@
    (snail core base)
    (snail core io)
    (only (snail core task) Scheduler dispatch-in)
-   (only (snail shell resource) Resources host-resources)
+   (only (snail shell resource) Host-Resources host-resources)
    (only (snail shell page) Events Page-Storage host-events host-storage)
    (only (snail shell gpu) Gpu host-gpu)
    (only (snail shell dom) Dom)
@@ -76,7 +76,7 @@
     (define (provide-arguments) (→ Arguments)
       (host-arguments root))
 
-    (define (provide-environment) (→ Process-Environment)
+    (define (provide-environment) (→ Host-Environment)
       (host-environment root))
 
     (define (provide-standard-output) (→ Standard-Output)
@@ -85,10 +85,10 @@
     (define (provide-standard-error) (→ Standard-Error)
       (standard-error root))
 
-    (define (provide-clock) (→ Clock)
+    (define (provide-clock) (→ Host-Clock)
       (host-clock root))
 
-    (define (provide-resources) (→ Resources)
+    (define (provide-resources) (→ Host-Resources)
       (host-resources root))
 
 

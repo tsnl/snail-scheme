@@ -3,7 +3,7 @@
                    (snail core base)
                    (snail shell resource)
                    (snail shell graphics wgsl))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (shader-library resources (list "snail" "shell" "graphics" "forward" "shaders")
                                     (list (Pair "forward-shader" (link-file "material.wgsl.scm"))
                                           (Pair "unpack-shader" (link-file "unpack.wgsl.scm"))
