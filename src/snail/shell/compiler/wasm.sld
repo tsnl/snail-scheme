@@ -677,7 +677,6 @@
 
     (define (emit-cached-thunk! (m Module) (name String) (thunk Expr)) (→ Unit)
       (match (● thunk term)
-        ((Ann inner _) (emit-cached-thunk! m name inner))
         ((Lambda (Nil) (Expr (Lit _) _ _)) (emit-function! m name thunk))
         ((Lambda (Nil) body)
          (let* ((fn (Fn-exit-set (new-fn m) (Some (To-Block "$initializer" (● body type)))))
@@ -760,11 +759,7 @@
           ((Seq first rest)
            (let ((first-code (emit1 fn first)))
              (Cons (wat "drop" first-code) (emit fn rest tail?))))
-          ((Match scrutinee clauses) (emit-match fn expr scrutinee clauses tail?))
-          ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
-          ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
-          ((New _ _) (panic "internal error: named construction survived checking"))
-          ((Ann inner _) (emit fn inner tail?)))))
+          ((Match scrutinee clauses) (emit-match fn expr scrutinee clauses tail?)))))
 
     ;; One instruction, wrapping a sequence in a block when needed.
 
@@ -2742,7 +2737,7 @@
       (list-sort (lambda (a b) (< (● a first) (● b first))) entries))
 
     ;; Host exposures are adapters around ordinary functions.
-    (define (emit-exposure! (m Module) (item Item)) (→ Unit)
+    (define (emit-exposure! (m Module) (item (Item Expr))) (→ Unit)
       (match item
         ((Expose name symbol _)
          (match (declared-type m name)

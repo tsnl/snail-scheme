@@ -428,7 +428,7 @@
                  empty-index
                  programs))
 
-    (define (index-item (index Index) (item Item)) (→ Index)
+    (define (index-item (index Index) (item (Item Expr))) (→ Index)
       (match item
         ((Define name value) (index-expr (bound index name (● value loc)) value))
         (_ index)))
