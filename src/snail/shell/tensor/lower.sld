@@ -349,7 +349,19 @@
 
     (define (bytes-of (port Port)) (→ I64) (max 4 (* 4 (product (● port shape)))))
 
+    ;; A storage buffer of `size` bytes, refused past what the device binds:
+    ;; WebGPU would make it invalid, and with it every pass that binds it,
+    ;; so that every sink would read zeros.
     (define (new-buffer (gpu Gpu) (label String) (size I64)) (→ Gpu-Buffer)
+      (let ((most (i32->i64 ((● gpu storage-binding-size)))))
+        (when (> size most)
+          (panic (string-append "tensor lower: "
+                                label
+                                " takes "
+                                (repr size)
+                                " bytes, past the "
+                                (repr most)
+                                " the device binds"))))
       ((● gpu create-buffer) (new Buffer-Descriptor
                                (label label)
                                (size (i64->i32 size))

@@ -160,8 +160,9 @@ the caller's, as often as it likes; `write-param`, `read-param` and
   nodes computing alike share a pipeline. A `Fill` argument is a literal
   too, with no buffer. A kernel WGSL refuses would leave the whole pass
   invalid, every sink reading zeros, so what builds a node refuses what
-  WGSL would. A choice of zero, `(where condition value 0)` with one
-  condition a row, computes its value inside an `if`, so the rows the
+  WGSL would, and lowering refuses a buffer past the device's
+  `storage-binding-size`, which WebGPU would make invalid too. A choice
+  of zero, `(where condition value 0)` with one condition a row, computes its value inside an `if`, so the rows the
   condition culls skip what the value computes in that kernel: a mask.
   A kernel computes each choice once, however many places fusing copied
   it to.
