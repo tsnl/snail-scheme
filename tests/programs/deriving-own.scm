@@ -29,6 +29,6 @@
 ;; ANCHOR_END: own
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (show (field-count (new Point (x 1) (y 2))))))
-                (_ (write-line out (show (field-count (Circle 1.0))))))
-    (write-line out (show (field-count (Empty))))))
+  (result-let* ((_ (write-line out (repr (field-count (new Point (x 1) (y 2))))))
+                (_ (write-line out (repr (field-count (Circle 1.0))))))
+    (write-line out (repr (field-count (Empty))))))

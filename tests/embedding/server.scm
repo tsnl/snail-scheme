@@ -20,10 +20,10 @@
                                             ((Some response)
                                              (write-line out
                                                          (string-join (list path
-                                                                            (show (array-length
+                                                                            (repr (array-length
                                                                                    (● response
                                                                                       body)))
-                                                                            (show
+                                                                            (repr
                                                                              (● response status))
                                                                             (list-ref
                                                                              (header-values
@@ -34,7 +34,7 @@
                                                                                                  (string-append
                                                                                                   path
                                                                                                   " "
-                                                                                                  (show
+                                                                                                  (repr
                                                                                                    (array-length
                                                                                                     (read-resource
                                                                                                      resources
@@ -44,7 +44,7 @@
                                       files))))
     (match (find (lambda (file) (string=? (● file first) "nested/data.bin")) (client-files))
       ((Some file) (write-line out
-                               (string-join (map (lambda (byte) (show (u8->i32 byte)))
+                               (string-join (map (lambda (byte) (repr (u8->i32 byte)))
                                                  (array->list
                                                   (read-resource resources (● file second))))
                                             ",")))

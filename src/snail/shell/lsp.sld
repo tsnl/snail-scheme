@@ -128,7 +128,7 @@
       (⊨ (Write-Port P))
       (let ((text (json->string json)))
         (write-string out (string-append "Content-Length: "
-                                         (show (string-length text))
+                                         (repr (string-length text))
                                          "\r\n\r\n"
                                          text))))
 
@@ -419,7 +419,7 @@
       (new Index (uses (empty-table)) (bindings (empty-table))))
 
     (define (loc-key (loc Loc)) (→ String)
-      (string-append (● loc file) ":" (show (● loc line)) ":" (show (● loc column))))
+      (string-append (● loc file) ":" (repr (● loc line)) ":" (repr (● loc column))))
 
     ;; A definition's name is bound at its value, which starts at the form
     ;; that defines it; a local at the form that binds it.

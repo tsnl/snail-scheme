@@ -280,7 +280,7 @@
       ((● gpu work-done))
       (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                               (profile-program gpu (● p step)))))
-        (ok-or-panic (write-line out (string-append (show (length times))
+        (ok-or-panic (write-line out (string-append (repr (length times))
                                                     " steps, "
                                                     (f64->string
                                                      (fold-left +
@@ -296,11 +296,11 @@
         (for-each
          (lambda (m)
            (ok-or-panic
-            (write-line out (string-append (show (● m second)) " bytes: " (● m first)))))
+            (write-line out (string-append (repr (● m second)) " bytes: " (● m first)))))
          (take (program-memory (● p step)) 12))
-        (ok-or-panic (write-line out (string-append (show (bytes-made (● p step)))
+        (ok-or-panic (write-line out (string-append (repr (bytes-made (● p step)))
                                                     " bytes made for the step, "
-                                                    (show (bytes-made (● p densify)))
+                                                    (repr (bytes-made (● p densify)))
                                                     " for densifying")))))
 
     (define (bytes-made (program Program)) (→ I64)
@@ -463,13 +463,13 @@
              (p (programs-for gpu scene capacity (* 4 capacity))))
         (start-cloud gpu p scene)
         (ok-or-panic (write-line out (string-append "training "
-                                                    (show (length (● scene training)))
+                                                    (repr (length (● scene training)))
                                                     " photographs of "
-                                                    (show (● (● scene camera) width))
+                                                    (repr (● (● scene camera) width))
                                                     "x"
-                                                    (show (● (● scene camera) height))
+                                                    (repr (● (● scene camera) height))
                                                     " from "
-                                                    (show (length (● scene points)))
+                                                    (repr (length (● scene points)))
                                                     " points")))
         (let ((done (trained photographs
                              gpu
@@ -599,16 +599,16 @@
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
             (seconds
              (/ (i64->f64 (- ((● clock monotonic-nanoseconds)) (● run started))) 1000000000.0)))
-        (ok-or-panic (write-line out (string-append "step " (show (● run step))
+        (ok-or-panic (write-line out (string-append "step " (repr (● run step))
                                                     " loss " (f64->string loss)
                                                     " gaussians "
-                                                    (show (● run live))
+                                                    (repr (● run live))
                                                     "/"
-                                                    (show (● p capacity))
+                                                    (repr (● p capacity))
                                                     " entries "
-                                                    (show entries)
+                                                    (repr entries)
                                                     "/"
-                                                    (show (● p sensor capacity))
+                                                    (repr (● p sensor capacity))
                                                     " seconds " (f64->string seconds))))))
 
     ;; ---- Judging ----

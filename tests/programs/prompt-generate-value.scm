@@ -13,5 +13,5 @@
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (write-line out
               (with-prompt failing
-                           (lambda () (show (build out array-generate)))
+                           (lambda () (repr (build out array-generate)))
                            (lambda (why resume) (string-append "failed: " why)))))

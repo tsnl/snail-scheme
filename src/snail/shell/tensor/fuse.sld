@@ -808,19 +808,19 @@
                                       " "
                                       (string-join (reverse (● inner second)) " ")
                                       ":"
-                                      (string-join (map show tile) "x")))))
+                                      (string-join (map repr tile) "x")))))
         ((Load k _ tile)
-         (named-once names (string-append "$" (show k) ":" (string-join (map show tile) "x"))))
+         (named-once names (string-append "$" (repr k) ":" (string-join (map repr tile) "x"))))
         ((Literal value etype)
          (named-once names (string-append (f64->string value) (etype-wgsl etype))))))
 
     (define (named-once (names Names) (text String)) (→ (Pair Names String))
       (match (table-ref (● names numbers) text)
-        ((Some number) (Pair names (string-append "#" (show number))))
+        ((Some number) (Pair names (string-append "#" (repr number))))
         ((None)
          (Pair (new Names
                  (numbers (table-set (● names numbers) text (● names count)))
-                 (count (+ (● names count) 1))) (string-append "#" (show (● names count)))))))
+                 (count (+ (● names count) 1))) (string-append "#" (repr (● names count)))))))
 
     (define (buffer-count (args (List View))) (→ I64)
       (length

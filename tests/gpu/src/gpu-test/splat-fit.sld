@@ -79,9 +79,9 @@
 
     (define (live-text (d Densified)) (→ String)
       (string-append "live "
-                     (string-join (map (lambda (v) (show (f64->i64 v))) (● d live)) " ")
+                     (string-join (map (lambda (v) (repr (f64->i64 v))) (● d live)) " ")
                      " ("
-                     (show (f64->i64 (● d count)))
+                     (repr (f64->i64 (● d count)))
                      ")"))
 
     (define (splat-densify-check (gpu Gpu)) (→ String)

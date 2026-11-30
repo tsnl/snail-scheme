@@ -33,4 +33,4 @@
     ;; Let V8 tier up the larger solver before taking steady-state samples.
     (for-each (lambda (_) (sample g r clock) (unit)) (iota 12))
     (result-for-each (lambda (_)
-                       (write-line out (show (sample g r clock)))) (iota 9))))
+                       (write-line out (repr (sample g r clock)))) (iota 9))))

@@ -45,7 +45,7 @@ const program = `(import
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((n (twice (lambda (x) (+ x 1)) 40)))
-    (result-let* ((_ (write-line out "🐌"))) (write-line out (show n)))))
+    (result-let* ((_ (write-line out "🐌"))) (write-line out (repr n)))))
 `;
 
 // ---- The server ----
@@ -167,11 +167,11 @@ try {
   // ---- Formatting ----
 
   assert.deepEqual(await ask('textDocument/formatting', {textDocument: {uri: uri('main.scm')}, options: {}}), []);
-  const messy = program.replace(' (write-line out (show n))', '\n(write-line out (show n))');
+  const messy = program.replace(' (write-line out (repr n))', '\n(write-line out (repr n))');
   changed(messy);
   assert.deepEqual(await ask('textDocument/formatting', {textDocument: {uri: uri('main.scm')}, options: {}}), [{
     range: range(0, 0, 9, 0),
-    newText: messy.replace('\n(write-line out (show n))', '\n      (write-line out (show n))'),
+    newText: messy.replace('\n(write-line out (repr n))', '\n      (write-line out (repr n))'),
   }]);
   changed(program);
 
@@ -203,7 +203,7 @@ try {
 
   // ---- Diagnostics ----
 
-  edited(program.replace('(show n)', '(show "n" n)'));
+  edited(program.replace('(repr n)', '(repr "n" n)'));
   assert.deepEqual(await diagnostics('main.scm'), [{
     range: range(7, 61, 7, 73),
     severity: 1,

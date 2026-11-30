@@ -68,7 +68,7 @@
                                  (capture (lambda (outer)
                                             (result-let* ((_ (write-string outer "before:"))
                                                           (_ (write outer (Some "inner"))))
-                                              (display outer ":after"))))))
+                                              (write-string outer ":after"))))))
                   ;; A port made over another writes through it.
                   (_ (write-line out
                                  (capture (lambda (outer)

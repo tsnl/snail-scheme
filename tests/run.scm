@@ -44,7 +44,8 @@
 (define (made (result (Result Unit File-Error))) (→ Unit)
   (match result
     ((Ok _) (unit))
-    ((Err error) (panic (string-append "cannot make a test directory: " (show error))))))
+    ((Err error)
+     (panic (string-append "cannot make a test directory: " (file-error-message error))))))
 
 ;; `program` run in the root with `arguments`, given `input`. A child
 ;; that fills a pipe waits until it is read, so its streams are read
@@ -84,7 +85,7 @@
      (match (utf8->string bytes)
        ((Ok text) text)
        ((Err _) "<output that is not UTF-8>")))
-    ((Err error) (string-append "<" (show error) ">"))))
+    ((Err error) (string-append "<" (● error message) ">"))))
 
 (define (exit-status (exit (Result Exit Io-Error))) (→ I64)
   (match exit
@@ -166,7 +167,7 @@
 (define (report! (suite Suite) (text String)) (→ Unit)
   (match (write-line (● suite out) text)
     ((Ok _) (unit))
-    ((Err error) (panic (string-append "the report cannot be written: " (show error))))))
+    ((Err error) (panic (string-append "the report cannot be written: " (● error message))))))
 
 (define (read-text (suite Suite) (relative String)) (→ String)
   (read-file (● suite fs) (path suite relative)))
@@ -418,7 +419,7 @@
          (jobs 8))
     (for-each (lambda (job) (dispatch (lambda () (work! work done)))) (iota jobs))
     (for-each (lambda (job) (mailbox-receive done)) (iota jobs))
-    (let ((summary (string-append (show (● work passed)) "/" (show (length cases)) " passed")))
+    (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
       (report! suite summary)
       (unless (= (● work passed) (length cases))
         (panic summary)))))

@@ -7,13 +7,13 @@
           ((left b:I64)
            (right b:I64)))
 
-(b:instance (b:Show Pair2)
-            (b:define show
+(b:instance (b:Repr Pair2)
+            (b:define repr
                       (b:lambda (pair)
-                                (b:string-append (b:show (b:● pair left))
+                                (b:string-append (b:repr (b:● pair left))
                                                  "/"
-                                                 (b:show (b:● pair right))))))
+                                                 (b:repr (b:● pair right))))))
 
 (b:define main
           (b:lambda ((out Standard-Output)) (→ (b:Result b:Unit Io-Error))
-                    (write-line out (b:show (b:new Pair2 (left 3) (right 4))))))
+                    (write-line out (b:repr (b:new Pair2 (left 3) (right 4))))))

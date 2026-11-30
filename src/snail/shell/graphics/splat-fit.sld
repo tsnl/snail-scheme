@@ -171,10 +171,10 @@
              (keep (words (● d keep)))
              (fresh (words (+ (● d clone) (* (scalar 2.0) (● d split)))))
              (c (new Custom
-                  (name (string-append "splat-place " (show count)))
+                  (name (string-append "splat-place " (repr count)))
                   (kernels (list (new Kernel
                                    (code (string-append "const CAPACITY = "
-                                                        (show count)
+                                                        (repr count)
                                                         "u;\n"
                                                         splat-place-shader))
                                    (entry "place_rows")
@@ -191,10 +191,10 @@
     ;; Six standard normal numbers a row, from the param `seed`.
     (define (normals (count I64)) (→ View)
       (list-ref (custom (new Custom
-                          (name (string-append "splat-normals " (show count)))
+                          (name (string-append "splat-normals " (repr count)))
                           (kernels (list (new Kernel
                                            (code (string-append "const COUNT = "
-                                                                (show count)
+                                                                (repr count)
                                                                 "u;\n"
                                                                 splat-normals-shader))
                                            (entry "sample_normals")
@@ -299,10 +299,10 @@
     (define (nearest-distances (points View)) (→ View)
       (let ((count (rows-of points)))
         (list-ref (custom (new Custom
-                            (name (string-append "splat-knn " (show count)))
+                            (name (string-append "splat-knn " (repr count)))
                             (kernels (list (new Kernel
                                              (code (string-append "const COUNT = "
-                                                                  (show count)
+                                                                  (repr count)
                                                                   "u;\n"
                                                                   splat-knn-shader))
                                              (entry "nearest_three")

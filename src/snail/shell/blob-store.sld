@@ -26,16 +26,16 @@
         ((Err _) #f)))
 
     (define (scratch-directory (fs Fs) (root String) (n I64)) (→ (Result String String))
-      (let ((path (string-append root "/.writing-" (show n))))
+      (let ((path (string-append root "/.writing-" (repr n))))
         (match (make-directory fs path)
           ((Ok _) (Ok path))
           ((Err (Already-Exists)) (scratch-directory fs root (+ n 1)))
-          ((Err why) (Err (string-append "cannot make " path ": " (show why)))))))
+          ((Err why) (Err (string-append "cannot make " path ": " (file-error-message why)))))))
 
     (define (with-scratch (fs Fs) (root String) (write (Fn String → (Result String String))))
       (→ (Result String String))
       (match (make-directories fs root)
-        ((Err why) (Err (string-append root ": " (show why))))
+        ((Err why) (Err (string-append root ": " (file-error-message why))))
         ((Ok _) (match (scratch-directory fs root 0)
                   ((Err why) (Err why))
                   ((Ok scratch)
@@ -43,18 +43,21 @@
                      (match (remove-tree fs scratch)
                        ((Ok _) result)
                        ((Err why)
-                        (Err (string-append "cannot clean " scratch ": " (show why)))))))))))
+                        (Err (string-append "cannot clean "
+                                            scratch
+                                            ": "
+                                            (file-error-message why)))))))))))
 
     (define (publish-parts! (fs Fs) (root String) (scratch String) (parts (List Blob-Part)))
       (→ (Result Unit String))
       (match parts
         ((Nil) (Ok (unit)))
         ((Cons part rest)
-         (let ((from (string-append scratch "/" (show (● part offset))))
+         (let ((from (string-append scratch "/" (repr (● part offset))))
                (to (string-append root "/" (● part path))))
            (match (rename-file fs from to)
              ((Ok _) (publish-parts! fs root scratch rest))
-             ((Err why) (Err (string-append "cannot place " to ": " (show why)))))))))
+             ((Err why) (Err (string-append "cannot place " to ": " (file-error-message why)))))))))
 
     (define (publish! (fs Fs) (root String) (scratch String)
                       (digest String) (size I64) (replace? Bool))
@@ -64,14 +67,14 @@
              (needed
               (if replace? parts (filter (lambda (p) (not (stored-part? fs root p))) parts))))
         (match (make-directories fs folder)
-          ((Err why) (Err (string-append folder ": " (show why))))
+          ((Err why) (Err (string-append folder ": " (file-error-message why))))
           ((Ok _) (match (publish-parts! fs root scratch needed)
                     ((Ok _) (Ok digest)) ((Err why) (Err why)))))))
 
     ;; ---- Files and in-memory bytes ----
 
     (define (stage! (fs Fs) (scratch String) (offset I64) (bytes Bytes)) (→ Unit)
-      (write-bytes fs (string-append scratch "/" (show offset)) bytes))
+      (write-bytes fs (string-append scratch "/" (repr offset)) bytes))
 
     ;; Offsets identify each staged piece even before its full digest is known.
     (define (ingest-file! (fs Fs) (root String) (scratch String) (path String)
@@ -96,7 +99,7 @@
                            (expected (Option String)))
       (→ (Result String String))
       (match (followed-status fs path)
-        ((Err why) (Err (string-append path ": " (show why))))
+        ((Err why) (Err (string-append path ": " (file-error-message why))))
         ((Ok status)
          (match (● status kind)
            ((Regular-File)

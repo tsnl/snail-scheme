@@ -5,15 +5,16 @@
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (define image (read-bytes fs "tests/programs/data/pixel.png"))
-  (result-let* ((_ (display out (array-length image))) (_ (newline out)) (_ (display out
-                                                                                     (string-join
-                                                                                      (map
-                                                                                       (lambda (index)
-                                                                                         (show
-                                                                                          (u8->i32
-                                                                                           (array-ref
-                                                                                            image
-                                                                                            index))))
-                                                                                       (iota 8))
-                                                                                      " "))))
+  (result-let* ((_ (write out (array-length image)))
+                (_ (newline out))
+                (_ (write-string out (string-join
+                                      (map
+                                       (lambda (index)
+                                         (repr
+                                          (u8->i32
+                                           (array-ref
+                                            image
+                                            index))))
+                                       (iota 8))
+                                      " "))))
     (newline out)))

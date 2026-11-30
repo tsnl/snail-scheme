@@ -26,23 +26,23 @@
     ((Of-Building b)
      (string-append (kind-name (● b kind))
                     " "
-                    (show (● (● b cell) x))
+                    (repr (● (● b cell) x))
                     ","
-                    (show (● (● b cell) y))))))
+                    (repr (● (● b cell) y))))))
 
 (define (task-text (world World) (task Task)) (→ String)
   (let ((work (● task work)))
     (string-append (owner-text world (● task owner))
                    " "
-                   (show (● work progress))
+                   (repr (● work progress))
                    "/"
-                   (show (● work duration))
+                   (repr (● work duration))
                    (if (● task active) " active" ""))))
 
 (define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
   (write-line out
-              (string-append "tick " (show (● world tick)) ", energy " (show (● world energy))
-                             ", slots " (show (● (● world hub) slots)) ": "
+              (string-append "tick " (repr (● world tick)) ", energy " (repr (● world energy))
+                             ", slots " (repr (● (● world hub) slots)) ": "
                              (string-join (map (lambda (task) (task-text world task)) (tasks world))
                                           "; "))))
 

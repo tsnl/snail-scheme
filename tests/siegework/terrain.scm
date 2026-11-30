@@ -9,7 +9,7 @@
  (apps siegework terrain))
 
 (define (cell-text (cell Cell)) (→ String)
-  (string-append "(" (show (● cell x)) "," (show (● cell y)) ")"))
+  (string-append "(" (repr (● cell x)) "," (repr (● cell y)) ")"))
 
 (define (ground-char (ground Ground)) (→ Char)
   (match ground
@@ -27,7 +27,7 @@
 (define (describe (out Standard-Output) (seed I64)) (→ (Result Unit Io-Error))
   (let ((land (new-land seed)))
     (result-let* ((_ (write-line out (string-append "seed "
-                                                    (show seed)
+                                                    (repr seed)
                                                     ", "
                                                     (biome-name (● land biome))
                                                     ": hub "
@@ -36,18 +36,18 @@
                                                     (string-join (map cell-text (● land fronts))
                                                                  " ")
                                                     ", open "
-                                                    (show (count-ground land (Open)))
+                                                    (repr (count-ground land (Open)))
                                                     ", rock "
-                                                    (show (count-ground land (Rock)))
+                                                    (repr (count-ground land (Rock)))
                                                     ", water "
-                                                    (show (count-ground land (Water)))
+                                                    (repr (count-ground land (Water)))
                                                     ", ice "
-                                                    (show (count-ground land (Ice)))))))
+                                                    (repr (count-ground land (Ice)))))))
       (write-line out (string-append "  sites "
                                      (string-join (map (lambda (site)
                                                          (string-append (cell-text (● site cell))
                                                                         "x"
-                                                                        (show (● site rate))))
+                                                                        (repr (● site rate))))
                                                        (● land sites))
                                                   " "))))))
 
@@ -71,7 +71,7 @@
 (define (nest-distances (land Land)) (→ String)
   (let ((field (steps-from-hub land walkable?)))
     (string-join
-     (map (lambda (front) (show (array-ref field (cell-index front)))) (● land fronts))
+     (map (lambda (front) (repr (array-ref field (cell-index front)))) (● land fronts))
      " ")))
 
 ;; Every nest can walk to the hub, and every crystal is on open ground the
@@ -88,7 +88,7 @@
 (define (biome-count (lands (List Land)) (biome Biome)) (→ String)
   (string-append (biome-name biome)
                  " "
-                 (show (length (filter (lambda (land)
+                 (repr (length (filter (lambda (land)
                                          (string=? (biome-name (● land biome))
                                                    (biome-name biome)))
                                        lands)))))
@@ -97,7 +97,7 @@
   (result-let* ((_ (write-line out
                                (string-append (biome-name (● land biome))
                                               ", seed "
-                                              (show (● land seed))
+                                              (repr (● land seed))
                                               ":")))
                 (_ (result-for-each (lambda (y)
                                       (write-line out (map-row land y))) (iota map-size))))
@@ -149,7 +149,7 @@
                                       (if (null? broken)
                                           "none"
                                           (string-join
-                                           (map (lambda (land) (show (● land seed))) broken)
+                                           (map (lambda (land) (repr (● land seed))) broken)
                                            " ")))))))) (_ (result-for-each (lambda (biome)
                                                                              (show-map out
                                                                                        (first-of

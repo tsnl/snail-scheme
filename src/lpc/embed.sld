@@ -67,7 +67,7 @@
                                          (form "bytes" (list (image-name index)))))))))
 
     (define (image-name (index I64)) (→ Syntax)
-      (Symbol-Syntax (string-append "image-" (show index))))
+      (Symbol-Syntax (string-append "image-" (repr index))))
 
     ;; An image is a thunk of its bytes, so they are copied out of their
     ;; data segment only when the host asks for them.

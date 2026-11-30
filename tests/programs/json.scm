@@ -110,7 +110,7 @@
                                                                                            (Json-Array
                                                                                             (Nil))))))))
                 (_ (let ((text (json->string (Json-String (long-text)))))
-                     (result-let* ((_ (write-line out (show (string-length text)))))
+                     (result-let* ((_ (write-line out (repr (string-length text)))))
                        (write-line out (substring text 0 70))))) (_ (write-line out
                                                                                 (json->string
                                                                                  (Json-Object

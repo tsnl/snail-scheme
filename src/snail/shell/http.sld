@@ -423,13 +423,13 @@
     ;; The status line and the one connection field every response has.
 
     (define (status-lines (status I32)) (→ String)
-      (string-append "HTTP/1.1 " (show status) " \r\nConnection: close\r\n"))
+      (string-append "HTTP/1.1 " (repr status) " \r\nConnection: close\r\n"))
 
     (define (response-prefix (status I32) (count I64)) (→ String)
       (string-append (status-lines status)
                      (if (or (= status 204) (= status 304)) ""
                          (string-append "Content-Length: "
-                                        (show (if (= status 205) 0 count))
+                                        (repr (if (= status 205) 0 count))
                                         "\r\n"))))
 
     (define (response-body (method String) (status I32) (bytes Bytes)) (→ Bytes)

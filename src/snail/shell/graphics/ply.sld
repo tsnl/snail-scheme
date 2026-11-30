@@ -136,7 +136,7 @@
       (→ (Result Properties String))
       (let* ((index (lambda (name) (list-index (lambda (other) (string=? other name)) names)))
              (all (lambda (prefix n)
-                    (map (lambda (k) (index (string-append prefix (show k)))) (iota n))))
+                    (map (lambda (k) (index (string-append prefix (repr k)))) (iota n))))
              (rest (filter (lambda (name)
                              (and (> (string-length name) 7) (string-prefix? "f_rest_" name)))
                            names))
@@ -294,7 +294,7 @@
 
     (define (written-names) (→ (List String))
       (let ((numbered
-             (lambda (prefix n) (map (lambda (k) (string-append prefix (show k))) (iota n)))))
+             (lambda (prefix n) (map (lambda (k) (string-append prefix (repr k))) (iota n)))))
         (concatenate (list (list "x" "y" "z" "nx" "ny" "nz")
                            (numbered "f_dc_" 3)
                            (numbered "f_rest_" 45)
@@ -306,7 +306,7 @@
       (let ((lines (concatenate
                     (list (list "ply"
                                 "format binary_little_endian 1.0"
-                                (string-append "element vertex " (show count)))
+                                (string-append "element vertex " (repr count)))
                           (map (lambda (name) (string-append "property float " name))
                                (written-names))
                           (list "end_header" "")))))

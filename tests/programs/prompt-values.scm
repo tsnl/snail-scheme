@@ -23,7 +23,7 @@
 
 (define (shape) (→ Shape) (Box (ask 3)))
 
-(define (text) (→ String) (string-append "x" (show (ask 4))))
+(define (text) (→ String) (string-append "x" (repr (ask 4))))
 
 (define (adder) (→ (Fn I64 → I64)) (let ((z (ask 5))) (lambda (y) (* y z))))
 
@@ -48,23 +48,23 @@
 (define naming (→ (Prompt Point String)) (make-prompt))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (show (● (answered point) y))))
-                (_ (write-line out (show (match (answered shape) ((Dot) 0) ((Box width) width)))))
+  (result-let* ((_ (write-line out (repr (● (answered point) y))))
+                (_ (write-line out (repr (match (answered shape) ((Dot) 0) ((Box width) width)))))
                 (_ (write-line out (answered text)))
-                (_ (write-line out (show ((answered adder) 2))))
-                (_ (write-line out (show (answered ratio))))
-                (_ (write-line out (show (answered flag))))
+                (_ (write-line out (repr ((answered adder) 2))))
+                (_ (write-line out (repr (answered ratio))))
+                (_ (write-line out (repr (answered flag))))
                 (_ (write-line out
                                (answered (lambda ()
                                            (two-reads (Some 3)
-                                                      (lambda (n sum) (show (+ n sum))))))))
+                                                      (lambda (n sum) (repr (+ n sum))))))))
                 (_ (write-line out (answered (lambda ()
                                                (two-reads (Some "kept")
                                                           (lambda (s sum)
-                                                            (string-append s " " (show sum))))))))
+                                                            (string-append s " " (repr sum))))))))
                 ;; A handler that does not resume answers for the whole body.
                 (_ (write-line out
-                               (show (with-prompt asking
+                               (repr (with-prompt asking
                                                   (lambda () (● (point) x))
                                                   (lambda (n resume) (* n 1000)))))))
     (write-line out
@@ -74,6 +74,6 @@
                                               (suspend naming
                                                        (new Point (x 3) (y 4)))))
                              (lambda (point resume)
-                               (resume (string-append (show (● point x))
+                               (resume (string-append (repr (● point x))
                                                       ","
-                                                      (show (● point y)))))))))
+                                                      (repr (● point y)))))))))

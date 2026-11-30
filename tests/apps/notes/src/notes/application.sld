@@ -113,13 +113,13 @@
       (Shared (replied ((● fetch request) "POST"
                         "/api/notes"
                         (list (new Header (name "Content-Type") (value "text/plain"))
-                              (new Header (name "If-Match") (value (show next))))
+                              (new Header (name "If-Match") (value (repr next))))
                         (string-join (map (lambda (record) (● record text)) notes)
                                      (make-string 1 #\newline))))))
 
     (define (replied (result (Result Reply String))) (→ String)
       (match result
-        ((Ok reply) (string-append (show (● reply status)) " " (● reply body)))
+        ((Ok reply) (string-append (repr (● reply status)) " " (● reply body)))
         ((Err why) (string-append "failed: " why))))
 
     ;; The next event, which the update that hears it waits past.
@@ -204,7 +204,7 @@
                               (list (Text (string-join (● (● model server) heard) ","))))
                      (Element "p"
                               (list (Attr "id" "added"))
-                              (list (Text (string-append (show (● model added)) " added")))))))
+                              (list (Text (string-append (repr (● model added)) " added")))))))
 
     (define (button (id String) (label String) (message Message)) (→ (Html Message))
       (Element "button"
@@ -213,10 +213,10 @@
 
     (define (note-view (note Note)) (→ (Html Message))
       (Element "li"
-               (list (Keyed (show (● note id))))
+               (list (Keyed (repr (● note id))))
                (list (Text (● note text))
                      (Element "button"
-                              (list (Attr "id" (string-append "remove-" (show (● note id))))
+                              (list (Attr "id" (string-append "remove-" (repr (● note id))))
                                     (On "click"
                                         (Nil)
                                         (Allow)

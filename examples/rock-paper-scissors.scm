@@ -14,12 +14,11 @@
   (Tie)
   (Loss))
 
-(instance (Show Action)
-  (define (show (action Action)) (→ String)
-    (match action
-      ((Rock) "Rock")
-      ((Paper) "Paper")
-      ((Scissors) "Scissors"))))
+(define (action-name (action Action)) (→ String)
+  (match action
+    ((Rock) "Rock")
+    ((Paper) "Paper")
+    ((Scissors) "Scissors")))
 
 (define (string->action (text String)) (→ (Option Action))
   (match (string->list text)
@@ -56,10 +55,9 @@
 (define (read-action (in (Buffered-Reader Standard-Input)) (out Standard-Output))
   (→ (Result (Option Action) Io-Error))
   (let loop ((attempt 1))
-    (result-let* ((_ (display out
-                              (string-append "["
-                                             (show attempt)
-                                             "] Choose: rock (r), paper (p), or scissors (s): ")))
+    (result-let* ((_ (write-string out (string-append "["
+                                                      (repr attempt)
+                                                      "] Choose: rock (r), paper (p), or scissors (s): ")))
                   (line (read-line in)))
       (match line
         ((None) (Ok (None)))
@@ -72,8 +70,8 @@
 
 (define (report-turn (out Standard-Output) (player Action) (computer Action))
   (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (string-append "You chose: " (show player))))
-                (_ (write-line out (string-append "Computer chose: " (show computer)))))
+  (result-let* ((_ (write-line out (string-append "You chose: " (action-name player))))
+                (_ (write-line out (string-append "Computer chose: " (action-name computer)))))
     (write-line out
                 (string-append "Outcome: " (outcome->string (compute-outcome player computer))))))
 
@@ -81,7 +79,7 @@
   (let ((lines (buffered-reader in)))
     (let loop ((game 1)
                (rng (make-random 42)))
-      (result-let* ((_ (write-line out (string-append "Game " (show game))))
+      (result-let* ((_ (write-line out (string-append "Game " (repr game))))
                     (action (read-action lines out)))
         (match action
           ((None) (Ok (unit)))

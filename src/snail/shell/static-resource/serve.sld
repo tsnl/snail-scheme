@@ -18,7 +18,7 @@
         ((Cons "store" (Cons "sha256" (Cons shard (Cons digest (Nil)))))
          (object-headers shard digest))
         ((Cons "store" (Cons "chunks" (Cons width (Cons shard (Cons digest (Cons index (Nil)))))))
-         (if (string=? width (show blob-part-size)) (part-headers shard digest index) (None)))
+         (if (string=? width (repr blob-part-size)) (part-headers shard digest index) (None)))
         ((Cons "store" (Cons "chunks" (Cons shard (Cons digest (Cons index (Nil))))))
          (part-headers shard digest index))
         (_ (None))))
@@ -26,7 +26,7 @@
     (define (part-headers (shard String) (digest String) (index String)) (→ (Option (List Header)))
       (match (string->i64 index)
         ((Some n)
-         (if (and (>= n 0) (string=? index (show n))) (object-headers shard digest) (None)))
+         (if (and (>= n 0) (string=? index (repr n))) (object-headers shard digest) (None)))
         ((None) (None))))
 
     (define (object-headers (shard String) (digest String)) (→ (Option (List Header)))

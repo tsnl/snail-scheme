@@ -23,7 +23,7 @@
    i32->i64 i64->i32 i64->f64 f64->i64 i32->f64 f64->i32 f32->f64 f64->f32 i64->f32 f32->i64
    i32->f32 f32->i32
    f32->bits bits->f32 f64->bits bits->f64
-   Show show i64->string string->i64 f64->string
+   i64->string string->i64 f64->string
    Repr repr derive-repr
    Option Some None Result Ok Err Pair Never absurd
    List
@@ -174,10 +174,10 @@
     ;; fails the program, saying what went wrong.
     (define (ok-or-panic (result (Result T E))) (→ T)
       (∀ (T E))
-      (⊨ (Show E))
+      (⊨ (Repr E))
       (match result
         ((Ok value) value)
-        ((Err error) (panic (show error)))))
+        ((Err error) (panic (repr error)))))
 
     ;; ---- Numbers ----
 
@@ -1018,10 +1018,7 @@
                         (place (+ position 1)))))
                 (loop (+ index 1) (+ offset width)))))))
 
-    ;; ---- Showing values ----
-
-    (typeclass (Show T)
-      (declare (show (value T)) (→ String)))
+    ;; ---- Numbers as text ----
 
     (define (i64->string (n I64)) (→ String)
       (cond ((= n 0) "0")
@@ -1055,42 +1052,6 @@
                     ((> (- (* value 10) (digit-value (array-ref chars index))) (* value 10)) (None))
                     (else
                      (loop (+ index 1) (- (* value 10) (digit-value (array-ref chars index))))))))))
-
-    (instance (Show I64)
-      (define (show (value I64)) (→ String)
-        (i64->string value)))
-
-    (instance (Show U8)
-      (define (show (n U8)) (→ String)
-        (i64->string (i32->i64 (u8->i32 n)))))
-
-    (instance (Show I32)
-      (define (show (n I32)) (→ String)
-        (i64->string (i32->i64 n))))
-
-    (instance (Show Bool)
-      (define (show (value Bool)) (→ String)
-        (if value "#t" "#f")))
-
-    (instance (Show Char)
-      (define (show (char Char)) (→ String)
-        (make-string 1 char)))
-
-    (instance (Show String)
-      (define (show (text String)) (→ String)
-        text))
-
-    (instance (Show Unit)
-      (define (show (value Unit)) (→ String)
-        "()"))
-
-    (instance (Show F64)
-      (define (show (value F64)) (→ String)
-        (f64->string value)))
-
-    (instance (Show F32)
-      (define (show (value F32)) (→ String)
-        (f64->string (f32->f64 value))))
 
     ;; ---- Printing reals ----
 
@@ -1342,7 +1303,7 @@
     ;; ---- Representing values ----
 
     ;; Representations are pure. Containers preserve their elements' notation,
-    ;; including quotes and escapes; displaying a value still uses Show.
+    ;; including quotes and escapes.
     (typeclass (Repr T)
       (declare (repr (value T)) (→ String)))
 

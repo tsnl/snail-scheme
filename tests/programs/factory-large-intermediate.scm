@@ -8,6 +8,6 @@
 (define (copied) (→ (Array I64)) (array-copy (array-generate 511 (lambda (index) index))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (show (total))))
-                (_ (write-line out (show (length (small))))))
-    (write-line out (show (array-ref (copied) 510)))))
+  (result-let* ((_ (write-line out (repr (total))))
+                (_ (write-line out (repr (length (small))))))
+    (write-line out (repr (array-ref (copied) 510)))))

@@ -24,7 +24,7 @@
                   (store-save (lambda (_) (panic "display settings wrote the game slot"))))))
 (define (expect (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (tick-refreshes (d Game-Display) (divisor I64) (hz I64)) (→ Unit)
-  (change-display! d (Refresh-Divisor (show divisor)))
+  (change-display! d (Refresh-Divisor (repr divisor)))
   (let loop ((i 0) (previous 0) (drawn 0))
     (when (< i (* 2 hz))
       (let ((time (quotient (* 1000 i) hz)))

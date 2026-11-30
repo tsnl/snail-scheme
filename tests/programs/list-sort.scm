@@ -23,4 +23,4 @@
                                                      (entries))))))
                 (_ (write-line out (repr (map (lambda (record) (● record second)) (entries))))))
     (write-line out
-                (show (string=? (repr (list-sort < shuffled)) (repr (iota 257)))))))
+                (repr (string=? (repr (list-sort < shuffled)) (repr (iota 257)))))))

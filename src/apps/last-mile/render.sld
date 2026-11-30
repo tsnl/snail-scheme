@@ -318,7 +318,7 @@
         (lamps "car-braking" #f #t)
         (api:create-light-set! r "fixtures" (api:Fixtures (● streets lights)))
         (unit)))
-    (define (sky-name (period I64)) (→ String) (string-append "sky-" (show period)))
+    (define (sky-name (period I64)) (→ String) (string-append "sky-" (repr period)))
     ;; The cast, its lamps and the city's fixtures, the sun, which casts
     ;; shadows, and the sky of each time of day, drawn for as long as the
     ;; page lives.
@@ -428,8 +428,8 @@
       (let ((size (api:renderer-size (● r forward-renderer))))
         (if (= (● size first) 0)
             "Preparing first frame"
-            (string-append (show (● size first)) "×" (show (● size second)) " · "
-                           (show (● (api:renderer-forward (● r forward-renderer)) target samples))
+            (string-append (repr (● size first)) "×" (repr (● size second)) " · "
+                           (repr (● (api:renderer-forward (● r forward-renderer)) target samples))
                            "× MSAA"))))
     (define (street-camera (r Renderer) (s Shift) (aspect F64)) (→ Camera-3D)
       (let* ((b (carrier (● s game))) (h (area-height (● r ground) (● b position))))

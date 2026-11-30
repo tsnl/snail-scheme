@@ -6,7 +6,7 @@
  (snail core io))
 
 (define (checked (n I64)) (→ (Result I64 String))
-  (if (< n 0) (Err (string-append "negative: " (show n))) (Ok n)))
+  (if (< n 0) (Err (string-append "negative: " (repr n))) (Ok n)))
 
 (define (sum (a I64) (b I64)) (→ (Result I64 String))
   (result-let* ((x (checked a))
@@ -15,7 +15,7 @@
 
 (define (described (r (Result I64 String))) (→ String)
   (match r
-    ((Ok n) (string-append "ok " (show n)))
+    ((Ok n) (string-append "ok " (repr n)))
     ((Err why) (string-append "err " why))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))

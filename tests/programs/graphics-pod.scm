@@ -32,31 +32,31 @@
 (define vertex-shape (→ (Shape Vertex)) (shape))
 
 (define (bytes-text (bytes Bytes)) (→ String)
-  (string-join (map (lambda (byte) (show (u8->i32 byte))) (array->list bytes)) " "))
+  (string-join (map (lambda (byte) (repr (u8->i32 byte))) (array->list bytes)) " "))
 
 (define (layout-text (layout Layout)) (→ String)
   (string-join (map (lambda (field)
-                      (string-append (● field name) "@" (show (● field offset))))
+                      (string-append (● field name) "@" (repr (● field offset))))
                     (● layout fields))
                " "))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (ok-or-panic (write-string out (declarations scene-shape)))
   (result-let* ((_ (write-line out (string-append "scene: size "
-                                                  (show (● scene-shape layout size))
+                                                  (repr (● scene-shape layout size))
                                                   ", align "
-                                                  (show (● scene-shape layout align))
+                                                  (repr (● scene-shape layout align))
                                                   ", "
                                                   (layout-text (● scene-shape layout)))))
                 (_ (write-line out (string-append "vertex: stride "
-                                                  (show (stride vertex-shape))
+                                                  (repr (stride vertex-shape))
                                                   ", "
                                                   (layout-text (● vertex-shape layout)))))
                 (_ (result-for-each (lambda (attribute)
                                       (write-line out (string-append "  location "
-                                                                     (show (● attribute location))
+                                                                     (repr (● attribute location))
                                                                      " at "
-                                                                     (show (● attribute offset)))))
+                                                                     (repr (● attribute offset)))))
                                     (● (vertex-layout vertex-shape (Per-Vertex) 0) attributes)))
                 (_ (write-line out (bytes-text (pack vertex-shape (list (new Vertex
                                                                           (position
@@ -68,7 +68,7 @@
                                                                                 (x 0.5)
                                                                                 (y 0.25)))
                                                                           (material 258))))))))
-    (write-line out (show (array-length (pod-bytes scene-shape (new Scene
+    (write-line out (repr (array-length (pod-bytes scene-shape (new Scene
                                                                  (count 1)
                                                                  (sun (new Sun-Light
                                                                         (direction

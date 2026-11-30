@@ -897,7 +897,7 @@
     (define (fields-text (fields (List Field))) (→ String)
       (string-join (map (lambda (field)
                           (match field
-                            ((Word value) (show value))
+                            ((Word value) (repr value))
                             ((Text value) value)))
                         fields)
                    " "))

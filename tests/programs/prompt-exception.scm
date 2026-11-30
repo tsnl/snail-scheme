@@ -14,12 +14,12 @@
 
 (define (positive (n I64)) (→ I64)
   (when (< n 0)
-    (fail (string-append "negative: " (show n))))
+    (fail (string-append "negative: " (repr n))))
   n)
 
 (define (checked (out Standard-Output) (n I64)) (→ I64)
   (positive n)
-  (ok-or-panic (write-line out (string-append "added " (show n))))
+  (ok-or-panic (write-line out (string-append "added " (repr n))))
   n)
 
 (define (total (out Standard-Output) (items (List I64))) (→ I64)
@@ -27,7 +27,7 @@
 
 (define (report (out Standard-Output) (result (Result I64 String))) (→ (Result Unit Io-Error))
   (match result
-    ((Ok value) (write-line out (show value)))
+    ((Ok value) (write-line out (repr value)))
     ((Err why) (write-line out (string-append "failed: " why)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))

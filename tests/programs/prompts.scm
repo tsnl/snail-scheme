@@ -54,7 +54,7 @@
 ;; ANCHOR_END: collect
 
 (define (show-all (out Standard-Output) (values (List I64))) (→ (Result Unit Io-Error))
-  (write-line out (string-join (map show values) " ")))
+  (write-line out (string-join (map repr values) " ")))
 
 ;; ANCHOR: first-above
 ;; The first value above `limit` that `body` yields, or -1.
@@ -97,8 +97,8 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; ANCHOR: run-exception
-  (result-let* ((_ (write-line out (show (parse-or out 0 "123"))))
-                (_ (write-line out (show (parse-or out 0 "12x"))))
+  (result-let* ((_ (write-line out (repr (parse-or out 0 "123"))))
+                (_ (write-line out (repr (parse-or out 0 "12x"))))
                 ;; ANCHOR_END: run-exception
                 ;; ANCHOR: run-collect
                 (_ (show-all out (collect (lambda () (range 1 5)))))

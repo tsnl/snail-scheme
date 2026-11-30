@@ -10,18 +10,18 @@
   (let* ((d (shape-data mesh 64 0)) (p (● d primitive)))
     (match (● p indices)
       ((Some i)
-       (string-append (show (● p positions count))
+       (string-append (repr (● p positions count))
                       " vertices from byte "
-                      (show (● p positions offset))
-                      ", " (show (● i count)) " indices from byte " (show (● i offset))
-                      ", " (show (array-length (● d bytes))) " bytes"))
+                      (repr (● p positions offset))
+                      ", " (repr (● i count)) " indices from byte " (repr (● i offset))
+                      ", " (repr (array-length (● d bytes))) " bytes"))
       ((None) "no indices"))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (mesh)
                                       (write-line out
                                                   (string-append "shape "
-                                                                 (show (mesh-index mesh))
+                                                                 (repr (mesh-index mesh))
                                                                  ": "
                                                                  (described mesh))))
                                     all-meshes)))

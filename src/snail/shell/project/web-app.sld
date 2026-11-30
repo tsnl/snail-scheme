@@ -33,8 +33,8 @@
 
     (define (icon (size I64)) (→ Json)
       (Json-Object
-       (list (Pair "src" (Json-String (string-append "./snail-icon-" (show size) ".png")))
-             (Pair "sizes" (Json-String (string-append (show size) "x" (show size))))
+       (list (Pair "src" (Json-String (string-append "./snail-icon-" (repr size) ".png")))
+             (Pair "sizes" (Json-String (string-append (repr size) "x" (repr size))))
              (Pair "type" (Json-String "image/png")))))
 
     ;; ---- Page metadata ----

@@ -308,7 +308,7 @@
       (api:create-directional-light! r "sun" (Some 1024))
       (for-each (lambda (id) (api:create-sky! r (sky-name id) (daylight-bytes id)) (unit))
                 (iota 4)))
-    (define (sky-name (id I64)) (→ String) (string-append "sky-" (show id)))
+    (define (sky-name (id I64)) (→ String) (string-append "sky-" (repr id)))
     (define (make-renderer (gpu Gpu) (renderer api:Renderer)
                            (valley Valley)
                            (village Bytes)

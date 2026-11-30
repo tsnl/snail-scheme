@@ -16,7 +16,7 @@
   (constant "input" shape (Float) (values->bytes (list->array xs) (Float))))
 
 (define (named (name String) (v View)) (→ (Pair String View))
-  (Pair (string-append name "[" (string-join (map show (shape-of v)) ",") "]") v))
+  (Pair (string-append name "[" (string-join (map repr (shape-of v)) ",") "]") v))
 
 (define (dx (loss View) (x View)) (→ View) (list-ref (grad (sum-all loss) (list x)) 0))
 
@@ -88,7 +88,7 @@
          (b (tensor (list 3 1 2) (list 1.0 2.0 -1.0 0.0 0.5 3.0)))
          (lhs (broadcast-to a (if (= k 2) (list 1 2 k) (list 2 k))))
          (p (matmul lhs (broadcast-to b (list 3 k 2))))
-         (name (string-append "batch" (show k))))
+         (name (string-append "batch" (repr k))))
     (list (named name p) (named (string-append name ".a") (dx (square p) a))
           (named (string-append name ".b") (dx (square p) b)))))
 
@@ -104,7 +104,7 @@
          (weights (tensor (list 2 2) (list 1.0 2.0 4.0 -3.0)))
          (loss (sum-all (* weights (sigmoid (matmul u (transpose v))))))
          (g (dx loss x))
-         (label (string-append "sample" (show seed))))
+         (label (string-append "sample" (repr seed))))
     (list (named label loss) (named (string-append label ".x") g)
           (named (string-append label ".hvp") (dx (* g direction) x)))))
 
@@ -141,7 +141,7 @@
   (match (● v node kind) ((Param name) name) (_ (panic "expected a parameter"))))
 
 (define (report-step (out Standard-Output) (step I64) (p View) (xs (Array F64))) (→ Unit)
-  (report out (string-append "step" (show step) "." (param-name p)) xs))
+  (report out (string-append "step" (repr step) "." (param-name p)) xs))
 
 (define (cpu (out Standard-Output) (roots (List (Pair String View))) (us (List (Pair View View))))
   (→ Unit)
@@ -221,6 +221,6 @@
     ((Cons "axis" (Cons op (Cons index (Nil))))
      (match (string->i64 index)
        ((Some k)
-        (ok-or-panic (write-line out (string-join (map show (shape-of (axis-probe op k))) ","))))
+        (ok-or-panic (write-line out (string-join (map repr (shape-of (axis-probe op k))) ","))))
        ((None) (panic "expected an integer axis"))))
     (mode (check-values mode out host))))

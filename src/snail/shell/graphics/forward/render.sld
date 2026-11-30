@@ -590,7 +590,7 @@
     ;; The frame's lighting group: the one kept, when it binds the same
     ;; textures, or one made for these.
     (define (lit! (r Forward) (sky Sky) (cascades Cascades) (grid Plane)) (→ Gpu-Bind-Group)
-      (let ((key (string-join (map (lambda (t) (show (gpu-handle-id t)))
+      (let ((key (string-join (map (lambda (t) (repr (gpu-handle-id t)))
                                    (list (● sky cube texture)
                                          (● grid texture)
                                          (● cascades texture)))

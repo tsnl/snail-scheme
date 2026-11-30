@@ -79,16 +79,17 @@
         (expect-done (remove-directory fs folder) (string-append "cannot remove " folder))))
 
     (define (fresh-folder (fs Fs) (stem String) (n I64)) (→ String)
-      (let ((folder (string-append stem (show n))))
+      (let ((folder (string-append stem (repr n))))
         (match (make-directory fs folder)
           ((Ok _) folder)
           ((Err (Already-Exists)) (fresh-folder fs stem (+ n 1)))
-          ((Err error) (panic (string-append "cannot make " folder ": " (show error)))))))
+          ((Err error)
+           (panic (string-append "cannot make " folder ": " (file-error-message error)))))))
 
     (define (expect-done (result (Result Unit File-Error)) (why String)) (→ Unit)
       (match result
         ((Ok _) (unit))
-        ((Err error) (panic (string-append why ": " (show error))))))
+        ((Err error) (panic (string-append why ": " (file-error-message error))))))
 
     (define (parent (path String)) (→ String)
       (match (string-index-right path #\/)
@@ -132,7 +133,7 @@
       (if (<= (array-length end) blob-part-size) (keep! fs path end)
           (begin
             (parsed (put-blob! fs store end))
-            (keep! fs (string-append path ".size") (string->utf8 (show (array-length end))))
+            (keep! fs (string-append path ".size") (string->utf8 (repr (array-length end))))
             (match (remove-file fs path)
               ((Err (Not-Found)) (unit))
               (result

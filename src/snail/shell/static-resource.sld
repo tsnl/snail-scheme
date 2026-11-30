@@ -59,7 +59,7 @@
              (match (string->json (● reply body))
                ((Some (Json-Object members)) (catalog-files members))
                (_ (Err (string-append "invalid static resource catalog at " url))))
-             (Err (string-append "HTTP " (show (● reply status)) " fetching " url))))))
+             (Err (string-append "HTTP " (repr (● reply status)) " fetching " url))))))
 
     ;; ---- Acquiring files ----
 

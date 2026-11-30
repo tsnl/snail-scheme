@@ -11,4 +11,4 @@
   (* n 2))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show (fine (also-missing 1)))))
+  (write-line out (repr (fine (also-missing 1)))))

@@ -7,15 +7,14 @@
 (define pausing (→ (Prompt I64 I64)) (make-prompt))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out "before")) (_ (display out
-                                                          (with-prompt pausing
-                                                                       (lambda ()
-                                                                         (array-length
-                                                                          (array-generate 3
-                                                                                          (lambda (index)
-                                                                                            (suspend
-                                                                                             pausing
-                                                                                             index)))))
-                                                                       (lambda (index resume)
-                                                                         (resume index))))))
+  (result-let* ((_ (write-line out "before")) (_ (write out (with-prompt pausing
+                                                                         (lambda ()
+                                                                           (array-length
+                                                                            (array-generate 3
+                                                                                            (lambda (index)
+                                                                                              (suspend
+                                                                                               pausing
+                                                                                               index)))))
+                                                                         (lambda (index resume)
+                                                                           (resume index))))))
     (write-line out "not reached")))

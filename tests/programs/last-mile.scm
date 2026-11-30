@@ -48,13 +48,13 @@
            (steering (if (> (cos angle) 0.9998) 0 (if (> (sin angle) 0.0) 8 4))))
       (when (> d reach)
         (check (< ticks 1600)
-               (string-append "missed waypoint " (show (● waypoint x)) "," (show (● waypoint z))
+               (string-append "missed waypoint " (repr (● waypoint x)) "," (repr (● waypoint z))
                               " at "
-                              (show (● p x))
+                              (repr (● p x))
                               ","
-                              (show (● p z))
+                              (repr (● p z))
                               " heading "
-                              (show (● b heading))))
+                              (repr (● b heading))))
         (step! g
                r w
                (keys c (+ steering
@@ -295,11 +295,11 @@
                                (match (fall-at saved 2)
                                  ((Some k) (= (● k motion angular x) (● b angular x))) (_ #f)))
                           (string-append "pedestrian contact height "
-                                         (show high)
+                                         (repr high)
                                          ", travel "
-                                         (show (distance p pos))
+                                         (repr (distance p pos))
                                          ", cab speed "
-                                         (show (signed-speed (● w cab)))))
+                                         (repr (signed-speed (● w cab)))))
                    (wait! g r s 180)
                    (check (match (fall-at s 2) ((None) #t) (_ #f))
                           "walker never regained foot control"))

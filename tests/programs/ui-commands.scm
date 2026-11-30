@@ -61,11 +61,11 @@
        (Done (string-append "indented: "
                             (if took "taken" "refused")
                             ", selection "
-                            (show (● ((● dom selection-range) node) first))
+                            (repr (● ((● dom selection-range) node) first))
                             "-"
-                            (show (● ((● dom selection-range) node) second))
+                            (repr (● ((● dom selection-range) node) second))
                             ", line height "
-                            (show (● ((● dom measure) node) line-height))))))
+                            (repr (● ((● dom measure) node) line-height))))))
     ((None) (Done "no field"))))
 
 (define (late (dom Dom)) (→ Msg)
@@ -77,7 +77,7 @@
        (Done (string-append "late: "
                             (if took "taken" "refused")
                             ", value "
-                            (show (string-length ((● dom string-property) node "value")))))))
+                            (repr (string-length ((● dom string-property) node "value")))))))
     ((None) (Done "no field"))))
 
 (define (ask (dom Dom)) (→ Msg)

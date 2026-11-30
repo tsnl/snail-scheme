@@ -38,11 +38,11 @@
       ((● dom focus-node) field)
       (string-append ((● dom string-property) field "value")
                      " "
-                     (show ((● dom number-property) field "scrollTop"))
+                     (repr ((● dom number-property) field "scrollTop"))
                      " ["
                      ((● dom string-property) field "missing")
                      "] "
-                     (show (listener-id keys))))))
+                     (repr (listener-id keys))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (define result (→ (Pair String Document)) (with-memory-dom (Nil) (lambda (dom) (build dom))))

@@ -10,4 +10,4 @@
       42))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show (choose #f))))
+  (write-line out (repr (choose #f))))

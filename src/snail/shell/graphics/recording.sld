@@ -62,7 +62,7 @@
       (⊨ (Read-Port P))
       (match (read-line in)
         ((Ok line) line)
-        ((Err error) (panic (string-append "reading a recording: " (show error))))))
+        ((Err error) (panic (string-append "reading a recording: " (● error message))))))
 
     (define (read-part (in (Buffered-Reader P)) (n I64)) (→ Bytes)
       (∀ (P))

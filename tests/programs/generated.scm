@@ -11,11 +11,10 @@
   (define bytes (pixel))
   (result-let* ((_ (write out (squares)))
                 (_ (newline out))
-                (_ (display out (array-length bytes)))
+                (_ (write out (array-length bytes)))
                 (_ (newline out))
-                (_ (display out
-                            (string-join
-                             (map (lambda (index) (show (u8->i32 (array-ref bytes index))))
-                                  (iota 8))
-                             " "))) (_ (newline out)) (_ (display out (greeting-length))))
+                (_ (write-string out (string-join
+                                      (map (lambda (index) (repr (u8->i32 (array-ref bytes index))))
+                                           (iota 8))
+                                      " "))) (_ (newline out)) (_ (write out (greeting-length))))
     (newline out)))

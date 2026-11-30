@@ -149,8 +149,8 @@ the target does not provide is a build error naming it
 (`tests/programs/error-main-arguments.scm`), so a program that asks for
 `Tcp` fails to build for `browser` instead of trapping when it connects.
 A program names each thing it needs, and gets nothing it did not name.
-A `main` answers `Unit`, or a `(Result Unit E)`, whose `Err` the target's
-`finish` reports, failing the program.
+A `main` answers `Unit`, or a `(Result Unit Io-Error)`, whose `Err` the
+target's `finish` reports by its message, failing the program.
 
 | Target | Provides |
 | --- | --- |

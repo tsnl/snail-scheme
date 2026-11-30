@@ -16,14 +16,6 @@
   (Scissors)
   (deriving Repr))
 
-(instance (Show Action)
-  (define (show (action Action)) (→ String)
-
-    (match action
-      ((Rock) "rock")
-      ((Paper) "paper")
-      ((Scissors) "scissors"))))
-
 (enum (Tree T)
   (Leaf)
   (Node ((left (Tree T))
@@ -69,8 +61,6 @@
                 (_ (line out (list->array (list "a" "b\tc"))))
                 (_ (line out (list->array (ann (Nil) (List String)))))
                 (_ (line out (Rock)))
-                (_ (display out (Rock)))
-                (_ (newline out))
                 (_ (line out (Node (ann (Leaf) (Tree String)) "root" (Node (Leaf) "child" (Leaf)))))
                 (_ (line out (new Envelope (name "parcel") (contents (list "a" "b")))))
                 (_ (line out (new Batch (items (list->array (list "one" "two"))))))

@@ -16,7 +16,7 @@
 (define (inventory (c Context) (project String)) (→ (List String))
   (match (list-directory (● c fs) (string-append project "/build"))
     ((Ok names) (list-sort string<? names))
-    ((Err why) (panic (string-append "no build directory: " (show why))))))
+    ((Err why) (panic (string-append "no build directory: " (file-error-message why))))))
 
 (define (link-target (c Context) (path String)) (→ String)
   (first-line (● (succeeded (command c "readlink" (list path) "/" "") "readlink") stdout)))

@@ -7,14 +7,14 @@
     ((None) "none")
     ((Some (None)) "some none")
     ((Some (Some 0)) "zero")
-    ((Some (Some n)) (show n))))
+    ((Some (Some n)) (repr n))))
 
 (define (classify (items (List I64))) (→ String)
   (match items
     ((Nil) "empty")
-    ((Cons x (Nil)) (string-append "one " (show x)))
+    ((Cons x (Nil)) (string-append "one " (repr x)))
     ((Cons 1 (Cons _ _)) "starts with one")
-    ((Cons _ (Cons y _)) (string-append "second " (show y)))))
+    ((Cons _ (Cons y _)) (string-append "second " (repr y)))))
 
 (define (char-kind (c Char)) (→ String)
   (match c

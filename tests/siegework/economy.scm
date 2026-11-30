@@ -21,12 +21,12 @@
 
 (define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
   (let ((ledger (● world ledger)))
-    (write-line out (string-join (list (string-append "tick " (show (● world tick)))
-                                       (string-append "energy " (show (● world energy)))
-                                       (string-append "produced " (show (● ledger produced)))
-                                       (string-append "spent " (show (● ledger spent)))
+    (write-line out (string-join (list (string-append "tick " (repr (● world tick)))
+                                       (string-append "energy " (repr (● world energy)))
+                                       (string-append "produced " (repr (● ledger produced)))
+                                       (string-append "spent " (repr (● ledger spent)))
                                        (string-append "balanced "
-                                                      (show (= (● world energy)
+                                                      (repr (= (● world energy)
                                                                (- (+ starting-energy
                                                                      (● ledger produced))
                                                                   (● ledger spent))))))
@@ -45,19 +45,19 @@
                                    (_ (write-line out
                                                   (string-append
                                                    "advancing before the first order changes nothing: "
-                                                   (show (= (● (run world 50) tick) 0))))))
+                                                   (repr (= (● (run world 50) tick) 0))))))
                        (define world (order world (Build (Extractor) starter #f)))
                        (result-let* ((_ (write-line out
                                                     (string-append
                                                      "the first extractor is ready at once: "
-                                                     (show (match (building-at world starter)
+                                                     (repr (match (building-at world starter)
                                                              ((Some b) (built? b))
                                                              ((None) #f)))))))
                          (define world (run world 100))
                          (result-let* ((_ (report out world))
                                        (_ (write-line out
                                                       (string-append "starter reserve "
-                                                                     (show
+                                                                     (repr
                                                                       (reserve world starter))))))
                            (define world (order world (Upgrade starter)))
                            (define world (run world 100))
@@ -72,16 +72,16 @@
                                  (result-let* ((_ (report out world))
                                                (_ (write-line out
                                                               (string-append "buildings "
-                                                                             (show (length (● world
+                                                                             (repr (length (● world
                                                                                               buildings)))))))
                                    (define damaged
                                      (World-hub-set world (Hub-health-set (● world hub) 421)))
                                    (define repaired (order damaged (Repair)))
                                    (write-line out
                                                (string-append "repair restores the hub from 421 to "
-                                                              (show (● (● repaired hub) health))
+                                                              (repr (● (● repaired hub) health))
                                                               " for "
-                                                              (show (- (● damaged energy)
+                                                              (repr (- (● damaged energy)
                                                                        (● repaired energy)))
                                                               " energy"))))))))))))
     (Ok (unit))))

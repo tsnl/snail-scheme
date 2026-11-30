@@ -15,7 +15,7 @@
          (seams (map (lambda (i) (list-ref vertices i)) faces))
          (separate (map (lambda (v) (Cons (+ 8.0 (list-ref v 0)) (list-tail v 1))) vertices)))
     (result-for-each (lambda (v)
-                       (write-line out (show v))) (list (convex-shell? vertices faces)
+                       (write-line out (repr v))) (list (convex-shell? vertices faces)
                                                         (convex-shell? seams (iota (length faces)))
                                                         (convex-shell? vertices (reverse faces))
                                                         (convex-shell? (list (list 0.0 0.0 0.0)

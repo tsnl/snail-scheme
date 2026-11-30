@@ -22,7 +22,6 @@
    write-string
    newline
    write-line
-   display
    write
    Buffered-Reader buffered-reader
    read-line
@@ -37,6 +36,7 @@
    write-bytes
    file-exists?
    Text-Error
+   text-error-message
    Read-Failed
    Not-Regular-File
    Too-Long
@@ -47,6 +47,7 @@
    write-text-file
    Write-Mode Create-New Replace-Existing Create-Or-Replace
    File-Error
+   file-error-message
    Not-Found
    Already-Exists
    Not-A-Directory
@@ -110,11 +111,8 @@
     ;; Byte-Writer is, to keep what is written.
     (record Io-Error
       ((code String)
-       (message String)))
-
-    (instance (Show Io-Error)
-      (define (show (error Io-Error)) (→ String)
-        (● error message)))
+       (message String))
+      (deriving Repr))
 
     ;; Writes every byte, or fails.
     (typeclass (Write-Port P)
@@ -302,11 +300,6 @@
       (∀ (P))
       (⊨ (Write-Port P))
       (write-string out (string-append text "\n")))
-
-    (define (display (out P) (value T)) (→ (Result Unit Io-Error))
-      (∀ (P T))
-      (⊨ (Write-Port P) (Show T))
-      (write-string out (show value)))
 
     (define (write (out P) (value T)) (→ (Result Unit Io-Error))
       (∀ (P T))
@@ -515,7 +508,7 @@
     (define (or-fail (result (Result T Io-Error)) (path String)) (→ T) (∀ (T))
       (match result
         ((Ok value) value)
-        ((Err error) (panic (string-append path ": " (show error))))))
+        ((Err error) (panic (string-append path ": " (● error message))))))
 
     ;; Fold a binary file without holding it all in memory. Each callback
     ;; receives a fresh array, exactly width bytes except at the end.
@@ -554,16 +547,17 @@
       (Already-Exists)
       (Not-A-Directory)
       (Permission-Denied)
-      (Other-Error))
+      (Other-Error)
+      (deriving Repr))
 
-    (instance (Show File-Error)
-      (define (show (error File-Error)) (→ String)
-        (match error
-          ((Not-Found) "no such file or directory")
-          ((Already-Exists) "it already exists")
-          ((Not-A-Directory) "not a directory")
-          ((Permission-Denied) "permission denied")
-          ((Other-Error) "the operation failed"))))
+    ;; What went wrong, as a person reads it.
+    (define (file-error-message (error File-Error)) (→ String)
+      (match error
+        ((Not-Found) "no such file or directory")
+        ((Already-Exists) "it already exists")
+        ((Not-A-Directory) "not a directory")
+        ((Permission-Denied) "permission denied")
+        ((Other-Error) "the operation failed")))
 
     (enum File-Kind
       (Regular-File)
@@ -779,16 +773,17 @@
       (Not-Regular-File)
       (Too-Long)
       (Not-Text)
-      (Changed-While-Read))
+      (Changed-While-Read)
+      (deriving Repr))
 
-    (instance (Show Text-Error)
-      (define (show (error Text-Error)) (→ String)
-        (match error
-          ((Read-Failed error) (show error))
-          ((Not-Regular-File) "not a regular file")
-          ((Too-Long) "the file is too long")
-          ((Not-Text) "the file is not UTF-8 text")
-          ((Changed-While-Read) "the file changed while it was read"))))
+    ;; What went wrong, as a person reads it.
+    (define (text-error-message (error Text-Error)) (→ String)
+      (match error
+        ((Read-Failed error) (file-error-message error))
+        ((Not-Regular-File) "not a regular file")
+        ((Too-Long) "the file is too long")
+        ((Not-Text) "the file is not UTF-8 text")
+        ((Changed-While-Read) "the file changed while it was read")))
 
     ;; The text of the regular file at `path`, if it holds at most `limit`
     ;; bytes of UTF-8. The path must name the file itself: a symbolic link

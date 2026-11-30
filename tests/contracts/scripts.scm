@@ -24,7 +24,7 @@
   (match (list-directory (● c fs) directory)
     ((Ok names)
      (list-sort string<? (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
-    ((Err why) (panic (string-append directory ": " (show why))))))
+    ((Err why) (panic (string-append directory ": " (file-error-message why))))))
 
 (define (manifest (c Context) (directory String)) (→ Json)
   (match (string->json (text-of c (string-append directory "/package.json")))
@@ -34,7 +34,7 @@
 (define (size (c Context) (file String)) (→ I64)
   (match (file-status (● c fs) file)
     ((Ok status) (● status size))
-    ((Err why) (panic (string-append file ": " (show why))))))
+    ((Err why) (panic (string-append file ": " (file-error-message why))))))
 
 (define (packages (c Context) (workspace String)) (→ Unit)
   (let* ((in (lambda ((name String)) (→ String) (string-append workspace "/" name)))

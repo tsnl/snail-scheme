@@ -14,19 +14,19 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((first (current)))
-    (result-let* ((_ (display out
-                              (with-prompt first
-                                           (lambda ()
-                                             (set! (● holder prompt) (make-prompt))
-                                             (let ((inner (with-prompt (current)
-                                                                       (lambda ()
-                                                                         (set! (● holder prompt)
-                                                                               first)
-                                                                         (+ 1
-                                                                            (suspend (current) 5)))
-                                                                       (lambda (value resume)
-                                                                         100))))
-                                               (ok-or-panic (write-line out "after inner"))
-                                               (+ inner 1000)))
-                                           (lambda (value resume) (resume (* value 2)))))))
+    (result-let* ((_ (write out (with-prompt first
+                                             (lambda ()
+                                               (set! (● holder prompt) (make-prompt))
+                                               (let ((inner (with-prompt (current)
+                                                                         (lambda ()
+                                                                           (set! (● holder prompt)
+                                                                                 first)
+                                                                           (+ 1
+                                                                              (suspend (current)
+                                                                                       5)))
+                                                                         (lambda (value resume)
+                                                                           100))))
+                                                 (ok-or-panic (write-line out "after inner"))
+                                                 (+ inner 1000)))
+                                             (lambda (value resume) (resume (* value 2)))))))
       (newline out))))

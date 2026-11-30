@@ -8,7 +8,7 @@
 
 (instance (Convert I64 String)
   (define (convert (n I64)) (→ String)
-    (string-append "#" (show n))))
+    (string-append "#" (repr n))))
 
 (instance (Convert I64 F64)
   (define (convert (n I64)) (→ F64)
@@ -34,7 +34,7 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out (ann (convert 5) String)))
-                (_ (display out (* 2.0 (ann (convert 5) F64))))
+                (_ (write out (* 2.0 (ann (convert 5) F64))))
                 (_ (newline out))
                 (_ (write out (collect (new Range (start 3) (end 6)) (lambda (n) (* n n)))))
                 (_ (newline out))

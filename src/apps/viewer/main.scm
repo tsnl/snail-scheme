@@ -90,7 +90,7 @@
     ((Key-Down 52 _) (Some (new Settings (samples 4))))
     (_ (None))))
 (define (described (settings Settings)) (→ String)
-  (string-append (show (● settings samples)) "× MSAA"))
+  (string-append (repr (● settings samples)) "× MSAA"))
 (define (saved (settings Settings)) (→ Bytes)
   (list->array (list (i32->u8 (i64->i32 (● settings samples))))))
 (define (restored (bytes Bytes)) (→ Settings)
@@ -157,7 +157,7 @@
                            out
                            (if (< next 0)
                                (described settings)
-                               (string-append "Shadow cascade " (show (+ next 1)) " / 3")))))
+                               (string-append "Shadow cascade " (repr (+ next 1)) " / 3")))))
               (_ (unit)))
        (loop view fly settings timing))
       ((Input-Event input)
@@ -208,7 +208,7 @@
         (Pair frames total)
         (begin
           (ok-or-panic
-           (write-line out (string-append "frames: " (show frames) " in " (show total) " ms")))
+           (write-line out (string-append "frames: " (repr frames) " in " (repr total) " ms")))
           (Pair 0 0)))))
 
 ;; ---- The files chosen ----
@@ -282,7 +282,7 @@
 ;; What the next view's resources are named, apart from the view's own,
 ;; which are still drawn until they are replaced.
 (define (fresh (view (Option View)) (what String)) (→ String)
-  (match view ((Some v) (string-append what " " (show (+ 1 (● v count))))) ((None) what)))
+  (match view ((Some v) (string-append what " " (repr (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
 (define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
@@ -303,7 +303,7 @@
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
-      (unreadable (string-append "nothing to show among " (show (length files)) " files")))
+      (unreadable (string-append "nothing to show among " (repr (length files)) " files")))
     (let* ((hdr (within light
                         (lambda (path)
                           (radiance path (list-ref (read fetch files path (list path)) 0)))))
@@ -403,13 +403,13 @@
          (bounds (api:mesh-bounds h)))
     (ok-or-panic (write-line out
                              (string-append "scene: "
-                                            (show (● n first))
+                                            (repr (● n first))
                                             " vertices, "
-                                            (show (● n second))
+                                            (repr (● n second))
                                             " triangles, from "
-                                            (string-join (map show (● bounds first)) " ")
+                                            (string-join (map repr (● bounds first)) " ")
                                             " to "
-                                            (string-join (map show (● bounds second)) " "))))
+                                            (string-join (map repr (● bounds second)) " "))))
     h))
 
 ;; ---- The page ----

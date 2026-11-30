@@ -131,7 +131,7 @@
       (match h
         ((Handle-Of id kind name _)
          (string-append kind (if (string=? name "") "" (string-append " " name))
-                        " (" (show id) ")"))))
+                        " (" (repr id) ")"))))
     ;; What a live resource is; a tombstone's use fails.
     (define (handle-value (h (Handle T))) (→ T) (∀ (T))
       (match (● (handle-slot h) state)
@@ -337,7 +337,7 @@
     (define (recorded (result (Result Unit Io-Error))) (→ Unit)
       (match result
         ((Ok _) (unit))
-        ((Err error) (panic (string-append "recording the renderer: " (show error))))))
+        ((Err error) (panic (string-append "recording the renderer: " (● error message))))))
     (define (recorded! (r Renderer) (change Change)) (→ Unit)
       (match (● r recording)
         ((Some out) (recorded (write-entry! out "resource" (serialize change))))
@@ -700,7 +700,7 @@
              (fixtures (placed #t resolved))
              (moving (placed #f resolved))
              (key (serialize
-                   (map (lambda (p) (new Placed-Lights (lights (show (handle-id (● p handle))))
+                   (map (lambda (p) (new Placed-Lights (lights (repr (handle-id (● p handle))))
                                          (transform (● p placed transform))))
                         (filter fixture? resolved))))
              (grid (match (● r grid)
@@ -833,17 +833,17 @@
        (disposals (Table (Fn → Unit)))))
     (define (kept! (state Replaying) (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
       (set! (● state disposals)
-            (table-set (● state disposals) (show (handle-id h)) (lambda () (dispose! r h)))))
+            (table-set (● state disposals) (repr (handle-id h)) (lambda () (dispose! r h)))))
     (define (replayed! (r Renderer) (state Replaying) (change Change)) (→ Unit)
       (match change
         ((Palette-Made id source)
          (let ((h (palette-of-source! r id source)))
-           (set! (● state palettes) (table-set (● state palettes) (show id) h))
+           (set! (● state palettes) (table-set (● state palettes) (repr id) h))
            (kept! state r h)))
         ((Mesh-Made id name source owns)
          (kept! state r (mesh-of-source! r id name source
                                          (match (table-ref (● state palettes)
-                                                           (show (● source palette)))
+                                                           (repr (● source palette)))
                                            ((Some p) p)
                                            ((None)
                                             (panic "a recorded mesh names no recorded palette")))
@@ -852,7 +852,7 @@
         ((Directional-Made id name shadows) (kept! state r (directional-of! r id name shadows)))
         ((Sky-Made id name baked) (kept! state r (sky-of! r id name baked)))
         ((Dispose id)
-         (match (table-ref (● state disposals) (show id))
+         (match (table-ref (● state disposals) (repr id))
            ((Some dispose) (dispose))
            ((None) (panic "a recording disposes of what it never made"))))))
     ;; A recording's entries, up to `limit` of them, made and drawn again by

@@ -82,7 +82,7 @@
                                    (if (null? broken)
                                        "#t"
                                        (string-append "broken on seeds "
-                                                      (string-join (map show broken) " ")))))))
+                                                      (string-join (map repr broken) " ")))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (check out
