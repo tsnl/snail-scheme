@@ -60,7 +60,7 @@
    array-ref
    make-array
    array-generate
-   array-set
+   array-set array-replace-range
    array-append
    array-concatenate
    subarray
@@ -743,12 +743,9 @@
       (∀ (A))
       (if (<= count 0)
           (if (= count 0) (array) (panic "an array has no negative length"))
-          (let ((items (make-array count (f 0))))
-            (let fill ((index 1))
-              (when (< index count)
-                (array-set! items index (f index))
-                (fill (+ index 1))))
-            items)))
+          (let fill ((index 1) (items (make-array count (f 0))))
+            (if (= index count) items
+                (fill (+ index 1) (array-set items index (f index)))))))
 
     (define (array-map (f (Fn A → B)) (items (Array A)))
       (→ (Array B))
@@ -777,53 +774,28 @@
       (let loop ((index (- (array-length items) 1)) (result (Nil)))
         (if (< index 0) result (loop (- index 1) (Cons (array-ref items index) result)))))
 
-    ;; Local cursors give generation a sequential input without exposing
-    ;; mutable storage outside these conversions.
-    (record (List-Cursor A)
-      ((remaining (List A))))
+    (define (list->array (items (List T))) (→ (Array T)) (∀ (T))
+      (match items
+        ((Nil) (array))
+        ((Cons head rest)
+         (let fill ((items rest) (at 1) (out (make-array (length items) head)))
+           (match items
+             ((Nil) out)
+             ((Cons value rest) (fill rest (+ at 1) (array-set out at value))))))))
 
-    (define (list->array (items (List T)))
-      (→ (Array T))
-      (∀ (T))
-      (let ((cursor (new List-Cursor (remaining items))))
-        (array-generate (length items)
-                        (lambda (index)
-                          (match (● cursor remaining)
-                            ((Cons first rest)
-                             (set! (● cursor remaining) rest)
-                             first)
-                            ((Nil)
-                             (panic
-                              "list->array: too few items")))))))
-
-    (record (Array-Cursor A)
-      ((arrays (List (Array A)))
-       (offset I64)))
-
-    (define (array-concatenate (arrays (List (Array T))))
-      (→ (Array T))
-      (∀ (T))
-      (let ((cursor (new Array-Cursor (arrays arrays) (offset 0))))
-        (array-generate
-         (fold-left
-          (lambda (total items) (+ total (array-length items)))
-          0
-          arrays)
-         (lambda (index)
-           (let next ()
-             (match (● cursor arrays)
-               ((Cons items rest)
-                (let ((offset (● cursor offset)))
-                  (if (< offset (array-length items))
-                      (begin
-                        (set! (● cursor offset) (+ offset 1))
-                        (array-ref items offset))
-                      (begin
-                        (set! (● cursor arrays) rest)
-                        (set! (● cursor offset) 0)
-                        (next)))))
-               ((Nil)
-                (panic "array-concatenate: too few elements"))))))))
+    ;; A nonempty part supplies the seed for a GC array of any element type.
+    ;; Each update copies one complete part into the private result.
+    (define (array-concatenate (arrays (List (Array T)))) (→ (Array T)) (∀ (T))
+      (match (find (lambda (part) (> (array-length part) 0)) arrays)
+        ((None) (array))
+        ((Some first)
+         (let ((size (fold-left (lambda (n part) (+ n (array-length part))) 0 arrays)))
+           (let fill ((parts arrays) (at 0) (out (make-array size (array-ref first 0))))
+             (match parts
+               ((Nil) out)
+               ((Cons part rest)
+                (let ((n (array-length part)))
+                  (fill rest (+ at n) (array-replace-range out at part 0 n))))))))))
 
     ;; ---- Characters ----
 
@@ -870,14 +842,14 @@
     ;; local to this call. Texts joined at their ends stay UTF-8.
 
     (define (string-concatenate (texts (List String))) (→ String)
-      (let ((bytes
-             (make-array (fold-left (lambda (total text) (+ total (string-length text))) 0 texts)
-                         (i32->u8 0))))
-        (fold-left (lambda (offset text)
-                     (array-copy! bytes offset (string->utf8 text) 0 (string-length text))
-                     (+ offset (string-length text)))
-                   0 texts)
-        (trusted-utf8->string bytes)))
+      (let ((size (fold-left (lambda (n text) (+ n (string-length text))) 0 texts)))
+        (trusted-utf8->string
+         (let fill ((texts texts) (at 0) (out (make-array size (i32->u8 0))))
+           (match texts
+             ((Nil) out)
+             ((Cons text rest)
+              (let ((n (string-length text)))
+                (fill rest (+ at n) (array-replace-range out at (string->utf8 text) 0 n)))))))))
 
     (define (string-join (texts (List String)) (separator String)) (→ String)
       (match texts

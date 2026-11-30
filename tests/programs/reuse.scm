@@ -41,6 +41,11 @@
                          (loop (+ i 1) (array-set v 0 i))))))
                (lambda (previous resume) (+ (resume (unit)) (array-ref previous 0)))))
 
+(define (overlapping-range) (→ I64)
+  (let* ((original (list->array (list 1 2 3 4)))
+         (moved (array-replace-range original 1 original 0 3)))
+    (+ (* 10 (array-ref original 3)) (array-ref moved 3))))
+
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((p (swapped)) (a (make-array 1 42)) (n (shared a)))
     (write-line out (string-join
@@ -51,5 +56,5 @@
                                 (array-ref a 0)
                                 (later-operand)
                                 (saved-version)
-                                (suspended-version)))
+                                (suspended-version) (overlapping-range)))
                      " "))))

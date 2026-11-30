@@ -69,7 +69,7 @@
    array-concatenate
    subarray
    array-map array-for-each array-fold array->list list->array
-   array array-set! array-copy array-copy!
+   array array-set! array-copy array-copy! array-replace-range
    set!
    )
   (import
@@ -417,6 +417,10 @@
     (array-range to at count)
     (array-range from start count)
     (vector-copy! from start to at count))
+
+  (define (array-replace-range to at from start count)
+    (let ((result (array-copy to)))
+      (array-copy! result at from start count) result))
 
   (define (subarray items start end)
     (array-range items start (- end start))

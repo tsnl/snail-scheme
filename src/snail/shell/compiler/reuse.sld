@@ -113,9 +113,10 @@
     (define (private-update? (s Slot) (f Expr) (fields (List Expr))) (→ Bool)
       (define (read (x Expr)) (→ Bool) (private-use? s x #f))
       (match (● s storage)
-        ((Flat-Array) (and (variable? f "prim:array-set") (= (length fields) 3)
-                           (variable? (list-ref fields 0) (● s name))
-                           (every? read (list-drop fields 1))))
+        ((Flat-Array)
+         (and (or (variable? f "prim:array-set") (variable? f "prim:array-replace-range"))
+              (variable? (list-ref fields 0) (● s name))
+              (every? read (list-drop fields 1))))
         ((Struct-Slots c) (and (variable? f (● c name)) (every? read fields)))))
 
     ;; ---- Rewriting the proven calls ----
@@ -167,10 +168,13 @@
              (before (take args i)) (bound (temporaries (string-append prefix "arg") before))
              (call (term-at e (App f (append bound (Cons old (list-drop args (+ i 1))))))))
         (match (● update term)
-          ((App _ fields)
+          ((App update-fn fields)
            (bind-values bound before
                         (match (● s storage)
-                          ((Flat-Array) (store-before "prim:array-set!" fields call))
+                          ((Flat-Array) (store-before (if (variable? update-fn "prim:array-set")
+                                                          "prim:array-set!" "prim:array-copy!")
+                                                      fields
+                                                      call))
                           ((Struct-Slots c)
                            (let ((values (temporaries (string-append prefix "field") fields)))
                              (bind-values values fields

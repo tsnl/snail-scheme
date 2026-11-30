@@ -233,7 +233,7 @@ entry supplies the allocation, each recursive call is in tail position,
 and all intermediate uses of the accumulator are reads. Passing the
 accumulator to another function, capturing it, or crossing a suspended
 frame leaves its updates persistent. When the proof succeeds, the backend
-emits stores for a same-layout record replacement or a flat `array-set`
+emits stores for a same-layout record replacement or a flat `array-set` or `array-replace-range`
 and carries the allocation around the loop. The new fields are evaluated
 before the first store, so swapping two fields reads both old values.
 A later argument that uses the old version also keeps the update persistent.

@@ -1365,6 +1365,18 @@
                                                       (rep m element)))
                               (array-storage-bindings m element))))
 
+    (define (array-replace-range-helper (m Module) (type Type)) (→ String)
+      (let ((array (sequence-type m type)))
+        (template-helper! m "array-replace-range" array
+                          "(func {id} (param $to (ref null {array})) (param $at i64) (param $from (ref null {array})) (param $start i64) (param $count i64) (result (ref null {array}))
+  (local $result (ref null {array}))
+  (local.set $result (call {copy} (local.get $to)))
+  (drop (call {replace} (local.get $result) (local.get $at) (local.get $from) (local.get $start) (local.get $count)))
+  (local.get $result))"
+                          (list (Pair "array" array) (Pair "copy" (copy-helper m array))
+                                (Pair "replace"
+                                      (array-copy-into-helper m (sequence-element type)))))))
+
     (define (array-copy-into-helper (m Module) (element Type)) (→ String)
       (template-helper! m "array-copy-into" (type-key element)
                         "(func {id} (param $to (ref null {array})) (param $at i64) (param $from (ref null {array})) (param $start i64) (param $count i64) (result i32)
@@ -2412,6 +2424,8 @@
           (("array-set")
            (list (wat "call" (id (array-replace-helper m (sequence-element type)))
                       (arg 0) (arg 1) (arg 2))))
+          (("array-replace-range")
+           (list (wat* "call" (Cons (id (array-replace-range-helper m type)) code))))
           (("array-copy!")
            (list
             (wat "call" (id (array-copy-into-helper m (sequence-element (first-type types))))

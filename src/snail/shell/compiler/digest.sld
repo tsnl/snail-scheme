@@ -140,19 +140,14 @@
     ;; four earlier ones. The array is local to this call.
 
     (define (schedule (bytes Bytes) (start I64)) (→ (Array I64))
-      (let ((words (make-array 64 (ann 0 I64))))
-        (let fill ((t 0))
-          (if (= t 64)
-              words
-              (begin
-                (array-set! words t (if (< t 16)
-                                        (block-word bytes start t)
-                                        (wrap
-                                         (+ (+ (small-sigma1 (array-ref words (- t 2)))
-                                               (array-ref words (- t 7)))
-                                            (+ (small-sigma0 (array-ref words (- t 15)))
-                                               (array-ref words (- t 16)))))))
-                (fill (+ t 1)))))))
+      (let fill ((t 0) (words (make-array 64 (ann 0 I64))))
+        (if (= t 64) words
+            (let ((word (if (< t 16) (block-word bytes start t)
+                            (wrap (+ (+ (small-sigma1 (array-ref words (- t 2)))
+                                        (array-ref words (- t 7)))
+                                     (+ (small-sigma0 (array-ref words (- t 15)))
+                                        (array-ref words (- t 16))))))))
+              (fill (+ t 1) (array-set words t word))))))
 
     ;; §6.2.2 steps 2 to 4: 64 rounds over eight working words, which are
     ;; then added to the state.
