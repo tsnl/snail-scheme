@@ -215,7 +215,7 @@ convention; the formatter does not expand macros or inspect their definitions.
 
 Packaging has three steps: copy host and public assets, generate the default
 manifest only when the public folder has none, and add typed page metadata. The
-manifest is a normal bundled file. `(snail shell project web-app)` renders
+manifest is a normal bundled file. `(snail shell project build)` ("Web apps") renders
 metadata constructors with HTML attribute escaping and inserts them at the
 page's head boundary, preserving the supplied HTML, head attributes, comments
 and doctype. A module manifest's `snail-scheme` datum text travels in a `meta` element's

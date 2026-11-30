@@ -60,18 +60,18 @@ server. A build's `Mode` is `Debug` or `Release`, which also optimizes the
 module with `wasm-opt`; its `Platform` is `Node` or `Browser`
 ([workspaces and builds](../snail-scheme/workspaces.md)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/project/build.sld)
-
-## `(snail shell project web-app)`
-
-A browser build's installable web-app manifest and the page's links to it:
-`web-app-manifest` is the default manifest, and `with-web-app` inserts into
-a page the manifest's link and the name of the program's module, keeping
-the rest of the page byte for byte. A project's own
-`public/manifest.webmanifest` replaces the default whole
+Two smaller subjects are sections of the module. A script's libraries are
+found in its workspaces: `workspace-above` finds the workspace a directory
+is in, and `workspace-directories` follows `extends` and answers each
+layer's `src/`, the script's first. And a browser build's installable
+web-app manifest with the page's links to it: `web-app-manifest` is the
+default manifest, and `with-web-app` inserts into a page the manifest's
+link and the name of the program's module, keeping the rest of the page
+byte for byte. A project's own `public/manifest.webmanifest` replaces the
+default whole
 ([browser packaging](../snail-scheme/toolchain.md#browser-packaging)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/project/web-app.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/project/build.sld)
 
 ## `(snail shell lsp)`
 

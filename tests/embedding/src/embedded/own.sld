@@ -4,7 +4,7 @@
                   (import
                    (snail core base)
                    (snail shell project build)
-                   (snail shell project embed)
+                   (only (snail shell syntax) files-library)
                    (only (snail core io) Arguments Host-Environment Fs Host-Clock)
                    (only (snail shell process) Host-Processes))
                   (lambda ((arguments Arguments)

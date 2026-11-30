@@ -9,11 +9,25 @@
 ;; The compiler carries no checked code or emitted modules between builds.
 ;;
 ;; The compiler, assembler and linker run in this program. Node runs
-;; producers through `run` (snail shell process). A build that fails removes
-;; every generation it made, and only those, so the outputs of earlier
-;; builds stay published.
+;; producers through `run-command` (snail shell process). A build that fails
+;; removes every generation it made, and only those, so the outputs of
+;; earlier builds stay published.
+;;
+;; Two smaller subjects sit beside the build: the workspaces whose src/ a
+;; script's libraries are found in, and a browser build's web-app manifest
+;; with the page's links to it.
 (define-library (snail shell project build)
   (export
+   workspace-above
+   workspace-directories
+   directory-of
+   split-path
+   web-app-manifest
+   with-web-app
+   Page-Metadata
+   Web-Manifest
+   Module-Map
+   insert-metadata
    Tools
    Mode
    Debug
@@ -37,10 +51,10 @@
    check-library
    producer-tools)
   (import
-   (snail shell project web-app)
-   (snail shell project workspace)
    (snail core base)
    (snail core io)
+   (only (snail shell compiler read) Loc Syntax Form Ident Atom D-String compile-error read-text)
+   (snail shell json)
    (snail core table)
    (snail shell compiler)
    (only (snail shell compiler read)
@@ -56,9 +70,354 @@
    (snail shell compiler inputs)
    (only (snail shell compiler check) Typed)
    (snail shell process)
-   (snail shell assembler)
-   (snail shell json))
+   (snail shell assembler))
   (begin
+
+    ;; ---- Workspaces ----
+
+    ;; Each workspace adds its src/ to one local chain. Once the directories
+    ;; agree on every shared path, the compiler can use its ordinary lookup.
+
+    ;; ---- Discovery ----
+
+    (define (manifest (root String)) (→ String)
+      (string-append root "/snail-scheme-workspace.datum"))
+
+    (define (declared? (fs Fs) (root String)) (→ Bool)
+      (match (file-status fs (manifest root))
+        ((Err (Not-Found)) #f)
+        (_ #t)))
+
+    ;; Prefer the nearest declaration. Remember the first src/ on the way
+    ;; up for a standalone checkout written before workspaces had a file.
+    (define (workspace-above (fs Fs) (directory String)) (→ (Option String))
+      (let loop ((root directory) (standalone (None)))
+        (if (declared? fs root)
+            (Some root)
+            (let ((nearest (match standalone
+                             ((Some _) standalone)
+                             ((None) (if (file-exists? fs (string-append root "/src"))
+                                         (Some root) (None))))))
+              (if (= root "") nearest (loop (directory-of root) nearest))))))
+
+    (define (directory-of (path String)) (→ String)
+      (match (string-index-right path #\/)
+        ((Some index) (substring path 0 index))
+        ((None) "")))
+
+    (define (split-path (path String)) (→ (List String))
+      (match (string-index path #\/)
+        ((Some index)
+         (Cons (substring path 0 index)
+               (split-path (substring path (+ index 1) (string-length path)))))
+        ((None) (list path))))
+
+    ;; ---- The base chain ----
+
+    (define (file-loc (path String)) (→ Loc)
+      (new Loc (file path) (line 0) (column 0)))
+
+    (define (workspace-directories (fs Fs) (root String) (standard String)) (→ (List String))
+      (if (declared? fs root)
+          (let ((physical (physical-directory fs "" root (Nil) (file-loc (manifest root)))))
+            (source-directories fs (base-chain fs physical (Nil))))
+          (let ((own (string-append root "/src")))
+            (if (= root standard) (list own) (list own (string-append standard "/src"))))))
+
+    (define (base-chain (fs Fs) (root String) (parents (List String))) (→ (List String))
+      (let ((chain (Cons root parents)) (path (manifest root)))
+        (when (member? root parents)
+          (compile-error (file-loc path)
+                         (string-append "workspace base cycle: "
+                                        (string-join (reverse chain) " → "))))
+        (match (read-base fs root path)
+          ((Some base) (base-chain fs base chain))
+          ((None) (reverse chain)))))
+
+    (define (read-base (fs Fs) (root String) (path String)) (→ (Option String))
+      (match (read-text-file fs path 1048576)
+        ((Err (Read-Failed (Not-Found)))
+         (match (source-directory fs root)
+           ((Some _) (None))
+           ((None) (compile-error (file-loc path) "base workspace needs a manifest or src/"))))
+        ((Err error) (compile-error (file-loc path) (text-error-message error)))
+        ((Ok text)
+         (match (read-text text path)
+           ((Cons (Form (Cons (Ident "workspace" _ _) clauses) loc) (Nil))
+            (workspace-base fs root clauses loc))
+           (_ (compile-error (file-loc path) "expected one (workspace ...) declaration"))))))
+
+    (define (workspace-base (fs Fs) (root String) (clauses (List Syntax)) (loc Loc))
+      (→ (Option String))
+      (match clauses
+        ((Nil) (None))
+        ((Cons (Form (Cons (Ident "extends" _ _) (Cons (Atom (D-String path) at) (Nil))) _) (Nil))
+         (when (or (= path "") (member? #\null (string->list path)))
+           (compile-error at "extends needs a nonempty local path without NUL"))
+         (Some (physical-directory fs root path (Nil) at)))
+        (_ (compile-error loc "expected (workspace) or (workspace (extends \"path\"))"))))
+
+    ;; Resolve links before .. so aliases of the same checkout have one
+    ;; identity. `links` holds only the targets currently being followed.
+    ;; The empty prefix denotes /, as it does in directory-of.
+    (define (physical-directory (fs Fs)
+                                (parent String)
+                                (path String)
+                                (links (List String))
+                                (loc Loc))
+      (→ String)
+      (fold-left (lambda (directory name)
+                   (cond ((or (= name "") (= name ".")) directory)
+                         ((= name "..") (directory-of directory))
+                         (else (physical-child fs directory name links loc))))
+                 (if (string-prefix? "/" path) "" parent)
+                 (split-path path)))
+
+    (define (physical-child (fs Fs)
+                            (directory String)
+                            (name String)
+                            (links (List String))
+                            (loc Loc))
+      (→ String)
+      (let ((path (string-append directory "/" name)))
+        (match (file-status fs path)
+          ((Err error) (compile-error loc (string-append path ": " (file-error-message error))))
+          ((Ok status)
+           (match (● status kind)
+             ((Directory) path)
+             ((Symbolic-Link)
+              (when (member? path links)
+                (compile-error loc (string-append "symbolic link cycle at " path)))
+              (match (read-symbolic-link fs path)
+                ((Ok target) (physical-directory fs directory target (Cons path links) loc))
+                ((Err error)
+                 (compile-error loc (string-append path ": " (file-error-message error))))))
+             (_ (compile-error loc (string-append "expected a workspace directory at " path))))))))
+
+    ;; ---- The shared src/ tree ----
+
+    (define (source-directory (fs Fs) (root String)) (→ (Option String))
+      (let ((src (string-append root "/src")))
+        (match (followed-status fs src)
+          ((Err (Not-Found)) (None))
+          ((Err error) (compile-error (file-loc src) (file-error-message error)))
+          ((Ok status) (match (● status kind)
+                         ((Directory) (Some src))
+                         (_ (compile-error (file-loc src) "expected a source directory")))))))
+
+    (define (source-directories (fs Fs) (roots (List String))) (→ (List String))
+      (reverse (fold-left (lambda (seen root)
+                            (match (source-directory fs root)
+                              ((None) seen)
+                              ((Some src)
+                               (for-each (lambda (other) (check-shared-directory fs other src))
+                                         seen)
+                               (Cons src seen))))
+                          (Nil) roots)))
+
+    ;; Descend only where both roots contribute. A link occupies one
+    ;; entry, so following a link can never hide another workspace's files.
+    (define (check-shared-directory (fs Fs) (left String) (right String)) (→ Unit)
+      (match (list-directory fs left)
+        ((Err error) (compile-error (file-loc left) (file-error-message error)))
+        ((Ok names)
+         (for-each (lambda (name) (check-entry fs (string-append left "/" name)
+                                               (string-append right "/" name))) names))))
+
+    (define (check-entry (fs Fs) (left String) (right String)) (→ Unit)
+      (match (file-status fs right)
+        ((Err (Not-Found)) (unit))
+        ((Err error) (compile-error (file-loc right) (file-error-message error)))
+        ((Ok b)
+         (match (file-status fs left)
+           ((Err error) (compile-error (file-loc left) (file-error-message error)))
+           ((Ok a)
+            (match (Pair (● a kind) (● b kind))
+              ((Pair (Directory) (Directory)) (check-shared-directory fs left right))
+              (_ (compile-error (file-loc left)
+                                (string-append "workspace source conflict: "
+                                               left
+                                               " and "
+                                               right)))))))))
+
+    ;; ---- Web apps ----
+
+    ;; A browser build's installable web-app manifest and the page's links to
+    ;; it: `web-app-manifest` is the default manifest, and `with-web-app`
+    ;; inserts into a page the manifest's link and the name of the program's
+    ;; module, keeping the rest of the page byte for byte. The default identity
+    ;; is the resolved start_url; an explicit id would resolve against the
+    ;; origin, not this directory. A project's own public/manifest.webmanifest
+    ;; replaces this default whole.
+
+    ;; ---- Manifest ----
+
+    (define (web-app-manifest (name String)) (→ Json)
+      (Json-Object
+       (append (map (lambda (field)
+                      (Pair (● field first) (Json-String (● field second))))
+                    (list (Pair "name" name)
+                          (Pair "short_name" name)
+                          (Pair "start_url" "./")
+                          (Pair "scope" "./")
+                          (Pair "display" "standalone")
+                          (Pair "background_color" "#24282f")
+                          (Pair "theme_color" "#24282f")))
+               (list (Pair "icons" (Json-Array (map icon (list 192 512))))))))
+
+    (define (icon (size I64)) (→ Json)
+      (Json-Object
+       (list (Pair "src" (Json-String (string-append "./snail-icon-" (repr size) ".png")))
+             (Pair "sizes" (Json-String (string-append (repr size) "x" (repr size))))
+             (Pair "type" (Json-String "image/png")))))
+
+    ;; ---- Page metadata ----
+
+    ;; The only markup the packager adds: the web-app manifest's link and the
+    ;; program module's name. Callers describe elements; this renderer owns
+    ;; quoting and HTML encoding, so a path containing </script> cannot
+    ;; terminate an element.
+    (enum Page-Metadata
+      (Web-Manifest ((url String)))
+      (Module-Map ((url String))))
+
+    (define (attribute-text (text String)) (→ String)
+      (string-concatenate
+       (map (lambda (char)
+              (case char ((#\&) "&amp;") ((#\") "&quot;") ((#\<) "&lt;") ((#\return) "&#13;")
+                    (else (make-string 1 char))))
+            (string->list text))))
+
+    (define (element-start (name String) (attributes (List (Pair String String)))) (→ String)
+      (string-append "<" name
+                     (string-concatenate
+                      (map (lambda (attribute)
+                             (string-append " " (● attribute first) "=\""
+                                            (attribute-text (● attribute second)) "\""))
+                           attributes))
+                     ">"))
+
+    (define (metadata-text (item Page-Metadata)) (→ String)
+      (match item
+        ((Web-Manifest url)
+         (element-start "link" (list (Pair "id" "snail-web-app")
+                                     (Pair "rel" "manifest")
+                                     (Pair "href" url))))
+        ((Module-Map url)
+         (element-start "meta"
+                        (list (Pair "name" "snail-modules")
+                              (Pair "content" url))))))
+
+    ;; Keep user HTML byte-for-byte around one parsed insertion boundary.
+    ;; Existing head attributes stay on their element. Missing heads are
+    ;; opened explicitly, and close where the original HTML closes them.
+    ;; A doctype/preamble stays before the generated head.
+
+    (define (insert-metadata (text String) (items (List Page-Metadata))) (→ String)
+      (let* ((chars (string->utf32-array text))
+             (head (head-boundary chars))
+             (at (● head first))
+             (added (string-concatenate (map metadata-text items))))
+        (string-append (utf32-array->string (subarray chars 0 at))
+                       (if (● head second) added (string-append "<head>" added))
+                       (utf32-array->string (subarray chars at (array-length chars))))))
+
+    ;; A page links its web-app manifest and names the program's module,
+    ;; beside it, which the browser host loads the program from.
+
+    (define (with-web-app (text String) (program String)) (→ String)
+      (insert-metadata text (list (Web-Manifest "./manifest.webmanifest")
+                                  (Module-Map (string-append "./" program)))))
+
+    ;; ---- Document prefix ----
+
+    ;; The page is scanned as its scalars, and an offset counts them. The
+    ;; offset is after an existing <head>, or where one should be inserted.
+    ;; The Bool proves which representation the offset describes.
+
+    (define (head-boundary (text (Array Char))) (→ (Pair I64 Bool))
+      (let* ((before (preamble-end text (doctype-end text)))
+             (html (tag-after text before "html"))
+             (at (preamble-end text (match html ((Some end) end) ((None) before)))))
+        (match (tag-after text at "head")
+          ((Some end) (Pair end #t))
+          ((None) (Pair at #f)))))
+
+    ;; Tag and doctype names are ASCII, so only ASCII letters are lowered.
+
+    (define (ascii-downcase (char Char)) (→ Char)
+      (if (and (>= char #\A) (<= char #\Z)) (integer->char (+ (char->integer char) 32)) char))
+
+    ;; Whether `wanted` is at `at`, its ASCII letters in either case.
+
+    (define (text-at? (text (Array Char)) (at I64) (wanted String)) (→ Bool)
+      (let ((chars (string->utf32-array wanted)))
+        (and (<= (+ at (array-length chars)) (array-length text))
+             (every? (lambda (i) (= (ascii-downcase (array-ref text (+ at i))) (array-ref chars i)))
+                     (iota (array-length chars))))))
+
+    (define (tag-after (text (Array Char)) (at I64) (name String)) (→ (Option I64))
+      (let ((end (+ (+ at 1) (string-length name))))
+        (if (and (< end (array-length text))
+                 (text-at? text at (string-append "<" name))
+                 (or (char-whitespace? (array-ref text end)) (= (array-ref text end) #\>)))
+            (Some (declaration-end text end (None)))
+            (None))))
+
+    ;; A page may begin with a BOM, whitespace and comments before its
+    ;; doctype. Keep that prefix before injected metadata, preserving standards
+    ;; mode. A quoted public/system identifier may itself contain `>`.
+
+    (define (doctype-end (text (Array Char))) (→ I64)
+      (let ((start (preamble-end text 0)))
+        (if (text-at? text start "<!doctype")
+            (declaration-end text (+ start 9) (None))
+            start)))
+
+    (define (preamble-end (text (Array Char)) (at I64)) (→ I64)
+      (cond ((>= at (array-length text)) at)
+            ((or (char-whitespace? (array-ref text at))
+                 (= (array-ref text at) (i32->char 65279)))
+             (preamble-end text (+ at 1)))
+            ((text-at? text at "<!--")
+             (match (comment-end text (+ at 4))
+               ((Some end) (preamble-end text end))
+               ((None) at)))
+            (else at)))
+
+    (define (comment-end (text (Array Char)) (at I64)) (→ (Option I64))
+      (cond ((> (+ at 3) (array-length text)) (None))
+            ((text-at? text at "-->") (Some (+ at 3)))
+            (else (comment-end text (+ at 1)))))
+
+    (define (declaration-end (text (Array Char)) (at I64) (quote (Option Char))) (→ I64)
+      (if (>= at (array-length text)) at
+          (let ((char (array-ref text at)))
+            (match quote
+              ((Some delimiter)
+               (declaration-end text (+ at 1) (if (= char delimiter) (None) quote)))
+              ((None)
+               (cond ((= char #\>) (+ at 1))
+                     ((or (= char #\") (= char #\'))
+                      (declaration-end text (+ at 1) (Some char)))
+                     (else (declaration-end text (+ at 1) (None)))))))))
+
+    ;; ---- Builds ----
+
+    ;; A script's build: its program compiled, linked and packaged into a
+    ;; generation of its own, then published by replacing the script's link
+    ;; in its workspace's build/ at once. A compile that reaches a generated
+    ;; library runs its producer first, and then compiles again. A check, for
+    ;; the language server, compiles as a build does and writes nothing.
+    ;;
+    ;; Every build, debug or release, compiles the whole program afresh into
+    ;; one module, linked with its runtime in-process (snail shell assembler).
+    ;; The compiler carries no checked code or emitted modules between builds.
+    ;;
+    ;; The compiler, assembler and linker run in this program. Node runs
+    ;; producers through `run` (snail shell process). A build that fails removes
+    ;; every generation it made, and only those, so the outputs of earlier
+    ;; builds stay published.
 
     ;; ---- Tools and modes ----
 

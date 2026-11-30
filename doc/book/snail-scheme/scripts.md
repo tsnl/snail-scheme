@@ -202,7 +202,7 @@ for now.
 
 Put the files a script publishes in a directory beside it with the same stem, for example `main.resources/maps/city.bin` beside `main.scm`. Both browser and Node builds publish `resources.json` and the same `store/` layout as linked files. The catalog maps each relative name to its full SHA-256 and byte length. Two names for the same bytes share the download and cache entry. The directory may contain regular files and subdirectories. Changes to its contents update the catalog without adding imports to the client’s Wasm.
 
-Serve the generation under any URL prefix. Keep the catalog revalidatable and give the digest URLs a long immutable cache lifetime. A Snail server can link the generation using `(snail shell project embed)` and mount its catalog with `(snail shell static-resource serve)`. A browser uses `(snail shell static-resource)` to request the catalog and acquire files. [Resource libraries](../libraries/system.md#snail-shell-static-resource)
+Serve the generation under any URL prefix. Keep the catalog revalidatable and give the digest URLs a long immutable cache lifetime. A Snail server can link the generation using `(snail shell syntax)` and mount its catalog with `(snail shell static-resource serve)`. A browser uses `(snail shell static-resource)` to request the catalog and acquire files. [Resource libraries](../libraries/system.md#snail-shell-static-resource)
 
 ### Publishing the book and demos
 

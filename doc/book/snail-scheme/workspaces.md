@@ -189,7 +189,7 @@ resources, and the files ship with it:
                   (import
                    (snail core base)
                    (snail shell project build)
-                   (snail shell project embed)
+                   (only (snail shell syntax) files-library)
                    (only (snail core io) Arguments Host-Environment Fs Host-Clock)
                    (only (snail shell process) Host-Processes))
                   (lambda ((arguments Arguments)
@@ -205,7 +205,7 @@ resources, and the files ship with it:
                                                  (Debug)))))
 ```
 
-`files-library`, in `(snail shell project embed)`, lists the generation
+`files-library`, in `(snail shell syntax)`, lists the generation
 and links each file by its absolute path (`tests/embedding/`). `link-file`
 takes a path relative to the recipe, `..` included, or an absolute one. A
 generation's `store/` contains the immutable objects. The linked bundle

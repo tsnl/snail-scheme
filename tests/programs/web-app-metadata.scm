@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell project web-app))
+ (snail shell project build))
 
 (define (check (out Standard-Output) (name String) (actual String) (expected String))
   (→ (Result Unit Io-Error))
