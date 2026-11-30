@@ -21,7 +21,7 @@
 (define (update (step I64) (message Msg)) (→ (Pair I64 (List (Fn → Msg))))
   (match message ((Next from)
                   (unless (= from step) (panic "listener captured a stale model"))
-                  (new Pair (first (+ from 1)) (second (Nil))))))
+                  (Pair (+ from 1) (Nil)))))
 
 (define (view (step I64)) (→ (Html Msg))
   (Element "div"

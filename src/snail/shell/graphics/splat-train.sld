@@ -283,9 +283,7 @@
              (c (column screen 2))
              (det (- (* a c) (* b b)))
              (safe (maximum det (scalar 1e-12))))
-        (new Pair
-          (first (concat (list (/ c safe) (negate (/ b safe)) (/ a safe)) 1))
-          (second det))))
+        (Pair (concat (list (/ c safe) (negate (/ b safe)) (/ a safe)) 1) det)))
 
     ;; Three standard deviations along the larger axis, in whole pixels.
     (define (radius (screen View) (det View)) (→ View)

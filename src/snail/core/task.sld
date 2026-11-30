@@ -58,7 +58,7 @@
     (define (dequeue (queue (Queue T))) (→ (Option (Pair T (Queue T)))) (∀ (T))
       (match queue
         ((Queue (Cons item rest) back)
-         (Some (new Pair (first item) (second (new Queue (front rest) (back back))))))
+         (Some (Pair item (new Queue (front rest) (back back)))))
         ((Queue (Nil) (Nil)) (None))
         ((Queue (Nil) back) (dequeue (new Queue (front (reverse back)) (back (Nil)))))))
 
@@ -275,12 +275,12 @@
     (define (holding (ticket I64) (waiters (List Waiter)))
       (→ (Pair (Option Waiter) (List Waiter)))
       (match waiters
-        ((Nil) (new Pair (first (None)) (second (Nil))))
+        ((Nil) (Pair (None) (Nil)))
         ((Cons first rest)
          (if (member? ticket (● first tickets))
-             (new Pair (first (Some first)) (second rest))
+             (Pair (Some first) rest)
              (match (holding ticket rest)
-               ((Pair found others) (new Pair (first found) (second (Cons first others)))))))))
+               ((Pair found others) (Pair found (Cons first others))))))))
 
     ;; Closing is idempotent. It forgets every stopped task, which nothing
     ;; then finishes, and a late wake sees closed.

@@ -24,7 +24,7 @@
 
     (define (placements (node Scene-Node) (world Mat4x4f)) (→ (List (Pair String Mat4x4f)))
       (match node
-        ((Model-Node asset) (list (new Pair (first asset) (second world))))
+        ((Model-Node asset) (list (Pair asset world)))
         ((Group-Node local children)
          (let ((parent (matrix-product world local)))
            (concatenate (map (lambda (child) (placements child parent)) children))))))

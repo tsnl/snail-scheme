@@ -137,9 +137,7 @@
      2
      1)
     ((● gpu submit) (list ((● gpu finish) encoder)))
-    (new Pair
-      (first ((● gpu read-buffer) readback 0 16))
-      (second ((● gpu read-buffer) readback 1024 8)))))
+    (Pair ((● gpu read-buffer) readback 0 16) ((● gpu read-buffer) readback 1024 8))))
 
 ;; The two texels composed into an atlas with red swapped for blue: blue
 ;; on the left, green on the right.
@@ -157,7 +155,7 @@
                       (from (new Rect (x 0) (y 0) (width 2) (height 1)))
                       (x 0)
                       (y 0)
-                      (swaps (list (new Pair (first 16711680) (second 255))))))))))
+                      (swaps (list (Pair 16711680 255)))))))))
 
 ;; The picture as a PNG data URL, read back from the atlas.
 (define (picture-url (gpu Gpu)) (→ String)

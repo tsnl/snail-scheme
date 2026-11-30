@@ -90,7 +90,7 @@
       (let ((errors (ann (make-mailbox) (Mailbox String))))
         (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
         (let ((stdout (output-text child (Stdout))))
-          (new Pair (first stdout) (second (mailbox-receive errors))))))
+          (Pair stdout (mailbox-receive errors)))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))

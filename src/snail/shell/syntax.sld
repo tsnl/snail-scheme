@@ -65,7 +65,7 @@
     ;; (snail shell resource):
     ;;
     ;;   (define name (→ (List (Pair String Resource)))
-    ;;     (list (new Pair (first "PATH") (second (link-file "FILE"))) ...))
+    ;;     (list (Pair "PATH" (link-file "FILE")) ...))
 
     (define (linked-files (name String) (files (List (Pair String String)))) (→ Syntax)
       (form "define"
@@ -77,13 +77,10 @@
                                                       (Symbol-Syntax "Resource")))))))
                   (form "list"
                         (map (lambda (file)
-                               (form "new"
-                                     (list (Symbol-Syntax "Pair")
-                                           (form "first" (list (String-Syntax (● file first))))
-                                           (form "second"
-                                                 (list (form "link-file"
-                                                             (list
-                                                              (String-Syntax (● file second)))))))))
+                               (form "Pair"
+                                     (list (String-Syntax (● file first))
+                                           (form "link-file"
+                                                 (list (String-Syntax (● file second)))))))
                              files)))))
 
     ;; ---- Encoding ----

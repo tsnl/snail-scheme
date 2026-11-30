@@ -353,13 +353,13 @@
     (define (queued (world World)) (→ (List (Pair Owner Work)))
       (insertion-sort (lambda (a b) (< (● (● a second) order) (● (● b second) order)))
                       (append (match (● (● world hub) work)
-                                ((Some work) (list (new Pair (first (Of-Hub)) (second work))))
+                                ((Some work) (list (Pair (Of-Hub) work)))
                                 ((None) (Nil)))
                               (filter-map (lambda (b)
                                             (match (● b work)
                                               ((Some work)
                                                (Some
-                                                (new Pair (first (Of-Building b)) (second work))))
+                                                (Pair (Of-Building b) work)))
                                               ((None) (None))))
                                           (● world buildings)))))
 

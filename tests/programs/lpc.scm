@@ -40,7 +40,7 @@
     ((None) "refused")))
 
 (define (same-fingerprint? (a (Option Character)) (b (Option Character))) (→ Bool)
-  (match (new Pair (first a) (second b))
+  (match (Pair a b)
     ((Pair (Some one) (Some other)) (= (fingerprint one) (fingerprint other)))
     (_ #f)))
 
@@ -226,31 +226,12 @@
                                                                                               (●
                                                                                                facing
                                                                                                second))))
-                                                                                  (list (new Pair
-                                                                                          (first
-                                                                                           0.0)
-                                                                                          (second
-                                                                                           -1.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           1.0)
-                                                                                          (second
-                                                                                           0.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           0.0)
-                                                                                          (second
-                                                                                           1.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           -1.0)
-                                                                                          (second
-                                                                                           0.0))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           0.7)
-                                                                                          (second
-                                                                                           -0.8))))
+                                                                                  (list
+                                                                                   (Pair 0.0 -1.0)
+                                                                                   (Pair 1.0 0.0)
+                                                                                   (Pair 0.0 1.0)
+                                                                                   (Pair -1.0 0.0)
+                                                                                   (Pair 0.7 -0.8)))
                                                                              " "))))
                                                             (_ (write-line out
                                                                            (string-append

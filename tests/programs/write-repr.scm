@@ -65,7 +65,7 @@
                 (_ (line out (list (Some "hello") (None))))
                 (_ (line out (ann (Ok "success") (Result String I64))))
                 (_ (line out (ann (Err "failure") (Result I64 String))))
-                (_ (line out (new Pair (first "key") (second (Some "value")))))
+                (_ (line out (Pair "key" (Some "value"))))
                 (_ (line out (list->array (list "a" "b\tc"))))
                 (_ (line out (list->array (ann (Nil) (List String)))))
                 (_ (line out (Rock)))

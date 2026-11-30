@@ -46,8 +46,8 @@
                                 (● p root))))
                 (expect-text (first-line (● ran stdout)) (● mode second)
                              "the chosen build mode reaches imported libraries")))
-            (list (new Pair (first (Nil)) (second "#t"))
-                  (new Pair (first (list "--release")) (second "#f")))))
+            (list (Pair (Nil) "#t")
+                  (Pair (list "--release") "#f"))))
 
 (define (lay-out! (p Project)) (→ Unit)
   (let ((c (● p c)))

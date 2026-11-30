@@ -360,10 +360,9 @@
     ;; How many vertices and indices the placed primitives have in all.
     (define (placed-counts (gltf Gltf)) (→ (Pair I64 I64))
       (fold-left (lambda (counts placed)
-                   (new Pair
-                     (first (+ (● counts first) (● placed primitive positions count)))
-                     (second (+ (● counts second) (index-count (● placed primitive))))))
-                 (new Pair (first 0) (second 0))
+                   (Pair (+ (● counts first) (● placed primitive positions count))
+                         (+ (● counts second) (index-count (● placed primitive)))))
+                 (Pair 0 0)
                  (● gltf placed)))
 
     (define (index-count (primitive Primitive)) (→ I64)
@@ -376,15 +375,11 @@
     (define (unpacks-of (gltf Gltf)) (→ (List Unpack))
       (reverse (● (fold-left (lambda (state placed)
                                (let ((at (● state first)))
-                                 (new Pair
-                                   (first (new Pair
-                                            (first
-                                             (+ (● at first) (● placed primitive positions count)))
-                                            (second
-                                             (+ (● at second) (index-count (● placed primitive))))))
-                                   (second (Cons (unpack-of placed (● at first) (● at second))
-                                                 (● state second))))))
-                             (new Pair (first (new Pair (first 0) (second 0))) (second (Nil)))
+                                 (Pair (Pair (+ (● at first) (● placed primitive positions count))
+                                             (+ (● at second) (index-count (● placed primitive))))
+                                       (Cons (unpack-of placed (● at first) (● at second))
+                                             (● state second)))))
+                             (Pair (Pair 0 0) (Nil))
                              (● gltf placed))
                   second)))
 
@@ -469,7 +464,7 @@
                     (quotient (● counts second) 3))
         ((● gpu destroy) (Buffer-Object data))
         ((● gpu destroy) (Buffer-Object unpacks))
-        (new Pair (first vertices) (second indices))))
+        (Pair vertices indices)))
 
     ;; A write's size is a multiple of 4.
     (define (padded-bytes (bytes Bytes)) (→ Bytes)

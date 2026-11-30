@@ -1081,7 +1081,7 @@
                              (name "values")
                              (shape (shape-of (list-ref args 1)))
                              (etype (Unsigned)))))))
-        (new Pair (first (node-view n "keys")) (second (node-view n "values")))))
+        (Pair (node-view n "keys") (node-view n "values"))))
 
     ;; Each u32 number replaced by the sum of those before it.
     (define (exclusive-scan (a View)) (→ View)
@@ -1144,7 +1144,7 @@
     ;; Every node the roots depend on, each after its arguments, once.
 
     (define (toposort (roots (List View))) (→ (List Node))
-      (reverse (● (fold-left visit (new Pair (first (Nil)) (second (empty-table))) roots) first)))
+      (reverse (● (fold-left visit (Pair (Nil) (empty-table)) roots) first)))
 
     (define (visit (seen (Pair (List Node) (Table Bool))) (view View))
       (→ (Pair (List Node) (Table Bool)))
@@ -1152,10 +1152,8 @@
         (if (table-contains? (● seen second) (● n key))
             seen
             (let ((after (fold-left visit
-                                    (new Pair
-                                      (first (● seen first))
-                                      (second (table-set (● seen second) (● n key) #t)))
+                                    (Pair (● seen first) (table-set (● seen second) (● n key) #t))
                                     (● n args))))
-              (new Pair (first (Cons n (● after first))) (second (● after second)))))))
+              (Pair (Cons n (● after first)) (● after second))))))
 
     ))

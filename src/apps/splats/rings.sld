@@ -57,7 +57,7 @@
     ;; The three rings, ring k on row k.
     (define (rings) (→ Cloud)
       (let ((placed (concatenate (map (lambda (row)
-                                        (map (lambda (index) (new Pair (first index) (second row)))
+                                        (map (lambda (index) (Pair index row))
                                              (iota ring-size)))
                                       (iota 3)))))
         (pack-cloud (map (lambda (at) (ring-gaussian (● at first) (i64->i32 (● at second)))) placed)

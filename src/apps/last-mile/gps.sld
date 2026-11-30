@@ -39,7 +39,7 @@
                                   (if (< d best)
                                       (loop (Cons b bs) d rest)
                                       (loop (Cons b bs) best out))))
-          (_ (new Pair (first best) (second out))))))
+          (_ (Pair best out)))))
     (define (navigate! (gps Gps) (r Roads) (p XZ) (target Destination) (tick I64)) (→ Unit)
       (let* ((goal (● target point)) (old (● gps target))
              (changed (or (< tick (● gps last-tick)) (not (= (● target dispatch) (● old dispatch)))

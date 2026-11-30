@@ -21,8 +21,8 @@
         (Json-String "quote \" backslash \\ tab\tend λ 😀")
         (Json-String (list->string (list (integer->char 55296) (integer->char 31))))
         (Json-Array (list (Json-Integer 1) (Json-Array (Nil)) (Json-Object (Nil))))
-        (Json-Object (list (new Pair (first "a") (second (Json-Bool #t)))
-                           (new Pair (first "a") (second (Json-Bool #f)))))))
+        (Json-Object (list (Pair "a" (Json-Bool #t))
+                           (Pair "a" (Json-Bool #f))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (unless (and (match (string->json-values " {} {\"x\":\"} {\"}[]  ")

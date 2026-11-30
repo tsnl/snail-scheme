@@ -7,6 +7,4 @@
                    (snail shell graphics wgsl))
                   (lambda ((resources Resources))
                     (shader-library resources (list "apps" "train" "shaders")
-                                    (list (new Pair
-                                            (first "present-shader")
-                                            (second (link-file "present.wgsl.scm")))))))
+                                    (list (Pair "present-shader" (link-file "present.wgsl.scm"))))))

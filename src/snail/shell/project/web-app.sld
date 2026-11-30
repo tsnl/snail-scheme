@@ -21,25 +21,21 @@
     (define (web-app-manifest (name String)) (→ Json)
       (Json-Object
        (append (map (lambda (field)
-                      (new Pair (first (● field first)) (second (Json-String (● field second)))))
-                    (list (new Pair (first "name") (second name))
-                          (new Pair (first "short_name") (second name))
-                          (new Pair (first "start_url") (second "./"))
-                          (new Pair (first "scope") (second "./"))
-                          (new Pair (first "display") (second "standalone"))
-                          (new Pair (first "background_color") (second "#24282f"))
-                          (new Pair (first "theme_color") (second "#24282f"))))
-               (list (new Pair (first "icons") (second (Json-Array (map icon (list 192 512)))))))))
+                      (Pair (● field first) (Json-String (● field second))))
+                    (list (Pair "name" name)
+                          (Pair "short_name" name)
+                          (Pair "start_url" "./")
+                          (Pair "scope" "./")
+                          (Pair "display" "standalone")
+                          (Pair "background_color" "#24282f")
+                          (Pair "theme_color" "#24282f")))
+               (list (Pair "icons" (Json-Array (map icon (list 192 512))))))))
 
     (define (icon (size I64)) (→ Json)
       (Json-Object
-       (list (new Pair
-               (first "src")
-               (second (Json-String (string-append "./snail-icon-" (show size) ".png"))))
-             (new Pair
-               (first "sizes")
-               (second (Json-String (string-append (show size) "x" (show size)))))
-             (new Pair (first "type") (second (Json-String "image/png"))))))
+       (list (Pair "src" (Json-String (string-append "./snail-icon-" (show size) ".png")))
+             (Pair "sizes" (Json-String (string-append (show size) "x" (show size))))
+             (Pair "type" (Json-String "image/png")))))
 
     ;; ---- Page metadata ----
 
@@ -70,13 +66,13 @@
     (define (metadata-text (item Page-Metadata)) (→ String)
       (match item
         ((Web-Manifest url)
-         (element-start "link" (list (new Pair (first "id") (second "snail-web-app"))
-                                     (new Pair (first "rel") (second "manifest"))
-                                     (new Pair (first "href") (second url)))))
+         (element-start "link" (list (Pair "id" "snail-web-app")
+                                     (Pair "rel" "manifest")
+                                     (Pair "href" url))))
         ((Module-Map url)
          (element-start "meta"
-                        (list (new Pair (first "name") (second "snail-modules"))
-                              (new Pair (first "content") (second url)))))))
+                        (list (Pair "name" "snail-modules")
+                              (Pair "content" url))))))
 
     ;; Keep user HTML byte-for-byte around one parsed insertion boundary.
     ;; Existing head attributes stay on their element. Missing heads are
@@ -110,8 +106,8 @@
              (html (tag-after text before "html"))
              (at (preamble-end text (match html ((Some end) end) ((None) before)))))
         (match (tag-after text at "head")
-          ((Some end) (new Pair (first end) (second #t)))
-          ((None) (new Pair (first at) (second #f))))))
+          ((Some end) (Pair end #t))
+          ((None) (Pair at #f)))))
 
     ;; Tag and doctype names are ASCII, so only ASCII letters are lowered.
 

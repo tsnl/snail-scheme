@@ -61,17 +61,11 @@
 
     (define (cloud-values (splats (List Splat))) (→ (List (Pair String (Array F64))))
       (let ((each (lambda (f) (list->array (concatenate (map f splats))))))
-        (list (new Pair (first "means") (second (each (lambda (s) (list (● s x) (● s y) (● s z))))))
-              (new Pair
-                (first "scales")
-                (second (each (lambda (s) (list (● s scale) (* 1.2 (● s scale)) (● s scale))))))
-              (new Pair
-                (first "rotations")
-                (second (each (lambda (s) (list 0.1 (* 0.5 (● s x)) 0.05 1.0)))))
-              (new Pair (first "opacities") (second (each (lambda (s) (list (● s logit))))))
-              (new Pair
-                (first "dc")
-                (second (each (lambda (s) (list (● s red) 0.2 (- 0.0 (● s red)))))))
+        (list (Pair "means" (each (lambda (s) (list (● s x) (● s y) (● s z)))))
+              (Pair "scales" (each (lambda (s) (list (● s scale) (* 1.2 (● s scale)) (● s scale)))))
+              (Pair "rotations" (each (lambda (s) (list 0.1 (* 0.5 (● s x)) 0.05 1.0))))
+              (Pair "opacities" (each (lambda (s) (list (● s logit)))))
+              (Pair "dc" (each (lambda (s) (list (● s red) 0.2 (- 0.0 (● s red))))))
               (harmonics "degree1" each 3 0.0)
               (harmonics "degree2" each 5 9.0)
               (harmonics "degree3" each 7 24.0))))
@@ -83,11 +77,9 @@
                        (count I64)
                        (from F64))
       (→ (Pair String (Array F64)))
-      (new Pair
-        (first name)
-        (second (each (lambda (s)
-                        (map (lambda (k) (* 0.05 (sin (+ (+ k from) (● s x)))))
-                             (iota-f (* 3 count))))))))
+      (Pair name (each (lambda (s)
+                         (map (lambda (k) (* 0.05 (sin (+ (+ k from) (● s x)))))
+                              (iota-f (* 3 count)))))))
 
     (define (iota-f (count I64)) (→ (List F64)) (map i64->f64 (iota count)))
 
@@ -148,16 +140,14 @@
              (image (● (render cloud (camera-param) sensor purpose) image))
              (program (lower gpu "forward" (list image) (Nil))))
         (written gpu program
-                 (list (new Pair (first "means") (second (list->array (list 0.0 0.0 4.0))))
-                       (new Pair
-                         (first "scales")
-                         (second (list->array (list (log 0.2) (log 0.2) (log 0.2)))))
-                       (new Pair (first "rotations") (second (list->array (list 0.0 0.0 0.0 1.0))))
-                       (new Pair (first "opacities") (second (list->array (list 0.0))))
-                       (new Pair (first "dc") (second (list->array (list 1.0 0.0 -1.0))))
-                       (new Pair (first "degree1") (second (array-generate 9 (lambda (_) 0.0))))
-                       (new Pair (first "degree2") (second (array-generate 15 (lambda (_) 0.0))))
-                       (new Pair (first "degree3") (second (array-generate 21 (lambda (_) 0.0)))))
+                 (list (Pair "means" (list->array (list 0.0 0.0 4.0)))
+                       (Pair "scales" (list->array (list (log 0.2) (log 0.2) (log 0.2))))
+                       (Pair "rotations" (list->array (list 0.0 0.0 0.0 1.0)))
+                       (Pair "opacities" (list->array (list 0.0)))
+                       (Pair "dc" (list->array (list 1.0 0.0 -1.0)))
+                       (Pair "degree1" (array-generate 9 (lambda (_) 0.0)))
+                       (Pair "degree2" (array-generate 15 (lambda (_) 0.0)))
+                       (Pair "degree3" (array-generate 21 (lambda (_) 0.0))))
                  (list 1.0))
         (run-program gpu program)
         (let* ((pixels (bytes->values (read-sink gpu program 0) (Float)))
@@ -390,8 +380,8 @@
     ;; Leave a fourth gaussian uninitialized as a growing cloud does.
     (define (with-spare-row (pair (Pair String (Array F64)))) (→ (Pair String (Array F64)))
       (let ((values (● pair second)))
-        (new Pair (first (● pair first))
-             (second (array-append values (make-array (quotient (array-length values) 3) 0.0))))))
+        (Pair (● pair first)
+              (array-append values (make-array (quotient (array-length values) 3) 0.0)))))
 
     (define (spare-row-zero? (gpu Gpu) (program Program) (name String)) (→ Bool)
       (let* ((values (bytes->values (read-param gpu program name) (Float)))

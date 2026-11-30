@@ -202,12 +202,11 @@
              (version (● batch version))
              (shapes (filter (lambda (pair) (not (null? (● pair second))))
                              (map (lambda (shape)
-                                    (new Pair
-                                      (first (mesh-index shape))
-                                      (second (filter (lambda (it)
-                                                        (= (mesh-index (● it item mesh))
-                                                           (mesh-index shape)))
-                                                      items))))
+                                    (Pair (mesh-index shape) (filter (lambda (it)
+                                                                       (= (mesh-index
+                                                                           (● it item mesh))
+                                                                          (mesh-index shape)))
+                                                                     items)))
                                   all-meshes))))))))
 
     ;; ---- The palette ----
@@ -294,9 +293,9 @@
                 ((Some s) (and (= (● s first first) background) (= (● s first second) ambient)))
                 ((None) #f))
         (match (● d sky) ((Some s) (api:dispose! r (● s second))) ((None) (unit)))
-        (set! (● d sky) (Some (new Pair (first (new Pair (first background) (second ambient)))
-                                   (second
-                                    (api:create-sky! r "sky" (sky-bytes background ambient))))))))
+        (set! (● d sky)
+              (Some (Pair (Pair background ambient)
+                          (api:create-sky! r "sky" (sky-bytes background ambient)))))))
     ;; The sun's strength is its color's; a matte surface facing it takes
     ;; that much of its own color, as π times the irradiance gives.
     (define (sunlight (light Light)) (→ api:Shining)

@@ -274,6 +274,6 @@
                       ((Err (Transport-Failure error)) (string=? (● error code) "EIO"))
                       (_ #f)))
             (assert (= (● state ended) 2))))
-        (list (new Pair (first 0) (second 100)) (new Pair (first 100) (second 0))))
+        (list (Pair 0 100) (Pair 100 0)))
        (ok-or-panic (write-line out "transport failures and no progress close")))))
   (Ok (unit)))

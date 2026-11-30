@@ -46,9 +46,7 @@
     ;; The names of a param's first and second moments under `prefix`.
     (define (moment-names (prefix String) (param View)) (→ (Pair String String))
       (let ((name (param-name param)))
-        (new Pair
-          (first (string-append prefix "/m/" name))
-          (second (string-append prefix "/v/" name)))))
+        (Pair (string-append prefix "/m/" name) (string-append prefix "/v/" name))))
 
     (define (param-name (view View)) (→ String)
       (match (● view node kind)
@@ -64,7 +62,7 @@
              (b2 (● settings beta2))
              (correction (/ (sqrt (- (scalar 1.0) (power (scalar b2) t)))
                             (- (scalar 1.0) (power (scalar b1) t)))))
-        (Cons (new Pair (first step) (second t))
+        (Cons (Pair step t)
               (concatenate
                (map (lambda (each) (param-updates prefix settings correction each)) trained)))))
 
@@ -81,8 +79,8 @@
              (v2 (+ (* (scalar b2) v) (* (scalar (- 1.0 b2)) (square g))))
              (step
               (/ (* (* (● each rate) correction) m2) (+ (sqrt v2) (scalar (● settings epsilon))))))
-        (list (new Pair (first m) (second m2))
-              (new Pair (first v) (second v2))
-              (new Pair (first p) (second (- p step))))))
+        (list (Pair m m2)
+              (Pair v v2)
+              (Pair p (- p step)))))
 
     ))

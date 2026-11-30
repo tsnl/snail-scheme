@@ -516,9 +516,9 @@
     ;; instance as the GC program.
     (define runtime-features
       (→ (List (Pair String String)))
-      (list (new Pair (first "snail.shell.game.chassis") (second "rapier"))
-            (new Pair (first "snail.shell.text") (second "unicode"))
-            (new Pair (first "snail.shell.assembler") (second "assembler"))))
+      (list (Pair "snail.shell.game.chassis" "rapier")
+            (Pair "snail.shell.text" "unicode")
+            (Pair "snail.shell.assembler" "assembler")))
 
     ;; The plain and assembler-only runtimes are built with the command
     ;; line; any other set of features is built here, once, in a Cargo
@@ -663,9 +663,9 @@
     (define (catalog-member (root String) (file Linked-File)) (→ (Pair String Json))
       (let* ((path (● file path))
              (name (substring path (+ (string-length root) 1) (string-length path)))
-             (digest (new Pair (first "sha256") (second (Json-String (● file digest)))))
-             (size (new Pair (first "size") (second (Json-Integer (● file size))))))
-        (new Pair (first name) (second (Json-Object (list digest size))))))
+             (digest (Pair "sha256" (Json-String (● file digest))))
+             (size (Pair "size" (Json-Integer (● file size)))))
+        (Pair name (Json-Object (list digest size)))))
 
     (define (catalog-files (fs Fs) (known (Table Linked-File)) (directory String))
       (→ (List Linked-File))
@@ -945,27 +945,19 @@
     (define (node-manifest (fs Fs) (root String) (name String) (libraries (List String))) (→ Json)
       (let ((command (base-name name)))
         (Json-Object
-         (append (list (new Pair (first "name") (second (Json-String command)))
-                       (new Pair (first "private") (second (Json-Bool #t)))
-                       (new Pair
-                         (first "scripts")
-                         (second (Json-Object (list (new Pair
-                                                      (first "start")
-                                                      (second (Json-String "node main.mjs")))))))
-                       (new Pair
-                         (first "bin")
-                         (second (Json-Object (list (new Pair
-                                                      (first command)
-                                                      (second (Json-String "main.mjs"))))))))
+         (append (list (Pair "name" (Json-String command))
+                       (Pair "private" (Json-Bool #t))
+                       (Pair "scripts"
+                             (Json-Object (list (Pair "start" (Json-String "node main.mjs")))))
+                       (Pair "bin" (Json-Object (list (Pair command (Json-String "main.mjs"))))))
                  (if (member? "snail.runtime.gpu" libraries)
-                     (list (new Pair
-                             (first "dependencies")
-                             (second (Json-Object (map (lambda (package)
-                                                         (new Pair
-                                                           (first package)
-                                                           (second
-                                                            (pinned-version fs root package))))
-                                                       (list "webgpu" "@napi-rs/canvas"))))))
+                     (list (Pair "dependencies" (Json-Object (map (lambda (package)
+                                                                    (Pair package
+                                                                          (pinned-version fs
+                                                                                          root
+                                                                                          package)))
+                                                                  (list "webgpu"
+                                                                        "@napi-rs/canvas")))))
                      (Nil))))))
 
     ;; The version of `package` the repository's package.json pins, which
@@ -1202,7 +1194,7 @@
         ((Err _) (None))))
 
     (define (kind-is? (fs Fs) (path String) (kind File-Kind)) (→ Bool)
-      (match (new Pair (first (status-kind fs path)) (second kind))
+      (match (Pair (status-kind fs path) kind)
         ((Pair (Some (Regular-File)) (Regular-File)) #t)
         ((Pair (Some (Directory)) (Directory)) #t)
         ((Pair (Some (Symbolic-Link)) (Symbolic-Link)) #t)

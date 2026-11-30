@@ -44,8 +44,8 @@
                                                (label "diagonal")))))
                 (_ (write-line out (● (new Tag (label "heavy") (weight 9)) label)))
                 (_ (write-line out (show (● (new Tag (label "heavy") (weight 9)) weight))))
-                (_ (write-line out (labelled (new Pair (first 1) (second "t")))))
-                (_ (write-line out (labelled (new Pair (first #t) (second "s")))))
+                (_ (write-line out (labelled (Pair 1 "t"))))
+                (_ (write-line out (labelled (Pair #t "s"))))
                 ;; A lambda can use a projection as a higher-order selector.
                 (_ (write-line out
                                (string-join (map show
@@ -73,6 +73,6 @@
                                             ;; Instantiating a nominal record substitutes its field types.
                                             (_ (write-line out
                                                            (show
-                                                            (● (new Pair (first 7) (second "seven"))
+                                                            (● (Pair 7 "seven")
                                                                first)))))
-    (write-line out (● (new Pair (first 7) (second "seven")) second))))
+    (write-line out (● (Pair 7 "seven") second))))

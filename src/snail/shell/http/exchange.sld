@@ -80,7 +80,7 @@
     (define (scan-head (bytes Bytes) (state I32)) (→ (Pair I64 I32))
       (let loop ((index 0) (state state))
         (if (or (= state 4) (= index (array-length bytes)))
-            (new Pair (first index) (second state))
+            (Pair index state)
             (loop (+ index 1) (delimiter-step state (array-ref bytes index))))))
 
     (define (parsed-prefix (reversed (List Bytes)) (prefix Bytes))

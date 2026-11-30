@@ -94,7 +94,7 @@
                       (from (new Rect (x 0) (y 0) (width 2) (height 1)))
                       (x 0)
                       (y 0)
-                      (swaps (list (new Pair (first 16711680) (second 255))))))))))
+                      (swaps (list (Pair 16711680 255)))))))))
 
 (define (slots (atlas Atlas) (keys (List I32))) (→ String)
   (string-join (map (lambda (key)

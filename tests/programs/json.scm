@@ -64,94 +64,61 @@
                                                                                      (Json-Object
                                                                                       (Nil))))
                                                                                    (Json-Object
-                                                                                    (list (new Pair
-                                                                                            (first
-                                                                                             "b")
-                                                                                            (second
-                                                                                             (Json-Integer
-                                                                                              1)))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "a")
-                                                                                            (second
-                                                                                             (Json-Array
-                                                                                              (list
-                                                                                               (Json-Bool
-                                                                                                #t)
-                                                                                               (Json-Null)))))))
+                                                                                    (list (Pair "b"
+                                                                                                (Json-Integer
+                                                                                                 1))
+                                                                                          (Pair "a"
+                                                                                                (Json-Array
+                                                                                                 (list
+                                                                                                  (Json-Bool
+                                                                                                   #t)
+                                                                                                  (Json-Null))))))
                                                                                    (Json-Object
-                                                                                    (list (new Pair
-                                                                                            (first
-                                                                                             "k\"\n")
-                                                                                            (second
-                                                                                             (Json-String
-                                                                                              "v")))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "")
-                                                                                            (second
-                                                                                             (Json-String
-                                                                                              "empty name")))))
+                                                                                    (list
+                                                                                     (Pair "k\"\n"
+                                                                                           (Json-String
+                                                                                            "v"))
+                                                                                     (Pair ""
+                                                                                           (Json-String
+                                                                                            "empty name"))))
                                                                                    (Json-Object
-                                                                                    (list (new Pair
-                                                                                            (first
-                                                                                             "phase")
-                                                                                            (second
-                                                                                             (Json-String
-                                                                                              "failed")))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "id")
-                                                                                            (second
-                                                                                             (Json-Integer
-                                                                                              3)))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "diagnostics")
-                                                                                            (second
-                                                                                             (Json-Array
-                                                                                              (list
-                                                                                               (Json-Object
-                                                                                                (list
-                                                                                                 (new Pair
-                                                                                                   (first
-                                                                                                    "message")
-                                                                                                   (second
-                                                                                                    (Json-String
-                                                                                                     "unbound name: x")))
-                                                                                                 (new Pair
-                                                                                                   (first
-                                                                                                    "line")
-                                                                                                   (second
-                                                                                                    (Json-Integer
-                                                                                                     12)))))))))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "published")
-                                                                                            (second
-                                                                                             (Json-Null)))
-                                                                                          (new Pair
-                                                                                            (first
-                                                                                             "runs")
-                                                                                            (second
-                                                                                             (Json-Array
-                                                                                              (Nil)))))))))
+                                                                                    (list
+                                                                                     (Pair "phase"
+                                                                                           (Json-String
+                                                                                            "failed"))
+                                                                                     (Pair "id"
+                                                                                           (Json-Integer
+                                                                                            3))
+                                                                                     (Pair
+                                                                                      "diagnostics"
+                                                                                      (Json-Array
+                                                                                       (list
+                                                                                        (Json-Object
+                                                                                         (list
+                                                                                          (Pair
+                                                                                           "message"
+                                                                                           (Json-String
+                                                                                            "unbound name: x"))
+                                                                                          (Pair
+                                                                                           "line"
+                                                                                           (Json-Integer
+                                                                                            12)))))))
+                                                                                     (Pair
+                                                                                      "published"
+                                                                                      (Json-Null))
+                                                                                     (Pair "runs"
+                                                                                           (Json-Array
+                                                                                            (Nil))))))))
                 (_ (let ((text (json->string (Json-String (long-text)))))
                      (result-let* ((_ (write-line out (show (string-length text)))))
                        (write-line out (substring text 0 70))))) (_ (write-line out
                                                                                 (json->string
                                                                                  (Json-Object
-                                                                                  (list (new Pair
-                                                                                          (first
-                                                                                           "a")
-                                                                                          (second
-                                                                                           (Json-Integer
-                                                                                            1)))
-                                                                                        (new Pair
-                                                                                          (first
-                                                                                           "a")
-                                                                                          (second
-                                                                                           (Json-Integer
-                                                                                            2))))))))
+                                                                                  (list (Pair "a"
+                                                                                              (Json-Integer
+                                                                                               1))
+                                                                                        (Pair "a"
+                                                                                              (Json-Integer
+                                                                                               2)))))))
                        (_ (write-line out (json->string (Json-Integer 9223372036854775807)))))
     (write-line out (json->string (Json-Integer -9223372036854775808)))))

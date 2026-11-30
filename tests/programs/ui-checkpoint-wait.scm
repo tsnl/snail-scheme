@@ -19,10 +19,8 @@
 (define (update (model Model) (message Msg)) (→ (Pair Model (List (Fn → Msg))))
   (match message
     ((Start)
-     (new Pair
-       (first (new Model (text "working")))
-       (second (list (lambda () (yield) (Finished "finished"))))))
-    ((Finished text) (new Pair (first (new Model (text text))) (second (Nil))))))
+     (Pair (new Model (text "working")) (list (lambda () (yield) (Finished "finished")))))
+    ((Finished text) (Pair (new Model (text text)) (Nil)))))
 
 (define (view (model Model)) (→ (Html Msg))
   (Element "p" (Nil) (list (Text (● model text)))))

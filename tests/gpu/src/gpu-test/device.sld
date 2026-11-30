@@ -451,10 +451,10 @@
                                             (+ (* 256 (● texel second)) (* 4 (● texel first)))
                                             (+ (* 256 (● texel second))
                                                (* 4 (+ (● texel first) 1)))))
-                                (list (new Pair (first 4) (second 8))
-                                      (new Pair (first 8) (second 8))
-                                      (new Pair (first 12) (second 8))
-                                      (new Pair (first 8) (second 4)))))))
+                                (list (Pair 4 8)
+                                      (Pair 8 8)
+                                      (Pair 12 8)
+                                      (Pair 8 4))))))
 
     (define (three-splats (gpu Gpu)) (→ Splats)
       ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
@@ -474,7 +474,7 @@
     (define (posed-frames (gpu Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
       (let ((level (draw)))
         (write-transforms gpu splats (list quarter-turn))
-        (new Pair (first level) (second (draw)))))
+        (Pair level (draw))))
 
     (define (splat-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
       (let ((splats (three-splats gpu))

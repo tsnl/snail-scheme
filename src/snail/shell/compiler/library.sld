@@ -144,8 +144,8 @@
     (define (recipe-lambda (expression Syntax)) (→ (Pair (List Syntax) (List Syntax)))
       (match expression
         ((Form (Cons (Ident "lambda" _ _) (Cons (Form params _) body)) _)
-         (new Pair (first params) (second body)))
-        (_ (new Pair (first (Nil)) (second (list expression))))))
+         (Pair params body))
+        (_ (Pair (Nil) (list expression)))))
 
     ;; ---- Sections ----
 
@@ -158,7 +158,7 @@
         ((Form (Cons (Ident "cond-expand" _ _) clauses) _) (cond-expand-sections clauses))
         ((Form (Cons (Ident kind _ _) items) loc)
          (if (member? kind (list "import" "export" "begin"))
-             (list (new Pair (first kind) (second items)))
+             (list (Pair kind items))
              (compile-error loc "expected import, export, begin or cond-expand")))
         (_
          (compile-error (syntax-loc declaration) "expected import, export, begin or cond-expand"))))

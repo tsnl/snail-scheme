@@ -94,13 +94,11 @@
       (let ((spec (if (null? types)
                       name
                       (string-append name "<" (string-join (map spec-key types) ",") ">"))))
-        (new Pair
-          (first spec)
-          (second (if (table-contains? (● state types) spec)
-                      state
-                      (reserve state
-                               (new Recipe (name spec) (source name) (types types)
-                                    (evidence evidence))))))))
+        (Pair spec (if (table-contains? (● state types) spec)
+                       state
+                       (reserve state
+                                (new Recipe (name spec) (source name) (types types)
+                                     (evidence evidence)))))))
 
     ;; Reserving a name is what adds its copy to the worklist.
 
@@ -134,7 +132,7 @@
                                                (definition state (● recipe source)))))
                       (loop state
                             (Cons (new Definition (name (● recipe name)) (value value)) items))))
-          ((Nil) (new Pair (first (reverse items)) (second state))))))
+          ((Nil) (Pair (reverse items) state)))))
 
     ;; ---- Copying ----
 
@@ -161,17 +159,16 @@
 
     (define (copy-expr (state State) (inst Instantiation) (expr Expr)) (→ (Pair Expr State))
       (threading state ((copied (copy-term inst (● expr term))))
-                 (new Pair
-                   (first
-                    (new Expr (term copied) (type (ground inst (● expr type))) (loc (● expr loc))))
-                   (second state))))
+                 (Pair
+                  (new Expr (term copied) (type (ground inst (● expr type))) (loc (● expr loc)))
+                  state)))
 
     ;; A copy requests the specializations it references, so the copies of
     ;; sibling terms are steps in the order they are written.
 
     (define (copy-term (state State) (inst Instantiation) (term Term)) (→ (Pair Term State))
       (match term
-        ((Lit value) (new Pair (first (Lit value)) (second state)))
+        ((Lit value) (Pair (Lit value) state))
         ((Var name types evidence)
          (reference state
                     name
@@ -180,43 +177,41 @@
         ((Lambda params body)
          (threading state
                     ((body (copy-expr inst body)))
-                    (new Pair (first (Lambda params body)) (second state))))
+                    (Pair (Lambda params body) state)))
         ((App callee args)
          (threading state
                     ((callee (copy-expr inst callee))
                      (args (each (lambda (state arg) (copy-expr state inst arg)) args)))
-                    (new Pair (first (App callee args)) (second state))))
+                    (Pair (App callee args) state)))
         ((If test consequent alternative)
          (threading state ((test (copy-expr inst test))
                            (consequent (copy-expr inst consequent))
                            (alternative (copy-expr inst alternative)))
-                    (new Pair (first (If test consequent alternative)) (second state))))
+                    (Pair (If test consequent alternative) state)))
         ((Yield-Let _ _ _) (panic "internal error: yield point before preparation"))
         ((Let name value body)
          (threading state ((value (copy-expr inst value)) (body (copy-expr inst body)))
-                    (new Pair (first (Let name value body)) (second state))))
+                    (Pair (Let name value body) state)))
         ((Seq first rest)
          (threading state ((first (copy-expr inst first)) (rest (copy-expr inst rest)))
-                    (new Pair (first (Seq first rest)) (second state))))
+                    (Pair (Seq first rest) state)))
         ((Match scrutinee clauses)
          (threading state ((scrutinee (copy-expr inst scrutinee))
                            (clauses (each (lambda (state clause) (copy-clause state inst clause))
                                           clauses)))
-                    (new Pair (first (Match scrutinee clauses)) (second state))))
+                    (Pair (Match scrutinee clauses) state)))
         ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
         ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
         ((New _ _) (panic "internal error: named construction survived checking"))
         ((Ann inner type)
          (threading state
                     ((inner (copy-expr inst inner)))
-                    (new Pair (first (Ann inner (ground inst type))) (second state))))))
+                    (Pair (Ann inner (ground inst type)) state)))))
 
     (define (copy-clause (state State) (inst Instantiation) (clause Clause)) (→ (Pair Clause State))
       (threading state ((body (copy-expr inst (● clause body))))
-                 (new Pair
-                   (first
-                    (new Clause (pattern (copy-pattern inst (● clause pattern))) (body body)))
-                   (second state))))
+                 (Pair (new Clause (pattern (copy-pattern inst (● clause pattern))) (body body))
+                       state)))
 
     (define (copy-pattern (inst Instantiation) (pattern Pattern)) (→ Pattern)
       (match pattern
@@ -249,7 +244,7 @@
                 (append subs rest))))
            (_ (panic "internal error: a method needs instance evidence"))))
         ;; A builtin keeps its name: nothing else is reached through it.
-        (_ (new Pair (first (Var name (Nil) (Nil))) (second state)))))
+        (_ (Pair (Var name (Nil) (Nil)) state))))
 
     (define (instance-method (state State) (instance String) (method String)) (→ String)
       (match (table-ref (● (● state input) instances) instance)
@@ -265,7 +260,7 @@
               (types (List Type)) (evidence (List Evidence)))
       (→ (Pair Term State))
       (threading state ((spec (request name types evidence)))
-                 (new Pair (first (Var spec (Nil) (Nil))) (second state))))
+                 (Pair (Var spec (Nil) (Nil)) state)))
 
     ;; ---- Roots ----
 

@@ -54,7 +54,7 @@
   (→ I64)
   (let* ((slot (new Slot (value (None))))
          (id (dispatch-in scheduler (lambda () (set! (● slot value) (Some (work)))))))
-    (set! (● requests slots) (Cons (new Pair (first id) (second slot)) (● requests slots)))
+    (set! (● requests slots) (Cons (Pair id slot) (● requests slots)))
     id))
 
 (define (slot (requests Requests) (id I64)) (→ Slot)

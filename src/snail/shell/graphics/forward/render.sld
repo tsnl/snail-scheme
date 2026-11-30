@@ -458,7 +458,7 @@
                   ((● gpu write-buffer) (● (array-ref bound (● pair first)) uniform) 0
                    (pod-bytes material-shape
                               (surface-material (● pair second first) (● pair second second)))))
-                (map-indexed (lambda (i pair) (new Pair (first i) (second pair)))
+                (map-indexed (lambda (i pair) (Pair i pair))
                              (zip (● palette materials) bases))))
     (define (release-materials (gpu Gpu) (mats (Array Bound-Material))) (→ Unit)
       (for-each (lambda (m) ((● gpu destroy) (Bind-Group-Object (● m group)))
@@ -572,8 +572,8 @@
                    (Parallel (* radius 2.0)) 1.0)))
     (define (cascade-views (cam Camera-3D) (sun V3) (side I32)) (→ (List Camera-3D))
       (map (lambda (split) (shadow-camera cam sun side (● split first) (● split second)))
-           (list (new Pair (first 7.0) (second 19.0)) (new Pair (first 28.0) (second 58.0))
-                 (new Pair (first 91.0) (second 178.0)))))
+           (list (Pair 7.0 19.0) (Pair 28.0 58.0)
+                 (Pair 91.0 178.0))))
     ;; What a frame's lighting group binds besides the renderer's own: the
     ;; sky, the key light's cascades and the light grid.
     (define (lighting-group (r Forward) (sky Sky) (cascades Cascades) (grid Plane))

@@ -74,7 +74,7 @@
   (let ((errors (ann (make-mailbox) (Mailbox String))))
     (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
     (let ((stdout (output-text child (Stdout))))
-      (new Pair (first stdout) (second (mailbox-receive errors))))))
+      (Pair stdout (mailbox-receive errors)))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.

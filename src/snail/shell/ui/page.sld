@@ -71,10 +71,8 @@
               (lambda (model message)
                 (match ((● interface update) model message)
                   ((Pair next commands)
-                   (new Pair
-                     (first next)
-                     (second (map (lambda (command) (lambda () (command dom fetch)))
-                                  commands))))))
+                   (Pair next (map (lambda (command) (lambda () (command dom fetch)))
+                                   commands)))))
               (● interface view)
               (● interface window)
               (lambda (model) ((● events report-ready)))

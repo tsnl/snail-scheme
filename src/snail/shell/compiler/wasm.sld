@@ -172,7 +172,7 @@
     ;; made every collection copy them.
 
     (define (push-function! (m Module) (name String) (function Wat)) (→ Unit)
-      (push! (● m functions) (new Pair (first name) (second (field->string function)))))
+      (push! (● m functions) (Pair name (field->string function))))
 
     ;; A global or data segment that a module declares once, at its first
     ;; use: the first request for `key`, which names everything the
@@ -262,7 +262,7 @@
         ((Node items) (fold-left wat-hash (fnv-step hash 40) items))))
 
     (define (wat=? (a Wat) (b Wat)) (→ Bool)
-      (match (new Pair (first a) (second b))
+      (match (Pair a b)
         ((Pair (Word x) (Word y)) (string=? x y))
         ((Pair (Node xs) (Node ys))
          (and (= (length xs) (length ys))
@@ -430,9 +430,7 @@
     (define (function-signature (m Module) (type Type)) (→ (Pair (List Rep) Rep))
       (match type
         ((T-Fun params result)
-         (new Pair
-           (first (map (lambda (param) (rep m param)) params))
-           (second (rep m result))))
+         (Pair (map (lambda (param) (rep m param)) params) (rep m result)))
         (_ (panic "internal error: not a function type"))))
 
     (define (data-type-of (m Module) (name String)) (→ Data-Type)
@@ -1217,7 +1215,7 @@
     ;; The alias belongs only to this let's body. Fresh function and control
     ;; frame contexts start with no inherited proof about their caller.
     (define (bind-self (fn Fn) (name String) (value Expr)) (→ Fn)
-      (match (new Pair (first (● fn self)) (second (self-target fn value)))
+      (match (Pair (● fn self) (self-target fn value))
         ((Pair (Some self) (Some _))
          (Fn-self-set fn (Some (Self-names-set self (Cons name (● self names))))))
         (_ fn)))
@@ -1381,13 +1379,11 @@
 
     (define (array-storage-bindings (m Module) (element Type))
       (→ (List (Pair String String)))
-      (list (new Pair (first "array") (second (array-type m (element-rep m element))))
-            (new Pair (first "element") (second (wat->text (rep->wat (rep m element)))))
-            (new Pair (first "range") (second (range-helper m)))
-            (new Pair
-              (first "read")
-              (second (wat->text (array-read m element (wat "local.get" (Word "$array"))
-                                             (wat "local.get" (Word "$index"))))))))
+      (list (Pair "array" (array-type m (element-rep m element)))
+            (Pair "element" (wat->text (rep->wat (rep m element))))
+            (Pair "range" (range-helper m))
+            (Pair "read" (wat->text (array-read m element (wat "local.get" (Word "$array"))
+                                                (wat "local.get" (Word "$index")))))))
 
     (define (array-read-helper (m Module) (element Type)) (→ String)
       (template-helper! m "array-read" (type-key element)
@@ -1411,10 +1407,9 @@
                         "(func {id} (param $value (ref null {array})) (param $start i64) (param $end i64) (result (ref null {array}))
   (drop (call {range} (array.len (local.get $value)) (local.get $start) (i64.sub (local.get $end) (local.get $start))))
   (return_call {slice} (local.get $value) (local.get $start) (local.get $end)))"
-                        (list (new Pair (first "array") (second (sequence-type m type)))
-                              (new Pair (first "range") (second (range-helper m)))
-                              (new Pair (first "slice")
-                                   (second (slice-helper m (sequence-type m type)))))))
+                        (list (Pair "array" (sequence-type m type))
+                              (Pair "range" (range-helper m))
+                              (Pair "slice" (slice-helper m (sequence-type m type))))))
 
     ;; A substring's offsets each begin a scalar, or are the string's end:
     ;; neither falls on a continuation byte, 10xxxxxx.
@@ -1426,10 +1421,9 @@
   (if (call {inside} (local.get $value) (local.get $start)) (then unreachable))
   (if (call {inside} (local.get $value) (local.get $end)) (then unreachable))
   (local.get $slice))"
-                        (list (new Pair (first "array") (second (array-type m (Scalar "i8"))))
-                              (new Pair (first "slice")
-                                   (second (sequence-slice-helper m (T-Con "String" (Nil)))))
-                              (new Pair (first "inside") (second (continuation-helper m))))))
+                        (list (Pair "array" (array-type m (Scalar "i8")))
+                              (Pair "slice" (sequence-slice-helper m (T-Con "String" (Nil))))
+                              (Pair "inside" (continuation-helper m)))))
 
     ;; Whether an in-range offset falls inside a scalar's encoding.
     (define (continuation-helper (m Module)) (→ String)
@@ -1437,17 +1431,15 @@
                         "(func {id} (param $value (ref null {array})) (param $at i64) (result i32)
   (if (i64.eq (local.get $at) (i64.extend_i32_u (array.len (local.get $value)))) (then (return (i32.const 0))))
   (i32.eq (i32.and (array.get_u {array} (local.get $value) (i32.wrap_i64 (local.get $at))) (i32.const 192)) (i32.const 128)))"
-                        (list (new Pair (first "array") (second (array-type m (Scalar "i8")))))))
+                        (list (Pair "array" (array-type m (Scalar "i8"))))))
 
     (define (array-replace-helper (m Module) (element Type)) (→ String)
       (template-helper! m "array-replace" (type-key element)
                         "(func {id} (param $array (ref null {array})) (param $index i64) (param $value {element}) (result (ref null {array}))
   (drop (call {range} (array.len (local.get $array)) (local.get $index) (i64.const 1)))
   (return_call {set} (local.get $array) (local.get $index) (local.get $value)))"
-                        (Cons (new Pair (first "set")
-                                   (second
-                                    (set-helper m (array-type m (element-rep m element))
-                                                (rep m element))))
+                        (Cons (Pair "set" (set-helper m (array-type m (element-rep m element))
+                                                      (rep m element)))
                               (array-storage-bindings m element))))
 
     (define (array-copy-into-helper (m Module) (element Type)) (→ String)
@@ -1939,8 +1931,8 @@
       (template-helper! m "frame-run" ""
                         "(func {id} (param $frame (ref null {frame})) (param $value anyref) (result anyref)
   (return_call_ref {code} (local.get $frame) (local.get $value) (struct.get {frame} 0 (local.get $frame))))"
-                        (list (new Pair (first "frame") (second (frame-type m)))
-                              (new Pair (first "code") (second (code-type m (frame-type m)))))))
+                        (list (Pair "frame" (frame-type m))
+                              (Pair "code" (code-type m (frame-type m))))))
 
     (define (frame-type (m Module)) (→ String)
       (match (known-type m "frame")
@@ -1995,7 +1987,7 @@
 
     (define (emit-frame-code! (m Module) (name String) (routine Resume-Routine)) (→ Frame-Code)
       (let* ((entries (map (lambda (input)
-                             (new Pair (first (● input first)) (second (rep m (● input second)))))
+                             (Pair (● input first) (rep m (● input second))))
                            (● routine captures)))
              (type (capture-type m (frame-type m) (map (lambda (entry) (● entry second)) entries)))
              (join
@@ -2077,10 +2069,10 @@
   (local $record (ref null {yield}))
   (local.set $record (global.get {yielding}))
   (struct.set {yield} 3 (local.get $record) (struct.new {frames} (local.get $frame) (struct.get {yield} 3 (local.get $record)))))"
-                        (list (new Pair (first "frame") (second (frame-type m)))
-                              (new Pair (first "yield") (second (yield-type m)))
-                              (new Pair (first "yielding") (second (yielding m)))
-                              (new Pair (first "frames") (second (frames-type m))))))
+                        (list (Pair "frame" (frame-type m))
+                              (Pair "yield" (yield-type m))
+                              (Pair "yielding" (yielding m))
+                              (Pair "frames" (frames-type m)))))
 
     ;; ---- Prompts ----
 
@@ -2105,7 +2097,7 @@
     (define (prompt-types (type Type)) (→ (Pair Type Type))
       (match type
         ((T-Con "Prompt" (Cons value (Cons answer (Nil))))
-         (new Pair (first value) (second answer)))
+         (Pair value answer))
         (_ (panic "internal error: a prompt has the Prompt type"))))
 
     ;; `$prompt` entering (+1) or leaving (-1) one of its `with-prompt`s.
@@ -2113,8 +2105,8 @@
     (define (prompt-count (m Module) (change String)) (→ String)
       (fill
        "(struct.set {prompt} 0 (local.get $prompt) (i32.add (struct.get {prompt} 0 (local.get $prompt)) (i32.const {change})))"
-       (list (new Pair (first "prompt") (second (prompt-type m)))
-             (new Pair (first "change") (second change)))))
+       (list (Pair "prompt" (prompt-type m))
+             (Pair "change" change))))
 
     ;; `suspend` for one prompt type: the yield, with no frames yet, then
     ;; the inactive answer. Its call sites are ordinary calls, which test
@@ -2128,35 +2120,22 @@
     (then (call {panic} {message}) (unreachable)))
   (global.set {yielding} (struct.new {yield} (local.get $prompt) (i32.const {resumed}) {boxed} (ref.null {frames})))
   {inactive})"
-                          (list (new Pair (first "prompt") (second (prompt-type m)))
-                                (new Pair
-                                  (first "value")
-                                  (second (wat->text (rep->wat (rep m value)))))
-                                (new Pair
-                                  (first "answer")
-                                  (second (wat->text (rep->wat (rep m answer)))))
-                                (new Pair (first "panic") (second (panic-helper m)))
-                                (new Pair
-                                  (first "message")
-                                  (second
-                                   (wat->text
-                                    (string-literal m
-                                                    "suspend: no with-prompt of this prompt is running"))))
-                                (new Pair (first "yielding") (second (yielding m)))
-                                (new Pair (first "yield") (second (yield-type m)))
-                                (new Pair
-                                  (first "resumed")
-                                  (second (if (never-type? answer) "0" "1")))
-                                (new Pair
-                                  (first "boxed")
-                                  (second (wat->text (box-value m
-                                                                value
-                                                                (wat "local.get"
-                                                                     (Word "$value"))))))
-                                (new Pair (first "frames") (second (frames-type m)))
-                                (new Pair
-                                  (first "inactive")
-                                  (second (wat->text (default-value (rep m answer)))))))))
+                          (list (Pair "prompt" (prompt-type m))
+                                (Pair "value" (wat->text (rep->wat (rep m value))))
+                                (Pair "answer" (wat->text (rep->wat (rep m answer))))
+                                (Pair "panic" (panic-helper m))
+                                (Pair "message" (wat->text
+                                                 (string-literal m
+                                                                 "suspend: no with-prompt of this prompt is running")))
+                                (Pair "yielding" (yielding m))
+                                (Pair "yield" (yield-type m))
+                                (Pair "resumed" (if (never-type? answer) "0" "1"))
+                                (Pair "boxed" (wat->text (box-value m
+                                                                    value
+                                                                    (wat "local.get"
+                                                                         (Word "$value")))))
+                                (Pair "frames" (frames-type m))
+                                (Pair "inactive" (wat->text (default-value (rep m answer))))))))
 
     ;; One `with-prompt`'s types: its prompt's, and its result's, which is
     ;; its body's and its handler's.
@@ -2186,14 +2165,14 @@
     (define (delimiter-bindings (m Module) (delimiter Delimiter))
       (→ (List (Pair String String)))
       (let ((result (● delimiter result)))
-        (list (new Pair (first "prompt") (second (prompt-type m)))
-              (new Pair (first "handler") (second (handler-base m delimiter)))
-              (new Pair (first "result") (second (wat->text (rep->wat (rep m result)))))
-              (new Pair (first "inactive") (second (wat->text (default-value (rep m result)))))
-              (new Pair (first "yielding") (second (wat->text (yielding? m))))
-              (new Pair (first "continuation") (second (continuation-type m)))
-              (new Pair (first "enter") (second (prompt-count m "1")))
-              (new Pair (first "leave") (second (prompt-count m "-1"))))))
+        (list (Pair "prompt" (prompt-type m))
+              (Pair "handler" (handler-base m delimiter))
+              (Pair "result" (wat->text (rep->wat (rep m result))))
+              (Pair "inactive" (wat->text (default-value (rep m result))))
+              (Pair "yielding" (wat->text (yielding? m)))
+              (Pair "continuation" (continuation-type m))
+              (Pair "enter" (prompt-count m "1"))
+              (Pair "leave" (prompt-count m "-1")))))
 
     ;; `with-prompt`: the body runs with the prompt counted as running, and
     ;; a yield that comes back from it is the catch's, in tail position.
@@ -2209,19 +2188,15 @@
   (if {yielding} (then (return_call {catch} (local.get $prompt) (local.get $handler))))
   (local.get $value))"
                           (append (delimiter-bindings m delimiter)
-                                  (list (new Pair (first "body") (second body))
-                                        (new Pair
-                                          (first "call")
-                                          (second (wat->text
-                                                   (closure-call-wat m
-                                                                     body
-                                                                     (wat "local.get"
-                                                                          (Word "$body"))
-                                                                     (Nil)
-                                                                     #f))))
-                                        (new Pair
-                                          (first "catch")
-                                          (second (catcher m delimiter))))))))
+                                  (list (Pair "body" body)
+                                        (Pair "call" (wat->text
+                                                      (closure-call-wat m
+                                                                        body
+                                                                        (wat "local.get"
+                                                                             (Word "$body"))
+                                                                        (Nil)
+                                                                        #f)))
+                                        (Pair "catch" (catcher m delimiter)))))))
 
     ;; What a `with-prompt` does with the yield that has reached it; its
     ;; call site and `resume` both end here. A yield nothing resumes, aimed
@@ -2257,29 +2232,21 @@
     (struct.new {resume} (ref.func {resume-code}) (local.get $continuation))
     (struct.get {handler} 0 (local.get $handler))))"
                           (append (delimiter-bindings m delimiter)
-                                  (list (new Pair (first "record") (second (yielding m)))
-                                        (new Pair (first "yield") (second (yield-type m)))
-                                        (new Pair (first "frames") (second (frames-type m)))
-                                        (new Pair
-                                          (first "handled")
-                                          (second (handled-code m delimiter)))
-                                        (new Pair (first "reverse") (second (reverse-helper m)))
-                                        (new Pair (first "code") (second (code-type m handler)))
-                                        (new Pair
-                                          (first "value")
-                                          (second (wat->text
-                                                   (unbox-value m
-                                                                value
-                                                                (wat "struct.get"
-                                                                     (id (yield-type m))
-                                                                     (int 2)
-                                                                     record)))))
-                                        (new Pair
-                                          (first "resume")
-                                          (second (resume-type m resume)))
-                                        (new Pair
-                                          (first "resume-code")
-                                          (second (resume-code m delimiter))))))))
+                                  (list (Pair "record" (yielding m))
+                                        (Pair "yield" (yield-type m))
+                                        (Pair "frames" (frames-type m))
+                                        (Pair "handled" (handled-code m delimiter))
+                                        (Pair "reverse" (reverse-helper m))
+                                        (Pair "code" (code-type m handler))
+                                        (Pair "value" (wat->text
+                                                       (unbox-value m
+                                                                    value
+                                                                    (wat "struct.get"
+                                                                         (id (yield-type m))
+                                                                         (int 2)
+                                                                         record))))
+                                        (Pair "resume" (resume-type m resume))
+                                        (Pair "resume-code" (resume-code m delimiter)))))))
 
     ;; ---- Resuming ----
 
@@ -2338,28 +2305,20 @@
   (struct.set {continuation} 4 (local.get $continuation) (i32.const 1))
   (return_call {rehandle} (local.get $continuation) {boxed}))"
                      (append (delimiter-bindings m delimiter)
-                             (list (new Pair (first "id") (second function-id))
-                                   (new Pair (first "code") (second (code-type m base)))
-                                   (new Pair (first "base") (second base))
-                                   (new Pair
-                                     (first "answer")
-                                     (second (wat->text (rep->wat (rep m answer)))))
-                                   (new Pair (first "panic") (second (panic-helper m)))
-                                   (new Pair
-                                     (first "message")
-                                     (second
-                                      (wat->text (string-literal m "resume called twice"))))
-                                   (new Pair
-                                     (first "rehandle")
-                                     (second (rehandler m delimiter)))
-                                   (new Pair (first "resume") (second (resume-type m base)))
-                                   (new Pair
-                                     (first "boxed")
-                                     (second (wat->text
-                                              (box-value m
-                                                         answer
-                                                         (wat "local.get"
-                                                              (Word "$answer"))))))))))))))
+                             (list (Pair "id" function-id)
+                                   (Pair "code" (code-type m base))
+                                   (Pair "base" base)
+                                   (Pair "answer" (wat->text (rep->wat (rep m answer))))
+                                   (Pair "panic" (panic-helper m))
+                                   (Pair "message"
+                                         (wat->text (string-literal m "resume called twice")))
+                                   (Pair "rehandle" (rehandler m delimiter))
+                                   (Pair "resume" (resume-type m base))
+                                   (Pair "boxed" (wat->text
+                                                  (box-value m
+                                                             answer
+                                                             (wat "local.get"
+                                                                  (Word "$answer")))))))))))))
 
     ;; The `with-prompt` again: the continuation run on a boxed value with
     ;; its prompt counted as running, ending, if a yield reaches it, in the
@@ -2378,15 +2337,13 @@
       (ref.cast (ref null {handler}) (struct.get {continuation} 3 (local.get $continuation))))))
   {unboxed})"
                         (append (delimiter-bindings m delimiter)
-                                (list (new Pair (first "continue") (second (continue-helper m)))
-                                      (new Pair (first "catch") (second (catcher m delimiter)))
-                                      (new Pair
-                                        (first "unboxed")
-                                        (second (wat->text
-                                                 (unbox-value m
-                                                              (● delimiter result)
-                                                              (wat "local.get"
-                                                                   (Word "$value"))))))))))
+                                (list (Pair "continue" (continue-helper m))
+                                      (Pair "catch" (catcher m delimiter))
+                                      (Pair "unboxed" (wat->text
+                                                       (unbox-value m
+                                                                    (● delimiter result)
+                                                                    (wat "local.get"
+                                                                         (Word "$value")))))))))
 
     ;; A continuation's code as a frame: run, it is the `with-prompt`
     ;; again, and it boxes the result.
@@ -2400,21 +2357,19 @@
                     (fill
                      "(func {id} (type {code}) (param $frame (ref null {frame})) (param $value anyref) (result anyref)
   {boxed})"
-                     (list (new Pair (first "id") (second function-id))
-                           (new Pair (first "code") (second (code-type m frame)))
-                           (new Pair (first "frame") (second frame))
-                           (new Pair
-                             (first "boxed")
-                             (second
-                              (wat->text
-                               (box-value m
-                                          (● delimiter result)
-                                          (wat "call"
-                                               (id (rehandler m delimiter))
-                                               (wat "ref.cast"
-                                                    (ref-wat continuation)
-                                                    (wat "local.get" (Word "$frame")))
-                                               (wat "local.get" (Word "$value"))))))))))))))
+                     (list (Pair "id" function-id)
+                           (Pair "code" (code-type m frame))
+                           (Pair "frame" frame)
+                           (Pair "boxed" (wat->text
+                                          (box-value m
+                                                     (● delimiter result)
+                                                     (wat "call"
+                                                          (id (rehandler m delimiter))
+                                                          (wat "ref.cast"
+                                                               (ref-wat continuation)
+                                                               (wat "local.get" (Word "$frame")))
+                                                          (wat "local.get"
+                                                               (Word "$value")))))))))))))
 
     ;; Runs a continuation and takes the frames out, so that neither the
     ;; continuation nor `resume` holds them while they run. Then each frame
@@ -2443,12 +2398,12 @@
       (else (call {push} (local.get $frame))))
     (br $next))
   (unreachable))"
-                          (list (new Pair (first "run") (second (frame-runner m)))
-                                (new Pair (first "continuation") (second (continuation-type m)))
-                                (new Pair (first "frames") (second (frames-type m)))
-                                (new Pair (first "frame") (second frame))
-                                (new Pair (first "yielding") (second (yielding m)))
-                                (new Pair (first "push") (second (push-helper m)))))))
+                          (list (Pair "run" (frame-runner m))
+                                (Pair "continuation" (continuation-type m))
+                                (Pair "frames" (frames-type m))
+                                (Pair "frame" frame)
+                                (Pair "yielding" (yielding m))
+                                (Pair "push" (push-helper m))))))
 
     (define (reverse-helper (m Module)) (→ String)
       (template-helper! m "control" "reverse"
@@ -2461,7 +2416,7 @@
       (local.set $frames (struct.get {frames} 1 (local.get $frames)))
       (br $next)))
   (local.get $reversed))"
-                        (list (new Pair (first "frames") (second (frames-type m))))))
+                        (list (Pair "frames" (frames-type m)))))
 
     ;; ---- Primitives ----
 
@@ -2581,7 +2536,7 @@
                key
                (lambda (function-id)
                  (Word
-                  (fill template (Cons (new Pair (first "id") (second function-id)) bindings))))))
+                  (fill template (Cons (Pair "id" function-id) bindings))))))
 
     (define (append-helper (m Module) (array String)) (→ String)
       (template-helper! m "append" array
@@ -2591,7 +2546,7 @@
   (local.set $result (array.new_default {array} (local.get $size)))
   (array.copy {array} {array} (local.get $result) (i32.const 0) (local.get $a) (i32.const 0) (array.len (local.get $a)))
   (array.copy {array} {array} (local.get $result) (array.len (local.get $a)) (local.get $b) (i32.const 0) (array.len (local.get $b)))
-  (local.get $result))" (list (new Pair (first "array") (second array)) (new Pair (first "size") (second (size-helper m))))))
+  (local.get $result))" (list (Pair "array" array) (Pair "size" (size-helper m)))))
 
     (define (slice-helper (m Module) (array String)) (→ String)
       (template-helper! m "slice" array
@@ -2603,8 +2558,8 @@
     (array.copy {array} {array} (local.get $result) (i32.const 0) (local.get $a) (i32.wrap_i64 (local.get $start))
                 (local.get $length))
     (local.get $result))"
-                        (list (new Pair (first "array") (second array))
-                              (new Pair (first "get") (second (array-get array))))))
+                        (list (Pair "array" array)
+                              (Pair "get" (array-get array)))))
 
     (define (copy-helper (m Module) (array String)) (→ String)
       (template-helper! m "copy" array
@@ -2614,8 +2569,8 @@
     (local.set $result (array.new {array} ({get} {array} (local.get $a) (i32.const 0)) (array.len (local.get $a))))
     (array.copy {array} {array} (local.get $result) (i32.const 0) (local.get $a) (i32.const 0) (array.len (local.get $a)))
     (local.get $result))"
-                        (list (new Pair (first "array") (second array))
-                              (new Pair (first "get") (second (array-get array))))))
+                        (list (Pair "array" array)
+                              (Pair "get" (array-get array)))))
 
     (define (set-helper (m Module) (array String) (element Rep)) (→ String)
       (template-helper! m "set" array
@@ -2625,10 +2580,8 @@
     (array.copy {array} {array} (local.get $result) (i32.const 0) (local.get $a) (i32.const 0) (array.len (local.get $a)))
     (array.set {array} (local.get $result) (i32.wrap_i64 (local.get $index)) (local.get $value))
     (local.get $result))"
-                        (list (new Pair (first "array") (second array))
-                              (new Pair
-                                (first "element")
-                                (second (wat->text (rep->wat element)))))))
+                        (list (Pair "array" array)
+                              (Pair "element" (wat->text (rep->wat element))))))
 
     ;; The loop is WAT, so no let tests its calls. Where the function it is
     ;; given may yield, the loop tests each call itself: a yield nothing
@@ -2665,16 +2618,12 @@
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (br $next)))
     (local.get $result))"
-         (list (new Pair (first "size") (second (size-helper m)))
-               (new Pair (first "array") (second array))
-               (new Pair (first "base") (second base))
-               (new Pair (first "code") (second (code-type m base)))
-               (new Pair
-                 (first "element")
-                 (second (wat->text (rep->wat (● signature second)))))
-               (new Pair
-                 (first "test")
-                 (second (if yields? (generate-test m array) "")))))))
+         (list (Pair "size" (size-helper m))
+               (Pair "array" array)
+               (Pair "base" base)
+               (Pair "code" (code-type m base))
+               (Pair "element" (wat->text (rep->wat (● signature second))))
+               (Pair "test" (if yields? (generate-test m array) ""))))))
 
     (define (generate-test (m Module) (array String)) (→ String)
       (fill "(if (i32.eqz (ref.is_null (global.get {yielding})))
@@ -2682,15 +2631,13 @@
         (if (struct.get {yield} 1 (global.get {yielding}))
           (then (call {panic} {message}) (unreachable)))
         (return (ref.null {array}))))"
-            (list (new Pair (first "yielding") (second (yielding m)))
-                  (new Pair (first "yield") (second (yield-type m)))
-                  (new Pair (first "panic") (second (panic-helper m)))
-                  (new Pair
-                    (first "message")
-                    (second (wat->text
-                             (string-literal m
-                                             "a suspension that may be resumed cannot leave the function an array or string is generated by"))))
-                  (new Pair (first "array") (second array)))))
+            (list (Pair "yielding" (yielding m))
+                  (Pair "yield" (yield-type m))
+                  (Pair "panic" (panic-helper m))
+                  (Pair "message" (wat->text
+                                   (string-literal m
+                                                   "a suspension that may be resumed cannot leave the function an array or string is generated by")))
+                  (Pair "array" array))))
 
     ;; Strings of different lengths differ without comparing a character,
     ;; and most comparisons in a lookup are between such names.
@@ -2702,8 +2649,8 @@
     (if (i32.ne (array.len (local.get $a)) (array.len (local.get $b)))
       (then (return (i32.const 0))))
     (i32.eqz (call {compare} (local.get $a) (local.get $b))))"
-                          (list (new Pair (first "array") (second array))
-                                (new Pair (first "compare") (second compare))))))
+                          (list (Pair "array" array)
+                                (Pair "compare" compare)))))
 
     ;; Lexicographic comparison by byte, which is by Unicode scalar for
     ;; UTF-8: -1, 0 or 1.
@@ -2725,7 +2672,7 @@
     (i32.sub (i32.gt_u (array.len (local.get $a)) (array.len (local.get $b)))
              (i32.lt_u (array.len (local.get $a)) (array.len (local.get $b)))))"
                         (list
-                         (new Pair (first "array") (second (array-type m (Scalar "i8")))))))
+                         (Pair "array" (array-type m (Scalar "i8"))))))
 
     ;; A String transfers its UTF-8 bytes and returns their count. Bytes
     ;; transfer a little-endian u32 length followed by the bytes and return
@@ -2755,20 +2702,16 @@
         (br $next)))
     {result})"
                           (list
-                           (new Pair
-                             (first "type")
-                             (second (wat->text (rep->wat (rep m type)))))
-                           (new Pair (first "array") (second (array-type m (Scalar "i8"))))
-                           (new Pair (first "stage") (second stage))
-                           (new Pair (first "header")
-                                (second (if bytes?
-                                            "(i32.store (local.get $address) (local.get $length))"
-                                            "")))
-                           (new Pair (first "offset") (second (if bytes? "4" "0")))
-                           (new Pair (first "result")
-                                (second (if bytes?
-                                            "(local.get $address)"
-                                            "(local.get $length)")))))))
+                           (Pair "type" (wat->text (rep->wat (rep m type))))
+                           (Pair "array" (array-type m (Scalar "i8")))
+                           (Pair "stage" stage)
+                           (Pair "header" (if bytes?
+                                              "(i32.store (local.get $address) (local.get $length))"
+                                              ""))
+                           (Pair "offset" (if bytes? "4" "0"))
+                           (Pair "result" (if bytes?
+                                              "(local.get $address)"
+                                              "(local.get $length)"))))))
 
     ;; Sends the message's UTF-8 to the runtime a byte at a time, then
     ;; stops.
@@ -2794,9 +2737,9 @@
     (call {raise})
     (unreachable))"
                           (list
-                           (new Pair (first "array") (second (array-type m (Scalar "i8"))))
-                           (new Pair (first "byte") (second byte))
-                           (new Pair (first "raise") (second raise))))))
+                           (Pair "array" (array-type m (Scalar "i8")))
+                           (Pair "byte" byte)
+                           (Pair "raise" raise)))))
 
     (define (wat->text (wat Wat)) (→ String)
       (string-concatenate (reverse (write-wat wat (Nil)))))
@@ -2815,9 +2758,7 @@
                                  (table-set table (type-definition-name definition) definition))
                                (empty-table) definitions))
              (depths (map (lambda (definition)
-                            (new Pair
-                              (first (super-depth named (type-definition-name definition)))
-                              (second definition)))
+                            (Pair (super-depth named (type-definition-name definition)) definition))
                           definitions)))
         (if (null? definitions)
             (Nil)
@@ -2921,7 +2862,7 @@
     (define (sorted-declarations (declarations (List Wat))) (→ (List Wat))
       (map (lambda (entry) (● entry second))
            (sort-named (map (lambda (declaration)
-                              (new Pair (first (declaration-id declaration)) (second declaration)))
+                              (Pair (declaration-id declaration) declaration))
                             declarations))))
 
     (define (sort-named (entries (List (Pair String A))))
@@ -2994,8 +2935,8 @@
                 (test-resume-sharing)
                 (expect (mangle "a b,c(d)") "a_b~c<d>")
                 (expect (fill "(call {f} {x})"
-                              (list (new Pair (first "f") (second "$g"))
-                                    (new Pair (first "x") (second "1"))))
+                              (list (Pair "f" "$g")
+                                    (Pair "x" "1")))
                         "(call $g 1)")
                 (expect (wat->string (wat "module"
                                           (wat "func"

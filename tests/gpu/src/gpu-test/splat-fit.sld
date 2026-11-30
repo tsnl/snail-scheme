@@ -44,38 +44,26 @@
              (program (lower gpu "densify" (list (● densified second)) (● densified first)))
              (padded (lambda (each width) (rows capacity each width))))
         (for-each (lambda (pair) (write-param gpu program (● pair first) (floats (● pair second))))
-                  (list (new Pair
-                          (first "means")
-                          (second (padded (list (list 1.0 0.0 0.0)
-                                                (list 0.0 2.0 0.0)
-                                                (list 0.0 0.0 3.0)
-                                                (list 4.0 4.0 4.0))
-                                          3)))
-                        (new Pair
-                          (first "scales")
-                          (second (padded (list (list small small small)
-                                                (list large large large)
-                                                (list small small small)
-                                                (list small small small))
-                                          3)))
-                        (new Pair
-                          (first "rotations")
-                          (second (padded (map (lambda (_) (list 0.0 0.0 0.0 1.0)) (iota 4)) 4)))
-                        (new Pair
-                          (first "opacities")
-                          (second (padded (list (list 0.0) (list 0.0) (list -6.0) (list 0.0)) 1)))
-                        (new Pair
-                          (first "live")
-                          (second (padded (map (lambda (_) (list 1.0)) (iota 4)) 1)))
-                        (new Pair
-                          (first "gradient-sums")
-                          (second
-                           (padded (list (list 0.001) (list 0.001) (list 0.001) (list 0.0)) 1)))
-                        (new Pair
-                          (first "views-seen")
-                          (second (padded (map (lambda (_) (list 1.0)) (iota 4)) 1)))
-                        (new Pair (first "extent") (second (list 1.0)))
-                        (new Pair (first "prune-big") (second (list 0.0)))))
+                  (list (Pair "means" (padded (list (list 1.0 0.0 0.0)
+                                                    (list 0.0 2.0 0.0)
+                                                    (list 0.0 0.0 3.0)
+                                                    (list 4.0 4.0 4.0))
+                                              3))
+                        (Pair "scales" (padded (list (list small small small)
+                                                     (list large large large)
+                                                     (list small small small)
+                                                     (list small small small))
+                                               3))
+                        (Pair "rotations"
+                              (padded (map (lambda (_) (list 0.0 0.0 0.0 1.0)) (iota 4)) 4))
+                        (Pair "opacities"
+                              (padded (list (list 0.0) (list 0.0) (list -6.0) (list 0.0)) 1))
+                        (Pair "live" (padded (map (lambda (_) (list 1.0)) (iota 4)) 1))
+                        (Pair "gradient-sums"
+                              (padded (list (list 0.001) (list 0.001) (list 0.001) (list 0.0)) 1))
+                        (Pair "views-seen" (padded (map (lambda (_) (list 1.0)) (iota 4)) 1))
+                        (Pair "extent" (list 1.0))
+                        (Pair "prune-big" (list 0.0))))
         (write-param gpu program "seed" (values->bytes (list->array (list 12345.0)) (Unsigned)))
         (run-program gpu program)
         (let ((d (new Densified

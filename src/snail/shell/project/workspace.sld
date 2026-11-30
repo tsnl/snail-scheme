@@ -165,7 +165,7 @@
          (match (file-status fs left)
            ((Err error) (compile-error (file-loc left) (show error)))
            ((Ok a)
-            (match (new Pair (first (● a kind)) (second (● b kind)))
+            (match (Pair (● a kind) (● b kind))
               ((Pair (Directory) (Directory)) (check-shared-directory fs left right))
               (_ (compile-error (file-loc left)
                                 (string-append "workspace source conflict: "

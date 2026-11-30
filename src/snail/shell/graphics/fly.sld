@@ -122,7 +122,7 @@
         ((Key-Down key _)
          (if (member? key (● fly held)) fly (Fly-held-set fly (Cons key (● fly held)))))
         ((Key-Up key) (Fly-held-set fly (filter (lambda (held) (not (= held key))) (● fly held))))
-        ((Pointer-Down _ x y _) (Fly-drag-set fly (Some (new Pair (first x) (second y)))))
+        ((Pointer-Down _ x y _) (Fly-drag-set fly (Some (Pair x y))))
         ((Pointer-Move _ x y) (dragged fly x y))
         ((Pointer-Up _ _ _) (Fly-drag-set fly (None)))
         ((Pointer-Cancel _) (Fly-drag-set fly (None)))
@@ -136,7 +136,7 @@
            (Fly-drag-set (Fly-pitch-set turned
                                         (clamped-pitch
                                          (- (● fly pitch) (* 0.004 (i32->f64 (- y from-y))))))
-                         (Some (new Pair (first x) (second y))))))
+                         (Some (Pair x y)))))
         ((None) fly)))
 
     (define (clamped-pitch (pitch F64)) (→ F64) (max -1.55 (min 1.55 pitch)))

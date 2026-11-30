@@ -114,7 +114,7 @@
                                                                         (Ok (unit))))))
                        ;; A generic record also stores its object argument by reference.
                        (_ (let ((pair
-                                 (new Pair (first (new Point (x 7) (y 8))) (second "seven-eight"))))
+                                 (Pair (new Point (x 7) (y 8)) "seven-eight")))
                             (write-line out
                                         (string-append (● pair second)
                                                        " "

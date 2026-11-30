@@ -57,7 +57,7 @@
 
 (define (views (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 2 3) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))))))
     (result-let* ((_ (show-values out "x" (only-value (list x) inputs)))
                   (_ (show-values out "transpose" (only-value (list (transpose x)) inputs)))
                   (_ (show-values out "narrow" (only-value (list (narrow x 1 1 2)) inputs)))
@@ -82,10 +82,8 @@
 (define (rows (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))
-                                  (new Pair
-                                    (first "i")
-                                    (second (list->array (list 2.0 0.0 2.0 1.0))))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))
+                                  (Pair "i" (list->array (list 2.0 0.0 2.0 1.0)))))))
     (result-let* ((_ (show-values out "gather" (only-value (list (gather x i)) inputs)))
                   (_ (show-values out
                                   "scatter-add"
@@ -128,7 +126,7 @@
                                          (i64-shift-left (list-ref bits (+ (* 2 j) 1)) 16))))
                      (iota 7)))
          (w (param "words" (list 7) (Unsigned)))
-         (inputs (inputs-of (list (new Pair (first "words") (second (list->array words)))))))
+         (inputs (inputs-of (list (Pair "words" (list->array words))))))
     (write-line out
                 (string-append "halves: "
                                (string-join (map f64->string
@@ -141,10 +139,8 @@
 (define (filtered-rows (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((keep (param "keep" (list 6) (Float)))
          (x (param "x" (list 6 2) (Float)))
-         (inputs (inputs-of (list (new Pair
-                                    (first "keep")
-                                    (second (list->array (list 0.0 1.0 2.0 0.0 -1.0 0.0))))
-                                  (new Pair (first "x") (second (ramp 12 1.0 0.0))))))
+         (inputs (inputs-of (list (Pair "keep" (list->array (list 0.0 1.0 2.0 0.0 -1.0 0.0)))
+                                  (Pair "x" (ramp 12 1.0 0.0)))))
          (f (filter-rows keep))
          (rows (kept-rows f x)))
     (result-let* ((_ (show-values out "kept ids" (only-value (list (● f ids)) inputs)))
@@ -205,10 +201,10 @@
          (w (param "w" (list 3 2) (Float)))
          (b (param "b" (list 2) (Float)))
          (y (param "y" (list 4 2) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5)))
-                                  (new Pair (first "w") (second (ramp 6 0.2 -0.4)))
-                                  (new Pair (first "b") (second (ramp 2 0.5 0.1)))
-                                  (new Pair (first "y") (second (ramp 8 0.3 -1.05))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 12 0.1 -0.5))
+                                  (Pair "w" (ramp 6 0.2 -0.4))
+                                  (Pair "b" (ramp 2 0.5 0.1))
+                                  (Pair "y" (ramp 8 0.3 -1.05)))))
          (fit (mean (square (- (+ (matmul x w) b) y))))
          (smooth (sum-all (* (sigmoid (matmul x w)) (tensor-exp (* (scalar 0.5) (tensor-sin b))))))
          (sliced
@@ -240,10 +236,8 @@
 (define (rows-gradient (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))
-                                  (new Pair
-                                    (first "i")
-                                    (second (list->array (list 2.0 0.0 2.0 1.0)))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 6 0.25 -0.5))
+                                  (Pair "i" (list->array (list 2.0 0.0 2.0 1.0))))))
          (loss (sum-all (square (gather x i)))))
     (result-let* ((_ (check out "gather dx" loss x inputs)))
       (show-values out "gather dx" (only-value (grad loss (list x)) inputs)))))
@@ -253,8 +247,8 @@
 (define (empty-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3) (Float)))
          (e (param "e" (list 0 3) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 3 1.0 0.0)))
-                                  (new Pair (first "e") (second (ramp 0 1.0 0.0))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 3 1.0 0.0))
+                                  (Pair "e" (ramp 0 1.0 0.0)))))
          (beside (+ (sum-all (narrow x 0 0 0)) (sum-all (narrow x 0 0 1))))
          (de (list-ref (grad (sum-all (narrow e 1 1 1)) (list e)) 0)))
     (result-let* ((_ (show-values out
@@ -273,7 +267,7 @@
 ;; other adds nothing, then both.
 (define (expression-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 4 3) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 12 0.1 -0.5)))))
          (row (Load 0 (Float) (list 3)))
          (at (lambda (i) (Apply (Pick (list i)) (list row) (Float) (Nil))))
          (k (lambda (c) (Literal c (Float))))
@@ -329,7 +323,7 @@
 
 (define (fusion (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 2 3) (Float)))
-         (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))))))
+         (inputs (inputs-of (list (Pair "x" (ramp 6 0.25 -0.5))))))
     (result-let* ((_
                    (fused-line out "chain" (tensor-exp (+ (* x (scalar 2.0)) (scalar 1.0))) inputs))
                   (_ (fused-line out "transposed" (+ (transpose (* x x)) (scalar 1.0)) inputs))
@@ -366,15 +360,13 @@
                   (_ (let ((wide (param "wide" (list 2 20) (Float))))
                        (fused-line out "kept"
                                    (kept-once wide)
-                                   (inputs-of (list (new Pair
-                                                      (first "wide")
-                                                      (second (ramp 40 0.05 -1.0)))))))))
+                                   (inputs-of (list (Pair "wide" (ramp 40 0.05 -1.0))))))))
       (let ((a (param "a" (list 2 3 3) (Float)))
             (b (param "b" (list 2 3 3) (Float))))
         (fused-line out "picked thrice"
                     (picked-thrice a b)
-                    (inputs-of (list (new Pair (first "a") (second (ramp 18 0.1 -0.9)))
-                                     (new Pair (first "b") (second (ramp 18 -0.05 0.4))))))))))
+                    (inputs-of (list (Pair "a" (ramp 18 0.1 -0.9))
+                                     (Pair "b" (ramp 18 -0.05 0.4)))))))))
 
 ;; Each row's tile of three packed rows, scaled by the row, times its
 ;; transpose: a pack, a map and a product of tiles, which fuse into one
@@ -410,9 +402,7 @@
   (let* ((names (map (lambda (k) (string-append "p" (show k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
          (inputs (inputs-of (map-indexed (lambda (k name)
-                                           (new Pair
-                                             (first name)
-                                             (second (ramp 4 1.0 (i64->f64 k)))))
+                                           (Pair name (ramp 4 1.0 (i64->f64 k))))
                                          names))))
     (result-let* ((_ (fused-line out
                                  "eight params"
@@ -434,9 +424,7 @@
          (v (list-ref ps 2))
          (g (list-ref ps 3))
          (inputs (inputs-of (map-indexed (lambda (k name)
-                                           (new Pair
-                                             (first name)
-                                             (second (ramp 12 0.05 (* 0.1 (i64->f64 k))))))
+                                           (Pair name (ramp 12 0.05 (* 0.1 (i64->f64 k)))))
                                          names)))
          (m2 (+ (* (scalar 0.9) m) (* (scalar 0.1) g)))
          (v2 (+ (* (scalar 0.999) v) (* (scalar 0.001) (square g))))
@@ -444,14 +432,14 @@
          (turned (concat (list (narrow m2 0 2 2) (narrow m2 0 0 2)) 0)))
     (result-let* ((_ (updates-line out
                                    "adam"
-                                   (list (new Pair (first m) (second m2))
-                                         (new Pair (first v) (second v2))
-                                         (new Pair (first p) (second p2)))
+                                   (list (Pair m m2)
+                                         (Pair v v2)
+                                         (Pair p p2))
                                    inputs))
                   (_ (updates-line out
                                    "reordered"
-                                   (list (new Pair (first m) (second m2))
-                                         (new Pair (first g) (second (- g turned))))
+                                   (list (Pair m m2)
+                                         (Pair g (- g turned)))
                                    inputs)))
       (later-line out m g inputs))))
 

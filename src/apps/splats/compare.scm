@@ -354,9 +354,8 @@
                 (between (psnr (● q pixels) (● t pixels) target))
                 (photographed (match (● pose photo)
                                 ((Some photo)
-                                 (Some (new Pair
-                                         (first (psnr (● q pixels) photo target))
-                                         (second (psnr (● t pixels) photo target)))))
+                                 (Some (Pair (psnr (● q pixels) photo target)
+                                             (psnr (● t pixels) photo target))))
                                 ((None) (None)))))))
     (ok-or-panic (write-line out (string-append (● pose name)
                                                 ": quads " (milliseconds (● q compute))
