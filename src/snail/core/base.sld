@@ -3,7 +3,21 @@
 (define-library (snail core base)
   (export
    ●
-   define lambda if begin let define-syntax syntax-rules quote declare record new enum type
+   define
+   lambda
+   if
+   begin
+   let
+   define-syntax
+   syntax-rules
+   quote
+   declare
+   record
+   new
+   enum
+   effect
+   handle
+   type
    typeclass
    instance
    match

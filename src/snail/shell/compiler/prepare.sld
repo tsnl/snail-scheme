@@ -508,7 +508,7 @@
 
     (define (primitive-flow (name String) (type Type)) (→ Flow)
       (match type
-        ((T-Fun params _)
+        ((T-Arrow params _ _)
          (if (= name "prim:suspend")
              (To (prompt-reach (list-ref params 0)))
              (either (map (lambda (param) (Calling (any-of param)))
@@ -517,7 +517,7 @@
 
     (define (function-type? (type Type)) (→ Bool)
       (match type
-        ((T-Fun _ _) #t)
+        ((T-Arrow _ _ _) #t)
         (_ #f)))
 
     ;; ---- Parameters ----
@@ -551,7 +551,7 @@
     ;; A definition's parameters of function type, each with its type.
     (define (function-parameters (known Known) (name String)) (→ (List (Pair String Type)))
       (match (table-ref (● known declarations types) name)
-        ((Some (T-Fun types _))
+        ((Some (T-Arrow types _ _))
          (filter (lambda (parameter) (function-type? (● parameter second)))
                  (zip (definition-parameters-of known name) types)))
         (_ (Nil))))
@@ -708,7 +708,7 @@
     (define (resume-read-equations (name String) (type Type) (flow Flow)) (→ (List Equation))
       (if (= name "prim:with-prompt")
           (match type
-            ((T-Fun (Cons (T-Con "Prompt" (Cons _ (Cons answer (Nil)))) _) result)
+            ((T-Arrow (Cons (T-Con "Prompt" (Cons _ (Cons answer (Nil)))) _) result _)
              (list (typed-equation (T-Fun (list answer) result) flow)))
             (_ (panic "internal error: with-prompt takes a prompt")))
           (Nil)))
@@ -1113,7 +1113,8 @@
 
           (define number (lambda (n) (expr (Lit (D-Int n)) i64)))
 
-          (define function-result (lambda (type) (match type ((T-Fun _ result) result) (_ i64))))
+          (define function-result
+            (lambda (type) (match type ((T-Arrow _ result _) result) (_ i64))))
 
           (define call
             (lambda (callee args) (expr (App callee args) (function-result (● callee type)))))

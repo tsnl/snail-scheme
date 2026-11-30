@@ -8,6 +8,12 @@
    Type
    T-Con
    T-Fun
+   T-Arrow
+   T-Row
+   empty-row
+   label-union
+   label-difference
+   labels->string
    T-Var
    T-Rigid
    unchecked
@@ -49,6 +55,7 @@
    R-Seq
    R-Match
    R-Ann
+   R-Under
    Resolved-Clause
    Resolved-Pattern
    RP-Wild
@@ -146,24 +153,26 @@
 
     ;; ---- Types ----
 
-    ;; `T-Con` names a builtin or declared type by its unique name. `T-Fun` is
-    ;; the one callable type: a closure that may be called any number of
-    ;; times. A `with-prompt`'s `resume` is one too; the backend panics if it
-    ;; is called a second time. A function's type says nothing of what
-    ;; calling it does: it reaches the host through a capability it was
-    ;; handed, and suspends to a prompt it can name.
-    ;; Metavariables exist only inside the checker, which binds their cells.
+    ;; An arrow carries the row of effects a call can perform. A row has
+    ;; sorted nominal labels and an optional polymorphic tail. It erases
+    ;; at runtime. The checker uses metavariables only inside a definition.
     (enum Type
       (T-Con
        ((name String)
         (args (List Type))))
-      (T-Fun
+      (T-Arrow
        ((params (List Type))
-        (result Type)))
+        (result Type)
+        (row Type)))
+      (T-Row ((labels (List String)) (tail (Option Type))))
       (T-Var
        ((id I64)))
       (T-Rigid
        ((name String))))
+
+    (define empty-row (→ Type) (T-Row (Nil) (None)))
+
+    (define (T-Fun (params (List Type)) (result Type)) (→ Type) (T-Arrow params result empty-row))
 
     ;; The type of an expression the checker has not yet seen. The checker
     ;; rebuilds every expression, so no later pass meets it.
@@ -198,6 +207,8 @@
             "quote"
             "declare"
             "new"
+            "effect"
+            "handle"
             "enum"
             "type"
             "typeclass"
@@ -250,15 +261,36 @@
 
     (define (type->string (type Type)) (→ String)
       (match type
-        ((T-Fun params result)
-         (string-append "(Fn" (types->string params) " → " (type->string result) ")"))
+        ((T-Arrow params result row) (arrow->string "Fn" params result row))
         ((T-Con name (Nil)) (short-name name))
         ((T-Con name args) (string-append "(" (short-name name) (types->string args) ")"))
+        ((T-Row _ _) (string-append "{" (row->string type) " }"))
         ((T-Var id) (string-append "?" (i64->string id)))
         ((T-Rigid name) name)))
 
+    (define (arrow->string (kind String) (params (List Type)) (result Type) (row Type)) (→ String)
+      (string-append "(" kind (types->string params) " → " (type->string result)
+                     (row->string row) ")"))
+
     (define (types->string (types (List Type))) (→ String)
       (string-concatenate (map (lambda (type) (string-append " " (type->string type))) types)))
+
+    (define (row->string (row Type)) (→ String)
+      (let* ((parts (row-parts row (Nil))) (labels (● parts first)) (tail (● parts second)))
+        (match tail
+          ((None) (if (null? labels) "" (string-append " !" (labels->string labels))))
+          ((Some tail) (string-append " !" (labels->string labels) " " (type->string tail))))))
+
+    (define (labels->string (labels (List String))) (→ String)
+      (string-concatenate (map (lambda (label) (string-append " " (short-name label))) labels)))
+
+    ;; The labels of a row, following bound tails, and its final tail.
+
+    (define (row-parts (row Type) (labels (List String))) (→ (Pair (List String) (Option Type)))
+      (match row
+        ((T-Row more (Some tail)) (row-parts tail (label-union labels more)))
+        ((T-Row more (None)) (new Pair (first (label-union labels more)) (second (None))))
+        (_ (new Pair (first labels) (second (Some row))))))
 
     ;; (snail core base)'s type with no values. A prompt that resumes with
     ;; it never resumes, so a suspension to it saves nothing.
@@ -296,7 +328,9 @@
       (if (<= remaining 0) -1
           (match type
             ((T-Con _ args) (types-capacity-left args (- remaining 1)))
-            ((T-Fun params result) (types-capacity-left (Cons result params) (- remaining 1)))
+            ((T-Row _ (Some tail)) (type-capacity-left tail (- remaining 1)))
+            ((T-Arrow params result row)
+             (types-capacity-left (Cons row (Cons result params)) (- remaining 1)))
             (_ (- remaining 1)))))
 
     (define (types-capacity-left (types (List Type)) (remaining I64)) (→ I64)
@@ -310,7 +344,9 @@
       (match type
         ((T-Con name (Nil)) name)
         ((T-Con name args) (string-append name "<" (string-join (map type-key args) ",") ">"))
-        ((T-Fun params result)
+        ((T-Row ls tail)
+         (string-append "{" (string-join ls ",") (match tail ((Some t) (type-key t)) (_ "")) "}"))
+        ((T-Arrow params result row)
          (string-append "fn<" (string-join (map type-key params) ",") "->" (type-key result) ">"))
         ((T-Rigid name) name)
         ((T-Var id) (string-append "?" (i64->string id)))))
@@ -323,9 +359,14 @@
          (match b
            ((T-Con other others) (and (= name other) (types=? args others)))
            (_ #f)))
-        ((T-Fun params result)
+        ((T-Row labels tail)
          (match b
-           ((T-Fun others other-result) (and (types=? params others) (type=? result other-result)))
+           ((T-Row others rest) (and (same-labels? labels others) (same-row-tail? tail rest)))
+           (_ #f)))
+        ((T-Arrow params result row)
+         (match b
+           ((T-Arrow others other-result other-row)
+            (and (types=? params others) (type=? result other-result) (type=? row other-row)))
            (_ #f)))
         ((T-Var id)
          (match b
@@ -336,9 +377,38 @@
            ((T-Rigid other) (= name other))
            (_ #f)))))
 
+    (define (same-labels? (a (List String)) (b (List String))) (→ Bool)
+      (match (Pair a b)
+        ((Pair (Nil) (Nil)) #t)
+        ((Pair (Cons x xs) (Cons y ys)) (and (= x y) (same-labels? xs ys)))
+        (_ #f)))
+
+    (define (same-row-tail? (a (Option Type)) (b (Option Type))) (→ Bool)
+      (match (Pair a b)
+        ((Pair (None) (None)) #t)
+        ((Pair (Some x) (Some y)) (type=? x y))
+        (_ #f)))
+
     (define (types=? (as (List Type)) (bs (List Type))) (→ Bool)
       (and (= (length as) (length bs))
            (every? (lambda (pair) (type=? (● pair first) (● pair second))) (zip as bs))))
+
+    ;; Row labels are sorted lists without duplicates, so equal sets print
+    ;; alike.
+
+    (define (label-insert (label String) (labels (List String))) (→ (List String))
+      (match labels
+        ((Nil) (list label))
+        ((Cons first rest)
+         (cond ((= label first) labels)
+               ((< label first) (Cons label labels))
+               (else (Cons first (label-insert label rest)))))))
+
+    (define (label-union (a (List String)) (b (List String))) (→ (List String))
+      (fold-left (lambda (labels label) (label-insert label labels)) a b))
+
+    (define (label-difference (a (List String)) (b (List String))) (→ (List String))
+      (filter (lambda (label) (not (member? label b))) a))
 
     ;; ---- Substitution ----
 
@@ -353,9 +423,10 @@
            ((Some replacement) replacement)
            ((None) type)))
         ((T-Con name args) (T-Con name (map (lambda (arg) (substitute substitution arg)) args)))
-        ((T-Fun params result)
-         (T-Fun (map (lambda (param) (substitute substitution param)) params)
-                (substitute substitution result)))
+        ((T-Row labels (Some tail)) (T-Row labels (Some (substitute substitution tail))))
+        ((T-Arrow params result row)
+         (T-Arrow (map (lambda (param) (substitute substitution param)) params)
+                  (substitute substitution result) (substitute substitution row)))
         (_ type)))
 
     (define (substitute-constraint (substitution Substitution) (constraint Constraint))
@@ -428,6 +499,7 @@
       (R-Match
        ((scrutinee Resolved)
         (clauses (List Resolved-Clause))))
+      (R-Under ((effect String) (body Resolved)))
       (R-Ann
        ((expr Resolved)
         (type Type))))
@@ -679,10 +751,14 @@
            ((T-Con other others)
             (if (= name other) (match-types vars args others bindings) (None)))
            (_ (None))))
-        ((T-Fun params result)
+        ((T-Row _ _) (if (type=? pattern type) (Some bindings) (None)))
+        ((T-Arrow params result row)
          (match type
-           ((T-Fun others other-result)
-            (match-types vars (Cons result params) (Cons other-result others) bindings))
+           ((T-Arrow others other-result other-row)
+            (match-types vars
+                         (Cons row (Cons result params))
+                         (Cons other-row (Cons other-result others))
+                         bindings))
            (_ (None))))
         (_ (None))))
 
@@ -762,9 +838,9 @@
            (match (applied-associated program name args)
              ((Some reduced) (normalized program reduced))
              ((None) (T-Con name args)))))
-        ((T-Fun params result)
-         (T-Fun (map (lambda (param) (normalized program param)) params)
-                (normalized program result)))
+        ((T-Arrow params result row)
+         (T-Arrow (map (lambda (param) (normalized program param)) params)
+                  (normalized program result) row))
         (_ type)))
 
     (record Import
@@ -1072,7 +1148,7 @@
                             (string-concatenate
                              (map (lambda (case) (case-schema program case visiting))
                                   (● (program-type program name) cases))))))
-        ((T-Fun arguments result)
+        ((T-Arrow arguments result _)
          (string-append "Fn("
                         (string-join (map (lambda (argument)
                                             (type-schema program argument params visiting))

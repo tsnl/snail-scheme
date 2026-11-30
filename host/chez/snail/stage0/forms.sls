@@ -16,7 +16,7 @@
 
   (meta scheme-define (header-clause? form)
         (syntax-case form ()
-          [(name . rest) (memq (syntax->datum #'name) '(→ ∀ ⊨))]
+          [(name . rest) (memq (syntax->datum #'name) '(→ ∀ ⊨ !))]
           [_ #f]))
 
   (meta scheme-define (definition-body forms)
