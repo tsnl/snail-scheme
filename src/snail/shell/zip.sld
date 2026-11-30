@@ -18,8 +18,8 @@
 ;; refused, as are names that are not UTF-8.
 (define-library (snail shell zip)
   (export
-   ZipDirectory
-   ZipEntry
+   Zip-Directory
+   Zip-Entry
    end-bytes
    zip-directory
    zip-entries
@@ -34,7 +34,7 @@
     ;; ---- Records ----
 
     ;; Where the directory is in the archive, and how many bytes it has.
-    (record ZipDirectory
+    (record Zip-Directory
       ((start I64)
        (size I64)))
 
@@ -43,7 +43,7 @@
     ;; CRC-32; how many bytes it keeps and how many it holds; and its span
     ;; of the archive, from its local header to the next member's, or to
     ;; the directory.
-    (record ZipEntry
+    (record Zip-Entry
       ((name String)
        (method I64)
        (crc I64)
@@ -98,14 +98,14 @@
     ;; record is the last that its comment's length carries to the end, as
     ;; a comment may hold its signature too.
 
-    (define (zip-directory (tail Bytes)) (→ (Result ZipDirectory String))
+    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String))
       (reading (lambda ()
                  (let* ((end (end-record tail))
                         (size (u32 tail (+ end 12)))
                         (start (u32 tail (+ end 16))))
                    (if (or (= size wide) (= start wide) (= (u16 tail (+ end 10)) 65535))
                        (zip64-directory tail end)
-                       (new ZipDirectory (start start) (size size)))))))
+                       (new Zip-Directory (start start) (size size)))))))
 
     (define (end-record (tail Bytes)) (→ I64)
       (let loop ((at (- (array-length tail) 22)))
@@ -119,20 +119,20 @@
     ;; 56 bytes when it carries nothing more, just before the locator, as
     ;; archivers write them; the locator's own pointer to it is not needed.
 
-    (define (zip64-directory (tail Bytes) (end I64)) (→ ZipDirectory)
+    (define (zip64-directory (tail Bytes) (end I64)) (→ Zip-Directory)
       (let* ((locator (- end 20)) (record (- locator 56)))
         (unless (and (>= locator 0) (= (u32 tail locator) 117853008))
           (fail "the archive's end record has numbers too wide for it, and no Zip64 locator"))
         (unless (and (>= record 0) (= (u32 tail record) 101075792) (= (u64 tail (+ record 4)) 44))
           (fail "the archive's Zip64 end record is not just before its locator"))
-        (new ZipDirectory (start (u64 tail (+ record 48))) (size (u64 tail (+ record 40))))))
+        (new Zip-Directory (start (u64 tail (+ record 48))) (size (u64 tail (+ record 40))))))
 
     ;; ---- The directory ----
 
     ;; The members the directory at `start` of the archive holds, in the
     ;; archive's order, each with its span.
 
-    (define (zip-entries (directory Bytes) (start I64)) (→ (Result (List ZipEntry) String))
+    (define (zip-entries (directory Bytes) (start I64)) (→ (Result (List Zip-Entry) String))
       (reading (lambda ()
                  (spanned (list-sort (lambda (a b) (< (● a start) (● b start)))
                                      (directory-headers directory))
@@ -141,7 +141,7 @@
     ;; A header is 46 bytes, then the name, the extra fields and the
     ;; comment, whose lengths it gives.
 
-    (define (directory-headers (directory Bytes)) (→ (List ZipEntry))
+    (define (directory-headers (directory Bytes)) (→ (List Zip-Entry))
       (let loop ((at 0) (found (Nil)))
         (if (>= at (array-length directory))
             (reverse found)
@@ -154,7 +154,7 @@
     ;; header is, are each read from Zip64's field when the header's own
     ;; is all ones.
 
-    (define (directory-header (directory Bytes) (at I64)) (→ ZipEntry)
+    (define (directory-header (directory Bytes) (at I64)) (→ Zip-Entry)
       (unless (= (u32 directory at) 33639248) (fail "the directory holds something not a header"))
       (let* ((name-length (u16 directory (+ at 28)))
              (extra (+ at (+ 46 name-length)))
@@ -163,7 +163,7 @@
                                (list (u32 directory (+ at 24))
                                      (u32 directory (+ at 20))
                                      (u32 directory (+ at 42))))))
-        (new ZipEntry
+        (new Zip-Entry
           (name (entry-name (subarray directory (+ at 46) extra)))
           (method (u16 directory (+ at 10)))
           (crc (u32 directory (+ at 16)))
@@ -202,16 +202,16 @@
     ;; where the directory does. An archive may hold many thousands of
     ;; members, so this loops rather than recursing on each.
 
-    (define (spanned (entries (List ZipEntry)) (directory I64)) (→ (List ZipEntry))
+    (define (spanned (entries (List Zip-Entry)) (directory I64)) (→ (List Zip-Entry))
       (let loop ((entries entries) (done (Nil)))
         (match entries
           ((Nil) (reverse done))
           ((Cons entry rest)
            (loop rest
-                 (Cons (ZipEntry-end-set entry
-                                         (match rest
-                                           ((Cons next _) (● next start))
-                                           ((Nil) directory)))
+                 (Cons (Zip-Entry-end-set entry
+                                          (match rest
+                                            ((Cons next _) (● next start))
+                                            ((Nil) directory)))
                        done))))))
 
     ;; ---- Members ----
@@ -220,7 +220,7 @@
     ;; header of 30 bytes, then the name and extra fields again, which may
     ;; differ from the directory's, then the bytes as kept.
 
-    (define (entry-contents (entry ZipEntry) (span Bytes)) (→ (Result Bytes String))
+    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String))
       (reading (lambda ()
                  (unless (= (u32 span 0) 67324752)
                    (fail (string-append (● entry name) " has no local header where it should")))
@@ -231,7 +231,7 @@
                      (fail (string-append (● entry name) " does not match its CRC-32")))
                    contents))))
 
-    (define (held (entry ZipEntry) (span Bytes) (data I64)) (→ Bytes)
+    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes)
       (when (> (+ data (● entry compressed)) (array-length span))
         (fail (string-append (● entry name) " runs past its span")))
       (cond ((= (● entry method) 0)

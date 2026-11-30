@@ -9,5 +9,5 @@
       (begin (panic "discarded fatal result") 0)
       42))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (show (choose #f))))

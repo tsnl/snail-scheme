@@ -37,7 +37,7 @@
 (record (Task e)
   ((step (Fn I64 → I64))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (display out ((make-counter) 25))
   (newline out)
   (write out (map Some (list 1 2)))

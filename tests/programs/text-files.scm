@@ -11,12 +11,12 @@
 (define (at (name String)) (→ String)
   (string-append (root) "/" name))
 
-(define (report (out OutputPort) (label String) (text String)) (→ Unit)
+(define (report (out Output-Port) (label String) (text String)) (→ Unit)
   (write-line out (string-append label " -> " text)))
 
 ;; What a read answered, the text described by `describe`.
 (define (read-report (fs Fs)
-                     (out OutputPort)
+                     (out Output-Port)
                      (label String)
                      (name String)
                      (limit I64)
@@ -32,13 +32,13 @@
 (define (characters (text String)) (→ String)
   (string-append (show (string-length text)) " characters"))
 
-(define (write-report (fs Fs) (out OutputPort) (label String) (name String) (text String))
+(define (write-report (fs Fs) (out Output-Port) (label String) (name String) (text String))
   (→ Unit)
-  (report out label (match (write-text-file fs (at name) text (CreateOrReplace))
+  (report out label (match (write-text-file fs (at name) text (Create-Or-Replace))
                       ((Ok _) "ok")
                       ((Err error) (string-append "error: " (show error))))))
 
-(define (main (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (fs Fs) (out Output-Port)) (→ Unit)
   (remove-tree fs (root))
   (make-directories fs (root))
   (write-report fs out "write" "λ.txt" "one λ, two")

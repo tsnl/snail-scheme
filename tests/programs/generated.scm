@@ -7,7 +7,7 @@
  (sample table)
  (sample blob))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (define bytes (pixel))
 
   (write out (squares))

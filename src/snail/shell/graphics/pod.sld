@@ -30,7 +30,7 @@
    derive-pod
    Shape
    Layout
-   FieldLayout
+   Field-Layout
    Vec2f
    Vec3f
    Vec4f
@@ -60,11 +60,11 @@
       ((wgsl String)
        (size I64)
        (align I64)
-       (format (Option VertexFormat))
-       (fields (List FieldLayout))
+       (format (Option Vertex-Format))
+       (fields (List Field-Layout))
        (structs (List String))))
 
-    (record FieldLayout
+    (record Field-Layout
       ((name String)
        (offset I64)
        (layout Layout)))
@@ -84,7 +84,7 @@
     (define (align-up (at I64) (align I64)) (→ I64)
       (* (quotient (+ at (- align 1)) align) align))
 
-    (define (scalar-shape (wgsl String) (size I64) (align I64) (format VertexFormat)) (→ (Shape T))
+    (define (scalar-shape (wgsl String) (size I64) (align I64) (format Vertex-Format)) (→ (Shape T))
       (∀ (T))
       (new Shape
         (layout (new Layout
@@ -103,7 +103,7 @@
     (define (struct-shape (record-name String) (fields (List (Pair String Layout))))
       (→ (Shape T))
       (∀ (T))
-      (let* ((name (wgsl-name record-name))
+      (let* ((name (wgsl-struct-name record-name))
              (placed (place-fields fields 0 (Nil)))
              (align (fold-left max 1 (map (lambda (field) (● field layout align)) placed)))
              (end (fold-left max 0 (map field-end placed))))
@@ -121,24 +121,26 @@
                                                           placed)))
                                      (list (struct-declaration name placed)))))))))
 
-    (define (place-fields (fields (List (Pair String Layout))) (at I64) (placed (List FieldLayout)))
-      (→ (List FieldLayout))
+    (define (place-fields (fields (List (Pair String Layout)))
+                          (at I64)
+                          (placed (List Field-Layout)))
+      (→ (List Field-Layout))
       (match fields
         ((Nil) (reverse placed))
         ((Cons field rest)
          (let ((offset (align-up at (● field second align))))
            (place-fields rest
                          (+ offset (● field second size))
-                         (Cons (new FieldLayout
+                         (Cons (new Field-Layout
                                  (name (● field first))
                                  (offset offset)
                                  (layout (● field second)))
                                placed))))))
 
-    (define (field-end (field FieldLayout)) (→ I64)
+    (define (field-end (field Field-Layout)) (→ I64)
       (+ (● field offset) (● field layout size)))
 
-    (define (struct-declaration (name String) (fields (List FieldLayout))) (→ String)
+    (define (struct-declaration (name String) (fields (List Field-Layout))) (→ String)
       (string-concatenate
        (concatenate (list (list "struct " name " {\n")
                           (map (lambda (field)
@@ -150,7 +152,12 @@
                                fields)
                           (list "}\n")))))
 
-    ;; WGSL spells hyphens in record and field names as underscores.
+    ;; WGSL names a struct as its record is named without the hyphens,
+    ;; `Splat-Camera` as `SplatCamera`, and spells a field's hyphens as
+    ;; underscores, `scene-time` as `scene_time`.
+    (define (wgsl-struct-name (name String)) (→ String)
+      (list->string (filter (lambda (c) (not (char=? c #\-))) (string->list name))))
+
     (define (wgsl-name (name String)) (→ String)
       (list->string (map (lambda (c) (if (char=? c #\-) #\_ c)) (string->list name))))
 
@@ -215,19 +222,20 @@
     ;; A vertex buffer of T: each field an attribute, at consecutive
     ;; locations from `first`. Every field must have a vertex format.
 
-    (define (vertex-layout (shape (Shape T)) (step VertexStep) (first I32)) (→ VertexBufferLayout)
+    (define (vertex-layout (shape (Shape T)) (step Vertex-Step) (first I32))
+      (→ Vertex-Buffer-Layout)
       (∀ (T))
-      (new VertexBufferLayout
+      (new Vertex-Buffer-Layout
         (stride (i64->i32 (stride shape)))
         (step step)
         (attributes (map-indexed (lambda (index field)
-                                   (new VertexAttribute
+                                   (new Vertex-Attribute
                                      (format (attribute-format (● shape layout wgsl) field))
                                      (offset (i64->i32 (● field offset)))
                                      (location (+ first (i64->i32 index)))))
                                  (● shape layout fields)))))
 
-    (define (attribute-format (struct String) (field FieldLayout)) (→ VertexFormat)
+    (define (attribute-format (struct String) (field Field-Layout)) (→ Vertex-Format)
       (match (● field layout format)
         ((Some format) format)
         ((None)

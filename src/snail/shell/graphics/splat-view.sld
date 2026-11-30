@@ -21,7 +21,7 @@
 ;; view is made: entries past them are dropped.
 (define-library (snail shell graphics splat-view)
   (export
-   SplatView
+   Splat-View
    make-splat-view
    write-view-camera
    encode-splat-view
@@ -32,29 +32,29 @@
    (snail core base)
    (only (snail shell gpu)
          Gpu
-         GpuShaderModule
-         GpuRenderPipeline
-         GpuBindGroup
-         GpuComputePass
-         GpuRenderPass
-         TextureFormat
-         ShaderModuleDescriptor
-         RenderPipelineDescriptor
-         FragmentState
-         ColorTarget
-         TriangleList
-         CullNone
-         BindGroupDescriptor
-         RenderPipeline
-         BufferEntry
-         BindGroupObject
-         PipelineObject
-         ModuleObject)
+         Gpu-Shader-Module
+         Gpu-Render-Pipeline
+         Gpu-Bind-Group
+         Gpu-Compute-Pass
+         Gpu-Render-Pass
+         Texture-Format
+         Shader-Module-Descriptor
+         Render-Pipeline-Descriptor
+         Fragment-State
+         Color-Target
+         Triangle-List
+         Cull-None
+         Bind-Group-Descriptor
+         Render-Pipeline
+         Buffer-Entry
+         Bind-Group-Object
+         Pipeline-Object
+         Module-Object)
    (snail shell graphics pod)
    (snail shell graphics shaders)
    (only (snail shell graphics splat)
          Splats
-         SplatCamera
+         Splat-Camera
          gaussian-shape
          gaussian-word
          harmonic-words
@@ -72,13 +72,13 @@
     ;; a row of 32-bit words; its coefficients' words, f16s two to a word
     ;; (`harmonic-words`); and the transforms table, a column-major 4x4
     ;; matrix a row.
-    (record ViewedParams
+    (record Viewed-Params
       ((gaussians View)
        (harmonics View)
        (transforms View)))
 
-    (define (viewed-params (splats Splats)) (→ ViewedParams)
-      (new ViewedParams
+    (define (viewed-params (splats Splats)) (→ Viewed-Params)
+      (new Viewed-Params
         (gaussians (param "gaussians"
                           (list (● splats capacity) (quotient (stride gaussian-shape) 4))
                           (Unsigned)))
@@ -86,7 +86,7 @@
         (transforms (param "transforms" (list (● splats transform-capacity) 16) (Float)))))
 
     ;; The params given the splats' own buffers.
-    (define (given-splats (splats Splats) (p ViewedParams)) (→ Given)
+    (define (given-splats (splats Splats) (p Viewed-Params)) (→ Given)
       (bound (bound (bound nothing-given (● p gaussians) (● splats gaussians))
                     (● p harmonics)
                     (● splats harmonics))
@@ -100,7 +100,7 @@
     ;; kept off 0 and 1, where those are infinite. A gaussian under 1/255
     ;; opacity is not live, as the quads cull it, and every degree shades:
     ;; a cloud of a lower degree has zeros above it.
-    (define (viewed-cloud (p ViewedParams)) (→ Cloud)
+    (define (viewed-cloud (p Viewed-Params)) (→ Cloud)
       (let* ((g (● p gaussians))
              (h (● p harmonics))
              (field (lambda (name size) (narrow g 1 (gaussian-word name) size)))
@@ -172,7 +172,7 @@
     ;; COLMAP's, right, down and forward, are the first and the other two
     ;; negated, and so are the translation's; the focal lengths are the
     ;; same, and the principal point is the target's center.
-    (define (colmap-camera (camera SplatCamera)) (→ (List F32))
+    (define (colmap-camera (camera Splat-Camera)) (→ (List F32))
       (let* ((v (● camera view))
              (row (lambda (i)
                     (map (lambda (c) (signed i (component c i))) (list (● v x) (● v y) (● v z))))))
@@ -198,24 +198,24 @@
     ;; The lowered render, whose sinks are the image and how many tile
     ;; entries binning asked for; the target's size; and the triangle that
     ;; presents the image: its shader, pipeline and bind group.
-    (record SplatView
+    (record Splat-View
       ((program Program)
        (width I64)
        (height I64)
-       (present-module GpuShaderModule)
-       (present-pipeline GpuRenderPipeline)
-       (present-group GpuBindGroup)))
+       (present-module Gpu-Shader-Module)
+       (present-pipeline Gpu-Render-Pipeline)
+       (present-group Gpu-Bind-Group)))
 
     ;; The splats as the training renderer sees them, onto a target of
     ;; `format`, `width` by `height` pixels, binning at most `entries`
     ;; tile entries. The program is given the splats' gaussians,
     ;; coefficients and transforms, and makes the rest.
     (define (make-splat-view (gpu Gpu) (splats Splats)
-                             (format TextureFormat)
+                             (format Texture-Format)
                              (width I64)
                              (height I64)
                              (entries I64))
-      (→ SplatView)
+      (→ Splat-View)
       (let* ((p (viewed-params splats))
              (sensor (new Sensor (width width) (height height) (capacity entries)))
              (drawn (render (viewed-cloud p) (camera-param) sensor (Viewing)))
@@ -228,79 +228,79 @@
 
     (define (presenting (gpu Gpu) (program Program)
                         (sensor Sensor)
-                        (module GpuShaderModule)
-                        (pipeline GpuRenderPipeline))
-      (→ SplatView)
-      (new SplatView
+                        (module Gpu-Shader-Module)
+                        (pipeline Gpu-Render-Pipeline))
+      (→ Splat-View)
+      (new Splat-View
         (program program)
         (width (● sensor width))
         (height (● sensor height))
         (present-module module)
         (present-pipeline pipeline)
         (present-group ((● gpu create-bind-group)
-                        (new BindGroupDescriptor
+                        (new Bind-Group-Descriptor
                           (label "splat/present")
-                          (pipeline (RenderPipeline pipeline))
+                          (pipeline (Render-Pipeline pipeline))
                           (group 0)
-                          (entries (list (BufferEntry 0
-                                                      (sink-buffer program 0)
-                                                      0
-                                                      0))))))))
+                          (entries (list (Buffer-Entry 0
+                                                       (sink-buffer program 0)
+                                                       0
+                                                       0))))))))
 
-    (define (present-module-of (gpu Gpu) (width I64)) (→ GpuShaderModule)
+    (define (present-module-of (gpu Gpu) (width I64)) (→ Gpu-Shader-Module)
       ((● gpu create-shader-module)
-       (new ShaderModuleDescriptor
+       (new Shader-Module-Descriptor
          (label "splat/present")
          (code (string-append "const WIDTH = "
                               (show width)
                               "u;\n"
                               splat-present-shader)))))
 
-    (define (present-pipeline-of (gpu Gpu) (module GpuShaderModule) (format TextureFormat))
-      (→ GpuRenderPipeline)
+    (define (present-pipeline-of (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
+      (→ Gpu-Render-Pipeline)
       ((● gpu create-render-pipeline)
-       (new RenderPipelineDescriptor
+       (new Render-Pipeline-Descriptor
          (label "splat/present")
          (module module)
          (vertex-entry "present_vertex")
          (buffers (Nil))
-         (fragment (Some (new FragmentState
+         (fragment (Some (new Fragment-State
                            (entry "present_fragment")
                            (targets
-                            (list (Some (new ColorTarget
+                            (list (Some (new Color-Target
                                           (format format)
                                           (blend (None)))))))))
-         (topology (TriangleList))
-         (cull (CullNone))
+         (topology (Triangle-List))
+         (cull (Cull-None))
          (depth (None)))))
 
     ;; ---- A frame ----
 
     ;; The camera the next frame is seen from.
-    (define (write-view-camera (gpu Gpu) (view SplatView) (camera SplatCamera)) (→ Unit)
+    (define (write-view-camera (gpu Gpu) (view Splat-View) (camera Splat-Camera)) (→ Unit)
       (write-param gpu (● view program) "camera" (pack (shape) (colmap-camera camera))))
 
     ;; Projecting, binning and blending, into the caller's compute pass.
-    (define (encode-splat-view (gpu Gpu) (pass GpuComputePass) (view SplatView)) (→ Unit)
+    (define (encode-splat-view (gpu Gpu) (pass Gpu-Compute-Pass) (view Splat-View)) (→ Unit)
       (encode-steps gpu pass (● view program)))
 
     ;; How many tile entries the last frame's binning asked for, which past
     ;; the view's room for them dropped the rest.
-    (define (view-entries (gpu Gpu) (view SplatView)) (→ I64)
+    (define (view-entries (gpu Gpu) (view Splat-View)) (→ I64)
       (f64->i64 (array-ref (bytes->values (read-sink gpu (● view program) 1) (Float)) 0)))
 
     ;; The image blended, covering the caller's render pass's target.
-    (define (present-splat-view (gpu Gpu) (pass GpuRenderPass) (view SplatView)) (→ Unit)
+    (define (present-splat-view (gpu Gpu) (pass Gpu-Render-Pass) (view Splat-View)) (→ Unit)
       ((● gpu set-pipeline) pass (● view present-pipeline))
       ((● gpu set-bind-group) pass 0 (● view present-group))
       ((● gpu draw) pass 3 1 0 0))
 
     ;; What the view made goes at the next submit; the splats' buffers stay.
-    (define (release-splat-view (gpu Gpu) (view SplatView)) (→ Unit)
+    (define (release-splat-view (gpu Gpu) (view Splat-View)) (→ Unit)
       (release-program gpu (● view program))
       (for-each (lambda (object) ((● gpu destroy) object))
-                (list (BindGroupObject (● view present-group))
-                      (PipelineObject (● view present-pipeline))
-                      (ModuleObject (● view present-module)))))
+                (list (Bind-Group-Object (● view present-group))
+                      (Pipeline-Object (● view present-pipeline))
+                      (Module-Object (● view present-module)))))
 
     ))

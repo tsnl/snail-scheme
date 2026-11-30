@@ -24,47 +24,47 @@
  (gpu-test tensor)
  (gpu-test splat-train))
 
-(record Paint-uniform
+(record Paint-Uniform
   ((color Vec4f))
   (deriving Pod))
 
-(define paint-shape (→ (Shape Paint-uniform)) (shape))
+(define paint-shape (→ (Shape Paint-Uniform)) (shape))
 
 (define shader (→ String) (string-append (declarations paint-shape) paint))
 
-(define (pipeline-for (gpu Gpu) (module GpuShaderModule) (format TextureFormat))
-  (→ GpuRenderPipeline)
+(define (pipeline-for (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
+  (→ Gpu-Render-Pipeline)
   ((● gpu create-render-pipeline)
-   (new RenderPipelineDescriptor
+   (new Render-Pipeline-Descriptor
      (label "test")
      (module module)
      (vertex-entry "vertex_main")
      (buffers (Nil))
-     (fragment (Some (new FragmentState
+     (fragment (Some (new Fragment-State
                        (entry "fragment_main")
-                       (targets (list (Some (new ColorTarget
+                       (targets (list (Some (new Color-Target
                                               (format format)
                                               (blend (None)))))))))
-     (topology (TriangleList))
-     (cull (CullNone))
+     (topology (Triangle-List))
+     (cull (Cull-None))
      (depth (None)))))
 
-(define (group-for (gpu Gpu) (pipeline GpuRenderPipeline) (color GpuBuffer))
-  (→ GpuBindGroup)
-  ((● gpu create-bind-group) (new BindGroupDescriptor
+(define (group-for (gpu Gpu) (pipeline Gpu-Render-Pipeline) (color Gpu-Buffer))
+  (→ Gpu-Bind-Group)
+  ((● gpu create-bind-group) (new Bind-Group-Descriptor
                                (label "test")
-                               (pipeline (RenderPipeline pipeline))
+                               (pipeline (Render-Pipeline pipeline))
                                (group 0)
-                               (entries (list (BufferEntry 0 color 0 0))))))
+                               (entries (list (Buffer-Entry 0 color 0 0))))))
 
-(define (fill (gpu Gpu) (encoder GpuCommandEncoder)
-              (view GpuTextureView)
-              (pipeline GpuRenderPipeline)
-              (group GpuBindGroup))
+(define (fill (gpu Gpu) (encoder Gpu-Command-Encoder)
+              (view Gpu-Texture-View)
+              (pipeline Gpu-Render-Pipeline)
+              (group Gpu-Bind-Group))
   (→ Unit)
   (let ((pass ((● gpu begin-render-pass) encoder
-               (new RenderPassDescriptor
-                 (colors (list (Some (new ColorAttachment (resolve (None))
+               (new Render-Pass-Descriptor
+                 (colors (list (Some (new Color-Attachment (resolve (None))
                                           (view view)
                                           (load (Clear (new Color
                                                          (red 0.0)
@@ -82,26 +82,27 @@
 ;; image, the paint's uniform, a buffer to read back into, and a pipeline
 ;; and group for the texture and for the canvas.
 (record Painting
-  ((target GpuTexture)
-   (target-view GpuTextureView)
+  ((target Gpu-Texture)
+   (target-view Gpu-Texture-View)
    (image Image)
-   (readback GpuBuffer)
-   (offscreen GpuRenderPipeline)
-   (offscreen-group GpuBindGroup)
-   (onscreen GpuRenderPipeline)
-   (onscreen-group GpuBindGroup)))
+   (readback Gpu-Buffer)
+   (offscreen Gpu-Render-Pipeline)
+   (offscreen-group Gpu-Bind-Group)
+   (onscreen Gpu-Render-Pipeline)
+   (onscreen-group Gpu-Bind-Group)))
 
-(define (painting (gpu Gpu) (info DeviceInfo)) (→ Painting)
+(define (painting (gpu Gpu) (info Device-Info)) (→ Painting)
   (let* ((module
-          ((● gpu create-shader-module) (new ShaderModuleDescriptor (label "test") (code shader))))
+          ((● gpu create-shader-module)
+           (new Shader-Module-Descriptor (label "test") (code shader))))
          (target (texture-named gpu "target" 4 4))
-         (color (buffer-named gpu "paint" 16 (list (Uniform) (CopyDst))))
-         (offscreen (pipeline-for gpu module (Rgba8Unorm)))
+         (color (buffer-named gpu "paint" 16 (list (Uniform) (Copy-Dst))))
+         (offscreen (pipeline-for gpu module (Rgba8-Unorm)))
          (onscreen (pipeline-for gpu module (● info format))))
     ((● gpu write-buffer) color
      0
      (pod-bytes paint-shape
-                (new Paint-uniform
+                (new Paint-Uniform
                   (color (new Vec4f (x 1.0) (y 0.0) (z 0.0) (w 1.0))))))
     (new Painting
       (target target)
@@ -109,7 +110,7 @@
       (image (match ((● gpu decode-image) two-texels)
                ((Some image) image)
                ((None) (panic "the two texels did not decode"))))
-      (readback (buffer-named gpu "readback" 1280 (list (MapRead) (CopyDst))))
+      (readback (buffer-named gpu "readback" 1280 (list (Map-Read) (Copy-Dst))))
       (offscreen offscreen)
       (offscreen-group (group-for gpu offscreen color))
       (onscreen onscreen)
@@ -180,7 +181,7 @@
                    ((Ok _) "found")
                    ((Err message) message))))
 
-(define (main (resources Resources) (gpu Gpu) (fetch Fetch) (events Events) (out OutputPort))
+(define (main (resources Resources) (gpu Gpu) (fetch Fetch) (events Events) (out Output-Port))
   (→ Unit)
   (let* ((info ((● gpu request-device))) (p (painting gpu info)))
     (write-line out (string-append "format: " (texture-format-name (● info format))))

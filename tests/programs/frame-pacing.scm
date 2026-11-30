@@ -21,7 +21,7 @@
                (loop (+ i 1) stamp stamp i (+ count 1)))
               (_ (loop (+ i 1) stamp drawn last count))))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (for-each display-rate (list 30 60 72 75 90 120 144 165))
   (let ((p (frame-pacer 30)))
     (pace-frame! p 0)

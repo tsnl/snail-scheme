@@ -18,27 +18,27 @@
          (match (store-file! fs root path (● status size) (None))
            ((Err why) (panic why))
            ((Ok digest)
-            (list (JsonObject (list (field "path" (JsonString path))
-                                    (field "size" (JsonInteger (● status size)))
-                                    (field "sha256" (JsonString digest))
-                                    (field "directory"
-                                           (JsonString (blob-directory digest))))))))))))
+            (list (Json-Object (list (field "path" (Json-String path))
+                                     (field "size" (Json-Integer (● status size)))
+                                     (field "sha256" (Json-String digest))
+                                     (field "directory"
+                                            (Json-String (blob-directory digest))))))))))))
 
 (define (file-path (value Json)) (→ String)
-  (match value ((JsonString path) path) (_ (panic "expected a file path"))))
+  (match value ((Json-String path) path) (_ (panic "expected a file path"))))
 
-(define (input-paths (in InputPort)) (→ (List String))
+(define (input-paths (in Input-Port)) (→ (List String))
   (match (read-line in)
     ((Some line) (match (string->json line)
-                   ((Some (JsonArray paths)) (map file-path paths))
+                   ((Some (Json-Array paths)) (map file-path paths))
                    (_ (panic "expected an array of file paths"))))
     ((None) (panic "missing file paths"))))
 
-(define (main (fs Fs) (in InputPort) (out OutputPort) (args Arguments)) (→ Unit)
+(define (main (fs Fs) (in Input-Port) (out Output-Port) (args Arguments)) (→ Unit)
   (match (command-line args)
     ((Cons _ (Cons root (Nil)))
      (let ((files (concatenate (map (lambda (p) (store-file fs root p)) (input-paths in)))))
        (write-line out (json->string
-                        (JsonObject (list (field "partSize" (JsonInteger blob-part-size))
-                                          (field "files" (JsonArray files))))))))
+                        (Json-Object (list (field "partSize" (Json-Integer blob-part-size))
+                                           (field "files" (Json-Array files))))))))
     (_ (panic "expected a destination object store"))))

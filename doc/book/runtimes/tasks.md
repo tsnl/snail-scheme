@@ -24,7 +24,7 @@ in `snail-scheme`:
  (snail core io)
  (snail shell task))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (dispatch
    (lambda ()
      (yield)
@@ -160,7 +160,7 @@ asynchronous reads.
 ## Native asynchronous file reads
 
 `(snail shell async-files)` exports the capability `Files`. Its
-`read-file : Files String I32 -> Result<Bytes, FileError>` reads
+`read-file : Files String I32 -> Result<Bytes, File-Error>` reads
 an entire file up to the supplied byte limit. It suspends the calling task
 while other tasks run. A task that has other work meanwhile dispatches the
 read and receives its result through a [mailbox](#mailboxes):
@@ -177,9 +177,9 @@ Here `file-read-file` is imported with a `file-` prefix, and the dispatched
 task closes over the `Files` it was handed (`tests/async-files/main.scm`).
 
 Limits range from zero through 16 MiB. The host reads at most limit plus
-one bytes, distinguishing an exact fit from `TooLarge`; metadata is not
+one bytes, distinguishing an exact fit from `Too-Large`; metadata is not
 proof that the subsequent read fits. Other error values are `Unavailable`,
-`InvalidInput`, `NotFound`, `PermissionDenied`, and `Failed`. Reads of a
+`Invalid-Input`, `Not-Found`, `Permission-Denied`, and `Failed`. Reads of a
 changing file are not snapshots. This first capability does not change
 core filesystem operations.
 

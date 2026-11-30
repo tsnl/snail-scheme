@@ -1,11 +1,11 @@
 ;; A clip edits local transforms. The hierarchy places those transforms in
 ;; the instance, then inverse binds carry rest vertices to their posed joints.
 (define-library (snail shell graphics animation)
-  (export Transform Rig RigNode Joint Track Clip Property Translation Rotation Scale
+  (export Transform Rig Rig-Node Joint Track Clip Property Translation Rotation Scale
           Interpolation
           Stepped
           Linear
-          SkinBinding
+          Skin-Binding
           rigid-binding
           Influence
           v4
@@ -74,7 +74,7 @@
                         (- 1.0 (* 2.0 (+ (* x x) (* y y)))) 0.0) (● s z)))
           (w (v4 (● p x) (● p y) (● p z) 1.0)))))
 
-    (record RigNode
+    (record Rig-Node
       ((name String)
        (node I64)
        (parent I64)
@@ -84,7 +84,7 @@
        (inverse-bind Mat4x4f)))
     (record Rig
       ((rest (Array Transform))
-       (hierarchy (List RigNode))
+       (hierarchy (List Rig-Node))
        (joints (List Joint))))
     (enum Property (Translation) (Rotation) (Scale))
     (enum Interpolation (Stepped) (Linear))
@@ -203,13 +203,13 @@
       (deriving Pod))
     ;; A mesh instance consumes consecutive palette slots. Indices in the
     ;; mesh stay local, so the same binding can be used for several actors.
-    (record SkinBinding
+    (record Skin-Binding
       ((slots I64)
        (vertices (List Influence))))
-    (define (rigid-binding (count I64)) (→ SkinBinding)
+    (define (rigid-binding (count I64)) (→ Skin-Binding)
       (unless (> count 0) (panic "invalid moving vertex range"))
       (let ((v (rigid-influence 0)))
-        (new SkinBinding (slots 1) (vertices (map (lambda (_) v) (iota count))))))
+        (new Skin-Binding (slots 1) (vertices (map (lambda (_) v) (iota count))))))
     (define (rigid-influence (slot I32)) (→ Influence)
       (new Influence (joints (new Vec4i (x slot) (y slot) (z slot) (w slot)))
            (weights (v4 1.0 0.0 0.0 0.0))))

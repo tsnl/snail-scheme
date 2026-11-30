@@ -9,7 +9,7 @@
    blob-link-symbol
    blob-parent
    blob-digest?
-   BlobPart
+   Blob-Part
    blob-parts)
   (import
    (snail core base))
@@ -43,17 +43,17 @@
       (if (<= size blob-part-size) digest
           (string-append digest ":" (i64->string size) ":" (i64->string blob-part-size))))
 
-    (record BlobPart
+    (record Blob-Part
       ((path String)
        (offset I64)
        (size I64)))
 
-    (define (blob-parts (digest String) (size I64)) (→ (List BlobPart))
+    (define (blob-parts (digest String) (size I64)) (→ (List Blob-Part))
       (if (<= size blob-part-size)
-          (list (new BlobPart (path (blob-raw-path digest)) (offset 0) (size size)))
+          (list (new Blob-Part (path (blob-raw-path digest)) (offset 0) (size size)))
           (let ((directory (blob-directory digest)))
             (map (lambda (i)
                    (let ((offset (* i blob-part-size)))
-                     (new BlobPart (path (string-append directory "/" (i64->string i)))
+                     (new Blob-Part (path (string-append directory "/" (i64->string i)))
                           (offset offset) (size (min blob-part-size (- size offset))))))
                  (iota (+ 1 (quotient (- size 1) blob-part-size)))))))))

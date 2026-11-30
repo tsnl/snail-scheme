@@ -23,8 +23,8 @@
    check
    Task
    Owner
-   OfHub
-   OfBuilding
+   Of-Hub
+   Of-Building
    tasks
    work
    produce)
@@ -52,54 +52,54 @@
 
     (enum Rejection
       (Finished)
-      (NotStarted)
-      (OutsideMap)
+      (Not-Started)
+      (Outside-Map)
       (Unseen)
-      (NotOpen)
+      (Not-Open)
       (Occupied)
-      (NeedsCrystal)
-      (CrystalSite)
+      (Needs-Crystal)
+      (Crystal-Site)
       (Depleted)
-      (OutOfReach)
-      (CannotAfford)
-      (NothingThere)
-      (HubOnly)
+      (Out-Of-Reach)
+      (Cannot-Afford)
+      (Nothing-There)
+      (Hub-Only)
       (Unfinished)
       (Busy)
       (Idle)
-      (MaximumLevel)
-      (FullHealth))
+      (Maximum-Level)
+      (Full-Health))
 
     (define (rejection-text (rejection Rejection)) (→ String)
       (match rejection
         ((Finished) "The game is over.")
-        ((NotStarted) "Start with an extractor on a crystal.")
-        ((OutsideMap) "That is outside the map.")
+        ((Not-Started) "Start with an extractor on a crystal.")
+        ((Outside-Map) "That is outside the map.")
         ((Unseen) "Nothing powered can see there.")
-        ((NotOpen) "Only open ground can be built on.")
+        ((Not-Open) "Only open ground can be built on.")
         ((Occupied) "Something is already there.")
-        ((NeedsCrystal) "Extractors go on crystals.")
-        ((CrystalSite) "Crystals take only extractors.")
+        ((Needs-Crystal) "Extractors go on crystals.")
+        ((Crystal-Site) "Crystals take only extractors.")
         ((Depleted) "That crystal is exhausted.")
-        ((OutOfReach) "No powered building can wire to it.")
-        ((CannotAfford) "Not enough energy.")
-        ((NothingThere) "There is nothing to change there.")
-        ((HubOnly) "The hub cannot be scavenged.")
+        ((Out-Of-Reach) "No powered building can wire to it.")
+        ((Cannot-Afford) "Not enough energy.")
+        ((Nothing-There) "There is nothing to change there.")
+        ((Hub-Only) "The hub cannot be scavenged.")
         ((Unfinished) "Finish building it first.")
         ((Busy) "It is already working.")
         ((Idle) "There is no work to change.")
-        ((MaximumLevel) "It is fully upgraded.")
-        ((FullHealth) "The hub is undamaged.")))
+        ((Maximum-Level) "It is fully upgraded.")
+        ((Full-Health) "The hub is undamaged.")))
 
     ;; Whether an order refused for this reason may still succeed on the same
     ;; cell once energy, work in progress or the network catch up, rather
     ;; than never applying there.
     (define (later? (rejection Rejection)) (→ Bool)
       (match rejection
-        ((NotStarted) #t)
+        ((Not-Started) #t)
         ((Unseen) #t)
-        ((OutOfReach) #t)
-        ((CannotAfford) #t)
+        ((Out-Of-Reach) #t)
+        ((Cannot-Afford) #t)
         ((Unfinished) #t)
         ((Busy) #t)
         (_ #f)))
@@ -112,7 +112,7 @@
       (if (playing? world)
           (match (apply-order world action)
             ((Ok next)
-             (if (or (● world started) (opening-order? action)) (Ok next) (Err (NotStarted))))
+             (if (or (● world started) (opening-order? action)) (Ok next) (Err (Not-Started))))
             ((Err rejection) (Err rejection)))
           (Err (Finished))))
 
@@ -140,7 +140,7 @@
 
     (define (pay (world World) (price I64) (apply (Fn World → World)))
       (→ (Result World Rejection))
-      (if (< (● world energy) price) (Err (CannotAfford)) (Ok (apply (spend world price)))))
+      (if (< (● world energy) price) (Err (Cannot-Afford)) (Ok (apply (spend world price)))))
 
     ;; ---- Building ----
 
@@ -148,14 +148,14 @@
     ;; when it is an extractor, and a powered building that can wire to it.
     (define (build (world World) (kind Kind) (cell Cell) (rush Bool)) (→ (Result World Rejection))
       (let ((extractor? (match kind ((Extractor) #t) (_ #f))) (crystal (crystal-at world cell)))
-        (cond ((not (in-bounds? cell)) (Err (OutsideMap)))
+        (cond ((not (in-bounds? cell)) (Err (Outside-Map)))
               ((not (visible? world cell)) (Err (Unseen)))
-              ((match (ground-at (● world land) cell) ((Open) #f) (_ #t)) (Err (NotOpen)))
+              ((match (ground-at (● world land) cell) ((Open) #f) (_ #t)) (Err (Not-Open)))
               ((occupied? world cell) (Err (Occupied)))
-              ((and extractor? (null-option? crystal)) (Err (NeedsCrystal)))
-              ((and (not extractor?) (not (null-option? crystal))) (Err (CrystalSite)))
+              ((and extractor? (null-option? crystal)) (Err (Needs-Crystal)))
+              ((and (not extractor?) (not (null-option? crystal))) (Err (Crystal-Site)))
               ((and extractor? (exhausted? crystal)) (Err (Depleted)))
-              ((not (in-reach? world kind cell)) (Err (OutOfReach)))
+              ((not (in-reach? world kind cell)) (Err (Out-Of-Reach)))
               (else (place world kind cell (and rush (● world started)))))))
 
     ;; The colony's first extractor is ready at once, so a new game starts
@@ -228,27 +228,27 @@
     ;; the current world. Upgrades, rushes, cancellations and scavenging name
     ;; any cell of the hub or of a building.
     (enum Owner
-      (OfHub)
-      (OfBuilding ((building Building))))
+      (Of-Hub)
+      (Of-Building ((building Building))))
 
     (define (with-owner (world World)
                         (cell Cell)
                         (order (Fn World Owner → (Result World Rejection))))
       (→ (Result World Rejection))
-      (cond ((hub-cell? (● world hub) cell) (order world (OfHub)))
+      (cond ((hub-cell? (● world hub) cell) (order world (Of-Hub)))
             (else (match (building-at world cell)
-                    ((Some b) (order world (OfBuilding b)))
-                    ((None) (Err (NothingThere)))))))
+                    ((Some b) (order world (Of-Building b)))
+                    ((None) (Err (Nothing-There)))))))
 
     (define (owner-work (world World) (owner Owner)) (→ (Option Work))
       (match owner
-        ((OfHub) (● (● world hub) work))
-        ((OfBuilding b) (● b work))))
+        ((Of-Hub) (● (● world hub) work))
+        ((Of-Building b) (● b work))))
 
     (define (set-owner-work (world World) (owner Owner) (work (Option Work))) (→ World)
       (match owner
-        ((OfHub) (World-hub-set world (Hub-work-set (● world hub) work)))
-        ((OfBuilding b) (put-building world (Building-work-set b work)))))
+        ((Of-Hub) (World-hub-set world (Hub-work-set (● world hub) work)))
+        ((Of-Building b) (put-building world (Building-work-set b work)))))
 
     ;; ---- Upgrades ----
 
@@ -263,17 +263,17 @@
 
     (define (upgrade-work (world World) (owner Owner)) (→ (Result Work Rejection))
       (match owner
-        ((OfHub) (let ((slots (● (● world hub) slots)))
-                   (cond ((not (null-option? (● (● world hub) work))) (Err (Busy)))
-                         ((>= slots maximum-slots) (Err (MaximumLevel)))
-                         (else (Ok (new-work world (slot-cost slots) (slot-duration slots)))))))
-        ((OfBuilding b) (let ((level (● b level)) (kind (● b kind)))
-                          (cond ((not (built? b)) (Err (Unfinished)))
-                                ((not (null-option? (● b work))) (Err (Busy)))
-                                ((>= level maximum-level) (Err (MaximumLevel)))
-                                (else (Ok (new-work world
-                                                    (raise-cost kind level)
-                                                    (raise-duration kind level)))))))))
+        ((Of-Hub) (let ((slots (● (● world hub) slots)))
+                    (cond ((not (null-option? (● (● world hub) work))) (Err (Busy)))
+                          ((>= slots maximum-slots) (Err (Maximum-Level)))
+                          (else (Ok (new-work world (slot-cost slots) (slot-duration slots)))))))
+        ((Of-Building b) (let ((level (● b level)) (kind (● b kind)))
+                           (cond ((not (built? b)) (Err (Unfinished)))
+                                 ((not (null-option? (● b work))) (Err (Busy)))
+                                 ((>= level maximum-level) (Err (Maximum-Level)))
+                                 (else (Ok (new-work world
+                                                     (raise-cost kind level)
+                                                     (raise-duration kind level)))))))))
 
     ;; ---- Rushing and cancelling ----
 
@@ -292,11 +292,11 @@
 
     (define (drop-work (world World) (owner Owner)) (→ World)
       (match owner
-        ((OfBuilding b)
+        ((Of-Building b)
          (if (built? b)
              (set-owner-work world owner (None))
              (remove-building world (● b id))))
-        ((OfHub) (set-owner-work world owner (None)))))
+        ((Of-Hub) (set-owner-work world owner (None)))))
 
     ;; ---- Scavenging and repair ----
 
@@ -304,19 +304,19 @@
     ;; paid for its levels.
     (define (scavenge (world World) (owner Owner)) (→ (Result World Rejection))
       (match owner
-        ((OfHub) (Err (HubOnly)))
-        ((OfBuilding b) (cond ((not (built? b)) (Err (Unfinished)))
-                              ((not (null-option? (● b work))) (Err (Busy)))
-                              (else
-                               (Ok (remove-building (spend world (- 0 (quotient (invested b) 5)))
-                                                    (● b id))))))))
+        ((Of-Hub) (Err (Hub-Only)))
+        ((Of-Building b) (cond ((not (built? b)) (Err (Unfinished)))
+                               ((not (null-option? (● b work))) (Err (Busy)))
+                               (else
+                                (Ok (remove-building (spend world (- 0 (quotient (invested b) 5)))
+                                                     (● b id))))))))
 
     ;; Repair restores the hub to full health, at one energy for each two
     ;; health it lacks.
     (define (repair (world World)) (→ (Result World Rejection))
       (let* ((hub (● world hub)) (missing (- hub-health (● hub health))))
         (if (= missing 0)
-            (Err (FullHealth))
+            (Err (Full-Health))
             (pay world
                  (repair-price hub)
                  (lambda (world) (World-hub-set world (Hub-health-set hub hub-health)))))))
@@ -353,20 +353,20 @@
     (define (queued (world World)) (→ (List (Pair Owner Work)))
       (insertion-sort (lambda (a b) (< (● (● a second) order) (● (● b second) order)))
                       (append (match (● (● world hub) work)
-                                ((Some work) (list (new Pair (first (OfHub)) (second work))))
+                                ((Some work) (list (new Pair (first (Of-Hub)) (second work))))
                                 ((None) (Nil)))
                               (filter-map (lambda (b)
                                             (match (● b work)
                                               ((Some work)
                                                (Some
-                                                (new Pair (first (OfBuilding b)) (second work))))
+                                                (new Pair (first (Of-Building b)) (second work))))
                                               ((None) (None))))
                                           (● world buildings)))))
 
     (define (supplied? (world World) (owner Owner)) (→ Bool)
       (match owner
-        ((OfHub) #t)
-        ((OfBuilding b)
+        ((Of-Hub) #t)
+        ((Of-Building b)
          (if (built? b)
              (powered? world (● b id))
              (in-reach? world (● b kind) (● b cell))))))
@@ -387,10 +387,10 @@
     ;; building a level and its full health.
     (define (finish (world World) (owner Owner)) (→ World)
       (match owner
-        ((OfHub)
+        ((Of-Hub)
          (let ((hub (● world hub)))
            (World-hub-set world (Hub-work-set (Hub-slots-set hub (+ (● hub slots) 1)) (None)))))
-        ((OfBuilding b)
+        ((Of-Building b)
          (rewire (put-building world
                                (Building-health-set
                                 (Building-work-set (Building-level-set b (+ (● b level) 1))

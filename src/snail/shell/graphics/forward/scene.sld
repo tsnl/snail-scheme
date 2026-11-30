@@ -3,20 +3,20 @@
   (export Unpacker
           make-unpacker
           release-unpacker
-          Model Palette MapImage DrawRange SurfaceMaterial material-shape surface-material
+          Model Palette Map-Image Draw-Range Surface-Material material-shape surface-material
           make-palette release-palette default-frames gltf-images
           upload-model release-model check-transparent-meshes
           model-buffers model-files model-buffer-files release-scene-images
           read-model-file
           drawable
           vertex-stride
-          SkinLayout
+          Skin-Layout
           pack-skin
           influence-shape
           blank-images
-          SceneImages
-          ObjectPose pose-matrix
-          MaterialFrame frame-shape default-frame
+          Scene-Images
+          Object-Pose pose-matrix
+          Material-Frame frame-shape default-frame
           Placing placing-shape identity-bone)
   (import
    (snail core base)
@@ -24,54 +24,54 @@
    (snail shell graphics pod)
    (snail shell graphics gltf)
    (snail shell graphics kernel)
-   (only (snail shell graphics animation) Influence SkinBinding shift-influence v4 matrix-from)
+   (only (snail shell graphics animation) Influence Skin-Binding shift-influence v4 matrix-from)
    (only (snail shell graphics raster) make-plane)
    (snail shell graphics compositor)
    (snail shell graphics forward convex)
    (snail shell graphics forward shaders))
   (begin
-    (record DrawRange
+    (record Draw-Range
       ((first I32)
        (count I32)
        (material I64)
        (center Vec3f)))
-    (record MapImage
-      ((texture GpuTexture)
-       (view GpuTextureView)))
-    (record SceneImages
-      ((maps (Array MapImage))
-       (sampler GpuSampler)))
+    (record Map-Image
+      ((texture Gpu-Texture)
+       (view Gpu-Texture-View)))
+    (record Scene-Images
+      ((maps (Array Map-Image))
+       (sampler Gpu-Sampler)))
     (record Unpacker
-      ((vertices GpuComputePipeline)
-       (triangles GpuComputePipeline)))
+      ((vertices Gpu-Compute-Pipeline)
+       (triangles Gpu-Compute-Pipeline)))
     ;; A model's materials, the images they read, and each material's frames,
     ;; the looks its instances choose among. Models made from one asset share
     ;; one, as a city's street sectors share the city's.
     (record Palette
       ((materials (List Material))
-       (images SceneImages)
-       (frames (List (List MaterialFrame)))))
+       (images Scene-Images)
+       (frames (List (List Material-Frame)))))
     ;; A mesh's geometry in its own space: its vertices, indices and draws,
     ;; one a primitive, the palette its draws' materials index, its skin, and
     ;; its bounds.
     (record Model
-      ((vertices GpuBuffer)
-       (indices GpuBuffer)
+      ((vertices Gpu-Buffer)
+       (indices Gpu-Buffer)
        (vertex-count I64)
        (palette Palette)
-       (draws (List DrawRange))
-       (skin (Option SkinLayout))
+       (draws (List Draw-Range))
+       (skin (Option Skin-Layout))
        (low (List F64))
        (high (List F64))))
     (define vertex-stride (→ I64) 48)
-    (define (draw-ranges (gltf Gltf) (default-material I64)) (→ (List DrawRange))
-      (let loop ((items (● gltf placed)) (first 0) (draws (ann (Nil) (List DrawRange))))
+    (define (draw-ranges (gltf Gltf) (default-material I64)) (→ (List Draw-Range))
+      (let loop ((items (● gltf placed)) (first 0) (draws (ann (Nil) (List Draw-Range))))
         (match items
           ((Nil) (reverse draws))
           ((Cons p more)
            (let* ((prim (● p primitive)) (n (index-count prim)) (c (placed-center p)))
              (loop more (+ first n)
-                   (Cons (new DrawRange (first (i64->i32 first)) (count (i64->i32 n))
+                   (Cons (new Draw-Range (first (i64->i32 first)) (count (i64->i32 n))
                               (material
                                (if (< (● prim material) 0) default-material (● prim material)))
                               (center (new Vec3f (x (f64->f32 (list-ref c 0)))
@@ -85,17 +85,17 @@
     ;; then its size, and its glow in `light`'s x, from 0, lit, to 1, the
     ;; surface's own color unlit. A material's frames are a table its
     ;; instances index.
-    (record MaterialFrame
+    (record Material-Frame
       ((tint Vec4f)
        (region Vec4f)
        (light Vec4f))
       (deriving Pod Serialize Deserialize))
 
-    (define frame-shape (→ (Shape MaterialFrame)) (shape))
+    (define frame-shape (→ (Shape Material-Frame)) (shape))
 
     (define default-frame
-      (→ MaterialFrame)
-      (new MaterialFrame
+      (→ Material-Frame)
+      (new Material-Frame
         (tint (v4 1.0 1.0 1.0 1.0))
         (region (v4 0.0 0.0 1.0 1.0))
         (light (v4 0.0 0.0 0.0 0.0))))
@@ -121,7 +121,7 @@
         (z (v4 0.0 0.0 1.0 0.0))
         (w (v4 0.0 0.0 0.0 1.0))))
 
-    (record SurfaceMaterial
+    (record Surface-Material
       ((base-color Vec4f)
        (emissive Vec4f)
        (factors Vec4f)
@@ -131,7 +131,7 @@
        (frames Vec4i))
       (deriving Pod))
 
-    (define material-shape (→ (Shape SurfaceMaterial)) (shape))
+    (define material-shape (→ (Shape Surface-Material)) (shape))
 
     (define (read-model-file (read (Fn (List String) → (List Bytes))) (path String)) (→ Gltf)
       (read-gltf (list-ref (read (list path)) 0) (directory-of path)))
@@ -151,21 +151,21 @@
       (→ (List Bytes))
       (map (lambda (im) (source-bytes im files buffers)) (● g images)))
     ;; One frame, which changes nothing, for each material.
-    (define (default-frames (materials (List Material))) (→ (List (List MaterialFrame)))
+    (define (default-frames (materials (List Material))) (→ (List (List Material-Frame)))
       (map (lambda (m) (list default-frame)) materials))
     ;; A palette of `materials`, the images they index decoded, and at least
     ;; one frame a material.
     (define (make-palette (gpu Gpu)
                           (materials (List Material))
                           (images (List Bytes))
-                          (frames (List (List MaterialFrame))))
+                          (frames (List (List Material-Frame))))
       (→ Palette)
       (unless (and (= (length frames) (length materials))
                    (every? (lambda (t) (not (null? t))) frames))
         (panic "a palette needs at least one frame for each material"))
       (new Palette
         (materials materials)
-        (images (new SceneImages (maps (scene-maps gpu images)) (sampler (repeating-sampler gpu))))
+        (images (new Scene-Images (maps (scene-maps gpu images)) (sampler (repeating-sampler gpu))))
         (frames frames)))
 
     ;; The glTF's primitives unpacked into one vertex and one index buffer,
@@ -175,7 +175,7 @@
                           (gltf Gltf)
                           (buffers (List Bytes))
                           (palette Palette)
-                          (skin (Option SkinLayout)))
+                          (skin (Option Skin-Layout)))
       (→ Model)
       (when (null? (● gltf placed)) (unreadable "the scene has no triangles"))
       (let* ((counts (placed-counts gltf))
@@ -197,25 +197,25 @@
           (high (● bounds second)))))
 
     (define (release-model (gpu Gpu) (model Model)) (→ Unit)
-      ((● gpu destroy) (BufferObject (● model vertices)))
-      ((● gpu destroy) (BufferObject (● model indices))))
+      ((● gpu destroy) (Buffer-Object (● model vertices)))
+      ((● gpu destroy) (Buffer-Object (● model indices))))
 
     (define (release-palette (gpu Gpu) (palette Palette)) (→ Unit)
       (release-scene-images gpu (● palette images)))
-    (define (release-scene-images (gpu Gpu) (images SceneImages)) (→ Unit)
-      (for-each (lambda (map) ((● gpu destroy) (ViewObject (● map view)))
-                        ((● gpu destroy) (TextureObject (● map texture))))
+    (define (release-scene-images (gpu Gpu) (images Scene-Images)) (→ Unit)
+      (for-each (lambda (map) ((● gpu destroy) (View-Object (● map view)))
+                        ((● gpu destroy) (Texture-Object (● map texture))))
                 (array->list (● images maps)))
-      ((● gpu destroy) (SamplerObject (● images sampler))))
+      ((● gpu destroy) (Sampler-Object (● images sampler))))
     ;; ---- Skins and poses ----
 
     ;; Position and cosine of yaw, then positive scale and sine of yaw.
-    (record ObjectPose
+    (record Object-Pose
       ((place Vec4f)
        (size Vec4f))
       (deriving Pod))
 
-    (define (pose-matrix (pose ObjectPose)) (→ Mat4x4f)
+    (define (pose-matrix (pose Object-Pose)) (→ Mat4x4f)
       (let* ((p (● pose place)) (s (● pose size)) (c (● p w)) (a (● s w)))
         (new Mat4x4f
           (x (v4 (* c (● s x)) 0.0 (negate (* a (● s x))) 0.0))
@@ -234,7 +234,7 @@
     ;; A model's skin: its last `vertices` vertices each name up to four of
     ;; its `joints` and their weights, and the vertices before them follow
     ;; the root. An instance's joint j is its bone 1 + j, after the root.
-    (record SkinLayout
+    (record Skin-Layout
       ((bytes Bytes)
        (joints I64)
        (vertices I64))
@@ -242,12 +242,12 @@
 
     ;; The skins of a model's rigs, each rig's joints numbered after the
     ;; last's, its vertices after the last's.
-    (define (pack-skin (skins (List SkinBinding))) (→ SkinLayout)
+    (define (pack-skin (skins (List Skin-Binding))) (→ Skin-Layout)
       (let loop ((rest skins) (base 0) (ranges (Nil)))
         (match rest
           ((Nil)
            (let ((vertices (concatenate (reverse ranges))))
-             (new SkinLayout
+             (new Skin-Layout
                (bytes (pack influence-shape vertices))
                (joints base)
                (vertices (length vertices)))))
@@ -271,7 +271,7 @@
     (define (source-paths (sources (List Source))) (→ (List String))
       (fold-right (lambda (source paths)
                     (match source
-                      ((FileSource path) (Cons path paths))
+                      ((File-Source path) (Cons path paths))
                       (_ paths)))
                   (Nil)
                   sources))
@@ -306,9 +306,9 @@
     ;; rough.
     ;; A material's uniform. Its frames begin at `base` in every palette's
     ;; frames, laid end to end, and an instance's frame ID counts from there.
-    (define (surface-material (m Material) (base I64)) (→ SurfaceMaterial)
+    (define (surface-material (m Material) (base I64)) (→ Surface-Material)
       (let ((color (map f64->f32 (● m base-color))) (glow (map f64->f32 (● m emissive))))
-        (new SurfaceMaterial
+        (new Surface-Material
           (base-color (new Vec4f
                         (x (list-ref color 0))
                         (y (list-ref color 1))
@@ -438,7 +438,7 @@
     ;; The scene's buffers laid end to end on the device, unpacked into the
     ;; vertex and index buffers.
     (define (unpacked (gpu Gpu) (gltf Gltf) (counts (Pair I64 I64)) (buffers (List Bytes)))
-      (→ (Pair GpuBuffer GpuBuffer))
+      (→ (Pair Gpu-Buffer Gpu-Buffer))
       (let* ((kernels (make-unpacker gpu))
              (geometry (unpack-geometry gpu kernels gltf counts buffers)))
         (release-unpacker gpu kernels) geometry))
@@ -447,14 +447,14 @@
                              (gltf Gltf)
                              (counts (Pair I64 I64))
                              (buffers (List Bytes)))
-      (→ (Pair GpuBuffer GpuBuffer))
-      (let* ((data (storage-buffer gpu "scene/data" (● gltf size) (list (CopyDst))))
+      (→ (Pair Gpu-Buffer Gpu-Buffer))
+      (let* ((data (storage-buffer gpu "scene/data" (● gltf size) (list (Copy-Dst))))
              (unpacks (storage-of gpu "scene/unpacks" (pack unpack-shape (unpacks-of gltf))))
              (vertices
               (storage-buffer gpu
                               "scene/vertices"
                               (* vertex-stride (● counts first))
-                              (list (Vertex) (CopySrc))))
+                              (list (Vertex) (Copy-Src))))
              (indices (storage-buffer gpu "scene/indices" (* 4 (● counts second)) (list (Index)))))
         (for-each (lambda (laid)
                     ((● gpu write-buffer) data
@@ -468,8 +468,8 @@
                     indices
                     (● counts first)
                     (quotient (● counts second) 3))
-        ((● gpu destroy) (BufferObject data))
-        ((● gpu destroy) (BufferObject unpacks))
+        ((● gpu destroy) (Buffer-Object data))
+        ((● gpu destroy) (Buffer-Object unpacks))
         (new Pair (first vertices) (second indices))))
 
     ;; A write's size is a multiple of 4.
@@ -479,107 +479,107 @@
 
     (define (make-unpacker (gpu Gpu)) (→ Unpacker)
       (let* ((module
-              ((● gpu create-shader-module) (new ShaderModuleDescriptor (label "scene/unpack")
+              ((● gpu create-shader-module) (new Shader-Module-Descriptor (label "scene/unpack")
                                                  (code (string-append (declarations unpack-shape)
                                                                       unpack-shader)))))
              (kernels (new Unpacker (vertices (compute-kernel gpu module "scene" "unpack_vertices"))
                            (triangles (compute-kernel gpu module "scene" "unpack_triangles")))))
-        ((● gpu destroy) (ModuleObject module)) kernels))
+        ((● gpu destroy) (Module-Object module)) kernels))
     (define (release-unpacker (gpu Gpu) (kernels Unpacker)) (→ Unit)
-      ((● gpu destroy) (ComputePipelineObject (● kernels vertices)))
-      ((● gpu destroy) (ComputePipelineObject (● kernels triangles))))
-    (define (run-unpack (gpu Gpu) (kernels Unpacker) (data GpuBuffer)
-                        (unpacks GpuBuffer)
-                        (vertices GpuBuffer)
-                        (indices GpuBuffer)
+      ((● gpu destroy) (Compute-Pipeline-Object (● kernels vertices)))
+      ((● gpu destroy) (Compute-Pipeline-Object (● kernels triangles))))
+    (define (run-unpack (gpu Gpu) (kernels Unpacker) (data Gpu-Buffer)
+                        (unpacks Gpu-Buffer)
+                        (vertices Gpu-Buffer)
+                        (indices Gpu-Buffer)
                         (vertex-count I64)
                         (triangle-count I64))
       (→ Unit)
       (let* ((encoder ((● gpu create-command-encoder)))
              (pass ((● gpu begin-compute-pass) encoder))
-             (read (list (BufferEntry 0 data 0 0) (BufferEntry 1 unpacks 0 0))))
+             (read (list (Buffer-Entry 0 data 0 0) (Buffer-Entry 1 unpacks 0 0))))
         (unpack gpu pass
                 (● kernels vertices)
                 vertex-count
-                (append read (list (BufferEntry 2 vertices 0 0))))
+                (append read (list (Buffer-Entry 2 vertices 0 0))))
         (unpack gpu pass
                 (● kernels triangles)
                 triangle-count
-                (append read (list (BufferEntry 3 indices 0 0))))
+                (append read (list (Buffer-Entry 3 indices 0 0))))
         ((● gpu end-compute-pass) pass)
         ((● gpu submit) (list ((● gpu finish) encoder)))))
 
-    (define (unpack (gpu Gpu) (pass GpuComputePass)
-                    (kernel GpuComputePipeline)
+    (define (unpack (gpu Gpu) (pass Gpu-Compute-Pass)
+                    (kernel Gpu-Compute-Pipeline)
                     (count I64)
-                    (entries (List BindGroupEntry)))
+                    (entries (List Bind-Group-Entry)))
       (→ Unit)
       (let ((group (kernel-group gpu kernel 0 "scene/unpack" entries)))
         ((● gpu set-compute-pipeline) pass kernel)
         ((● gpu set-compute-bind-group) pass 0 group)
         (dispatch-items gpu pass count 256)
-        ((● gpu destroy) (BindGroupObject group))))
+        ((● gpu destroy) (Bind-Group-Object group))))
 
-    (define (storage-of (gpu Gpu) (label String) (bytes Bytes)) (→ GpuBuffer)
-      (let ((buffer (storage-buffer gpu label (array-length bytes) (list (CopyDst)))))
+    (define (storage-of (gpu Gpu) (label String) (bytes Bytes)) (→ Gpu-Buffer)
+      (let ((buffer (storage-buffer gpu label (array-length bytes) (list (Copy-Dst)))))
         ((● gpu write-buffer) buffer 0 bytes)
         buffer))
 
     ;; ---- Texture maps ----
     ;; A real 2D texture per glTF image. The last entry is a white texel
     ;; bound to missing maps. The material controls which inputs it uses.
-    (define (scene-maps (gpu Gpu) (images (List Bytes))) (→ (Array MapImage))
-      (let* ((decoded (decode-maps gpu images (Nil))) (blit (make-compositor gpu (Rgba8Unorm)))
+    (define (scene-maps (gpu Gpu) (images (List Bytes))) (→ (Array Map-Image))
+      (let* ((decoded (decode-maps gpu images (Nil))) (blit (make-compositor gpu (Rgba8-Unorm)))
              (maps (map (lambda (im) (upload-map gpu blit im)) decoded))
              (white (make-plane gpu
                                 "material/white"
                                 1
                                 1
-                                (Rgba8Unorm)
-                                (list (TextureBinding) (TextureCopyDst)))))
+                                (Rgba8-Unorm)
+                                (list (Texture-Binding) (Texture-Copy-Dst)))))
         (release-compositor gpu blit)
         ((● gpu write-texture) (whole-texture (● white texture)) 4 1 1 (make-array 4 (i32->u8 255)))
         (list->array
-         (append maps (list (new MapImage (texture (● white texture)) (view (● white view))))))))
+         (append maps (list (new Map-Image (texture (● white texture)) (view (● white view))))))))
     (define (decode-maps (gpu Gpu) (bytes (List Bytes)) (ready (List Image))) (→ (List Image))
       (match bytes ((Nil) (reverse ready))
              ((Cons data more)
               (match ((● gpu decode-image) data)
                 ((Some im) (decode-maps gpu more (Cons im ready)))
                 ((None)
-                 (for-each (lambda (im) ((● gpu destroy) (TextureObject (● im texture)))) ready)
+                 (for-each (lambda (im) ((● gpu destroy) (Texture-Object (● im texture)))) ready)
                  (unreadable "unsupported material image"))))))
-    (define (upload-map (gpu Gpu) (blit Compositor) (im Image)) (→ MapImage)
+    (define (upload-map (gpu Gpu) (blit Compositor) (im Image)) (→ Map-Image)
       (let* ((w (● im width)) (h (● im height)) (mips (levels (max w h)))
-             (texture ((● gpu create-texture) (new TextureDescriptor (label "material/image")
+             (texture ((● gpu create-texture) (new Texture-Descriptor (label "material/image")
                                                    (width w)
                                                    (height h)
                                                    (layers 1)
                                                    (mips mips)
-                                                   (format (Rgba8Unorm))
+                                                   (format (Rgba8-Unorm))
                                                    (usage
-                                                    (list (TextureBinding) (RenderAttachment))))))
+                                                    (list (Texture-Binding) (Render-Attachment))))))
              (encoder ((● gpu create-command-encoder))))
         (let loop ((level 0) (source (view-of gpu (● im texture) 1)))
-          (if (= level mips) ((● gpu destroy) (ViewObject source))
+          (if (= level mips) ((● gpu destroy) (View-Object source))
               (let ((target (level-view gpu texture level)))
                 (composite! gpu blit encoder source target)
-                ((● gpu destroy) (ViewObject source))
+                ((● gpu destroy) (View-Object source))
                 (loop (+ level 1) target))))
         ((● gpu submit) (list ((● gpu finish) encoder)))
-        ((● gpu destroy) (TextureObject (● im texture)))
-        (new MapImage (texture texture) (view (view-of gpu texture mips)))))
+        ((● gpu destroy) (Texture-Object (● im texture)))
+        (new Map-Image (texture texture) (view (view-of gpu texture mips)))))
     ;; Levels down to 1 by 1.
     (define (levels (size I32)) (→ I32) (if (<= size 1) 1 (+ 1 (levels (quotient size 2)))))
 
-    (define (level-view (gpu Gpu) (texture GpuTexture) (level I32)) (→ GpuTextureView)
-      ((● gpu create-view) texture (new TextureViewDescriptor (dimension (View2d))
+    (define (level-view (gpu Gpu) (texture Gpu-Texture) (level I32)) (→ Gpu-Texture-View)
+      ((● gpu create-view) texture (new Texture-View-Descriptor (dimension (View-2d))
                                         (base-mip level) (mips 1) (base-layer 0) (layers 1))))
     ;; An image table of no images: its one map is the white texel.
-    (define (blank-images (gpu Gpu)) (→ SceneImages)
-      (new SceneImages (maps (scene-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
-    (define (repeating-sampler (gpu Gpu)) (→ GpuSampler)
-      ((● gpu create-sampler) (new SamplerDescriptor
+    (define (blank-images (gpu Gpu)) (→ Scene-Images)
+      (new Scene-Images (maps (scene-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
+    (define (repeating-sampler (gpu Gpu)) (→ Gpu-Sampler)
+      ((● gpu create-sampler) (new Sampler-Descriptor
                                 (label "scene/repeat")
                                 (mag-filter (Linear))
                                 (min-filter (Linear))

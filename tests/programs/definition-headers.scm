@@ -39,7 +39,7 @@
   (→ I64)
   42)
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (write-line out (i64->string (twice 21)))
   (write-line out (i64->string (length (ann (empty) (List I64)))))

@@ -22,9 +22,9 @@
    default-material
    Buffer
    Source
-   FileSource
-   DataSource
-   ViewSource
+   File-Source
+   Data-Source
+   View-Source
    unreadable
    attempt-reading
    Attribute
@@ -34,7 +34,7 @@
    Buffer-source-set
    Placed-matrix-set
    Gltf-placed-set
-   Material AlphaMode OpaqueMaterial MaskedMaterial BlendedMaterial alpha-code blended-material?
+   Material Alpha-Mode Opaque-Material Masked-Material Blended-Material alpha-code blended-material?
    Placed
    read-gltf
    append-gltf
@@ -86,9 +86,9 @@
     ;; holds, a data: URI's or a .glb file's binary chunk; or bytes of a
     ;; buffer, from an offset.
     (enum Source
-      (FileSource ((path String)))
-      (DataSource ((bytes Bytes)))
-      (ViewSource ((buffer I64) (offset I64) (length I64))))
+      (File-Source ((path String)))
+      (Data-Source ((bytes Bytes)))
+      (View-Source ((buffer I64) (offset I64) (length I64))))
 
     ;; An accessor: where its first element starts in the laid-out buffers,
     ;; the bytes from one element to the next, its component type (5120 to
@@ -119,15 +119,15 @@
 
     ;; A texture is the index of its image, -1 when there is none. Alpha
     ;; is 0 for OPAQUE, 1 for MASK and 2 for BLEND.
-    (enum AlphaMode
-      (OpaqueMaterial)
-      (MaskedMaterial)
-      (BlendedMaterial)
+    (enum Alpha-Mode
+      (Opaque-Material)
+      (Masked-Material)
+      (Blended-Material)
       (deriving Serialize Deserialize))
-    (define (alpha-code (mode AlphaMode)) (→ I64)
-      (match mode ((OpaqueMaterial) 0) ((MaskedMaterial) 1) ((BlendedMaterial) 2)))
-    (define (blended-material? (mode AlphaMode)) (→ Bool)
-      (match mode ((BlendedMaterial) #t) (_ #f)))
+    (define (alpha-code (mode Alpha-Mode)) (→ I64)
+      (match mode ((Opaque-Material) 0) ((Masked-Material) 1) ((Blended-Material) 2)))
+    (define (blended-material? (mode Alpha-Mode)) (→ Bool)
+      (match mode ((Blended-Material) #t) (_ #f)))
     (record Material
       ((base-color (List F64))
        (base-texture I64)
@@ -140,7 +140,7 @@
        (normal-scale F64)
        (emissive (List F64))
        (emissive-texture I64)
-       (alpha AlphaMode)
+       (alpha Alpha-Mode)
        (alpha-cutoff F64)
        (double-sided Bool)
        (water Bool)
@@ -229,7 +229,7 @@
     (define (refuse-compressed (json Json)) (→ Unit)
       (for-each (lambda (extension)
                   (match extension
-                    ((JsonString name)
+                    ((Json-String name)
                      (when (member? name
                                     (list "KHR_draco_mesh_compression" "EXT_meshopt_compression"))
                        (unreadable (string-append "the scene needs " name ", which is not read"))))
@@ -252,7 +252,7 @@
                     (Cons (new Buffer
                             (source (match (uri-source buffer base)
                                       ((Some source) source)
-                                      ((None) (DataSource chunk))))
+                                      ((None) (Data-Source chunk))))
                             (start (match laid
                                      ((Cons last _) (aligned (+ (● last start) (● last length))))
                                      ((Nil) 0)))
@@ -265,21 +265,21 @@
 
     (define (uri-source (holder Json) (base String)) (→ (Option Source))
       (match (json-member holder "uri")
-        ((Some (JsonString uri))
+        ((Some (Json-String uri))
          (Some (if (and (>= (string-length uri) 5) (string=? (substring uri 0 5) "data:"))
-                   (DataSource (base64-bytes uri))
-                   (FileSource (string-append base (uri-path uri))))))
+                   (Data-Source (base64-bytes uri))
+                   (File-Source (string-append base (uri-path uri))))))
         (_ (None))))
 
     (define (image-source (image Json) (views (Array Json)) (buffers (Array Buffer)) (base String))
       (→ Source)
       (match (json-member image "bufferView")
-        ((Some (JsonInteger index))
+        ((Some (Json-Integer index))
          (let* ((view (gltf-ref views index "buffer view")) (buffer (gltf-integer view "buffer" 0)))
            (gltf-ref buffers buffer "buffer")
-           (ViewSource buffer
-                       (gltf-integer view "byteOffset" 0)
-                       (gltf-integer view "byteLength" 0))))
+           (View-Source buffer
+                        (gltf-integer view "byteOffset" 0)
+                        (gltf-integer view "byteLength" 0))))
         (_ (match (uri-source image base)
              ((Some source) source)
              ((None) (unreadable "an image of the scene names no file"))))))
@@ -291,12 +291,12 @@
                           (buffers (List Bytes)))
       (→ Bytes)
       (match source
-        ((FileSource path)
+        ((File-Source path)
          (match (assoc-ref files path)
            ((Some bytes) bytes)
            ((None) (unreadable (string-append path " was not read")))))
-        ((DataSource bytes) bytes)
-        ((ViewSource buffer offset length)
+        ((Data-Source bytes) bytes)
+        ((View-Source buffer offset length)
          (let ((bytes (list-ref buffers buffer)))
            (if (<= (+ offset length) (array-length bytes))
                (subarray bytes offset (+ offset length))
@@ -308,7 +308,7 @@
       (let ((bytes (source-bytes (● buffer source) files (Nil))))
         (if (< (array-length bytes) (● buffer length))
             (unreadable (string-append (match (● buffer source)
-                                         ((FileSource path) path)
+                                         ((File-Source path) path)
                                          (_ "a buffer of the scene"))
                                        " is shorter than the scene says"))
             (subarray bytes 0 (● buffer length)))))
@@ -386,10 +386,11 @@
       (let* ((attributes (member-or primitive "attributes"))
              (accessor (lambda ((holder Json) (name String)) (→ (Option Attribute))
                          (match (json-member holder name)
-                           ((Some (JsonInteger index)) (Some (gltf-ref accessors index "accessor")))
+                           ((Some (Json-Integer index))
+                            (Some (gltf-ref accessors index "accessor")))
                            (_ (None))))))
         (match (json-member attributes "POSITION")
-          ((Some (JsonInteger position))
+          ((Some (Json-Integer position))
            (Some (new Primitive
                    (positions (gltf-ref accessors position "accessor"))
                    (normals (accessor attributes "NORMAL"))
@@ -431,9 +432,9 @@
                          (gltf-numbers material "emissiveFactor" (list 0.0 0.0 0.0))))
           (emissive-texture (image material "emissiveTexture"))
           (alpha (let ((mode (gltf-text material "alphaMode" "OPAQUE")))
-                   (cond ((string=? mode "MASK") (MaskedMaterial))
-                         ((string=? mode "BLEND") (BlendedMaterial))
-                         ((string=? mode "OPAQUE") (OpaqueMaterial))
+                   (cond ((string=? mode "MASK") (Masked-Material))
+                         ((string=? mode "BLEND") (Blended-Material))
+                         ((string=? mode "OPAQUE") (Opaque-Material))
                          (else (unreadable (string-append "unknown alphaMode: " mode))))))
           (alpha-cutoff (number-or material "alphaCutoff" 0.5))
           (double-sided (bool-or material "doubleSided" #f))
@@ -454,7 +455,7 @@
                                             (normal-scale 1.0)
                                             (emissive (list 0.0 0.0 0.0))
                                             (emissive-texture -1)
-                                            (alpha (OpaqueMaterial))
+                                            (alpha (Opaque-Material))
                                             (alpha-cutoff 0.5)
                                             (double-sided #f)
                                             (water #f)
@@ -484,7 +485,7 @@
              (images (append (● a images)
                              (map (lambda (s)
                                     (match s
-                                      ((ViewSource i at n) (ViewSource (+ first i) at n))
+                                      ((View-Source i at n) (View-Source (+ first i) at n))
                                       (_ s)))
                                   (● b images))))
              (materials (append mats-a (map (lambda (m) (shift-material m images)) mats-b)))
@@ -576,7 +577,7 @@
       (let* ((node (gltf-ref nodes index "node"))
              (matrix (multiply parent (local-matrix node)))
              (own (match (json-member node "mesh")
-                    ((Some (JsonInteger mesh))
+                    ((Some (Json-Integer mesh))
                      (map (lambda (primitive)
                             (new Placed (node index) (primitive primitive) (matrix matrix)))
                           (gltf-ref meshes mesh "mesh")))
@@ -594,7 +595,7 @@
 
     (define (json-index (value Json)) (→ I64)
       (match value
-        ((JsonInteger index) index)
+        ((Json-Integer index) index)
         (_ 0)))
 
     ;; A node's `matrix`, or its translation, rotation and scale composed.
@@ -794,16 +795,16 @@
     (define (member-or (json Json) (name String)) (→ Json)
       (match (json-member json name)
         ((Some value) value)
-        ((None) (JsonObject (Nil)))))
+        ((None) (Json-Object (Nil)))))
 
     (define (gltf-items (json Json) (name String)) (→ (List Json))
       (match (json-member json name)
-        ((Some (JsonArray values)) values)
+        ((Some (Json-Array values)) values)
         (_ (Nil))))
 
     (define (gltf-integer (json Json) (name String) (default I64)) (→ I64)
       (match (json-member json name)
-        ((Some (JsonInteger value)) value)
+        ((Some (Json-Integer value)) value)
         (_ default)))
 
     (define (number-or (json Json) (name String) (default F64)) (→ F64)
@@ -813,14 +814,14 @@
 
     (define (number-of (value Json) (default F64)) (→ F64)
       (match value
-        ((JsonInteger value) (i64->f64 value))
-        ((JsonNumber value) value)
+        ((Json-Integer value) (i64->f64 value))
+        ((Json-Number value) value)
         (_ default)))
 
     ;; As many numbers as the default has, or the default.
     (define (gltf-numbers (json Json) (name String) (default (List F64))) (→ (List F64))
       (match (json-member json name)
-        ((Some (JsonArray values))
+        ((Some (Json-Array values))
          (if (= (length values) (length default))
              (map (lambda (value) (number-of value 0.0)) values)
              default))
@@ -828,12 +829,12 @@
 
     (define (gltf-text (json Json) (name String) (default String)) (→ String)
       (match (json-member json name)
-        ((Some (JsonString value)) value)
+        ((Some (Json-String value)) value)
         (_ default)))
 
     (define (bool-or (json Json) (name String) (default Bool)) (→ Bool)
       (match (json-member json name)
-        ((Some (JsonBool value)) value)
+        ((Some (Json-Bool value)) value)
         (_ default)))
 
     ))

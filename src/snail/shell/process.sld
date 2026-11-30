@@ -15,10 +15,10 @@
    Signal Terminate Kill Interrupt
    Exit Exited Signaled
    Captured
-   ProcessError)
+   Process-Error)
   (import
    (snail core base)
-   (only (snail core io) Host ProcessEnvironment host-environment)
+   (only (snail core io) Host Process-Environment host-environment)
    (prefix (snail runtime native process) host-)
    (only (snail shell task) through-host))
   (begin
@@ -65,7 +65,7 @@
        (stdout Bytes)
        (stderr Bytes)))
 
-    (record ProcessError
+    (record Process-Error
       ((code String)))
 
     ;; Spawning starts the child with its three standard streams piped to
@@ -81,15 +81,15 @@
     ;; standard streams, and nothing of the program runs after. It returns
     ;; only when it cannot, with why.
     (record Processes
-      ((spawn (Fn Command → (Result Process ProcessError)))
-       (read-output (Fn Process Stream I32 → (Result (Option Bytes) ProcessError)))
-       (write-input (Fn Process Bytes → (Result I32 ProcessError)))
-       (close-input (Fn Process → (Result Unit ProcessError)))
-       (send-signal (Fn Process Signal → (Result Unit ProcessError)))
-       (wait-exit (Fn Process → (Result Exit ProcessError)))
-       (close-process (Fn Process → (Result Unit ProcessError)))
-       (run (Fn Command Bytes → (Result Captured ProcessError)))
-       (exec (Fn Command → ProcessError))))
+      ((spawn (Fn Command → (Result Process Process-Error)))
+       (read-output (Fn Process Stream I32 → (Result (Option Bytes) Process-Error)))
+       (write-input (Fn Process Bytes → (Result I32 Process-Error)))
+       (close-input (Fn Process → (Result Unit Process-Error)))
+       (send-signal (Fn Process Signal → (Result Unit Process-Error)))
+       (wait-exit (Fn Process → (Result Exit Process-Error)))
+       (close-process (Fn Process → (Result Unit Process-Error)))
+       (run (Fn Command Bytes → (Result Captured Process-Error)))
+       (exec (Fn Command → Process-Error))))
 
     ;; Node's child processes.
     (define (host-processes (host Host)) (→ Processes)
@@ -109,7 +109,7 @@
                                                                (stream-descriptor stream)
                                                                maximum))
                                      held-read)
-                             (Err (new ProcessError (code "EINVAL"))))))
+                             (Err (new Process-Error (code "EINVAL"))))))
           (write-input (lambda (child bytes)
                          (native (lambda (ticket)
                                    (host-start-write-input ticket (process-handle child) bytes))
@@ -136,7 +136,7 @@
                     ((Ok path)
                      (send-command command path)
                      (host-exec)
-                     (new ProcessError (code (held-text 0))))
+                     (new Process-Error (code (held-text 0))))
                     ((Err error) error)))))))
 
     ;; ---- Termination ----
@@ -166,12 +166,12 @@
 
     ;; Private to the native binding: a token another `Processes` made crosses
     ;; as handle 0, which the host refuses with EBADF.
-    (record NativeProcess
+    (record Native-Process
       ((handle I32)))
 
     (define (process-handle (child Process)) (→ I32)
       (let ((token (● child token)))
-        (match (downcast NativeProcess token)
+        (match (downcast Native-Process token)
           ((Some native) (● native handle))
           ((None) 0))))
 
@@ -212,8 +212,8 @@
     ;; child takes it. With no PATH, nothing is found. Finding it here gives
     ;; spawn, run and exec one rule, and the host runs the path it is given.
 
-    (define (located (environment ProcessEnvironment) (command Command))
-      (→ (Result String ProcessError))
+    (define (located (environment Process-Environment) (command Command))
+      (→ (Result String Process-Error))
       (let ((program (● command program)))
         (match (string-index program #\/)
           ((Some _) (Ok program))
@@ -221,17 +221,17 @@
            (match (find (lambda (path) (executable? (● command directory) path))
                         (candidates environment program))
              ((Some path) (Ok path))
-             ((None) (Err (new ProcessError (code "ENOENT")))))))))
+             ((None) (Err (new Process-Error (code "ENOENT")))))))))
 
     ;; Where each entry of PATH, in order, would hold `program`.
 
-    (define (candidates (environment ProcessEnvironment) (program String)) (→ (List String))
+    (define (candidates (environment Process-Environment) (program String)) (→ (List String))
       (map (lambda (entry) (string-append (if (string=? entry "") "." entry) "/" program))
            (path-entries environment)))
 
     ;; PATH's entries, empty ones included.
 
-    (define (path-entries (environment ProcessEnvironment)) (→ (List String))
+    (define (path-entries (environment Process-Environment)) (→ (List String))
       (match ((● environment variable) "PATH")
         ((Some text) (split-entries text))
         ((None) (Nil))))
@@ -258,13 +258,13 @@
     ;; (snail runtime native process).
 
     (define (native (start (Fn I64 → Unit)) (success (Fn I32 → T)))
-      (→ (Result T ProcessError))
+      (→ (Result T Process-Error))
       (∀ (T))
       (through-host start (lambda (ticket) (answered (host-finish ticket) success))))
 
-    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T ProcessError)) (∀ (T))
+    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T Process-Error)) (∀ (T))
       (if (< answer 0)
-          (Err (new ProcessError (code (held-text 0))))
+          (Err (new Process-Error (code (held-text 0))))
           (Ok (success answer))))
 
     (define (held-bytes (position I32)) (→ Bytes)
@@ -278,7 +278,7 @@
                        (lambda (index) (i32->char (host-held-byte position (i64->i32 index))))))
 
     (define (spawned (handle I32)) (→ Process)
-      (new Process (token (Any (new NativeProcess (handle handle)))) (id (host-held-number))))
+      (new Process (token (Any (new Native-Process (handle handle)))) (id (host-held-number))))
 
     (define (held-read (answer I32)) (→ (Option Bytes))
       (if (= answer 0) (None) (Some (held-bytes 0))))

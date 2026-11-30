@@ -30,7 +30,7 @@
       (if (> (● log digits) 12) (● log digits)
           (begin (mark! log 1 0) (self))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((log (new Log (digits 0))))
     (write-line out (show (swap log 3 2 7)))
     (write-line out (show (● log digits))))

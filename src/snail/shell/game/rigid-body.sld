@@ -3,7 +3,7 @@
 (define-library (snail shell game rigid-body)
   (export V3 v3 v+ v- scaled dot cross squared unit-vector
           Rotation rotation around-y compose-rotation rotated unrotated between-rotations
-          RigidBody box-body fixed-body copy-rigid velocity spin point-velocity
+          Rigid-Body box-body fixed-body copy-rigid velocity spin point-velocity
           inverse-inertia apply-impulse! apply-torque-impulse! accelerate! integrate!
           Ball ball world-balls Contact contact plane-contact sphere-contacts solve-contacts!)
   (import
@@ -61,7 +61,7 @@
 
     ;; ---- Free motion ----
 
-    (record RigidBody
+    (record Rigid-Body
       ((center V3)
        (orientation Rotation)
        (momentum V3)
@@ -69,44 +69,44 @@
        (inverse-mass F64)
        (inverse-inertia V3))
       (deriving Serialize Deserialize))
-    (define (box-body (mass F64) (size V3) (center V3) (q Rotation)) (→ RigidBody)
+    (define (box-body (mass F64) (size V3) (center V3) (q Rotation)) (→ Rigid-Body)
       (when (or (<= mass 0.0) (<= (min (● size x) (min (● size y) (● size z))) 0.0))
         (panic "a rigid box needs positive mass and side lengths"))
       (let ((x (* (● size x) (● size x)))
             (y (* (● size y) (● size y)))
             (z (* (● size z) (● size z)))
             (k (/ 12.0 mass)))
-        (new RigidBody
+        (new Rigid-Body
           (center center)
           (orientation q)
           (momentum (v3 0.0 0.0 0.0))
           (angular (v3 0.0 0.0 0.0))
           (inverse-mass (/ 1.0 mass))
           (inverse-inertia (v3 (/ k (+ y z)) (/ k (+ x z)) (/ k (+ x y)))))))
-    (define (fixed-body) (→ RigidBody)
+    (define (fixed-body) (→ Rigid-Body)
       (let ((zero (v3 0.0 0.0 0.0)))
-        (new RigidBody (center zero) (orientation (around-y 0.0)) (momentum zero) (angular zero)
+        (new Rigid-Body (center zero) (orientation (around-y 0.0)) (momentum zero) (angular zero)
              (inverse-mass 0.0) (inverse-inertia zero))))
     ;; Components are replaced as whole values. A snapshot only needs a new body shell.
-    (define (copy-rigid (b RigidBody)) (→ RigidBody) (RigidBody-center-set b (● b center)))
-    (define (velocity (b RigidBody)) (→ V3) (scaled (● b momentum) (● b inverse-mass)))
-    (define (inverse-inertia (b RigidBody) (v V3)) (→ V3)
+    (define (copy-rigid (b Rigid-Body)) (→ Rigid-Body) (Rigid-Body-center-set b (● b center)))
+    (define (velocity (b Rigid-Body)) (→ V3) (scaled (● b momentum) (● b inverse-mass)))
+    (define (inverse-inertia (b Rigid-Body) (v V3)) (→ V3)
       (let ((l (unrotated (● b orientation) v)) (i (● b inverse-inertia)))
         (rotated (● b orientation)
                  (v3 (* (● l x) (● i x)) (* (● l y) (● i y)) (* (● l z) (● i z))))))
-    (define (spin (b RigidBody)) (→ V3) (inverse-inertia b (● b angular)))
-    (define (point-velocity (b RigidBody) (point V3)) (→ V3)
+    (define (spin (b Rigid-Body)) (→ V3) (inverse-inertia b (● b angular)))
+    (define (point-velocity (b Rigid-Body) (point V3)) (→ V3)
       (if (= (● b inverse-mass) 0.0) (v3 0.0 0.0 0.0)
           (v+ (velocity b) (cross (spin b) (v- point (● b center))))))
-    (define (apply-torque-impulse! (b RigidBody) (j V3)) (→ Unit)
+    (define (apply-torque-impulse! (b Rigid-Body) (j V3)) (→ Unit)
       (when (> (● b inverse-mass) 0.0) (set! (● b angular) (v+ (● b angular) j))))
-    (define (apply-impulse! (b RigidBody) (point V3) (j V3)) (→ Unit)
+    (define (apply-impulse! (b Rigid-Body) (point V3) (j V3)) (→ Unit)
       (when (> (● b inverse-mass) 0.0) (set! (● b momentum) (v+ (● b momentum) j))
             (apply-torque-impulse! b (cross (v- point (● b center)) j))))
-    (define (accelerate! (b RigidBody) (a V3) (dt F64)) (→ Unit)
+    (define (accelerate! (b Rigid-Body) (a V3) (dt F64)) (→ Unit)
       (when (> (● b inverse-mass) 0.0)
         (set! (● b momentum) (v+ (● b momentum) (scaled a (/ dt (● b inverse-mass)))))))
-    (define (integrate! (b RigidBody) (dt F64)) (→ Unit)
+    (define (integrate! (b Rigid-Body) (dt F64)) (→ Unit)
       (when (and (> dt 0.0) (> (● b inverse-mass) 0.0))
         (let* ((q (● b orientation)) (u (● q axis)) (v (scaled (spin b) (* 0.5 dt))))
           (set! (● b center) (v+ (● b center) (scaled (velocity b) dt)))
@@ -121,23 +121,23 @@
     (define (ball (center V3) (radius F64)) (→ Ball)
       (when (<= radius 0.0) (panic "a collision sphere needs a positive radius"))
       (new Ball (center center) (radius radius)))
-    (define (world-balls (b RigidBody) (shape (List Ball))) (→ (List Ball))
+    (define (world-balls (b Rigid-Body) (shape (List Ball))) (→ (List Ball))
       (map
        (lambda (s) (Ball-center-set s (v+ (● b center) (rotated (● b orientation) (● s center)))))
        shape))
     ;; The normal points from b toward a. Accumulated impulses live only for this substep.
     (record Contact
-      ((a RigidBody)
-       (b RigidBody)
+      ((a Rigid-Body)
+       (b Rigid-Body)
        (point V3)
        (normal V3)
        (target F64)
        (friction F64)
        (load F64)
        (slide V3)))
-    (define (relative-speed (a RigidBody) (b RigidBody) (p V3)) (→ V3)
+    (define (relative-speed (a Rigid-Body) (b Rigid-Body) (p V3)) (→ V3)
       (v- (point-velocity a p) (point-velocity b p)))
-    (define (contact (a RigidBody) (b RigidBody) (point V3) (normal V3)
+    (define (contact (a Rigid-Body) (b Rigid-Body) (point V3) (normal V3)
                      (depth F64) (friction F64) (bounce F64) (dt F64)) (→ Contact)
                      (when (or (<= dt 0.0)
                                (<= (squared normal) 1e-24)
@@ -151,7 +151,7 @@
                             (target
                              (max separate (if (< speed -1.0) (* (negate speed) bounce) 0.0)))
                             (friction friction) (load 0.0) (slide (v3 0.0 0.0 0.0)))))
-    (define (plane-contact (b RigidBody) (fixed RigidBody) (s Ball) (plane V3) (normal V3)
+    (define (plane-contact (b Rigid-Body) (fixed Rigid-Body) (s Ball) (plane V3) (normal V3)
                            (friction F64) (dt F64)) (→ (Option Contact))
                            (let* ((n (unit-vector normal))
                                   (depth (- (● s radius) (dot (v- (● s center) plane) n))))
@@ -164,7 +164,7 @@
                                                 friction
                                                 0.0
                                                 dt)))))
-    (define (sphere-contacts (a RigidBody) (as (List Ball)) (b RigidBody) (bs (List Ball))
+    (define (sphere-contacts (a Rigid-Body) (as (List Ball)) (b Rigid-Body) (bs (List Ball))
                              (friction F64) (bounce F64) (dt F64)) (→ (List Contact))
                              (fold-left (lambda (out u)
                                           (fold-left (lambda (xs v)
@@ -195,7 +195,7 @@
                                                      bs))
                                         (Nil)
                                         as))
-    (define (response (b RigidBody) (point V3) (axis V3)) (→ F64)
+    (define (response (b Rigid-Body) (point V3) (axis V3)) (→ F64)
       (if (= (● b inverse-mass) 0.0) 0.0
           (let ((r (cross (v- point (● b center)) axis)))
             (+ (● b inverse-mass) (dot r (inverse-inertia b r))))))

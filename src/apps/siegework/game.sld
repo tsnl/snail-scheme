@@ -27,26 +27,26 @@
    game-camera
    heading-angle
    Command
-   BuildAt
-   UpgradeAt
-   RushAt
-   CancelAt
-   ScavengeAt
-   RepairHub
-   ToggleRush
-   CloseCard
+   Build-At
+   Upgrade-At
+   Rush-At
+   Cancel-At
+   Scavenge-At
+   Repair-Hub
+   Toggle-Rush
+   Close-Card
    Locate
    Home
    Turn
-   OpenMenu
+   Open-Menu
    Resume
-   AskRestart
-   AskResign
-   ConfirmResign
-   NewMap
+   Ask-Restart
+   Ask-Resign
+   Confirm-Resign
+   New-Map
    Hand
-   ShowResults
-   InspectMap
+   Show-Results
+   Inspect-Map
    press-code)
   (import
    (snail core base)
@@ -317,26 +317,26 @@
     ;; What the HUD's buttons and the keys ask for. Orders carry the cell
     ;; they act on.
     (enum Command
-      (BuildAt ((kind Kind) (cell Cell)))
-      (UpgradeAt ((cell Cell)))
-      (RushAt ((cell Cell)))
-      (CancelAt ((cell Cell)))
-      (ScavengeAt ((cell Cell)))
-      (RepairHub)
-      (ToggleRush)
-      (CloseCard)
+      (Build-At ((kind Kind) (cell Cell)))
+      (Upgrade-At ((cell Cell)))
+      (Rush-At ((cell Cell)))
+      (Cancel-At ((cell Cell)))
+      (Scavenge-At ((cell Cell)))
+      (Repair-Hub)
+      (Toggle-Rush)
+      (Close-Card)
       (Locate ((cell Cell)))
       (Home)
       (Turn ((quarters I64)))
-      (OpenMenu)
+      (Open-Menu)
       (Resume)
-      (AskRestart)
-      (AskResign)
-      (ConfirmResign)
-      (NewMap)
+      (Ask-Restart)
+      (Ask-Resign)
+      (Confirm-Resign)
+      (New-Map)
       (Hand ((left Bool)))
-      (ShowResults)
-      (InspectMap))
+      (Show-Results)
+      (Inspect-Map))
 
     ;; A command as a button's action and argument: a cell travels as its
     ;; index.
@@ -344,13 +344,13 @@
       (let ((at (lambda (action cell)
                   (new Pair (first action) (second (i64->i32 (cell-index cell)))))))
         (match command
-          ((BuildAt (Extractor) cell) (at 1 cell))
-          ((BuildAt (Pylon) cell) (at 2 cell))
-          ((BuildAt (Turret) cell) (at 3 cell))
-          ((UpgradeAt cell) (at 4 cell))
-          ((RushAt cell) (at 5 cell))
-          ((CancelAt cell) (at 6 cell))
-          ((ScavengeAt cell) (at 7 cell))
+          ((Build-At (Extractor) cell) (at 1 cell))
+          ((Build-At (Pylon) cell) (at 2 cell))
+          ((Build-At (Turret) cell) (at 3 cell))
+          ((Upgrade-At cell) (at 4 cell))
+          ((Rush-At cell) (at 5 cell))
+          ((Cancel-At cell) (at 6 cell))
+          ((Scavenge-At cell) (at 7 cell))
           ((Locate cell) (at 8 cell))
           ((Turn quarters) (new Pair (first 10) (second (i64->i32 quarters))))
           ((Hand left) (new Pair (first 11) (second (if left 1 0))))
@@ -358,18 +358,18 @@
 
     (define (plain-code (command Command)) (→ I32)
       (match command
-        ((RepairHub) 0)
-        ((ToggleRush) 1)
-        ((CloseCard) 2)
+        ((Repair-Hub) 0)
+        ((Toggle-Rush) 1)
+        ((Close-Card) 2)
         ((Home) 3)
-        ((OpenMenu) 4)
+        ((Open-Menu) 4)
         ((Resume) 5)
-        ((AskRestart) 6)
-        ((AskResign) 7)
-        ((ConfirmResign) 8)
-        ((NewMap) 9)
-        ((ShowResults) 10)
-        ((InspectMap) 11)
+        ((Ask-Restart) 6)
+        ((Ask-Resign) 7)
+        ((Confirm-Resign) 8)
+        ((New-Map) 9)
+        ((Show-Results) 10)
+        ((Inspect-Map) 11)
         (_ 12)))
 
     ;; The command a button reported, if it names one. A cell must lie on
@@ -385,29 +385,29 @@
     (define (parse-code (action I32) (argument I32)) (→ (Option Command))
       (let ((cell (index-cell (i32->i64 argument))))
         (case action
-          ((1) (Some (BuildAt (Extractor) cell)))
-          ((2) (Some (BuildAt (Pylon) cell)))
-          ((3) (Some (BuildAt (Turret) cell)))
-          ((4) (Some (UpgradeAt cell)))
-          ((5) (Some (RushAt cell)))
-          ((6) (Some (CancelAt cell)))
-          ((7) (Some (ScavengeAt cell)))
+          ((1) (Some (Build-At (Extractor) cell)))
+          ((2) (Some (Build-At (Pylon) cell)))
+          ((3) (Some (Build-At (Turret) cell)))
+          ((4) (Some (Upgrade-At cell)))
+          ((5) (Some (Rush-At cell)))
+          ((6) (Some (Cancel-At cell)))
+          ((7) (Some (Scavenge-At cell)))
           ((8) (Some (Locate cell)))
           ((10) (Some (Turn (i32->i64 argument))))
           ((11) (Some (Hand (= argument 1))))
           (else (find (lambda (command) (= (plain-code command) (- action 20)))
-                      (list (RepairHub)
-                            (ToggleRush)
-                            (CloseCard)
+                      (list (Repair-Hub)
+                            (Toggle-Rush)
+                            (Close-Card)
                             (Home)
-                            (OpenMenu)
+                            (Open-Menu)
                             (Resume)
-                            (AskRestart)
-                            (AskResign)
-                            (ConfirmResign)
-                            (NewMap)
-                            (ShowResults)
-                            (InspectMap)))))))
+                            (Ask-Restart)
+                            (Ask-Resign)
+                            (Confirm-Resign)
+                            (New-Map)
+                            (Show-Results)
+                            (Inspect-Map)))))))
 
     ;; Gives an order to the world and journals it; a rejection is shown
     ;; instead.
@@ -421,14 +421,14 @@
 
     (define (perform (game Game) (command Command)) (→ Game)
       (match command
-        ((BuildAt kind cell) (order game (Build kind cell (● game rush))))
-        ((UpgradeAt cell) (order game (Upgrade cell)))
-        ((RushAt cell) (order game (Rush cell)))
-        ((CancelAt cell) (order game (Cancel cell)))
-        ((ScavengeAt cell) (order game (Scavenge cell)))
-        ((RepairHub) (order game (Repair)))
-        ((ToggleRush) (Game-rush-set game (not (● game rush))))
-        ((CloseCard) (Game-message-set (Game-selected-set game (None)) ""))
+        ((Build-At kind cell) (order game (Build kind cell (● game rush))))
+        ((Upgrade-At cell) (order game (Upgrade cell)))
+        ((Rush-At cell) (order game (Rush cell)))
+        ((Cancel-At cell) (order game (Cancel cell)))
+        ((Scavenge-At cell) (order game (Scavenge cell)))
+        ((Repair-Hub) (order game (Repair)))
+        ((Toggle-Rush) (Game-rush-set game (not (● game rush))))
+        ((Close-Card) (Game-message-set (Game-selected-set game (None)) ""))
         ((Locate cell) (Game-selected-set (look-at game cell) (Some cell)))
         ((Home) (look-at game (● (● (● game world) hub) cell)))
         ((Turn quarters) (turn game quarters))
@@ -436,15 +436,15 @@
 
     (define (perform-menu (game Game) (command Command)) (→ Game)
       (match command
-        ((OpenMenu) (Game-menu-set game (if (playing? (● game world)) (Paused) (Results))))
+        ((Open-Menu) (Game-menu-set game (if (playing? (● game world)) (Paused) (Results))))
         ((Resume) (Game-menu-set game (Closed)))
-        ((AskRestart) (Game-menu-set game (Restarting)))
-        ((AskResign) (Game-menu-set game (Resigning)))
-        ((ConfirmResign) (Game-menu-set (order game (Resign)) (Results)))
-        ((NewMap) (restart game))
+        ((Ask-Restart) (Game-menu-set game (Restarting)))
+        ((Ask-Resign) (Game-menu-set game (Resigning)))
+        ((Confirm-Resign) (Game-menu-set (order game (Resign)) (Results)))
+        ((New-Map) (restart game))
         ((Hand left) (Game-left-handed-set game left))
-        ((ShowResults) (Game-menu-set game (Results)))
-        ((InspectMap) (Game-menu-set game (Closed)))
+        ((Show-Results) (Game-menu-set game (Results)))
+        ((Inspect-Map) (Game-menu-set game (Closed)))
         (_ game)))
 
     ;; A new map from a seed derived from this one, for the same hand.
@@ -464,29 +464,29 @@
       (match (● game selected)
         ((Some cell)
          (case key
-           ((49) (Some (BuildAt (Pylon) cell)))
-           ((50) (Some (BuildAt (Turret) cell)))
-           ((51) (Some (BuildAt (Extractor) cell)))
+           ((49) (Some (Build-At (Pylon) cell)))
+           ((50) (Some (Build-At (Turret) cell)))
+           ((51) (Some (Build-At (Extractor) cell)))
            ((52) (Some (rush-key game cell)))
-           ((53) (Some (CloseCard)))
-           ((117) (Some (UpgradeAt cell)))
+           ((53) (Some (Close-Card)))
+           ((117) (Some (Upgrade-At cell)))
            ((114) (Some (rush-key game cell)))
-           ((99) (Some (CancelAt cell)))
-           ((120) (Some (ScavengeAt cell)))
+           ((99) (Some (Cancel-At cell)))
+           ((120) (Some (Scavenge-At cell)))
            (else (view-command key))))
         ((None) (view-command key))))
 
     ;; Rushing acts on the selected work, or else makes new buildings rushed.
     (define (rush-key (game Game) (cell Cell)) (→ Command)
-      (if (working? (● game world) cell) (RushAt cell) (ToggleRush)))
+      (if (working? (● game world) cell) (Rush-At cell) (Toggle-Rush)))
 
     (define (view-command (key I32)) (→ (Option Command))
       (case key
-        ((102) (Some (RepairHub)))
+        ((102) (Some (Repair-Hub)))
         ((104) (Some (Home)))
         ((113) (Some (Turn -1)))
         ((101) (Some (Turn 1)))
-        ((112) (Some (OpenMenu)))
+        ((112) (Some (Open-Menu)))
         (else (None))))
 
     (define (working? (world World) (cell Cell)) (→ Bool)
@@ -500,7 +500,7 @@
     ;; the results to the map, then the selection.
     (define (escape (game Game)) (→ Game)
       (match (● game menu)
-        ((Closed) (perform game (CloseCard)))
+        ((Closed) (perform game (Close-Card)))
         ((Restarting) (Game-menu-set game (Paused)))
         ((Resigning) (Game-menu-set game (Paused)))
         (_ (Game-menu-set game (Closed)))))
@@ -517,7 +517,7 @@
         (cond (shift game)
               ((= key key-escape) (escape game))
               ((= key 112)
-               (if (paused? game) (Game-menu-set game (Closed)) (perform game (OpenMenu))))
+               (if (paused? game) (Game-menu-set game (Closed)) (perform game (Open-Menu))))
               ((match (● game menu) ((Closed) #f) (_ #t)) game)
               ((or (= key key-enter) (= key key-space)) (Game-selected-set game (● game hover)))
               (else (match (key-command game key)
@@ -559,14 +559,14 @@
     (define (hover (game Game) (action I32) (argument I32)) (→ Game)
       (Game-preview-set game
                         (match (parse-press action argument)
-                          ((Some (BuildAt kind _)) (Some kind))
+                          ((Some (Build-At kind _)) (Some kind))
                           (_ (None)))))
 
     (define (update-game (game Game) (input Input)) (→ Game)
       (match input
         ((Elapsed milliseconds) (pass game (i32->i64 milliseconds)))
-        ((KeyDown key shift) (key-press game key shift))
-        ((KeyUp key) (Game-held-set game (filter (lambda (k) (not (= k key))) (● game held))))
+        ((Key-Down key shift) (key-press game key shift))
+        ((Key-Up key) (Game-held-set game (filter (lambda (k) (not (= k key))) (● game held))))
         ((Wheel pixels) (zoom game (+ 1.0 (* 0.001 (i32->f32 pixels)))))
         ((Resize width height) (Game-height-set (Game-width-set game width) height))
         ((Press action argument)

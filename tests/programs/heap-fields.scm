@@ -12,7 +12,7 @@
 (define (apply-twice (f (Fn I64 → I64)) (value I64)) (→ I64)
   (f (f value)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((point (new Point (x 1) (y 2)))
          (scene (new Scene (point point)))
          (alias scene)

@@ -325,7 +325,7 @@
 
     (define (adjoints (n Node) (outs (List (Option View)))) (→ (List (Option View)))
       (match (● n kind)
-        ((CustomKind c) ((● c adjoint) (● n args) outs))
+        ((Custom-Kind c) ((● c adjoint) (● n args) outs))
         ((Sort _) (map (lambda (_) (None)) (● n args)))
         ((Map bodies) (map-node-adjoints n bodies outs))
         (_ (single-port-adjoints n (first-gradient outs)))))
@@ -340,7 +340,7 @@
           ((Gather)
            (list (Some (scatter-add g (list-ref args 1) (list-ref (shape-of (list-ref args 0)) 0)))
                  (None)))
-          ((ScatterAdd _) (list (Some (gather g (list-ref args 1))) (None)))
+          ((Scatter-Add _) (list (Some (gather g (list-ref args 1))) (None)))
           ((Concat axis) (concat-adjoints args axis g))
           (_ (map (lambda (_) (None)) args)))))
 
@@ -743,8 +743,8 @@
           ((Mul) (fit (list (times g b) (times g a))))
           ((Div) (fit (list (over g b) (minus (over (times g y) b)))))
           ((Pow) (fit (list (over (times g (times b y)) a) (times g (times (of (Log) a) y)))))
-          ((Max) (fit (list (times g (both (GreaterEqual) a b)) (times g (both (Less) a b)))))
-          ((Min) (fit (list (times g (both (LessEqual) a b)) (times g (both (Greater) a b)))))
+          ((Max) (fit (list (times g (both (Greater-Equal) a b)) (times g (both (Less) a b)))))
+          ((Min) (fit (list (times g (both (Less-Equal) a b)) (times g (both (Greater) a b)))))
           ((Select)
            (let ((zero (Literal 0.0 (expr-etype g))) (condition a))
              (list (None)

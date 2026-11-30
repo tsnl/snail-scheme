@@ -20,7 +20,7 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell app) next-event FrameEvent InputEvent FilesEvent KeyDown)
+ (only (snail shell app) next-event Frame-Event Input-Event Files-Event Key-Down)
  (only (snail shell page) Events)
  (only (snail shell fetch) Fetch)
  (only (snail shell dom) Dom)
@@ -46,24 +46,24 @@
   ((splats Splats)
    (turned (Option F64))
    (tiled Bool)
-   (view (Option SplatView))))
+   (view (Option Splat-View))))
 
 ;; The page's events, each answered with the next view. The view, the fly
 ;; and the frame count are what change from one event to the next; what
 ;; the loop reaches the page through, it is handed once.
 (define (view-loop (events Events)
                    (dom Dom)
-                   (picker FilePicker)
+                   (picker File-Picker)
                    (fetch Fetch)
-                   (out OutputPort)
+                   (out Output-Port)
                    (gpu Gpu)
-                   (info DeviceInfo)
+                   (info Device-Info)
                    (shown Shown)
                    (fly Fly))
   (→ Unit)
   (let loop ((shown shown) (fly fly) (timing (new Pair (first 0) (second 0))))
     (match (next-event events)
-      ((FrameEvent elapsed)
+      ((Frame-Event elapsed)
        (let* ((canvas ((● gpu current-texture)))
               (shown (fitted gpu (turning gpu shown elapsed) canvas (● info format)))
               (fly (flown fly elapsed))
@@ -75,12 +75,13 @@
          ((● gpu work-done))
          ((● events report-ready))
          (loop shown fly (if due (new Pair (first 0) (second 0)) timing))))
-      ((InputEvent (KeyDown 111 _))
-       ((● picker open-picker) (SomeFiles))
+      ((Input-Event (Key-Down 111 _))
+       ((● picker open-picker) (Some-Files))
        (loop shown fly timing))
-      ((InputEvent (KeyDown 116 _)) (loop (Shown-tiled-set shown (not (● shown tiled))) fly timing))
-      ((InputEvent input) (loop shown (steered fly input) timing))
-      ((FilesEvent _)
+      ((Input-Event (Key-Down 116 _))
+       (loop (Shown-tiled-set shown (not (● shown tiled))) fly timing))
+      ((Input-Event input) (loop shown (steered fly input) timing))
+      ((Files-Event _)
        (match (opened dom fetch out gpu info shown fly ((● picker chosen-files)))
          ((Pair shown fly) (loop shown fly timing))))
       (_ (loop shown fly timing)))))
@@ -97,7 +98,7 @@
 ;; The splats with a view made for the canvas's size while they are drawn
 ;; tile by tile, made again when the canvas changes size, and with none
 ;; while they are drawn as quads.
-(define (fitted (gpu Gpu) (shown Shown) (canvas Image) (format TextureFormat)) (→ Shown)
+(define (fitted (gpu Gpu) (shown Shown) (canvas Image) (format Texture-Format)) (→ Shown)
   (match (● shown view)
     ((Some view)
      (if (and (● shown tiled)
@@ -120,8 +121,8 @@
 ;; The splats drawn into the canvas from where the fly is, as quads or tile
 ;; by tile, each pass timed into the queries when there are some: the
 ;; compute pass into 0 and 1, the canvas's into 2 and 3.
-(define (frame (gpu Gpu) (shown Shown) (canvas Image) (fly Fly) (queries (Option GpuQuerySet)))
-  (→ GpuCommandEncoder)
+(define (frame (gpu Gpu) (shown Shown) (canvas Image) (fly Fly) (queries (Option Gpu-Query-Set)))
+  (→ Gpu-Command-Encoder)
   (let* ((camera (splat-camera (fly-eye fly)
                                (fly-target fly)
                                (new Vec3f (x 0.0) (y 1.0) (z 0.0))
@@ -144,23 +145,23 @@
 (define (submit-frame (gpu Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit)
   ((● gpu submit) (list ((● gpu finish) (frame gpu shown canvas fly (None))))))
 
-(define (compute-pass (gpu Gpu) (encoder GpuCommandEncoder) (queries (Option GpuQuerySet)))
-  (→ GpuComputePass)
+(define (compute-pass (gpu Gpu) (encoder Gpu-Command-Encoder) (queries (Option Gpu-Query-Set)))
+  (→ Gpu-Compute-Pass)
   (match queries
     ((Some q)
      ((● gpu begin-timed-compute-pass)
       encoder
-      (new TimestampWrites (query-set q) (beginning 0) (end 1))))
+      (new Timestamp-Writes (query-set q) (beginning 0) (end 1))))
     ((None) ((● gpu begin-compute-pass) encoder))))
 
 ;; The canvas, cleared to the background.
 (define (canvas-pass (gpu Gpu)
-                     (encoder GpuCommandEncoder)
+                     (encoder Gpu-Command-Encoder)
                      (canvas Image)
-                     (queries (Option GpuQuerySet)))
-  (→ GpuRenderPass)
-  (let ((descriptor (new RenderPassDescriptor
-                      (colors (list (Some (new ColorAttachment
+                     (queries (Option Gpu-Query-Set)))
+  (→ Gpu-Render-Pass)
+  (let ((descriptor (new Render-Pass-Descriptor
+                      (colors (list (Some (new Color-Attachment
                                             (resolve (None))
                                             (view (view-of gpu (● canvas texture) 1))
                                             (load (Clear (new Color
@@ -174,7 +175,7 @@
       ((Some q)
        ((● gpu begin-timed-render-pass) encoder
         descriptor
-        (new TimestampWrites (query-set q) (beginning 2) (end 3))))
+        (new Timestamp-Writes (query-set q) (beginning 2) (end 3))))
       ((None) ((● gpu begin-render-pass) encoder descriptor)))))
 
 ;; Frames and milliseconds since the last report.
@@ -184,21 +185,21 @@
 ;; Every two seconds, the frames and milliseconds since the last report,
 ;; and, where the device has timestamps, this frame's two passes' times
 ;; on it. A page's times are rounded to 100 μs.
-(define (reported (out OutputPort)
+(define (reported (out Output-Port)
                   (gpu Gpu)
                   (shown Shown)
                   (canvas Image)
                   (fly Fly)
                   (timing (Pair I32 I32))
-                  (info DeviceInfo))
+                  (info Device-Info))
   (→ Unit)
   (let ((line
          (string-append "frames: " (show (● timing first)) " in " (show (● timing second)) " ms")))
     (if (member? "timestamp-query" (● info features))
         (let* ((queries
-                ((● gpu create-query-set) (new QuerySetDescriptor (label "frame") (count 4))))
+                ((● gpu create-query-set) (new Query-Set-Descriptor (label "frame") (count 4))))
                (times (submit-timed gpu (frame gpu shown canvas fly (Some queries)) queries 4)))
-          ((● gpu destroy) (QuerySetObject queries))
+          ((● gpu destroy) (Query-Set-Object queries))
           (write-line out (string-append line
                                          "; on the device "
                                          (milliseconds (elapsed-seconds times 0 1))
@@ -214,7 +215,7 @@
   (f64->string (/ (round (* seconds 100000.0)) 100.0)))
 
 ;; A cloud on the device, with `rows` rows of transforms to pose it by.
-(define (standing (gpu Gpu) (cloud Cloud) (rows I64) (format TextureFormat)) (→ Splats)
+(define (standing (gpu Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats)
   (let ((splats (make-splats gpu "cloud" format (● cloud count) rows)))
     (write-cloud gpu splats 0 cloud)
     splats))
@@ -225,7 +226,7 @@
 ;; files hold them.
 (record Scene
   ((cloud Cloud)
-   (poses (List ColmapImage))))
+   (poses (List Colmap-Image))))
 
 ;; The view of the files chosen, upright, the fly at the scene's start;
 ;; or the view as it was, and why, when they cannot be shown. Everything
@@ -233,9 +234,9 @@
 ;; on it, and the splats shown are let go only once theirs can follow.
 (define (opened (dom Dom)
                 (fetch Fetch)
-                (out OutputPort)
+                (out Output-Port)
                 (gpu Gpu)
-                (info DeviceInfo)
+                (info Device-Info)
                 (shown Shown)
                 (fly Fly)
                 (files (List Chosen)))
@@ -263,7 +264,7 @@
      (new Pair (first shown) (second fly)))))
 
 ;; What the page says beside the view, and the console with it.
-(define (say (dom Dom) (out OutputPort) (message String)) (→ Unit)
+(define (say (dom Dom) (out Output-Port) (message String)) (→ Unit)
   ((● dom set-text) ((● dom document-root)) message)
   (write-line out message))
 
@@ -283,7 +284,7 @@
           (scene-of (● cloud path) (list-ref (fetched fetch (list (● cloud address))) 0) (Nil)))))
       ((None) (unreadable (string-append "no .ply among " (show (length files)) " files"))))))
 
-(define (scene-of (path String) (bytes Bytes) (poses (List ColmapImage))) (→ Scene)
+(define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image))) (→ Scene)
   (let ((cloud (told path (read-ply bytes 0))))
     (when (= (● cloud count) 0) (unreadable (string-append path ": no gaussians")))
     (new Scene (cloud cloud) (poses poses))))
@@ -374,9 +375,9 @@
 
 (define (main (events Events)
               (dom Dom)
-              (picker FilePicker)
+              (picker File-Picker)
               (fetch Fetch)
-              (out OutputPort)
+              (out Output-Port)
               (gpu Gpu))
   (→ Unit)
   (let* ((info ((● gpu request-device)))

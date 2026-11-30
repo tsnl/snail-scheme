@@ -209,9 +209,9 @@
     ;; A constant array is a table of scalars built once: nothing can write
     ;; it, so every use shares it. Its elements are read, or copied into a
     ;; array of their own.
-    (primitive constant-array-length (∀ (A) (Fn (ConstantArray A) → I64)))
-    (primitive constant-array-ref (∀ (A) (Fn (ConstantArray A) I64 → A)))
-    (primitive constant-array->array (∀ (A) (Fn (ConstantArray A) → (Array A))))
+    (primitive constant-array-length (∀ (A) (Fn (Constant-Array A) → I64)))
+    (primitive constant-array-ref (∀ (A) (Fn (Constant-Array A) I64 → A)))
+    (primitive constant-array->array (∀ (A) (Fn (Constant-Array A) → (Array A))))
 
     ;; An array shares its mutable slots.
     (primitive array (∀ (A) (Fn → (Array A))))

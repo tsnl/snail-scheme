@@ -4,26 +4,26 @@
  (snail shell task)
  (prefix (snail shell async-files) file-))
 
-(define (check (out OutputPort) (ok Bool) (label String)) (→ Unit)
+(define (check (out Output-Port) (ok Bool) (label String)) (→ Unit)
   (if ok (write-line out label) (panic label)))
 
-(define (success (result (Result Bytes file-FileError)) (size I64)) (→ Bool)
+(define (success (result (Result Bytes file-File-Error)) (size I64)) (→ Bool)
   (match result ((Ok bytes) (= (array-length bytes) size)) (_ #f)))
 
-(define (cases (files file-Files) (out OutputPort) (directory String)) (→ Unit)
+(define (cases (files file-Files) (out Output-Port) (directory String)) (→ Unit)
   (let ((path (string-append directory "/bytes")))
     (check out (match ((● files read-file) path 4)
                  ((Ok bytes) (and (= (array-length bytes) 4)
                                   (= (array-ref bytes 1) (i32->u8 0))
                                   (= (array-ref bytes 3) (i32->u8 255))))
                  (_ #f)) "exact limit")
-    (check out (match ((● files read-file) path 3) ((Err (file-TooLarge)) #t) (_ #f)) "size bound")
+    (check out (match ((● files read-file) path 3) ((Err (file-Too-Large)) #t) (_ #f)) "size bound")
     (check out (match ((● files read-file) (string-append directory "/missing") 4)
-                 ((Err (file-NotFound)) #t) (_ #f)) "missing file")
+                 ((Err (file-Not-Found)) #t) (_ #f)) "missing file")
     (check out
-           (match ((● files read-file) path -1) ((Err (file-InvalidInput)) #t) (_ #f))
+           (match ((● files read-file) path -1) ((Err (file-Invalid-Input)) #t) (_ #f))
            "invalid bound")
-    (let ((results (ann (make-mailbox) (Mailbox (Result Bytes file-FileError)))))
+    (let ((results (ann (make-mailbox) (Mailbox (Result Bytes file-File-Error)))))
       (dispatch (lambda () (mailbox-post results ((● files read-file) path 4))))
       (match (mailbox-try-receive results)
         ((None)
@@ -33,7 +33,7 @@
     (sleep 5)
     (write-line out "timer progresses")))
 
-(define (main (arguments Arguments) (files file-Files) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (arguments Arguments) (files file-Files) (fs Fs) (out Output-Port)) (→ Unit)
 
   (let ((directory (list-ref (command-line arguments) 1)))
     (make-directories fs directory)

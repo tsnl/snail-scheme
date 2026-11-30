@@ -150,12 +150,12 @@
 
     (define (ground-evidence (inst Instantiation) (evidence Evidence)) (→ Evidence)
       (match evidence
-        ((EvParam index) (list-ref (● inst evidence) index))
-        ((EvInstance instance types subs)
-         (EvInstance instance
-                     (map (lambda (type) (ground inst type)) types)
-                     (map (lambda (sub) (ground-evidence inst sub)) subs)))
-        ((EvHole _) (panic "internal error: unsolved evidence"))))
+        ((Ev-Param index) (list-ref (● inst evidence) index))
+        ((Ev-Instance instance types subs)
+         (Ev-Instance instance
+                      (map (lambda (type) (ground inst type)) types)
+                      (map (lambda (sub) (ground-evidence inst sub)) subs)))
+        ((Ev-Hole _) (panic "internal error: unsolved evidence"))))
 
     (define (copy-expr (state State) (inst Instantiation) (expr Expr)) (→ (Pair Expr State))
       (threading state ((copied (copy-term inst (● expr term))))
@@ -189,7 +189,7 @@
                            (consequent (copy-expr inst consequent))
                            (alternative (copy-expr inst alternative)))
                     (new Pair (first (If test consequent alternative)) (second state))))
-        ((YieldLet _ _ _) (panic "internal error: yield point before preparation"))
+        ((Yield-Let _ _ _) (panic "internal error: yield point before preparation"))
         ((Let name value body)
          (threading state ((value (copy-expr inst value)) (body (copy-expr inst body)))
                     (new Pair (first (Let name value body)) (second state))))
@@ -201,16 +201,16 @@
                            (clauses (each (lambda (state clause) (copy-clause state inst clause))
                                           clauses)))
                     (new Pair (first (Match scrutinee clauses)) (second state))))
-        ((FieldRead _ _ _) (panic "internal error: field selection survived checking"))
-        ((FieldWrite _ _ _ _) (panic "internal error: field selection survived checking"))
+        ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
+        ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
         ((New _ _) (panic "internal error: named construction survived checking"))
         ((Ann inner type)
          (threading state
                     ((inner (copy-expr inst inner)))
                     (new Pair (first (Ann inner (ground inst type))) (second state))))
-        ((BoxAny inner)
+        ((Box-Any inner)
          (threading state ((inner (copy-expr inst inner)))
-                    (new Pair (first (BoxAny inner)) (second state))))
+                    (new Pair (first (Box-Any inner)) (second state))))
         ((Downcast inner target)
          (threading state ((inner (copy-expr inst inner)))
                     (new Pair (first (Downcast inner (ground inst target))) (second state))))))
@@ -224,11 +224,11 @@
 
     (define (copy-pattern (inst Instantiation) (pattern Pattern)) (→ Pattern)
       (match pattern
-        ((PWild type) (PWild (ground inst type)))
-        ((PVar name type) (PVar name (ground inst type)))
-        ((PLit value type) (PLit value (ground inst type)))
-        ((PCon constructor args type)
-         (PCon constructor (map (lambda (arg) (copy-pattern inst arg)) args) (ground inst type)))))
+        ((P-Wild type) (P-Wild (ground inst type)))
+        ((P-Var name type) (P-Var name (ground inst type)))
+        ((P-Lit value type) (P-Lit value (ground inst type)))
+        ((P-Con constructor args type)
+         (P-Con constructor (map (lambda (arg) (copy-pattern inst arg)) args) (ground inst type)))))
 
     ;; ---- References ----
 
@@ -244,7 +244,7 @@
         ((Some (Defined _ _)) (definition-reference state name types evidence))
         ((Some (Method class _))
          (match evidence
-           ((Cons (EvInstance instance instance-types subs) rest)
+           ((Cons (Ev-Instance instance instance-types subs) rest)
             (let ((class-arity
                    (length (● (program-class (specialization-program state) class) params))))
               (definition-reference state
@@ -307,7 +307,7 @@
     (begin
       ;; A name is what `type-key` gives.
       (define test-specialize
-        (lambda () (let ((function (TFun (list (TCon "I64" (Nil))) (TCon "I64" (Nil)))))
+        (lambda () (let ((function (T-Fun (list (T-Con "I64" (Nil))) (T-Con "I64" (Nil)))))
                      (expect (spec-key function) (type-key function))
-                     (expect (spec-key (TCon "List" (list function)))
-                             (type-key (TCon "List" (list function)))))))))))
+                     (expect (spec-key (T-Con "List" (list function)))
+                             (type-key (T-Con "List" (list function)))))))))))

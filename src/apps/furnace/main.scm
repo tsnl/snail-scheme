@@ -19,25 +19,25 @@
  (prefix (snail shell graphics renderer) api:)
  (snail shell graphics renderer page)
  (only (snail shell fetch) Fetch)
- (only (snail shell files) FilePicker)
+ (only (snail shell files) File-Picker)
  (only (snail shell graphics passes) Photographic)
  (only (snail shell graphics still) read-linear))
 
 ;; ---- The furnace ----
 
 (define side (→ I32) 192)
-(define camera (→ Camera3D)
+(define camera (→ Camera-3D)
   (camera-3d (new Vec3f (x 0.0) (y 0.0) (z 3.4)) (new Vec3f (x 0.0) (y 0.0) (z 0.0))
-             (PinholeRange 0.8 0.05 100.0) 1.0))
+             (Pinhole-Range 0.8 0.05 100.0) 1.0))
 ;; The sphere, its material as asked, which the run disposes of after it.
 (define (probe (r api:Renderer) (model Gltf) (metal F64) (rough F64))
-  (→ (api:Handle api:MeshResource))
+  (→ (api:Handle api:Mesh-Resource))
   (let ((material (list-ref (● model materials) 0)))
     (set! (● material metallic) metal)
     (set! (● material roughness) rough)
     (api:create-gltf-mesh! r "sphere" model (lambda (_) (Nil)) (None))))
 ;; The furnace: the sphere alone in the white sky, unshadowed.
-(define (furnace (samples I32)) (→ api:RendererFrame)
+(define (furnace (samples I32)) (→ api:Renderer-Frame)
   (api:renderer-frame camera side side samples 1.0 (Photographic) "sky"
                       (list (new api:Draw
                               (mesh "sphere")
@@ -166,7 +166,7 @@
                   (gpu Gpu)
                   (clock Clock)
                   (r api:Renderer)
-                  (frame api:RendererFrame))
+                  (frame api:Renderer-Frame))
   (→ Unit)
   ((● gpu work-done))
   (let* ((now (● clock monotonic-nanoseconds)) (start (now))
@@ -207,7 +207,7 @@
               (clock Clock)
               (resources Resources)
               (fetch Fetch)
-              (picker FilePicker))
+              (picker File-Picker))
   (→ Unit)
   (let ((p (panel d)))
     ((● gpu request-device))

@@ -12,21 +12,21 @@
 (define (attempt (work (Fn → A))) (→ (Result A String)) (∀ (A))
   (with-prompt failing (lambda () (Ok (work))) (lambda (why resume) (Err why))))
 
-(define (checked (out OutputPort) (n I64)) (→ I64)
+(define (checked (out Output-Port) (n I64)) (→ I64)
   (when (< n 0)
     (fail (string-append "negative: " (show n))))
   (write-line out (string-append "added " (show n)))
   n)
 
-(define (total (out OutputPort) (items (List I64))) (→ I64)
+(define (total (out Output-Port) (items (List I64))) (→ I64)
   (fold-left (lambda (sum n) (+ sum (checked out n))) 0 items))
 
-(define (report (out OutputPort) (result (Result I64 String))) (→ Unit)
+(define (report (out Output-Port) (result (Result I64 String))) (→ Unit)
   (match result
     ((Ok value) (write-line out (show value)))
     ((Err why) (write-line out (string-append "failed: " why)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (report out (attempt (lambda () (total out (list 1 2 3)))))
   (report out (attempt (lambda () (total out (list 1 -2 3)))))
   ;; ANCHOR: again

@@ -5,7 +5,7 @@
  (snail shell utf8)
  (snail shell process))
 
-(define (require (result (Result T ProcessError))) (→ T) (∀ (T))
+(define (require (result (Result T Process-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
@@ -29,14 +29,14 @@
     ((Exited code) (string-append "exited " (show code)))
     ((Signaled name) (string-append "signaled " name))))
 
-(define (report-error (out OutputPort) (result (Result T ProcessError)))
+(define (report-error (out Output-Port) (result (Result T Process-Error)))
   (→ Unit)
   (∀ (T))
   (match result
     ((Err error) (write-line out (● error code)))
     ((Ok _) (panic "the operation succeeded"))))
 
-(define (main (processes Processes) (out OutputPort)) (→ Unit)
+(define (main (processes Processes) (out Output-Port)) (→ Unit)
 
   ;; A program waits on processes from a task, which the scheduler runs once
   ;; main returns.

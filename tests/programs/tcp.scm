@@ -4,7 +4,7 @@
  (snail shell task)
  (snail shell socket))
 
-(define (require (result (Result T SocketError))) (→ T) (∀ (T))
+(define (require (result (Result T Socket-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
@@ -17,7 +17,7 @@
           ((Some chunk) (loop (array-append bytes chunk)))
           ((None) (panic "unexpected EOF"))))))
 
-(define (main (tcp Tcp) (out OutputPort)) (→ Unit)
+(define (main (tcp Tcp) (out Output-Port)) (→ Unit)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

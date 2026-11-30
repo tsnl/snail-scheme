@@ -50,9 +50,9 @@
                  Ident
                  Form
                  Loc
-                 DInt
-                 DFloat
-                 DBool
+                 D-Int
+                 D-Float
+                 D-Bool
                  syntax-loc
                  compile-error
                  compiling
@@ -76,8 +76,8 @@
                       (list (list "snail" "core" "base"))
                       (map (lambda (shader)
                              (form "define"
-                                   (list (SymbolSyntax (● shader first))
-                                         (form "→" (list (SymbolSyntax "String")))
+                                   (list (Symbol-Syntax (● shader first))
+                                         (form "→" (list (Symbol-Syntax "String")))
                                          (chunked (shader-text (● shader first)
                                                                (read-resource resources
                                                                               (● shader
@@ -89,12 +89,12 @@
     ;; limits to 10000 elements.
     (define (chunked (text String)) (→ Syntax)
       (if (<= (string-length text) 8000)
-          (StringSyntax text)
+          (String-Syntax text)
           (form "string-append"
                 (map (lambda (start)
-                       (StringSyntax (substring text
-                                                (* start 8000)
-                                                (min (string-length text) (* (+ start 1) 8000)))))
+                       (String-Syntax (substring text
+                                                 (* start 8000)
+                                                 (min (string-length text) (* (+ start 1) 8000)))))
                      (iota (quotient (+ (string-length text) 7999) 8000))))))
 
     (define (shader-text (name String) (bytes Bytes)) (→ String)
@@ -305,9 +305,9 @@
 
     (define (expression (form Source-syntax)) (→ String)
       (match form
-        ((Atom (DInt value) _) (i64->string value))
-        ((Atom (DFloat text) _) text)
-        ((Atom (DBool value) _) (if value "true" "false"))
+        ((Atom (D-Int value) _) (i64->string value))
+        ((Atom (D-Float text) _) text)
+        ((Atom (D-Bool value) _) (if value "true" "false"))
         ((Atom _ loc) (compile-error loc "WGSL has no such literal"))
         ((Ident name _ _) name)
         ((Form (Cons (Ident "get" _ _) (Cons value (Cons name names))) _)
@@ -357,7 +357,7 @@
     (define (type-text (form Source-syntax)) (→ String)
       (match form
         ((Ident name _ _) name)
-        ((Atom (DInt value) _) (i64->string value))
+        ((Atom (D-Int value) _) (i64->string value))
         ((Form (Cons head arguments) _)
          (string-append (identifier head) "<" (string-join (map type-text arguments) ", ") ">"))
         (_ (compile-error (syntax-loc form) "expected a type"))))

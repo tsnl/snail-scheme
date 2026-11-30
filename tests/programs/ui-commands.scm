@@ -95,7 +95,7 @@
                        (list (Element "textarea"
                                       (list (Keyed "text")
                                             (Attr "id" "text")
-                                            (StringProperty "value" (● model text))
+                                            (String-Property "value" (● model text))
                                             (On "input"
                                                 (list (Value))
                                                 (Allow)
@@ -132,19 +132,19 @@
 (define (clicked (target String)) (→ Cue)
   (Fire target "click" no-event))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (dispatch
    (lambda ()
      (let ((result
             (with-memory-dom
              (list (Fire "text" "input" (Event-value-set no-event "(car x)"))
                    (clicked "indent")
-                   (FireWindow "keydown"
-                               (Event-modifiers-set (Event-key-set no-event "s")
-                                                    control-key))
+                   (Fire-Window "keydown"
+                                (Event-modifiers-set (Event-key-set no-event "s")
+                                                     control-key))
                    (clicked "late")
                    (clicked "hide")
-                   (FireWindow "online" no-event))
+                   (Fire-Window "online" no-event))
              (lambda (dom)
                (run-ui dom (new Model (text "") (shown #t) (log (Nil)))
                        (list (Begin))

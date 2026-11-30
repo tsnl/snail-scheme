@@ -11,10 +11,10 @@
  (snail shell json)
  (snail shell compiler sha256))
 
-(define (digest (out OutputPort) (bytes Bytes)) (→ Unit)
+(define (digest (out Output-Port) (bytes Bytes)) (→ Unit)
   (write-line out (string-append (show (array-length bytes)) " " (bytes->hex (sha256 bytes)))))
 
-(define (main (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (fs Fs) (out Output-Port)) (→ Unit)
   (digest out (string->utf8 ""))
   (digest out (string->utf8 "abc"))
   (digest out (string->utf8 "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
@@ -28,9 +28,9 @@
   (digest out (string->utf8 "λ € 😀"))
   (let ((image (read-bytes fs "tests/programs/data/pixel.png")))
     (digest out image)
-    (let ((frame (string->utf8 (json->string (JsonArray (list (JsonString "pixel.png")
-                                                              (JsonInteger
-                                                               (array-length image))))))))
+    (let ((frame (string->utf8 (json->string (Json-Array (list (Json-String "pixel.png")
+                                                               (Json-Integer
+                                                                (array-length image))))))))
       (write-line out (bytes->hex (sha256 (array-append frame image))))))
   (write-line out (bytes->hex #u8(0 1 15 16 127 128 254 255)))
   (unit))

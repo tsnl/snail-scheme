@@ -9,7 +9,7 @@
 ;; and its ordinary call; neither path may enqueue an imported body.
 (expose fixed "fixed")
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; Source and emission order do not affect dependency forcing.
   (write-line out (show (first)))

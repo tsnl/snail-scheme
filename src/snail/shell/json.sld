@@ -4,13 +4,13 @@
 (define-library (snail shell json)
   (export
    Json
-   JsonNull
-   JsonBool
-   JsonInteger
-   JsonNumber
-   JsonString
-   JsonArray
-   JsonObject
+   Json-Null
+   Json-Bool
+   Json-Integer
+   Json-Number
+   Json-String
+   Json-Array
+   Json-Object
    json->string)
   (import
    (snail core base))
@@ -27,13 +27,13 @@
     ;; object puts names such as "0" and "42" first, in numeric order, so
     ;; an object keyed by numbers is written as an array of records.
     (enum Json
-      (JsonNull)
-      (JsonBool ((value Bool)))
-      (JsonInteger ((value I64)))
-      (JsonNumber ((value F64)))
-      (JsonString ((value String)))
-      (JsonArray ((items (List Json))))
-      (JsonObject ((members (List (Pair String Json))))))
+      (Json-Null)
+      (Json-Bool ((value Bool)))
+      (Json-Integer ((value I64)))
+      (Json-Number ((value F64)))
+      (Json-String ((value String)))
+      (Json-Array ((items (List Json))))
+      (Json-Object ((members (List (Pair String Json))))))
 
     ;; ---- Strings ----
 
@@ -88,13 +88,13 @@
 
     (define (value-pieces (value Json) (pieces (List String))) (→ (List String))
       (match value
-        ((JsonNull) (Cons "null" pieces))
-        ((JsonBool flag) (Cons (if flag "true" "false") pieces))
-        ((JsonInteger number) (Cons (i64->string number) pieces))
-        ((JsonNumber number) (Cons (number-text number) pieces))
-        ((JsonString text) (string-pieces text pieces))
-        ((JsonArray items) (Cons "]" (separated value-pieces items (Cons "[" pieces))))
-        ((JsonObject members) (Cons "}" (separated member-pieces members (Cons "{" pieces))))))
+        ((Json-Null) (Cons "null" pieces))
+        ((Json-Bool flag) (Cons (if flag "true" "false") pieces))
+        ((Json-Integer number) (Cons (i64->string number) pieces))
+        ((Json-Number number) (Cons (number-text number) pieces))
+        ((Json-String text) (string-pieces text pieces))
+        ((Json-Array items) (Cons "]" (separated value-pieces items (Cons "[" pieces))))
+        ((Json-Object members) (Cons "}" (separated member-pieces members (Cons "{" pieces))))))
 
     ;; JSON has no NaN or infinity.
 

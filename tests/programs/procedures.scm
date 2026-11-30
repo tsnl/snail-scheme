@@ -11,7 +11,7 @@
 (define (invoke (function (Fn → Unit))) (→ Unit)
   (function))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((function (● (new Callback (run identity)) run)) (both (duplicate function)))
     (write-line out (show ((● both first) ((● both second) 42)))))
   (invoke (lambda () (write-line out "ordinary procedures")))

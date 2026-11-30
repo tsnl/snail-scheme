@@ -25,7 +25,7 @@
    Document
    Cue
    Fire
-   FireWindow
+   Fire-Window
    Hide
    document-trace
    document->html
@@ -335,8 +335,8 @@
       (Fire ((target String)
              (event String)
              (data Event)))
-      (FireWindow ((event String)
-                   (data Event)))
+      (Fire-Window ((event String)
+                    (data Event)))
       (Hide))
 
     ;; A cue's delivery.
@@ -344,7 +344,7 @@
     (define (cued (document Document) (cue Cue)) (→ (Pair Delivery Document))
       (match cue
         ((Fire target event data) (fired document target (target-entry document target) event data))
-        ((FireWindow event data) (fired document "window" (entry document -1) event data))
+        ((Fire-Window event data) (fired document "window" (entry document -1) event data))
         ((Hide) (new Pair (first (Hidden)) (second (traced document (list "hide")))))))
 
     ;; The listener a scripted event fires, which must be there, and must

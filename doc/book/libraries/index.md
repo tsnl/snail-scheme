@@ -33,7 +33,7 @@ For anything finer, read the source, which each section links.
 Three conventions run through the shell:
 
 - **A capability is a record of functions** a function is handed, such as
-  an `OutputPort`, a `Gpu` or a `Dom`. `host-NAME` makes the host's from a
+  an `Output-Port`, a `Gpu` or a `Dom`. `host-NAME` makes the host's from a
   `Host`, which only a target holds, and `main` asks its target for what it
   needs by its parameters' types ([capabilities](../snail-scheme/capabilities.md)).
 - **A page variant and a test variant.** `(… page)` libraries make a

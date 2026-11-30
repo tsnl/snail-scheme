@@ -16,13 +16,13 @@
 
 (define (image) (→ Resource) (link-file "data/pixel.png"))
 
-(define (alias-progress (out OutputPort)) (→ Unit)
-  (let* ((file (lambda (name) (new StaticFile (name name) (digest (make-string 64 #\a)) (size 2))))
-         (store (new StaticResources
+(define (alias-progress (out Output-Port)) (→ Unit)
+  (let* ((file (lambda (name) (new Static-File (name name) (digest (make-string 64 #\a)) (size 2))))
+         (store (new Static-Resources
                   (read (lambda (url f progress)
                           (write-line out (string-append "read " (● f name)))
                           (progress 1)
-                          (Ok (new StaticBody (bytes (make-array 2 (i32->u8 7))) (cached #f))))))))
+                          (Ok (new Static-Body (bytes (make-array 2 (i32->u8 7))) (cached #f))))))))
     (match (acquire-files store "resources.json" (list (file "first") (file "alias"))
                           (lambda (p) (write-line out (string-append (show (● p downloaded)) "/"
                                                                      (show (● p total))))))
@@ -30,7 +30,7 @@
       ((Ok files)
        (write-line out (string-append (show (table-count files)) " names"))))))
 
-(define (serve-parts (resources Resources) (out OutputPort)) (→ Unit)
+(define (serve-parts (resources Resources) (out Output-Port)) (→ Unit)
   (let* ((digest (make-string 64 #\a))
          (tail (list "aa" digest))
          (old (append (list "store" "chunks") tail))
@@ -47,7 +47,7 @@
                    (write-line out (list-ref (header-values (● r headers) "cache-control") 0)))
                   ((None) (write-line out "no part")))) paths)))
 
-(define (main (resources Resources) (out OutputPort)) (→ Unit)
+(define (main (resources Resources) (out Output-Port)) (→ Unit)
   (for-each (lambda (bytes)
               (write-line out (string-append (show (array-length bytes))
                                              " bytes, starting "

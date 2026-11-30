@@ -95,8 +95,8 @@
                    "\") (list \"value\") (list (list \"snail\" \"core\" \"base\") "
                    output ")\n"
                    "      (list (form \"define\" (list (form \"value\" (Nil))\n"
-                   "            (form \"→\" (list (SymbolSyntax \"String\")))\n"
-                   "            (StringSyntax \"" (string-join parts "/") "\")))))))")))
+                   "            (form \"→\" (list (Symbol-Syntax \"String\")))\n"
+                   "            (String-Syntax \"" (string-join parts "/") "\")))))))")))
 
 (define (producer-cycles (c Context)) (→ Unit)
   (let* ((workspace (scratch c "producer-cycles"))
@@ -127,8 +127,8 @@
 (define (main (arguments Arguments)
               (fs Fs)
               (processes Processes)
-              (environment ProcessEnvironment)
-              (out OutputPort))
+              (environment Process-Environment)
+              (out Output-Port))
   (→ Unit)
   (let ((c (context arguments fs processes environment)))
     (producer-cycles c)

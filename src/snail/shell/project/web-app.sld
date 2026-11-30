@@ -7,9 +7,9 @@
 ;; replaces this default whole.
 (define-library (snail shell project web-app)
   (export web-app-manifest with-web-app
-          PageMetadata
-          WebManifest
-          ModuleMap
+          Page-Metadata
+          Web-Manifest
+          Module-Map
           insert-metadata)
   (import
    (snail core base)
@@ -19,9 +19,9 @@
     ;; ---- Manifest ----
 
     (define (web-app-manifest (name String)) (→ Json)
-      (JsonObject
+      (Json-Object
        (append (map (lambda (field)
-                      (new Pair (first (● field first)) (second (JsonString (● field second)))))
+                      (new Pair (first (● field first)) (second (Json-String (● field second)))))
                     (list (new Pair (first "name") (second name))
                           (new Pair (first "short_name") (second name))
                           (new Pair (first "start_url") (second "./"))
@@ -29,17 +29,17 @@
                           (new Pair (first "display") (second "standalone"))
                           (new Pair (first "background_color") (second "#24282f"))
                           (new Pair (first "theme_color") (second "#24282f"))))
-               (list (new Pair (first "icons") (second (JsonArray (map icon (list 192 512)))))))))
+               (list (new Pair (first "icons") (second (Json-Array (map icon (list 192 512)))))))))
 
     (define (icon (size I64)) (→ Json)
-      (JsonObject
+      (Json-Object
        (list (new Pair
                (first "src")
-               (second (JsonString (string-append "./snail-icon-" (show size) ".png"))))
+               (second (Json-String (string-append "./snail-icon-" (show size) ".png"))))
              (new Pair
                (first "sizes")
-               (second (JsonString (string-append (show size) "x" (show size)))))
-             (new Pair (first "type") (second (JsonString "image/png"))))))
+               (second (Json-String (string-append (show size) "x" (show size)))))
+             (new Pair (first "type") (second (Json-String "image/png"))))))
 
     ;; ---- Page metadata ----
 
@@ -47,9 +47,9 @@
     ;; program module's name. Callers describe elements; this renderer owns
     ;; quoting and HTML encoding, so a path containing </script> cannot
     ;; terminate an element.
-    (enum PageMetadata
-      (WebManifest ((url String)))
-      (ModuleMap ((url String))))
+    (enum Page-Metadata
+      (Web-Manifest ((url String)))
+      (Module-Map ((url String))))
 
     (define (attribute-text (text String)) (→ String)
       (string-concatenate
@@ -67,13 +67,13 @@
                            attributes))
                      ">"))
 
-    (define (metadata-text (item PageMetadata)) (→ String)
+    (define (metadata-text (item Page-Metadata)) (→ String)
       (match item
-        ((WebManifest url)
+        ((Web-Manifest url)
          (element-start "link" (list (new Pair (first "id") (second "snail-web-app"))
                                      (new Pair (first "rel") (second "manifest"))
                                      (new Pair (first "href") (second url)))))
-        ((ModuleMap url)
+        ((Module-Map url)
          (element-start "meta"
                         (list (new Pair (first "name") (second "snail-modules"))
                               (new Pair (first "content") (second url)))))))
@@ -83,7 +83,7 @@
     ;; opened explicitly, and close where the original HTML closes them.
     ;; A doctype/preamble stays before the generated head.
 
-    (define (insert-metadata (text String) (items (List PageMetadata))) (→ String)
+    (define (insert-metadata (text String) (items (List Page-Metadata))) (→ String)
       (let* ((head (head-boundary text)) (at (● head first))
              (added (string-concatenate (map metadata-text items))))
         (string-append (substring text 0 at)
@@ -94,8 +94,8 @@
     ;; beside it, which the browser host loads the program from.
 
     (define (with-web-app (text String) (program String)) (→ String)
-      (insert-metadata text (list (WebManifest "./manifest.webmanifest")
-                                  (ModuleMap (string-append "./" program)))))
+      (insert-metadata text (list (Web-Manifest "./manifest.webmanifest")
+                                  (Module-Map (string-append "./" program)))))
 
     ;; ---- Document prefix ----
 

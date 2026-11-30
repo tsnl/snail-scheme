@@ -12,7 +12,7 @@
 
 (define (image) (→ Resource) (link-file "data/./pixel.png"))
 
-(define (main (resources Resources) (out OutputPort)) (→ Unit)
+(define (main (resources Resources) (out Output-Port)) (→ Unit)
   (dispatch
    (lambda ()
      (write-line out (greeting-text resources))

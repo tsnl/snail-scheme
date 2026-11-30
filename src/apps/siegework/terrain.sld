@@ -77,7 +77,7 @@
        (hub Cell)
        (starter Cell)
        (ground (Array Ground))
-       (paths PathQueue)
+       (paths Path-Queue)
        (mainland (Array Bool))
        (sites (List Site))
        (fronts (List Cell))))
@@ -131,7 +131,7 @@
              (fronts fronts))))
 
     ;; The cells joined to the hub through ground that `crosses?` accepts.
-    (define (joined (paths PathQueue)
+    (define (joined (paths Path-Queue)
                     (ground (Array Ground))
                     (hub Cell)
                     (crosses? (Fn Ground → Bool)))

@@ -12,7 +12,7 @@
        ((Some checked) checked)
        ((None) (panic "fixture payload has the wrong type"))))))
 
-(define (require (result (Result T SocketError))) (→ T) (∀ (T))
+(define (require (result (Result T Socket-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
@@ -20,7 +20,7 @@
 (record Buffer
   ((bytes Bytes)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.

@@ -6,7 +6,7 @@
  (snail shell gpu)
  (gpu-test device))
 
-(define (main (resources Resources) (host Host) (out OutputPort)) (→ Unit)
+(define (main (resources Resources) (host Host) (out Output-Port)) (→ Unit)
   (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
     (write-line out (string-append "format: " (texture-format-name (● info format))))
     (device-checks gpu out resources)

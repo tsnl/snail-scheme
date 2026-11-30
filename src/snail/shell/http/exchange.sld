@@ -8,7 +8,12 @@
   (export
    Request
    Response
-   ExchangeError ProtocolFailure TransportFailure TruncatedHead TruncatedBody ApplicationFailure
+   Exchange-Error
+   Protocol-Failure
+   Transport-Failure
+   Truncated-Head
+   Truncated-Body
+   Application-Failure
    read-request respond serve-one)
   (import
    (snail core base)
@@ -19,7 +24,7 @@
     ;; ---- Exchange values ----
 
     (record Request
-      ((head RequestHead)
+      ((head Request-Head)
        (body Bytes)))
 
     (record Response
@@ -27,19 +32,19 @@
        (headers (List Header))
        (body Bytes)))
 
-    (enum (ExchangeError E)
-      (ProtocolFailure ((error HttpError)))
-      (TransportFailure ((error SocketError)))
-      (TruncatedHead)
-      (TruncatedBody
+    (enum (Exchange-Error E)
+      (Protocol-Failure ((error Http-Error)))
+      (Transport-Failure ((error Socket-Error)))
+      (Truncated-Head)
+      (Truncated-Body
        ((expected I64)
         (received I64)))
-      (ApplicationFailure ((error E))))
+      (Application-Failure ((error E))))
 
     ;; The codec has established framing; prefix contains only bytes after
     ;; the head. They can include the body and surplus pipelined input.
-    (record RequestPrefix
-      ((head RequestHead)
+    (record Request-Prefix
+      ((head Request-Head)
        (prefix Bytes)))
 
     ;; ---- Bounded request input ----
@@ -48,15 +53,15 @@
     ;; separate so the head and body readers report their own truncation facts.
 
     (define (read-chunk (tcp Tcp) (connection Connection) (maximum I64))
-      (→ (Result (Option Bytes) (ExchangeError E)))
+      (→ (Result (Option Bytes) (Exchange-Error E)))
       (∀ (E))
       (match ((● tcp read) connection (i64->i32 maximum))
-        ((Err error) (Err (TransportFailure error)))
+        ((Err error) (Err (Transport-Failure error)))
         ((Ok (None)) (Ok (None)))
         ((Ok (Some bytes))
          (if (and (> (array-length bytes) 0) (<= (array-length bytes) maximum))
              (Ok (Some bytes))
-             (Err (TransportFailure (new SocketError (code "EIO"))))))))
+             (Err (Transport-Failure (new Socket-Error (code "EIO"))))))))
 
     ;; Only locate CRLFCRLF here. The codec owns all HTTP syntax validation.
     ;; State is the number of matching delimiter bytes, from zero through four.
@@ -74,24 +79,24 @@
             (loop (+ index 1) (delimiter-step state (array-ref bytes index))))))
 
     (define (parsed-prefix (reversed (List Bytes)) (prefix Bytes))
-      (→ (Result RequestPrefix (ExchangeError E)))
+      (→ (Result Request-Prefix (Exchange-Error E)))
       (∀ (E))
       (match (parse-request-head (array-concatenate (reverse reversed)))
-        ((Err error) (Err (ProtocolFailure error)))
+        ((Err error) (Err (Protocol-Failure error)))
         ((Ok value)
          (match value
-           ((Some parsed) (Ok (new RequestPrefix (head (● parsed request)) (prefix prefix))))
+           ((Some parsed) (Ok (new Request-Prefix (head (● parsed request)) (prefix prefix))))
            ((None) (panic "HTTP delimiter did not complete the head"))))))
 
     (define (read-head (tcp Tcp) (connection Connection))
-      (→ (Result RequestPrefix (ExchangeError E)))
+      (→ (Result Request-Prefix (Exchange-Error E)))
       (∀ (E))
       (let loop ((chunks (ann (Nil) (List Bytes))) (total 0) (state (ann 0 I32)))
         (if (= total head-limit)
-            (Err (ProtocolFailure (HeadTooLarge)))
+            (Err (Protocol-Failure (Head-Too-Large)))
             (match (read-chunk tcp connection (- head-limit total))
               ((Err error) (Err error))
-              ((Ok (None)) (Err (TruncatedHead)))
+              ((Ok (None)) (Err (Truncated-Head)))
               ((Ok (Some bytes))
                (let* ((count (array-length bytes))
                       (scanned (scan-head bytes state))
@@ -101,8 +106,8 @@
                                     (subarray bytes end count))
                      (loop (Cons bytes chunks) (+ total count) (● scanned second)))))))))
 
-    (define (read-body (tcp Tcp) (connection Connection) (prefix RequestPrefix))
-      (→ (Result Request (ExchangeError E)))
+    (define (read-body (tcp Tcp) (connection Connection) (prefix Request-Prefix))
+      (→ (Result Request (Exchange-Error E)))
       (∀ (E))
       (let* ((head (● prefix head)) (expected (● head body-length))
              (initial (● prefix prefix)) (count (min expected (array-length initial))))
@@ -111,12 +116,12 @@
               (Ok (new Request (head head) (body (array-concatenate (reverse chunks)))))
               (match (read-chunk tcp connection (min 65536 (- expected received)))
                 ((Err error) (Err error))
-                ((Ok (None)) (Err (TruncatedBody expected received)))
+                ((Ok (None)) (Err (Truncated-Body expected received)))
                 ((Ok (Some bytes))
                  (loop (Cons bytes chunks) (+ received (array-length bytes)))))))))
 
     (define (read-request (tcp Tcp) (connection Connection))
-      (→ (Result Request (ExchangeError E)))
+      (→ (Result Request (Exchange-Error E)))
       (∀ (E))
       (match (read-head tcp connection)
         ((Err error) (Err error))
@@ -125,7 +130,7 @@
     ;; ---- Complete response output ----
 
     (define (write-bytes (tcp Tcp) (connection Connection) (bytes Bytes))
-      (→ (Result Unit (ExchangeError E)))
+      (→ (Result Unit (Exchange-Error E)))
       (∀ (E))
       ;; Slice sizes follow actual progress: at most 65536 + twice the sent
       ;; bytes are copied, even when a replacement `Tcp` accepts tiny writes.
@@ -134,15 +139,15 @@
             (Ok (unit))
             (let ((end (min (array-length bytes) (+ offset limit))))
               (match ((● tcp write) connection (subarray bytes offset end))
-                ((Err error) (Err (TransportFailure error)))
+                ((Err error) (Err (Transport-Failure error)))
                 ((Ok written)
                  (let ((count (i32->i64 written)))
                    (if (or (<= count 0) (> count (- end offset)))
-                       (Err (TransportFailure (new SocketError (code "EIO"))))
+                       (Err (Transport-Failure (new Socket-Error (code "EIO"))))
                        (loop (+ offset count) (min 65536 (* 2 count)))))))))))
 
-    (define (write-response (tcp Tcp) (connection Connection) (grace I32) (parts ResponseParts))
-      (→ (Result Unit (ExchangeError E)))
+    (define (write-response (tcp Tcp) (connection Connection) (grace I32) (parts Response-Parts))
+      (→ (Result Unit (Exchange-Error E)))
       (∀ (E))
       (match (write-bytes tcp connection (● parts head))
         ((Err error) (Err error))
@@ -151,7 +156,7 @@
            ((Err error) (Err error))
            ((Ok _)
             (match ((● tcp finish-connection) connection grace)
-              ((Err error) (Err (TransportFailure error)))
+              ((Err error) (Err (Transport-Failure error)))
               ((Ok _) (Ok (unit)))))))))
 
     ;; Nothing is written unless the whole response encodes. After the
@@ -164,25 +169,25 @@
                      (grace I32)
                      (method (Option String))
                      (response Response))
-      (→ (Result Unit (ExchangeError E)))
+      (→ (Result Unit (Exchange-Error E)))
       (∀ (E))
       (match (encode-response (match method ((Some name) name) ((None) "GET"))
                               (● response status)
                               (● response headers)
                               (● response body))
-        ((Err error) (Err (ProtocolFailure error)))
+        ((Err error) (Err (Protocol-Failure error)))
         ((Ok parts) (write-response tcp connection grace parts))))
 
     (define (exchange (tcp Tcp) (connection Connection)
                       (grace I32)
                       (handler (Fn Request → (Result Response E))))
-      (→ (Result Unit (ExchangeError E)))
+      (→ (Result Unit (Exchange-Error E)))
       (∀ (E))
       (match (read-request tcp connection)
         ((Err error) (Err error))
         ((Ok request)
          (match (handler request)
-           ((Err error) (Err (ApplicationFailure error)))
+           ((Err error) (Err (Application-Failure error)))
            ((Ok response)
             (respond tcp connection
                      grace
@@ -197,7 +202,7 @@
     (define (serve-one (tcp Tcp) (connection Connection)
                        (grace I32)
                        (handler (Fn Request → (Result Response E))))
-      (→ (Result Unit (ExchangeError E)))
+      (→ (Result Unit (Exchange-Error E)))
       (∀ (E))
       (let ((result (exchange tcp connection grace handler)))
         (match result

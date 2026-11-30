@@ -17,7 +17,7 @@
                       ", " (show (array-length (● d bytes))) " bytes"))
       ((None) "no indices"))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (for-each (lambda (mesh)
               (write-line out
                           (string-append "shape " (show (mesh-index mesh)) ": " (described mesh))))

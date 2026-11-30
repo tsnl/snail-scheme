@@ -7,7 +7,7 @@
   (export
    light-format
    Post
-   PostTargets
+   Post-Targets
    Tone
    Neutral
    Filmic
@@ -25,7 +25,7 @@
 
     ;; ---- Tone mapping and FXAA ----
 
-    (define light-format (→ TextureFormat) (Rgba16Float))
+    (define light-format (→ Texture-Format) (Rgba16-Float))
 
     ;; How light becomes the screen's colors: `Neutral` for light already
     ;; in display terms, which keeps colors below 0.8 as they are;
@@ -41,28 +41,28 @@
     ;; the targets for the canvas's size.
     (record Post
       ((curve Tone)
-       (tone GpuComputePipeline)
-       (fxaa GpuRenderPipeline)
-       (sampler GpuSampler)
-       (targets PostTargets)))
+       (tone Gpu-Compute-Pipeline)
+       (fxaa Gpu-Render-Pipeline)
+       (sampler Gpu-Sampler)
+       (targets Post-Targets)))
 
     ;; The light the frame is lit into, the tone-mapped 8-bit target, and
     ;; the groups each pass reads them through.
-    (record PostTargets
+    (record Post-Targets
       ((width I32)
        (height I32)
-       (light GpuTexture)
-       (light-view GpuTextureView)
-       (toned GpuTexture)
-       (toned-view GpuTextureView)
-       (tone-group GpuBindGroup)
-       (fxaa-group GpuBindGroup)))
+       (light Gpu-Texture)
+       (light-view Gpu-Texture-View)
+       (toned Gpu-Texture)
+       (toned-view Gpu-Texture-View)
+       (tone-group Gpu-Bind-Group)
+       (fxaa-group Gpu-Bind-Group)))
 
-    (define (make-post (gpu Gpu) (format TextureFormat) (width I32) (height I32) (curve Tone))
+    (define (make-post (gpu Gpu) (format Texture-Format) (width I32) (height I32) (curve Tone))
       (→ Post)
       (let* ((module
               ((● gpu create-shader-module)
-               (new ShaderModuleDescriptor (label "post")
+               (new Shader-Module-Descriptor (label "post")
                     (code (string-append tone-shader post-shader)))))
              (tone (compute-kernel gpu module "post"
                                    (match curve
@@ -70,13 +70,13 @@
                                      ((Filmic) "tone_filmic")
                                      ((Photographic) "tone_photographic"))))
              (fxaa (screen-pipeline gpu module "fxaa_fragment" format))
-             (sampler ((● gpu create-sampler) (new SamplerDescriptor
+             (sampler ((● gpu create-sampler) (new Sampler-Descriptor
                                                 (label "post/bilinear")
                                                 (mag-filter (Linear))
                                                 (min-filter (Linear))
                                                 (mipmap-filter (Nearest))
-                                                (address (ClampToEdge))))))
-        ((● gpu destroy) (ModuleObject module))
+                                                (address (Clamp-To-Edge))))))
+        ((● gpu destroy) (Module-Object module))
         (new Post
           (curve curve)
           (tone tone)
@@ -87,11 +87,11 @@
     ;; Targets of the new size; the old go.
     (define (resize-post (gpu Gpu) (post Post) (width I32) (height I32)) (→ Post)
       (let ((old (● post targets)))
-        (for-each (lambda (group) ((● gpu destroy) (BindGroupObject group)))
+        (for-each (lambda (group) ((● gpu destroy) (Bind-Group-Object group)))
                   (list (● old tone-group) (● old fxaa-group)))
-        (for-each (lambda (view) ((● gpu destroy) (ViewObject view)))
+        (for-each (lambda (view) ((● gpu destroy) (View-Object view)))
                   (list (● old light-view) (● old toned-view)))
-        (for-each (lambda (texture) ((● gpu destroy) (TextureObject texture)))
+        (for-each (lambda (texture) ((● gpu destroy) (Texture-Object texture)))
                   (list (● old light) (● old toned)))
         (Post-targets-set post
                           (post-targets gpu (● post tone)
@@ -103,28 +103,28 @@
     (define (release-post (gpu Gpu) (post Post)) (→ Unit)
       (let ((t (● post targets)))
         (for-each (lambda (obj) ((● gpu destroy) obj))
-                  (list (ComputePipelineObject (● post tone))
-                        (PipelineObject (● post fxaa))
-                        (SamplerObject (● post sampler))
-                        (BindGroupObject (● t tone-group)) (BindGroupObject (● t fxaa-group))
-                        (ViewObject (● t light-view)) (ViewObject (● t toned-view))
-                        (TextureObject (● t light)) (TextureObject (● t toned))))))
-    (define (post-targets (gpu Gpu) (tone GpuComputePipeline)
-                          (fxaa GpuRenderPipeline)
-                          (sampler GpuSampler)
+                  (list (Compute-Pipeline-Object (● post tone))
+                        (Pipeline-Object (● post fxaa))
+                        (Sampler-Object (● post sampler))
+                        (Bind-Group-Object (● t tone-group)) (Bind-Group-Object (● t fxaa-group))
+                        (View-Object (● t light-view)) (View-Object (● t toned-view))
+                        (Texture-Object (● t light)) (Texture-Object (● t toned))))))
+    (define (post-targets (gpu Gpu) (tone Gpu-Compute-Pipeline)
+                          (fxaa Gpu-Render-Pipeline)
+                          (sampler Gpu-Sampler)
                           (width I32)
                           (height I32))
-      (→ PostTargets)
+      (→ Post-Targets)
       (let* ((light (screen-target gpu "post/light" width height light-format))
              (toned ((● gpu create-texture)
-                     (new TextureDescriptor (label "post/toned") (width width) (height height)
+                     (new Texture-Descriptor (label "post/toned") (width width) (height height)
                           (layers 1)
                           (mips 1)
-                          (format (Rgba8Unorm))
-                          (usage (list (StorageBinding) (TextureBinding))))))
+                          (format (Rgba8-Unorm))
+                          (usage (list (Storage-Binding) (Texture-Binding))))))
              (light-view (view-of gpu light 1))
              (toned-view (view-of gpu toned 1)))
-        (new PostTargets (width width) (height height)
+        (new Post-Targets (width width) (height height)
              (light light)
              (light-view light-view)
              (toned toned)
@@ -133,15 +133,18 @@
                                        tone
                                        0
                                        "post/tone"
-                                       (list (TextureEntry 0 light-view)
-                                             (TextureEntry 3 toned-view))))
+                                       (list (Texture-Entry 0 light-view)
+                                             (Texture-Entry 3 toned-view))))
              (fxaa-group (screen-group gpu "post/fxaa"
                                        fxaa
-                                       (list (TextureEntry 1 toned-view)
-                                             (SamplerEntry 2 sampler)))))))
+                                       (list (Texture-Entry 1 toned-view)
+                                             (Sampler-Entry 2 sampler)))))))
 
     ;; The light tone-mapped, then smoothed into `canvas`.
-    (define (draw-post (gpu Gpu) (encoder GpuCommandEncoder) (canvas GpuTextureView) (post Post))
+    (define (draw-post (gpu Gpu)
+                       (encoder Gpu-Command-Encoder)
+                       (canvas Gpu-Texture-View)
+                       (post Post))
       (→ Unit)
       (let ((pass ((● gpu begin-compute-pass) encoder)))
         ((● gpu set-compute-pipeline) pass (● post tone))
@@ -151,14 +154,14 @@
       (screen-pass gpu encoder canvas (● post fxaa) (● post targets fxaa-group)))
 
     ;; One triangle over `target`, every pixel of which it writes.
-    (define (screen-pass (gpu Gpu) (encoder GpuCommandEncoder)
-                         (target GpuTextureView)
-                         (pipeline GpuRenderPipeline)
-                         (group GpuBindGroup))
+    (define (screen-pass (gpu Gpu) (encoder Gpu-Command-Encoder)
+                         (target Gpu-Texture-View)
+                         (pipeline Gpu-Render-Pipeline)
+                         (group Gpu-Bind-Group))
       (→ Unit)
       (let ((pass ((● gpu begin-render-pass) encoder
-                   (new RenderPassDescriptor
-                     (colors (list (Some (new ColorAttachment (resolve (None))
+                   (new Render-Pass-Descriptor
+                     (colors (list (Some (new Color-Attachment (resolve (None))
                                               (view target)
                                               (load (Clear (new Color
                                                              (red 0.0)
@@ -173,29 +176,33 @@
         ((● gpu end-pass) pass)))
 
     (define (screen-pipeline (gpu Gpu)
-                             (module GpuShaderModule)
+                             (module Gpu-Shader-Module)
                              (entry String)
-                             (format TextureFormat))
-      (→ GpuRenderPipeline)
+                             (format Texture-Format))
+      (→ Gpu-Render-Pipeline)
       ((● gpu create-render-pipeline)
-       (new RenderPipelineDescriptor
+       (new Render-Pipeline-Descriptor
          (label (string-append "post/" entry))
          (module module)
          (vertex-entry "post_vertex")
          (buffers (Nil))
-         (fragment (Some (new FragmentState
+         (fragment (Some (new Fragment-State
                            (entry entry)
                            (targets
-                            (list (Some (new ColorTarget
+                            (list (Some (new Color-Target
                                           (format format)
                                           (blend (None)))))))))
-         (topology (TriangleList))
-         (cull (CullNone))
+         (topology (Triangle-List))
+         (cull (Cull-None))
          (depth (None)))))
 
-    (define (screen-target (gpu Gpu) (label String) (width I32) (height I32) (format TextureFormat))
-      (→ GpuTexture)
-      ((● gpu create-texture) (new TextureDescriptor
+    (define (screen-target (gpu Gpu)
+                           (label String)
+                           (width I32)
+                           (height I32)
+                           (format Texture-Format))
+      (→ Gpu-Texture)
+      ((● gpu create-texture) (new Texture-Descriptor
                                 (label label)
                                 (width width)
                                 (height height)
@@ -203,15 +210,15 @@
                                 (mips 1)
                                 (format format)
                                 (usage
-                                 (list (RenderAttachment) (TextureBinding) (TextureCopySrc))))))
+                                 (list (Render-Attachment) (Texture-Binding) (Texture-Copy-Src))))))
 
     (define (screen-group (gpu Gpu) (label String)
-                          (pipeline GpuRenderPipeline)
-                          (entries (List BindGroupEntry)))
-      (→ GpuBindGroup)
-      ((● gpu create-bind-group) (new BindGroupDescriptor
+                          (pipeline Gpu-Render-Pipeline)
+                          (entries (List Bind-Group-Entry)))
+      (→ Gpu-Bind-Group)
+      ((● gpu create-bind-group) (new Bind-Group-Descriptor
                                    (label label)
-                                   (pipeline (RenderPipeline pipeline))
+                                   (pipeline (Render-Pipeline pipeline))
                                    (group 0)
                                    (entries entries))))
 

@@ -4,12 +4,12 @@
  (only (snail shell task) dispatch)
  (snail shell socket))
 
-(define (require (result (Result T SocketError))) (→ T) (∀ (T))
+(define (require (result (Result T Socket-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (main (tcp Tcp) (udp Udp) (out OutputPort)) (→ Unit)
+(define (main (tcp Tcp) (udp Udp) (out Output-Port)) (→ Unit)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
@@ -19,7 +19,7 @@
             (peer (require (endpoint "127.0.0.1" (● second port))))
             (listener (require ((● tcp listen) (require (endpoint "127.0.0.1" 0))))))
        ;; Owner-local handle numbers can coincide. Their token types cannot.
-       (match ((● udp close-udp) (new UdpSocket (token (● listener token)) (port 0)))
+       (match ((● udp close-udp) (new Udp-Socket (token (● listener token)) (port 0)))
          ((Err error) (write-line out (● error code)))
          ((Ok _) (panic "TCP token used as UDP")))
        (require ((● tcp close-listener) listener))

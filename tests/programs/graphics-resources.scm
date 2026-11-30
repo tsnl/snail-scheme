@@ -15,7 +15,7 @@
  (only (snail shell graphics forward environment) furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
-(define (shape (r api:Renderer) (name String) (s Mesh)) (→ (api:Handle api:MeshResource))
+(define (shape (r api:Renderer) (name String) (s Mesh)) (→ (api:Handle api:Mesh-Resource))
   (api:create-gltf-mesh! r name (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))
 
 (define (drawn (r api:Renderer)) (→ Unit)
@@ -30,7 +30,7 @@
                                              (frames (list 0))))))
   (unit))
 
-(define (swapped (gpu Gpu) (out OutputPort)) (→ Unit)
+(define (swapped (gpu Gpu) (out Output-Port)) (→ Unit)
   (let* ((r (api:make-renderer gpu (None)))
          (box (shape r "shape" (Box))))
     (api:create-sky! r "sky" furnace-bytes)
@@ -44,6 +44,6 @@
     (api:release-renderer! r)
     (write-line out "the renderer's release disposed of the tile and the sky")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (with-recorded-gpu (lambda (gpu) (swapped gpu out)))
   (unit))

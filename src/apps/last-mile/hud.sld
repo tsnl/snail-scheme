@@ -5,14 +5,22 @@
           make-hud
           show!
           reset-route!
-          AdjustDisplay
+          Adjust-Display
           Menu
-          ChooseStand
-          MenuAction Pause Resume SaveShift LoadShift Recover Restart SetGraphics SetSensitivity)
+          Choose-Stand
+          Menu-Action
+          Pause
+          Resume
+          Save-Shift
+          Load-Shift
+          Recover
+          Restart
+          Set-Graphics
+          Set-Sensitivity)
   (import
    (snail core base)
    (only (snail core io) Clock)
-   (only (snail shell page) PageStorage)
+   (only (snail shell page) Page-Storage)
    (snail shell game display)
    (snail shell dom)
    (snail shell static-resource)
@@ -25,17 +33,17 @@
    (apps last-mile district)
    (apps last-mile gps))
   (begin
-    (enum MenuAction (Pause) (Resume) (SaveShift) (LoadShift) (Recover) (Restart)
-          (SetGraphics ((settings Graphics))) (SetSensitivity ((level I64))))
-    (enum HudAction
-      (AdjustDisplay ((change DisplayChange)))
-      (Menu ((action MenuAction)))
-      (ChooseStand ((index I64))))
+    (enum Menu-Action (Pause) (Resume) (Save-Shift) (Load-Shift) (Recover) (Restart)
+          (Set-Graphics ((settings Graphics))) (Set-Sensitivity ((level I64))))
+    (enum Hud-Action
+      (Adjust-Display ((change Display-Change)))
+      (Menu ((action Menu-Action)))
+      (Choose-Stand ((index I64))))
     (record Hud
-      ((view (ui:Root HudAction))
-       (display GameDisplay)
+      ((view (ui:Root Hud-Action))
+       (display Game-Display)
        (map-image String)
-       (stations (List (ui:Html HudAction)))
+       (stations (List (ui:Html Hud-Action)))
        (gps Gps)
        (chart-center I64)
        (chart String)
@@ -66,7 +74,7 @@
     (record Loading
       ((root (ui:Root Unit))
        (transfer String)))
-    (define (show-download! (loading Loading) (s StaticProgress)) (→ Unit)
+    (define (show-download! (loading Loading) (s Static-Progress)) (→ Unit)
       (let* ((net (● s downloaded)) (local (● s cached)) (total (● s total)) (done (+ net local))
              (title (cond ((and (> total 0) (= done total)) "Preparing the streets…")
                           ((> net 0) "Downloading San Francisco")
@@ -95,7 +103,7 @@
                    (label "p" "loading-bytes" detail))))
     (define (loading-screen (d Dom)) (→ Loading)
       (let ((loading (new Loading (root (ui:render-root d ((● d document-root)))) (transfer ""))))
-        (show-download! loading (new StaticProgress (downloaded 0) (cached 0) (total 0)))
+        (show-download! loading (new Static-Progress (downloaded 0) (cached 0) (total 0)))
         loading))
     (define (show-preparation! (loading Loading) (done I64) (total I64)) (→ Unit)
       (ui:render! (● loading root)
@@ -108,9 +116,9 @@
 
     (define (menu-button (class String)
                          (text String)
-                         (action MenuAction)
-                         (attributes (List (ui:Attribute HudAction))))
-      (→ (ui:Html HudAction))
+                         (action Menu-Action)
+                         (attributes (List (ui:Attribute Hud-Action))))
+      (→ (ui:Html Hud-Action))
       (ui:Element "button"
                   (append (list (ui:Attr "class" class)
                                 (ui:On "click" (Nil) (Allow) (lambda (_) (Menu action))))
@@ -120,8 +128,8 @@
                          (id String)
                          (choices (List String))
                          (selected String)
-                         (change (Fn String → MenuAction)))
-      (→ (List (ui:Html HudAction)))
+                         (change (Fn String → Menu-Action)))
+      (→ (List (ui:Html Hud-Action)))
       (list (ui:Element "label"
                         (list (ui:Attr "class" "setting-label") (ui:Attr "for" id))
                         (list (ui:Text title)))
@@ -133,10 +141,10 @@
                         (map (lambda (value)
                                (ui:Element "option"
                                            (list
-                                            (ui:FlagProperty "selected" (string=? value selected)))
+                                            (ui:Flag-Property "selected" (string=? value selected)))
                                            (list (ui:Text value))))
                              choices))))
-    (define (menu-card (s Shift) (display GameDisplay) (status String)) (→ (ui:Html HudAction))
+    (define (menu-card (s Shift) (display Game-Display) (status String)) (→ (ui:Html Hud-Action))
       (let* ((g (● s graphics))
              (dialog (list (ui:Attr "class" "pause-card") (ui:Attr "role" "dialog")
                            (ui:Attr "aria-modal" "true") (ui:Attr "aria-labelledby" "pause-title")))
@@ -148,23 +156,23 @@
                                    (list "1" "4")
                                    (if (= (● g samples) 4) "4" "1")
                                    (lambda (v)
-                                     (SetGraphics
+                                     (Set-Graphics
                                       (Graphics-samples-set g (if (string=? v "4") 4 1))))))
              (look (menu-select "Mouse sensitivity"
                                 "mouse-sensitivity"
                                 (list "Low" "Medium" "High")
                                 (sensitivity-name (● s sensitivity))
                                 (lambda (v)
-                                  (SetSensitivity (cond ((string=? v "Low") 0)
-                                                        ((string=? v "High") 2)
-                                                        (else 1))))))
+                                  (Set-Sensitivity (cond ((string=? v "Low") 0)
+                                                         ((string=? v "High") 2)
+                                                         (else 1))))))
              (actions (list (menu-button "resume-game"
                                          "Resume driving"
                                          (Resume)
                                          (list (ui:Attr "id" "cab-resume")))
                             (panel "div" "save-actions"
-                                   (list (menu-button "save-game" "Save game" (SaveShift) (Nil))
-                                         (menu-button "load-game" "Load game" (LoadShift) (Nil))))
+                                   (list (menu-button "save-game" "Save game" (Save-Shift) (Nil))
+                                         (menu-button "load-game" "Load game" (Load-Shift) (Nil))))
                             (ui:Element "p"
                                         (list (ui:Attr "class" "save-status")
                                               (ui:Attr "role" "status"))
@@ -176,29 +184,29 @@
                     (Cons title
                           (concatenate (list samples
                                              (display-settings display
-                                                               (lambda (a) (AdjustDisplay a))
+                                                               (lambda (a) (Adjust-Display a))
                                                                (Menu (Resume)))
                                              look
                                              actions))))))
-    (define (pause-menu (s Shift) (paused Bool) (display GameDisplay) (status String))
-      (→ (List (ui:Html HudAction)))
-      (list (menu-button "pause-toggle" "Pause" (Pause) (list (ui:FlagProperty "hidden" paused)))
+    (define (pause-menu (s Shift) (paused Bool) (display Game-Display) (status String))
+      (→ (List (ui:Html Hud-Action)))
+      (list (menu-button "pause-toggle" "Pause" (Pause) (list (ui:Flag-Property "hidden" paused)))
             (ui:Element "div"
                         (list (ui:Attr "class" "pause-scrim")
-                              (ui:FlagProperty "hidden" (not paused)))
+                              (ui:Flag-Property "hidden" (not paused)))
                         (list (menu-card s display status)))))
 
     ;; ---- Instruments ----
 
-    (define (stand-marker (a Atlas) (i I64)) (→ (ui:Html HudAction))
+    (define (stand-marker (a Atlas) (i I64)) (→ (ui:Html Hud-Action))
       (let ((s (stand (pickup-index i))))
         (ui:Element "button"
                     (list (ui:Keyed (show i))
                           (ui:Attr "class" "stand-dot")
                           (ui:Attr "style" (map-pin a (● s stop)))
                           (ui:Attr "title" (● s name)) (ui:Attr "aria-label" (● s name))
-                          (ui:On "click" (Nil) (Allow) (lambda (_) (ChooseStand i)))) (Nil))))
-    (define (make-hud (d Dom) (clock Clock) (storage PageStorage) (a Atlas) (map-image String))
+                          (ui:On "click" (Nil) (Allow) (lambda (_) (Choose-Stand i)))) (Nil))))
+    (define (make-hud (d Dom) (clock Clock) (storage Page-Storage) (a Atlas) (map-image String))
       (→ Hud)
       (new Hud
         (view (ui:render-root d ((● d document-root))))
@@ -227,7 +235,7 @@
       (let ((who (rider-name (● w dispatch))))
         (match (● w fare)
           ((Waiting) (list "HAIL · PICKUP" (string-append "Pick up " who) (match (● w passenger)
-                                                                            ((AtDoor _)
+                                                                            ((At-Door _)
                                                                              "Hold the brake and leave the passenger door clear.")
                                                                             ((Entering _ _)
                                                                              "Passenger boarding. Hold the brake.")
@@ -247,13 +255,13 @@
            (list "FARE COMPLETE"
                  (string-append (money cash) " paid")
                  (string-append who " has arrived."))))))
-    (define (dispatch-card (w Game) (paused Bool)) (→ (ui:Html HudAction))
+    (define (dispatch-card (w Game) (paused Bool)) (→ (ui:Html Hud-Action))
       (let ((lines (brief w)))
         (panel "section" "dispatch"
                (list (label "div" "stage" (if paused "SHIFT PAUSED" (list-ref lines 0)))
                      (label "h2" "" (list-ref lines 1))
                      (label "p" "message" (list-ref lines 2))))))
-    (define (dashboard (w Game) (resolution String)) (→ (ui:Html HudAction))
+    (define (dashboard (w Game) (resolution String)) (→ (ui:Html Hud-Action))
       (let* ((v (distance (● (carrier w) velocity) (xz 0.0 0.0)))
              (mode (if (aboard? (● w driver))
                        (string-append (show (f64->i64 (round (* 2.23694 v)))) " MPH")
@@ -268,7 +276,7 @@
                                     (label "strong" "meter" (money meter))
                                     (label "div" "total" total)
                                     (label "div" "quality" resolution)))))
-    (define (mast (g Area) (w Game)) (→ (ui:Html HudAction))
+    (define (mast (g Area) (w Game)) (→ (ui:Html Hud-Action))
       (panel "header"
              "mast"
              (list (label "span" "eyebrow" "SAN FRANCISCO") (label "h1" "" "Last Mile Taxi")
@@ -297,13 +305,14 @@
     (define (styled (tag String)
                     (class String)
                     (style String)
-                    (children (List (ui:Html HudAction))))
-      (→ (ui:Html HudAction))
+                    (children (List (ui:Html Hud-Action))))
+      (→ (ui:Html Hud-Action))
       (ui:Element tag (list (ui:Attr "class" class) (ui:Attr "style" style)) children))
-    (define (map-layers (h Hud) (a Atlas) (w Game) (wide Bool) (choice I64)) (→ (ui:Html HudAction))
+    (define (map-layers (h Hud) (a Atlas) (w Game) (wide Bool) (choice I64))
+      (→ (ui:Html Hud-Action))
       (let* ((p (● (carrier w) position)) (target (objective w))
              (goal
-              (match (● target kind) ((OffDuty) "display:none") (_ (map-pin a (● target point)))))
+              (match (● target kind) ((Off-Duty) "display:none") (_ (map-pin a (● target point)))))
              (selected (if (and wide (match (● w fare) ((Waiting) #t) (_ #f)))
                            (map-pin a (● (stand (pickup-index choice)) stop))
                            "display:none")))
@@ -337,7 +346,7 @@
                                  "   ·   Enter to start here"))
                  (_ "Finish this fare to change cab stands.")) ""))
     (define (radar (h Hud) (g Area) (roads Roads) (w Game) (wide Bool) (choice I64))
-      (→ (ui:Html HudAction))
+      (→ (ui:Html Hud-Action))
       (let* ((a (● g atlas)) (p (● (carrier w) position)) (gps (● h gps))
              (aspect
               (if wide (string-append "aspect-ratio:" (show (● a cols)) "/" (show (● a rows))) "")))
@@ -366,7 +375,7 @@
                                       (list (ui:Attr "class" "instruments")
                                             (ui:Attr "id" "cab-instruments")
                                             (ui:Attr "tabindex" "-1")
-                                            (ui:FlagProperty "inert" paused))
+                                            (ui:Flag-Property "inert" paused))
                                       (list (meter-view (● h display)) (mast g w)
                                             (dispatch-card w paused)
                                             (dashboard w resolution)

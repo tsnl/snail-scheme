@@ -24,16 +24,16 @@
    (snail core base)
    (only (snail shell app)
          Input
-         KeyDown
-         KeyUp
-         PointerDown
-         PointerMove
-         PointerUp
-         PointerCancel
+         Key-Down
+         Key-Up
+         Pointer-Down
+         Pointer-Move
+         Pointer-Up
+         Pointer-Cancel
          Wheel)
    (only (snail shell math) sin cos asin atan atan2 exp)
    (snail shell graphics pod)
-   (only (snail shell graphics raster) Camera3D camera-3d Pinhole))
+   (only (snail shell graphics raster) Camera-3D camera-3d Pinhole))
   (begin
 
     ;; Where it is, its heading and pitch in radians, the keys held, where
@@ -117,15 +117,15 @@
 
     (define (steered (fly Fly) (input Input)) (→ Fly)
       (match input
-        ((KeyDown 91 _) (Fly-stops-set fly (- (● fly stops) 0.5)))
-        ((KeyDown 93 _) (Fly-stops-set fly (+ (● fly stops) 0.5)))
-        ((KeyDown key _)
+        ((Key-Down 91 _) (Fly-stops-set fly (- (● fly stops) 0.5)))
+        ((Key-Down 93 _) (Fly-stops-set fly (+ (● fly stops) 0.5)))
+        ((Key-Down key _)
          (if (member? key (● fly held)) fly (Fly-held-set fly (Cons key (● fly held)))))
-        ((KeyUp key) (Fly-held-set fly (filter (lambda (held) (not (= held key))) (● fly held))))
-        ((PointerDown _ x y _) (Fly-drag-set fly (Some (new Pair (first x) (second y)))))
-        ((PointerMove _ x y) (dragged fly x y))
-        ((PointerUp _ _ _) (Fly-drag-set fly (None)))
-        ((PointerCancel _) (Fly-drag-set fly (None)))
+        ((Key-Up key) (Fly-held-set fly (filter (lambda (held) (not (= held key))) (● fly held))))
+        ((Pointer-Down _ x y _) (Fly-drag-set fly (Some (new Pair (first x) (second y)))))
+        ((Pointer-Move _ x y) (dragged fly x y))
+        ((Pointer-Up _ _ _) (Fly-drag-set fly (None)))
+        ((Pointer-Cancel _) (Fly-drag-set fly (None)))
         ((Wheel pixels) (Fly-speed-set fly (* (● fly speed) (if (> pixels 0) 0.8 1.25))))
         (_ fly)))
 
@@ -179,7 +179,7 @@
           (y (f64->f32 (+ (● fly y) (list-ref forward 1))))
           (z (f64->f32 (+ (● fly z) (list-ref forward 2)))))))
 
-    (define (fly-camera (fly Fly) (aspect F64)) (→ Camera3D)
+    (define (fly-camera (fly Fly) (aspect F64)) (→ Camera-3D)
       (camera-3d (fly-eye fly) (fly-target fly) (Pinhole fly-fov) aspect))
 
     ;; Two to the stops.

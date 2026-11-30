@@ -5,26 +5,26 @@
  (snail core base)
  (snail core io))
 
-(define (bytes) (→ (ConstantArray U8)) (constant-array U8 (0 1 127 255)))
+(define (bytes) (→ (Constant-Array U8)) (constant-array U8 (0 1 127 255)))
 
-(define (words) (→ (ConstantArray I32)) (constant-array I32 (-2147483648 -1 0 2147483647)))
+(define (words) (→ (Constant-Array I32)) (constant-array I32 (-2147483648 -1 0 2147483647)))
 
-(define (longs) (→ (ConstantArray I64))
+(define (longs) (→ (Constant-Array I64))
   (constant-array I64 (-9223372036854775808 -4294967297 -1 4294967296 9223372036854775807)))
 
-(define (floats) (→ (ConstantArray I64))
+(define (floats) (→ (Constant-Array I64))
   (constant-array I64 (4602678819172646912 -4611123068473966592 4613937818241073152)))
 
-(define (flags) (→ (ConstantArray Bool)) (constant-array Bool (#t #f #t)))
+(define (flags) (→ (Constant-Array Bool)) (constant-array Bool (#t #f #t)))
 
-(define (letters) (→ (ConstantArray Char)) (constant-array Char (#\a #\λ #\z)))
+(define (letters) (→ (Constant-Array Char)) (constant-array Char (#\a #\λ #\z)))
 
-(define (all (table (ConstantArray A)) (text (Fn A → String))) (→ String) (∀ (A))
+(define (all (table (Constant-Array A)) (text (Fn A → String))) (→ String) (∀ (A))
   (string-join (map (lambda (index) (text (constant-array-ref table index)))
                     (iota (constant-array-length table)))
                " "))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (all (bytes) (lambda (byte) (show (u8->i32 byte)))))
   (write-line out (all (words) show))
   (write-line out (all (longs) show))

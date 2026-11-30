@@ -65,9 +65,9 @@ The Node target, a program run by `host/native/run-snail.mjs`. `start` runs
 the program's `main` as the first task of the host's scheduler, and `main`
 asks for what it needs by its parameters' types; a function here of no
 parameters provides each, made from the one `Host` the target holds. Every
-host gives `Host`, `Arguments`, `ProcessEnvironment`, an `OutputPort`
+host gives `Host`, `Arguments`, `Process-Environment`, an `Output-Port`
 (standard output), `Clock` and `Resources`. Node adds an
-`InputPort` (standard input), `Fs`, `Files`, `Processes`, `Signals`, `Tcp`,
+`Input-Port` (standard input), `Fs`, `Files`, `Processes`, `Signals`, `Tcp`,
 `Udp` and `Web`. A program that draws asks for `Host` and makes its `Gpu` with
 `host-gpu` ([capabilities](../snail-scheme/capabilities.md)).
 
@@ -77,7 +77,7 @@ host gives `Host`, `Arguments`, `ProcessEnvironment`, an `OutputPort`
 
 The browser target, a page run by `host/browser`. As on Node, `start` runs
 `main` as the first task, and `main` asks by its parameters' types. Beside
-what every host gives (the `OutputPort` is the console), the page gives
-`Events`, `PageStorage`, `Gpu`, `Dom`, `Fetch` and `FilePicker`.
+what every host gives (the `Output-Port` is the console), the page gives
+`Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch` and `File-Picker`.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/target/browser.sld)

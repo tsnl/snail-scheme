@@ -15,13 +15,13 @@
    Blank
    Comment
    Punctuation
-   StringLiteral
-   CharacterLiteral
-   NumberLiteral
-   BooleanLiteral
+   String-Literal
+   Character-Literal
+   Number-Literal
+   Boolean-Literal
    Keyword
-   TypeName
-   DefinedName
+   Type-Name
+   Defined-Name
    Identifier
    Invalid
    class-name
@@ -35,26 +35,26 @@
          make-source
          source-text
          Whitespace
-         LineComment
-         BlockComment
-         DatumComment
+         Line-Comment
+         Block-Comment
+         Datum-Comment
          atmosphere-at
          Atmosphere
          Lexeme
-         ListOpen
-         ListClose
-         QuoteMark
-         BytesOpen
-         StringLexeme
-         CharacterLexeme
-         TokenLexeme
-         EndOfText
+         List-Open
+         List-Close
+         Quote-Mark
+         Bytes-Open
+         String-Lexeme
+         Character-Lexeme
+         Token-Lexeme
+         End-Of-Text
          lexeme-at
-         BooleanToken
-         IntegerToken
-         FloatToken
-         NameToken
-         InvalidToken
+         Boolean-Token
+         Integer-Token
+         Float-Token
+         Name-Token
+         Invalid-Token
          token-kind)
    (only (snail shell compiler core) core-keywords))
   (begin
@@ -71,13 +71,13 @@
       (Blank)
       (Comment)
       (Punctuation)
-      (StringLiteral)
-      (CharacterLiteral)
-      (NumberLiteral)
-      (BooleanLiteral)
+      (String-Literal)
+      (Character-Literal)
+      (Number-Literal)
+      (Boolean-Literal)
       (Keyword)
-      (TypeName)
-      (DefinedName)
+      (Type-Name)
+      (Defined-Name)
       (Identifier)
       (Invalid))
 
@@ -87,13 +87,13 @@
         ((Blank) "whitespace")
         ((Comment) "comment")
         ((Punctuation) "punctuation")
-        ((StringLiteral) "string")
-        ((CharacterLiteral) "character")
-        ((NumberLiteral) "number")
-        ((BooleanLiteral) "boolean")
+        ((String-Literal) "string")
+        ((Character-Literal) "character")
+        ((Number-Literal) "number")
+        ((Boolean-Literal) "boolean")
         ((Keyword) "keyword")
-        ((TypeName) "type")
-        ((DefinedName) "definition")
+        ((Type-Name) "type")
+        ((Defined-Name) "definition")
         ((Identifier) "identifier")
         ((Invalid) "invalid")))
 
@@ -155,7 +155,7 @@
     (define (next-token (source Source) (index I64) (naming Naming))
       (→ (Option (Pair Token Naming)))
       (match (atmosphere-at source index)
-        ((Some (Pair (DatumComment) end))
+        ((Some (Pair (Datum-Comment) end))
          (Some (new Pair
                  (first (new Token (start index) (end (datum-end source end)) (class (Comment))))
                  (second naming))))
@@ -165,7 +165,7 @@
                  (second naming))))
         ((None)
          (match (lexeme-at source index)
-           ((Pair (EndOfText) _) (None))
+           ((Pair (End-Of-Text) _) (None))
            ((Pair lexeme end)
             (let ((classified (lexeme-class source index end lexeme naming)))
               (Some (new Pair
@@ -181,30 +181,30 @@
     (define (lexeme-class (source Source) (start I64) (end I64) (lexeme Lexeme) (naming Naming))
       (→ (Pair Class Naming))
       (match lexeme
-        ((ListOpen _)
+        ((List-Open _)
          (new Pair
            (first (Punctuation))
            (second (match naming ((Defining) (Defining)) (_ (Opened))))))
-        ((ListClose _) (new Pair (first (Punctuation)) (second (Plain))))
-        ((QuoteMark) (new Pair (first (Punctuation)) (second naming)))
-        ((BytesOpen) (new Pair (first (Punctuation)) (second (Plain))))
-        ((StringLexeme _) (new Pair (first (StringLiteral)) (second (Plain))))
-        ((CharacterLexeme) (new Pair (first (CharacterLiteral)) (second (Plain))))
-        ((TokenLexeme) (token-class (source-text source start end) naming))
+        ((List-Close _) (new Pair (first (Punctuation)) (second (Plain))))
+        ((Quote-Mark) (new Pair (first (Punctuation)) (second naming)))
+        ((Bytes-Open) (new Pair (first (Punctuation)) (second (Plain))))
+        ((String-Lexeme _) (new Pair (first (String-Literal)) (second (Plain))))
+        ((Character-Lexeme) (new Pair (first (Character-Literal)) (second (Plain))))
+        ((Token-Lexeme) (token-class (source-text source start end) naming))
         ;; `next-token` stops at the end of the text.
-        ((EndOfText) (new Pair (first (Blank)) (second naming)))))
+        ((End-Of-Text) (new Pair (first (Blank)) (second naming)))))
 
     (define (token-class (text String) (naming Naming)) (→ (Pair Class Naming))
       (match (token-kind text)
-        ((BooleanToken _) (new Pair (first (BooleanLiteral)) (second (Plain))))
-        ((IntegerToken) (new Pair (first (NumberLiteral)) (second (Plain))))
-        ((FloatToken) (new Pair (first (NumberLiteral)) (second (Plain))))
-        ((InvalidToken _) (new Pair (first (Invalid)) (second (Plain))))
-        ((NameToken) (name-class text naming))))
+        ((Boolean-Token _) (new Pair (first (Boolean-Literal)) (second (Plain))))
+        ((Integer-Token) (new Pair (first (Number-Literal)) (second (Plain))))
+        ((Float-Token) (new Pair (first (Number-Literal)) (second (Plain))))
+        ((Invalid-Token _) (new Pair (first (Invalid)) (second (Plain))))
+        ((Name-Token) (name-class text naming))))
 
     (define (name-class (name String) (naming Naming)) (→ (Pair Class Naming))
       (match naming
-        ((Defining) (new Pair (first (DefinedName)) (second (Plain))))
+        ((Defining) (new Pair (first (Defined-Name)) (second (Plain))))
         ((Opened)
          (if (member? name defining-forms)
              (new Pair (first (Keyword)) (second (Defining)))
@@ -215,7 +215,7 @@
     (define (plain-name-class (name String)) (→ Class)
       (let ((first (string-ref name 0)))
         (cond ((member? name keywords) (Keyword))
-              ((and (not (char<? first #\A)) (not (char<? #\Z first))) (TypeName))
+              ((and (not (char<? first #\A)) (not (char<? #\Z first))) (Type-Name))
               (else (Identifier)))))
 
     ;; ---- Display ranges ----
@@ -256,11 +256,11 @@
              (lexeme (lexeme-at source start))
              (end (● lexeme second)))
         (match (● lexeme first)
-          ((EndOfText) start)
-          ((ListClose _) start)
-          ((QuoteMark) (datum-end source end))
-          ((ListOpen _) (items-end source end))
-          ((BytesOpen) (items-end source end))
+          ((End-Of-Text) start)
+          ((List-Close _) start)
+          ((Quote-Mark) (datum-end source end))
+          ((List-Open _) (items-end source end))
+          ((Bytes-Open) (items-end source end))
           (_ end))))
 
     ;; The index after the closing bracket of a list whose items start at
@@ -268,14 +268,14 @@
     (define (items-end (source Source) (index I64)) (→ I64)
       (let* ((start (atmosphere-end source index)) (lexeme (lexeme-at source start)))
         (match (● lexeme first)
-          ((EndOfText) start)
-          ((ListClose _) (● lexeme second))
+          ((End-Of-Text) start)
+          ((List-Close _) (● lexeme second))
           (_ (items-end source (datum-end source start))))))
 
     ;; Skips atmosphere as the reader does, with the data `#;` comments out.
     (define (atmosphere-end (source Source) (index I64)) (→ I64)
       (match (atmosphere-at source index)
-        ((Some (Pair (DatumComment) end)) (atmosphere-end source (datum-end source end)))
+        ((Some (Pair (Datum-Comment) end)) (atmosphere-end source (datum-end source end)))
         ((Some (Pair _ end)) (atmosphere-end source end))
         ((None) index)))
 

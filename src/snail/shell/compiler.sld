@@ -5,12 +5,12 @@
 ;; the source as stage 0, and Node runs the compiler compiled to Wasm.
 (define-library (snail shell compiler)
   (export
-   WholeProgram
+   Whole-Program
    source->wat
    checked->wat
    Checked
    source->checked
-   LinkedFile)
+   Linked-File)
   (import
    (snail core base)
    (snail core io)
@@ -26,7 +26,7 @@
     ;; a build emits, and what an editor asks of the program's names (snail
     ;; shell lsp).
     (record Checked
-      ((expanded ExpandedProgram)
+      ((expanded Expanded-Program)
        (typed Typed)))
 
     ;; `generate` runs the producer program of a `generate-library`, given
@@ -39,7 +39,7 @@
                              (source String)
                              (generate Generate)
                              (target (Option (List String)))
-                             (known (List LinkedFile)))
+                             (known (List Linked-File)))
       (→ Checked)
       (let ((expanded (expand-program fs directories generate target known source)))
         (new Checked (expanded expanded) (typed (check-program (● expanded program))))))
@@ -47,22 +47,22 @@
     ;; The whole program as one module: its text, the libraries it holds,
     ;; in program order, and the files it links. A build links it with the
     ;; runtime into a module of its own.
-    (record WholeProgram
+    (record Whole-Program
       ((text String)
        (libraries (List String))
-       (links (List LinkedFile))))
+       (links (List Linked-File))))
 
     (define (source->wat (fs Fs) (directories (List String))
                          (source String)
                          (generate Generate)
                          (target (Option (List String)))
-                         (known (List LinkedFile)))
-      (→ WholeProgram)
+                         (known (List Linked-File)))
+      (→ Whole-Program)
       (checked->wat (source->checked fs directories source generate target known)))
 
-    (define (checked->wat (checked Checked)) (→ WholeProgram)
+    (define (checked->wat (checked Checked)) (→ Whole-Program)
       (let ((expanded (● checked expanded)))
-        (new WholeProgram
+        (new Whole-Program
           (text (wat->string (emit-module (prepare-program (● checked typed)))))
           (libraries (map (lambda (library) (● library first)) (● (● expanded program) libraries)))
           (links (program-links expanded)))))

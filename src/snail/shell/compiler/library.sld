@@ -6,9 +6,9 @@
   (export
    library-name
    library-path
-   LibraryFile
-   DefinedLibrary
-   GeneratedLibrary
+   Library-File
+   Defined-Library
+   Generated-Library
    file-library
    output-library-file
    section-items)
@@ -29,7 +29,7 @@
          (map (lambda (part)
                 (match part
                   ((Ident name _ _) name)
-                  ((Atom (DInt number) _) (i64->string number))
+                  ((Atom (D-Int number) _) (i64->string number))
                   (_ (compile-error (syntax-loc part) "expected a library name part"))))
               parts))
         (_ (compile-error (syntax-loc syntax) "expected a library name"))))
@@ -60,10 +60,10 @@
     ;; library's sections, through its `cond-expand`s, or a generated
     ;; library's producer program, with the location of the recipe's
     ;; expression, where the producer's output is placed.
-    (enum LibraryFile
-      (DefinedLibrary
+    (enum Library-File
+      (Defined-Library
         ((sections (List (Pair String (List Syntax))))))
-      (GeneratedLibrary
+      (Generated-Library
        ((forms (List Syntax))
         (loc Loc))))
 
@@ -71,11 +71,11 @@
     ;; whose program writes the library's `define-library` form as syntax.
 
     (define (file-library (name (List String)) (forms (List Syntax)) (path String))
-      (→ LibraryFile)
+      (→ Library-File)
       (match forms
         ((Cons (Form (Cons (Ident "define-library" _ _) (Cons declared declarations)) loc) (Nil))
          (check-library-name declared name loc)
-         (DefinedLibrary (concatenate (map library-sections declarations))))
+         (Defined-Library (concatenate (map library-sections declarations))))
         ((Cons (Form (Cons (Ident "generate-library" _ _)
                            (Cons declared
                                  (Cons (Form (Cons (Ident "import" _ _) imports) _)
@@ -83,7 +83,7 @@
                      loc)
                (Nil))
          (check-library-name declared name loc)
-         (GeneratedLibrary
+         (Generated-Library
           (producer path imports expression loc)
           (syntax-loc expression)))
         (_ (compile-error (new Loc (file path) (line 1) (column 1))
@@ -93,7 +93,7 @@
     ;; `loc` in the recipe's file.
 
     (define (output-library-file (name (List String)) (bytes Bytes) (loc Loc))
-      (→ LibraryFile)
+      (→ Library-File)
       (file-library name (list (decode-syntax bytes loc)) (● loc file)))
 
     ;; ---- Producers ----
@@ -123,7 +123,7 @@
                                               (list "write-generated-library"))
                                         (only (list "snail" "core" "io")
                                               (list "Fs" "Arguments"))))))
-              (form (list (ident "recipe") (Atom (DString recipe) loc)))
+              (form (list (ident "recipe") (Atom (D-String recipe) loc)))
               (form (list (ident "define")
                           (form (Cons (ident "main")
                                       (Cons (form (list (ident "producer-fs") (ident "Fs")))

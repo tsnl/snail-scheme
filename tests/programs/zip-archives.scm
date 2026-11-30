@@ -46,10 +46,10 @@
 (define (digest (bytes Bytes)) (→ String)
   (string-append "sha256 " (substring (bytes->hex (sha256 bytes)) 0 16)))
 
-(define (span (bytes Bytes) (entry ZipEntry)) (→ Bytes)
+(define (span (bytes Bytes) (entry Zip-Entry)) (→ Bytes)
   (subarray bytes (● entry start) (● entry end)))
 
-(define (describe (entry ZipEntry) (read (Result Bytes String))) (→ String)
+(define (describe (entry Zip-Entry) (read (Result Bytes String))) (→ String)
   (string-append (● entry name)
                  ", method "
                  (show (● entry method))
@@ -64,7 +64,7 @@
                    ((Ok bytes) (contents bytes))
                    ((Err why) why))))
 
-(define (main (resources Resources) (out OutputPort)) (→ Unit)
+(define (main (resources Resources) (out Output-Port)) (→ Unit)
   (let* ((bytes (read-resource resources (archive)))
          (size (array-length bytes))
          (directory (ok (zip-directory (subarray bytes (max 0 (- size end-bytes)) size))))

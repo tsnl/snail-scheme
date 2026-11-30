@@ -17,7 +17,7 @@
           ((string=? (substring text start (+ start (string-length part))) part) #t)
           (else (loop (+ start 1))))))
 
-(define (main (arguments Arguments) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (arguments Arguments) (fs Fs) (out Output-Port)) (→ Unit)
 
   (match (command-line arguments)
     ((Cons _ (Cons text (Cons module (Cons runtime (Cons linked (Nil))))))

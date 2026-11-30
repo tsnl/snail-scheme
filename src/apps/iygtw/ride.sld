@@ -6,7 +6,7 @@
           Ride-light-set
           Ride-samples-set
           reset-ride remount-ride Valley-basins-set
-          Travel Astride Slowing OnFoot GettingOff GettingOn step-player use-bicycle
+          Travel Astride Slowing On-Foot Getting-Off Getting-On step-player use-bicycle
           walker-of foot-fraction transition-side nearby-bicycle? player-body
           mix
           pedal-speed)
@@ -71,9 +71,9 @@
 
     ;; The bicycle stays in world space throughout a transfer. Both transition
     ;; endpoints are known before the first frame, including which side is clear.
-    (enum Travel (Astride) (Slowing) (OnFoot ((walker Walker)))
-          (GettingOff ((walker Walker) (ticks I64)))
-          (GettingOn ((walker Walker) (ticks I64)))
+    (enum Travel (Astride) (Slowing) (On-Foot ((walker Walker)))
+          (Getting-Off ((walker Walker) (ticks I64)))
+          (Getting-On ((walker Walker) (ticks I64)))
           (deriving Serialize Deserialize))
     (record Ride
       ((bike Body)
@@ -91,8 +91,8 @@
        (rider Rider)
        (travel Travel))
       (deriving Serialize Deserialize))
-    (define roadster (→ CarDimensions)
-      (new CarDimensions (wheelbase 1.08) (width 0.52) (length 1.76)))
+    (define roadster (→ Car-Dimensions)
+      (new Car-Dimensions (wheelbase 1.08) (width 0.52) (length 1.76)))
     (define (start-ride (v Valley)) (→ Ride)
       (let ((p (● (list-ref (● v places) 0) at)))
         (new Ride (bike (body p 0.0)) (dog (body (offset p (xz 1.0 0.0) 1.15) 0.0))
@@ -215,20 +215,20 @@
     (define transfer-ticks (→ I64) 26)
     (define (walker-of (mode Travel)) (→ (Option Walker))
       (match mode
-        ((OnFoot w) (Some w))
-        ((GettingOff w _) (Some w))
-        ((GettingOn w _) (Some w))
+        ((On-Foot w) (Some w))
+        ((Getting-Off w _) (Some w))
+        ((Getting-On w _) (Some w))
         (_ (None))))
     (define (foot-fraction (mode Travel)) (→ F64)
-      (let ((t (match mode ((GettingOff _ n) (/ (i64->f64 n) (i64->f64 transfer-ticks)))
-                      ((GettingOn _ n) (- 1.0 (/ (i64->f64 n) (i64->f64 transfer-ticks))))
-                      ((OnFoot _) 1.0) (_ 0.0))))
+      (let ((t (match mode ((Getting-Off _ n) (/ (i64->f64 n) (i64->f64 transfer-ticks)))
+                      ((Getting-On _ n) (- 1.0 (/ (i64->f64 n) (i64->f64 transfer-ticks))))
+                      ((On-Foot _) 1.0) (_ 0.0))))
         (* (* t t) (- 3.0 (* 2.0 t)))))
     (define (player-body (s Ride)) (→ Body)
       (match (● s travel)
-        ((OnFoot w) (● w body))
-        ((GettingOff w _) (between-bodies (● s bike) (● w body) (foot-fraction (● s travel))))
-        ((GettingOn w _) (between-bodies (● s bike) (● w body) (foot-fraction (● s travel))))
+        ((On-Foot w) (● w body))
+        ((Getting-Off w _) (between-bodies (● s bike) (● w body) (foot-fraction (● s travel))))
+        ((Getting-On w _) (between-bodies (● s bike) (● w body) (foot-fraction (● s travel))))
         (_ (● s bike))))
     (define (transition-side (b Body) (p XZ)) (→ F64)
       (let* ((at (● b position)) (right (forward (+ (● b heading) (* 0.5 pi))))
@@ -246,21 +246,21 @@
              (side (find (lambda (q) (reachable? g p q walls))
                          (map (lambda (d) (offset p right d)) (list -0.83 0.83)))))
         (match side
-          ((Some q) (Ride-travel-set (Ride-bike-set s (body p yaw)) (GettingOff (walker q yaw) 0)))
+          ((Some q) (Ride-travel-set (Ride-bike-set s (body p yaw)) (Getting-Off (walker q yaw) 0)))
           (_ (Ride-travel-set s (Astride))))))
     (define (nearby-bicycle? (v Valley) (s Ride) (w Walker)) (→ Bool)
       (let* ((p (● w body position)) (q (● s bike position)) (g (● v ground)))
         (and (< (distance p q) 1.55) (reachable? g p q (nearby-solids g p 2.0)))))
     (define (use-bicycle (v Valley) (s Ride)) (→ Ride)
       (match (● s travel)
-        ((OnFoot w) (if (nearby-bicycle? v s w)
-                        (Ride-travel-set s
-                                         (GettingOn (new Walker
-                                                      (body (body (● w body position)
-                                                                  (● w body heading)))
-                                                      (phase (● w phase)))
-                                                    0))
-                        s))
+        ((On-Foot w) (if (nearby-bicycle? v s w)
+                         (Ride-travel-set s
+                                          (Getting-On (new Walker
+                                                        (body (body (● w body position)
+                                                                    (● w body heading)))
+                                                        (phase (● w phase)))
+                                                      0))
+                         s))
         ((Slowing) (Ride-travel-set s (Astride)))
         ((Astride) (cond ((fallen? (● s rider)) (remount-ride v s))
                          ((> (pace (● s bike)) 0.72) (Ride-travel-set s (Slowing)))
@@ -295,21 +295,24 @@
                          (bearing F64))
       (→ Ride)
       (match (● s travel)
-        ((OnFoot w) (let* ((g (● v ground)) (p (● w body position))
-                           (ahead (- (if pedal 1.0 0.0) (if back 1.0 0.0)))
-                           (next (step-walker g
-                                              w
-                                              side
-                                              ahead
-                                              run
-                                              bearing
-                                              (parked-walls g (● s bike) p)
-                                              0.02)))
-                      (on-foot-tick v s (OnFoot next) (distance p (● next body position)))))
-        ((GettingOff w n)
-         (on-foot-tick v s (if (>= (+ n 1) transfer-ticks) (OnFoot w) (GettingOff w (+ n 1))) 0.0))
-        ((GettingOn w n)
-         (on-foot-tick v s (if (>= (+ n 1) transfer-ticks) (Astride) (GettingOn w (+ n 1))) 0.0))
+        ((On-Foot w) (let* ((g (● v ground)) (p (● w body position))
+                            (ahead (- (if pedal 1.0 0.0) (if back 1.0 0.0)))
+                            (next (step-walker g
+                                               w
+                                               side
+                                               ahead
+                                               run
+                                               bearing
+                                               (parked-walls g (● s bike) p)
+                                               0.02)))
+                       (on-foot-tick v s (On-Foot next) (distance p (● next body position)))))
+        ((Getting-Off w n)
+         (on-foot-tick v
+                       s
+                       (if (>= (+ n 1) transfer-ticks) (On-Foot w) (Getting-Off w (+ n 1)))
+                       0.0))
+        ((Getting-On w n)
+         (on-foot-tick v s (if (>= (+ n 1) transfer-ticks) (Astride) (Getting-On w (+ n 1))) 0.0))
         ((Slowing) (let ((next (ride-wheels v s side #f #f #t)))
                      (cond ((fallen? (● next rider)) (Ride-travel-set next (Astride)))
                            ((<= (pace (● next bike)) 0.72) (dismount v next)) (else next))))

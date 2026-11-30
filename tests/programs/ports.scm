@@ -12,9 +12,9 @@
 
 ;; ANCHOR: ports
 ;; A port that reads `text`, a character at a time.
-(define (from-text (text String)) (→ InputPort)
+(define (from-text (text String)) (→ Input-Port)
   (let ((position (new Cursor (index 0))))
-    (new InputPort
+    (new Input-Port
       (read-char (lambda ()
                    (let ((index (● position index)))
                      (if (= index (string-length text))
@@ -24,27 +24,27 @@
                            (Some (string-ref text index))))))))))
 
 ;; What `action` writes to the port it is given.
-(define (capture (action (Fn OutputPort → Unit))) (→ String)
+(define (capture (action (Fn Output-Port → Unit))) (→ String)
   (let ((chunks (new Output (reversed (Nil)))))
-    (action (new OutputPort
+    (action (new Output-Port
               (write-string
                (lambda (text) (set! (● chunks reversed) (Cons text (● chunks reversed)))))))
     (string-concatenate (reverse (● chunks reversed)))))
 
 ;; ANCHOR_END: ports
 
-(define (line (out OutputPort) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
+(define (line (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
   (write out value)
   (newline out))
 
 ;; Ports that read nothing and keep nothing touch no stream at all.
 (define (silent-eof) (→ (Option Char))
-  (let ((in (new InputPort (read-char (lambda () (None)))))
-        (out (new OutputPort (write-string (lambda (text) (unit))))))
+  (let ((in (new Input-Port (read-char (lambda () (None)))))
+        (out (new Output-Port (write-string (lambda (text) (unit))))))
     (write out "discarded")
     ((● in read-char))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((in (from-text "aλ😀\n\nlast")))
     (line out ((● in read-char)))
     (line out (read-line in))
@@ -72,7 +72,7 @@
   ;; A port made from another one writes through it.
   (write-line out
               (capture (lambda (outer)
-                         (write (new OutputPort
+                         (write (new Output-Port
                                   (write-string
                                    (lambda (text)
                                      ((● outer write-string) (string-append "[" text "]")))))

@@ -13,7 +13,7 @@
   (→ I64)
   (function 7))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (write-line out (repr (map (lambda (function) (function 5)) (handlers))))
   (let ((function (lambda (value) (code value))))

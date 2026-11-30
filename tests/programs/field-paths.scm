@@ -36,7 +36,7 @@
 (define (diameter (circle Circle)) (→ I64)
   (* 2 (● circle radius)))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; ANCHOR_END: paths
 

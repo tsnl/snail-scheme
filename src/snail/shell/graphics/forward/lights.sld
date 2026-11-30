@@ -1,7 +1,7 @@
 ;; Point and spot lights in world space. A fragment visits its ground cell and
 ;; the small moving list. Each fixture occupies three consecutive RGBA texels.
 (define-library (snail shell graphics forward lights)
-  (export Punctual point-light spot-light LightGrid light-grid update-moving-lights!)
+  (export Punctual point-light spot-light Light-Grid light-grid update-moving-lights!)
   (import
    (snail core base)
    (snail shell wire)
@@ -25,7 +25,7 @@
              (n (f64->f32 (sqrt (f32->f64 (+ (* x x) (+ (* y y) (* z z))))))))
         (unless (and (> n 0.0) (>= cutoff 0.0) (< cutoff 1.0)) (panic "invalid spotlight cone"))
         (Punctual-axis-set (point-light p rgb reach) (v4 (/ x n) (/ y n) (/ z n) cutoff))))
-    (record LightGrid
+    (record Light-Grid
       ((plane Plane)
        (moving-capacity I64)))
     (define texel (→ (Shape Vec4f)) (shape))
@@ -63,7 +63,7 @@
                                          (+ at (* 3 n))
                                          (Cons (v4 (as-float at) (as-float n) 0.0 0.0) out)))))))
     (define (upload-grid (gpu Gpu) (frame Vec4f) (cells (List (List Punctual))) (capacity I64))
-      (→ LightGrid)
+      (→ Light-Grid)
       (let* ((fixtures (concatenate (map words (concatenate cells))))
              (static (+ 1 (+ (length cells) (length fixtures))))
              (width (max (+ 1 (* 3 capacity)) (f64->i64 (ceiling (sqrt (i64->f64 static))))))
@@ -78,13 +78,13 @@
         (when (or (> (max width height) 8192) (>= (+ width static) 16777216))
           (panic "light grid exceeds texture capacity"))
         (let ((plane (make-plane gpu "forward/local-lights" (i64->i32 width) (i64->i32 height)
-                                 (Rgba32Float) (list (TextureBinding) (TextureCopyDst)))))
+                                 (Rgba32-Float) (list (Texture-Binding) (Texture-Copy-Dst)))))
           ((● gpu write-texture) (whole-texture (● plane texture)) (i64->i32 (* width 16))
            (i64->i32 width) (i64->i32 height)
            (array-append bytes
                          (make-array (- (* 16 (* width height)) (array-length bytes)) (i32->u8 0))))
-          (new LightGrid (plane plane) (moving-capacity capacity)))))
-    (define (light-grid (gpu Gpu) (lights (List Punctual)) (capacity I64)) (→ LightGrid)
+          (new Light-Grid (plane plane) (moving-capacity capacity)))))
+    (define (light-grid (gpu Gpu) (lights (List Punctual)) (capacity I64)) (→ Light-Grid)
       (unless (and (>= capacity 0) (<= capacity 2730))
         (panic "moving lights must fit the texture's first row"))
       (let* ((b (if (null? lights) (v4 0.0 0.0 0.0 0.0) (bounds lights)))
@@ -93,7 +93,7 @@
              (step (max 1.0 (/ span (as-float side)))))
         (upload-grid gpu (v4 (● b x) (● b y) step (as-float side))
                      (array->list (cell-lights lights b step side)) capacity)))
-    (define (update-moving-lights! (gpu Gpu) (g LightGrid) (lights (List Punctual))) (→ Unit)
+    (define (update-moving-lights! (gpu Gpu) (g Light-Grid) (lights (List Punctual))) (→ Unit)
       (let* ((n (length lights)) (width (i64->i32 (+ 1 (* 3 n)))))
         (when (> n (● g moving-capacity)) (panic "moving lights exceed the scene capacity"))
         ((● gpu write-texture) (whole-texture (● g plane texture)) (* 16 width) width 1

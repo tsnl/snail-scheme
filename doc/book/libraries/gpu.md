@@ -16,7 +16,7 @@ Use `(snail shell graphics renderer)` to draw frames of resources into a texture
 like WebGPU, and a `Gpu` parameter says exactly which functions touch the
 device:
 
-- **Device access** starts with `request-device`. Its `DeviceInfo` reports the
+- **Device access** starts with `request-device`. Its `Device-Info` reports the
   canvas format, enabled optional features and maximum storage-buffer binding size
   in bytes. `work-done` waits for submitted commands to finish.
 - **Objects**: `create-buffer`, `create-texture`, `create-view`,
@@ -92,9 +92,9 @@ A `vec3f` takes 12 bytes but aligns to 16, so an `F32` may follow it in the
 same 16. A `Vec4h` is four floats kept as f16s, a WGSL `vec2u` of two
 words, which `unpack2x16float` reads two at a time, without the
 `shader-f16` some devices lack. A shape is built by walking the record's fields, so a program
-keeps each one it uses as a top-level value, made once. In WGSL a hyphen in
-a record's or field's name becomes an underscore: `Paint-uniform` is
-`Paint_uniform`.
+keeps each one it uses as a top-level value, made once. In WGSL a record's
+name loses its hyphens and a field's hyphens become underscores:
+`Paint-Uniform` is `PaintUniform`, and its `scene-time` is `scene_time`.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/pod.sld)
 
@@ -149,7 +149,7 @@ computes, whatever lies past it.
 
 A stable least-significant-digit radix sort of `u32` keys and their `u32`
 values, eight bits a pass. `make-sorter` makes a `Sorter` once for a
-`SortLane` it reads from (`from`), one it leaves the sorted pairs in (`to`),
+`Sort-Lane` it reads from (`from`), one it leaves the sorted pairs in (`to`),
 a capacity, how many low bits of each key to sort (8, 16, 24 or 32), and
 optionally a buffer whose first `u32` the device writes with how many pairs
 to sort. `dispatch-sort` encodes the sort into a compute pass.

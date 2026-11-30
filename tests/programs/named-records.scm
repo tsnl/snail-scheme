@@ -17,7 +17,7 @@
 (record Empty
   ())
 
-(define (marked (out OutputPort) (label String) (value I64)) (→ I64)
+(define (marked (out Output-Port) (label String) (value I64)) (→ I64)
   (write-line out label)
   value)
 
@@ -38,7 +38,7 @@
   (syntax-rules ()
     ((_) (new Point (y 0) (x 0)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((point (new Point (y (marked out "y first" 20)) (x (marked out "x second" 10)))))
     (write-line out (i64->string (● point x)))
     (write-line out (i64->string (● point y))))

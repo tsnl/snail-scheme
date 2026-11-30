@@ -2,7 +2,7 @@
 (import
  (snail core base)
  (only (snail shell fetch) Fetch)
- (only (snail shell files) FilePicker)
+ (only (snail shell files) File-Picker)
  (snail shell graphics renderer page)
  (snail shell app)
  (snail shell wire)
@@ -13,17 +13,17 @@
  (only (snail shell gpu) Gpu)
  (only (snail shell dom) Dom)
  (only (snail shell page) Events)
- (only (snail shell page) PageStorage)
+ (only (snail shell page) Page-Storage)
  (only (snail core io) Clock))
 
 (define (main (fetch Fetch)
-              (picker FilePicker)
+              (picker File-Picker)
               (gpu Gpu)
               (dom Dom)
               (events Events)
-              (storage PageStorage))
+              (storage Page-Storage))
   (→ Unit)
-  (run-scene dom events storage (new SceneHandler
+  (run-scene dom events storage (new Scene-Handler
                                   (initialize new-game)
                                   (update update-game)
                                   (start (lambda () (start-drawing (page-recording fetch picker))))

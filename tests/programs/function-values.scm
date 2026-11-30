@@ -14,7 +14,7 @@
 (define inferred-even (lambda (n) (if (= n 0) #t (inferred-odd (- n 1)))))
 (define inferred-odd (lambda (n) (if (= n 0) #f (inferred-even (- n 1)))))
 (define annotated (ann (lambda (n) (+ n 1)) (Fn I64 → I64)))
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let* ((first (make-cell)) (second (make-cell)) (alias first) (read (reader first)))
     (write-line out (show (bump alias)))
     (write-line out (show (read)))

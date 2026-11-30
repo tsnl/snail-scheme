@@ -11,7 +11,7 @@
 ;;   save    : State -> Bytes
 ;;   restore : Bytes -> State
 ;;
-;; A script runs one with `run-scene`, given a SceneHandler of the eight.
+;; A script runs one with `run-scene`, given a Scene-Handler of the eight.
 ;; Its loop draws each event's state; (snail shell page) owns boot,
 ;; restore and durable saves for both browser engines. The drawing state
 ;; holds what drawing keeps between frames, such as an atlas and the
@@ -28,14 +28,14 @@
 (define-library (snail shell app)
   (export
    Input
-   KeyDown
-   KeyUp
-   PointerDown
-   PointerMove
-   PointerDelta
-   PointerLock
-   PointerUp
-   PointerCancel
+   Key-Down
+   Key-Up
+   Pointer-Down
+   Pointer-Move
+   Pointer-Delta
+   Pointer-Lock
+   Pointer-Up
+   Pointer-Cancel
    Wheel
    Resize
    Press
@@ -90,10 +90,10 @@
    label
    button
    Corner
-   TopLeft
-   TopRight
-   BottomLeft
-   BottomRight
+   Top-Left
+   Top-Right
+   Bottom-Left
+   Bottom-Right
    Place
    At
    Dialog
@@ -104,20 +104,20 @@
    screen-axes
    ground-point
    Event
-   FrameEvent
-   InputEvent
-   HudEvent
-   FilesEvent
+   Frame-Event
+   Input-Event
+   Hud-Event
+   Files-Event
    Hidden
-   SaveRequested
+   Save-Requested
    Events
    next-event
-   FramePacer
+   Frame-Pacer
    frame-pacer
    pace-frame!
-   PageStorage
+   Page-Storage
    load-save
-   SceneHandler
+   Scene-Handler
    run-scene)
   (import
    (except (snail core base) instance)
@@ -127,7 +127,7 @@
    (snail core table)
    (only (snail shell dom) Dom no-event Allow)
    (only (snail core io) Clock)
-   (rename (snail shell gpu) (Image GpuImage))
+   (rename (snail shell gpu) (Image Gpu-Image))
    (prefix (snail shell ui) ui:))
   (begin
 
@@ -141,14 +141,14 @@
     ;; argument of a HUD button; hovering off a button reports action 0.
     ;; Elapsed reports the milliseconds since the last display frame.
     (enum Input
-      (KeyDown ((key I32) (shift Bool)))
-      (KeyUp ((key I32)))
-      (PointerDown ((pointer I32) (x I32) (y I32) (button I32)))
-      (PointerMove ((pointer I32) (x I32) (y I32)))
-      (PointerDelta ((dx I32) (dy I32)))
-      (PointerLock ((locked Bool)))
-      (PointerUp ((pointer I32) (x I32) (y I32)))
-      (PointerCancel ((pointer I32)))
+      (Key-Down ((key I32) (shift Bool)))
+      (Key-Up ((key I32)))
+      (Pointer-Down ((pointer I32) (x I32) (y I32) (button I32)))
+      (Pointer-Move ((pointer I32) (x I32) (y I32)))
+      (Pointer-Delta ((dx I32) (dy I32)))
+      (Pointer-Lock ((locked Bool)))
+      (Pointer-Up ((pointer I32) (x I32) (y I32)))
+      (Pointer-Cancel ((pointer I32)))
       (Wheel ((pixels I32)))
       (Resize ((width I32) (height I32)))
       (Press ((action I32) (argument I32)))
@@ -176,16 +176,16 @@
 
     (define (decode-input (kind I32) (a I32) (b I32) (c I32) (d I32)) (→ Input)
       (case kind
-        ((1) (KeyDown a (= b 1)))
-        ((2) (KeyUp a))
-        ((3) (PointerDown a b c d))
-        ((4) (PointerMove a b c))
-        ((5) (PointerUp a b c))
-        ((6) (PointerCancel a))
+        ((1) (Key-Down a (= b 1)))
+        ((2) (Key-Up a))
+        ((3) (Pointer-Down a b c d))
+        ((4) (Pointer-Move a b c))
+        ((5) (Pointer-Up a b c))
+        ((6) (Pointer-Cancel a))
         ((7) (Wheel a))
         ((8) (Resize a b))
-        ((18) (PointerDelta a b))
-        ((19) (PointerLock (= a 1)))
+        ((18) (Pointer-Delta a b))
+        ((19) (Pointer-Lock (= a 1)))
         (else (Elapsed a))))
 
     ;; ---- Gestures ----
@@ -231,7 +231,7 @@
     (define (recognize (gestures Gestures) (input Input)) (→ (Pair Gestures (List Gesture)))
       (let ((contacts (● gestures contacts)))
         (match input
-          ((PointerDown pointer x y button)
+          ((Pointer-Down pointer x y button)
            (new Pair
              (first (new Gestures
                       (contacts (press-contact contacts
@@ -244,9 +244,9 @@
                                                  (y y)
                                                  (mode (Holding)))))))
              (second (Nil))))
-          ((PointerMove pointer x y) (move-contact contacts pointer x y))
-          ((PointerUp pointer x y) (release-contact contacts pointer x y))
-          ((PointerCancel pointer)
+          ((Pointer-Move pointer x y) (move-contact contacts pointer x y))
+          ((Pointer-Up pointer x y) (release-contact contacts pointer x y))
+          ((Pointer-Cancel pointer)
            (new Pair
              (first (new Gestures (contacts (without-contact contacts pointer))))
              (second (Nil))))
@@ -401,10 +401,10 @@
       (Button (look key) text "" action 0 (Enabled) -1.0))
 
     (enum Corner
-      (TopLeft)
-      (TopRight)
-      (BottomLeft)
-      (BottomRight))
+      (Top-Left)
+      (Top-Right)
+      (Bottom-Left)
+      (Bottom-Right))
 
     ;; Panels in a corner stack in columns: column 0 against the side of the
     ;; screen, later ones farther in, each running from the corner in the
@@ -448,10 +448,10 @@
 
     (define (place-name (place Place)) (→ String)
       (match place
-        ((At (TopLeft) _) "top-left")
-        ((At (TopRight) _) "top-right")
-        ((At (BottomLeft) _) "bottom-left")
-        ((At (BottomRight) _) "bottom-right")
+        ((At (Top-Left) _) "top-left")
+        ((At (Top-Right) _) "top-right")
+        ((At (Bottom-Left) _) "bottom-left")
+        ((At (Bottom-Right) _) "bottom-right")
         ((Dialog _) "dialog")
         ((Banner) "banner")))
 
@@ -583,7 +583,7 @@
 
     (define (pressing (action I32) (argument I32) (control Control) (ring F32))
       (→ (List (ui:Attribute Input)))
-      (list (ui:FlagProperty "disabled" (match control ((Disabled) #t) (_ #f)))
+      (list (ui:Flag-Property "disabled" (match control ((Disabled) #t) (_ #f)))
             (ui:Attr "aria-pressed" (match control ((Selected) "true") (_ "")))
             (ui:Attr "data-ring" (if (>= ring 0.0) "true" ""))
             (filled ring)
@@ -724,41 +724,41 @@
 
     ;; ---- Application events ----
 
-    ;; Frame already names the drawing data above; FrameEvent names a tick.
-    ;; FilesEvent says the user dropped or picked files, which `chosen-files` lists
+    ;; Frame already names the drawing data above; Frame-Event names a tick.
+    ;; Files-Event says the user dropped or picked files, which `chosen-files` lists
     ;; ((snail shell files)).
     (enum Event
-      (FrameEvent ((elapsed I32)))
-      (InputEvent ((input Input)))
-      (HudEvent ((listener I32)))
-      (FilesEvent ((count I32)))
+      (Frame-Event ((elapsed I32)))
+      (Input-Event ((input Input)))
+      (Hud-Event ((listener I32)))
+      (Files-Event ((count I32)))
       (Hidden)
-      (SaveRequested))
+      (Save-Requested))
 
     (define (next-event (events Events)) (→ Event)
       (match ((● events poll-event))
         (0 ((● events wait-event)) (next-event events))
-        (11 (FrameEvent ((● events event-field) 0)))
+        (11 (Frame-Event ((● events event-field) 0)))
         (12 (Hidden))
-        (14 (HudEvent ((● events event-field) 0)))
-        (16 (SaveRequested))
-        (17 (FilesEvent ((● events event-field) 0)))
-        (kind (InputEvent (decode-input kind
-                                        ((● events event-field) 0)
-                                        ((● events event-field) 1)
-                                        ((● events event-field) 2)
-                                        ((● events event-field) 3))))))
+        (14 (Hud-Event ((● events event-field) 0)))
+        (16 (Save-Requested))
+        (17 (Files-Event ((● events event-field) 0)))
+        (kind (Input-Event (decode-input kind
+                                         ((● events event-field) 0)
+                                         ((● events event-field) 1)
+                                         ((● events event-field) 2)
+                                         ((● events event-field) 3))))))
 
     ;; Frame events carry display time. Count thousandths of a presentation
     ;; slot so rates such as 30 Hz do not accumulate integer-millisecond drift.
-    (record FramePacer
+    (record Frame-Pacer
       ((rate I64)
        (phase I64)
        (elapsed I64)))
-    (define (frame-pacer (fps I64)) (→ FramePacer)
+    (define (frame-pacer (fps I64)) (→ Frame-Pacer)
       (unless (and (> fps 0) (<= fps 1000)) (panic "frame rate must be 1 to 1000"))
-      (new FramePacer (rate fps) (phase (min fps 500)) (elapsed -1)))
-    (define (pace-frame! (p FramePacer) (ms I32)) (→ (Option I32))
+      (new Frame-Pacer (rate fps) (phase (min fps 500)) (elapsed -1)))
+    (define (pace-frame! (p Frame-Pacer) (ms I32)) (→ (Option I32))
       (let* ((dt (max 0 (i32->i64 ms))) (rate (● p rate))
              (phase (+ (● p phase) (* dt rate))) (elapsed (+ (● p elapsed) dt)))
         (cond ((< (● p elapsed) 0) (set! (● p elapsed) 0) (Some 0))
@@ -777,7 +777,7 @@
     ;; functions over its state and its drawing state, which a script hands
     ;; to `run-scene` as its last statement.
 
-    (record (SceneHandler S D)
+    (record (Scene-Handler S D)
       ((initialize (Fn I32 I32 I32 → S))
        (update (Fn S Input → S))
        (start (Fn → D))
@@ -794,8 +794,8 @@
     (define (run-scene
              (dom Dom)
              (events Events)
-             (storage PageStorage)
-             (scene (SceneHandler S D)))
+             (storage Page-Storage)
+             (scene (Scene-Handler S D)))
       (→ Unit)
       (∀ (S D))
       (run-page events storage (lambda ()
@@ -819,7 +819,7 @@
 
     (define (scene-loop (dom Dom)
                         (events Events)
-                        (scene (SceneHandler S D))
+                        (scene (Scene-Handler S D))
                         (save (Fn S → Unit))
                         (state S)
                         (drawing D)
@@ -828,7 +828,7 @@
       (∀ (S D))
       (let loop ((state state) (drawing drawing) (hud hud) (since-hud 0))
         (match (next-event events)
-          ((FrameEvent elapsed)
+          ((Frame-Event elapsed)
            (let* ((next ((● scene update) state (Elapsed elapsed)))
                   (drawn ((● scene draw) next drawing))
                   (show-hud? (>= (+ since-hud elapsed) 100))
@@ -840,10 +840,10 @@
                    drawn
                    (● shown second)
                    (if show-hud? 0 (+ since-hud elapsed)))))
-          ((InputEvent input)
+          ((Input-Event input)
            (match (scene-input dom scene state drawing hud input)
              ((Pair state hud) (loop state drawing hud 0))))
-          ((HudEvent listener)
+          ((Hud-Event listener)
            (match (table-ref (ui:listener-table (● hud shown)) (show listener))
              ((Some message)
               (let ((input (message no-event)))
@@ -853,13 +853,13 @@
           ((Hidden)
            (save state)
            (loop state drawing hud since-hud))
-          ((SaveRequested)
+          ((Save-Requested)
            (save state)
            (loop state drawing hud since-hud))
-          ((FilesEvent _) (loop state drawing hud since-hud)))))
+          ((Files-Event _) (loop state drawing hud since-hud)))))
 
     (define (scene-input (dom Dom)
-                         (scene (SceneHandler S D))
+                         (scene (Scene-Handler S D))
                          (state S)
                          (drawing D)
                          (hud Hud)
@@ -886,7 +886,7 @@
     ;; while the pointer is over it never hears the pointer leave, so the
     ;; state is told, and its HUD shown.
 
-    (define (show-hud (dom Dom) (scene (SceneHandler S D)) (state S) (drawing D) (hud Hud))
+    (define (show-hud (dom Dom) (scene (Scene-Handler S D)) (state S) (drawing D) (hud Hud))
       (→ (Pair S Hud))
       (∀ (S D))
       (let ((shown (ui:patch-children dom ((● dom document-root))

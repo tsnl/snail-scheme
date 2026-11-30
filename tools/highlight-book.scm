@@ -19,7 +19,7 @@
 
 (define (highlight-book (input Json)) (→ Json)
   (match input
-    ((JsonArray (Cons _ (Cons book (Nil))))
+    ((Json-Array (Cons _ (Cons book (Nil))))
      (with-members book
                    (lambda (name value)
                      (if (or (string=? name "items") (string=? name "sections"))
@@ -29,7 +29,7 @@
 
 (define (map-items (items Json)) (→ Json)
   (match items
-    ((JsonArray list) (JsonArray (map highlight-item list)))
+    ((Json-Array list) (Json-Array (map highlight-item list)))
     (other other)))
 
 (define (highlight-item (item Json)) (→ Json)
@@ -45,7 +45,7 @@
                 (lambda (name value)
                   (cond ((string=? name "content")
                          (match value
-                           ((JsonString content) (JsonString (highlight-blocks content)))
+                           ((Json-String content) (Json-String (highlight-blocks content)))
                            (other other)))
                         ((string=? name "sub_items") (map-items value))
                         (else value)))))
@@ -55,11 +55,11 @@
 
 (define (with-members (json Json) (change (Fn String Json → Json))) (→ Json)
   (match json
-    ((JsonObject members)
-     (JsonObject (map (lambda (member)
-                        (new Pair (first (● member first))
-                             (second (change (● member first) (● member second)))))
-                      members)))
+    ((Json-Object members)
+     (Json-Object (map (lambda (member)
+                         (new Pair (first (● member first))
+                              (second (change (● member first) (● member second)))))
+                       members)))
     (other other)))
 
 ;; ---- Fenced blocks ----
@@ -212,12 +212,12 @@
 
 ;; ---- The invocation ----
 
-(define (read-input (in InputPort) (lines (List String))) (→ String)
+(define (read-input (in Input-Port) (lines (List String))) (→ String)
   (match (read-line in)
     ((None) (string-join (reverse lines) "\n"))
     ((Some line) (read-input in (Cons line lines)))))
 
-(define (main (arguments Arguments) (in InputPort) (out OutputPort)) (→ Unit)
+(define (main (arguments Arguments) (in Input-Port) (out Output-Port)) (→ Unit)
   (match (command-line arguments)
     ((Cons _ (Cons "supports" (Cons renderer (Nil))))
      (unless (string=? renderer "html")

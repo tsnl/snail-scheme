@@ -22,7 +22,7 @@
 (define (upper) (→ String) (string-upcase "λß"))
 (define (digit) (→ (Option I64)) (char-digit-value #\٣))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((first (prepared)) (second (prepared)))
     (set! (● first left value) 12)
     (write-line out (show (● first right value)))

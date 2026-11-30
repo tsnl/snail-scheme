@@ -33,7 +33,7 @@
 (define (checkpoint (model Model)) (→ Unit)
   (yield))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (match (with-memory-dom (list (Hide) (Hide))
                           (lambda (dom)
                             (run-ui dom (new Model (text "idle"))

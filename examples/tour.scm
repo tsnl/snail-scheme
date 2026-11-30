@@ -132,7 +132,7 @@
                (set! (● a text) (● b text))
                (set! (● b text) temporary)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (write-line out (string-append "seven squared is " (i64->string (square 7))))
   ;; Nothing converts implicitly: an I64 becomes an F64 only when asked.

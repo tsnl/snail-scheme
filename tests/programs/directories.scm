@@ -10,7 +10,7 @@
 (define (at (name String)) (→ String)
   (string-append (root) "/" name))
 
-(define (answer (describe (Fn T → String)) (result (Result T FileError))) (→ String) (∀ (T))
+(define (answer (describe (Fn T → String)) (result (Result T File-Error))) (→ String) (∀ (T))
   (match result
     ((Ok value)
      (let ((text (describe value))) (if (string=? text "") "ok" (string-append "ok " text))))
@@ -19,17 +19,17 @@
 (define (done (value Unit)) (→ String)
   "")
 
-(define (report (out OutputPort) (label String) (text String)) (→ Unit)
+(define (report (out Output-Port) (label String) (text String)) (→ Unit)
   (write-line out (string-append label " -> " text)))
 
-(define (kind-name (kind FileKind)) (→ String)
+(define (kind-name (kind File-Kind)) (→ String)
   (match kind
-    ((RegularFile) "file")
+    ((Regular-File) "file")
     ((Directory) "directory")
-    ((SymbolicLink) "link")
-    ((OtherKind) "other")))
+    ((Symbolic-Link) "link")
+    ((Other-Kind) "other")))
 
-(define (status-text (status FileStatus)) (→ String)
+(define (status-text (status File-Status)) (→ String)
   (match (● status kind)
     ((Directory) "directory")
     (kind (string-append (kind-name kind) " of " (show (● status size)) " bytes, modified "
@@ -38,7 +38,7 @@
 (define (names (entries (List String))) (→ String)
   (string-append "(" (string-join entries " ") ")"))
 
-(define (main (fs Fs) (clock Clock) (out OutputPort)) (→ Unit)
+(define (main (fs Fs) (clock Clock) (out Output-Port)) (→ Unit)
   ;; A run removes what an earlier one may have left.
   (remove-tree fs (root))
   ;; ---- Making directories ----

@@ -1,5 +1,5 @@
 ;; The forward renderer: it creates what frames draw, on its device, and
-;; draws one `RendererFrame` at a time.
+;; draws one `Renderer-Frame` at a time.
 ;;
 ;; Resources are palettes of materials and images, meshes, sets of lights,
 ;; directional lights and the shadow cascades of those that cast them, and
@@ -40,32 +40,32 @@
           handle-name
           handle-value
           dispose!
-          PaletteResource
-          PaletteSource
+          Palette-Resource
+          Palette-Source
           create-palette!
           create-gltf-palette!
-          MeshResource
+          Mesh-Resource
           create-mesh!
           create-gltf-mesh!
           create-scene-mesh!
           mesh-bounds
           mesh-counts
-          LightSet
+          Light-Set
           Fixtures
           Moving
           create-light-set!
-          DirectionalLight
+          Directional-Light
           create-directional-light!
           Sky
           create-sky!
-          RendererFrame
-          RendererFrame-shining-set
-          RendererFrame-lights-set
-          RendererFrame-shading-set
-          RendererFrame-cascade-set
+          Renderer-Frame
+          Renderer-Frame-shining-set
+          Renderer-Frame-lights-set
+          Renderer-Frame-shading-set
+          Renderer-Frame-cascade-set
           renderer-frame
           Draw
-          PlacedLights
+          Placed-Lights
           Shining
           render!
           present-render!
@@ -84,14 +84,14 @@
    (snail shell graphics recording)
    (only (snail shell graphics animation) product-column v4)
    (only (snail shell game rigid-body) V3 v3)
-   (only (snail shell graphics raster) Camera3D Plane release-plane)
+   (only (snail shell graphics raster) Camera-3D Plane release-plane)
    (only (snail shell graphics passes) Tone Neutral Photographic Filmic)
    (snail shell graphics forward scene)
-   (only (snail shell graphics forward lights) Punctual LightGrid light-grid update-moving-lights!)
+   (only (snail shell graphics forward lights) Punctual Light-Grid light-grid update-moving-lights!)
    (only (snail shell graphics forward environment) Sky make-sky release-sky)
    (snail shell graphics forward render)
    (snail shell graphics compositor)
-   (only (snail shell graphics scene) SceneNode scene-geometry))
+   (only (snail shell graphics scene) Scene-Node scene-geometry))
   (begin
 
     ;; ---- Handles and tombstones ----
@@ -133,7 +133,7 @@
        (frames (List I64)))
       (deriving Serialize Deserialize))
     ;; A set of lights placed by a transform.
-    (record PlacedLights
+    (record Placed-Lights
       ((lights String)
        (transform Mat4x4f))
       (deriving Serialize Deserialize))
@@ -151,8 +151,8 @@
     ;; samples, exposure and tone curve; the sky and the directional lights;
     ;; the shading and the cascade to inspect, -1 for none; the lights
     ;; placed; and the draws.
-    (record RendererFrame
-      ((camera Camera3D)
+    (record Renderer-Frame
+      ((camera Camera-3D)
        (width I32)
        (height I32)
        (samples I32)
@@ -162,11 +162,11 @@
        (shining (List Shining))
        (shading Shading)
        (cascade I32)
-       (lights (List PlacedLights))
+       (lights (List Placed-Lights))
        (draws (List Draw)))
       (deriving Serialize Deserialize))
     ;; A frame of no directional lights and no lights.
-    (define (renderer-frame (camera Camera3D)
+    (define (renderer-frame (camera Camera-3D)
                             (w I32)
                             (h I32)
                             (samples I32)
@@ -174,38 +174,38 @@
                             (tone Tone)
                             (sky String)
                             (draws (List Draw)))
-      (→ RendererFrame)
-      (new RendererFrame
+      (→ Renderer-Frame)
+      (new Renderer-Frame
         (camera camera) (width w) (height h) (samples samples) (exposure exposure) (tone tone)
-        (sky sky) (shining (Nil)) (shading (MetallicRoughness)) (cascade -1) (lights (Nil))
+        (sky sky) (shining (Nil)) (shading (Metallic-Roughness)) (cascade -1) (lights (Nil))
         (draws draws)))
 
     ;; ---- Resources ----
 
     ;; What a palette is made from: its materials, its images' bytes, and
     ;; at least one frame for each material.
-    (record PaletteSource
+    (record Palette-Source
       ((materials (List Material))
        (images (List Bytes))
-       (frames (List (List MaterialFrame))))
+       (frames (List (List Material-Frame))))
       (deriving Serialize Deserialize))
     ;; A palette, and its materials bound, each holding where its frames
     ;; begin in the frame table.
-    (record PaletteResource
+    (record Palette-Resource
       ((palette Palette)
-       (bound (Array BoundMaterial))))
+       (bound (Array Bound-Material))))
 
     ;; What a mesh is made from: its buffers, where each starts, its
     ;; placements, its skin, and its palette's ID.
-    (record BufferBytes
+    (record Buffer-Bytes
       ((start I64)
        (bytes Bytes))
       (deriving Serialize Deserialize))
-    (record MeshSource
+    (record Mesh-Source
       ((size I64)
-       (buffers (List BufferBytes))
+       (buffers (List Buffer-Bytes))
        (placed (List Placed))
-       (skin (Option SkinLayout))
+       (skin (Option Skin-Layout))
        (palette I64))
       (deriving Serialize Deserialize))
     ;; A mesh's geometry; the palette it draws with, and whether that is its
@@ -213,9 +213,9 @@
     ;; materials has at least; its bones per instance; where its skin's
     ;; influences begin, or -1; and how many of its vertices come before
     ;; the skinned ones.
-    (record MeshResource
+    (record Mesh-Resource
       ((model Model)
-       (palette (Handle PaletteResource))
+       (palette (Handle Palette-Resource))
        (owns-palette Bool)
        (frames I64)
        (bones I64)
@@ -225,24 +225,24 @@
     ;; Fixtures, binned into the light grid once for as long as frames place
     ;; the same ones; or moving lights, such as a car's lamps, which one
     ;; transform places together and a frame writes again.
-    (enum LightSet
+    (enum Light-Set
       (Fixtures ((lights (List Punctual))))
       (Moving ((lights (List Punctual))))
       (deriving Serialize Deserialize))
 
     ;; A directional light, and the cascades of its shadows when it casts
     ;; them. A frame says where it points and how bright it is.
-    (record DirectionalLight
+    (record Directional-Light
       ((cascades (Option Cascades))))
 
     ;; What a recording holds of each resource made, by its ID, and of each
     ;; disposal.
     (enum Change
-      (PaletteMade ((id I64) (source PaletteSource)))
-      (MeshMade ((id I64) (name String) (source MeshSource) (owns Bool)))
-      (LightsMade ((id I64) (name String) (lights LightSet)))
-      (DirectionalMade ((id I64) (name String) (shadows (Option I32))))
-      (SkyMade ((id I64) (name String) (baked Bytes)))
+      (Palette-Made ((id I64) (source Palette-Source)))
+      (Mesh-Made ((id I64) (name String) (source Mesh-Source) (owns Bool)))
+      (Lights-Made ((id I64) (name String) (lights Light-Set)))
+      (Directional-Made ((id I64) (name String) (shadows (Option I32))))
+      (Sky-Made ((id I64) (name String) (baked Bytes)))
       (Dispose ((id I64)))
       (deriving Serialize Deserialize))
 
@@ -252,7 +252,7 @@
     ;; long as frames place the same ones.
     (record Grid
       ((key Bytes)
-       (grid LightGrid)
+       (grid Light-Grid)
        (capacity I64)))
     ;; The device: the forward pipelines and context, the geometry unpacker
     ;; and the compositor; the port a recording is written to; the next
@@ -261,17 +261,17 @@
     ;; curve; and the last frame's image and size.
     (record Renderer
       ((gpu Gpu)
-       (format TextureFormat)
-       (device ForwardDevice)
+       (format Texture-Format)
+       (device Forward-Device)
        (forward Forward)
        (unpacker Unpacker)
        (compositor (Option Compositor))
-       (recording (Option OutputPort))
+       (recording (Option Output-Port))
        (next I64)
-       (palettes (List (Handle PaletteResource)))
-       (meshes (Table (Handle MeshResource)))
-       (lights (Table (Handle LightSet)))
-       (directional (Table (Handle DirectionalLight)))
+       (palettes (List (Handle Palette-Resource)))
+       (meshes (Table (Handle Mesh-Resource)))
+       (lights (Table (Handle Light-Set)))
+       (directional (Table (Handle Directional-Light)))
        (skies (Table (Handle Sky)))
        (grid (Option Grid))
        (tone Tone)
@@ -280,7 +280,7 @@
        (height I32)))
     ;; A renderer on the device `gpu` asks for, before anything is made on
     ;; it.
-    (define (make-renderer (gpu Gpu) (recording (Option OutputPort))) (→ Renderer)
+    (define (make-renderer (gpu Gpu) (recording (Option Output-Port))) (→ Renderer)
       (let* ((format (● ((● gpu request-device)) format)) (device (make-forward-device gpu)))
         (new Renderer
           (gpu gpu)
@@ -346,7 +346,7 @@
 
     ;; Each palette's frames end to end, each material's after the one
     ;; before; a material's first frame is its base.
-    (define (frame-bases (palettes (List (Handle PaletteResource)))) (→ (List (List I64)))
+    (define (frame-bases (palettes (List (Handle Palette-Resource)))) (→ (List (List I64)))
       (reverse
        (● (fold-left (lambda (acc p)
                        (let ((tables (● (handle-value p) palette frames)))
@@ -398,13 +398,13 @@
 
     ;; ---- Palettes ----
 
-    (define (palette-of-source! (r Renderer) (id I64) (source PaletteSource))
-      (→ (Handle PaletteResource))
+    (define (palette-of-source! (r Renderer) (id I64) (source Palette-Source))
+      (→ (Handle Palette-Resource))
       (unless (= id (● r next)) (panic "a recorded palette's ID is not the next one"))
       (let* ((palette
               (make-palette (● r gpu) (● source materials) (● source images) (● source frames)))
              (h (made! r "palette" ""
-                       (new PaletteResource
+                       (new Palette-Resource
                          (palette palette)
                          (bound (bind-palette (● r device)
                                               palette
@@ -414,21 +414,21 @@
                          (release-palette (● r gpu) (● p palette))
                          (set! (● r palettes) (filter live? (● r palettes)))
                          (lay-out-frames! r)))))
-        (recorded! r (PaletteMade id source))
+        (recorded! r (Palette-Made id source))
         (set! (● r palettes) (append (● r palettes) (list h)))
         (lay-out-frames! r)
         h))
-    (define (create-palette! (r Renderer) (source PaletteSource)) (→ (Handle PaletteResource))
+    (define (create-palette! (r Renderer) (source Palette-Source)) (→ (Handle Palette-Resource))
       (palette-of-source! r (● r next) source))
     ;; A glTF's materials and images, with `frames`, or one that changes
     ;; nothing for each material.
     (define (create-gltf-palette! (r Renderer)
                                   (g Gltf)
                                   (read (Fn (List String) → (List Bytes)))
-                                  (frames (Option (List (List MaterialFrame)))))
-      (→ (Handle PaletteResource))
+                                  (frames (Option (List (List Material-Frame)))))
+      (→ (Handle Palette-Resource))
       (let* ((files (model-files g read)) (materials (drawable-materials g)))
-        (create-palette! r (new PaletteSource
+        (create-palette! r (new Palette-Source
                              (materials materials)
                              (images (gltf-images g files (model-buffers g files)))
                              (frames
@@ -436,18 +436,18 @@
 
     ;; ---- Meshes ----
 
-    (define (source-gltf (s MeshSource) (materials (List Material))) (→ Gltf)
+    (define (source-gltf (s Mesh-Source) (materials (List Material))) (→ Gltf)
       (new Gltf
-        (buffers (map (lambda (b) (new Buffer (source (DataSource (● b bytes))) (start (● b start))
+        (buffers (map (lambda (b) (new Buffer (source (Data-Source (● b bytes))) (start (● b start))
                                        (length (array-length (● b bytes)))))
                       (● s buffers)))
         (size (● s size))
         (images (Nil))
         (materials materials)
         (placed (● s placed))))
-    (define (mesh-resource (model Model) (palette (Handle PaletteResource)) (owns Bool))
-      (→ MeshResource)
-      (new MeshResource
+    (define (mesh-resource (model Model) (palette (Handle Palette-Resource)) (owns Bool))
+      (→ Mesh-Resource)
+      (new Mesh-Resource
         (model model)
         (palette palette)
         (owns-palette owns)
@@ -457,9 +457,9 @@
         (influence -1)
         (prefix
          (- (● model vertex-count) (match (● model skin) ((Some s) (● s vertices)) ((None) 0))))))
-    (define (mesh-of-source! (r Renderer) (id I64) (name String) (s MeshSource)
-                             (palette (Handle PaletteResource)) (owns Bool))
-      (→ (Handle MeshResource))
+    (define (mesh-of-source! (r Renderer) (id I64) (name String) (s Mesh-Source)
+                             (palette (Handle Palette-Resource)) (owns Bool))
+      (→ (Handle Mesh-Resource))
       (unless (= id (● r next)) (panic "a recorded mesh's ID is not the next one"))
       (let* ((p (● (handle-value palette) palette))
              (model (upload-model (● r gpu) (● r unpacker) (source-gltf s (● p materials))
@@ -472,19 +472,19 @@
                            ((Some _) (lay-out-skins! r))
                            ((None) (unit)))))))
         (set! (● r meshes) (named (● r meshes) h))
-        (recorded! r (MeshMade id name s owns))
+        (recorded! r (Mesh-Made id name s owns))
         (match (● model skin) ((Some _) (lay-out-skins! r)) ((None) (unit)))
         h))
     (define (mesh-source (g Gltf)
                          (read (Fn (List String) → (List Bytes)))
-                         (palette (Handle PaletteResource))
-                         (skin (Option SkinLayout)))
-      (→ MeshSource)
+                         (palette (Handle Palette-Resource))
+                         (skin (Option Skin-Layout)))
+      (→ Mesh-Source)
       (let ((buffers (model-buffers g (model-buffer-files g read))))
-        (new MeshSource
+        (new Mesh-Source
           (size (● g size))
           (buffers (map (lambda (pair)
-                          (new BufferBytes (start (● pair first start)) (bytes (● pair second))))
+                          (new Buffer-Bytes (start (● pair first start)) (bytes (● pair second))))
                         (zip (● g buffers) buffers)))
           (placed (● g placed))
           (skin skin)
@@ -495,9 +495,9 @@
                           (name String)
                           (g Gltf)
                           (read (Fn (List String) → (List Bytes)))
-                          (palette (Handle PaletteResource))
-                          (skin (Option SkinLayout)))
-      (→ (Handle MeshResource))
+                          (palette (Handle Palette-Resource))
+                          (skin (Option Skin-Layout)))
+      (→ (Handle Mesh-Resource))
       (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #f))
     ;; A mesh with a palette of its own glTF's materials, disposed of with
     ;; it. An authored asset's blended primitives must be convex shells,
@@ -506,8 +506,8 @@
                                (name String)
                                (g Gltf)
                                (read (Fn (List String) → (List Bytes)))
-                               (skin (Option SkinLayout)))
-      (→ (Handle MeshResource))
+                               (skin (Option Skin-Layout)))
+      (→ (Handle Mesh-Resource))
       (check-transparent-meshes g
                                 (model-buffers g (model-buffer-files g read))
                                 (drawable-materials g))
@@ -515,18 +515,18 @@
         (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #t)))
     ;; One mesh of every model a scene graph places, each placement baked in.
     (define (create-scene-mesh! (r Renderer) (name String) (read (Fn (List String) → (List Bytes)))
-                                (node SceneNode))
-      (→ (Handle MeshResource))
+                                (node Scene-Node))
+      (→ (Handle Mesh-Resource))
       (create-gltf-mesh! r
                          name
                          (drawable
                           (scene-geometry node (lambda (path) (read-model-file read path))))
                          read (None)))
-    (define (mesh-bounds (mesh (Handle MeshResource))) (→ (Pair (List F64) (List F64)))
+    (define (mesh-bounds (mesh (Handle Mesh-Resource))) (→ (Pair (List F64) (List F64)))
       (let ((model (● (handle-value mesh) model)))
         (new Pair (first (● model low)) (second (● model high)))))
     ;; A mesh's vertices and triangles.
-    (define (mesh-counts (mesh (Handle MeshResource))) (→ (Pair I64 I64))
+    (define (mesh-counts (mesh (Handle Mesh-Resource))) (→ (Pair I64 I64))
       (let ((model (● (handle-value mesh) model)))
         (new Pair
           (first (● model vertex-count))
@@ -536,36 +536,37 @@
 
     ;; ---- Lights and skies ----
 
-    (define (lights-of! (r Renderer) (id I64) (name String) (lights LightSet)) (→ (Handle LightSet))
+    (define (lights-of! (r Renderer) (id I64) (name String) (lights Light-Set))
+      (→ (Handle Light-Set))
       (unless (= id (● r next)) (panic "a recorded light set's ID is not the next one"))
       (let ((h (made! r "light set" name lights (lambda (_) (unit)))))
         (set! (● r lights) (named (● r lights) h))
-        (recorded! r (LightsMade id name lights))
+        (recorded! r (Lights-Made id name lights))
         h))
-    (define (create-light-set! (r Renderer) (name String) (lights LightSet)) (→ (Handle LightSet))
+    (define (create-light-set! (r Renderer) (name String) (lights Light-Set)) (→ (Handle Light-Set))
       (lights-of! r (● r next) name lights))
     (define (directional-of! (r Renderer) (id I64) (name String) (shadows (Option I32)))
-      (→ (Handle DirectionalLight))
+      (→ (Handle Directional-Light))
       (unless (= id (● r next)) (panic "a recorded directional light's ID is not the next one"))
       (match shadows
         ((Some side)
          (unless (and (>= side 64) (<= side 8192)) (panic "invalid shadow cascade size")))
         ((None) (unit)))
       (let ((h (made! r "directional light" name
-                      (new DirectionalLight (cascades (match shadows
-                                                        ((Some side)
-                                                         (Some (make-cascades (● r gpu) side)))
-                                                        ((None) (None)))))
+                      (new Directional-Light (cascades (match shadows
+                                                         ((Some side)
+                                                          (Some (make-cascades (● r gpu) side)))
+                                                         ((None) (None)))))
                       (lambda (l) (match (● l cascades)
                                     ((Some c) (release-cascades (● r gpu) c))
                                     ((None) (unit)))))))
         (set! (● r directional) (named (● r directional) h))
-        (recorded! r (DirectionalMade id name shadows))
+        (recorded! r (Directional-Made id name shadows))
         h))
     ;; A directional light, and the cascades of its shadows, `side` texels
     ;; square, when it casts them.
     (define (create-directional-light! (r Renderer) (name String) (shadows (Option I32)))
-      (→ (Handle DirectionalLight))
+      (→ (Handle Directional-Light))
       (directional-of! r (● r next) name shadows))
     (define (sky-of! (r Renderer) (id I64) (name String) (bytes Bytes)) (→ (Handle Sky))
       (unless (= id (● r next)) (panic "a recorded sky's ID is not the next one"))
@@ -575,7 +576,7 @@
                       (make-sky (● r gpu) bytes)
                       (lambda (sky) (release-sky (● r gpu) sky)))))
         (set! (● r skies) (named (● r skies) h))
-        (recorded! r (SkyMade id name bytes))
+        (recorded! r (Sky-Made id name bytes))
         h))
     ;; A sky from its baked bytes.
     (define (create-sky! (r Renderer) (name String) (bytes Bytes)) (→ (Handle Sky))
@@ -614,12 +615,12 @@
                            (roots (every-nth (● d bones) n)))
                          out)))))))
     ;; A draw gives k·n bones, and frame IDs every material of its mesh has.
-    (define (checked-draw (d Draw) (mesh MeshResource)) (→ Unit)
+    (define (checked-draw (d Draw) (mesh Mesh-Resource)) (→ Unit)
       (unless (= (length (● d bones)) (* (length (● d frames)) (● mesh bones)))
         (panic "a draw needs its mesh's bones for each instance"))
       (unless (every? (lambda (f) (and (>= f 0) (< f (● mesh frames)))) (● d frames))
         (panic "a frame ID names no frame of the mesh's materials")))
-    (define (instance-records (d Draw) (mesh MeshResource) (bone I64)) (→ (List Placing))
+    (define (instance-records (d Draw) (mesh Mesh-Resource) (bone I64)) (→ (List Placing))
       (map-indexed (lambda (i f)
                      (new Placing
                        (bone (i64->i32 (+ bone (* i (● mesh bones)))))
@@ -651,10 +652,10 @@
                         (● axis w)))))))
     ;; A placement, the handle its name is now, and what that holds.
     (record Placement
-      ((placed PlacedLights)
-       (handle (Handle LightSet))
-       (lights LightSet)))
-    (define (resolved-lights (r Renderer) (placements (List PlacedLights))) (→ (List Placement))
+      ((placed Placed-Lights)
+       (handle (Handle Light-Set))
+       (lights Light-Set)))
+    (define (resolved-lights (r Renderer) (placements (List Placed-Lights))) (→ (List Placement))
       (map (lambda (p)
              (match (table-ref (● r lights) (● p lights))
                ((Some h) (new Placement (placed p) (handle h) (lights (handle-value h))))
@@ -675,11 +676,11 @@
     ;; The frame's light grid, binned again only when it places other
     ;; fixtures, by their handles, or more moving lights than it has room
     ;; for, then its moving lights; and whether any light shades the frame.
-    (define (light-inputs! (r Renderer) (placements (List PlacedLights))) (→ (Pair Plane Bool))
+    (define (light-inputs! (r Renderer) (placements (List Placed-Lights))) (→ (Pair Plane Bool))
       (let* ((resolved (resolved-lights r placements))
              (fixtures (placed #t resolved))
              (moving (placed #f resolved))
-             (key (serialize (map (lambda (p) (new PlacedLights (lights (show (● p handle id)))
+             (key (serialize (map (lambda (p) (new Placed-Lights (lights (show (● p handle id)))
                                                    (transform (● p placed transform))))
                                   (filter fixture? resolved))))
              (grid (match (● r grid)
@@ -708,13 +709,13 @@
     ;; Each directional light shining, with its cascades: the one casting
     ;; shadows, or else the first, is the key light, and the others shine
     ;; unshadowed.
-    (record ShiningSlot
+    (record Shining-Slot
       ((shining Shining)
        (cascades (Option Cascades))))
     (define (resolved-shining (r Renderer) (shining (List Shining)))
-      (→ (Pair (Option ShiningSlot) (List ShiningSlot)))
+      (→ (Pair (Option Shining-Slot) (List Shining-Slot)))
       (let* ((lit (map (lambda (s)
-                         (new ShiningSlot
+                         (new Shining-Slot
                            (shining s)
                            (cascades
                             (● (named-value (● r directional) (● s light) "directional light")
@@ -730,17 +731,17 @@
              (second (filter (lambda (l) (not (string=? (● l shining light) (● key shining light))))
                              lit))))
           ((Nil) (new Pair (first (None)) (second (Nil)))))))
-    (define (key-light (key (Option ShiningSlot))) (→ KeyLight)
+    (define (key-light (key (Option Shining-Slot))) (→ Key-Light)
       (match key
         ((Some l) (let ((k (● l shining)))
-                    (new KeyLight
+                    (new Key-Light
                       (direction (● k direction))
                       (color (● k irradiance))
                       (disc (● k disc))
                       (cascades (● l cascades)))))
-        ((None) (new KeyLight (direction (v3 0.0 1.0 0.0)) (color (v3 0.0 0.0 0.0)) (disc 1.0)
+        ((None) (new Key-Light (direction (v3 0.0 1.0 0.0)) (color (v3 0.0 0.0 0.0)) (disc 1.0)
                      (cascades (None))))))
-    (define (beams (others (List ShiningSlot))) (→ (List Beam))
+    (define (beams (others (List Shining-Slot))) (→ (List Beam))
       (map (lambda (l)
              (new Beam (direction (● l shining direction)) (irradiance (● l shining irradiance))))
            others))
@@ -749,7 +750,7 @@
 
     (define (tone-name (t Tone)) (→ String)
       (match t ((Filmic) "filmic") ((Neutral) "neutral") (_ "photographic")))
-    (define (checked (f RendererFrame)) (→ RendererFrame)
+    (define (checked (f Renderer-Frame)) (→ Renderer-Frame)
       (let ((w (● f width)) (h (● f height)) (samples (● f samples)) (cascade (● f cascade)))
         (unless (and (> w 0) (<= w 16384) (> h 0) (<= h 16384) (or (= samples 1) (= samples 4))
                      (> (● f exposure) 0.0) (>= cascade -1) (<= cascade 2))
@@ -757,7 +758,7 @@
         f))
     ;; A frame encoded: the forward context sized and toned for it, its
     ;; draws placed and its lights binned, then its passes.
-    (define (encode! (r Renderer) (f RendererFrame) (encoder GpuCommandEncoder)) (→ Plane)
+    (define (encode! (r Renderer) (f Renderer-Frame) (encoder Gpu-Command-Encoder)) (→ Plane)
       (let* ((f (checked f))
              (forward (resize-forward (● r forward) (● f width) (● f height) (● f samples)))
              (shining (resolved-shining r (● f shining)))
@@ -772,7 +773,7 @@
                (lights (light-inputs! r (● f lights))))
           (draw-forward encoder forward draws (named-value (● r skies) (● f sky) "sky") key
                         (● lights first) (● lights second) (● f camera) (● f exposure)))))
-    (define (completed! (r Renderer) (p Plane) (f RendererFrame)) (→ Plane)
+    (define (completed! (r Renderer) (p Plane) (f Renderer-Frame)) (→ Plane)
       (set! (● r image) (Some p))
       (set! (● r width) (● f width))
       (set! (● r height) (● f height))
@@ -780,7 +781,7 @@
         ((Some out) (write-entry! out "frame" (serialize f)))
         ((None) (unit)))
       p)
-    (define (render! (r Renderer) (f RendererFrame)) (→ Plane)
+    (define (render! (r Renderer) (f Renderer-Frame)) (→ Plane)
       (let* ((encoder ((● r gpu create-command-encoder))) (p (encode! r f encoder)))
         ((● r gpu submit) (list ((● r gpu finish) encoder)))
         (completed! r p f)))
@@ -793,7 +794,7 @@
                   (set! (● r compositor) (Some p))
                   p))))
     ;; A frame drawn and composed onto `surface` in one submission.
-    (define (present-render! (r Renderer) (f RendererFrame) (surface Image)) (→ Unit)
+    (define (present-render! (r Renderer) (f Renderer-Frame) (surface Image)) (→ Unit)
       (let* ((encoder ((● r gpu create-command-encoder))) (p (encode! r f encoder)))
         (present! (● r gpu) (compositor! r) encoder (● p view) surface)
         ((● r gpu submit) (list ((● r gpu finish) encoder)))
@@ -811,18 +812,18 @@
     ;; What a replay has made, by ID: the palettes, which meshes are made
     ;; with, and what disposes of each resource.
     (record Replaying
-      ((palettes (Table (Handle PaletteResource)))
+      ((palettes (Table (Handle Palette-Resource)))
        (disposals (Table (Fn → Unit)))))
     (define (kept! (state Replaying) (r Renderer) (h (Handle T))) (→ Unit) (∀ (T))
       (set! (● state disposals)
             (table-set (● state disposals) (show (● h id)) (lambda () (dispose! r h)))))
     (define (replayed! (r Renderer) (state Replaying) (change Change)) (→ Unit)
       (match change
-        ((PaletteMade id source)
+        ((Palette-Made id source)
          (let ((h (palette-of-source! r id source)))
            (set! (● state palettes) (table-set (● state palettes) (show id) h))
            (kept! state r h)))
-        ((MeshMade id name source owns)
+        ((Mesh-Made id name source owns)
          (kept! state r (mesh-of-source! r id name source
                                          (match (table-ref (● state palettes)
                                                            (show (● source palette)))
@@ -830,16 +831,16 @@
                                            ((None)
                                             (panic "a recorded mesh names no recorded palette")))
                                          owns)))
-        ((LightsMade id name lights) (kept! state r (lights-of! r id name lights)))
-        ((DirectionalMade id name shadows) (kept! state r (directional-of! r id name shadows)))
-        ((SkyMade id name baked) (kept! state r (sky-of! r id name baked)))
+        ((Lights-Made id name lights) (kept! state r (lights-of! r id name lights)))
+        ((Directional-Made id name shadows) (kept! state r (directional-of! r id name shadows)))
+        ((Sky-Made id name baked) (kept! state r (sky-of! r id name baked)))
         ((Dispose id)
          (match (table-ref (● state disposals) (show id))
            ((Some dispose) (dispose))
            ((None) (panic "a recording disposes of what it never made"))))))
     ;; A recording's entries, up to `limit` of them, made and drawn again by
     ;; a renderer that has made nothing yet; how many were read.
-    (define (replay! (r Renderer) (in InputPort) (limit (Option I64))) (→ I64)
+    (define (replay! (r Renderer) (in Input-Port) (limit (Option I64))) (→ I64)
       (unless (= (● r next) 1)
         (panic "a recording is replayed by a renderer that has made nothing"))
       (let ((state (new Replaying (palettes (empty-table)) (disposals (empty-table)))))

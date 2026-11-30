@@ -205,10 +205,10 @@
     ;; one past the most the symbol before it says, from 3 for lengths and
     ;; 1 for distances, but for length 258, which has a symbol of its own.
 
-    (define length-extras (→ (ConstantArray I64))
+    (define length-extras (→ (Constant-Array I64))
       (constant-array I64 (0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0)))
 
-    (define distance-extras (→ (ConstantArray I64))
+    (define distance-extras (→ (Constant-Array I64))
       (constant-array I64 (0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13)))
 
     (define length-bases (→ (Array I64))
@@ -217,7 +217,7 @@
     (define distance-bases (→ (Array I64))
       (least-amounts 1 distance-extras))
 
-    (define (least-amounts (first I64) (extras (ConstantArray I64))) (→ (Array I64))
+    (define (least-amounts (first I64) (extras (Constant-Array I64))) (→ (Array I64))
       (let ((least (make-array (constant-array-length extras) first)))
         (let loop ((k 1))
           (when (< k (array-length least))
@@ -231,7 +231,7 @@
     ;; The length or distance that symbol `index` begins at bit `at`, whose
     ;; extra bits follow it.
 
-    (define (copy-amount (bases (Array I64)) (extras (ConstantArray I64))
+    (define (copy-amount (bases (Array I64)) (extras (Constant-Array I64))
                          (input Bytes)
                          (at I64)
                          (index I64))
@@ -334,7 +334,7 @@
                     (make-code (subarray lengths literals (+ literals distances)))
                     (new Place (at (● read at)) (written (● place written)))))))
 
-    (define length-order (→ (ConstantArray I64))
+    (define length-order (→ (Constant-Array I64))
       (constant-array I64 (16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15)))
 
     (define (length-code (input Bytes) (at I64) (sent I64)) (→ Code)

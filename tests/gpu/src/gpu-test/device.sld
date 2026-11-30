@@ -17,7 +17,7 @@
    (only (snail shell graphics mesh) Tile shape-gltf)
    (snail shell graphics raster)
    (only (snail shell graphics gltf) default-material)
-   (only (snail shell graphics forward scene) MaterialFrame)
+   (only (snail shell graphics forward scene) Material-Frame)
    (only (snail shell graphics forward environment) furnace-bytes)
    (only (snail shell graphics still) read-rgba)
    (only (snail shell game rigid-body) v3)
@@ -35,7 +35,7 @@
 
     ;; ---- Checks ----
 
-    (define (device-checks (gpu Gpu) (out OutputPort) (resources Resources)) (→ Unit)
+    (define (device-checks (gpu Gpu) (out Output-Port) (resources Resources)) (→ Unit)
       (write-line out (forward-material-check gpu resources))
       (write-line out (string-append "decoded: " (texels (decoded-texels gpu))))
       (write-line out (string-append "scene: " (texels (scene-frame gpu (Neutral)))))
@@ -61,19 +61,19 @@
 
     ;; ---- Objects ----
 
-    (define (buffer-named (gpu Gpu) (name String) (size I32) (usage (List BufferUsage)))
-      (→ GpuBuffer)
-      ((● gpu create-buffer) (new BufferDescriptor (label name) (size size) (usage usage))))
+    (define (buffer-named (gpu Gpu) (name String) (size I32) (usage (List Buffer-Usage)))
+      (→ Gpu-Buffer)
+      ((● gpu create-buffer) (new Buffer-Descriptor (label name) (size size) (usage usage))))
 
-    (define (texture-named (gpu Gpu) (name String) (width I32) (height I32)) (→ GpuTexture)
-      ((● gpu create-texture) (new TextureDescriptor
+    (define (texture-named (gpu Gpu) (name String) (width I32) (height I32)) (→ Gpu-Texture)
+      ((● gpu create-texture) (new Texture-Descriptor
                                 (label name)
                                 (width width)
                                 (height height)
                                 (layers 1)
                                 (mips 1)
-                                (format (Rgba8Unorm))
-                                (usage (list (RenderAttachment) (TextureCopySrc))))))
+                                (format (Rgba8-Unorm))
+                                (usage (list (Render-Attachment) (Texture-Copy-Src))))))
 
     ;; A red texel beside a green one, as a PNG.
     (define two-texels
@@ -152,7 +152,7 @@
     (define (decoded-texels (gpu Gpu)) (→ Bytes)
       (match ((● gpu decode-image) two-texels)
         ((Some image)
-         (let ((readback (buffer-named gpu "image-readback" 256 (list (MapRead) (CopyDst))))
+         (let ((readback (buffer-named gpu "image-readback" 256 (list (Map-Read) (Copy-Dst))))
                (encoder ((● gpu create-command-encoder))))
            ((● gpu copy-texture-to-buffer) encoder
             (whole-texture (● image texture))
@@ -163,8 +163,8 @@
             1)
            ((● gpu submit) (list ((● gpu finish) encoder)))
            (let ((read ((● gpu read-buffer) readback 0 8)))
-             ((● gpu destroy) (BufferObject readback))
-             ((● gpu destroy) (TextureObject (● image texture)))
+             ((● gpu destroy) (Buffer-Object readback))
+             ((● gpu destroy) (Texture-Object (● image texture)))
              read)))
         ((None) (panic "the two texels did not decode"))))
 
@@ -180,8 +180,8 @@
     ;; furnace's light. The edge between them is straight down the target,
     ;; along which FXAA blends nothing.
 
-    (define (look (r F32) (g F32) (b F32) (glow F32)) (→ MaterialFrame)
-      (new MaterialFrame
+    (define (look (r F32) (g F32) (b F32) (glow F32)) (→ Material-Frame)
+      (new Material-Frame
         (tint (new Vec4f (x r) (y g) (z b) (w 1.0)))
         (region (new Vec4f (x 0.0) (y 0.0) (z 1.0) (w 1.0)))
         (light (new Vec4f (x glow) (y 0.0) (z 0.0) (w 0.0)))))
@@ -193,7 +193,7 @@
         (z (new Vec4f (x 0.0) (y 0.0) (z 2.0) (w 0.0)))
         (w (new Vec4f (x x) (y 0.0) (z 0.0) (w 1.0)))))
 
-    (define (looking-down (x F32)) (→ Camera3D)
+    (define (looking-down (x F32)) (→ Camera-3D)
       (camera-3d (new Vec3f (x x) (y 5.0) (z 0.0))
                  (new Vec3f (x x) (y 0.0) (z 0.0))
                  (Parallel 2.0)
@@ -229,12 +229,12 @@
     (define (compute-words (gpu Gpu) (source String) (entry String) (count I64) (groups I32))
       (→ Bytes)
       (let* ((module ((● gpu create-shader-module)
-                      (new ShaderModuleDescriptor (label entry) (code source))))
+                      (new Shader-Module-Descriptor (label entry) (code source))))
              (pipeline (compute-kernel gpu module entry entry))
              (size (* 4 (i64->i32 count)))
-             (numbers (buffer-named gpu entry size (list (Storage) (CopySrc) (CopyDst))))
-             (readback (buffer-named gpu "words-readback" size (list (MapRead) (CopyDst))))
-             (group (kernel-group gpu pipeline 0 entry (list (BufferEntry 0 numbers 0 0))))
+             (numbers (buffer-named gpu entry size (list (Storage) (Copy-Src) (Copy-Dst))))
+             (readback (buffer-named gpu "words-readback" size (list (Map-Read) (Copy-Dst))))
+             (group (kernel-group gpu pipeline 0 entry (list (Buffer-Entry 0 numbers 0 0))))
              (encoder ((● gpu create-command-encoder))) (pass ((● gpu begin-compute-pass) encoder)))
         ((● gpu write-buffer)
          numbers
@@ -248,8 +248,8 @@
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let ((bytes ((● gpu read-buffer) readback 0 size)))
           (for-each (● gpu destroy)
-                    (list (BufferObject readback) (BufferObject numbers) (BindGroupObject group)
-                          (ComputePipelineObject pipeline) (ModuleObject module)))
+                    (list (Buffer-Object readback) (Buffer-Object numbers) (Bind-Group-Object group)
+                          (Compute-Pipeline-Object pipeline) (Module-Object module)))
           bytes)))
 
     (define (words (bytes Bytes)) (→ String)
@@ -265,22 +265,22 @@
 
     ;; ---- Scans, sorts and splats ----
 
-    (define (storage-buffer (gpu Gpu) (name String) (count I64)) (→ GpuBuffer)
-      (buffer-named gpu name (i64->i32 (* 4 count)) (list (Storage) (CopySrc) (CopyDst))))
+    (define (storage-buffer (gpu Gpu) (name String) (count I64)) (→ Gpu-Buffer)
+      (buffer-named gpu name (i64->i32 (* 4 count)) (list (Storage) (Copy-Src) (Copy-Dst))))
 
     ;; The buffer's first `count` numbers, read back.
 
-    (define (read-numbers (gpu Gpu) (buffer GpuBuffer) (count I64)) (→ Bytes)
+    (define (read-numbers (gpu Gpu) (buffer Gpu-Buffer) (count I64)) (→ Bytes)
       (let ((readback
              (buffer-named gpu
                            "numbers-readback"
                            (i64->i32 (* 4 count))
-                           (list (MapRead) (CopyDst))))
+                           (list (Map-Read) (Copy-Dst))))
             (encoder ((● gpu create-command-encoder))))
         ((● gpu copy-buffer-to-buffer) encoder buffer 0 readback 0 (i64->i32 (* 4 count)))
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let ((bytes ((● gpu read-buffer) readback 0 (i64->i32 (* 4 count)))))
-          ((● gpu destroy) (BufferObject readback))
+          ((● gpu destroy) (Buffer-Object readback))
           bytes)))
 
     ;; Number `index` of the bytes, unsigned.
@@ -334,7 +334,7 @@
       (let* ((count 5000)
              (keys (storage-buffer gpu "sort-keys" count))
              (values (storage-buffer gpu "sort-values" count))
-             (lane (new SortLane (keys keys) (values values)))
+             (lane (new Sort-Lane (keys keys) (values values)))
              (sorter (make-sorter gpu "test" lane lane count 32 (None)))
              (encoder ((● gpu create-command-encoder)))
              (pass ((● gpu begin-compute-pass) encoder)))
@@ -405,7 +405,7 @@
         (w (new Vec4f (x 0.0) (y 0.0) (z 0.0) (w 1.0)))))
 
     (define splats-camera
-      (→ SplatCamera)
+      (→ Splat-Camera)
       (splat-camera (new Vec3f (x 0.0) (y 0.0) (z 5.0))
                     (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                     (new Vec3f (x 0.0) (y 1.0) (z 0.0))
@@ -413,7 +413,7 @@
                     16
                     16))
 
-    (define (splat-texels (gpu Gpu) (splats Splats) (target GpuTexture) (readback GpuBuffer))
+    (define (splat-texels (gpu Gpu) (splats Splats) (target Gpu-Texture) (readback Gpu-Buffer))
       (→ Bytes)
       (let ((encoder ((● gpu create-command-encoder))))
         (let ((pass ((● gpu begin-compute-pass) encoder)))
@@ -426,9 +426,9 @@
 
     ;; The four texels the splat checks read, once the encoder is submitted.
     (define (four-texels (gpu Gpu)
-                         (encoder GpuCommandEncoder)
-                         (target GpuTexture)
-                         (readback GpuBuffer))
+                         (encoder Gpu-Command-Encoder)
+                         (target Gpu-Texture)
+                         (readback Gpu-Buffer))
       (→ Bytes)
       ((● gpu copy-texture-to-buffer) encoder (whole-texture target) readback 0 256 16 16)
       ((● gpu submit) (list ((● gpu finish) encoder)))
@@ -446,7 +446,7 @@
     (define (three-splats (gpu Gpu)) (→ Splats)
       ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
       ;; final partial group changes the green and blue pixels.
-      (let ((splats (make-splats gpu "test" (Rgba8Unorm) 258 3)))
+      (let ((splats (make-splats gpu "test" (Rgba8-Unorm) 258 3)))
         (write-cloud gpu splats
                      255
                      (pack-cloud (list (gaussian (new Vec3f (x 0.9) (y 0.3) (z 0.3)) 0)
@@ -466,22 +466,22 @@
     (define (splat-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
       (let ((splats (three-splats gpu))
             (target (texture-named gpu "splats" 16 16))
-            (readback (buffer-named gpu "splats-readback" 4096 (list (MapRead) (CopyDst)))))
+            (readback (buffer-named gpu "splats-readback" 4096 (list (Map-Read) (Copy-Dst)))))
         (posed-frames gpu splats (lambda () (splat-texels gpu splats target readback)))))
 
     ;; The same, drawn by the training renderer.
 
     (define (viewed-frames (gpu Gpu)) (→ (Pair Bytes Bytes))
       (let* ((splats (three-splats gpu))
-             (view (make-splat-view gpu splats (Rgba8Unorm) 16 16 64))
+             (view (make-splat-view gpu splats (Rgba8-Unorm) 16 16 64))
              (target (texture-named gpu "viewed" 16 16))
-             (readback (buffer-named gpu "viewed-readback" 4096 (list (MapRead) (CopyDst))))
+             (readback (buffer-named gpu "viewed-readback" 4096 (list (Map-Read) (Copy-Dst))))
              (frames
               (posed-frames gpu splats (lambda () (viewed-texels gpu view target readback)))))
         (release-splat-view gpu view)
         frames))
 
-    (define (viewed-texels (gpu Gpu) (view SplatView) (target GpuTexture) (readback GpuBuffer))
+    (define (viewed-texels (gpu Gpu) (view Splat-View) (target Gpu-Texture) (readback Gpu-Buffer))
       (→ Bytes)
       (let ((encoder ((● gpu create-command-encoder))))
         (write-view-camera gpu view splats-camera)
@@ -500,25 +500,26 @@
     ;; none and under a second.
     (define (timed-pass (gpu Gpu)) (→ String)
       (let* ((target (texture-named gpu "timed" 4 4))
-             (queries ((● gpu create-query-set) (new QuerySetDescriptor (label "timed") (count 2))))
+             (queries
+              ((● gpu create-query-set) (new Query-Set-Descriptor (label "timed") (count 2))))
              (encoder ((● gpu create-command-encoder)))
              (pass ((● gpu begin-timed-render-pass) encoder
                     (cleared (view-of gpu target 1) red)
-                    (new TimestampWrites
+                    (new Timestamp-Writes
                       (query-set queries)
                       (beginning 0)
                       (end 1)))))
         ((● gpu end-pass) pass)
         (let ((seconds (elapsed-seconds (submit-timed gpu encoder queries 2) 0 1)))
-          ((● gpu destroy) (QuerySetObject queries))
-          ((● gpu destroy) (TextureObject target))
+          ((● gpu destroy) (Query-Set-Object queries))
+          ((● gpu destroy) (Texture-Object target))
           (if (and (>= seconds 0.0) (< seconds 1.0))
               "a render pass between 0 and 1 seconds"
               (f64->string seconds)))))
 
-    (define (cleared (view GpuTextureView) (color Color)) (→ RenderPassDescriptor)
-      (new RenderPassDescriptor
-        (colors (list (Some (new ColorAttachment
+    (define (cleared (view Gpu-Texture-View) (color Color)) (→ Render-Pass-Descriptor)
+      (new Render-Pass-Descriptor
+        (colors (list (Some (new Color-Attachment
                               (resolve (None))
                               (view view)
                               (load (Clear color))

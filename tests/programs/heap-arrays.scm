@@ -14,7 +14,7 @@
 ;; An empty array's element type comes from its signature.
 (define (empty) (→ (Array I64)) (array))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((lengths (make-array 3 (new Meters (value 1)))))
     (array-set! lengths 2 (new Meters (value 7)))
     (write-line out (show (+ (● (array-ref lengths 0) value) (● (array-ref lengths 2) value)))))

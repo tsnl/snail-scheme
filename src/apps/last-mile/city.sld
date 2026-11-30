@@ -16,9 +16,9 @@
   (begin
     ;; The city's meshes and its fixtures.
     (record Streets
-      ((city (api:Handle api:MeshResource))
-       (palette (api:Handle api:PaletteResource))
-       (sectors (Table (api:Handle api:MeshResource)))
+      ((city (api:Handle api:Mesh-Resource))
+       (palette (api:Handle api:Palette-Resource))
+       (sectors (Table (api:Handle api:Mesh-Resource)))
        (lights (List Punctual))))
     ;; The horizon, named "city", drawn with the city's palette, which every
     ;; sector draws with too.
@@ -38,7 +38,7 @@
       (new Material (base-color (list r g b 1.0)) (base-texture tex) (metallic 0.0) (roughness 0.86)
            (metal-rough-texture -1) (normal-texture -1) (normal-scale 1.0)
            (emissive (list (* r glow) (* g glow) (* b glow))) (emissive-texture -1)
-           (alpha (OpaqueMaterial))
+           (alpha (Opaque-Material))
            (occlusion-texture -1) (occlusion-strength 1.0) (subsurface 0.0)
            (diffuse-transmission 0.0)
            (fiber-anisotropy 0.0)
@@ -60,7 +60,7 @@
                                           (normal-scale 1.0)
                                           (emissive (list 0.0 0.0 0.0))
                                           (emissive-texture -1)
-                                          (alpha (OpaqueMaterial))
+                                          (alpha (Opaque-Material))
                                           (occlusion-texture -1)
                                           (occlusion-strength 1.0)
                                           (subsurface 0.0)
@@ -151,11 +151,11 @@
                          (name String)
                          (parts (List Placed))
                          (bytes Bytes))
-      (→ (api:Handle api:MeshResource))
+      (→ (api:Handle api:Mesh-Resource))
       (api:create-mesh! r name
                         (new Gltf
                           (buffers (list (new Buffer
-                                           (source (DataSource bytes))
+                                           (source (Data-Source bytes))
                                            (start 0)
                                            (length (array-length bytes)))))
                           (size (array-length bytes))
@@ -193,7 +193,7 @@
       (new Gltf
         (buffers (Nil))
         (size 0)
-        (images (map FileSource
+        (images (map File-Source
                      (list "sf-facade.png"
                            "sf-stucco.png"
                            "sf-brick.png"

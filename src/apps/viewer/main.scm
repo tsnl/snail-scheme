@@ -9,18 +9,18 @@
  (snail shell json read)
  (only (snail shell app)
        next-event
-       FrameEvent
-       InputEvent
-       FilesEvent
+       Frame-Event
+       Input-Event
+       Files-Event
        Input
-       KeyDown
+       Key-Down
        Hidden
-       SaveRequested)
- (only (snail shell page) Events PageStorage run-page)
+       Save-Requested)
+ (only (snail shell page) Events Page-Storage run-page)
  (only (snail shell fetch) Fetch)
  (only (snail shell dom) Dom)
  (snail shell files)
- (only (snail shell gpu) Gpu view-of ViewObject TextureFormat)
+ (only (snail shell gpu) Gpu view-of View-Object Texture-Format)
  (snail shell graphics pod)
  (snail shell graphics raster)
  (only (snail shell graphics gltf) uri-path unreadable attempt-reading)
@@ -69,12 +69,12 @@
   (match (parameter address "eye")
     ((Some text)
      (match (string->json (string-append "[" text "]"))
-       ((Some (JsonArray values))
+       ((Some (Json-Array values))
         (if (= (length values) 5)
             (Some (map (lambda (value)
                          (match value
-                           ((JsonInteger n) (i64->f64 n))
-                           ((JsonNumber n) n)
+                           ((Json-Integer n) (i64->f64 n))
+                           ((Json-Number n) n)
                            (_ 0.0)))
                        values))
             (None)))
@@ -86,8 +86,8 @@
 (define first-settings (→ Settings) (new Settings (samples 1)))
 (define (adjusted (input Input)) (→ (Option Settings))
   (match input
-    ((KeyDown 49 _) (Some (new Settings (samples 1))))
-    ((KeyDown 52 _) (Some (new Settings (samples 4))))
+    ((Key-Down 49 _) (Some (new Settings (samples 1))))
+    ((Key-Down 52 _) (Some (new Settings (samples 4))))
     (_ (None))))
 (define (described (settings Settings)) (→ String)
   (string-append (show (● settings samples)) "× MSAA"))
@@ -109,7 +109,7 @@
 ;; when a view no longer shows them, the shadow cascade inspected, or -1,
 ;; and how many views came before, which names the next view's resources.
 (record View
-  ((mesh (api:Handle api:MeshResource))
+  ((mesh (api:Handle api:Mesh-Resource))
    (lighting Lighting)
    (cascade I32)
    (count I64)))
@@ -120,10 +120,10 @@
 ;; the settings, it is handed once.
 (define (view-loop (gpu Gpu) (r api:Renderer)
                    (dom Dom)
-                   (picker FilePicker)
+                   (picker File-Picker)
                    (events Events)
                    (fetch Fetch)
-                   (out OutputPort)
+                   (out Output-Port)
                    (save (Fn Settings → Unit))
                    (view (Option View))
                    (fly Fly)
@@ -131,7 +131,7 @@
   (→ Unit)
   (let loop ((view view) (fly fly) (settings settings) (timing (new Pair (first 0) (second 0))))
     (match (next-event events)
-      ((FrameEvent elapsed)
+      ((Frame-Event elapsed)
        (match view
          ((Some shown)
           ;; The last frame's work finishes before this one's is queued, so
@@ -146,10 +146,10 @@
          ((None)
           ((● events report-ready))
           (loop view fly settings timing))))
-      ((InputEvent (KeyDown 111 shift))
-       ((● picker open-picker) (if shift (Folder) (SomeFiles)))
+      ((Input-Event (Key-Down 111 shift))
+       ((● picker open-picker) (if shift (Folder) (Some-Files)))
        (loop view fly settings timing))
-      ((InputEvent (KeyDown 118 _))
+      ((Input-Event (Key-Down 118 _))
        (match view ((Some current)
                     (let ((next (- (remainder (+ (● current cascade) 2) 4) 1)))
                       (set! (● current cascade) next)
@@ -160,13 +160,13 @@
                                (string-append "Shadow cascade " (show (+ next 1)) " / 3")))))
               (_ (unit)))
        (loop view fly settings timing))
-      ((InputEvent input)
+      ((Input-Event input)
        (match (adjusted input)
          ((Some changed)
           (say dom out (described changed))
           (loop view fly changed timing))
          ((None) (loop view (steered fly input) settings timing))))
-      ((FilesEvent _)
+      ((Files-Event _)
        (match (opened r
                       dom
                       fetch
@@ -178,7 +178,7 @@
                       (None))
          ((Pair view fly) (loop view fly settings timing))))
       ((Hidden) (save settings) (loop view fly settings timing))
-      ((SaveRequested) (save settings) (loop view fly settings timing))
+      ((Save-Requested) (save settings) (loop view fly settings timing))
       (_ (loop view fly settings timing)))))
 
 (define (drawn (gpu Gpu)
@@ -197,12 +197,12 @@
                                                (bones (list identity-bone))
                                                (frames (list 0)))))))
     (api:present-render! r
-                         (api:RendererFrame-cascade-set
-                          (api:RendererFrame-shining-set frame (list (● view lighting key)))
+                         (api:Renderer-Frame-cascade-set
+                          (api:Renderer-Frame-shining-set frame (list (● view lighting key)))
                           (● view cascade))
                          surface)))
 
-(define (timed (out OutputPort) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
+(define (timed (out Output-Port) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
     (if (< total 2000)
         (new Pair (first frames) (second total))
@@ -220,7 +220,7 @@
 (define (opened (r api:Renderer)
                 (dom Dom)
                 (fetch Fetch)
-                (out OutputPort)
+                (out Output-Port)
                 (settings Settings)
                 (view (Option View))
                 (fly Fly)
@@ -253,7 +253,7 @@
 ;; What the old view showed that the new one does not is disposed of.
 (define (replaced (r api:Renderer)
                   (view (Option View))
-                  (mesh (Option (api:Handle api:MeshResource)))
+                  (mesh (Option (api:Handle api:Mesh-Resource)))
                   (lighting (Option Lighting)))
   (→ View)
   (match view
@@ -285,7 +285,7 @@
   (match view ((Some v) (string-append what " " (show (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
-(define (say (dom Dom) (out OutputPort) (message String)) (→ Unit)
+(define (say (dom Dom) (out Output-Port) (message String)) (→ Unit)
   ((● dom set-text) ((● dom document-root)) message)
   (write-line out message))
 
@@ -296,10 +296,10 @@
 ;; leave nothing on the device.
 (define (chosen (r api:Renderer)
                 (fetch Fetch)
-                (out OutputPort)
+                (out Output-Port)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option (api:Handle api:MeshResource)) (Option Lighting)))
+  (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting)))
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -403,10 +403,10 @@
 
 
 ;; A scene, and a line saying how large it is.
-(define (loaded-scene (r api:Renderer) (name String) (out OutputPort)
+(define (loaded-scene (r api:Renderer) (name String) (out Output-Port)
                       (read (Fn (List String) → (List Bytes))) (path String))
-  (→ (api:Handle api:MeshResource))
-  (let* ((h (api:create-scene-mesh! r name read (ModelNode path)))
+  (→ (api:Handle api:Mesh-Resource))
+  (let* ((h (api:create-scene-mesh! r name read (Model-Node path)))
          (n (api:mesh-counts h))
          (bounds (api:mesh-bounds h)))
     (write-line out
@@ -425,10 +425,10 @@
 (define (main (gpu Gpu)
               (dom Dom)
               (fetch Fetch)
-              (picker FilePicker)
+              (picker File-Picker)
               (events Events)
-              (storage PageStorage)
-              (out OutputPort))
+              (storage Page-Storage)
+              (out Output-Port))
   (→ Unit)
   (run-page events
             storage
@@ -444,9 +444,9 @@
 (define (viewed (gpu Gpu)
                 (dom Dom)
                 (fetch Fetch)
-                (picker FilePicker)
+                (picker File-Picker)
                 (events Events)
-                (out OutputPort)
+                (out Output-Port)
                 (settings Settings)
                 (save (Fn Settings → Unit)))
   (→ Unit)

@@ -27,7 +27,7 @@ use std::{
 
 // ---- Errors ----
 
-/// Why a path operation failed, as `snail-scheme`'s `FileError` names it. The
+/// Why a path operation failed, as `snail-scheme`'s `File-Error` names it. The
 /// discriminants are the codes the operations answer, so the two enums agree
 /// by number. What the runtime does not classify is `Other`, as is a host
 /// with no filesystem, such as a page's.
@@ -159,7 +159,7 @@ thread_local! {
     static STATUS: Cell<(i64, i64)> = const { Cell::new((0, 0)) };
 }
 
-/// A kind as `FileKind` numbers it. Only `file-status` sees a link as its
+/// A kind as `File-Kind` numbers it. Only `file-status` sees a link as its
 /// own kind; `followed-status` sees what the link names.
 fn kind(file_type: FileType) -> i32 {
     if file_type.is_symlink() {
@@ -255,7 +255,7 @@ pub extern "C" fn read_symbolic_link(count: u32) -> i32 {
 // reads a project's sources, answers each failure, so these take a file's
 // text as one value and fail with a code. Reading
 // refuses, besides a `PathError`, what is not one version of a text file;
-// `snail-scheme`'s `TextError` numbers these after `FileError`'s.
+// `snail-scheme`'s `Text-Error` numbers these after `File-Error`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 enum Refusal {
@@ -324,7 +324,7 @@ pub extern "C" fn read_text(limit: i64, count: u32) -> i32 {
     }
 }
 
-/// Modes agree with `snail-scheme`'s WriteMode: exclusive create, existing only,
+/// Modes agree with `snail-scheme`'s `Write-Mode`: exclusive create, existing only,
 /// or either. OpenOptions performs the existence check and open atomically.
 fn write_whole(path: String, text: String, mode: i32) -> Result<i32, PathError> {
     let mut options = std::fs::OpenOptions::new();

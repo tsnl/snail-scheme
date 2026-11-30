@@ -5,14 +5,14 @@
 (record Counter
   ((value I64)))
 
-(define (consume (out OutputPort) (function (Fn I64 → I64)) (value I64))
+(define (consume (out Output-Port) (function (Fn I64 → I64)) (value I64))
   (→ I64)
   (function value))
 
 (record Work
   ((run (Fn I64 → I64))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (let* ((counter (new Counter (value 0)))
          (advance (ann (lambda (amount)

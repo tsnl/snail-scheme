@@ -15,7 +15,7 @@ tests.
 ## `(snail shell page)`
 
 What every page program shares: `Events`, the host's queue of input and
-lifecycle events (`host-events`); `PageStorage`, the page's one save
+lifecycle events (`host-events`); `Page-Storage`, the page's one save
 (`host-storage`, `load-save`); and `run-page`, which boots from that save,
 or fresh, and saves on request. An event is a kind and fields of `I32`; the
 kinds a display frame, the page hidden and a save's timer are the host's
@@ -30,7 +30,7 @@ Canvas applications. An application is pure functions over its state:
 `init`, `update` over each `Input`, `save` and `restore`, and `start` and
 `draw` with a drawing state of their own, which holds what drawing keeps
 between frames, such as an atlas, and is never saved. `hud` answers the
-`Panel`s of document widgets beside the canvas. A `SceneHandler` holds the
+`Panel`s of document widgets beside the canvas. A `Scene-Handler` holds the
 eight, and `run-scene` runs one. Time is an input, so the state decides how
 its simulation advances, and a save may be much smaller than the state: a
 record of how to rebuild it.
@@ -43,7 +43,7 @@ changed through the page's document only where it differs after each input,
 and after time at most ten times a second
 ([scenes](../snail-scheme/applications.md#scenes)).
 
-Browser applications can opt into mouse capture by passing `pointerLock: true` when mounting their canvas. A primary click requests capture. `PointerLock` reports changes, while `PointerDelta` reports relative motion in capture or during a right-button drag. Consecutive relative events sum their deltas. Escape releases capture.
+Browser applications can opt into mouse capture by passing `pointerLock: true` when mounting their canvas. A primary click requests capture. `Pointer-Lock` reports changes, while `Pointer-Delta` reports relative motion in capture or during a right-button drag. Consecutive relative events sum their deltas. Escape releases capture.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/app.sld)
 
@@ -68,7 +68,7 @@ Children with matching tags and keys in the same positions compare their propert
 
 ## `(snail shell ui page)`
 
-`InterfaceHandler` and `run-interface`, a document application's loop on
+`Interface-Handler` and `run-interface`, a document application's loop on
 the page: it makes the page's document and fetch, runs `run-ui` over them,
 and hands them to each `Command`.
 
@@ -85,7 +85,7 @@ synchronously, while the event is dispatched; a listener with `Chords`
 hears only those keys. Commands find nodes by `id` to focus, select, insert
 text undoably and `measure`; on a node the view has removed they do
 nothing, as on a page. `next-event` waits for the next `Delivery`: a
-listener `Fired`, `Woken` by another task's `wake`, a `SaveRequested`, the
+listener `Fired`, `Woken` by another task's `wake`, a `Save-Requested`, the
 page `Hidden`, or the document `Closed`.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/dom.sld)
@@ -98,7 +98,7 @@ listeners by handle under the container the page gives it. A page's
 document never closes.
 
 A game that polls frames and UI input together can read `(fired-event events)`
-immediately after receiving a `HudEvent` from `(snail shell app)`. Its fields
+immediately after receiving a `Hud-Event` from `(snail shell app)`. Its fields
 hold the values captured when the browser listener fired. Read them before
 polling the next event. Capturing `(Value)` on a selector preserves the order of changes made during a slow frame.
 
@@ -107,7 +107,7 @@ polling the next event. Capturing `(Value)` on a selector preserves the order of
 ## `(snail shell dom memory)`
 
 `with-memory-dom` hands its work a `Dom` over a document in memory, which
-delivers a script of `Cue`s (`Fire`, `FireWindow` and `Hide`), and answers
+delivers a script of `Cue`s (`Fire`, `Fire-Window` and `Hide`), and answers
 the work's value with the document it left: `document->html` prints its
 tree, and `document-trace` lists every operation. It is strict where a page
 would forgive: a removed node or listener used again, a node inserted into
@@ -123,7 +123,7 @@ Requests to a server and the events it streams, as the capability `Fetch`,
 so an interface's commands can ask and a test can answer for the server:
 `request` answers a `Reply` or why there was none, `fetch-bytes` a GET's
 body, and a stream of server-sent events is opened, read event by event as
-`StreamEvent`s, and closed.
+`Stream-Event`s, and closed.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/fetch.sld)
 
@@ -138,11 +138,11 @@ task that asked, so a command's request never holds up the interface.
 ## `(snail shell files)`
 
 Files the user hands the program, dropped on the page or chosen with its
-pickers, as the capability `FilePicker`: each file is its path within what
+pickers, as the capability `File-Picker`: each file is its path within what
 was `Chosen` and an address a `Fetch` reads its bytes from. The user
 chooses and the program only asks, so a program reads no file it was not
-given. `open-picker` asks for `SomeFiles` or a `Folder` and returns at
-once; a choice arrives as an event (`FilesEvent` in `(snail shell app)`),
+given. `open-picker` asks for `Some-Files` or a `Folder` and returns at
+once; a choice arrives as an event (`Files-Event` in `(snail shell app)`),
 and `chosen-files` lists it. A link dropped on the page is a file whose
 path is its address.
 
@@ -152,7 +152,7 @@ path is its address.
 
 ## `(snail shell files page)`
 
-`page-file-picker` makes the page's `FilePicker` over its pickers and drops
+`page-file-picker` makes the page's `File-Picker` over its pickers and drops
 (`host/browser/files.mjs`).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/files/page.sld)

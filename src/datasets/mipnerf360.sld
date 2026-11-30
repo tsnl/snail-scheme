@@ -24,7 +24,7 @@
    scene-folder)
   (import
    (snail core base)
-   (only (snail core io) Fs ProcessEnvironment)
+   (only (snail core io) Fs Process-Environment)
    (snail shell syntax)
    (only (snail shell web) Web)
    (snail shell web zip))
@@ -32,20 +32,20 @@
 
     ;; ---- Archives ----
 
-    (define main-archive (→ WebZip)
-      (new WebZip
+    (define main-archive (→ Web-Zip)
+      (new Web-Zip
         (url "https://storage.googleapis.com/gresearch/refraw360/360_v2.zip")
         (end "0be64f576d63b68855fc9746daa2d62262f013c2ddf82abf20aadbf62c0f8477")))
 
-    (define extra-archive (→ WebZip)
-      (new WebZip
+    (define extra-archive (→ Web-Zip)
+      (new Web-Zip
         (url "https://storage.googleapis.com/gresearch/refraw360/360_extra_scenes.zip")
         (end "5e03bca24bdfaa2b3d21df4a1ee324bd1480038f0bafd4991111b3c3aa6551ec")))
 
     (define scenes (→ (List String))
       (list "bicycle" "bonsai" "counter" "flowers" "garden" "kitchen" "room" "stump" "treehill"))
 
-    (define (scene-archive (scene String)) (→ WebZip)
+    (define (scene-archive (scene String)) (→ Web-Zip)
       (cond ((not (member? scene scenes))
              (panic (string-append "Mip-NeRF 360 has no scene " scene)))
             ((member? scene (list "flowers" "treehill")) extra-archive)
@@ -57,7 +57,7 @@
     ;; each file by its path in the scene, with where the cache keeps it.
 
     (define (scene-files (fs Fs) (web Web)
-                         (environment ProcessEnvironment)
+                         (environment Process-Environment)
                          (scene String)
                          (folders (List String)))
       (→ (List (Pair String String)))
@@ -81,7 +81,7 @@
     ;; Where the cache keeps the scene's files, once they are there.
 
     (define (scene-folder (fs Fs) (web Web)
-                          (environment ProcessEnvironment)
+                          (environment Process-Environment)
                           (scene String)
                           (folders (List String)))
       (→ String)
@@ -97,7 +97,7 @@
     ;; `linked-files`) and `photographs`, the folder's name.
 
     (define (scene-library (fs Fs) (web Web)
-                           (environment ProcessEnvironment)
+                           (environment Process-Environment)
                            (name (List String))
                            (scene String)
                            (photographs String))
@@ -110,8 +110,8 @@
                                                        scene
                                                        (list photographs)))
                             (form "define"
-                                  (list (SymbolSyntax "photographs")
-                                        (form "→" (list (SymbolSyntax "String")))
-                                        (StringSyntax photographs))))))
+                                  (list (Symbol-Syntax "photographs")
+                                        (form "→" (list (Symbol-Syntax "String")))
+                                        (String-Syntax photographs))))))
 
     ))

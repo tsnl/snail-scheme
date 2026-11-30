@@ -27,29 +27,29 @@
   (begin
 
     ;; The kernel `entry` of `module`, labeled `label`/`entry`.
-    (define (compute-kernel (gpu Gpu) (module GpuShaderModule) (label String) (entry String))
-      (→ GpuComputePipeline)
-      ((● gpu create-compute-pipeline) (new ComputePipelineDescriptor
+    (define (compute-kernel (gpu Gpu) (module Gpu-Shader-Module) (label String) (entry String))
+      (→ Gpu-Compute-Pipeline)
+      ((● gpu create-compute-pipeline) (new Compute-Pipeline-Descriptor
                                          (label (string-append label "/" entry))
                                          (module module)
                                          (entry entry))))
 
     ;; Group `index` of `kernel`, whose layout it takes.
-    (define (kernel-group (gpu Gpu) (kernel GpuComputePipeline)
+    (define (kernel-group (gpu Gpu) (kernel Gpu-Compute-Pipeline)
                           (index I32)
                           (label String)
-                          (entries (List BindGroupEntry)))
-      (→ GpuBindGroup)
-      ((● gpu create-bind-group) (new BindGroupDescriptor
+                          (entries (List Bind-Group-Entry)))
+      (→ Gpu-Bind-Group)
+      ((● gpu create-bind-group) (new Bind-Group-Descriptor
                                    (label label)
-                                   (pipeline (ComputePipeline kernel))
+                                   (pipeline (Compute-Pipeline kernel))
                                    (group index)
                                    (entries entries))))
 
     ;; Workgroups of `size` for `count` items, at least one, in rows of
     ;; 65535, the most a dispatch has along an axis. Invocations past the
     ;; count run too, so a kernel returns for an index it has no item for.
-    (define (dispatch-items (gpu Gpu) (pass GpuComputePass) (count I64) (size I64)) (→ Unit)
+    (define (dispatch-items (gpu Gpu) (pass Gpu-Compute-Pass) (count I64) (size I64)) (→ Unit)
       (let ((groups (max 1 (quotient (+ count (- size 1)) size))))
         ((● gpu dispatch-workgroups) pass
          (i64->i32 (min groups 65535))
@@ -57,7 +57,7 @@
          1)))
 
     ;; Workgroups of 8 by 8 for every texel of a width and a height.
-    (define (dispatch-texels (gpu Gpu) (pass GpuComputePass) (width I32) (height I32))
+    (define (dispatch-texels (gpu Gpu) (pass Gpu-Compute-Pass) (width I32) (height I32))
       (→ Unit)
       ((● gpu dispatch-workgroups) pass (quotient (+ width 7) 8) (quotient (+ height 7) 8) 1))
 
@@ -73,21 +73,21 @@
             values)))
 
     ;; Slot `index` of `buffer` at `binding`.
-    (define (slot-entry (binding I32) (buffer GpuBuffer) (index I64)) (→ BindGroupEntry)
-      (BufferEntry binding buffer (i64->i32 (* slot index)) (i64->i32 slot)))
+    (define (slot-entry (binding I32) (buffer Gpu-Buffer) (index I64)) (→ Bind-Group-Entry)
+      (Buffer-Entry binding buffer (i64->i32 (* slot index)) (i64->i32 slot)))
 
-    (define (uniform-buffer (gpu Gpu) (label String) (bytes Bytes)) (→ GpuBuffer)
-      (let ((buffer ((● gpu create-buffer) (new BufferDescriptor
+    (define (uniform-buffer (gpu Gpu) (label String) (bytes Bytes)) (→ Gpu-Buffer)
+      (let ((buffer ((● gpu create-buffer) (new Buffer-Descriptor
                                              (label label)
                                              (size (i64->i32 (array-length bytes)))
-                                             (usage (list (Uniform) (CopyDst)))))))
+                                             (usage (list (Uniform) (Copy-Dst)))))))
         ((● gpu write-buffer) buffer 0 bytes)
         buffer))
 
     ;; At least 16 bytes, since no buffer binds empty.
-    (define (storage-buffer (gpu Gpu) (label String) (size I64) (more (List BufferUsage)))
-      (→ GpuBuffer)
-      ((● gpu create-buffer) (new BufferDescriptor
+    (define (storage-buffer (gpu Gpu) (label String) (size I64) (more (List Buffer-Usage)))
+      (→ Gpu-Buffer)
+      ((● gpu create-buffer) (new Buffer-Descriptor
                                (label label)
                                (size (i64->i32 (max 16 size)))
                                (usage (Cons (Storage) more)))))

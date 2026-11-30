@@ -22,11 +22,11 @@
   (let ((r (/ (i64->f64 (f64->i64 (round (* x 1000.0)))) 1000.0)))
     (f64->string (if (= r 0.0) 0.0 r))))
 
-(define (show-values (out OutputPort) (label String) (values (Array F64))) (→ Unit)
+(define (show-values (out Output-Port) (label String) (values (Array F64))) (→ Unit)
   (write-line out
               (string-append label ": " (string-join (map rounded-text (array->list values)) " "))))
 
-(define (show-shape (out OutputPort) (label String) (view View)) (→ Unit)
+(define (show-shape (out Output-Port) (label String) (view View)) (→ Unit)
   (write-line out (string-append label ": " (string-join (map show (shape-of view)) "x"))))
 
 ;; ---- Inputs ----
@@ -47,14 +47,14 @@
 ;; ---- Views and kinds ----
 
 ;; Reusing the caller's upload bytes and label must preserve both constants.
-(define (constants (out OutputPort)) (→ Unit)
+(define (constants (out Output-Port)) (→ Unit)
   (let* ((bytes (values->bytes (list->array (list 2.0)) (Signed)))
          (a (constant "weight" (Nil) (Signed) bytes)))
     (array-set! bytes 0 (i32->u8 5))
     (let ((b (constant "weight" (Nil) (Signed) bytes)))
       (show-values out "constants" (only-value (list (stack (list a b) 0)) (empty-table))))))
 
-(define (views (out OutputPort)) (→ Unit)
+(define (views (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))))))
     (show-values out "x" (only-value (list x) inputs))
@@ -74,7 +74,7 @@
     (show-values out "concat" (only-value (list (concat (list x (narrow x 1 0 1)) 1)) inputs))
     (show-shape out "stack" (stack (list x x x) 2))))
 
-(define (rows (out OutputPort)) (→ Unit)
+(define (rows (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))
@@ -93,7 +93,7 @@
 ;; Floats rounded to binary16 two to a u32, low half first, and read back
 ;; by `halves`: rounding to even, the largest half, ties past it to
 ;; infinity, subnormals, and under half the smallest, zero.
-(define (halves-line (out OutputPort)) (→ Unit)
+(define (halves-line (out Output-Port)) (→ Unit)
   (let* ((floats (list 1.0
                        -2.0
                        0.1
@@ -124,7 +124,7 @@
 
 ;; Rows kept by a filter: their indices packed to the front, 1 for each
 ;; live row, the count, and the kept rows gathered, zero past the count.
-(define (filtered-rows (out OutputPort)) (→ Unit)
+(define (filtered-rows (out Output-Port)) (→ Unit)
   (let* ((keep (param "keep" (list 6) (Float)))
          (x (param "x" (list 6 2) (Float)))
          (inputs (inputs-of (list (new Pair
@@ -143,7 +143,7 @@
 ;; Each element of `x`'s gradient beside the central difference of the
 ;; loss, nudging that element.
 
-(define (check (out OutputPort) (label String) (loss View) (x View) (inputs (Table (Array F64))))
+(define (check (out Output-Port) (label String) (loss View) (x View) (inputs (Table (Array F64))))
   (→ Unit)
   (let* ((name (match (● x node kind)
                  ((Param name) name)
@@ -182,7 +182,7 @@
         (h 0.01))
     (/ (- (at h) (at (negate h))) (* 2.0 h))))
 
-(define (gradients (out OutputPort)) (→ Unit)
+(define (gradients (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 4 3) (Float)))
          (w (param "w" (list 3 2) (Float)))
          (b (param "b" (list 2) (Float)))
@@ -215,7 +215,7 @@
     (check out "filled dw" (sum-all (square (matmul (fill 0.5 (list 4 3) (Float)) w))) w inputs)
     (show-shape out "fit dx" (list-ref (grad fit (list x)) 0))))
 
-(define (rows-gradient (out OutputPort)) (→ Unit)
+(define (rows-gradient (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))
@@ -228,7 +228,7 @@
 
 ;; Views that read no elements hand back no share: an empty slice beside
 ;; a one-element one at the same offset, and a slice of an empty port.
-(define (empty-gradients (out OutputPort)) (→ Unit)
+(define (empty-gradients (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 3) (Float)))
          (e (param "e" (list 0 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 3 1.0 0.0)))
@@ -247,7 +247,7 @@
 ;; row's elements picked apart, combined, and packed again, whose gradient
 ;; is one map; and a map of two ports, the loss reading one of them, whose
 ;; other adds nothing, then both.
-(define (expression-gradients (out OutputPort)) (→ Unit)
+(define (expression-gradients (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 4 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5))))))
          (row (Load 0 (Float) (list 3)))
@@ -286,7 +286,7 @@
 ;; A fused graph computes exactly what it fused, since the evaluator rounds
 ;; each operation as the GPU does, with the nodes it needs left.
 
-(define (fused-line (out OutputPort) (label String) (root View) (inputs (Table (Array F64))))
+(define (fused-line (out Output-Port) (label String) (root View) (inputs (Table (Array F64))))
   (→ Unit)
   (let* ((fused (list-ref (fuse (list root)) 0))
          (same (every? (lambda (pair) (= (● pair first) (● pair second)))
@@ -299,7 +299,7 @@
                                    (show (length (toposort (list fused))))
                                    (if same ", the same values" ", other values")))))
 
-(define (fusion (out OutputPort)) (→ Unit)
+(define (fusion (out Output-Port)) (→ Unit)
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))))))
     (fused-line out "chain" (tensor-exp (+ (* x (scalar 2.0)) (scalar 1.0))) inputs)
@@ -364,7 +364,7 @@
 ;; last three times: as a tree its body triples each step, far past 256
 ;; expressions, but its distinct expressions, which lowering emits, are
 ;; two a step, so it is one kernel.
-(define (fusion-limits (out OutputPort)) (→ Unit)
+(define (fusion-limits (out Output-Port)) (→ Unit)
   (let* ((names (map (lambda (k) (string-append "p" (show k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
          (inputs (inputs-of (map-indexed (lambda (k name)
@@ -381,7 +381,7 @@
 ;; Updates whose maps read each other's values whole, as Adam's do, fused:
 ;; the map reading the others writes them too, so their ports are one
 ;; kernel's. Read in another order, a value keeps its own kernel.
-(define (written-ports (out OutputPort)) (→ Unit)
+(define (written-ports (out Output-Port)) (→ Unit)
   (let* ((names (list "p" "m" "v" "g"))
          (ps (map (lambda (name) (param name (list 4 3) (Float))) names))
          (p (list-ref ps 0))
@@ -411,7 +411,7 @@
 
 ;; A map reading a producer whole, which a gather after it reads too: the
 ;; map writes the producer's port, which the gather then reads.
-(define (later-line (out OutputPort) (m View) (g View) (inputs (Table (Array F64)))) (→ Unit)
+(define (later-line (out Output-Port) (m View) (g View) (inputs (Table (Array F64)))) (→ Unit)
   (let* ((shared (+ (* m m) g))
          (sum (+ shared (scalar 1.0)))
          (rows (gather shared
@@ -436,7 +436,7 @@
 
 ;; How many nodes the updates' values need before and after fusing, the
 ;; ports of the node computing the last, and whether they agree.
-(define (updates-line (out OutputPort)
+(define (updates-line (out Output-Port)
                       (label String)
                       (updates (List (Pair View View)))
                       (inputs (Table (Array F64))))
@@ -458,7 +458,7 @@
                                    " ports"
                                    (if same ", the same values" ", other values")))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (constants out)
   (views out)
   (rows out)

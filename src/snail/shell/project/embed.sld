@@ -26,15 +26,15 @@
                                                    (files-under fs directory ""))))))))
 
     (define (pair-type) (→ Syntax)
-      (form "Pair" (list (SymbolSyntax "String") (SymbolSyntax "Resource"))))
+      (form "Pair" (list (Symbol-Syntax "String") (Symbol-Syntax "Resource"))))
 
     (define (file-entry (directory String) (path String)) (→ Syntax)
       (form "new"
-            (list (SymbolSyntax "Pair")
-                  (form "first" (list (StringSyntax path)))
+            (list (Symbol-Syntax "Pair")
+                  (form "first" (list (String-Syntax path)))
                   (form "second"
                         (list (form "link-file"
-                                    (list (StringSyntax (string-append directory "/" path)))))))))
+                                    (list (String-Syntax (string-append directory "/" path)))))))))
 
     ;; Every file under `directory`/`prefix`, by its path from `directory`,
     ;; in name order. The root may name a published generation through its
@@ -52,7 +52,7 @@
         ((Ok status)
          (match (● status kind)
            ((Directory) (files-under fs directory (string-append path "/")))
-           ((RegularFile) (list path))
+           ((Regular-File) (list path))
            (_ (panic (string-append "cannot embed a special file: " path)))))
         ((Err _) (panic (string-append "cannot read " directory "/" path)))))
 

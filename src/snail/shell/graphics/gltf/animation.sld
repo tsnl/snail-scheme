@@ -15,7 +15,7 @@
       ((model Gltf)
        (rig Rig)
        (clips (List Clip))
-       (binding SkinBinding)))
+       (binding Skin-Binding)))
     (define (named-clip (model Rigged) (name String)) (→ Clip)
       (match (find (lambda (c) (string=? (● c name) name)) (● model clips))
         ((Some c) c) ((None) (unreadable (string-append "no animation named " name)))))
@@ -27,7 +27,7 @@
        (bytes Bytes)
        (nodes (Array Json))))
     (define (int (json Json)) (→ I64)
-      (match json ((JsonInteger i) i) (_ (unreadable "expected a node index"))))
+      (match json ((Json-Integer i) i) (_ (unreadable "expected a node index"))))
     (define (accessor (data Data) (index I64)) (→ Attribute)
       (gltf-ref (● data document accessors) index "accessor"))
     (define (expect-floats (a Attribute) (width I64)) (→ Attribute)
@@ -70,16 +70,16 @@
 
     ;; ---- Hierarchy and bind pose ----
 
-    (define (descendants (nodes (Array Json)) (i I64) (parent I64)) (→ (List RigNode))
+    (define (descendants (nodes (Array Json)) (i I64) (parent I64)) (→ (List Rig-Node))
       (let ((n (array-ref nodes i)))
-        (Cons (new RigNode
+        (Cons (new Rig-Node
                 (name (gltf-text n "name" ""))
                 (node i)
                 (parent parent)
                 (fixed (fixed-matrix n)))
               (concatenate (map (lambda (child) (descendants nodes (int child) i))
                                 (gltf-items n "children"))))))
-    (define (hierarchy (nodes (Array Json))) (→ (List RigNode))
+    (define (hierarchy (nodes (Array Json))) (→ (List Rig-Node))
       (let* ((n (array-length nodes)) (ids (iota n)) (child? (make-array n #f)))
         (for-each (lambda (i)
                     (for-each (lambda (child)
@@ -246,7 +246,7 @@
     (define (load-buffers (buffers (List Buffer)) (read (Fn (List String) → (List Bytes))))
       (→ (List Bytes))
       (let* ((paths (concatenate
-                     (map (lambda (b) (match (● b source) ((FileSource p) (list p)) (_ (Nil))))
+                     (map (lambda (b) (match (● b source) ((File-Source p) (list p)) (_ (Nil))))
                           buffers)))
              (files (zip paths (read paths))))
         (map (lambda (b) (buffer-bytes b files)) buffers)))
@@ -261,7 +261,7 @@
                (bytes (make-array (● g size) (i32->u8 0)))
                (buffers (map (lambda (pair) (let ((b (● pair first)) (src (● pair second)))
                                               (array-copy! bytes (● b start) src 0 (● b length))
-                                              (Buffer-source-set b (DataSource src)))) loaded))
+                                              (Buffer-source-set b (Data-Source src)))) loaded))
                (data (new Data
                        (document doc)
                        (bytes bytes)
@@ -294,7 +294,7 @@
           (clips (map (lambda (a) (clip-of d a)) (gltf-items json "animations")))
           (model
            (Gltf-placed-set g (map (lambda (p) (Placed-matrix-set p identity-values)) placed)))
-          (binding (new SkinBinding (slots (+ first (length attachments)))
+          (binding (new Skin-Binding (slots (+ first (length attachments)))
                         (vertices (concatenate
                                    (map (lambda (p) (placement-influences d p ranges rigid first))
                                         placed))))))))))

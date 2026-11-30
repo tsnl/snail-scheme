@@ -52,7 +52,7 @@ and a program that imports the library is linked with the runtime's
 
 ## `(snail shell utf8)`
 
-`string->utf8`, and `utf8->string`, which answers a `Utf8Error` with the
+`string->utf8`, and `utf8->string`, which answers a `Utf8-Error` with the
 offset of the first ill-formed sequence rather than replacing it, as a
 fatal `TextDecoder` does; a byte order mark stays text. Bytes become text
 only when they are UTF-8, so a `String` is always well formed.
@@ -139,7 +139,7 @@ on Node.
 
 Zip archives, read a member at a time, as from a server that answers any
 range of an archive's bytes: `zip-directory` finds the directory from the
-archive's last `end-bytes`, `zip-entries` reads it into `ZipEntry`
+archive's last `end-bytes`, `zip-entries` reads it into `Zip-Entry`
 records, each with its span of the archive, from its local header to the
 next member's, and `entry-contents` gives a member's bytes from its span,
 kept as they are or deflated, checked against the directory's length and

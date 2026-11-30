@@ -16,7 +16,7 @@
    neighbors
    line-cells
    crossing-path
-   PathQueue
+   Path-Queue
    make-path-queue
    search-distances
    distance-field)
@@ -157,11 +157,11 @@
 
     ;; A map owns one FIFO of cell indices. A search finishes synchronously.
     ;; Several routes may keep their answers after the next search starts.
-    (record PathQueue
+    (record Path-Queue
       ((slots (Array I64))))
 
-    (define (make-path-queue) (→ PathQueue)
-      (new PathQueue (slots (make-array (* map-size map-size) 0))))
+    (define (make-path-queue) (→ Path-Queue)
+      (new Path-Queue (slots (make-array (* map-size map-size) 0))))
 
     (record Search
       ((open (Array Bool))
@@ -190,7 +190,7 @@
 
     ;; Each in-bounds goal starts at zero, even on closed ground. Neighbors
     ;; must be open. Unreachable cells keep -1 in the caller's fresh field.
-    (define (search-distances (paths PathQueue) (open (Array Bool)) (goals (List Cell)))
+    (define (search-distances (paths Path-Queue) (open (Array Bool)) (goals (List Cell)))
       (→ (Array I64))
       (let* ((distance (make-array (* map-size map-size) -1))
              (search (new Search (open open) (distance distance) (queue (● paths slots))))

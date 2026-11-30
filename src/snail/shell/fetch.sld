@@ -7,7 +7,7 @@
    Header
    Reply
    Stream
-   StreamEvent
+   Stream-Event
    Fetch
    fetch-bytes)
   (import
@@ -31,7 +31,7 @@
 
     ;; An event a stream heard: its kind, the name the server gave it, or
     ;; "message" when it gave none, and its data.
-    (record StreamEvent
+    (record Stream-Event
       ((kind String)
        (data String)))
 
@@ -59,7 +59,7 @@
        (fetch-all-bytes (Fn (List String) → (List (Result Bytes String))))
        (page-address (Fn → String))
        (stream-open (Fn String (List String) → Stream))
-       (stream-next (Fn Stream → (Option StreamEvent)))
+       (stream-next (Fn Stream → (Option Stream-Event)))
        (stream-close (Fn Stream → Unit))))
 
     (define (fetch-bytes (fetch Fetch) (url String)) (→ (Result Bytes String))

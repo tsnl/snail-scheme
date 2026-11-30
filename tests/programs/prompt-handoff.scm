@@ -20,14 +20,14 @@
                  (Done))
                (lambda (value resume) (Yielded value resume))))
 
-(define (drain (out OutputPort) (name String) (step Step)) (→ Unit)
+(define (drain (out Output-Port) (name String) (step Step)) (→ Unit)
   (match step
     ((Done) (write-line out (string-append name ": done")))
     ((Yielded value next)
      (write-line out (string-append name ": " (show value)))
      (drain out name (next (unit))))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((box (ann (make-mailbox) (Mailbox Step))))
     (dispatch (lambda () (drain out "second task" (mailbox-receive box))))
     (match (start (lambda ()

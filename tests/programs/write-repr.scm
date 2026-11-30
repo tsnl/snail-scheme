@@ -6,7 +6,7 @@
 (record Output
   ((text String)))
 
-(define (line (out OutputPort) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
+(define (line (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
   (write out value)
   (newline out))
 
@@ -45,7 +45,7 @@
 ;; A representation is pure, and write uses the active output-port handler.
 (define (represented) (→ String) (repr (Some "pure")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   (line out "")
   (line out "quote: \"; slash: \\; line:\nreturn:\rtab:\tλ😀")
@@ -78,7 +78,7 @@
   (line out (new Secret (text "private")))
   (write-line out (represented))
   (let ((output (new Output (text ""))))
-    (write (new OutputPort
+    (write (new Output-Port
              (write-string (lambda (text)
                              (set! (● output text) (string-append (● output text) text)))))
            (Some "captured"))

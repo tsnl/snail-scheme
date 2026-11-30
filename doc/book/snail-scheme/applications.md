@@ -25,12 +25,12 @@ for a document, and both boot and save through `run-page` from
 `(snail shell page)`. An application with its own loop can call `run-page`
 for automatic checkpoints, as `tests/apps/requests` does. Last Mile Taxi
 and If You’re Going That Way start with a fresh world and access
-`PageStorage` from their pause menus. IPC remains outside this contract.
+`Page-Storage` from their pause menus. IPC remains outside this contract.
 Typed session protocols are future library work.
 
 ## Scenes
 
-`(snail shell app)`'s `SceneHandler` holds a scene's pure functions over
+`(snail shell app)`'s `Scene-Handler` holds a scene's pure functions over
 immutable state, and the two that draw it, which keep a drawing state of
 their own:
 
@@ -52,12 +52,12 @@ again with each page and each module, as the GPU's objects do.
 Serialization is chosen explicitly by the application; these examples use
 `(snail shell wire)`.
 
-`run-scene` takes the page's `Dom`, `Events` and `PageStorage` and the
+`run-scene` takes the page's `Dom`, `Events` and `Page-Storage` and the
 handler, whose `draw` closes over the `Gpu` the script was given; it waits
 as a task, and never returns. `next-event` drains the host queue, then waits by ticket when it is
-empty. `FrameEvent` carries elapsed milliseconds; `InputEvent` carries an
-`Input`. `Hidden` and `SaveRequested` save without stopping. A shared
-five-second host timer supplies `SaveRequested` to either engine, so saving
+empty. `Frame-Event` carries elapsed milliseconds; `Input-Event` carries an
+`Input`. `Hidden` and `Save-Requested` save without stopping. A shared
+five-second host timer supplies `Save-Requested` to either engine, so saving
 does not require animation frames. The host arms it at boot and after each save.
 
 The engine reports readiness after its first complete frame. Since elapsed
@@ -66,7 +66,7 @@ keeps what it closed over across waits. Libraries have no runtime initialization
 application state is created by the running script.
 
 For a fixed presentation rate, create a `frame-pacer` with the desired frames
-per second and call `pace-frame!` with each `FrameEvent`’s elapsed milliseconds.
+per second and call `pace-frame!` with each `Frame-Event`’s elapsed milliseconds.
 It returns `(Some elapsed)` on a display slot and `(None)` between slots. The
 first slot reports zero. A long stall skips missed slots. Simulation can still
 advance on every refresh. The browser derives elapsed milliseconds from
@@ -112,7 +112,7 @@ canvas, in the shape Elm gave them:
 
 | Function | Meaning |
 | --- | --- |
-| `view : Model -> (Html M)` | A tree of elements and texts. An element's attributes, typed properties (`StringProperty`, `NumberProperty`, `FlagProperty`) and listeners (`On`) are plain data; a listener holds a function from what its event carried to a message `M`. |
+| `view : Model -> (Html M)` | A tree of elements and texts. An element's attributes, typed properties (`String-Property`, `Number-Property`, `Flag-Property`) and listeners (`On`) are plain data; a listener holds a function from what its event carried to a message `M`. |
 | `update : Model M -> (Pair Model (List (Fn → M)))` | The next model, and the commands the message starts: work run as tasks, each answering a message. |
 
 `run-ui dom model start update view window commit checkpoint` shows the view in the
@@ -182,11 +182,11 @@ document it left, as HTML and as a trace of every operation.
 test`.
 
 `run-interface` from `(snail shell ui page)` runs a document application
-from an `InterfaceHandler`:
+from an `Interface-Handler`:
 
 ```scheme
 (run-interface dom fetch events storage
-               (new InterfaceHandler
+               (new Interface-Handler
                  (initialize new-notes) (update update) (view view) (window window)
                  (messages (lambda (model) (list (Load))))
                  (save (lambda (model) (serialize (save model))))

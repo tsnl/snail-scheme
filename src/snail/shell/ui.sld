@@ -26,9 +26,9 @@
    Text
    Attribute
    Attr
-   StringProperty
-   NumberProperty
-   FlagProperty
+   String-Property
+   Number-Property
+   Flag-Property
    On
    Keyed
    map-html
@@ -64,9 +64,9 @@
     ;; cleared: an attribute removed, a property set to "", 0 or false.
     (enum (Attribute M)
       (Attr ((name String) (value String)))
-      (StringProperty ((name String) (value String)))
-      (NumberProperty ((name String) (value F64)))
-      (FlagProperty ((name String) (value Bool)))
+      (String-Property ((name String) (value String)))
+      (Number-Property ((name String) (value F64)))
+      (Flag-Property ((name String) (value Bool)))
       (On ((event String)
            (captures (List Capture))
            (prevent Prevent)
@@ -88,9 +88,9 @@
       (∀ (A B))
       (match attribute
         ((Attr name value) (Attr name value))
-        ((StringProperty name value) (StringProperty name value))
-        ((NumberProperty name value) (NumberProperty name value))
-        ((FlagProperty name value) (FlagProperty name value))
+        ((String-Property name value) (String-Property name value))
+        ((Number-Property name value) (Number-Property name value))
+        ((Flag-Property name value) (Flag-Property name value))
         ((Keyed key) (Keyed key))
         ((On name captures prevent message)
          (On name captures prevent (lambda (event) (wrap (message event)))))))
@@ -100,12 +100,12 @@
     ;; The tree as the document holds it: each node's handle beside what
     ;; the view said of it, and an element's listeners by event.
     (enum (Shown M)
-      (ShownElement ((node Node)
-                     (tag String)
-                     (attributes (List (Attribute M)))
-                     (listeners (List (Pair String Listener)))
-                     (children (List (Shown M)))))
-      (ShownText ((node Node) (text String))))
+      (Shown-Element ((node Node)
+                      (tag String)
+                      (attributes (List (Attribute M)))
+                      (listeners (List (Pair String Listener)))
+                      (children (List (Shown M)))))
+      (Shown-Text ((node Node) (text String))))
 
     ;; A game owns its event loop. Its root keeps the last view between draws.
     (record (Root M)
@@ -123,8 +123,8 @@
 
     (define (shown-node (shown (Shown M))) (→ Node) (∀ (M))
       (match shown
-        ((ShownElement node _ _ _ _) node)
-        ((ShownText node _) node)))
+        ((Shown-Element node _ _ _ _) node)
+        ((Shown-Text node _) node)))
 
     ;; A shown node's handle as a table's key.
 
@@ -141,23 +141,23 @@
 
     (define (create (dom Dom) (html (Html M))) (→ (Shown M)) (∀ (M))
       (match html
-        ((Text text) (ShownText ((● dom create-text) text) text))
+        ((Text text) (Shown-Text ((● dom create-text) text) text))
         ((Element tag attributes children)
          (check-keys children)
          (let ((node ((● dom create-element) tag)))
            (for-each (lambda (attribute) (apply-attribute dom node attribute)) attributes)
            (let ((shown (map (lambda (html) (create dom html)) children)))
              (for-each (lambda (child) ((● dom insert-node) node (shown-node child) (None))) shown)
-             (ShownElement node tag attributes (listen-all dom node attributes) shown))))))
+             (Shown-Element node tag attributes (listen-all dom node attributes) shown))))))
 
     (define (apply-attribute (dom Dom) (node Node) (attribute (Attribute M)))
       (→ Unit)
       (∀ (M))
       (match attribute
         ((Attr name value) ((● dom set-attribute) node name value))
-        ((StringProperty name value) ((● dom set-string-property) node name value))
-        ((NumberProperty name value) ((● dom set-number-property) node name value))
-        ((FlagProperty name value) ((● dom set-flag-property) node name value))
+        ((String-Property name value) ((● dom set-string-property) node name value))
+        ((Number-Property name value) ((● dom set-number-property) node name value))
+        ((Flag-Property name value) ((● dom set-flag-property) node name value))
         (_ (unit))))
 
     (define (listen-all (dom Dom) (node Node) (attributes (List (Attribute M))))
@@ -176,23 +176,23 @@
     ;; message functions even when every visible property is unchanged.
     (define (patch-matched (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
       (match (new Pair (first shown) (second html))
-        ((Pair (ShownText node text) (Text updated))
+        ((Pair (Shown-Text node text) (Text updated))
          (unless (string=? text updated) ((● dom set-text) node updated))
-         (ShownText node updated))
-        ((Pair (ShownElement node tag attributes listeners children)
+         (Shown-Text node updated))
+        ((Pair (Shown-Element node tag attributes listeners children)
                (Element _ new-attributes new-children))
          (patch-attributes dom node attributes new-attributes)
-         (ShownElement node
-                       tag
-                       new-attributes
-                       (patch-listeners dom node attributes listeners new-attributes)
-                       (patch-children dom node children new-children)))
+         (Shown-Element node
+                        tag
+                        new-attributes
+                        (patch-listeners dom node attributes listeners new-attributes)
+                        (patch-children dom node children new-children)))
         (_ (panic "internal error: a match of different kinds"))))
 
     (define (matches? (shown (Shown M)) (html (Html M))) (→ Bool) (∀ (M))
       (match (new Pair (first shown) (second html))
-        ((Pair (ShownText _ _) (Text _)) #t)
-        ((Pair (ShownElement _ tag attributes _ _) (Element new-tag new-attributes _))
+        ((Pair (Shown-Text _ _) (Text _)) #t)
+        ((Pair (Shown-Element _ tag attributes _ _) (Element new-tag new-attributes _))
          (and (string=? tag new-tag) (string=? (key-of attributes) (key-of new-attributes))))
         (_ #f)))
 
@@ -217,18 +217,18 @@
     (define (same-name? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (match (new Pair (first a) (second b))
         ((Pair (Attr x _) (Attr y _)) (string=? x y))
-        ((Pair (StringProperty x _) (StringProperty y _)) (string=? x y))
-        ((Pair (NumberProperty x _) (NumberProperty y _)) (string=? x y))
-        ((Pair (FlagProperty x _) (FlagProperty y _)) (string=? x y))
+        ((Pair (String-Property x _) (String-Property y _)) (string=? x y))
+        ((Pair (Number-Property x _) (Number-Property y _)) (string=? x y))
+        ((Pair (Flag-Property x _) (Flag-Property y _)) (string=? x y))
         (_ #f)))
 
     (define (same-value? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (and (same-name? a b)
            (match (new Pair (first a) (second b))
              ((Pair (Attr _ x) (Attr _ y)) (string=? x y))
-             ((Pair (StringProperty _ x) (StringProperty _ y)) (string=? x y))
-             ((Pair (NumberProperty _ x) (NumberProperty _ y)) (= x y))
-             ((Pair (FlagProperty _ x) (FlagProperty _ y)) (= x y))
+             ((Pair (String-Property _ x) (String-Property _ y)) (string=? x y))
+             ((Pair (Number-Property _ x) (Number-Property _ y)) (= x y))
+             ((Pair (Flag-Property _ x) (Flag-Property _ y)) (= x y))
              (_ #f))))
 
     (define (clear-attribute (dom Dom) (node Node) (attribute (Attribute M)))
@@ -236,9 +236,9 @@
       (∀ (M))
       (match attribute
         ((Attr name _) ((● dom set-attribute) node name ""))
-        ((StringProperty name _) ((● dom set-string-property) node name ""))
-        ((NumberProperty name _) ((● dom set-number-property) node name 0.0))
-        ((FlagProperty name _) ((● dom set-flag-property) node name #f))
+        ((String-Property name _) ((● dom set-string-property) node name ""))
+        ((Number-Property name _) ((● dom set-number-property) node name 0.0))
+        ((Flag-Property name _) ((● dom set-flag-property) node name #f))
         (_ (unit))))
 
     ;; A listener stays while the view keeps its event, captures and
@@ -407,8 +407,8 @@
 
     (define (shown-key (shown (Shown M))) (→ String) (∀ (M))
       (match shown
-        ((ShownElement _ _ attributes _ _) (key-of attributes))
-        ((ShownText _ _) "")))
+        ((Shown-Element _ _ attributes _ _) (key-of attributes))
+        ((Shown-Text _ _) "")))
 
     (define (html-key (html (Html M))) (→ String) (∀ (M))
       (match html
@@ -474,19 +474,19 @@
 
     (define (window-shown (dom Dom) (attributes (List (Attribute M)))) (→ (Shown M)) (∀ (M))
       (let ((node ((● dom window-node))))
-        (ShownElement node "#window" attributes (listen-all dom node attributes) (Nil))))
+        (Shown-Element node "#window" attributes (listen-all dom node attributes) (Nil))))
 
     (define (patch-window (dom Dom) (shown (Shown M)) (attributes (List (Attribute M))))
       (→ (Shown M))
       (∀ (M))
       (match shown
-        ((ShownElement node tag old listeners _)
-         (ShownElement node
-                       tag
-                       attributes
-                       (patch-listeners dom node old listeners attributes)
-                       (Nil)))
-        ((ShownText _ _) (panic "internal error: the window shown as text"))))
+        ((Shown-Element node tag old listeners _)
+         (Shown-Element node
+                        tag
+                        attributes
+                        (patch-listeners dom node old listeners attributes)
+                        (Nil)))
+        ((Shown-Text _ _) (panic "internal error: the window shown as text"))))
 
     ;; ---- Listeners ----
 
@@ -502,8 +502,8 @@
       (→ (List (Pair (Fn Event → M) Listener)))
       (∀ (M))
       (match shown
-        ((ShownText _ _) (Nil))
-        ((ShownElement _ _ attributes listeners children)
+        ((Shown-Text _ _) (Nil))
+        ((Shown-Element _ _ attributes listeners children)
          (append (concatenate
                   (map (lambda (pair)
                          (match (listening (● pair first) attributes)
@@ -593,7 +593,7 @@
         ((Hidden)
          (checkpoint (● running model))
          (serve dom box update view window commit checkpoint running))
-        ((SaveRequested)
+        ((Save-Requested)
          (checkpoint (● running model))
          (serve dom box update view window commit checkpoint running))
         ((Closed)

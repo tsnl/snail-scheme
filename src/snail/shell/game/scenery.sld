@@ -9,7 +9,7 @@
    (snail shell graphics gltf)
    (only (snail shell graphics mesh) Mesh shape-data all-meshes mesh-index)
    (snail shell graphics pod)
-   (only (snail shell graphics forward scene) ObjectPose))
+   (only (snail shell graphics forward scene) Object-Pose))
   (begin
     ;; A shape placed, scaled and turned by its yaw, its 0xRRGGBB color,
     ;; and how much it glows.
@@ -35,7 +35,7 @@
       (let* ((start (● kit end)) (d (shape-data mesh start 0)) (bytes (● d bytes)))
         (new Shapes (end (+ start (array-length bytes)))
              (buffers (Cons (new Buffer
-                              (source (DataSource bytes))
+                              (source (Data-Source bytes))
                               (start start)
                               (length (array-length bytes)))
                             (● kit buffers)))
@@ -57,14 +57,14 @@
           (base-texture -1) (metal-rough-texture -1) (normal-texture -1) (normal-scale 1.0)
           (emissive (map (lambda (v) (* v (f32->f64 (● part glow)))) color))
           (emissive-texture -1)
-          (alpha (OpaqueMaterial))
+          (alpha (Opaque-Material))
           (alpha-cutoff 0.5)
           (double-sided #t)
           (water #f) (subsurface 0.0) (diffuse-transmission 0.0) (fiber-anisotropy 0.0))))
 
-    (define (piece-pose (part Piece)) (→ ObjectPose)
+    (define (piece-pose (part Piece)) (→ Object-Pose)
       (let ((p (● part position)) (s (● part scale)) (angle (f32->f64 (● part yaw))))
-        (new ObjectPose
+        (new Object-Pose
           (place (new Vec4f (x (● p x)) (y (● p y)) (z (● p z)) (w (f64->f32 (cos angle)))))
           (size (new Vec4f (x (● s x)) (y (● s y)) (z (● s z)) (w (f64->f32 (sin angle))))))))
 

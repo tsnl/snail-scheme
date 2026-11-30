@@ -16,7 +16,7 @@
    settle
    judge
    enemy-period
-   AttackKind
+   Attack-Kind
    Regular
    Raid
    Heavy
@@ -54,7 +54,7 @@
 
     (define maximum-enemies (→ I64) 128)
 
-    (enum AttackKind
+    (enum Attack-Kind
       (Regular)
       (Raid)
       (Heavy))
@@ -68,7 +68,7 @@
     (define (regular? (tick I64)) (→ Bool)
       (and (>= tick first-wave) (= (remainder (- tick first-wave) wave-interval) 0)))
 
-    (define (attack-kind (tick I64)) (→ AttackKind)
+    (define (attack-kind (tick I64)) (→ Attack-Kind)
       (cond ((heavy? tick) (Heavy))
             ((raid? tick) (Raid))
             (else (Regular))))
@@ -154,7 +154,7 @@
 
     ;; Each enemy leaves its nest by one of three lanes.
     (define (spawn-one (world World)
-                       (kind AttackKind)
+                       (kind Attack-Kind)
                        (size I64)
                        (index I64)
                        (rank I64)
@@ -175,7 +175,7 @@
 
     ;; A boss leads a heavy attack with ordinary escorts. Lanes that pass
     ;; rock beyond the nest breed raiders instead of minions.
-    (define (wave-behavior (world World) (nest Nest) (kind AttackKind) (index I64) (lane I64))
+    (define (wave-behavior (world World) (nest Nest) (kind Attack-Kind) (index I64) (lane I64))
       (→ Behavior)
       (match kind
         ((Heavy) (if (= index 0) (Beast) (lane-behavior world nest lane)))
@@ -313,18 +313,18 @@
 
     ;; What an engaged enemy strikes.
     (enum Struck
-      (StruckHub)
-      (StruckBuilding ((building Building))))
+      (Struck-Hub)
+      (Struck-Building ((building Building))))
 
     ;; An enemy stops beside its target and strikes it. One heading for the
     ;; hub stops beside the hub, or beside any finished building it meets.
     (define (engagement (world World) (enemy Enemy)) (→ (Option Struck))
       (let ((cell (● enemy cell)))
         (match (target-building world enemy)
-          ((Some b) (if (beside? cell (● b cell)) (Some (StruckBuilding b)) (None)))
-          ((None) (cond ((beside-hub? world cell) (Some (StruckHub)))
+          ((Some b) (if (beside? cell (● b cell)) (Some (Struck-Building b)) (None)))
+          ((None) (cond ((beside-hub? world cell) (Some (Struck-Hub)))
                         (else (match (beside-buildings world cell)
-                                ((Cons b _) (Some (StruckBuilding b)))
+                                ((Cons b _) (Some (Struck-Building b)))
                                 ((Nil) (None)))))))))
 
     (define (engaged? (world World) (enemy Enemy)) (→ Bool)
@@ -539,8 +539,8 @@
 
     (define (strike-one (world World) (enemy Enemy)) (→ World)
       (match (engagement world enemy)
-        ((Some (StruckHub)) (damage-hub world (rank-damage (● enemy rank))))
-        ((Some (StruckBuilding b)) (damage-building world b (rank-damage (● enemy rank))))
+        ((Some (Struck-Hub)) (damage-hub world (rank-damage (● enemy rank))))
+        ((Some (Struck-Building b)) (damage-building world b (rank-damage (● enemy rank))))
         ((None) world)))
 
     (define (damage-building (world World) (b Building) (amount I64)) (→ World)

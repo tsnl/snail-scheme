@@ -25,8 +25,8 @@
     ;; ---- Outfits ----
 
     (record Hair
-      ((style HairStyle)
-       (color HairColor))
+      ((style Hair-Style)
+       (color Hair-Color))
       (deriving Serialize Deserialize))
 
     (record Worn

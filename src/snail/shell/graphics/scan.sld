@@ -15,7 +15,7 @@
 ;; workgroups. Sums wrap modulo 2^32.
 (define-library (snail shell graphics scan)
   (export
-   ScanLevel
+   Scan-Level
    Scan
    make-scan
    dispatch-scan
@@ -32,11 +32,11 @@
     ;; ---- Levels ----
 
     ;; How many numbers a level holds, as its uniform tells the shader.
-    (record ScanLevel
+    (record Scan-Level
       ((count I32))
       (deriving Pod))
 
-    (define level-shape (→ (Shape ScanLevel)) (shape))
+    (define level-shape (→ (Shape Scan-Level)) (shape))
 
     (define scan-code (→ String) (string-append (declarations level-shape) scan-shader))
 
@@ -49,23 +49,23 @@
     ;; each over its numbers and those sums.
     (record Level
       ((count I64)
-       (uniform GpuBuffer)
-       (sums GpuBuffer)
-       (scan-group GpuBindGroup)
-       (add-group GpuBindGroup)))
+       (uniform Gpu-Buffer)
+       (sums Gpu-Buffer)
+       (scan-group Gpu-Bind-Group)
+       (add-group Gpu-Bind-Group)))
 
     ;; The shader and its two pipelines, and the levels from the buffer up.
     (record Scan
-      ((module GpuShaderModule)
-       (scan-pipeline GpuComputePipeline)
-       (add-pipeline GpuComputePipeline)
+      ((module Gpu-Shader-Module)
+       (scan-pipeline Gpu-Compute-Pipeline)
+       (add-pipeline Gpu-Compute-Pipeline)
        (levels (List Level))))
 
     ;; ---- Making ----
 
-    (define (make-scan (gpu Gpu) (label String) (data GpuBuffer) (count I64)) (→ Scan)
+    (define (make-scan (gpu Gpu) (label String) (data Gpu-Buffer) (count I64)) (→ Scan)
       (let* ((module ((● gpu create-shader-module)
-                      (new ShaderModuleDescriptor
+                      (new Shader-Module-Descriptor
                         (label "scan")
                         (code scan-code))))
              (scan (new Scan
@@ -75,10 +75,10 @@
                      (levels (Nil)))))
         (Scan-levels-set scan (levels gpu label scan data count))))
 
-    (define (step-pipeline (gpu Gpu) (module GpuShaderModule) (entry String))
-      (→ GpuComputePipeline)
+    (define (step-pipeline (gpu Gpu) (module Gpu-Shader-Module) (entry String))
+      (→ Gpu-Compute-Pipeline)
       ((● gpu create-compute-pipeline)
-       (new ComputePipelineDescriptor
+       (new Compute-Pipeline-Descriptor
          (label (string-append "scan/" entry))
          (module module)
          (entry entry))))
@@ -86,14 +86,14 @@
     ;; The levels from `data` up, each holding the sums of the one below,
     ;; until one fits in a tile; its total goes to a sum nothing reads.
 
-    (define (levels (gpu Gpu) (label String) (scan Scan) (data GpuBuffer) (count I64))
+    (define (levels (gpu Gpu) (label String) (scan Scan) (data Gpu-Buffer) (count I64))
       (→ (List Level))
       (let ((level (level-of gpu label scan data count)))
         (if (<= count 512)
             (list level)
             (Cons level (levels gpu label scan (● level sums) (tiles count 512))))))
 
-    (define (level-of (gpu Gpu) (label String) (scan Scan) (data GpuBuffer) (count I64))
+    (define (level-of (gpu Gpu) (label String) (scan Scan) (data Gpu-Buffer) (count I64))
       (→ Level)
       (let ((uniform (level-uniform gpu label count))
             (sums (u32-buffer gpu (string-append label "/sums") (tiles count 512))))
@@ -104,36 +104,36 @@
           (scan-group (level-group gpu label (● scan scan-pipeline) uniform data sums))
           (add-group (level-group gpu label (● scan add-pipeline) uniform data sums)))))
 
-    (define (u32-buffer (gpu Gpu) (label String) (count I64)) (→ GpuBuffer)
-      ((● gpu create-buffer) (new BufferDescriptor
+    (define (u32-buffer (gpu Gpu) (label String) (count I64)) (→ Gpu-Buffer)
+      ((● gpu create-buffer) (new Buffer-Descriptor
                                (label label)
                                (size (i64->i32 (* 4 count)))
-                               (usage (list (Storage) (CopySrc) (CopyDst))))))
+                               (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    (define (level-uniform (gpu Gpu) (label String) (count I64)) (→ GpuBuffer)
-      (let ((uniform ((● gpu create-buffer) (new BufferDescriptor
+    (define (level-uniform (gpu Gpu) (label String) (count I64)) (→ Gpu-Buffer)
+      (let ((uniform ((● gpu create-buffer) (new Buffer-Descriptor
                                               (label (string-append label "/level"))
                                               (size 16)
-                                              (usage (list (Uniform) (CopyDst)))))))
+                                              (usage (list (Uniform) (Copy-Dst)))))))
         ((● gpu write-buffer)
          uniform
          0
-         (pod-bytes level-shape (new ScanLevel (count (i64->i32 count)))))
+         (pod-bytes level-shape (new Scan-Level (count (i64->i32 count)))))
         uniform))
 
     (define (level-group (gpu Gpu) (label String)
-                         (pipeline GpuComputePipeline)
-                         (uniform GpuBuffer)
-                         (data GpuBuffer)
-                         (sums GpuBuffer))
-      (→ GpuBindGroup)
-      ((● gpu create-bind-group) (new BindGroupDescriptor
+                         (pipeline Gpu-Compute-Pipeline)
+                         (uniform Gpu-Buffer)
+                         (data Gpu-Buffer)
+                         (sums Gpu-Buffer))
+      (→ Gpu-Bind-Group)
+      ((● gpu create-bind-group) (new Bind-Group-Descriptor
                                    (label (string-append "scan/" label))
-                                   (pipeline (ComputePipeline pipeline))
+                                   (pipeline (Compute-Pipeline pipeline))
                                    (group 0)
-                                   (entries (list (BufferEntry 0 uniform 0 0)
-                                                  (BufferEntry 1 data 0 0)
-                                                  (BufferEntry 2 sums 0 0))))))
+                                   (entries (list (Buffer-Entry 0 uniform 0 0)
+                                                  (Buffer-Entry 1 data 0 0)
+                                                  (Buffer-Entry 2 sums 0 0))))))
 
     ;; ---- Scanning ----
 
@@ -141,7 +141,7 @@
     ;; to the level below, from the top down. Dispatches in a pass see the
     ;; writes of those before them.
 
-    (define (dispatch-scan (gpu Gpu) (pass GpuComputePass) (scan Scan)) (→ Unit)
+    (define (dispatch-scan (gpu Gpu) (pass Gpu-Compute-Pass) (scan Scan)) (→ Unit)
       ((● gpu set-compute-pipeline) pass (● scan scan-pipeline))
       (for-each (lambda (level) (dispatch-level gpu pass (● level scan-group) (● level count)))
                 (● scan levels))
@@ -149,13 +149,13 @@
       (for-each (lambda (level) (dispatch-level gpu pass (● level add-group) (● level count)))
                 (reverse (but-last (● scan levels)))))
 
-    (define (dispatch-level (gpu Gpu) (pass GpuComputePass) (group GpuBindGroup) (count I64))
+    (define (dispatch-level (gpu Gpu) (pass Gpu-Compute-Pass) (group Gpu-Bind-Group) (count I64))
       (→ Unit)
       ((● gpu set-compute-bind-group) pass 0 group)
       (dispatch-rows gpu pass (tiles count 512)))
 
     ;; `count` workgroups in rows of at most 65535.
-    (define (dispatch-rows (gpu Gpu) (pass GpuComputePass) (count I64)) (→ Unit)
+    (define (dispatch-rows (gpu Gpu) (pass Gpu-Compute-Pass) (count I64)) (→ Unit)
       (let ((x (min count 65535)))
         ((● gpu dispatch-workgroups) pass (i64->i32 x) (i64->i32 (tiles count x)) 1)))
 
@@ -169,14 +169,14 @@
     (define (release-scan (gpu Gpu) (scan Scan)) (→ Unit)
       (for-each (lambda (level)
                   (for-each (lambda (object) ((● gpu destroy) object))
-                            (list (BufferObject (● level uniform))
-                                  (BufferObject (● level sums))
-                                  (BindGroupObject (● level scan-group))
-                                  (BindGroupObject (● level add-group)))))
+                            (list (Buffer-Object (● level uniform))
+                                  (Buffer-Object (● level sums))
+                                  (Bind-Group-Object (● level scan-group))
+                                  (Bind-Group-Object (● level add-group)))))
                 (● scan levels))
       (for-each (lambda (object) ((● gpu destroy) object))
-                (list (ComputePipelineObject (● scan scan-pipeline))
-                      (ComputePipelineObject (● scan add-pipeline))
-                      (ModuleObject (● scan module)))))
+                (list (Compute-Pipeline-Object (● scan scan-pipeline))
+                      (Compute-Pipeline-Object (● scan add-pipeline))
+                      (Module-Object (● scan module)))))
 
     ))

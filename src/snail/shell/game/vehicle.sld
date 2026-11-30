@@ -25,22 +25,22 @@
 ;; SOFTWARE.
 ;; The game supplies pedals, dimensions, speed limits and street footprints.
 (define-library (snail shell game vehicle)
-  (export DriverControls
+  (export Driver-Controls
           neutral-driver
           adjust-driver!
           road-speed
           road-steering
-          CarDimensions
+          Car-Dimensions
           parked-footprint
           closing-on-car?
           signed-speed
-          bicycle-step BicycleContact bicycle-contact)
+          bicycle-step Bicycle-Contact bicycle-contact)
   (import
    (snail core base)
    (snail shell math)
    (snail shell game physics))
   (begin
-    (record CarDimensions
+    (record Car-Dimensions
       ((wheelbase F64)
        (width F64)
        (length F64)))
@@ -49,13 +49,13 @@
 
     ;; Wheel travel and accelerator pressure follow the driver's keys in time.
     ;; The input device owns these values, independently of the saved cab.
-    (record DriverControls
+    (record Driver-Controls
       ((wheel F64)
        (pedal F64)))
-    (define (neutral-driver) (→ DriverControls) (new DriverControls (wheel 0.0) (pedal 0.0)))
+    (define (neutral-driver) (→ Driver-Controls) (new Driver-Controls (wheel 0.0) (pedal 0.0)))
     (define (approach (value F64) (target F64) (step F64)) (→ F64)
       (+ value (max (- 0.0 step) (min step (- target value)))))
-    (define (adjust-driver! (c DriverControls) (steer F64) (throttle F64) (dt F64)) (→ Unit)
+    (define (adjust-driver! (c Driver-Controls) (steer F64) (throttle F64) (dt F64)) (→ Unit)
       (set! (● c wheel) (approach (● c wheel) (* 0.59 steer) (* dt (if (= steer 0.0) 3.6 2.9))))
       (set! (● c pedal)
             (approach (● c pedal) throttle (* dt (cond ((< (* (● c pedal) throttle) 0.0) 24.0)
@@ -75,7 +75,7 @@
                                         0.0
                                         (* dt resistance))))))))
     ;; Tyres have one acceleration budget. Braking leaves less lateral grip.
-    (define (road-steering (size CarDimensions)
+    (define (road-steering (size Car-Dimensions)
                            (wheel F64)
                            (speed F64)
                            (acceleration F64)
@@ -91,12 +91,12 @@
       (let ((axis (forward (● b heading))) (v (● b velocity)))
         (+ (* (● v x) (● axis x)) (* (● v z) (● axis z)))))
 
-    (define (extent (size CarDimensions) (yaw F64)) (→ XZ)
+    (define (extent (size Car-Dimensions) (yaw F64)) (→ XZ)
       (let ((c (* 0.5 (abs (cos yaw)))) (s (* 0.5 (abs (sin yaw)))))
         (xz (+ (* (● size width) c) (* (● size length) s))
             (+ (* (● size length) c) (* (● size width) s)))))
 
-    (define (parked-footprint (b Body) (size CarDimensions)) (→ Footprint)
+    (define (parked-footprint (b Body) (size Car-Dimensions)) (→ Footprint)
       (let ((e (extent size (● b heading))) (p (● b position)))
         (footprint (● p x) (● p z) (* 2.0 (● e x)) (* 2.0 (● e z)))))
 
@@ -112,7 +112,7 @@
              (point-chassis (offset p axis (- 0.0 half)) b half))))
     (define (chassis-gap (a Body) (b Body) (half F64)) (→ F64)
       (min (ends-gap a b half) (ends-gap b a half)))
-    (define (closing-on-car? (before Body) (next Body) (other Body) (size CarDimensions)) (→ Bool)
+    (define (closing-on-car? (before Body) (next Body) (other Body) (size Car-Dimensions)) (→ Bool)
       (and (< (distance (● next position) (● other position)) (+ 1.0 (● size length)))
            (let* ((half (* 0.5 (- (● size length) (● size width))))
                   (gap (chassis-gap next other half)))
@@ -120,7 +120,7 @@
 
     ;; Compute the rear axle's Euler step in the old heading, then recover
     ;; the chassis center from the new heading. Speed is signed in reverse.
-    (define (bicycle-step (b Body) (size CarDimensions) (steering F64) (next-speed F64)
+    (define (bicycle-step (b Body) (size Car-Dimensions) (steering F64) (next-speed F64)
                           (walls (List Footprint)) (dt F64)) (→ Body)
                           (let* ((speed (signed-speed b)) (yaw (● b heading)) (axis (forward yaw))
                                  (l (● size wheelbase))
@@ -136,16 +136,16 @@
 
     ;; ---- Bicycle wheel contact ----
 
-    (record BicycleContact
+    (record Bicycle-Contact
       ((bike Body)
        (lost XZ)))
     (define (wheel-hit (b Body) (goal Body) (axle F64) (radius F64) (walls (List Footprint)))
-      (→ SweepContact)
+      (→ Sweep-Contact)
       (let ((a (offset (● b position) (forward (● b heading)) axle))
             (z (offset (● goal position) (forward (● goal heading)) axle)))
         (first-contact a (xz (- (● z x) (● a x)) (- (● z z) (● a z))) radius walls)))
-    (define (bicycle-contact (b Body) (size CarDimensions) (steer F64) (speed F64)
-                             (walls (List Footprint)) (dt F64)) (→ BicycleContact)
+    (define (bicycle-contact (b Body) (size Car-Dimensions) (steer F64) (speed F64)
+                             (walls (List Footprint)) (dt F64)) (→ Bicycle-Contact)
                              (let* ((goal (bicycle-step b size steer speed (Nil) dt))
                                     (v (● goal velocity))
                                     (half (* 0.5 (● size wheelbase)))
@@ -153,7 +153,7 @@
                                     (f (wheel-hit b goal half radius walls))
                                     (r (wheel-hit b goal (negate half) radius walls))
                                     (t (min (● f time) (● r time))))
-                               (if (= t 1.0) (new BicycleContact (bike goal) (lost (xz 0.0 0.0)))
+                               (if (= t 1.0) (new Bicycle-Contact (bike goal) (lost (xz 0.0 0.0)))
                                    (let* ((at (between-bodies b goal (max 0.0 (- t 0.00001))))
                                           (blocked-x (or (and (= t (● f time)) (● f block-x))
                                                          (and (= t (● r time)) (● r block-x))))
@@ -184,14 +184,14 @@
                                                                   (* (* dt (- 1.0 t)) second))
                                                           (● at heading))
                                                     candidate)))
-                                     (new BicycleContact
+                                     (new Bicycle-Contact
                                        (bike bike)
                                        (lost (xz (- (● v x) (● bike velocity x))
                                                  (- (● v z) (● bike velocity z)))))))))
 
     ;; Expand the street by the chassis before sweeping its center. A car
     ;; that hits a solid stops just before contact and can immediately reverse.
-    (define (drive-to (b Body) (size CarDimensions) (goal XZ) (yaw F64) (speed F64)
+    (define (drive-to (b Body) (size Car-Dimensions) (goal XZ) (yaw F64) (speed F64)
                       (walls (List Footprint))) (→ Body)
                       (let* ((p (● b position)) (e (extent size yaw))
                              (padded (map (lambda (w) (new Footprint (west (- (● w west) (● e x)))

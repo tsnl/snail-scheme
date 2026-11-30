@@ -2,12 +2,12 @@
 ;; which `scene-geometry` flattens into one glTF in world coordinates; and
 ;; where a tool's sky comes from.
 (define-library (snail shell graphics scene)
-  (export SceneNode
-          ModelNode
-          GroupNode
+  (export Scene-Node
+          Model-Node
+          Group-Node
           scene-geometry
-          SkySource
-          BakedSky
+          Sky-Source
+          Baked-Sky
           Panorama)
   (import
    (snail core base)
@@ -17,15 +17,15 @@
    (only (snail shell graphics animation) unit-matrix matrix-product))
   (begin
     ;; glTF supplies geometry and materials. A group's local transform places its children.
-    (enum SceneNode
-      (ModelNode ((asset String)))
-      (GroupNode ((transform Mat4x4f) (children (List SceneNode))))
+    (enum Scene-Node
+      (Model-Node ((asset String)))
+      (Group-Node ((transform Mat4x4f) (children (List Scene-Node))))
       (deriving Serialize Deserialize))
 
-    (define (placements (node SceneNode) (world Mat4x4f)) (→ (List (Pair String Mat4x4f)))
+    (define (placements (node Scene-Node) (world Mat4x4f)) (→ (List (Pair String Mat4x4f)))
       (match node
-        ((ModelNode asset) (list (new Pair (first asset) (second world))))
-        ((GroupNode local children)
+        ((Model-Node asset) (list (new Pair (first asset) (second world))))
+        ((Group-Node local children)
          (let ((parent (matrix-product world local)))
            (concatenate (map (lambda (child) (placements child parent)) children))))))
     (define (columns (m Mat4x4f)) (→ (List F64))
@@ -33,9 +33,9 @@
                           (map f32->f64 (list (● v x) (● v y) (● v z) (● v w))))
                         (list (● m x) (● m y) (● m z) (● m w)))))
     ;; Read each referenced asset once. Repeated placements share its buffers and materials.
-    (define (scene-geometry (node SceneNode) (load (Fn String → Gltf))) (→ Gltf)
+    (define (scene-geometry (node Scene-Node) (load (Fn String → Gltf))) (→ Gltf)
       (match node
-        ((ModelNode path) (load path))
+        ((Model-Node path) (load path))
         (_
          (let* ((items (placements node unit-matrix))
                 (assets (delete-duplicates string=? (map (lambda (p) (● p first)) items)))
@@ -53,7 +53,7 @@
                              assets)))
            (match models ((Nil) (unreadable "the scene has no models"))
                   ((Cons first rest) (fold-left append-gltf first rest)))))))
-    (enum SkySource
-      (BakedSky ((period I64)))
+    (enum Sky-Source
+      (Baked-Sky ((period I64)))
       (Panorama ((file String)))
       (deriving Serialize Deserialize))))

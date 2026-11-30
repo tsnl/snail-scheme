@@ -33,9 +33,9 @@
 
 (define (source-text (source Source)) (→ String)
   (match source
-    ((FileSource path) path)
-    ((DataSource bytes) (string-append "data " (bytes-text bytes)))
-    ((ViewSource buffer offset length)
+    ((File-Source path) path)
+    ((Data-Source bytes) (string-append "data " (bytes-text bytes)))
+    ((View-Source buffer offset length)
      (string-join (map show (list buffer offset length)) " "))))
 
 (define (bytes-text (bytes Bytes)) (→ String)
@@ -93,7 +93,7 @@
                     (● gltf buffers))
                ", "))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (match (read (string->utf8 scene))
     ((Ok gltf)
      (unless (let ((m (list-ref (● gltf materials) 0)))

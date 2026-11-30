@@ -15,13 +15,13 @@
                      (list (list "snail" "core" "base"))
                      (list (form "define"
                                  (list (form "pixel" (Nil))
-                                       (form "→" (list (SymbolSyntax "Bytes")))
-                                       (BytesSyntax
+                                       (form "→" (list (Symbol-Syntax "Bytes")))
+                                       (Bytes-Syntax
                                         (read-resource resources (link-file "data/pixel.png")))))
                            (form "define"
                                  (list (form "greeting-length" (Nil))
-                                       (form "→" (list (SymbolSyntax "I64")))
-                                       (IntegerSyntax
+                                       (form "→" (list (Symbol-Syntax "I64")))
+                                       (Integer-Syntax
                                         (array-length
                                          (read-resource resources
                                                         (link-file "data/greeting.txt"))))))))))

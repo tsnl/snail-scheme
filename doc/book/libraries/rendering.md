@@ -1,6 +1,6 @@
 # Rasterized graphics
 
-Games and tools draw with `(snail shell graphics renderer)`: a renderer makes resources, each under a name, disposes of them when told, and draws one `RendererFrame` at a time, which names them. Every draw is of instances of a mesh, each placed by its bones and shown by a material frame. A renderer made with an output port records each resource, disposal and frame, which `replay!` makes and draws again. The libraries below make what it draws and finish its frames. [Forward rendering and recording](../graphics/rasterizer.md).
+Games and tools draw with `(snail shell graphics renderer)`: a renderer makes resources, each under a name, disposes of them when told, and draws one `Renderer-Frame` at a time, which names them. Every draw is of instances of a mesh, each placed by its bones and shown by a material frame. A renderer made with an output port records each resource, disposal and frame, which `replay!` makes and draws again. The libraries below make what it draws and finish its frames. [Forward rendering and recording](../graphics/rasterizer.md).
 
 ## `(snail shell graphics atlas)`
 
@@ -59,7 +59,7 @@ was asked for.
 
 ## `(snail shell graphics raster)`
 
-What every rasterizing pass shares: a `Camera3D`, its view-projection and
+What every rasterizing pass shares: a `Camera-3D`, its view-projection and
 its inverse in closed form for a `Pinhole` or `Parallel` lens, and `Plane`,
 a texture with the view passes draw to and read.
 

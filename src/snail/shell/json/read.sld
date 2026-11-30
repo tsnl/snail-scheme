@@ -42,7 +42,7 @@
 
     (define (json-member (value Json) (name String)) (→ (Option Json))
       (match value
-        ((JsonObject members) (assoc-ref members name))
+        ((Json-Object members) (assoc-ref members name))
         (_ (None))))
 
     ;; ---- Values ----
@@ -60,9 +60,9 @@
       (cond ((at? chars index #\{) (read-members chars (skip-space chars (+ index 1)) (Nil)))
             ((at? chars index #\[) (read-items chars (skip-space chars (+ index 1)) (Nil)))
             ((at? chars index #\") (read-string-value chars (+ index 1)))
-            ((at? chars index #\t) (read-word chars index "true" (JsonBool #t)))
-            ((at? chars index #\f) (read-word chars index "false" (JsonBool #f)))
-            ((at? chars index #\n) (read-word chars index "null" (JsonNull)))
+            ((at? chars index #\t) (read-word chars index "true" (Json-Bool #t)))
+            ((at? chars index #\f) (read-word chars index "false" (Json-Bool #f)))
+            ((at? chars index #\n) (read-word chars index "null" (Json-Null)))
             (else (read-number chars index))))
 
     (define (read-word (chars (Array Char)) (index I64) (word String) (value Json))
@@ -81,7 +81,7 @@
         (if (any? (lambda (char) (at? chars end char)) (list #\. #\e #\E))
             (read-float chars index)
             (match (string->i64 (array->string (subarray chars index end)))
-              ((Some number) (Some (new Pair (first (JsonInteger number)) (second end))))
+              ((Some number) (Some (new Pair (first (Json-Integer number)) (second end))))
               ((None) (None))))))
 
     ;; The digits as one integer, with the fraction's length and the
@@ -99,7 +99,7 @@
           ((Some (Pair power end))
            (let ((magnitude (scaled (i64->f64 (● fraction digits)) (+ (● fraction scale) power))))
              (Some (new Pair
-                     (first (JsonNumber (if negative (- 0.0 magnitude) magnitude)))
+                     (first (Json-Number (if negative (- 0.0 magnitude) magnitude)))
                      (second end)))))
           ((None) (None)))))
 
@@ -159,13 +159,13 @@
     (define (read-items (chars (Array Char)) (index I64) (items (List Json)))
       (→ (Option (Pair Json I64)))
       (if (and (null? items) (at? chars index #\]))
-          (Some (new Pair (first (JsonArray (Nil))) (second (+ index 1))))
+          (Some (new Pair (first (Json-Array (Nil))) (second (+ index 1))))
           (match (read-value chars index)
             ((Some (Pair item end))
              (let ((next (skip-space chars end)) (items (Cons item items)))
                (cond ((at? chars next #\,) (read-items chars (skip-space chars (+ next 1)) items))
                      ((at? chars next #\])
-                      (Some (new Pair (first (JsonArray (reverse items))) (second (+ next 1)))))
+                      (Some (new Pair (first (Json-Array (reverse items))) (second (+ next 1)))))
                      (else (None)))))
             ((None) (None)))))
 
@@ -174,14 +174,14 @@
     (define (read-members (chars (Array Char)) (index I64) (members (List (Pair String Json))))
       (→ (Option (Pair Json I64)))
       (if (and (null? members) (at? chars index #\}))
-          (Some (new Pair (first (JsonObject (Nil))) (second (+ index 1))))
+          (Some (new Pair (first (Json-Object (Nil))) (second (+ index 1))))
           (match (read-member chars index)
             ((Some (Pair member end))
              (let ((next (skip-space chars end)) (members (Cons member members)))
                (cond
                 ((at? chars next #\,) (read-members chars (skip-space chars (+ next 1)) members))
                 ((at? chars next #\})
-                 (Some (new Pair (first (JsonObject (reverse members))) (second (+ next 1)))))
+                 (Some (new Pair (first (Json-Object (reverse members))) (second (+ next 1)))))
                 (else (None)))))
             ((None) (None)))))
 
@@ -204,7 +204,7 @@
 
     (define (read-string-value (chars (Array Char)) (index I64)) (→ (Option (Pair Json I64)))
       (match (read-string chars index (Nil))
-        ((Some (Pair text end)) (Some (new Pair (first (JsonString text)) (second end))))
+        ((Some (Pair text end)) (Some (new Pair (first (Json-String text)) (second end))))
         ((None) (None))))
 
     ;; A string's text after its opening quote, and the index after its

@@ -12,7 +12,7 @@
 (define (current) (→ (Prompt I64 I64))
   (● holder prompt))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (let ((first (current)))
     (display out
              (with-prompt first

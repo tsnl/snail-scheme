@@ -6,7 +6,7 @@
 
 (define (s) (→ String) "hello")
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (define a (make-array 3 0))
 
   (display out (array-ref (v) 3))

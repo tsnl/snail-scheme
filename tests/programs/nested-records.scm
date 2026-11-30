@@ -71,7 +71,7 @@
 (define (build) (→ Segment)
   (new Segment (from (new Point (x (ask)) (y 0))) (to (new Point (x 0) (y (ask)))) (label "asked")))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
 
   ;; Nested construction, a chain of accessors, and a nested pattern.
   (let ((segment (new Segment

@@ -1,6 +1,6 @@
 # The forward renderer
 
-Willowbank, The Last Mile, Siegework, the glTF viewer, offline stills and the white furnace draw with one forward renderer, `(snail shell graphics renderer)`. A renderer makes the resources its frames draw, each made whole and never changed: meshes, sets of lights, directional lights and skies under names, and the palettes meshes draw with. Each frame is one `RendererFrame` value naming them, and the renderer keeps nothing of it. All application drawing is written in Snail Scheme.
+Willowbank, The Last Mile, Siegework, the glTF viewer, offline stills and the white furnace draw with one forward renderer, `(snail shell graphics renderer)`. A renderer makes the resources its frames draw, each made whole and never changed: meshes, sets of lights, directional lights and skies under names, and the palettes meshes draw with. Each frame is one `Renderer-Frame` value naming them, and the renderer keeps nothing of it. All application drawing is written in Snail Scheme.
 
 ## A frame
 
@@ -37,13 +37,13 @@ Render an asset locally with `./snail-scheme run --target node tools/render.scm 
 
 ## Record and replay a scene
 
-In `(snail shell graphics scene)`, a `ModelNode` references a glTF and a `GroupNode` places its children under a local transform. Each model brings its own geometry and materials. Repeated references share the source buffers and material images. `scene-geometry` produces the authored world coordinates. The viewer and offline tool enlarge a scene smaller than one unit as a whole when loading it for inspection. For example, a village scene can place two instances of the same tree beside a house.
+In `(snail shell graphics scene)`, a `Model-Node` references a glTF and a `Group-Node` places its children under a local transform. Each model brings its own geometry and materials. Repeated references share the source buffers and material images. `scene-geometry` produces the authored world coordinates. The viewer and offline tool enlarge a scene smaller than one unit as a whole when loading it for inspection. For example, a village scene can place two instances of the same tree beside a house.
 
 ```scheme
-(GroupNode unit-matrix
-  (list (ModelNode "house.glb")
-        (GroupNode tree-by-gate (list (ModelNode "oak.glb")))
-        (GroupNode tree-by-road (list (ModelNode "oak.glb")))))
+(Group-Node unit-matrix
+  (list (Model-Node "house.glb")
+        (Group-Node tree-by-gate (list (Model-Node "oak.glb")))
+        (Group-Node tree-by-road (list (Model-Node "oak.glb")))))
 ```
 
 A renderer keeps the pipelines, the geometry unpacker and the compositor of its device, and makes the resources its frames draw. Each is made under a name, but for a palette, whose handle meshes are made with:
@@ -64,9 +64,9 @@ Resources are made whole and never change: the one write a resource ever sees is
   (release-renderer! r))                  ; the sun and the sky go with it
 ```
 
-`render!` draws a `RendererFrame`: the camera, size, MSAA samples, exposure and tone curve; the sky; the directional lights shining, each named with its direction and irradiance, the one casting shadows the key light; the shading and the cascade to inspect; the light sets placed, each with its transform; and the draws, each a mesh by name with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. The renderer keeps every live palette's material frames in one frame table and every live skin's influences in one buffer, laid out again when a palette or a skinned mesh is made or disposed of, and each mesh holds its slots: its bound materials, each holding where its frames' span starts in the frame table, and where its skin's span starts in the influences. A frame's draw looks its name up once on the CPU; the GPU reads only indices and spans. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
+`render!` draws a `Renderer-Frame`: the camera, size, MSAA samples, exposure and tone curve; the sky; the directional lights shining, each named with its direction and irradiance, the one casting shadows the key light; the shading and the cascade to inspect; the light sets placed, each with its transform; and the draws, each a mesh by name with its instances' bones and frame IDs. The result is a texture. `present-render!` also composites it to a surface in the same submission. The renderer checks each draw: k·n bones, and frame IDs every material of the mesh has. The renderer keeps every live palette's material frames in one frame table and every live skin's influences in one buffer, laid out again when a palette or a skinned mesh is made or disposed of, and each mesh holds its slots: its bound materials, each holding where its frames' span starts in the frame table, and where its skin's span starts in the influences. A frame's draw looks its name up once on the CPU; the GPU reads only indices and spans. This arrangement follows the resource and scene managers in [tsnl/graphics](https://github.com/tsnl/graphics/blob/a7ab5c8862c492aac37ce4953d154091d1fbe886/src/lib.rs#L42-L49).
 
-A renderer made with an `OutputPort` records what it makes, as what each resource was made from, each disposal, and each frame it draws (`(snail shell graphics recording)`). A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. `replay!` draws a recording again from any `InputPort` on another device, with a renderer that has made nothing yet: it makes and disposes of each resource as the recording did, under the same IDs, and draws each frame.
+A renderer made with an `Output-Port` records what it makes, as what each resource was made from, each disposal, and each frame it draws (`(snail shell graphics recording)`). A file, an in-memory writer and the browser download adapter all use the port interface from `(snail core io)`. `replay!` draws a recording again from any `Input-Port` on another device, with a renderer that has made nothing yet: it makes and disposes of each resource as the recording did, under the same IDs, and draws each frame.
 
 Open the viewer, Willowbank, The Last Mile, Siegework or the furnace with `?trace=1`. Click **Download renderer.jsonl** to take the recording so far. A recording keeps every resource's source in memory. Recording stays disabled on the usual URL. The same API works offline.
 

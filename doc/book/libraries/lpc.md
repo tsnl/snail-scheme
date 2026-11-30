@@ -25,7 +25,7 @@ spritebooks.
 ## `(lpc catalog)`
 
 What the packs draw, and where: the adult `Build`s and `Head`s, `Skin`s,
-`HairStyle`s and `HairColor`s, and `Garment`s in their `Dye`s, each named as
+`Hair-Style`s and `Hair-Color`s, and `Garment`s in their `Dye`s, each named as
 the pack's files name it. For each layer the catalog gives the file and
 region holding its walking rows and the color swaps that recolor it
 (`body-sheet`, `head-sheet`, `hair-sheet`, `garment-sheet`), and which

@@ -31,8 +31,8 @@ scheduler](../runtimes/scheduling.md) describe the model in full.
 
 `Files`, a capability for whole-file reads that wait as a task while other
 tasks run, made by `host-files` on Node. `((● files read-file) path limit)`
-reads at most `limit` bytes, up to 16 MiB, and fails as a `FileError`:
-`Unavailable`, `InvalidInput`, `TooLarge`, `NotFound`, `PermissionDenied`
+reads at most `limit` bytes, up to 16 MiB, and fails as a `File-Error`:
+`Unavailable`, `Invalid-Input`, `Too-Large`, `Not-Found`, `Permission-Denied`
 or `Failed`. Neither the read nor its result promises a snapshot of the
 disk. Node does the read with its asynchronous file system
 (`host/native/async-files.mjs`)
@@ -60,7 +60,7 @@ that its file ships ([linked files](../snail-scheme/types.md#linked-files)).
 
 ## `(snail shell static-resource)`
 
-`fetch-catalog` takes a `Fetch` and a catalog URL and returns a `Result` containing named `StaticFile` records. Pass the same URL and the desired files to `acquire-files` with the browser’s `StaticResources` capability. It returns a table of verified bytes by name or an error identifying the failed file. A progress callback receives `StaticProgress` with `downloaded`, `cached` and `total` byte counts. The first two add up to the completed portion. The total counts each distinct digest once and uses uncompressed byte lengths, including when HTTP omits Content-Length.
+`fetch-catalog` takes a `Fetch` and a catalog URL and returns a `Result` containing named `Static-File` records. Pass the same URL and the desired files to `acquire-files` with the browser’s `Static-Resources` capability. It returns a table of verified bytes by name or an error identifying the failed file. A progress callback receives `Static-Progress` with `downloaded`, `cached` and `total` byte counts. The first two add up to the completed portion. The total counts each distinct digest once and uses uncompressed byte lengths, including when HTTP omits Content-Length.
 
 ```scheme
 (match (fetch-catalog fetch "resources.json")
@@ -99,7 +99,7 @@ the same name; Chez never sees `src/`.
 
 TCP and UDP as the capabilities `Tcp` and `Udp`, made by `host-tcp` and
 `host-udp`: listen, accept, connect, read, write and finish a `Connection`,
-and bind, send and receive `Datagram`s on a `UdpSocket`. An `Endpoint` is
+and bind, send and receive `Datagram`s on a `Udp-Socket`. An `Endpoint` is
 parsed once, by `endpoint`; the type is exported without its constructor,
 so holding one is evidence that its address is IPv4 and its port in range,
 and nothing checks either again ([native networking](../runtimes/networking.md)).
@@ -113,7 +113,7 @@ A deliberately bounded subset of HTTP/1.1: ASCII heads, origin-form targets,
 that end when the connection closes. `parse-request-head` and
 `parse-target` read a request, `encode-response` and `encode-stream-head`
 write the answer, and `head-limit` and `body-limit` bound what is read; an
-`HttpError` says why a request was refused
+`Http-Error` says why a request was refused
 ([HTTP protocol](../snail-scheme/http.md)).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/http.sld)
@@ -147,7 +147,7 @@ fetch)`'s.
 ## `(snail shell web zip)`
 
 Zip archives on the web, read a member at a time and kept in the machine's
-cache, for the recipes of generated libraries. A `WebZip` names an archive
+cache, for the recipes of generated libraries. A `Web-Zip` names an archive
 by its URL and pins it by the SHA-256 of its end: its directory and the
 records after it, which give every member's name, length, CRC-32 and
 place. `zip-members` answers, for each member whose name a predicate

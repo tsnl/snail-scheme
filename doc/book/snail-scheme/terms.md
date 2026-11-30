@@ -20,7 +20,7 @@ Import sets may use `only`, `except`, `prefix` and `rename`.
 (define (fibonacci (n I64)) (→ I64)
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (show (fibonacci 30))))
 ```
 
@@ -38,12 +38,12 @@ value is the library's `define-library` form, as a `Syntax` from
   (library-syntax (list "sample" "table")
                   (list "squares")
                   (list (list "snail" "core" "base"))
-                  (list (form "define" (list (SymbolSyntax "squares")
-                                             (form "list" (map (lambda (i) (IntegerSyntax (* i i))) (iota 6))))))))
+                  (list (form "define" (list (Symbol-Syntax "squares")
+                                             (form "list" (map (lambda (i) (Integer-Syntax (* i i))) (iota 6))))))))
 ```
 
 The program writes the syntax as bytes that the compiler decodes, so no text
-is printed or parsed in between, and a `BytesSyntax` reaches the compiler
+is printed or parsed in between, and a `Bytes-Syntax` reaches the compiler
 as the bytes it holds. Construct syntax explicitly with `(snail shell syntax)`.
 Every generated form is located at the recipe.
 
@@ -52,6 +52,19 @@ library uses: `(link-file "data/table.txt")` declares a packaged resource,
 and `read-resource` reads its bytes when the producer runs. A producer can emit
 those bytes as a byte literal in its generated library.
 `tests/programs/src/sample/blob.sld` demonstrates this flow.
+
+## Names
+
+Names are kebab-case. A type, record, enum case or class is
+Upper-Kebab-Case, each word capitalized: `Output-Port`, `Not-Found`,
+`Camera-3D`. Everything else, values, functions, fields, macros and
+libraries, is lower-kebab-case: `write-line`, `scene-time`,
+`(snail shell graphics raster)`. A record's derived names join the two:
+`Camera-3D-scene-time-set`. Nothing checks the convention; only the
+highlighter (`(snail shell highlight)`) reads a capital letter, as a type's.
+WGSL keeps its own spelling: a struct derived with `Pod` drops
+its record's hyphens, `Splat-Camera` as `SplatCamera`, and a field's
+hyphens become underscores.
 
 ## Forms
 

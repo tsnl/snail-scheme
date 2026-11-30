@@ -26,7 +26,7 @@
   (import
    (snail core base)
    (only (snail shell resource) Resource Resources read-resource)
-   (only (snail shell gpu) Gpu Image TextureObject)
+   (only (snail shell gpu) Gpu Image Texture-Object)
    (snail shell graphics colmap)
    (only (apps train trainer) Scene make-scene Options))
   (begin
@@ -106,7 +106,7 @@
              (points (parsed (read-points (sparse "points3D.bin"))))
              (first (dataset-photograph gpu dataset (list-ref images 0)))
              (held? (lambda (k) (= (remainder k 8) 0))))
-        ((● gpu destroy) (TextureObject (● first texture)))
+        ((● gpu destroy) (Texture-Object (● first texture)))
         (make-scene (camera-sized camera (i32->i64 (● first width)) (i32->i64 (● first height)))
                     (filter-indexed (lambda (k) (not (held? k))) images)
                     (filter-indexed held? images)
@@ -122,7 +122,7 @@
            (filter (lambda (pair) (keep (● pair first))) (zip (iota (length items)) items))))
 
     ;; An image's photograph, read and decoded onto the device.
-    (define (dataset-photograph (gpu Gpu) (dataset Dataset) (image ColmapImage)) (→ Image)
+    (define (dataset-photograph (gpu Gpu) (dataset Dataset) (image Colmap-Image)) (→ Image)
       (let ((path (string-append (● dataset photographs) "/" (● image name))))
         (match ((● gpu decode-image) ((● dataset read) path))
           ((Some photo) photo)

@@ -27,7 +27,7 @@
 (define (identity (n I64)) (→ I64) n)
 (define alias identity)
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out (show (● counter value)))
   (write-line out (show total))
   (write-line out (show total))

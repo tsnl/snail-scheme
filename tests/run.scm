@@ -29,7 +29,7 @@
   ((root String)
    (fs Fs)
    (processes Processes)
-   (out OutputPort)))
+   (out Output-Port)))
 
 ;; What a command printed and how it ended: its exit status, or -1 when a
 ;; signal ended it.
@@ -74,7 +74,7 @@
            ((Ok text) text)
            ((Err _) "<output that is not UTF-8>"))))))
 
-(define (exit-status (exit (Result Exit ProcessError))) (→ I64)
+(define (exit-status (exit (Result Exit Process-Error))) (→ I64)
   (match exit
     ((Ok (Exited code)) (i32->i64 code))
     (_ -1)))
@@ -446,7 +446,7 @@
       (unless (= (● work passed) (length cases))
         (panic summary)))))
 
-(define (main (arguments Arguments) (fs Fs) (processes Processes) (out OutputPort)) (→ Unit)
+(define (main (arguments Arguments) (fs Fs) (processes Processes) (out Output-Port)) (→ Unit)
   (match (command-line arguments)
     ((Cons _ (Cons root selected))
      (run! (new Suite (root root) (fs fs) (processes processes) (out out)) selected))

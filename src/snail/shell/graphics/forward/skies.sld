@@ -17,10 +17,10 @@
                     (library-syntax (list "snail" "shell" "graphics" "forward" "skies") names
                                     (list (list "snail" "core" "base"))
                                     (map
-                                     (lambda (kv) (form "define" (list (SymbolSyntax (● kv first))
+                                     (lambda (kv) (form "define" (list (Symbol-Syntax (● kv first))
                                                                        (form "→"
-                                                                             (list (SymbolSyntax
+                                                                             (list (Symbol-Syntax
                                                                                     "Bytes")))
-                                                                       (BytesSyntax
+                                                                       (Bytes-Syntax
                                                                         (● kv second)))))
                                      (zip names values)))))

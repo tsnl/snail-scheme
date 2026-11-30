@@ -6,7 +6,7 @@
 
 (define (asset) (→ Resource) (link-file "linked-resource.txt"))
 
-(define (main (resources Resources) (out OutputPort)) (→ Unit)
+(define (main (resources Resources) (out Output-Port)) (→ Unit)
   (write-line out "before")
   (let ((bytes (read-resource resources (asset))))
     (display out (array-length bytes)) (newline out)

@@ -12,7 +12,7 @@
    (label String))
   (deriving Serialize Deserialize))
 
-(define (main (out OutputPort)) (→ Unit)
+(define (main (out Output-Port)) (→ Unit)
   (write-line out "decoding")
   (match (ann (deserialize (serialize (new Old (count 3)))) New)
     ((New count label) (write-line out label)))

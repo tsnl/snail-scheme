@@ -37,9 +37,9 @@ bytes directly, so a producer need not print and reparse a source string.
                   (list "squares")
                   (list (list "snail" "core" "base"))
                   (list (form "define"
-                              (list (SymbolSyntax "squares")
+                              (list (Symbol-Syntax "squares")
                                     (form "list"
-                                          (map (lambda (i) (IntegerSyntax (* i i)))
+                                          (map (lambda (i) (Integer-Syntax (* i i)))
                                                (iota 6))))))))
 ```
 
@@ -94,10 +94,10 @@ a dataset's recipe is one call of it
 (generate-library (datasets mipnerf360 bicycle)
                   (import
                    (snail core base)
-                   (only (snail core io) Fs ProcessEnvironment)
+                   (only (snail core io) Fs Process-Environment)
                    (only (snail shell web) Web)
                    (datasets mipnerf360))
-                  (lambda ((fs Fs) (web Web) (environment ProcessEnvironment))
+                  (lambda ((fs Fs) (web Web) (environment Process-Environment))
                     (scene-library fs web environment
                                    (list "datasets" "mipnerf360" "bicycle")
                                    "bicycle"

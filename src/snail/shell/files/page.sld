@@ -1,4 +1,4 @@
-;; The page's file pickers and drops as a `FilePicker`:
+;; The page's file pickers and drops as a `File-Picker`:
 ;; `page-file-picker` binds each operation to the browser host
 ;; (host/browser/files.mjs).
 (define-library (snail shell files page)
@@ -6,7 +6,7 @@
    page-file-picker)
   (import
    (snail core base)
-   (only (snail core io) Host OutputPort)
+   (only (snail core io) Host Output-Port)
    (snail shell utf8)
    (prefix (snail runtime browser files) host-)
    (snail shell files))
@@ -14,16 +14,16 @@
 
     ;; ---- Handling ----
 
-    (define (page-file-picker (host Host)) (→ FilePicker)
-      (new FilePicker
+    (define (page-file-picker (host Host)) (→ File-Picker)
+      (new File-Picker
         (open-picker (lambda (choice)
                        (host-open-picker (match choice
-                                           ((SomeFiles) 0)
+                                           ((Some-Files) 0)
                                            ((Folder) 1)))))
         (chosen-files page-chosen)
         (download-text (lambda (name)
                          (let ((id (host-open-download (string->utf8 name))))
-                           (new OutputPort
+                           (new Output-Port
                              (write-string
                               (lambda (text) (host-write-download id (string->utf8 text))))))))))
 

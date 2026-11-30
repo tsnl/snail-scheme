@@ -5,7 +5,7 @@
           read-terrain
           ground-height
           ground-slope
-          SolidColumn nearby-columns
+          Solid-Column nearby-columns
           nearby-solids
           fold-solid-spans
           collect-footprint)
@@ -135,7 +135,7 @@
     ;; GRD2 adds the number of collision strips per metre and a signed top
     ;; height to each span. GRD1 obstacles extend vertically. Road surfaces
     ;; and sidewalks belong solely to the ground mesh and never block a sweep.
-    (record SolidColumn
+    (record Solid-Column
       ((base Footprint)
        (top F64)))
     (define (scan (g Terrain) (row I64) (low F64) (high F64) (acc A)
@@ -176,9 +176,9 @@
                                             reach
                                             initial
                                             (lambda (out x r z end top) (visit out x r z end))))
-    (define (nearby-columns (g Terrain) (p XZ) (reach F64)) (→ (List SolidColumn))
+    (define (nearby-columns (g Terrain) (p XZ) (reach F64)) (→ (List Solid-Column))
       (fold-columns g p reach (Nil) (lambda (out x r z end top)
-                                      (Cons (new SolidColumn
+                                      (Cons (new Solid-Column
                                               (base (new Footprint
                                                       (west x)
                                                       (east r)

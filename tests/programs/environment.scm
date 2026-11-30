@@ -3,14 +3,14 @@
  (snail core io))
 
 ;; The environment and the working directory, read through the
-;; `ProcessEnvironment` main asks for. The suite runs with PATH set; the host's
+;; `Process-Environment` main asks for. The suite runs with PATH set; the host's
 ;; own channel for the working directory is hidden.
-(define (set? (environment ProcessEnvironment) (name String)) (→ String)
+(define (set? (environment Process-Environment) (name String)) (→ String)
   (match ((● environment variable) name)
     ((Some value) (if (string=? value "") "set, empty" "set"))
     ((None) "unset")))
 
-(define (main (environment ProcessEnvironment) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (environment Process-Environment) (fs Fs) (out Output-Port)) (→ Unit)
   (write-line out (string-append "PATH: " (set? environment "PATH")))
   (write-line out (string-append "SNAIL_CWD: " (set? environment "SNAIL_CWD")))
   (write-line out

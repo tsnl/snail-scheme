@@ -1,11 +1,11 @@
-;; A document engine over the shared page lifecycle. An InterfaceHandler
+;; A document engine over the shared page lifecycle. An Interface-Handler
 ;; describes pure model transitions and commands; `run-interface` makes
 ;; the page's document and fetch, runs the ordinary UI loop over them, and
 ;; hands them to each command.
 (define-library (snail shell ui page)
   (export
    Command
-   InterfaceHandler
+   Interface-Handler
    run-interface)
   (import
    (snail core base)
@@ -27,7 +27,7 @@
     ;; starts, which a script hands to `run-interface` as its last
     ;; statement.
 
-    (record (InterfaceHandler Model Message)
+    (record (Interface-Handler Model Message)
       ((initialize (Fn I32 → Model))
        (update (Fn Model Message → (Pair Model (List (Command Message)))))
        (view (Fn Model → (Html Message)))
@@ -43,8 +43,8 @@
              (dom Dom)
              (fetch Fetch)
              (events Events)
-             (storage PageStorage)
-             (interface (InterfaceHandler Model Message)))
+             (storage Page-Storage)
+             (interface (Interface-Handler Model Message)))
       (→ Unit)
       (∀ (Model Message))
       (run-page events storage (lambda () ((● interface initialize) ((● events random-seed))))
@@ -60,7 +60,7 @@
              (dom Dom)
              (fetch Fetch)
              (events Events)
-             (interface (InterfaceHandler Model Message))
+             (interface (Interface-Handler Model Message))
              (model Model)
              (save (Fn Model → Unit)))
       (→ Unit)

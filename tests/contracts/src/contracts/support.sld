@@ -40,12 +40,12 @@
       ((root String)
        (fs Fs)
        (processes Processes)
-       (environment ProcessEnvironment)))
+       (environment Process-Environment)))
 
     (define (context (arguments Arguments)
                      (fs Fs)
                      (processes Processes)
-                     (environment ProcessEnvironment))
+                     (environment Process-Environment))
       (→ Context)
       (match (command-line arguments)
         ((Cons _ (Cons root _))
@@ -117,7 +117,7 @@
         ((Ok text) text)
         ((Err _) "<output that is not UTF-8>")))
 
-    (define (exit-status (exit (Result Exit ProcessError))) (→ I64)
+    (define (exit-status (exit (Result Exit Process-Error))) (→ I64)
       (match exit
         ((Ok (Exited code)) (i32->i64 code))
         (_ -1)))
