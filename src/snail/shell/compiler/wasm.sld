@@ -2782,77 +2782,44 @@
     (define (wat->text (wat Wat)) (→ String)
       (string-concatenate (reverse (write-wat wat (Nil)))))
 
-    ;; ---- Type groups ----
+    ;; ---- Type group ----
 
-    ;; Two modules share a GC type only when both declare it in identical
-    ;; recursion groups, so a module puts each type in the smallest group it
-    ;; can: the types that refer to one another. That group is closed under
-    ;; references, so every module that uses one of its types declares all
-    ;; of them; listed by name, and after the groups they refer to, they are
-    ;; declared the same way everywhere. Cases of one enum with the same
-    ;; fields may share a type, since a match tests the tag before it casts.
-    ;; Types are numbered in the order of their names.
+    ;; A module's types refer to one another freely, so they are declared as
+    ;; one recursion group. No other module declares them: a build fuses
+    ;; the whole program into one module, and the host holds its values
+    ;; without opening them. A supertype precedes its subtypes, as Wasm
+    ;; requires; otherwise the types are listed by name, so the text is the
+    ;; same whichever order they were registered in.
 
-    (define (type-groups (definitions (List Wat))) (→ (List Wat))
+    (define (type-group (definitions (List Wat))) (→ (List Wat))
       (let* ((named (fold-left (lambda (table definition)
                                  (table-set table (type-definition-name definition) definition))
                                (empty-table) definitions))
-             (names (list->array (list-sort string<? (map type-definition-name definitions))))
-             (numbers
-              (fold-left (lambda (table index) (table-set table (array-ref names index) index))
-                         (empty-table)
-                         (iota (array-length names)))))
-        (map (lambda (component)
-               (group-wat named (map (lambda (index) (array-ref names index)) component)))
-             (strong-components
-              (array-map (lambda (name) (type-edges named numbers name)) names)))))
+             (depths (map (lambda (definition)
+                            (new Pair
+                              (first (super-depth named (type-definition-name definition)))
+                              (second definition)))
+                          definitions)))
+        (if (null? definitions)
+            (Nil)
+            (list (wat* "rec" (map (lambda (entry) (● entry second))
+                                   (list-sort supertype-first? depths)))))))
+
+    (define (supertype-first? (a (Pair I64 Wat)) (b (Pair I64 Wat))) (→ Bool)
+      (if (= (● a first) (● b first))
+          (string<? (type-definition-name (● a second)) (type-definition-name (● b second)))
+          (< (● a first) (● b first))))
 
     (define (type-definition-name (definition Wat)) (→ String)
       (match definition
         ((Node (Cons _ (Cons (Word name) _))) name)
         (_ (panic "internal error: not a type definition"))))
 
-    ;; The numbers of the types a definition refers to, in the order of
-    ;; their names: its fields, parameters, results and supertype.
-
-    (define (type-edges (named (Table Wat)) (numbers (Table I64)) (name String)) (→ (List I64))
-      (map (lambda (word) (table-number numbers word))
-           (list-sort string<? (delete-duplicates string=?
-                                                  (filter (lambda (word)
-                                                            (and (not (string=? word name))
-                                                                 (table-contains? numbers word)))
-                                                          (wat-words
-                                                           (table-ref-or-wat named name)))))))
-
-    (define (table-number (table (Table I64)) (key String)) (→ I64)
-      (match (table-ref table key)
-        ((Some number) number)
-        ((None) (panic "internal error: unknown type"))))
-
-    (define (table-ref-or-wat (table (Table Wat)) (key String)) (→ Wat)
-      (match (table-ref table key)
-        ((Some value) value)
-        ((None) (panic "internal error: unknown type"))))
-
-    (define (wat-words (wat Wat)) (→ (List String))
-      (match wat
-        ((Word text) (list text))
-        ((Node items) (concatenate (map wat-words items)))))
-
-    (define (group-wat (named (Table Wat)) (group (List String))) (→ Wat)
-      (match group
-        ((Cons name (Nil)) (table-ref-or-wat named name))
-        (_ (wat* "rec"
-                 (map (lambda (name) (table-ref-or-wat named name))
-                      (list-sort (lambda (a b)
-                                   (let ((left (super-depth named a)) (right (super-depth named b)))
-                                     (if (= left right) (string<? a b) (< left right)))) group))))))
-
-    ;; Recursive field references may point forward, but supertypes must
-    ;; precede their subtypes even inside one recursive group.
+    ;; How many supertypes a type has, which a `sub` names after its
+    ;; `final`.
     (define (super-depth (named (Table Wat)) (name String)) (→ I64)
-      (match (table-ref-or-wat named name)
-        ((Node (Cons (Word "type") (Cons _ (Cons (Node (Cons (Word "sub") parts)) (Nil)))))
+      (match (table-ref named name)
+        ((Some (Node (Cons (Word "type") (Cons _ (Cons (Node (Cons (Word "sub") parts)) (Nil))))))
          (match (find (lambda (part)
                         (match part ((Word name) (table-contains? named name)) (_ #f))) parts)
            ((Some (Word parent)) (+ 1 (super-depth named parent)))
@@ -2902,20 +2869,20 @@
         ((None) (panic "internal error: the entry's start has no definition"))))
 
     ;; The fields in the order Wasm requires: types in their recursion
-    ;; groups, then imports, globals, declared function references, exports,
+    ;; group, then imports, globals, declared function references, exports,
     ;; code and the data segments of byte literals. Every module imports the
     ;; runtime's linear memory, where staged text goes; once linked, the two
     ;; share it.
     ;; Declarations are listed by name, so the text is the same whichever
     ;; order they were emitted in. Only the types constrain their order, and
-    ;; `type-groups` settles it.
+    ;; `type-group` settles it.
 
     (define (module-wat (m Module)) (→ Wat)
       (let ((declared
              (list-sort string<? (delete-duplicates string=? (● m declared)))))
         (wat* "module"
               (concatenate
-               (list (type-groups (reverse (● m types)))
+               (list (type-group (● m types))
                      (Cons (wat "import"
                                 (wat-string "snail.core.support")
                                 (wat-string "memory")

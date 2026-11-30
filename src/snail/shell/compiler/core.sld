@@ -115,8 +115,7 @@
    type-id
    case-type-id
    threading
-   each
-   strong-components)
+   each)
   (import
    (snail core base)
    (snail core table)
@@ -931,111 +930,6 @@
                                   (new Pair (first (Cons value (● done first))) (second state)))))
                              (new Pair (first (Nil)) (second state)) items)))
         (new Pair (first (reverse (● done first))) (second (● done second)))))
-
-    ;; ---- Strongly connected components ----
-
-    ;; Tarjan's algorithm over a graph whose nodes are numbered from 0: node
-    ;; i leads to the nodes in `(array-ref edges i)`. The search starts
-    ;; from each node in turn and follows edges in order. Each component
-    ;; lists its nodes in the order the search reached them, and comes after
-    ;; every component it leads to.
-    ;;
-    ;; The search carries what it has learned and hands it back, so the whole
-    ;; pass is a function of its graph: `index` numbers the nodes as the
-    ;; search reaches them and has no entry until then, `low` is the least
-    ;; number a node leads back to, and `open` holds the nodes on the stack.
-    ;; Nodes are dense small integers, so a key is just the decimal text.
-    (record Search
-      ((edges (Array (List I64)))
-       (index (Table I64))
-       (low (Table I64))
-       (open (Table Bool))
-       (stack (List I64))
-       (count I64)
-       (components (List (List I64)))))
-
-    (define (strong-components (edges (Array (List I64)))) (→ (List (List I64)))
-      (let ((search (fold-left
-                     (lambda (search node) (if (reached? search node) search (visit search node)))
-                     (new Search
-                       (edges edges)
-                       (index (empty-table))
-                       (low (empty-table))
-                       (open (empty-table))
-                       (stack (Nil))
-                       (count 0)
-                       (components (Nil)))
-                     (iota (array-length edges)))))
-        (reverse (● search components))))
-
-    (define (node-key (node I64)) (→ String)
-      (i64->string node))
-
-    (define (reached? (search Search) (node I64)) (→ Bool)
-      (match (table-ref (● search index) (node-key node))
-        ((Some _) #t)
-        ((None) #f)))
-
-    (define (node-index (search Search) (node I64)) (→ I64)
-      (match (table-ref (● search index) (node-key node))
-        ((Some number) number)
-        ((None) (panic "internal error: the search has not reached this node"))))
-
-    (define (node-low (search Search) (node I64)) (→ I64)
-      (match (table-ref (● search low) (node-key node))
-        ((Some number) number)
-        ((None) (panic "internal error: the search has not reached this node"))))
-
-    (define (open? (search Search) (node I64)) (→ Bool)
-      (match (table-ref (● search open) (node-key node))
-        ((Some flag) flag)
-        ((None) #f)))
-
-    ;; Numbers `node`, pushes it, follows its edges, and closes a component
-    ;; when nothing it reached leads back past it.
-
-    (define (visit (search Search) (node I64)) (→ Search)
-      (let* ((number (● search count))
-             (entered (new Search (edges (● search edges))
-                           (index (table-set (● search index) (node-key node) number))
-                           (low (table-set (● search low) (node-key node) number))
-                           (open (table-set (● search open) (node-key node) #t))
-                           (stack (Cons node (● search stack)))
-                           (count (+ number 1))
-                           (components (● search components))))
-             (followed (fold-left (lambda (search next) (follow search node next))
-                                  entered (array-ref (● search edges) node))))
-        (if (= (node-low followed node) number) (pop-component followed node) followed)))
-
-    ;; Lowers `node`'s link through its edge to `next`, visiting `next`
-    ;; first if the search has not reached it.
-
-    (define (follow (search Search) (node I64) (next I64)) (→ Search)
-      (cond ((not (reached? search next))
-             (let ((search (visit search next)))
-               (lower search node (node-low search next))))
-            ((open? search next) (lower search node (node-index search next)))
-            (else search)))
-
-    (define (lower (search Search) (node I64) (number I64)) (→ Search)
-      (Search-low-set search
-                      (table-set (● search low)
-                                 (node-key node)
-                                 (min (node-low search node) number))))
-
-    ;; Pops the stack down to `node`; those nodes are one component.
-
-    (define (pop-component (search Search) (node I64)) (→ Search)
-      (let loop ((search search) (component (Nil)))
-        (match (● search stack)
-          ((Cons top rest)
-           (let ((search (Search-open-set (Search-stack-set search rest)
-                                          (table-set (● search open) (node-key top) #f))))
-             (if (= top node)
-                 (Search-components-set search
-                                        (Cons (Cons top component) (● search components)))
-                 (loop search (Cons top component)))))
-          ((Nil) (panic "internal error: empty search stack")))))
 
     ;; ---- Primitives ----
 
