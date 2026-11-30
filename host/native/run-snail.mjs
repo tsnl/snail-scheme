@@ -9,7 +9,6 @@ import {createUdp} from './udp.mjs';
 import {socketImports} from './socket-imports.mjs';
 import {createProcesses, createTermination} from './process.mjs';
 import {processImports} from './process-imports.mjs';
-import {createAsyncFiles} from './async-files.mjs';
 import {createStreams} from './streams.mjs';
 import {streamImports} from '../browser/streams.mjs';
 import {webImports} from './web-imports.mjs';
@@ -60,9 +59,8 @@ async function run(filename, arguments_) {
     console.error(`snail: ${error instanceof Error ? error.message : String(error)}`);
   };
   const tasks = createTasks(() => program && taskExports(program), {reportError: report});
-  const asyncFiles = createAsyncFiles(tasks), streams = createStreams(() => tasks.live() === 0);
+  const streams = createStreams(() => tasks.live() === 0);
   const host = {'snail.core.streams': streamImports(() => program, () => tasks, streams),
-                'snail.runtime.native.async-files': asyncFiles.imports,
                 'snail.runtime.native.socket': socketImports(() => program, tasks, tcp, udp),
                 'snail.runtime.native.process': processImports(() => program, tasks, processes, termination),
                 'snail.runtime.native.web': webImports(tasks),
@@ -84,7 +82,7 @@ async function run(filename, arguments_) {
   } finally {
     try {
       tasks.close(); termination.close();
-      await Promise.all([tcp.shutdown(), udp.shutdown(), processes.shutdown(), asyncFiles.close(), streams.shutdown()]);
+      await Promise.all([tcp.shutdown(), udp.shutdown(), processes.shutdown(), streams.shutdown()]);
     }
     finally { clearInterval(keepAlive); }
   }

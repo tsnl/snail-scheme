@@ -43,6 +43,7 @@
    Not-Text
    Changed-While-Read
    read-text-file
+   read-binary-file
    write-text-file
    Write-Mode Create-New Replace-Existing Create-Or-Replace
    File-Error
@@ -140,7 +141,7 @@
     (extern host-start-read "snail.core.streams" "start-read" (Fn I64 I32 I32 → Unit))
     (extern host-start-write "snail.core.streams" "start-write" (Fn I64 I32 Bytes → Unit))
     (extern host-start-close "snail.core.streams" "start-close" (Fn I64 I32 → Unit))
-    (extern host-start-read-file "snail.core.streams" "start-read-file" (Fn I64 Bytes → Unit))
+    (extern host-start-read-file "snail.core.streams" "start-read-file" (Fn I64 I32 Bytes → Unit))
     (extern host-start-write-file "snail.core.streams" "start-write-file" (Fn I64 Bytes → Unit))
     (extern host-finish "snail.core.streams" "finish" (Fn I64 → I32))
     (extern host-held-length "snail.core.streams" "held-length" (Fn → I32))
@@ -195,11 +196,14 @@
       (stream-done (stream-answer (lambda (ticket) (host-start-close ticket stream)))))
 
     ;; A whole file is one operation: the host opens, reads or writes, and
-    ;; closes it. A write takes its path and bytes as one, the path's
-    ;; UTF-8 and a NUL, which no path holds, before the bytes.
+    ;; closes it. A read takes at most `limit` bytes, or any number for a
+    ;; limit of -1, and fails EFBIG for a longer file. A write takes its
+    ;; path and bytes as one, the path's UTF-8 and a NUL, which no path
+    ;; holds, before the bytes.
 
-    (define (stream-read-file (path String)) (→ (Result Bytes Io-Error))
-      (match (stream-answer (lambda (ticket) (host-start-read-file ticket (string->utf8 path))))
+    (define (stream-read-file (path String) (limit I32)) (→ (Result Bytes Io-Error))
+      (match (stream-answer (lambda (ticket)
+                              (host-start-read-file ticket limit (string->utf8 path))))
         ((Ok _) (Ok (held-bytes)))
         ((Err error) (Err error))))
 
@@ -500,7 +504,7 @@
         ((Err _) (panic (string-append path " is not UTF-8")))))
 
     (define (read-bytes (fs Fs) (path String)) (→ Bytes)
-      (or-fail (stream-read-file path) path))
+      (or-fail (stream-read-file path -1) path))
 
     (define (write-file (fs Fs) (path String) (text String)) (→ Unit)
       (write-bytes fs path (string->utf8 text)))
@@ -804,6 +808,16 @@
           (else (match (path-result code)
                   ((Ok count) (Ok (reply-text fs count)))
                   ((Err error) (Err (Read-Failed error))))))))
+
+    ;; The bytes of the file at `path`, if it holds at most `limit`. Unlike
+    ;; read-bytes, each failure is a value: an Io-Error with the host's
+    ;; code, ENOENT for a missing file, EFBIG for one past the limit and
+    ;; EINVAL for a negative limit. The task waits while the host reads.
+
+    (define (read-binary-file (fs Fs) (path String) (limit I64)) (→ (Result Bytes Io-Error))
+      (if (< limit 0)
+          (Err (new Io-Error (code "EINVAL") (message "a limit is not negative")))
+          (stream-read-file path (i64->i32 (min limit 2147483647)))))
 
     ;; Writes are whole values, with an explicit policy for the leaf path.
     ;; Create-New refuses every existing leaf, including a dangling symlink.

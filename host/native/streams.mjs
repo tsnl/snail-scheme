@@ -12,10 +12,11 @@
 // carries its code and Node's description of it, without the path, which
 // the program knows.
 
-import {close, closeSync, fstat, open, openSync, read, readFileSync, readSync, write, writeFile, writeFileSync, writeSync} from 'node:fs';
+import {close, closeSync, fstat, fstatSync, open, openSync, read, readFileSync, readSync, write, writeFile, writeFileSync, writeSync} from 'node:fs';
 import {getSystemErrorMessage} from 'node:util';
 
 const badDescriptor = () => Object.assign(new Error('bad file descriptor'), {code: 'EBADF'});
+const tooLarge = () => Object.assign(new Error('the file is larger than the limit'), {code: 'EFBIG'});
 const described = error => typeof error.errno === 'number'
   ? Object.assign(new Error(getSystemErrorMessage(error.errno)), {code: error.code})
   : error;
@@ -50,11 +51,14 @@ async function writeAll(fd, bytes) {
 
 // A whole file, in as few trips to libuv's threads as it takes: its
 // status asked beside the first read, then reads until the size it had,
-// or the end. Nothing waits for the close.
-async function readWhole(path) {
+// or the end. A file past `limit` bytes fails, unless the limit is -1.
+// Nothing waits for the close.
+async function readWhole(path, limit) {
   const fd = await called(open, path, 'r');
+  const over = total => limit >= 0 && total > limit;
   try {
     const [status, first] = await Promise.all([called(fstat, fd), readSome(fd, 65536)]);
+    if (over(status.size) || over(first.length)) throw tooLarge();
     const chunks = [first];
     let total = first.length;
     while (first.length && !(status.isFile() && total >= status.size)) {
@@ -62,9 +66,21 @@ async function readWhole(path) {
       if (!chunk.length) break;
       chunks.push(chunk);
       total += chunk.length;
+      if (over(total)) throw tooLarge();
     }
     return chunks.length === 1 ? first : Buffer.concat(chunks);
   } finally { close(fd, () => {}); }
+}
+
+// The same at once, with the size checked before the bytes are read.
+function readWholeNow(path, limit) {
+  const fd = now(openSync, path, 'r');
+  try {
+    if (limit >= 0 && now(fstatSync, fd).size > limit) throw tooLarge();
+    const bytes = now(readFileSync, fd);
+    if (limit >= 0 && bytes.length > limit) throw tooLarge();
+    return bytes;
+  } finally { closeSync(fd); }
 }
 
 async function readSome(fd, maximum) {
@@ -147,7 +163,7 @@ export function createStreams(alone) {
       const file = stream > 2 && alone();
       return queued(stream, fd => file ? writeAllNow(fd, bytes) : writeAll(fd, bytes));
     },
-    readFile: path => alone() ? now(readFileSync, path) : readWhole(path),
+    readFile: (path, limit) => alone() ? readWholeNow(path, limit) : readWhole(path, limit),
     writeFile: (path, bytes) => alone() ? now(writeFileSync, path, bytes) : called(writeFile, path, bytes),
     close(stream) {
       if (stream < 3) return Promise.reject(badDescriptor());

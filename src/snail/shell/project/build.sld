@@ -889,7 +889,6 @@
     (define node-files (→ (List String))
       (list "native/run-snail.mjs"
             "native/answers.mjs"
-            "native/async-files.mjs"
             "native/gpu.mjs"
             "native/process-imports.mjs"
             "native/process.mjs"

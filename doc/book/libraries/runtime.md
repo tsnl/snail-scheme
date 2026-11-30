@@ -45,7 +45,6 @@ submit lets go of each object destroyed since the last one.
 | --- | --- | --- |
 | `(snail runtime native socket)` | TCP and UDP sockets as handles, each wait started under its ticket and answered with numbers and held bytes | `(snail shell socket)` |
 | `(snail runtime native process)` | Child processes and termination signals, answered as the sockets are; a command sent a character at a time | `(snail shell process)` |
-| `(snail runtime native async-files)` | Bounded file reads, a path staged a character at a time | `(snail shell async-files)` |
 | `(snail runtime native web)` | A file's length at a URL, and parts of it, answered as the sockets are; a URL sent a character at a time | `(snail shell web)` |
 
 Each file's header tabulates what its operations answer
@@ -67,7 +66,7 @@ asks for what it needs by its parameters' types; a function here of no
 parameters provides each, made from the one `Host` the target holds. Every
 host gives `Host`, `Arguments`, `Process-Environment`, `Standard-Output`,
 `Standard-Error`, `Clock` and `Resources`. Node adds
-`Standard-Input`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`,
+`Standard-Input`, `Fs`, `Processes`, `Signals`, `Tcp`,
 `Udp` and `Web`. A program that draws asks for `Host` and makes its `Gpu` with
 `host-gpu` ([capabilities](../snail-scheme/capabilities.md)).
 
