@@ -17,13 +17,13 @@
     ;; whitespace around it. An integer that fits an I64 reads as one, as
     ;; the writer's are; a number with a fraction or an exponent reads as
     ;; the F64 its digits scaled by a power of ten give. An escape gives the scalar it names, a surrogate
-    ;; pair one scalar and a lone surrogate the Char that `i32->char` makes,
+    ;; pair one scalar and a lone surrogate U+FFFD, as a String has it,
     ;; so what the writer wrote reads back as it was. Each reader takes the
     ;; text and the index where its value starts, and gives the value with
     ;; the index after it.
 
     (define (string->json (text String)) (→ (Option Json))
-      (let ((chars (string->array text)))
+      (let ((chars (string->utf32-array text)))
         (match (read-value chars (skip-space chars 0))
           ((Some (Pair value end))
            (if (= (skip-space chars end) (array-length chars)) (Some value) (None)))
@@ -31,7 +31,7 @@
 
     ;; A stream may put consecutive values on one line or across several.
     (define (string->json-values (text String)) (→ (Option (List Json)))
-      (let ((chars (string->array text)))
+      (let ((chars (string->utf32-array text)))
         (let loop ((i (skip-space chars 0)) (values (Nil)))
           (if (= i (array-length chars)) (Some (reverse values))
               (match (read-value chars i)
@@ -69,7 +69,7 @@
       (→ (Option (Pair Json I64)))
       (let ((end (+ index (string-length word))))
         (if (and (<= end (array-length chars))
-                 (string=? (array->string (subarray chars index end)) word))
+                 (string=? (utf32-array->string (subarray chars index end)) word))
             (Some (new Pair (first value) (second end)))
             (None))))
 
@@ -80,7 +80,7 @@
       (let ((end (digits-end chars (if (at? chars index #\-) (+ index 1) index))))
         (if (any? (lambda (char) (at? chars end char)) (list #\. #\e #\E))
             (read-float chars index)
-            (match (string->i64 (array->string (subarray chars index end)))
+            (match (string->i64 (utf32-array->string (subarray chars index end)))
               ((Some number) (Some (new Pair (first (Json-Integer number)) (second end))))
               ((None) (None))))))
 
@@ -131,7 +131,7 @@
                             (+ index 2)
                             (+ index 1)))
                  (end (digits-end chars start)))
-            (match (string->i64 (array->string (subarray chars start end)))
+            (match (string->i64 (utf32-array->string (subarray chars start end)))
               ((Some power) (Some (new Pair (first (* sign power)) (second end))))
               ((None) (None))))
           (Some (new Pair (first 0) (second index)))))

@@ -50,7 +50,7 @@
 (define (query-field (query String) (key String)) (→ (Option String))
   (let* ((size (string-length query)) (n (string-length key))
          (end (match (string-index query #\&) ((Some at) at) ((None) size))))
-    (cond ((and (<= n end) (string=? (substring query 0 n) key))
+    (cond ((string-prefix? key (substring query 0 end))
            (Some (uri-path (substring query n end))))
           ((< end size) (query-field (substring query (+ end 1) size) key))
           (else (None)))))
@@ -376,13 +376,7 @@
           (map (lambda (file) (● file path)) files)))
 
 (define (suffix? (text String) (suffix String)) (→ Bool)
-  (and (>= (string-length text) (string-length suffix))
-       (string=? (list->string (map lowered
-                                    (string->list (substring text
-                                                             (- (string-length text)
-                                                                (string-length suffix))
-                                                             (string-length text)))))
-                 suffix)))
+  (string-suffix? suffix (list->string (map lowered (string->list text)))))
 
 (define (lowered (char Char)) (→ Char)
   (let ((code (char->integer char)))

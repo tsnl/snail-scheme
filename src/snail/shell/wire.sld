@@ -224,22 +224,17 @@
       (define (decode (decoder Decoder)) (→ F32)
         (bits->f32 (i64->i32 (decode-signed decoder)))))
 
+    ;; A String travels as its UTF-8, which a decoder checks.
+
     (instance (Serialize String)
       (define (encode (value String) (encoder Encoder)) (→ Unit)
-        (encode-unsigned encoder (string-length value))
-        (let loop ((index 0))
-          (when (< index (string-length value))
-            (encode-unsigned encoder (char->integer (string-ref value index)))
-            (loop (+ index 1))))))
+        (encode (string->utf8 value) encoder)))
 
     (instance (Deserialize String)
       (define (decode (decoder Decoder)) (→ String)
-        (let ((count (decode-unsigned decoder)))
-          (array->string (decode-elements decoder
-                                          count
-                                          (lambda (decoder)
-                                            (integer->char
-                                             (decode-unsigned decoder))))))))
+        (match (utf8->string (ann (decode decoder) Bytes))
+          ((Ok text) text)
+          ((Err _) (panic "decoded text is not UTF-8")))))
 
     (instance (Serialize (Array T))
       (⊨ (Serialize T))

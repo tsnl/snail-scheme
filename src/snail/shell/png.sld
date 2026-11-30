@@ -12,8 +12,7 @@
                       (lambda (i) (i32->u8 (i64->i32 (i64-shift-right/logical n (* 8 (- 3 i))))))))
     (define (chunk (name String) (data Bytes)) (→ Bytes)
       (let ((typed
-             (array-append (array-map (lambda (c) (i32->u8 (char->i32 c))) (string->array name))
-                           data)))
+             (array-append (string->utf8 name) data)))
         (array-concatenate (list (word (array-length data)) typed (word (crc32 typed))))))
     (define (scanlines (row I64) (height I64) (pixels Bytes)) (→ Bytes)
       (let ((out (make-array (* (+ row 1) height) (i32->u8 0))))

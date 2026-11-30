@@ -29,7 +29,7 @@
                  "\""))
 
 (define (token-text (chars (Array Char)) (token Token)) (→ String)
-  (array->string (subarray chars (● token start) (● token end))))
+  (utf32-array->string (subarray chars (● token start) (● token end))))
 
 (define (tiles? (tokens (List Token)) (index I64) (end I64)) (→ Bool)
   (match tokens
@@ -40,7 +40,7 @@
     ((Nil) (= index end))))
 
 (define (show-tokens (out Output-Port) (text String)) (→ Unit)
-  (let* ((chars (string->array text)) (tokens (highlight-tokens text)))
+  (let* ((chars (string->utf32-array text)) (tokens (highlight-tokens text)))
     (unless (and (tiles? tokens 0 (array-length chars))
                  (string=?
                   (string-concatenate (map (lambda (token) (token-text chars token)) tokens))

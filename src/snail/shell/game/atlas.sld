@@ -21,7 +21,6 @@
    (only (snail shell base64) base64-text)
    (snail shell little-endian)
    (snail shell inflate)
-   (only (snail shell utf8) utf8->string)
    (snail shell game physics)
    (snail shell game terrain))
   (begin

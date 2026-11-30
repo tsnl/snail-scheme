@@ -19,8 +19,7 @@
   (unless condition (panic "HTTP exchange assertion failed")))
 
 (define (ascii (text String)) (→ Bytes)
-  (array-generate (string-length text)
-                  (lambda (index) (i32->u8 (char->i32 (string-ref text index))))))
+  (string->utf8 text))
 
 (define (text (bytes Bytes)) (→ String)
   (string-generate (array-length bytes)

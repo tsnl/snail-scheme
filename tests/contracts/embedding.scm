@@ -23,19 +23,13 @@
     ((Cons a (Cons b rest)) (and (not (string<? b a)) (sorted? (Cons b rest))))
     (_ #t)))
 
-(define (ends-with? (text String) (suffix String)) (→ Bool)
-  (and (>= (string-length text) (string-length suffix))
-       (string=?
-        (substring text (- (string-length text) (string-length suffix)) (string-length text))
-        suffix)))
-
 ;; A line naming a stored object: store/sha256/ (13 characters), a
 ;; two-digit shard and a slash, the 64-digit digest, then its size, status
 ;; and caching.
 (define (stored-object? (line String)) (→ Bool)
   (let ((suffix " 3 200 public, max-age=31536000, immutable"))
-    (and (starts-with? line "store/sha256/")
-         (ends-with? line suffix)
+    (and (string-prefix? "store/sha256/" line)
+         (string-suffix? suffix line)
          (= (string-length line) (+ 80 (string-length suffix))))))
 
 (define (embedding (c Context)) (→ Unit)
@@ -62,7 +56,8 @@
                 (list "index.html" "host.mjs" "main.wasm" "nested/data.bin"))
       (expect (member? "nested/data.bin 3" first) "a linked file names its size")
       (expect (any? (lambda (line)
-                      (and (starts-with? line "resources.json ") (ends-with? line " 200 no-cache")))
+                      (and (string-prefix? "resources.json " line)
+                           (string-suffix? " 200 no-cache" line)))
                     first)
               "the catalog is served uncached")
       (expect (any? stored-object? first) "a stored object is served for good")

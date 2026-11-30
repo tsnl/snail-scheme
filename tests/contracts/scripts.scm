@@ -153,8 +153,9 @@
      "holds src/" "a script with no workspace")
     (removed! c outside))
   (expect
-   (starts-with? (● (snail c (list "wat" "--target" "node" "apps/hello/main.scm") workspace) stdout)
-                 "(module")
+   (string-prefix? "(module"
+                   (● (snail c (list "wat" "--target" "node" "apps/hello/main.scm") workspace)
+                      stdout))
    "wat prints the module's text"))
 
 (define (main (arguments Arguments)
@@ -195,16 +196,13 @@
   (and (= (length a) (length b)) (every? (lambda (name) (member? name b)) a)))
 
 (define (parent-of (path String)) (→ String)
-  (let loop ((at (- (string-length path) 1)))
-    (cond ((<= at 0) "/")
-          ((char=? (string-ref path at) #\/) (substring path 0 at))
-          (else (loop (- at 1))))))
+  (match (string-index-right path #\/)
+    ((Some at) (if (= at 0) "/" (substring path 0 at)))
+    ((None) "/")))
 
 (define (first-line (text String)) (→ String)
   (match (string-index text #\newline)
     ((Some at) (substring text 0 at))
     ((None) text)))
 
-(define (starts-with? (text String) (prefix String)) (→ Bool)
-  (and (>= (string-length text) (string-length prefix))
-       (string=? (substring text 0 (string-length prefix)) prefix)))
+

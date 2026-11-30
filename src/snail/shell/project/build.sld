@@ -58,8 +58,7 @@
    (snail shell process)
    (snail shell assembler)
    (snail shell json)
-   (snail shell json read)
-   (snail shell utf8))
+   (snail shell json read))
   (begin
 
     ;; ---- Tools and modes ----
@@ -133,7 +132,7 @@
     ;; A path made absolute against the working directory.
 
     (define (from-working-directory (environment Process-Environment) (path String)) (→ String)
-      (if (and (> (string-length path) 0) (char=? (string-ref path 0) #\/))
+      (if (string-prefix? "/" path)
           path
           (string-append (match ((● environment directory))
                            ((Some directory) directory)
@@ -163,12 +162,11 @@
         (substring file (+ (string-length workspace) 1) (string-length file))))
 
     (define (script-name (script Script)) (→ String)
-      (let ((path (script-path script)))
-        (let loop ((index (- (string-length path) 1)))
-          (cond ((< index 0) path)
-                ((char=? (string-ref path index) #\/) path)
-                ((char=? (string-ref path index) #\.) (substring path 0 index))
-                (else (loop (- index 1)))))))
+      (let* ((path (script-path script))
+             (name-start (match (string-index-right path #\/) ((Some at) (+ at 1)) ((None) 0))))
+        (match (string-index-right path #\.)
+          ((Some dot) (if (>= dot name-start) (substring path 0 dot) path))
+          ((None) path))))
 
     ;; Builds the script for `platform` and publishes it; answers its
     ;; generation. A producer can call this too, with `producer-tools`, to
@@ -1152,7 +1150,7 @@
         ((Some (Symbolic-Link))
          (let ((marker (string-append output "/.snail-target")))
            (unless (and (match (read-symbolic-link fs output)
-                          ((Ok link) (and (starts-with? link ".snail-")
+                          ((Ok link) (and (string-prefix? ".snail-" link)
                                           (match (string-index link #\/)
                                             ((Some _) #f)
                                             ((None) #t))))
@@ -1232,10 +1230,6 @@
         ((Err error) (fail-build (string-append failure ": " (show error))))))
 
     ;; ---- Text ----
-
-    (define (starts-with? (text String) (prefix String)) (→ Bool)
-      (and (>= (string-length text) (string-length prefix))
-           (string=? (substring text 0 (string-length prefix)) prefix)))
 
     (define (first-component (path String)) (→ String)
       (match (string-index path #\/)

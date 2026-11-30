@@ -21,7 +21,6 @@
    run-page)
   (import
    (snail core base)
-   (only (snail shell utf8) string->utf8)
    (only (snail core io) Host)
    (prefix (snail runtime browser events) host-)
    (prefix (snail runtime browser storage) host-)

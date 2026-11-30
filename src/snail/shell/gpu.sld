@@ -231,7 +231,6 @@
    (snail core base)
    (only (snail core io) Host)
    (only (snail shell task) through-host)
-   (only (snail shell utf8) string->utf8)
    (prefix (snail runtime gpu) host-))
   (begin
 

@@ -213,10 +213,12 @@
 
     ;; A type's name starts with a capital letter.
     (define (plain-name-class (name String)) (→ Class)
-      (let ((first (string-ref name 0)))
-        (cond ((member? name keywords) (Keyword))
-              ((and (not (char<? first #\A)) (not (char<? #\Z first))) (Type-Name))
-              (else (Identifier)))))
+      (cond ((member? name keywords) (Keyword))
+            ((match (string->list name)
+               ((Cons first _) (and (not (char<? first #\A)) (not (char<? #\Z first))))
+               ((Nil) #f))
+             (Type-Name))
+            (else (Identifier))))
 
     ;; ---- Display ranges ----
 
@@ -226,7 +228,8 @@
     ;; Whitespace keeps one cell, and EOF has an empty range for the view to
     ;; mark without borrowing the preceding token.
     (define (highlight-range (text String) (offset I64)) (→ (Pair I64 I64))
-      (let ((source (make-source "" text)) (point (min (string-length text) (max 0 offset))))
+      (let* ((source (make-source "" text))
+             (point (min (array-length (● source chars)) (max 0 offset))))
         (let loop ((index 0))
           (match (next-token source index (Plain))
             ((None) (new Pair (first point) (second point)))

@@ -305,7 +305,7 @@
        (line-starts (Array I64))))
 
     (define (make-source (file String) (text String)) (→ Source)
-      (let ((chars (string->array text)))
+      (let ((chars (string->utf32-array text)))
         (let loop ((index 0) (starts (list 0)))
           (cond
            ((= index (array-length chars))
@@ -315,7 +315,7 @@
            (else (loop (+ index 1) starts))))))
 
     (define (source-text (source Source) (start I64) (end I64)) (→ String)
-      (array->string (subarray (● source chars) start end)))
+      (utf32-array->string (subarray (● source chars) start end)))
 
     ;; Binary search for the last line that starts at or before `index`.
 
@@ -641,9 +641,9 @@
 
     (define (character-value (source Source) (start I64) (end I64) (loc Loc)) (→ Char)
       (let ((name (source-text source start end)))
-        (cond ((= (string-length name) 0) (compile-error loc "expected a character after #\\"))
-              ((= (string-length name) 1) (string-ref name 0))
-              ((char=? (string-ref name 0) #\x) (hex-char source (+ start 1) end loc))
+        (cond ((= start end) (compile-error loc "expected a character after #\\"))
+              ((= (+ start 1) end) (array-ref (● source chars) start))
+              ((string-prefix? "x" name) (hex-char source (+ start 1) end loc))
               (else
                (match (find (lambda (entry) (string=? (● entry first) name)) character-names)
                  ((Some entry) (● entry second))
@@ -663,8 +663,7 @@
       (cond ((or (string=? text "#t") (string=? text "#true")) (Boolean-Token #t))
             ((or (string=? text "#f") (string=? text "#false")) (Boolean-Token #f))
             ((string=? text ".") (Invalid-Token "dotted lists are not part of snail-scheme"))
-            ((char=? (string-ref text 0) #\#)
-             (Invalid-Token (string-append "unsupported syntax " text)))
+            ((string-prefix? "#" text) (Invalid-Token (string-append "unsupported syntax " text)))
             (else (number-kind text))))
 
     (define (token-syntax (text String) (loc Loc)) (→ Syntax)
@@ -681,10 +680,11 @@
     ;; or an exponent. Any other text is a name.
 
     (define (number-kind (text String)) (→ Token-Kind)
-      (let* ((signed (or (char=? (string-ref text 0) #\-) (char=? (string-ref text 0) #\+)))
+      (let* ((signed (or (string-prefix? "-" text) (string-prefix? "+" text)))
              (digits (if signed (substring text 1 (string-length text)) text)))
         (cond ((= (string-length digits) 0) (Name-Token))
-              ((not (or (char-numeric? (string-ref digits 0)) (char=? (string-ref digits 0) #\.)))
+              ((not (let ((first (i32->char (u8->i32 (array-ref (string->utf8 digits) 0)))))
+                      (or (char-numeric? first) (char=? first #\.))))
                (Name-Token))
               ((every? char-numeric? (string->list digits)) (Integer-Token))
               ((float-text? digits) (Float-Token))
@@ -705,12 +705,13 @@
                ((None) (match (string-index (● parts first) #\.) ((Some _) #t) ((None) #f)))))))
 
     (define (split-exponent (text String)) (→ (Pair String (Option String)))
-      (match (list-index (lambda (c) (or (char=? c #\e) (char=? c #\E))) (string->list text))
-        ((Some index)
-         (new Pair
-           (first (substring text 0 index))
-           (second (Some (substring text (+ index 1) (string-length text))))))
-        ((None) (new Pair (first text) (second (None))))))
+      (let ((chars (string->list text)))
+        (match (list-index (lambda (c) (or (char=? c #\e) (char=? c #\E))) chars)
+          ((Some index)
+           (new Pair
+             (first (list->string (take chars index)))
+             (second (Some (list->string (list-drop chars (+ index 1)))))))
+          ((None) (new Pair (first text) (second (None)))))))
 
     ;; Digits with at most one point, and at least one digit.
 
@@ -721,8 +722,7 @@
              (<= (length (filter (lambda (c) (char=? c #\.)) chars)) 1))))
 
     (define (exponent? (text String)) (→ Bool)
-      (let ((digits (if (and (> (string-length text) 0)
-                             (or (char=? (string-ref text 0) #\-) (char=? (string-ref text 0) #\+)))
+      (let ((digits (if (or (string-prefix? "-" text) (string-prefix? "+" text))
                         (substring text 1 (string-length text))
                         text)))
         (and (> (string-length digits) 0) (every? char-numeric? (string->list digits)))))
@@ -778,17 +778,17 @@
               (let ((item (decode-form bytes index loc)))
                 (loop (- left 1) (● item second) (Cons (● item first) items)))))))
 
-    ;; A text and the index after it.
+    ;; A text, its count of bytes then its UTF-8, and the index after it.
 
     (define (decode-text (bytes Bytes) (index I64) (loc Loc)) (→ (Pair String I64))
-      (let ((count (decode-count bytes index loc)))
-        (let loop ((left (● count first)) (index (● count second)) (chars (Nil)))
-          (if (= left 0)
-              (new Pair (first (list->string (reverse chars))) (second index))
-              (let ((code (decode-count bytes index loc)))
-                (loop (- left 1)
-                      (● code second)
-                      (Cons (scalar (● code first) loc) chars)))))))
+      (let* ((count (decode-count bytes index loc))
+             (start (● count second))
+             (end (+ start (● count first))))
+        (if (<= end (array-length bytes))
+            (match (utf8->string (subarray bytes start end))
+              ((Ok text) (new Pair (first text) (second end)))
+              ((Err _) (malformed loc "a text is not UTF-8")))
+            (malformed loc "it ends early"))))
 
     ;; A symbol, a number or a string, as tags 1, 2 and 3 mark them.
 
@@ -921,12 +921,12 @@
                            (recovering (lambda () (stop (Requested (Generate-Input "k")))))))
                         (Err (Requested (Generate-Input "k"))))))
 
-      ;; (f "λ" -7 1.5 #\a #t #u8(0 200)), with a two-byte count for λ.
+      ;; (f "λ" -7 1.5 #\a #t #u8(0 200)), with λ's two bytes of UTF-8.
       (define test-decode-syntax
         (lambda () (let ((loc (new Loc (file "recipe.sld") (line 3) (column 4)))
                          (bytes
                           (list->array
-                           (list 0 7 1 1 102 3 1 187 7 2 2 45 55 2 3 49 46 53 4 97 6 7 2 0 200))))
+                           (list 0 7 1 1 102 3 2 206 187 2 2 45 55 2 3 49 46 53 4 97 6 7 2 0 200))))
                      (expect (syntax->string (decode-syntax bytes loc))
                              "(f \"λ\" -7 1.5 #\\a #t #u8(0 200))")
                      (expect (loc->string (syntax-loc (decode-syntax bytes loc))) "recipe.sld:3:4")

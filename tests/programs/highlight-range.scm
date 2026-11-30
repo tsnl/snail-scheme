@@ -8,8 +8,11 @@
 (define (check-range (text String) (point I64) (start I64) (marked String)) (→ Unit)
   (let ((range (highlight-range text point)))
     (unless (and (= (● range first) start)
-                 (= (● range second) (+ start (string-length marked)))
-                 (string=? (substring text (● range first) (● range second)) marked))
+                 (= (● range second) (+ start (array-length (string->utf32-array marked))))
+                 (string=? (utf32-array->string (subarray (string->utf32-array text)
+                                                          (● range first)
+                                                          (● range second)))
+                           marked))
       (panic (string-append "unexpected display range at " (show point) " in " text)))))
 
 (define (main (out Output-Port)) (→ Unit)

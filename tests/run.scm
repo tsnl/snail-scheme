@@ -19,7 +19,6 @@
  (snail core base)
  (snail core io)
  (only (snail shell task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
- (snail shell utf8)
  (snail shell process))
 
 ;; ---- Commands ----
@@ -105,42 +104,31 @@
 ;; A path's last part without its extension.
 (define (base-name (file String)) (→ String)
   (let* ((name (last-part file #\/))
-         (dot (last-index name #\.)))
+         (dot (string-index-right name #\.)))
     (match dot
       ((Some at) (substring name 0 at))
       ((None) name))))
 
 (define (last-part (text String) (separator Char)) (→ String)
-  (match (last-index text separator)
+  (match (string-index-right text separator)
     ((Some at) (substring text (+ at 1) (string-length text)))
     ((None) text)))
 
-(define (last-index (text String) (char Char)) (→ (Option I64))
-  (let loop ((at (- (string-length text) 1)))
-    (cond ((< at 0) (None))
-          ((char=? (string-ref text at) char) (Some at))
-          (else (loop (- at 1))))))
-
 (define (trimmed (text String)) (→ String)
-  (let loop ((end (string-length text)))
-    (if (and (> end 0) (char-whitespace? (string-ref text (- end 1))))
-        (loop (- end 1))
-        (substring text 0 end))))
+  (list->string (reverse (drop-whitespace (reverse (string->list text))))))
+
+(define (drop-whitespace (chars (List Char))) (→ (List Char))
+  (match chars
+    ((Cons char rest) (if (char-whitespace? char) (drop-whitespace rest) chars))
+    ((Nil) chars)))
 
 ;; Where `part` first occurs in `text` at or after `from`.
-(define (search (text String) (part String) (from I64)) (→ (Option I64))
-  (let ((last (- (string-length text) (string-length part))))
-    (let loop ((at from))
-      (cond ((> at last) (None))
-            ((string=? (substring text at (+ at (string-length part))) part) (Some at))
-            (else (loop (+ at 1)))))))
-
 (define (contains-in-order? (text String) (parts (List String))) (→ Bool)
   (let loop ((parts parts) (from 0))
     (match parts
       ((Nil) #t)
       ((Cons part rest)
-       (match (search text part from)
+       (match (string-search text part from)
          ((Some at) (loop rest (+ at (string-length part))))
          ((None) #f))))))
 
@@ -263,7 +251,7 @@
                                "(define (main) (→ Unit) (match (Any (Day)) (_ (unit))))\n"))
     (let* ((wat (● (snail suite (list "wat" "--target" "node" source)) stdout))
            (marker "(struct.new $any (i32.const "))
-      (match (search wat marker 0)
+      (match (string-search wat marker 0)
         ((Some at)
          (let* ((start (+ at (string-length marker)))
                 (rest (substring wat start (string-length wat))))
@@ -301,7 +289,7 @@
   (let ((directory "build/tests/toolchain")
         (wat (snail suite (list "wat" "--target" "node" "examples/fibonacci.scm"))))
     (make-directories (● suite fs) (path suite directory))
-    (if (not (and (= (● wat status) 0) (some? (search (● wat stdout) "(func $main" 0))))
+    (if (not (and (= (● wat status) 0) (some? (string-search (● wat stdout) "(func $main" 0))))
         (fail suite "toolchain assembler" "wat printed no module text" (● wat stderr))
         (begin
           (write-file (● suite fs)
@@ -424,7 +412,7 @@
 ;; The runner's own build, `run`, and the generation beside it, whose name
 ;; begins with a dot, as every generation's does.
 (define (kept? (entry String)) (→ Bool)
-  (or (string=? entry "run") (string=? (substring entry 0 1) ".")))
+  (or (string=? entry "run") (string-prefix? "." entry)))
 
 ;; A tree removed, or already gone.
 (define (removed! (suite Suite) (relative String)) (→ Unit)

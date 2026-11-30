@@ -71,12 +71,6 @@
     ((Cons call _) call)
     ((Nil) "")))
 
-(define (ends-with? (text String) (suffix String)) (→ Bool)
-  (and (>= (string-length text) (string-length suffix))
-       (string=?
-        (substring text (- (string-length text) (string-length suffix)) (string-length text))
-        suffix)))
-
 (define (lay-out! (l Launcher)) (→ Unit)
   (let ((c (● l c)))
     (succeeded
@@ -97,7 +91,7 @@
 
 (define (caching (l Launcher)) (→ Unit)
   (expect (= (build l) 1) "the first call asks stage 0")
-  (expect (ends-with? (last-node-call l) (string-append (tools l) " build project target"))
+  (expect (string-suffix? (string-append (tools l) " build project target") (last-node-call l))
           "and hands Node the tools and the command")
   (expect (= (build l) 1) "the second reuses its answer")
   (for-each (lambda (input)
@@ -137,8 +131,8 @@
 (define (commands (l Launcher)) (→ Unit)
   (for-each (lambda (arguments)
               (succeeded (launch l arguments) (string-join arguments " "))
-              (expect (ends-with? (last-node-call l)
-                                  (string-append (tools l) " " (string-join arguments " ")))
+              (expect (string-suffix? (string-append (tools l) " " (string-join arguments " "))
+                                      (last-node-call l))
                       (string-append (string-join arguments " ") " hands Node the same tools")))
             (list (list "lsp") (list "run" "project" "target") (list "format" "--check" "a.sld")))
   (expect (= (length (calls l "stage0.calls")) 11) "every command shares the answer")

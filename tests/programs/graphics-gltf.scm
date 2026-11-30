@@ -7,7 +7,6 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell utf8)
  (snail shell graphics gltf))
 
 (define scene

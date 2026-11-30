@@ -10,7 +10,6 @@
    (snail core base)
    (only (snail core io) Host)
    (prefix (snail runtime browser fetch) host-)
-   (snail shell utf8)
    (snail shell task)
    (snail shell static-resource)
    (snail shell fetch))

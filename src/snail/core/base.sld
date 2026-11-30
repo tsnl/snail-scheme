@@ -54,9 +54,11 @@
    char-alphabetic?
    digit-value
    char=? char<?
-   string string-length string-ref string-append substring string=? string<? make-string
+   string string-length string-byte string-append substring string=? string<? make-string
    string->list list->string string-join string-concatenate string-generate string-index
-   string->array array->string
+   string-index-right string-search string-prefix? string-suffix?
+   string->utf8 utf8->string Utf8-Error
+   string->utf32-array utf32-array->string
    array-length
    array-ref
    constant-array-length
@@ -706,7 +708,7 @@
                ((Nil)
                 (panic "array-concatenate: too few elements"))))))))
 
-    ;; ---- Characters and text ----
+    ;; ---- Characters ----
 
     (define (char->integer (char Char)) (→ I64)
       (i32->i64 (char->i32 char)))
@@ -732,35 +734,42 @@
     (define (digit-value (char Char)) (→ I64)
       (- (char->integer char) 48))
 
+    ;; ---- Text ----
+
+    ;; A String is the UTF-8 of its scalars (snail core primitive): its
+    ;; length and offsets count bytes, and `substring` takes offsets that
+    ;; begin scalars. A program that reads a text's scalars converts it
+    ;; explicitly, to an array or a list of them.
+
     (define (string<? (a String) (b String)) (→ Bool)
       (< a b))
 
     (define (string->list (text String)) (→ (List Char))
-      (let loop ((index (- (string-length text) 1)) (chars (Nil)))
-        (if (< index 0) chars (loop (- index 1) (Cons (string-ref text index) chars)))))
+      (array->list (string->utf32-array text)))
 
     (define (list->string (chars (List Char))) (→ String)
-      (array->string (list->array chars)))
+      (utf32-array->string (list->array chars)))
 
-    ;; Copies each string once into one array of the total length. The array
-    ;; is local to this call.
+    ;; A text of `count` scalars.
+
+    (define (make-string (count I64) (char Char)) (→ String)
+      (utf32-array->string (make-array count char)))
+
+    (define (string-generate (count I64) (f (Fn I64 → Char))) (→ String)
+      (utf32-array->string (array-generate count f)))
+
+    ;; Copies each string's bytes once into one array of the total length,
+    ;; local to this call. Texts joined at their ends stay UTF-8.
 
     (define (string-concatenate (texts (List String))) (→ String)
-      (let ((chars
-             (make-array (fold-left (lambda (total text)
-                                      (+ total (string-length text)))
-                                    0
-                                    texts)
-                         #\space)))
+      (let ((bytes
+             (make-array (fold-left (lambda (total text) (+ total (string-length text))) 0 texts)
+                         (i32->u8 0))))
         (fold-left (lambda (offset text)
-                     (array-copy! chars
-                                  offset
-                                  (string->array text)
-                                  0
-                                  (string-length text))
+                     (array-copy! bytes offset (string->utf8 text) 0 (string-length text))
                      (+ offset (string-length text)))
                    0 texts)
-        (array->string chars)))
+        (trusted-utf8->string bytes)))
 
     (define (string-join (texts (List String)) (separator String)) (→ String)
       (match texts
@@ -772,11 +781,203 @@
                                     (Nil)
                                     rest))))))
 
+    ;; Whether `part` is in the text at byte `at`, read in place. A
+    ;; well-formed part can match only where a scalar begins, since no lead
+    ;; byte is a continuation.
+
+    (define (text-at? (text String) (at I64) (part String)) (→ Bool)
+      (and (>= at 0)
+           (<= (+ at (string-length part)) (string-length text))
+           (let loop ((i 0))
+             (cond ((= i (string-length part)) #t)
+                   ((= (string-byte text (+ at i)) (string-byte part i)) (loop (+ i 1)))
+                   (else #f)))))
+
+    ;; The offset of the first `part` in the text at or after `from`.
+
+    (define (string-search (text String) (part String) (from I64)) (→ (Option I64))
+      (let loop ((at from))
+        (cond ((> (+ at (string-length part)) (string-length text)) (None))
+              ((text-at? text at part) (Some at))
+              (else (loop (+ at 1))))))
+
+    ;; The offset of the first `char` in the text.
+
     (define (string-index (text String) (char Char)) (→ (Option I64))
+      (string-search text (make-string 1 char) 0))
+
+    ;; The offset of the last `char` in the text.
+
+    (define (string-index-right (text String) (char Char)) (→ (Option I64))
+      (let ((part (make-string 1 char)))
+        (let loop ((at (- (string-length text) (string-length part))))
+          (cond ((< at 0) (None))
+                ((text-at? text at part) (Some at))
+                (else (loop (- at 1)))))))
+
+    (define (string-prefix? (prefix String) (text String)) (→ Bool)
+      (text-at? text 0 prefix))
+
+    (define (string-suffix? (suffix String) (text String)) (→ Bool)
+      (text-at? text (- (string-length text) (string-length suffix)) suffix))
+
+    ;; ---- UTF-8 ----
+
+    ;; Decoding is strict, as a fatal `TextDecoder` is: the first
+    ;; ill-formed sequence fails the whole decode, nothing is replaced,
+    ;; and a byte order mark stays text. A Utf8-Error is the offset of the
+    ;; first byte of the first ill-formed sequence: its lead, or the stray
+    ;; continuation or invalid byte that stands alone.
+    (record Utf8-Error
+      ((offset I64)))
+
+    ;; What a lead byte says of its sequence: the sequence's length in
+    ;; bytes, the range its second byte must fall in, and the bits the lead
+    ;; contributes to the scalar.
+    (record Lead
+      ((width I64)
+       (low I32)
+       (high I32)
+       (bits I32)))
+
+    ;; Table 3-7 of the Unicode Standard, the well-formed sequences. Each
+    ;; continuation is 80..BF, except that the second byte's range narrows
+    ;; after four leads: E0 and F0 would otherwise begin overlong forms, ED
+    ;; a surrogate, and F4 a code beyond U+10FFFF. C0, C1 and F5..FF begin
+    ;; nothing, and neither does a continuation.
+
+    (define (lead (byte I32)) (→ (Option Lead))
+      (cond ((< byte 128) (Some (new Lead (width 1) (low 0) (high 0) (bits byte))))
+            ((< byte 194) (None))
+            ((< byte 224) (Some (new Lead (width 2) (low 128) (high 191) (bits (i32-and byte 31)))))
+            ((= byte 224) (Some (new Lead (width 3) (low 160) (high 191) (bits 0))))
+            ((= byte 237) (Some (new Lead (width 3) (low 128) (high 159) (bits 13))))
+            ((< byte 240) (Some (new Lead (width 3) (low 128) (high 191) (bits (i32-and byte 15)))))
+            ((= byte 240) (Some (new Lead (width 4) (low 144) (high 191) (bits 0))))
+            ((< byte 244) (Some (new Lead (width 4) (low 128) (high 191) (bits (i32-and byte 7)))))
+            ((= byte 244) (Some (new Lead (width 4) (low 128) (high 143) (bits 4))))
+            (else (None))))
+
+    ;; The byte at `index`, if the bytes reach that far and it is in the
+    ;; range from `low` to `high`.
+
+    (define (continuation (bytes Bytes) (index I64) (low I32) (high I32)) (→ (Option I32))
+      (if (< index (array-length bytes))
+          (let ((byte (u8->i32 (array-ref bytes index))))
+            (if (and (<= low byte) (<= byte high)) (Some byte) (None)))
+          (None)))
+
+    ;; The scalar whose sequence starts at `index`, and the index after it,
+    ;; or None if the sequence is ill-formed or the bytes end inside it.
+    ;; Each continuation adds its low six bits.
+
+    (define (sequence-at (bytes Bytes) (index I64)) (→ (Option (Pair Char I64)))
+      (match (lead (u8->i32 (array-ref bytes index)))
+        ((None) (None))
+        ((Some lead)
+         (let loop ((next 1) (code (● lead bits)))
+           (if (= next (● lead width))
+               (Some (new Pair (first (i32->char code)) (second (+ index next))))
+               (match (continuation bytes
+                                    (+ index next)
+                                    (if (= next 1) (● lead low) 128)
+                                    (if (= next 1) (● lead high) 191))
+                 ((None) (None))
+                 ((Some byte)
+                  (loop (+ next 1) (i32-or (i32-shift-left code 6) (i32-and byte 63))))))))))
+
+    ;; The text the bytes are the UTF-8 of, once each sequence is checked.
+
+    (define (utf8->string (bytes Bytes)) (→ (Result String Utf8-Error))
       (let loop ((index 0))
-        (cond ((= index (string-length text)) (None))
-              ((= (string-ref text index) char) (Some index))
-              (else (loop (+ index 1))))))
+        (cond ((= index (array-length bytes)) (Ok (trusted-utf8->string bytes)))
+              ((< (u8->i32 (array-ref bytes index)) 128) (loop (+ index 1)))
+              (else (match (sequence-at bytes index)
+                      ((None) (Err (new Utf8-Error (offset index))))
+                      ((Some decoded) (loop (● decoded second))))))))
+
+    ;; A text's scalars: one for each byte that is not a continuation, so
+    ;; one array of that length, local to this call, holds them all. The
+    ;; text is well formed, so a lead's high bits give its sequence's
+    ;; width, and each continuation adds its low six bits.
+
+    (define (string->utf32-array (text String)) (→ (Array Char))
+      (let ((chars (make-array (scalar-count text) #\space)))
+        (let loop ((at 0) (count 0))
+          (if (= at (string-length text))
+              chars
+              (let* ((lead (u8->i32 (string-byte text at)))
+                     (width (cond ((< lead 128) 1) ((< lead 224) 2) ((< lead 240) 3) (else 4))))
+                (array-set! chars count (scalar-at text at lead width))
+                (loop (+ at width) (+ count 1)))))))
+
+    (define (scalar-count (text String)) (→ I64)
+      (let loop ((at 0) (count 0))
+        (cond ((= at (string-length text)) count)
+              ((= (i32-and (u8->i32 (string-byte text at)) 192) 128) (loop (+ at 1) count))
+              (else (loop (+ at 1) (+ count 1))))))
+
+    (define (scalar-at (text String) (at I64) (lead I32) (width I64)) (→ Char)
+      (let loop ((next 1)
+                 (code (i32-and lead (case width ((1) 127) ((2) 31) ((3) 15) (else 7)))))
+        (if (= next width)
+            (i32->char code)
+            (loop (+ next 1)
+                  (i32-or (i32-shift-left code 6)
+                          (i32-and (u8->i32 (string-byte text (+ at next))) 63))))))
+
+    ;; A Char that is not a Unicode scalar, a surrogate or a code beyond
+    ;; U+10FFFF, can come only from `i32->char`. It encodes as U+FFFD, as
+    ;; `TextEncoder` encodes a lone surrogate, so the output is always UTF-8.
+
+    (define (scalar (char Char)) (→ I32)
+      (let ((code (char->i32 char)))
+        (if (or (< code 0) (> code 1114111) (and (>= code 55296) (<= code 57343))) 65533 code)))
+
+    (define (encoded-width (code I32)) (→ I64)
+      (cond ((< code 128) 1)
+            ((< code 2048) 2)
+            ((< code 65536) 3)
+            (else 4)))
+
+    ;; The high bits of a lead byte, which give its sequence's width:
+    ;; 0xxxxxxx, 110xxxxx, 1110xxxx or 11110xxx.
+
+    (define (lead-marker (width I64)) (→ I32)
+      (case width
+        ((1) 0)
+        ((2) 192)
+        ((3) 224)
+        (else 240)))
+
+    ;; Byte `position` of a scalar's encoding. The lead carries the scalar's
+    ;; highest bits after its marker; each continuation, 10xxxxxx, carries
+    ;; the next six.
+
+    (define (encoded-byte (code I32) (width I64) (position I64)) (→ U8)
+      (let ((bits (i32-shift-right/logical code (i64->i32 (* 6 (- (- width 1) position))))))
+        (i32->u8
+         (if (= position 0) (i32-or (lead-marker width) bits) (i32-or 128 (i32-and bits 63))))))
+
+    ;; The scalars are measured first, so the bytes fill one array of the
+    ;; exact length, local to this call.
+
+    (define (utf32-array->string (chars (Array Char))) (→ String)
+      (let ((bytes
+             (make-array (array-fold (lambda (total char) (+ total (encoded-width (scalar char))))
+                                     0
+                                     chars)
+                         (i32->u8 0))))
+        (let loop ((index 0) (offset 0))
+          (if (= index (array-length chars))
+              (trusted-utf8->string bytes)
+              (let* ((code (scalar (array-ref chars index)))
+                     (width (encoded-width code)))
+                (if (= width 1)
+                    (array-set! bytes offset (i32->u8 code))
+                    (do ((position 0 (+ position 1))) ((= position width))
+                      (array-set! bytes (+ offset position) (encoded-byte code width position))))
+                (loop (+ index 1) (+ offset width)))))))
 
     ;; ---- Showing values ----
 
@@ -799,8 +1000,10 @@
     ;; most negative value has no positive counterpart.
 
     (define (string->i64 (text String)) (→ (Option I64))
-      (let* ((length (string-length text)) (negative (and (> length 0) (= (string-ref text 0) #\-)))
-             (start (if (and (> length 0) (or negative (= (string-ref text 0) #\+))) 1 0)))
+      (let* ((chars (string->utf32-array text))
+             (length (array-length chars))
+             (negative (and (> length 0) (= (array-ref chars 0) #\-)))
+             (start (if (and (> length 0) (or negative (= (array-ref chars 0) #\+))) 1 0)))
         (if (= start length)
             (None)
             (let loop ((index start) (value 0))
@@ -808,11 +1011,11 @@
                      (if negative
                          (Some value)
                          (if (= value -9223372036854775808) (None) (Some (negate value)))))
-                    ((not (char-numeric? (string-ref text index))) (None))
+                    ((not (char-numeric? (array-ref chars index))) (None))
                     ((< value -922337203685477580) (None))
-                    ((> (- (* value 10) (digit-value (string-ref text index))) (* value 10)) (None))
+                    ((> (- (* value 10) (digit-value (array-ref chars index))) (* value 10)) (None))
                     (else
-                     (loop (+ index 1) (- (* value 10) (digit-value (string-ref text index))))))))))
+                     (loop (+ index 1) (- (* value 10) (digit-value (array-ref chars index))))))))))
 
     (instance (Show I64)
       (define (show (value I64)) (→ String)

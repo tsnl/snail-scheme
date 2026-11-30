@@ -8,8 +8,7 @@
    assemble
    link)
   (import
-   (snail core base)
-   (snail shell utf8))
+   (snail core base))
   (begin
 
     ;; ---- Assembly and linking ----

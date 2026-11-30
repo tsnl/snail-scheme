@@ -66,14 +66,13 @@ pub unsafe extern "C" fn report_error(pointer: *const u8, length: usize) {
 // ---- Guest panics ----
 
 thread_local! {
-    static PANIC_MESSAGE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static PANIC_MESSAGE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Append one Unicode scalar to the pending panic message.
-#[unsafe(export_name = "snail:panic/character")]
-pub extern "C" fn panic_character(code: u32) {
-    let character = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
-    PANIC_MESSAGE.with_borrow_mut(|message| message.push(character));
+/// Append one byte of the message's UTF-8 to the pending panic message.
+#[unsafe(export_name = "snail:panic/byte")]
+pub extern "C" fn panic_byte(byte: u32) {
+    PANIC_MESSAGE.with_borrow_mut(|message| message.push(byte as u8));
 }
 
 /// Release files, flushing buffered output, then report the message and stop.
@@ -81,7 +80,7 @@ pub extern "C" fn panic_character(code: u32) {
 pub extern "C" fn panic_raise() {
     let message = PANIC_MESSAGE.with_borrow_mut(std::mem::take);
     io::close_all();
-    fail_message(&message)
+    fail_message(&String::from_utf8_lossy(&message))
 }
 
 // ---- Monotonic clock ----

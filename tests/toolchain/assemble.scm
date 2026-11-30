@@ -12,10 +12,9 @@
  (snail shell assembler))
 
 (define (contains? (text String) (part String)) (→ Bool)
-  (let loop ((start 0))
-    (cond ((> (+ start (string-length part)) (string-length text)) #f)
-          ((string=? (substring text start (+ start (string-length part))) part) #t)
-          (else (loop (+ start 1))))))
+  (match (string-search text part 0)
+    ((Some _) #t)
+    ((None) #f)))
 
 (define (main (arguments Arguments) (fs Fs) (out Output-Port)) (→ Unit)
 

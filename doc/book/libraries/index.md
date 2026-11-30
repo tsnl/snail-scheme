@@ -63,7 +63,6 @@ Three conventions run through the shell:
 | [`(snail shell math)`](data.md#snail-shell-math) | Elementary functions on `F64`, bit for bit libm's |
 | [`(snail shell random)`](data.md#snail-shell-random) | A deterministic generator as a value |
 | [`(snail shell text)`](data.md#snail-shell-text) | Unicode properties and case mapping |
-| [`(snail shell utf8)`](data.md#snail-shell-utf8) | Strict UTF-8 encoding and decoding |
 | [`(snail shell json)`](data.md#snail-shell-json), [`(snail shell json read)`](data.md#snail-shell-json-read) | JSON values, written as `JSON.stringify` writes them, and read back |
 | [`(snail shell wire)`](data.md#snail-shell-wire) | Values to bytes and back, checked against their schema |
 | [`(snail shell syntax)`](data.md#snail-shell-syntax) | The syntax a `generate-library` recipe returns |

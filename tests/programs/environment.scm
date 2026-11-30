@@ -18,7 +18,7 @@
   ;; A relative path resolves against the working directory.
   (match ((● environment directory))
     ((Some directory)
-     (write-line out (if (char=? (string-ref directory 0) #\/) "absolute" "relative"))
+     (write-line out (if (string-prefix? "/" directory) "absolute" "relative"))
      (make-directories fs "build/tests")
      (write-file fs "build/tests/environment-probe.txt" "resolved")
      (write-line out (read-file fs (string-append directory "/build/tests/environment-probe.txt")))

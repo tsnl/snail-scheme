@@ -34,7 +34,9 @@
   (write-line out (string-foldcase "StraßeΣςİ"))
   (write-line out
               (string-join
-               (map (lambda (char) (show (string-length (string-foldcase (make-string 1 char)))))
+               (map (lambda (char)
+                      (show
+                       (array-length (string->utf32-array (string-foldcase (make-string 1 char))))))
                     (string->list "ßΐİﬃᎠ"))
                " "))
   (write-line out (show (string-length (string-foldcase (make-string 1 (integer->char 0)))))))

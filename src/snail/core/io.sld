@@ -164,7 +164,7 @@
     ;; operations after them answer a nonnegative result or the negative
     ;; code of a File-Error (path-result). What one finds besides, a
     ;; directory's names, a link's target or a status's numbers, waits for
-    ;; the reads that follow it (reply-character, status-size and
+    ;; the reads that follow it (reply-byte, status-size and
     ;; status-modified) until the next. One that takes two paths takes them
     ;; as one text, joined by a NUL, which no path can hold (path-pair).
 
@@ -228,10 +228,7 @@
             "snail.core.support"
             "snail:io/make-hard-link"
             (Fn String → I32))
-    (extern support-reply-character
-            "snail.core.support"
-            "snail:io/reply-character"
-            (Fn I32 → Char))
+    (extern support-reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8))
     (extern support-status-size "snail.core.support" "snail:io/status-size" (Fn → I64))
     (extern support-status-modified
             "snail.core.support"
@@ -275,7 +272,7 @@
                               (let ((code (support-port-read port)))
                                 (if (= code -1) (None) (Some (i32->char code))))))))
           (support-port-close port)
-          (array->string chars))))
+          (utf32-array->string chars))))
 
     ;; The whole file as bytes, for binary files such as images.
 
@@ -441,10 +438,11 @@
     ;; The path up to its last separator, if that leaves a name.
 
     (define (parent-path (path String)) (→ (Option String))
-      (let loop ((index (- (string-length path) 1)))
-        (cond ((<= index 0) (None))
-              ((char=? (string-ref path index) #\/) (Some (substring path 0 index)))
-              (else (loop (- index 1))))))
+      (let ((bytes (string->utf8 path)))
+        (let loop ((index (- (array-length bytes) 1)))
+          (cond ((<= index 0) (None))
+                ((= (array-ref bytes index) (char->byte #\/)) (Some (substring path 0 index)))
+                (else (loop (- index 1)))))))
 
     (define (directory? (fs Fs) (path String)) (→ Bool)
       (match (file-status fs path)
@@ -499,21 +497,28 @@
         ((Ok count) (Ok (reply-names fs count)))
         ((Err error) (Err error))))
 
-    ;; The reply's `count` scalars, split at each NUL. They are read from
-    ;; the end, so each name's characters arrive in order.
+    ;; The reply's text, split at each NUL, which begins no other scalar.
 
     (define (reply-names (fs Fs) (count I32)) (→ (List String))
-      (let loop ((index (- count 1)) (name (Nil)) (names (Nil)))
-        (if (< index 0)
-            (Cons (list->string name) names)
-            (let ((char (support-reply-character index)))
-              (if (char=? char #\null)
-                  (loop (- index 1) (Nil) (Cons (list->string name) names))
-                  (loop (- index 1) (Cons char name) names))))))
+      (let loop ((text (reply-text fs count)) (names (Nil)))
+        (match (string-index text #\null)
+          ((Some at) (loop (substring text (+ at 1) (string-length text))
+                           (Cons (substring text 0 at) names)))
+          ((None) (reverse (Cons text names))))))
 
     (define (reply-text (fs Fs) (count I32)) (→ String)
-      (string-generate (i32->i64 count)
-                       (lambda (index) (support-reply-character (i64->i32 index)))))
+      (host-text count (lambda (index) (support-reply-byte (i64->i32 index)))))
+
+    ;; Text the host hands over a byte at a time: `count` bytes, which it
+    ;; promises are UTF-8, and the program checks.
+
+    (define (host-text (count I32) (byte (Fn I64 → U8))) (→ String)
+      (match (utf8->string (array-generate (i32->i64 count) byte))
+        ((Ok text) text)
+        ((Err _) (panic "the host's text is not UTF-8"))))
+
+    (define (char->byte (char Char)) (→ U8)
+      (i32->u8 (char->i32 char)))
 
     ;; The status of the path itself: a symbolic link is a Symbolic-Link,
     ;; whatever it names.
@@ -659,10 +664,7 @@
             "snail.core.support"
             "snail:process/argument-length"
             (Fn I32 → I32))
-    (extern argument-character
-            "snail.core.support"
-            "snail:process/argument-character"
-            (Fn I32 I32 → Char))
+    (extern argument-byte "snail.core.support" "snail:process/argument-byte" (Fn I32 I32 → U8))
 
     (define (host-arguments (host Host)) (→ Arguments)
       (new Arguments (values (host-command-line))))
@@ -670,9 +672,8 @@
     (define (host-command-line) (→ (List String))
       (map (lambda (index)
              (let ((argument (i64->i32 index)))
-               (string-generate (i32->i64 (argument-length argument))
-                                (lambda (position)
-                                  (argument-character argument (i64->i32 position))))))
+               (host-text (argument-length argument)
+                          (lambda (position) (argument-byte argument (i64->i32 position))))))
            (iota (i32->i64 (argument-count)))))
 
     ;; ---- Environment ----
@@ -693,33 +694,24 @@
             "snail.core.support"
             "snail:process/variable-length"
             (Fn String → I32))
-    (extern variable-character
-            "snail.core.support"
-            "snail:process/variable-character"
-            (Fn I32 String → Char))
+    (extern variable-byte "snail.core.support" "snail:process/variable-byte" (Fn I32 String → U8))
     (extern directory-length
             "snail.core.support"
             "snail:process/directory-length"
             (Fn → I32))
-    (extern directory-character
-            "snail.core.support"
-            "snail:process/directory-character"
-            (Fn I32 → Char))
+    (extern directory-byte "snail.core.support" "snail:process/directory-byte" (Fn I32 → U8))
 
     (define (host-variable (name String)) (→ (Option String))
       (let ((length (variable-length name)))
         (if (< length 0)
             (None)
-            (Some (string-generate (i32->i64 length)
-                                   (lambda (position)
-                                     (variable-character (i64->i32 position) name)))))))
+            (Some
+             (host-text length (lambda (position) (variable-byte (i64->i32 position) name)))))))
 
     (define (host-directory) (→ (Option String))
       (let ((length (directory-length)))
         (if (< length 0)
             (None)
-            (Some (string-generate (i32->i64 length)
-                                   (lambda (position)
-                                     (directory-character (i64->i32 position))))))))
+            (Some (host-text length (lambda (position) (directory-byte (i64->i32 position))))))))
 
     ))

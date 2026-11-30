@@ -89,7 +89,7 @@
             ((string=? code "NO_LENGTH") "the server does not say how long the file is")
             ((string=? code "WRONG_PART")
              "the server answers with another part than was asked for")
-            ((and (> (string-length code) 5) (string=? (substring code 0 5) "HTTP_"))
+            ((and (> (string-length code) 5) (string-prefix? "HTTP_" code))
              (string-append "the server answers "
                             (substring code 5 (string-length code))))
             (else code)))

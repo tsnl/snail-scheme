@@ -42,7 +42,7 @@
         ((Some line)
          (let ((len (string-length line)))
            (unless (and (= len (+ 2 (* 4 (quotient (+ n 2) 3))))
-                        (char=? (string-ref line 0) #\") (char=? (string-ref line (- len 1)) #\"))
+                        (string-prefix? "\"" line) (string-suffix? "\"" line))
              (panic "invalid recording block line"))
            (let ((part (decode-base64 (substring line 1 (- len 1)))))
              (unless (= n (array-length part)) (panic "recording block size mismatch"))

@@ -2,7 +2,7 @@
 
 `(snail shell http)` implements a pure, bounded request-head parser, a
 request-target decoder and response serializers, importing only
-`(snail core base)` and `(snail shell utf8)`. `(snail shell http exchange)` reads one complete
+`(snail core base)`. `(snail shell http exchange)` reads one complete
 request, calls application code and writes its response over a
 [`Tcp`](../runtimes/networking.md). Applications own accepting and
 scheduling connections; the library supplies no router or server framework.

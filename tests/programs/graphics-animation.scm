@@ -1,7 +1,6 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell utf8)
  (snail shell graphics pod)
  (snail shell graphics animation)
  (snail shell graphics gltf)

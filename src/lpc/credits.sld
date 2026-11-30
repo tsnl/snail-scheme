@@ -35,13 +35,14 @@
     ;; The credit of the sheet at `path`, from the pack whose folder holds
     ;; it. A sheet no pack credits stops the build.
     (define (path-credit (packs Packs) (path String)) (→ Credit)
-      (match (cond ((prefix? clothing-folder path)
+      (match (cond ((string-prefix? clothing-folder path)
                     (clothing-credit (● packs clothing) (after clothing-folder path)))
-                   ((prefix? hair-folder path)
+                   ((string-prefix? hair-folder path)
                     (hair-credit (● packs hair) (after hair-folder path)))
-                   ((prefix? bases-folder path)
+                   ((string-prefix? bases-folder path)
                     (base-credit (● packs bases) (after bases-folder path)))
-                   ((prefix? wulax-folder path) (Some (wulax-credit (after wulax-folder path))))
+                   ((string-prefix? wulax-folder path)
+                    (Some (wulax-credit (after wulax-folder path))))
                    (else (None)))
         ((Some credit) (Credit-sheets-set credit (list (file-stem path))))
         ((None) (panic (string-append "no LPC credit names " path)))))
@@ -110,7 +111,7 @@
         ((None) (None))))
 
     (define (holds? (folder String) (part String)) (→ Bool)
-      (prefix? (string-append folder "/") part))
+      (string-prefix? (string-append folder "/") part))
 
     (define (longer? (row (List String)) (best (Option (List String)))) (→ Bool)
       (match best
@@ -132,19 +133,21 @@
     ;; The fields of a CSV line: commas separate them, and a quoted field
     ;; may hold commas and doubled quotes.
     (define (csv-fields (line String)) (→ (List String))
-      (let loop ((index 0) (quoted #f) (field (Nil)) (fields (Nil)))
-        (if (= index (string-length line))
-            (reverse (Cons (list->string (reverse field)) fields))
-            (let ((char (string-ref line index)))
-              (cond ((and quoted (char=? char #\") (quote-at? line (+ index 1)))
-                     (loop (+ index 2) #t (Cons #\" field) fields))
-                    ((char=? char #\") (loop (+ index 1) (not quoted) field fields))
-                    ((and (not quoted) (char=? char #\,))
-                     (loop (+ index 1) #f (Nil) (Cons (list->string (reverse field)) fields)))
-                    (else (loop (+ index 1) quoted (Cons char field) fields)))))))
+      (let loop ((chars (string->list line)) (quoted #f) (field (Nil)) (fields (Nil)))
+        (match chars
+          ((Nil) (reverse (Cons (list->string (reverse field)) fields)))
+          ((Cons char rest)
+           (cond ((and quoted (char=? char #\") (quote-first? rest))
+                  (loop (list-drop rest 1) #t (Cons #\" field) fields))
+                 ((char=? char #\") (loop rest (not quoted) field fields))
+                 ((and (not quoted) (char=? char #\,))
+                  (loop rest #f (Nil) (Cons (list->string (reverse field)) fields)))
+                 (else (loop rest quoted (Cons char field) fields)))))))
 
-    (define (quote-at? (line String) (index I64)) (→ Bool)
-      (and (< index (string-length line)) (char=? (string-ref line index) #\")))
+    (define (quote-first? (chars (List Char))) (→ Bool)
+      (match chars
+        ((Cons char _) (char=? char #\"))
+        ((Nil) #f)))
 
     ;; ---- Hair ----
 
@@ -172,8 +175,8 @@
     ;; A row starts with a bar; the header names its columns and a line of
     ;; dashes follows it.
     (define (table-row? (line String)) (→ Bool)
-      (and (prefix? "|" line)
-           (not (prefix? "|-" line))
+      (and (string-prefix? "|" line)
+           (not (string-prefix? "|-" line))
            (not (string=? (list-ref (table-fields line) 1) "name"))))
 
     (define (table-fields (line String)) (→ (List String))
@@ -216,7 +219,7 @@
          (let loop ((rest (list-tail lines (+ index 1))) (taken (Nil)))
            (match rest
              ((Cons line more)
-              (if (prefix? "#" line) (reverse taken) (loop more (Cons line taken))))
+              (if (string-prefix? "#" line) (reverse taken) (loop more (Cons line taken))))
              ((Nil) (reverse taken)))))
         ((None) (panic (string-append "the LPC bases credit no " heading)))))
 
@@ -228,23 +231,24 @@
         (title heading)
         (pack "LPC Character Bases")
         (authors (string-join (map (lambda (line) (after "- " line))
-                                   (filter (lambda (line) (prefix? "- " line)) lines))
+                                   (filter (lambda (line) (string-prefix? "- " line)) lines))
                               ", "))
         (licenses (match (find non-empty? lines) ((Some line) line) ((None) "")))
         (changes (string-join (contributions lines) "; "))
         (sources (delete-duplicates string=?
                                     (map (lambda (line) (after "- " (trim line)))
-                                         (filter (lambda (line) (prefix? "- http" (trim line)))
-                                                 lines))))
+                                         (filter
+                                          (lambda (line) (string-prefix? "- http" (trim line)))
+                                          lines))))
         (sheets (Nil))))
 
     ;; What each author did, as `AUTHOR: WHAT`.
     (define (contributions (lines (List String))) (→ (List String))
       (reverse
        (● (fold-left (lambda (state line)
-                       (cond ((prefix? "- " line)
+                       (cond ((string-prefix? "- " line)
                               (new Pair (first (after "- " line)) (second (● state second))))
-                             ((prefix? "- (" (trim line))
+                             ((string-prefix? "- (" (trim line))
                               (new Pair (first (● state first))
                                    (second (Cons (string-append (● state first)
                                                                 ": "
@@ -276,10 +280,6 @@
 
     ;; ---- Text ----
 
-    (define (prefix? (prefix String) (text String)) (→ Bool)
-      (and (<= (string-length prefix) (string-length text))
-           (string=? prefix (substring text 0 (string-length prefix)))))
-
     (define (after (prefix String) (text String)) (→ String)
       (substring text (string-length prefix) (string-length text)))
 
@@ -288,24 +288,21 @@
 
     ;; The pieces of `text` between each `separator`.
     (define (split (text String) (separator Char)) (→ (List String))
-      (let loop ((index (- (string-length text) 1)) (end (string-length text)) (pieces (Nil)))
-        (cond ((< index 0) (Cons (substring text 0 end) pieces))
-              ((char=? (string-ref text index) separator)
-               (loop (- index 1) index (Cons (substring text (+ index 1) end) pieces)))
-              (else (loop (- index 1) end pieces)))))
+      (match (string-index text separator)
+        ((Some at) (Cons (substring text 0 at)
+                         (split (substring text (+ at 1) (string-length text)) separator)))
+        ((None) (list text))))
 
     (define (trim-end (text String)) (→ String)
-      (let loop ((end (string-length text)))
-        (if (and (> end 0) (char-whitespace? (string-ref text (- end 1))))
-            (loop (- end 1))
-            (substring text 0 end))))
+      (list->string (reverse (drop-whitespace (reverse (string->list text))))))
 
     (define (trim (text String)) (→ String)
-      (let ((text (trim-end text)))
-        (let loop ((start 0))
-          (if (and (< start (string-length text)) (char-whitespace? (string-ref text start)))
-              (loop (+ start 1))
-              (substring text start (string-length text))))))
+      (list->string (drop-whitespace (string->list (trim-end text)))))
+
+    (define (drop-whitespace (chars (List Char))) (→ (List Char))
+      (match chars
+        ((Cons char rest) (if (char-whitespace? char) (drop-whitespace rest) chars))
+        ((Nil) chars)))
 
     ;; `a/b/c.png` has the folder `a/b` and the stem `c`.
     (define (folder (path String)) (→ String)

@@ -100,49 +100,39 @@
     ;; Wasm strings are UTF-8 bytes; anything beyond printable ASCII is escaped.
 
     (define (wat-string (text String)) (→ Wat)
-      (Word (string-append "\"" (string-concatenate (map escape-char (string->list text))) "\"")))
+      (Word (string-append "\""
+                           (string-concatenate (map escape-byte (array->list (string->utf8 text))))
+                           "\"")))
 
-    (define (escape-char (c Char)) (→ String)
-      (let ((code (char->integer c)))
+    (define (escape-byte (byte U8)) (→ String)
+      (let ((code (i32->i64 (u8->i32 byte))))
         (if (and (>= code 32) (< code 127) (not (= code 34)) (not (= code 92)))
-            (list->string (list c))
-            (string-concatenate (map (lambda (byte)
-                                       (string-append "\\"
-                                                      (hex-digit (quotient byte 16))
-                                                      (hex-digit (remainder byte 16))))
-                                     (utf-8-bytes code))))))
+            (make-string 1 (integer->char code))
+            (string-append "\\" (hex-digit (quotient code 16)) (hex-digit (remainder code 16))))))
 
     (define (hex-digit (value I64)) (→ String)
       (substring "0123456789abcdef" value (+ value 1)))
 
-    (define (utf-8-bytes (code I64)) (→ (List I64))
-      (cond ((< code 128) (list code))
-            ((< code 2048) (list (+ 192 (quotient code 64)) (+ 128 (remainder code 64))))
-            ((< code 65536)
-             (list (+ 224 (quotient code 4096))
-                   (+ 128 (remainder (quotient code 64) 64))
-                   (+ 128 (remainder code 64))))
-            (else (list (+ 240 (quotient code 262144)) (+ 128 (remainder (quotient code 4096) 64))
-                        (+ 128 (remainder (quotient code 64) 64)) (+ 128 (remainder code 64))))))
-
-    ;; Fills each `{name}` in a template of fixed WAT text.
+    ;; Fills each `{name}` in a template of fixed WAT text. The text
+    ;; between braces is copied as one piece, and a brace that names no
+    ;; binding stays as it is.
 
     (define (fill (template String) (bindings (List (Pair String String)))) (→ String)
-      (let loop ((chars (string->list template)) (pieces (Nil)))
-        (match chars
-          ((Nil) (string-concatenate (reverse pieces)))
-          ((Cons #\{ rest)
-           (let ((name (list->string (take-until rest #\}))))
+      (let loop ((rest template) (pieces (Nil)))
+        (match (string-index rest #\{)
+          ((None) (string-concatenate (reverse (Cons rest pieces))))
+          ((Some open)
+           (let* ((pieces (Cons (substring rest 0 open) pieces))
+                  (after (substring rest (+ open 1) (string-length rest)))
+                  (name (match (string-index after #\})
+                          ((Some close) (substring after 0 close))
+                          ((None) after))))
              (match (assoc-ref bindings name)
-               ((Some value) (loop (list-drop rest (+ (string-length name) 1)) (Cons value pieces)))
-               ((None) (loop rest (Cons "{" pieces))))))
-          ((Cons c rest) (loop rest (Cons (list->string (list c)) pieces))))))
-
-    (define (take-until (chars (List Char)) (stop Char)) (→ (List Char))
-      (let loop ((chars chars) (taken (Nil)))
-        (match chars
-          ((Cons c rest) (if (char=? c stop) (reverse taken) (loop rest (Cons c taken))))
-          ((Nil) (reverse taken)))))
+               ((Some value)
+                (loop (substring after (min (+ (string-length name) 1) (string-length after))
+                                 (string-length after))
+                      (Cons value pieces)))
+               ((None) (loop after (Cons "{" pieces)))))))))
 
     ;; ---- Module state ----
 
@@ -222,10 +212,17 @@
 
     ;; ---- Names ----
 
-    ;; Characters outside Wasm's identifier set are replaced.
+    ;; Characters outside Wasm's identifier set are replaced. Most names
+    ;; have none, and stay as they are.
 
     (define (mangle (text String)) (→ String)
-      (array->string (array-map mangle-char (string->array text))))
+      (if (array-fold (lambda (kept byte)
+                        (and kept (char=? (mangle-char (i32->char (u8->i32 byte)))
+                                          (i32->char (u8->i32 byte)))))
+                      #t
+                      (string->utf8 text))
+          text
+          (utf32-array->string (array-map mangle-char (string->utf32-array text)))))
 
     (define (mangle-char (c Char)) (→ Char)
       (cond ((char=? c #\space) #\_)
@@ -259,9 +256,9 @@
     (define (wat-hash (hash I64) (tree Wat)) (→ I64)
       (match tree
         ((Word text)
-         (array-fold (lambda (h c) (fnv-step h (char->integer c)))
+         (array-fold (lambda (h byte) (fnv-step h (i32->i64 (u8->i32 byte))))
                      (fnv-step hash 32)
-                     (string->array text)))
+                     (string->utf8 text)))
         ((Node items) (fold-left wat-hash (fnv-step hash 40) items))))
 
     (define (wat=? (a Wat) (b Wat)) (→ Bool)
@@ -289,7 +286,7 @@
     (define (first-id (tree Wat)) (→ (Option String))
       (match tree
         ((Word text)
-         (if (and (> (string-length text) 0) (char=? (string-ref text 0) #\$)) (Some text) (None)))
+         (if (string-prefix? "$" text) (Some text) (None)))
         ((Node items)
          (fold-left (lambda (found item) (match found ((Some _) found) ((None) (first-id item))))
                     (ann (None) (Option String))
@@ -349,7 +346,7 @@
            (("I64") (Scalar "i64"))
            (("F32") (Scalar "f32"))
            (("F64") (Scalar "f64"))
-           (("String") (Reference (array-type m (Scalar "i32"))))
+           (("String") (Reference (array-type m (Scalar "i8"))))
            (("Any") (Reference (any-type m)))
            (("Prompt") (Reference (prompt-type m)))
            (("Array" "Constant-Array")
@@ -791,16 +788,15 @@
 
     (define (float-text (text String)) (→ String)
       (cond
-       ((and (> (string-length text) 0) (char=? (string-ref text 0) #\.)) (string-append "0" text))
-       ((and (> (string-length text) 1) (char=? (string-ref text 1) #\.)
-             (or (char=? (string-ref text 0) #\-) (char=? (string-ref text 0) #\+)))
+       ((string-prefix? "." text) (string-append "0" text))
+       ((or (string-prefix? "-." text) (string-prefix? "+." text))
         (string-append (substring text 0 1) "0" (substring text 1 (string-length text))))
        (else text)))
 
-    ;; String literals are immutable globals, built once.
+    ;; String literals are immutable globals of their UTF-8, built once.
 
     (define (string-literal (m Module) (text String)) (→ Wat)
-      (let ((global (keyed-id "string" text)) (array (array-type m (Scalar "i32"))))
+      (let ((global (keyed-id "string" text)) (array (array-type m (Scalar "i8"))))
         (declare-once! m (string-append "string:" text)
                        (lambda ()
                          (push! (● m globals)
@@ -808,10 +804,11 @@
                                      (wat* "array.new_fixed"
                                            (Cons (id array)
                                                  (Cons (int (string-length text))
-                                                       (map (lambda (c)
+                                                       (map (lambda (byte)
                                                               (wat "i32.const"
-                                                                   (int (char->integer c))))
-                                                            (string->list text)))))))))
+                                                                   (int (i32->i64 (u8->i32 byte)))))
+                                                            (array->list
+                                                             (string->utf8 text))))))))))
         (wat "global.get" (id global))))
 
     ;; A byte literal is a passive data segment, one byte per byte, so large
@@ -920,7 +917,7 @@
                      "\""))
 
     (define (hex-char (value I64)) (→ Char)
-      (string-ref "0123456789abcdef" value))
+      (integer->char (if (< value 10) (+ value 48) (+ value 87))))
 
     ;; An ordinary let proceeds directly to its body.
 
@@ -1340,11 +1337,12 @@
     ;; ---- Arrays ----
 
     ;; An array is an array of its exact, permanent length, every slot
-    ;; initialized, including reference elements. Strings remain separate
-    ;; values; conversions copy their character data.
+    ;; initialized, including reference elements. A String has the
+    ;; representation of Bytes, its UTF-8, but nothing writes one, and
+    ;; conversions between the two copy.
     (define (sequence-element (type Type)) (→ Type)
       (match type
-        ((T-Con "String" _) (T-Con "Char" (Nil)))
+        ((T-Con "String" _) (T-Con "U8" (Nil)))
         ((T-Con _ (Cons element (Nil))) element)
         (_ (panic "internal error: not a sequence"))))
 
@@ -1406,6 +1404,29 @@
                               (new Pair (first "range") (second (range-helper m)))
                               (new Pair (first "slice")
                                    (second (slice-helper m (sequence-type m type)))))))
+
+    ;; A substring's offsets each begin a scalar, or are the string's end:
+    ;; neither falls on a continuation byte, 10xxxxxx.
+    (define (substring-helper (m Module)) (→ String)
+      (template-helper! m "substring" ""
+                        "(func {id} (param $value (ref null {array})) (param $start i64) (param $end i64) (result (ref null {array}))
+  (local $slice (ref null {array}))
+  (local.set $slice (call {slice} (local.get $value) (local.get $start) (local.get $end)))
+  (if (call {inside} (local.get $value) (local.get $start)) (then unreachable))
+  (if (call {inside} (local.get $value) (local.get $end)) (then unreachable))
+  (local.get $slice))"
+                        (list (new Pair (first "array") (second (array-type m (Scalar "i8"))))
+                              (new Pair (first "slice")
+                                   (second (sequence-slice-helper m (T-Con "String" (Nil)))))
+                              (new Pair (first "inside") (second (continuation-helper m))))))
+
+    ;; Whether an in-range offset falls inside a scalar's encoding.
+    (define (continuation-helper (m Module)) (→ String)
+      (template-helper! m "continuation" ""
+                        "(func {id} (param $value (ref null {array})) (param $at i64) (result i32)
+  (if (i64.eq (local.get $at) (i64.extend_i32_u (array.len (local.get $value)))) (then (return (i32.const 0))))
+  (i32.eq (i32.and (array.get_u {array} (local.get $value) (i32.wrap_i64 (local.get $at))) (i32.const 192)) (i32.const 128)))"
+                        (list (new Pair (first "array") (second (array-type m (Scalar "i8")))))))
 
     (define (array-replace-helper (m Module) (element Type)) (→ String)
       (template-helper! m "array-replace" (type-key element)
@@ -2662,12 +2683,12 @@
           (("bool->i32" "char->i32" "i32->char" "u8->i32") code)
           (("i32->u8") (list (wat "i32.and" (arg 0) (wat "i32.const" (int 255)))))
           (("i32->bool") (list (wat "i32.ne" (arg 0) (wat "i32.const" (int 0)))))
-          (("string->array" "array->string" "array-copy" "constant-array->array")
+          (("string->utf8" "trusted-utf8->string" "array-copy" "constant-array->array")
            (list (wat "call" (id (copy-helper m (sequence type))) (arg 0))))
           (("string-length" "array-length" "constant-array-length")
            (list (wat "i64.extend_i32_u" (wat "array.len" (arg 0)))))
-          (("string-ref")
-           (list (wat "array.get" (id (sequence (first-type types))) (arg 0) (index (arg 1)))))
+          (("string-byte")
+           (list (wat "call" (id (array-read-helper m (T-Con "U8" (Nil)))) (arg 0) (arg 1))))
           (("array-ref" "constant-array-ref")
            (list (wat "call"
                       (id (array-read-helper m (sequence-element (first-type types))))
@@ -2677,12 +2698,14 @@
            (list (wat "call" (id (array-write-helper m (sequence-element (first-type types))))
                       (arg 0) (arg 1) (arg 2))))
           (("array") (list (wat "array.new_fixed" (id (sequence type)) (int 0))))
-          (("make-string" "make-array")
+          (("make-array")
            (list (wat "array.new" (id (sequence type)) (arg 1)
                       (wat "call" (id (size-helper m)) (arg 0)))))
           (("string-append" "array-append")
            (list (wat "call" (id (append-helper m (sequence type))) (arg 0) (arg 1))))
-          (("substring" "subarray")
+          (("substring")
+           (list (wat "call" (id (substring-helper m)) (arg 0) (arg 1) (arg 2))))
+          (("subarray")
            (list (wat "call" (id (sequence-slice-helper m type)) (arg 0) (arg 1) (arg 2))))
           (("array-set")
            (list (wat "call" (id (array-replace-helper m (sequence-element type)))
@@ -2693,7 +2716,7 @@
                  (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))))
           (("string=?") (list (wat* "call" (Cons (id (string-equal-helper m)) code))))
           (("string-compare") (list (wat* "call" (Cons (id (string-compare-helper m)) code))))
-          (("array-generate" "string-generate")
+          (("array-generate")
            (list (wat* "call"
                        (Cons (id (generate-helper m (sequence type) (list-ref types 1) yields?))
                              code))))
@@ -2842,7 +2865,7 @@
     ;; and most comparisons in a lookup are between such names.
 
     (define (string-equal-helper (m Module)) (→ String)
-      (let* ((array (array-type m (Scalar "i32"))) (compare (string-compare-helper m)))
+      (let* ((array (array-type m (Scalar "i8"))) (compare (string-compare-helper m)))
         (template-helper! m "string-equal" ""
                           "(func {id} (param $a (ref null {array})) (param $b (ref null {array})) (result i32)
     (if (i32.ne (array.len (local.get $a)) (array.len (local.get $b)))
@@ -2851,7 +2874,8 @@
                           (list (new Pair (first "array") (second array))
                                 (new Pair (first "compare") (second compare))))))
 
-    ;; Lexicographic comparison by Unicode scalar: -1, 0 or 1.
+    ;; Lexicographic comparison by byte, which is by Unicode scalar for
+    ;; UTF-8: -1, 0 or 1.
 
     (define (string-compare-helper (m Module)) (→ String)
       (template-helper! m "string-compare" ""
@@ -2861,8 +2885,8 @@
       (loop $next
         (br_if $done (i32.ge_u (local.get $index) (array.len (local.get $a))))
         (br_if $done (i32.ge_u (local.get $index) (array.len (local.get $b))))
-        (local.set $x (array.get {array} (local.get $a) (local.get $index)))
-        (local.set $y (array.get {array} (local.get $b) (local.get $index)))
+        (local.set $x (array.get_u {array} (local.get $a) (local.get $index)))
+        (local.set $y (array.get_u {array} (local.get $b) (local.get $index)))
         (if (i32.lt_u (local.get $x) (local.get $y)) (then (return (i32.const -1))))
         (if (i32.gt_u (local.get $x) (local.get $y)) (then (return (i32.const 1))))
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
@@ -2870,12 +2894,13 @@
     (i32.sub (i32.gt_u (array.len (local.get $a)) (array.len (local.get $b)))
              (i32.lt_u (array.len (local.get $a)) (array.len (local.get $b)))))"
                         (list
-                         (new Pair (first "array") (second (array-type m (Scalar "i32")))))))
+                         (new Pair (first "array") (second (array-type m (Scalar "i8")))))))
 
-    ;; Strings transfer UTF32 scalars and return their count. Bytes transfer
-    ;; a little-endian u32 length followed by packed bytes and return its
-    ;; address, so a leaf host import reads memory without reentering Wasm.
-    ;; stage reserves four bytes per slot: count+1 safely holds either layout.
+    ;; A String transfers its UTF-8 bytes and returns their count. Bytes
+    ;; transfer a little-endian u32 length followed by the bytes and return
+    ;; its address, so a leaf host import reads memory without reentering
+    ;; Wasm. `stage` reserves four bytes per slot: as many slots as bytes,
+    ;; and one more for the length, hold either layout.
 
     (define (stage-helper (m Module) (bytes? Bool)) (→ String)
       (let ((type (if bytes? (T-Con "Array" (list (T-Con "U8" (Nil)))) (T-Con "String" (Nil))))
@@ -2885,17 +2910,16 @@
                             (Some (Scalar "i32")))))
         (template-helper! m (if bytes? "stage.bytes" "stage.text") ""
                           "(func {id} (param $value {type}) (result i32)
-    (local $address i32) (local $index i32) (local $text (ref null {array})) (local $length i32)
-    (local.set $text {data})
-    (local.set $length {length})
-    {guard}
-    (local.set $address (call {stage} {capacity}))
+    (local $address i32) (local $index i32) (local $length i32)
+    (local.set $length (array.len (local.get $value)))
+    (if (i32.eq (local.get $length) (i32.const -1)) (then (unreachable)))
+    (local.set $address (call {stage} (i32.add (local.get $length) (i32.const 1))))
     {header}
     (block $done
       (loop $next
         (br_if $done (i32.ge_u (local.get $index) (local.get $length)))
-        ({store} (i32.add (i32.add (local.get $address) (i32.const {offset})) (i32.shl (local.get $index) (i32.const {shift})))
-                 ({get} {array} (local.get $text) (local.get $index)))
+        (i32.store8 (i32.add (i32.add (local.get $address) (i32.const {offset})) (local.get $index))
+                    (array.get_u {array} (local.get $value) (local.get $index)))
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (br $next)))
     {result})"
@@ -2903,42 +2927,26 @@
                            (new Pair
                              (first "type")
                              (second (wat->text (rep->wat (rep m type)))))
-                           (new Pair (first "data") (second "(local.get $value)"))
-                           (new Pair (first "length") (second "(array.len (local.get $value))"))
-                           (new Pair
-                             (first "array")
-                             (second (array-type m (Scalar (if bytes? "i8" "i32")))))
+                           (new Pair (first "array") (second (array-type m (Scalar "i8"))))
                            (new Pair (first "stage") (second stage))
-                           (new Pair (first "guard")
-                                (second (if bytes?
-                                            "(if (i32.eq (local.get $length) (i32.const -1)) (then (unreachable)))"
-                                            "")))
-                           (new Pair (first "capacity")
-                                (second (if bytes?
-                                            "(i32.add (local.get $length) (i32.const 1))"
-                                            "(local.get $length)")))
                            (new Pair (first "header")
                                 (second (if bytes?
                                             "(i32.store (local.get $address) (local.get $length))"
                                             "")))
-                           (new Pair (first "store") (second (if bytes? "i32.store8" "i32.store")))
-                           (new Pair (first "get") (second (if bytes? "array.get_u" "array.get")))
                            (new Pair (first "offset") (second (if bytes? "4" "0")))
-                           (new Pair (first "shift") (second (if bytes? "0" "2")))
                            (new Pair (first "result")
                                 (second (if bytes?
                                             "(local.get $address)"
                                             "(local.get $length)")))))))
 
-    ;; Sends the message to the runtime one scalar at a time, then stops.
+    ;; Sends the message's UTF-8 to the runtime a byte at a time, then
+    ;; stops.
 
     (define (panic-helper (m Module)) (→ String)
-      (let ((character (import! m
-                                (new Import
-                                  (module "snail.core.support")
-                                  (symbol "snail:panic/character"))
-                                (list (Scalar "i32"))
-                                (None)))
+      (let ((byte (import! m
+                           (new Import (module "snail.core.support") (symbol "snail:panic/byte"))
+                           (list (Scalar "i32"))
+                           (None)))
             (raise (import! m
                             (new Import (module "snail.core.support") (symbol "snail:panic/raise"))
                             (Nil)
@@ -2949,14 +2957,14 @@
     (block $done
       (loop $next
         (br_if $done (i32.ge_u (local.get $index) (array.len (local.get $message))))
-        (call {character} (array.get {array} (local.get $message) (local.get $index)))
+        (call {byte} (array.get_u {array} (local.get $message) (local.get $index)))
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (br $next)))
     (call {raise})
     (unreachable))"
                           (list
-                           (new Pair (first "array") (second (array-type m (Scalar "i32"))))
-                           (new Pair (first "character") (second character))
+                           (new Pair (first "array") (second (array-type m (Scalar "i8"))))
+                           (new Pair (first "byte") (second byte))
                            (new Pair (first "raise") (second raise))))))
 
     (define (wat->text (wat Wat)) (→ String)

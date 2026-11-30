@@ -12,8 +12,7 @@
   (import
    (snail core base)
    (snail core io)
-   (snail shell syntax)
-   (only (snail shell utf8) utf8->string))
+   (snail shell syntax))
   (begin
 
     ;; `(define (name (key String)) (→ result) (cond ...))`,
@@ -121,19 +120,23 @@
                   (quoted-strings text))))
 
     (define (quoted-strings (text String)) (→ (List String))
-      (let loop ((index 0) (start -1) (found (Nil)))
-        (cond ((= index (string-length text)) (reverse found))
-              ((not (char=? (string-ref text index) #\")) (loop (+ index 1) start found))
-              ((< start 0) (loop (+ index 1) (+ index 1) found))
-              (else (loop (+ index 1) -1 (Cons (substring text start index) found))))))
+      (match (string-index text #\")
+        ((None) (Nil))
+        ((Some open)
+         (let ((rest (substring text (+ open 1) (string-length text))))
+           (match (string-index rest #\")
+             ((None) (Nil))
+             ((Some close)
+              (Cons (substring rest 0 close)
+                    (quoted-strings (substring rest (+ close 1) (string-length rest))))))))))
 
     ;; "#rrggbb" or "#rrggbbaa", as 0xRRGGBB.
     (define (color-value (word String)) (→ (Option I32))
       (if (and (or (= (string-length word) 7) (= (string-length word) 9))
-               (char=? (string-ref word 0) #\#))
+               (string-prefix? "#" word))
           (fold-left (lambda (value index)
                        (match value
-                         ((Some sum) (match (hex-digit (string-ref word index))
+                         ((Some sum) (match (hex-digit (array-ref (string->utf32-array word) index))
                                        ((Some digit) (Some (+ (* sum 16) digit)))
                                        ((None) (None))))
                          ((None) (None))))

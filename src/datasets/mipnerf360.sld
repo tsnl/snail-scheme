@@ -72,11 +72,7 @@
              (zip-members fs web (machine-cache environment)
                           (scene-archive scene)
                           (lambda (name)
-                            (any? (lambda (folder) (prefixed? folder name)) within))))))
-
-    (define (prefixed? (prefix String) (text String)) (→ Bool)
-      (and (<= (string-length prefix) (string-length text))
-           (string=? (substring text 0 (string-length prefix)) prefix)))
+                            (any? (lambda (folder) (string-prefix? folder name)) within))))))
 
     ;; Where the cache keeps the scene's files, once they are there.
 

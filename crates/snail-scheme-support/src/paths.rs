@@ -348,20 +348,19 @@ pub extern "C" fn write_text(mode: i32, count: u32) -> i32 {
 // ---- Replies ----
 
 // An operation that finds text, a directory's names, a link's target or a
-// string's case mapping, leaves it here as scalars and answers their count;
-// `snail-scheme` reads them one at a time before it performs another such
-// operation. The reply is scratch owned by the runtime instance, with no
-// handle and no cleanup, and the next reply replaces it.
+// string's case mapping, leaves its UTF-8 here and answers its count of
+// bytes; `snail-scheme` reads them one at a time before it performs another
+// such operation. The reply is scratch owned by the runtime instance, with
+// no handle and no cleanup, and the next reply replaces it.
 thread_local! {
-    static REPLY: RefCell<Vec<char>> = const { RefCell::new(Vec::new()) };
+    static REPLY: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Leave `text` as the reply and answer its count of scalars, or `None` when
+/// Leave `text` as the reply and answer its count of bytes, or `None` when
 /// there are more than an `i32` counts.
 pub(crate) fn set_reply(text: &str) -> Option<i32> {
-    let scalars: Vec<char> = text.chars().collect();
-    let count = i32::try_from(scalars.len()).ok()?;
-    REPLY.set(scalars);
+    let count = i32::try_from(text.len()).ok()?;
+    REPLY.set(text.as_bytes().to_vec());
     Some(count)
 }
 
@@ -369,10 +368,10 @@ fn reply(text: &str) -> Result<i32, PathError> {
     set_reply(text).ok_or(PathError::Other)
 }
 
-#[unsafe(export_name = "snail:io/reply-character")]
-pub extern "C" fn reply_character(index: u32) -> u32 {
-    let character = REPLY.with_borrow(|reply| reply.get(index as usize).copied());
-    let found = character.ok_or_else(|| "no reply character at that index".to_string());
+#[unsafe(export_name = "snail:io/reply-byte")]
+pub extern "C" fn reply_byte(index: u32) -> u32 {
+    let byte = REPLY.with_borrow(|reply| reply.get(index as usize).copied());
+    let found = byte.ok_or_else(|| "no reply byte at that index".to_string());
     u32::from(checked(found))
 }
 
@@ -397,7 +396,7 @@ mod tests {
     }
 
     fn reply_text() -> String {
-        REPLY.with_borrow(|reply| reply.iter().collect())
+        REPLY.with_borrow(|reply| String::from_utf8(reply.clone()).unwrap())
     }
 
     #[test]
@@ -446,7 +445,7 @@ mod tests {
         }
         std::fs::create_dir(directory.join("sub")).unwrap();
         let count = names(&text(&directory)).and_then(|names| reply(&names.join("\0")));
-        assert_eq!(count, Ok(11));
+        assert_eq!(count, Ok(12));
         assert_eq!(reply_text(), "B\0a\0b\0sub\0λ");
         assert_eq!(
             names(&text(&directory.join("missing"))),

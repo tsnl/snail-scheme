@@ -31,7 +31,6 @@
    (snail core table)
    (snail shell json)
    (snail shell json read)
-   (snail shell utf8)
    (only (snail shell format) format-source format-width)
    (only (snail shell highlight)
          Class
@@ -99,7 +98,7 @@
            (cond
             ((string=? header "")
              (match length ((Some _) length) ((None) (read-headers in length))))
-            ((has-prefix? (ascii-downcase header) "content-length:")
+            ((string-prefix? "content-length:" (ascii-downcase header))
              (read-headers in (string->i64 (trimmed (substring header 15 (string-length header))))))
             (else (read-headers in length)))))))
 
@@ -107,12 +106,11 @@
     ;; are ASCII, and Unicode's mapping would also lower the Kelvin sign.
 
     (define (ascii-downcase (text String)) (→ String)
-      (string-generate (string-length text)
-                       (lambda (index)
-                         (let ((char (string-ref text index)))
+      (list->string (map (lambda (char)
                            (if (and (>= char #\A) (<= char #\Z))
                                (integer->char (+ (char->integer char) 32))
-                               char)))))
+                               char))
+                         (string->list text))))
 
     ;; Characters until their UTF-8 encoding is `length` bytes long.
 
@@ -134,7 +132,7 @@
     (define (write-message (out Output-Port) (json Json)) (→ Unit)
       (let ((text (json->string json)))
         ((● out write-string) (string-append "Content-Length: "
-                                             (show (array-length (string->utf8 text)))
+                                             (show (string-length text))
                                              "\r\n\r\n"
                                              text))))
 
@@ -185,17 +183,10 @@
     ;; ---- Text ----
 
     (define (without-return (line String)) (→ String)
-      (let ((length (string-length line)))
-        (if (and (> length 0) (char=? (string-ref line (- length 1)) #\return))
-            (substring line 0 (- length 1))
-            line)))
+      (if (string-suffix? "\r" line) (substring line 0 (- (string-length line) 1)) line))
 
     (define (trimmed (text String)) (→ String)
       (list->string (filter (lambda (char) (not (char-whitespace? char))) (string->list text))))
-
-    (define (has-prefix? (text String) (prefix String)) (→ Bool)
-      (and (>= (string-length text) (string-length prefix))
-           (string=? (substring text 0 (string-length prefix)) prefix)))
 
     ;; ---- Documents ----
 
@@ -209,7 +200,7 @@
     ;; byte it stands for.
 
     (define (uri->path (uri String)) (→ (Option String))
-      (if (has-prefix? uri "file://")
+      (if (string-prefix? "file://" uri)
           (match (utf8->string (list->array (percent-decoded (string->list (substring uri
                                                                                       7
                                                                                       (string-length
@@ -253,7 +244,8 @@
             (string-append "%" (hex-digit (quotient code 16)) (hex-digit (remainder code 16))))))
 
     (define (hex-digit (value I32)) (→ String)
-      (make-string 1 (string-ref "0123456789ABCDEF" (i32->i64 value))))
+      (let ((digit (i32->i64 value)))
+        (substring "0123456789ABCDEF" digit (+ digit 1))))
 
     (define (document-text (fs Fs) (documents (List Document)) (path String))
       (→ (Option String))
@@ -315,7 +307,8 @@
     ;; name, literal or bracketed datum that starts there.
 
     (define (loc-range (text String) (loc Loc)) (→ Json)
-      (let* ((chars (string->array text)) (marked (highlight-range text (loc->index chars loc))))
+      (let* ((chars (string->utf32-array text))
+             (marked (highlight-range text (loc->index chars loc))))
         (range chars (● marked first) (● marked second))))
 
     ;; ---- Diagnostics ----
@@ -395,7 +388,7 @@
     (define (report->json (text String) (report Report)) (→ Json)
       (object (list (field "range" (match (● report loc)
                                      ((Some loc) (loc-range text loc))
-                                     ((None) (range (string->array text) 0 0))))
+                                     ((None) (range (string->utf32-array text) 0 0))))
                     (field "severity" (Json-Integer 1))
                     (field "source" (Json-String "snail-scheme"))
                     (field "message" (Json-String (● report message))))))
@@ -456,10 +449,10 @@
     ;; may have moved another token to the point the use was at.
 
     (define (use-at (names Index) (path String) (text String) (index I64)) (→ (Option Use))
-      (let* ((chars (string->array text)) (start (name-start chars index)))
+      (let* ((chars (string->utf32-array text)) (start (name-start chars index)))
         (match (table-ref (● names uses) (loc-key (index->loc chars path start)))
           ((Some use)
-           (if (written-at? chars start (string->array (source-name (● use name))))
+           (if (written-at? chars start (string->utf32-array (source-name (● use name))))
                (Some use)
                (None)))
           ((None) (None)))))
@@ -660,7 +653,7 @@
     ;; there names. A document uses the same workspace discovery as a build.
 
     (define (document-check (fs Fs) (workspace String) (path String)) (→ (Option Check))
-      (if (and (has-prefix? path (string-append workspace "/")) (file-exists? fs path))
+      (if (and (string-prefix? (string-append workspace "/") path) (file-exists? fs path))
           (match (find-script fs path)
             ((Some script) (check-in-workspace fs script))
             ((None) (None)))
@@ -668,8 +661,8 @@
 
     (define (check-in-workspace (fs Fs) (script Script)) (→ (Option Check))
       (let* ((path (● script file)) (root (● script workspace)) (src (string-append root "/src/")))
-        (cond ((has-suffix? path ".scm") (Some (Script-Check script (platform-beside fs path))))
-              ((and (has-suffix? path ".sld") (has-prefix? path src))
+        (cond ((string-suffix? ".scm" path) (Some (Script-Check script (platform-beside fs path))))
+              ((and (string-suffix? ".sld" path) (string-prefix? src path))
                (Some (Library-Check root (split-name (substring path (string-length src)
                                                                 (- (string-length path) 4))))))
               (else (None)))))
@@ -678,10 +671,9 @@
       (if (file-exists? fs (string-append (parent path) "/public")) (Browser) (Node)))
 
     (define (parent (path String)) (→ String)
-      (let loop ((index (- (string-length path) 1)))
-        (cond ((< index 0) "")
-              ((char=? (string-ref path index) #\/) (substring path 0 index))
-              (else (loop (- index 1))))))
+      (match (string-index-right path #\/)
+        ((Some index) (substring path 0 index))
+        ((None) "")))
 
     (define (split-name (path String)) (→ (List String))
       (match (string-index path #\/)
@@ -689,12 +681,6 @@
          (Cons (substring path 0 index)
                (split-name (substring path (+ index 1) (string-length path)))))
         ((None) (list path))))
-
-    (define (has-suffix? (text String) (suffix String)) (→ Bool)
-      (and (>= (string-length text) (string-length suffix))
-           (string=?
-            (substring text (- (string-length text) (string-length suffix)) (string-length text))
-            suffix)))
 
     ;; A document's check: what failed, at its places, or the program as
     ;; the checker typed it.
@@ -779,14 +765,15 @@
                (Json-Array (Nil))
                (Json-Array
                 (list (object (list (field "range"
-                                           (range (string->array text) 0 (string-length text)))
+                                           (let ((chars (string->utf32-array text)))
+                                             (range chars 0 (array-length chars))))
                                     (field "newText" (Json-String formatted)))))))))
         ((None) (Json-Null))))
 
     (define (requested-use (server Server) (params Json)) (→ (Option Use))
       (match (requested server params)
         ((Some document)
-         (let ((chars (string->array (● document text))))
+         (let ((chars (string->utf32-array (● document text))))
            (use-at (● server names)
                    (● document path)
                    (● document text)
@@ -832,9 +819,9 @@
     ;; the name itself, the first token in the form that is written as it.
 
     (define (name-range (text String) (loc Loc) (name String)) (→ Json)
-      (let* ((chars (string->array text))
+      (let* ((chars (string->utf32-array text))
              (form (highlight-range text (loc->index chars loc)))
-             (written (string->array name)))
+             (written (string->utf32-array name)))
         (match (find (lambda (start) (written-at? chars start written))
                      (map (lambda (offset) (+ (● form first) offset))
                           (iota (max 0 (- (● form second) (● form first))))))
@@ -908,7 +895,7 @@
     ;; moves it and adds no span.
 
     (define (spans (text String)) (→ (List Span))
-      (let ((chars (string->array text)))
+      (let ((chars (string->utf32-array text)))
         (let loop ((tokens (highlight-tokens text))
                    (cursor (new Cursor (at 0) (line 0) (column 0)))
                    (out (Nil)))

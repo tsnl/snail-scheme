@@ -138,8 +138,7 @@
              (all (lambda (prefix n)
                     (map (lambda (k) (index (string-append prefix (show k)))) (iota n))))
              (rest (filter (lambda (name)
-                             (and (> (string-length name) 7)
-                                  (string=? (substring name 0 7) "f_rest_")))
+                             (and (> (string-length name) 7) (string-prefix? "f_rest_" name)))
                            names))
              (wanted (concatenate
                       (list (list (index "x") (index "y") (index "z") (index "opacity"))

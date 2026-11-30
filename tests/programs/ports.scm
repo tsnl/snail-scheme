@@ -13,15 +13,15 @@
 ;; ANCHOR: ports
 ;; A port that reads `text`, a character at a time.
 (define (from-text (text String)) (→ Input-Port)
-  (let ((position (new Cursor (index 0))))
+  (let ((position (new Cursor (index 0))) (chars (string->utf32-array text)))
     (new Input-Port
       (read-char (lambda ()
                    (let ((index (● position index)))
-                     (if (= index (string-length text))
+                     (if (= index (array-length chars))
                          (None)
                          (begin
                            (set! (● position index) (+ index 1))
-                           (Some (string-ref text index))))))))))
+                           (Some (array-ref chars index))))))))))
 
 ;; What `action` writes to the port it is given.
 (define (capture (action (Fn Output-Port → Unit))) (→ String)

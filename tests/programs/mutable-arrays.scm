@@ -21,9 +21,9 @@
     (set! (● (array-ref copy 0) value) 4)
     (write out (● (array-ref items 0) value)) (newline out))
   ;; String conversions copy: array mutation cannot change a String.
-  (let* ((chars (string->array "abc")) (text (array->string chars)))
+  (let* ((chars (string->utf32-array "abc")) (text (utf32-array->string chars)))
     (array-set! chars 0 #\x)
-    (write-line out (string-append text (array->string chars)))
+    (write-line out (string-append text (utf32-array->string chars)))
     (write-line out "abc"))
   (let* ((items #u8(1 2 3)) (alias items))
     (array-set! items 0 (ann 7 U8))
