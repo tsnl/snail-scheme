@@ -2,15 +2,9 @@
  (snail core base)
  (snail core io)
  (snail shell math)
- (snail shell game physics)
- (snail shell game vehicle)
- (snail shell game boarding)
- (snail shell game chase)
+ (snail shell game)
  (snail shell game rigid-body)
- (snail shell game chassis)
- (snail shell game atlas)
- (snail shell game roads)
- (snail shell game traffic))
+ (snail shell game chassis))
 
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define sedan

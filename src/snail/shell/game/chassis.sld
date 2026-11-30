@@ -18,9 +18,7 @@
   (import
    (snail core base)
    (snail shell math)
-   (snail shell game physics)
-   (snail shell game atlas)
-   (snail shell game vehicle)
+   (snail shell game)
    (snail shell game rigid-body))
   (begin
     (record Drive

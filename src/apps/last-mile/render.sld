@@ -3,8 +3,6 @@
 ;; instance of its mesh, posed each tick.
 (define-library (apps last-mile render)
   (export Renderer
-          Chase
-          follow
           make-renderer
           street-camera
           street-exposure
@@ -32,14 +30,9 @@
    (snail shell graphics forward environment)
    (snail shell graphics scene)
    (prefix (snail shell graphics renderer) api:)
-   (snail shell game physics)
-   (snail shell game atlas)
+   (snail shell game)
    (only (snail shell game chassis) chassis-clearance walker-height)
-   (snail shell game vehicle)
    (prefix (snail shell game rigid-body) rigid:)
-   (snail shell game boarding)
-   (snail shell game humanoid)
-   (snail shell game pedestrian)
    (snail shell game scenery)
    (only (snail shell graphics mesh) Box)
    (snail shell graphics forward lights)
@@ -361,36 +354,6 @@
           (set! (● r marks) (zone-poses (● r ground) id))
           (set! (● r marked-stand) id)
           (set! (● r time) -1.0))))
-    ;; The camera owns a world-space focus, its velocity and an orbit heading.
-    ;; Integrate a critically damped spring exactly for each presentation interval.
-    (record Chase
-      ((focus rigid:V3)
-       (velocity rigid:V3)
-       (heading F64)
-       (boom F64)))
-    (define (follow (rig (Option Chase)) (target rigid:V3) (heading F64) (dt F64) (length F64))
-      (→ Chase)
-      (match rig
-        ((Some old)
-         (let* ((delta (rigid:v- (● old focus) target))
-                (rate 9.0) (decay (exp (* (negate rate) dt)))
-                (slope (rigid:v+ (● old velocity) (rigid:scaled delta rate)))
-                (angle (- heading (● old heading))))
-           (if (< (rigid:squared delta) 576.0)
-               (new Chase
-                 (focus
-                  (rigid:v+ target (rigid:scaled (rigid:v+ delta (rigid:scaled slope dt)) decay)))
-                 (velocity
-                  (rigid:scaled (rigid:v- (● old velocity) (rigid:scaled slope (* rate dt))) decay))
-                 (heading
-                  (+ (● old heading) (* (- 1.0 (exp (* -4.0 dt))) (atan2 (sin angle) (cos angle)))))
-                 (boom (● old boom)))
-               (follow (None) target heading dt length))))
-        (_ (new Chase
-             (focus target)
-             (velocity (rigid:v3 0.0 0.0 0.0))
-             (heading heading)
-             (boom length)))))
     (define (camera! (r Renderer) (b Body) (h F64) (seated Bool) (yaw F64) (pitch F64)
                      (elapsed I32) (aspect F64)) (→ Camera-3D)
                      (let* ((g (● r ground)) (p (● b position)) (dt (* 0.001 (i32->f64 elapsed)))

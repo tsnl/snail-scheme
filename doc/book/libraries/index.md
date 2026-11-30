@@ -87,7 +87,7 @@ Three conventions run through the shell:
 | Library | For |
 | --- | --- |
 | [`(snail shell page)`](pages.md#snail-shell-page) | What every page program shares: its events, its save and its boot |
-| [`(snail shell app)`](pages.md#snail-shell-app) | Canvas applications: a scene drawn each frame, and a HUD |
+| [`(snail shell app)`](pages.md#snail-shell-app) | Canvas applications: a scene drawn each frame, a HUD, and [frame pacing](games.md#frame-pacing) |
 | [`(snail shell ui)`](pages.md#snail-shell-ui), [`(snail shell ui page)`](pages.md#snail-shell-ui-page) | Document interfaces in the shape Elm gave them |
 | [`(snail shell dom)`](pages.md#snail-shell-dom), [`(snail shell dom page)`](pages.md#snail-shell-dom-page) | A document as a capability, over the page or in memory |
 | [`(snail shell fetch)`](pages.md#snail-shell-fetch), [`(snail shell fetch page)`](pages.md#snail-shell-fetch-page) | Requests and server-sent events |
@@ -145,10 +145,9 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell game physics)`, `terrain`, `vehicle`, `boarding`](games.md#movement-and-boarding) | CPU movement, vehicle kinematics and riders |
-| [`(snail shell game humanoid)`, `pedestrian`](games.md#actors-and-scenery) | Character poses and walking behavior |
+| [`(snail shell game)`](games.md) | CPU movement over terrain, the road graph and its traffic, vehicles, riders, walkers and their poses, and a chase camera |
+| [`(snail shell game rigid-body)`, `chassis`](games.md#movement-and-boarding) | Rigid bodies and their contacts; cars on Rapier's wheels |
 | [`(snail shell game scenery)`](games.md#actors-and-scenery) | Mesh shapes placed in a glTF scene |
-| [`(snail shell game display)`](games.md#frame-pacing) | Display refresh divisor, pause settings and frame-time graph |
 
 ### Tensors
 

@@ -15,10 +15,7 @@
    (snail shell math)
    (snail shell wire)
    (snail shell little-endian)
-   (snail shell game physics)
-   (snail shell game terrain)
-   (snail shell game locomotion)
-   (snail shell game vehicle)
+   (except (snail shell game) Rider)
    (apps iygtw soil)
    (apps iygtw rider))
   (begin

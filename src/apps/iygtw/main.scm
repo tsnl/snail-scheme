@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell game display) display-frame! presented! interrupt-display! change-display!)
+ (only (snail shell app) display-frame! presented! interrupt-display! change-display!)
  (snail core table)
  (snail shell wire)
  (snail shell app)
@@ -16,7 +16,7 @@
  (only (snail shell ui) root-message)
  (only (snail shell gpu) Gpu)
  (only (snail shell graphics gltf) attempt-reading)
- (only (snail shell game vehicle) signed-speed)
+ (only (snail shell game) signed-speed)
  (apps iygtw ride)
  (apps iygtw render)
  (apps iygtw soil)

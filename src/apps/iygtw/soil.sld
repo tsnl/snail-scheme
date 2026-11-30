@@ -8,7 +8,7 @@
    (snail shell math)
    (snail shell wire)
    (snail shell little-endian)
-   (snail shell game physics))
+   (snail shell game))
   (begin
     (record Basin
       ((at XZ)
