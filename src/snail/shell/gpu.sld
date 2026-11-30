@@ -3,7 +3,7 @@
 ;; parameter says exactly which functions touch the device. A `Gpu` is a
 ;; record of those operations, so its maker decides what the calls do:
 ;; `host-gpu`, last below, runs them on the host's device, the page's or
-;; Dawn's on Node, and `with-recorded-gpu` in (snail shell gpu record)
+;; wgpu's on Node, and `with-recorded-gpu` in (snail shell gpu record)
 ;; records them, for testing a library without one.
 ;;
 ;; It is WebGPU itself, without bookkeeping: a handle is the id of an
@@ -1133,12 +1133,12 @@
 
     ;; ---- On the host's device ----
 
-    ;; `host-gpu` runs each operation on the device host/browser/gpu.mjs
-    ;; holds, through (snail runtime gpu), and host/browser/gpu.mjs knows each
-    ;; object by the id it gave it. The browser target provides it to a
+    ;; `host-gpu` runs each operation on the host's device, through
+    ;; (snail runtime gpu), and the host knows each object by the id it gave
+    ;; it. The browser target provides it to a
     ;; page's main. A program on Node makes it itself, where it uses the
     ;; device, as a page makes its `Fetch`, so a Node program that draws
-    ;; nothing links none of it. Node's device is Dawn's
+    ;; nothing links none of it. Node's device is wgpu's
     ;; (host/native/gpu.mjs); it has no screen, so there `current-texture`
     ;; fails, and it decodes images as a page does.
     ;;

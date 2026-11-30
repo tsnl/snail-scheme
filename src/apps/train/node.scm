@@ -1,6 +1,6 @@
 ;; Train on Node: 3D Gaussian Splatting trained by (apps train trainer),
 ;; on Mip-NeRF 360's bicycle as (datasets mipnerf360 bicycle) links it,
-;; on the GPU Dawn finds and with nothing shown. The arguments are the
+;; on the GPU wgpu finds and with nothing shown. The arguments are the
 ;; options (apps train dataset) reads, and `cloud=PATH` keeps what was
 ;; trained, as the .ply file the reference implementation writes. The
 ;; file is made before training starts, empty, so a path that cannot be

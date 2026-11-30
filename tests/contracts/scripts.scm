@@ -98,7 +98,9 @@
   (let* ((output (string-append workspace "/build/apps/drawing/main"))
          (pinned (member-of (manifest c (● c root)) "dependencies")))
     (expect-text (json->string (member-of (manifest c output) "dependencies")) (json->string pinned)
-                 "a program that may ask for a device depends on the repository's webgpu and @napi-rs/canvas")
+                 "a program that may ask for a device depends on the repository's @napi-rs/canvas")
+    (expect (member? "snail-scheme-gpu.node" (files c (string-append output "/host/native")))
+            "and holds the GPU host built for this machine")
     (expect-text (● (node c (list (string-append output "/main.mjs")) workspace) stdout)
                  "no device asked for\n"
                  "and runs without it until it asks")))

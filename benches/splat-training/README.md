@@ -91,7 +91,9 @@ GCC's headers stopped including along the way in GCC 13, so it includes it.
   inside its timed loop, as its benchmark does: the INRIA code's save
   takes about 11 seconds and gsplat's about half a second. The train app
   saves nothing until the end.
-- **The API.** The train app runs on WebGPU, through Dawn on Node; the
+- **The API.** The train app runs on WebGPU, on Node through Dawn in these
+  runs and through wgpu since
+  ([WebGPU on Node](../../doc/book/graphics/plan.md#webgpu-on-node)); the
   reference trainers run on CUDA.
 
 ## Results
