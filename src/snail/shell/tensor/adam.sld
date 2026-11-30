@@ -57,14 +57,12 @@
     (define (adam-updates (prefix String) (settings Adam) (trained (List Trained)))
       (→ (List (Pair View View)))
       (let* ((step (param (string-append prefix "/step") (Nil) (Float)))
-             (t (+ step (scalar 1.0)))
-             (bias1 (- (scalar 1.0) (power (scalar (● settings beta1)) t)))
-             (bias2 (- (scalar 1.0) (power (scalar (● settings beta2)) t))))
+             (t (+ step (scalar 1.0))))
         (Cons (Pair step t)
               (concatenate
-               (map (lambda (each) (param-updates prefix settings bias1 bias2 each)) trained)))))
+               (map (lambda (each) (param-updates prefix settings t each)) trained)))))
 
-    (define (param-updates (prefix String) (settings Adam) (bias1 View) (bias2 View) (each Trained))
+    (define (param-updates (prefix String) (settings Adam) (t View) (each Trained))
       (→ (List (Pair View View)))
       (unless (equal-lists? (shape-of (● each grad)) (shape-of (● each param)))
         (panic "adam: the gradient must have its parameter's shape"))
@@ -77,10 +75,34 @@
              (b2 (● settings beta2))
              (m2 (+ (* (scalar b1) m) (* (scalar (- 1.0 b1)) g)))
              (v2 (+ (* (scalar b2) v) (* (scalar (- 1.0 b2)) (square g))))
-             (step (/ (* (broadcast-to (● each rate) (shape-of p)) (/ m2 bias1))
-                      (+ (sqrt (/ v2 bias2)) (scalar (● settings epsilon))))))
+             (step (/ (* (broadcast-to (● each rate) (shape-of p)) (corrected m2 b1 t))
+                      (+ (sqrt (corrected v2 b2 t)) (scalar (● settings epsilon))))))
         (list (Pair m m2)
               (Pair v v2)
               (Pair p (- p step)))))
+
+
+    ;; A moment over its bias correction, m / (1 - beta^t), as one map of
+    ;; the moment and the step. As three maps, the correction a map of its
+    ;; own, a kernel taking the quotient in would bind the correction as one
+    ;; buffer more before taking it in too; at its eight, fusing declines
+    ;; that, and the harmonics' updates split into two kernels each, which
+    ;; computed their gradient twice: 1.6 ms of a step on an RTX 5090 at
+    ;; 4,194,304 gaussians. In one map the step is bound already.
+    (define (corrected (moment View) (beta F64) (t View)) (→ View)
+      (mapped (Apply (Div)
+                     (list (Load 0 (Float) (Nil))
+                           (Apply (Sub)
+                                  (list (Literal 1.0 (Float))
+                                        (Apply (Pow)
+                                               (list (Literal beta (Float)) (Load 1 (Float) (Nil)))
+                                               (Float)
+                                               (Nil)))
+                                  (Float)
+                                  (Nil)))
+                     (Float)
+                     (Nil))
+              (list moment (broadcast-to t (shape-of moment)))
+              (shape-of moment)))
 
     ))
