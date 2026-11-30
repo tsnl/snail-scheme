@@ -137,7 +137,7 @@
    (snail shell page)
    (snail core table)
    (only (snail shell wire) derive-serialize derive-deserialize)
-   (only (snail shell dom) Dom no-event Allow Checked Value Chords Chord)
+   (only (snail shell dom) Dom no-event Allow Checked Value Chords Chord document-root)
    (only (snail core io) Clock monotonic-nanoseconds)
    (rename (snail shell gpu) (Image Gpu-Image))
    (prefix (snail shell ui) ui:)
@@ -801,12 +801,12 @@
     ;; page's document.
 
     (define (run-scene
-             (dom Dom)
+             (dom O)
              (events E)
              (storage T)
              (scene (Scene-Handler S D)))
       (→ Unit)
-      (∀ (S D E T)) (⊨ (Events E) (Page-Storage T))
+      (∀ (S D E T O)) (⊨ (Events E) (Page-Storage T) (Dom O))
       (run-page events storage (lambda ()
                                  ((● scene initialize)
                                   (random-seed events)
@@ -826,7 +826,7 @@
     ;; same queue, independently of display frames. A HUD listener that
     ;; fired gives its input; one the HUD has since dropped gives none.
 
-    (define (scene-loop (dom Dom)
+    (define (scene-loop (dom O)
                         (events E)
                         (scene (Scene-Handler S D))
                         (save (Fn S → Unit))
@@ -834,7 +834,7 @@
                         (drawing D)
                         (hud Hud))
       (→ Unit)
-      (∀ (S D E)) (⊨ (Events E))
+      (∀ (S D E O)) (⊨ (Events E) (Dom O))
       (let loop ((state state) (drawing drawing) (hud hud) (since-hud 0))
         (match (next-event events)
           ((Frame-Event elapsed)
@@ -867,14 +867,14 @@
            (loop state drawing hud since-hud))
           ((Files-Event _) (loop state drawing hud since-hud)))))
 
-    (define (scene-input (dom Dom)
+    (define (scene-input (dom O)
                          (scene (Scene-Handler S D))
                          (state S)
                          (drawing D)
                          (hud Hud)
                          (input Input))
       (→ (Pair S Hud))
-      (∀ (S D))
+      (∀ (S D O)) (⊨ (Dom O))
       (show-hud dom scene ((● scene update) state input) drawing hud))
 
     ;; ---- Showing the HUD ----
@@ -895,10 +895,10 @@
     ;; while the pointer is over it never hears the pointer leave, so the
     ;; state is told, and its HUD shown.
 
-    (define (show-hud (dom Dom) (scene (Scene-Handler S D)) (state S) (drawing D) (hud Hud))
+    (define (show-hud (dom O) (scene (Scene-Handler S D)) (state S) (drawing D) (hud Hud))
       (→ (Pair S Hud))
-      (∀ (S D))
-      (let ((shown (ui:patch-children dom ((● dom document-root))
+      (∀ (S D O)) (⊨ (Dom O))
+      (let ((shown (ui:patch-children dom (document-root dom)
                                       (● hud shown)
                                       (hud-html ((● scene hud) state)
                                                 (lambda (image)

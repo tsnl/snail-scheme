@@ -124,7 +124,7 @@ A page adds itself:
 | --- | --- |
 | `Host-Events`, `Host-Storage` | `(snail shell page)` |
 | `Gpu` | `(snail shell gpu)` |
-| `Dom` | `(snail shell dom)` |
+| `Page-Dom` | `(snail shell dom page)` |
 | `Page-Fetch` | `(snail shell fetch page)` |
 | `Page-File-Picker` | `(snail shell files page)` |
 

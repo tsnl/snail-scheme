@@ -108,15 +108,15 @@
       (Shown-Text ((node Node) (text String))))
 
     ;; A game owns its event loop. Its root keeps the last view between draws.
-    (record (Root M)
-      ((dom Dom)
+    (record (Root D M)
+      ((dom D)
        (parent Node)
        (shown (List (Shown M)))))
-    (define (render-root (dom Dom) (parent Node)) (→ (Root M)) (∀ (M))
+    (define (render-root (dom D) (parent Node)) (→ (Root D M)) (∀ (M D)) (⊨ (Dom D))
       (new Root (dom dom) (parent parent) (shown (Nil))))
-    (define (render! (root (Root M)) (children (List (Html M)))) (→ Unit) (∀ (M))
+    (define (render! (root (Root D M)) (children (List (Html M)))) (→ Unit) (∀ (M D)) (⊨ (Dom D))
       (set! (● root shown) (patch-children (● root dom) (● root parent) (● root shown) children)))
-    (define (root-message (root (Root M)) (id I32) (event Event)) (→ (Option M)) (∀ (M))
+    (define (root-message (root (Root D M)) (id I32) (event Event)) (→ (Option M)) (∀ (M D))
       (match (table-ref (listener-table (● root shown)) (repr id))
         ((Some message) (Some (message event)))
         (_ (None))))
@@ -139,33 +139,33 @@
 
     ;; ---- Creating ----
 
-    (define (create (dom Dom) (html (Html M))) (→ (Shown M)) (∀ (M))
+    (define (create (dom D) (html (Html M))) (→ (Shown M)) (∀ (M D)) (⊨ (Dom D))
       (match html
-        ((Text text) (Shown-Text ((● dom create-text) text) text))
+        ((Text text) (Shown-Text (create-text dom text) text))
         ((Element tag attributes children)
          (check-keys children)
-         (let ((node ((● dom create-element) tag)))
+         (let ((node (create-element dom tag)))
            (for-each (lambda (attribute) (apply-attribute dom node attribute)) attributes)
            (let ((shown (map (lambda (html) (create dom html)) children)))
-             (for-each (lambda (child) ((● dom insert-node) node (shown-node child) (None))) shown)
+             (for-each (lambda (child) (insert-node dom node (shown-node child) (None))) shown)
              (Shown-Element node tag attributes (listen-all dom node attributes) shown))))))
 
-    (define (apply-attribute (dom Dom) (node Node) (attribute (Attribute M)))
+    (define (apply-attribute (dom D) (node Node) (attribute (Attribute M)))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match attribute
-        ((Attr name value) ((● dom set-attribute) node name value))
-        ((String-Property name value) ((● dom set-string-property) node name value))
-        ((Number-Property name value) ((● dom set-number-property) node name value))
-        ((Flag-Property name value) ((● dom set-flag-property) node name value))
+        ((Attr name value) (set-attribute dom node name value))
+        ((String-Property name value) (set-string-property dom node name value))
+        ((Number-Property name value) (set-number-property dom node name value))
+        ((Flag-Property name value) (set-flag-property dom node name value))
         (_ (unit))))
 
-    (define (listen-all (dom Dom) (node Node) (attributes (List (Attribute M))))
+    (define (listen-all (dom D) (node Node) (attributes (List (Attribute M))))
       (→ (List (Pair String Listener)))
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match attributes
         ((Cons (On event captures prevent _) rest)
-         (Cons (Pair event ((● dom listen) node event captures prevent))
+         (Cons (Pair event (listen dom node event captures prevent))
                (listen-all dom node rest)))
         ((Cons _ rest) (listen-all dom node rest))
         ((Nil) (Nil))))
@@ -174,10 +174,13 @@
 
     ;; Tags and keys already match. Keep the DOM handles and install the new
     ;; message functions even when every visible property is unchanged.
-    (define (patch-matched (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
+    (define (patch-matched (dom D) (shown (Shown M)) (html (Html M)))
+      (→ (Shown M))
+      (∀ (M D))
+      (⊨ (Dom D))
       (match (Pair shown html)
         ((Pair (Shown-Text node text) (Text updated))
-         (unless (= text updated) ((● dom set-text) node updated))
+         (unless (= text updated) (set-text dom node updated))
          (Shown-Text node updated))
         ((Pair (Shown-Element node tag attributes listeners children)
                (Element _ new-attributes new-children))
@@ -199,12 +202,12 @@
     ;; Each attribute and property the view now gives a value other than
     ;; the one it gave is set, and each it no longer gives is cleared.
 
-    (define (patch-attributes (dom Dom)
+    (define (patch-attributes (dom D)
                               (node Node)
                               (old (List (Attribute M)))
                               (updated (List (Attribute M))))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (for-each (lambda (attribute)
                   (unless (any? (lambda (before) (same-value? before attribute)) old)
                     (apply-attribute dom node attribute)))
@@ -231,28 +234,28 @@
              ((Pair (Flag-Property _ x) (Flag-Property _ y)) (= x y))
              (_ #f))))
 
-    (define (clear-attribute (dom Dom) (node Node) (attribute (Attribute M)))
+    (define (clear-attribute (dom D) (node Node) (attribute (Attribute M)))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match attribute
-        ((Attr name _) ((● dom set-attribute) node name ""))
-        ((String-Property name _) ((● dom set-string-property) node name ""))
-        ((Number-Property name _) ((● dom set-number-property) node name 0.0))
-        ((Flag-Property name _) ((● dom set-flag-property) node name #f))
+        ((Attr name _) (set-attribute dom node name ""))
+        ((String-Property name _) (set-string-property dom node name ""))
+        ((Number-Property name _) (set-number-property dom node name 0.0))
+        ((Flag-Property name _) (set-flag-property dom node name #f))
         (_ (unit))))
 
     ;; A listener stays while the view keeps its event, captures and
     ;; prevention; its function may change, since only the table holds it.
 
-    (define (patch-listeners (dom Dom) (node Node)
+    (define (patch-listeners (dom D) (node Node)
                              (old (List (Attribute M)))
                              (listeners (List (Pair String Listener)))
                              (updated (List (Attribute M))))
       (→ (List (Pair String Listener)))
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (for-each (lambda (pair)
                   (unless (kept-listener? (● pair first) old updated)
-                    ((● dom unlisten) (● pair second))))
+                    (unlisten dom (● pair second))))
                 listeners)
       (append (filter (lambda (pair) (kept-listener? (● pair first) old updated)) listeners)
               (listen-all dom node
@@ -303,12 +306,12 @@
     ;; removed, which leaves the document holding the taken ones in their
     ;; old order, and then the children are put in their new order.
 
-    (define (patch-children (dom Dom)
+    (define (patch-children (dom D)
                             (parent Node)
                             (old (List (Shown M)))
                             (updated (List (Html M))))
       (→ (List (Shown M)))
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (if (aligned? old updated) (patch-aligned dom old updated)
           (place-children dom parent old updated)))
 
@@ -320,8 +323,8 @@
         ((Cons child rest)
          (match updated ((Cons html tail) (and (matches? child html) (aligned? rest tail)))
                 ((Nil) #f)))))
-    (define (patch-aligned (dom Dom) (old (List (Shown M))) (updated (List (Html M))))
-      (→ (List (Shown M))) (∀ (M))
+    (define (patch-aligned (dom D) (old (List (Shown M))) (updated (List (Html M))))
+      (→ (List (Shown M))) (∀ (M D)) (⊨ (Dom D))
       (match old
         ((Nil) (Nil))
         ((Cons child rest)
@@ -329,11 +332,11 @@
            ((Cons html tail) (Cons (patch-matched dom child html) (patch-aligned dom rest tail)))
            ((Nil) (panic "internal error: missing aligned child"))))))
 
-    (define (place-children (dom Dom)
+    (define (place-children (dom D)
                             (parent Node)
                             (old (List (Shown M)))
                             (updated (List (Html M))))
-      (→ (List (Shown M))) (∀ (M))
+      (→ (List (Shown M))) (∀ (M D)) (⊨ (Dom D))
       (let* ((pairs (taking old updated))
              (taken (taken-names pairs))
              (children (map (lambda (pair)
@@ -343,7 +346,7 @@
                             pairs)))
         (for-each (lambda (shown)
                     (unless (table-contains? taken (node-name shown))
-                      ((● dom remove-node) (shown-node shown))))
+                      (remove-node dom (shown-node shown))))
                   old)
         (order dom parent
                (reverse children)
@@ -422,13 +425,13 @@
     ;; not yet placed, `unplaced`, in their old order, before those placed;
     ;; so a child already is where it goes when it is the last of them.
 
-    (define (order (dom Dom) (parent Node)
+    (define (order (dom D) (parent Node)
                    (children (List (Shown M)))
                    (unplaced (List (Shown M)))
                    (taken (Table Bool))
                    (next (Option Node)))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match children
         ((Cons child rest)
          (order dom parent
@@ -441,26 +444,26 @@
     ;; `child` placed before `next`, and the taken children left unplaced,
     ;; last first. Only a taken child that moves leaves them out of turn.
 
-    (define (placed (dom Dom) (parent Node)
+    (define (placed (dom D) (parent Node)
                     (child (Shown M))
                     (unplaced (List (Shown M)))
                     (taken (Table Bool))
                     (next (Option Node)))
       (→ (List (Shown M)))
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match unplaced
         ((Cons last others)
          (if (same-node? last child) others (moved dom parent child unplaced taken next)))
         ((Nil) (moved dom parent child unplaced taken next))))
 
-    (define (moved (dom Dom) (parent Node)
+    (define (moved (dom D) (parent Node)
                    (child (Shown M))
                    (unplaced (List (Shown M)))
                    (taken (Table Bool))
                    (next (Option Node)))
       (→ (List (Shown M)))
-      (∀ (M))
-      ((● dom insert-node) parent (shown-node child) next)
+      (∀ (M D)) (⊨ (Dom D))
+      (insert-node dom parent (shown-node child) next)
       (if (table-contains? taken (node-name child))
           (filter (lambda (shown) (not (same-node? shown child))) unplaced)
           unplaced))
@@ -471,13 +474,16 @@
     ;; only the listeners given it are patched, so any other attribute is
     ;; ignored.
 
-    (define (window-shown (dom Dom) (attributes (List (Attribute M)))) (→ (Shown M)) (∀ (M))
-      (let ((node ((● dom window-node))))
+    (define (window-shown (dom D) (attributes (List (Attribute M))))
+      (→ (Shown M))
+      (∀ (M D))
+      (⊨ (Dom D))
+      (let ((node (window-node dom)))
         (Shown-Element node "#window" attributes (listen-all dom node attributes) (Nil))))
 
-    (define (patch-window (dom Dom) (shown (Shown M)) (attributes (List (Attribute M))))
+    (define (patch-window (dom D) (shown (Shown M)) (attributes (List (Attribute M))))
       (→ (Shown M))
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match shown
         ((Shown-Element node tag old listeners _)
          (Shown-Element node
@@ -540,7 +546,7 @@
     ;; presentations; `checkpoint` saves on request, hiding and close. A
     ;; command still running then never answers.
 
-    (define (run-ui (dom Dom) (model Model)
+    (define (run-ui (dom D) (model Model)
                     (start (List M))
                     (update (Fn Model M → (Pair Model (List (Fn → M)))))
                     (view (Fn Model → (Html M)))
@@ -548,9 +554,9 @@
                     (commit (Fn Model → Unit))
                     (checkpoint (Fn Model → Unit)))
       (→ Model)
-      (∀ (Model M))
+      (∀ (Model M D)) (⊨ (Dom D))
       (let ((box (make-mailbox)) (shown (create dom (view model))))
-        ((● dom insert-node) ((● dom document-root)) (shown-node shown) (None))
+        (insert-node dom (document-root dom) (shown-node shown) (None))
         (serve dom box
                update
                view
@@ -561,7 +567,7 @@
                           (showing model shown (window-shown dom (window model)))
                           start))))
 
-    (define (serve (dom Dom) (box (Mailbox M))
+    (define (serve (dom D) (box (Mailbox M))
                    (update (Fn Model M → (Pair Model (List (Fn → M)))))
                    (view (Fn Model → (Html M)))
                    (window (Fn Model → (List (Attribute M))))
@@ -569,9 +575,9 @@
                    (checkpoint (Fn Model → Unit))
                    (running (Running Model M)))
       (→ Model)
-      (∀ (Model M))
+      (∀ (Model M D)) (⊨ (Dom D))
       (commit (● running model))
-      (match ((● dom next-event))
+      (match (next-event dom)
         ((Fired listener event)
          (serve dom box
                 update
@@ -601,7 +607,7 @@
 
     ;; The interface after every answer the mailbox holds.
 
-    (define (answered (dom Dom) (box (Mailbox M))
+    (define (answered (dom D) (box (Mailbox M))
                       (update
                        (Fn Model M → (Pair Model (List (Fn → M)))))
                       (view (Fn Model → (Html M)))
@@ -609,7 +615,7 @@
                       (commit (Fn Model → Unit))
                       (running (Running Model M)))
       (→ (Running Model M))
-      (∀ (Model M))
+      (∀ (Model M D)) (⊨ (Dom D))
       (match (mailbox-try-receive box)
         ((Some message)
          (let ((next (updated dom box update view window running message)))
@@ -620,14 +626,14 @@
     ;; The update for one message, the commands it started dispatched, and
     ;; the view and window of the next model shown.
 
-    (define (updated (dom Dom) (box (Mailbox M))
+    (define (updated (dom D) (box (Mailbox M))
                      (update (Fn Model M → (Pair Model (List (Fn → M)))))
                      (view (Fn Model → (Html M)))
                      (window (Fn Model → (List (Attribute M))))
                      (running (Running Model M))
                      (message M))
       (→ (Running Model M))
-      (∀ (Model M))
+      (∀ (Model M D)) (⊨ (Dom D))
       (match (update (● running model) message)
         ((Pair model commands)
          (start-commands dom box commands)
@@ -635,26 +641,29 @@
                   (patch-root dom (● running shown) (view model))
                   (patch-window dom (● running window) (window model))))))
 
-    (define (start-commands (dom Dom) (box (Mailbox M)) (commands (List (Fn → M))))
+    (define (start-commands (dom D) (box (Mailbox M)) (commands (List (Fn → M))))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (match commands
         ((Cons command rest)
          (dispatch (lambda () (answer dom box command)))
          (start-commands dom box rest))
         ((Nil) (unit))))
 
-    (define (answer (dom Dom) (box (Mailbox M)) (command (Fn → M)))
+    (define (answer (dom D) (box (Mailbox M)) (command (Fn → M)))
       (→ Unit)
-      (∀ (M))
+      (∀ (M D)) (⊨ (Dom D))
       (mailbox-post box (command))
-      ((● dom wake)))
+      (wake dom))
 
     ;; The root's one child, patched, or replaced by a new one.
 
-    (define (patch-root (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
+    (define (patch-root (dom D) (shown (Shown M)) (html (Html M)))
+      (→ (Shown M))
+      (∀ (M D))
+      (⊨ (Dom D))
       (if (matches? shown html) (patch-matched dom shown html)
           (let ((next (create dom html)))
-            ((● dom insert-node) ((● dom document-root)) (shown-node next) (None))
-            ((● dom remove-node) (shown-node shown))
+            (insert-node dom (document-root dom) (shown-node next) (None))
+            (remove-node dom (shown-node shown))
             next)))))

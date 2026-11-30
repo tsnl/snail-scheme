@@ -77,6 +77,6 @@ host gives `Host`, `Arguments`, `Host-Environment`, `Standard-Output`,
 The browser target, a page run by `host/browser`. As on Node, `start` runs
 `main` as the first task, and `main` asks by its parameters' types. Beside
 what every host gives (standard output and error are the console), the page gives
-`Host-Events`, `Host-Storage`, `Gpu`, `Dom`, `Page-Fetch` and `Page-File-Picker`.
+`Host-Events`, `Host-Storage`, `Gpu`, `Page-Dom`, `Page-Fetch` and `Page-File-Picker`.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/target/browser.sld)

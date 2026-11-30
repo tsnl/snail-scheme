@@ -7,6 +7,7 @@
   (export run-requests)
   (import
    (snail core base)
+   (only (snail shell dom page) Page-Dom)
    (only (snail shell fetch page) Page-Fetch)
    (snail core task)
    (snail shell dom)
@@ -104,7 +105,10 @@
 
     ;; The page runs over the save itself, so a page started again has no
     ;; request outstanding.
-    (define (run-requests (dom Dom) (fetch Page-Fetch) (events Host-Events) (storage Host-Storage))
+    (define (run-requests (dom Page-Dom)
+                          (fetch Page-Fetch)
+                          (events Host-Events)
+                          (storage Host-Storage))
       (→ Unit)
       (run-page events storage (lambda () (new Save (display (Showing "idle")) (clicks 0)))
                 serialize
@@ -113,7 +117,7 @@
                   (present dom fetch events storage saved checkpoint))))
 
     (define (present
-             (dom Dom)
+             (dom Page-Dom)
              (fetch Page-Fetch)
              (events Host-Events)
              (storage Host-Storage)

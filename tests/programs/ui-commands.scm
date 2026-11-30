@@ -36,7 +36,7 @@
 (type (Command M)
       (Fn → M))
 
-(define (update (dom Dom) (model Model) (message Msg)) (→ (Pair Model (List (Command Msg))))
+(define (update (dom Memory-Dom) (model Model) (message Msg)) (→ (Pair Model (List (Command Msg))))
   (match message
     ((Begin) (Pair model (list began)))
     ((Typed text) (Pair (Model-text-set model text) (Nil)))
@@ -51,39 +51,39 @@
 (define (logged (model Model) (what String)) (→ Model)
   (Model-log-set model (append (● model log) (list what))))
 
-(define (indent (dom Dom)) (→ Msg)
-  (match ((● dom element-by-id) "text")
+(define (indent (dom Memory-Dom)) (→ Msg)
+  (match (element-by-id dom "text")
     ((Some node)
-     (let ((took ((● dom insert-text) node 0 0 "  ")))
-       ((● dom select-range) node 2 2)
-       ((● dom focus-node) node)
+     (let ((took (insert-text dom node 0 0 "  ")))
+       (select-range dom node 2 2)
+       (focus-node dom node)
        (Done (string-append "indented: "
                             (if took "taken" "refused")
                             ", selection "
-                            (repr (● ((● dom selection-range) node) first))
+                            (repr (● (selection-range dom node) first))
                             "-"
-                            (repr (● ((● dom selection-range) node) second))
+                            (repr (● (selection-range dom node) second))
                             ", line height "
-                            (repr (● ((● dom measure) node) line-height))))))
+                            (repr (● (measure dom node) line-height))))))
     ((None) (Done "no field"))))
 
-(define (late (dom Dom)) (→ Msg)
-  (match ((● dom element-by-id) "text")
+(define (late (dom Memory-Dom)) (→ Msg)
+  (match (element-by-id dom "text")
     ((Some node)
      (yield)
      (yield)
-     (let ((took ((● dom insert-text) node 0 0 "late ")))
+     (let ((took (insert-text dom node 0 0 "late ")))
        (Done (string-append "late: "
                             (if took "taken" "refused")
                             ", value "
-                            (repr (string-length ((● dom string-property) node "value")))))))
+                            (repr (string-length (string-property dom node "value")))))))
     ((None) (Done "no field"))))
 
-(define (ask (dom Dom)) (→ Msg)
-  (if ((● dom confirm) "Hide the field?") (Hide) (Done "kept")))
+(define (ask (dom Memory-Dom)) (→ Msg)
+  (if (confirm dom "Hide the field?") (Hide) (Done "kept")))
 
-(define (missing (dom Dom)) (→ Msg)
-  (match ((● dom element-by-id) "text")
+(define (missing (dom Memory-Dom)) (→ Msg)
+  (match (element-by-id dom "text")
     ((Some node) (Done "still there"))
     ((None) (Done "field gone"))))
 

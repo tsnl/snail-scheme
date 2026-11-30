@@ -19,13 +19,14 @@
 ;; timestamps, one frame's compute and render passes timed on it.
 (import
  (snail core base)
+ (only (snail shell dom page) Page-Dom)
  (only (snail shell files page) Page-File-Picker)
  (only (snail shell fetch page) Page-Fetch)
  (snail core io)
  (only (snail shell app) next-event Frame-Event Input-Event Files-Event Key-Down)
  (only (snail shell page) Host-Events report-ready)
  (only (snail shell fetch) fetch-all-bytes page-address)
- (only (snail shell dom) Dom)
+ (only (snail shell dom) document-root set-text)
  (snail shell files)
  (snail shell gpu)
  (snail shell graphics pod)
@@ -74,7 +75,7 @@
 ;; and the frame count are what change from one event to the next; what
 ;; the loop reaches the page through, it is handed once.
 (define (view-loop (events Host-Events)
-                   (dom Dom)
+                   (dom Page-Dom)
                    (picker Page-File-Picker)
                    (fetch Page-Fetch)
                    (out Standard-Output)
@@ -256,7 +257,7 @@
 ;; or the view as it was, and why, when they cannot be shown. Everything
 ;; is read before the device is touched, so files refused leave nothing
 ;; on it, and the splats shown are let go only once theirs can follow.
-(define (opened (dom Dom)
+(define (opened (dom Page-Dom)
                 (fetch Page-Fetch)
                 (out Standard-Output)
                 (gpu Gpu)
@@ -265,7 +266,7 @@
                 (fly Fly)
                 (files (List Chosen)))
   (→ (Pair Shown Fly))
-  ((● dom set-text) ((● dom document-root)) "Loading…")
+  (set-text dom (document-root dom) "Loading…")
   (match (attempt-reading (lambda () (chosen fetch files)))
     ((Ok scene)
      (match (● shown view)
@@ -286,8 +287,8 @@
      (Pair shown fly))))
 
 ;; What the page says beside the view, and the console with it.
-(define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
-  ((● dom set-text) ((● dom document-root)) message)
+(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit)
+  (set-text dom (document-root dom) message)
   (ok-or-panic (write-line out message)))
 
 ;; The scene among the files: its cloud, the first .ply, and its poses,
@@ -391,7 +392,7 @@
                     (list "cloud" "poses"))))
 
 (define (main (events Host-Events)
-              (dom Dom)
+              (dom Page-Dom)
               (picker Page-File-Picker)
               (fetch Page-Fetch)
               (out Standard-Output)

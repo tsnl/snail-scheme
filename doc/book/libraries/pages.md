@@ -61,7 +61,7 @@ listener's id. A command is work run as a task, whose answer is a message
 posted to the interface's mailbox. The window's listeners are a list the
 model gives, since the window is no node of the tree.
 
-A game can own its frame loop and use the same reconciler. Create a root once with `(render-root dom parent)`, then call `(render! root children)` with the current view. The root remembers the children it mounted. To unmount them, render an empty list. `(root-message root id event)` dispatches through the current view’s handler for that listener.
+A game can own its frame loop and use the same reconciler. Create a root once with `(render-root dom parent)`, a `(Root D M)` for the document's type and the messages', then call `(render! root children)` with the current view. The root remembers the children it mounted. To unmount them, render an empty list. `(root-message root id event)` dispatches through the current view’s handler for that listener.
 
 Children with matching tags and keys in the same positions compare their properties and descendants directly. Changed sibling lists use the keyed placement pass. A changed label updates its existing text node. A listener keeps its DOM registration while its event, captures and prevention rules agree, including when a later view gives it a new message function. Willowbank uses this path for download progress, ride instruments and pause controls. [Document interfaces](../snail-scheme/applications.md#document-interfaces)
 
@@ -77,11 +77,12 @@ and hands them to each `Command`.
 
 ## `(snail shell dom)`
 
-A document as the capability `Dom`: the primitives an interface needs to
-build and change it. A `Node` is a handle the host keeps in a table, so no
+A document as the class `Dom`: the primitives an interface needs to
+build and change it, each a function of the document, `(create-element dom
+"p")`. A `Node` is a handle the host keeps in a table, so no
 host object crosses into `snail-scheme` and no closure crosses out. A node's
 handle and a `Listener`'s id are in cases the library does not export, so
-no program forges one; a `Dom`'s maker uses `unsafe-node`, `node-handle`,
+no program forges one; a type with a `Dom` instance uses `unsafe-node`, `node-handle`,
 `unsafe-listener` and `listener-id`. A
 listener says when it is made what its events carry (`Capture`) and when the
 host prevents their default action (`Prevent`), since the host decides both
@@ -92,7 +93,7 @@ nothing, as on a page. `next-event` waits for the next `Delivery`: a
 listener `Fired`, `Woken` by another task's `wake`, a `Save-Requested`, the
 page `Hidden`, or the document `Closed`.
 
-`with-memory-dom` hands its work a `Dom` over a document in memory, which
+`with-memory-dom` hands its work a `Memory-Dom`, a document in memory, which
 delivers a script of `Cue`s (`Fire`, `Fire-Window` and `Hide`), and answers
 the work's value with the document it left: `document->html` prints its
 tree, and `document-trace` lists every operation. It is strict where a page
@@ -105,7 +106,7 @@ between tasks, each delivery waits until every other ready task has run.
 
 ## `(snail shell dom page)`
 
-`page-dom` makes the page's `Dom` from a `Host`, bound to the browser host's
+`page-dom` makes the page's, a `Page-Dom`, from a `Host`, bound to the browser host's
 document (`host/browser/dom.mjs`), which keeps the interface's nodes and
 listeners by handle under the container the page gives it. A page's
 document never closes.

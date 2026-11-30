@@ -2,6 +2,7 @@
   (export notes)
   (import
    (snail core base)
+   (only (snail shell dom page) Page-Dom)
    (only (snail shell fetch page) Page-Fetch)
    (snail core task)
    (snail shell dom)
@@ -57,7 +58,7 @@
       (new Notes (notes (Nil)) (draft "") (next 0) (added 0) (server (no-server))))
 
     (define (update (model Notes) (message Message))
-      (→ (Pair Notes (List (Command Page-Fetch Message))))
+      (→ (Pair Notes (List (Command Page-Dom Page-Fetch Message))))
       (match message
         ((Typed text) (Pair (Notes-draft-set model text) (Nil)))
         ((Pressed key at) (pressed model key at))
@@ -87,19 +88,19 @@
         ((Ended) (Pair (heard model "ended") (Nil)))))
 
     (define (pressed (model Notes) (key String) (at I32))
-      (→ (Pair Notes (List (Command Page-Fetch Message))))
+      (→ (Pair Notes (List (Command Page-Dom Page-Fetch Message))))
       (cond ((= key "Enter") (update model (Add)))
             ((= key "Tab")
              (Pair model (list (lambda (dom fetch)
                                  (with-draft dom
                                              (lambda (node)
-                                               ((● dom insert-text) node at at "  ")
+                                               (insert-text dom node at at "  ")
                                                (unit)))
                                  (Pressed "" 0)))))
             (else (Pair model (Nil)))))
 
-    (define (clear (dom Dom)) (→ Message)
-      (if ((● dom confirm) "Remove every note?") (Cleared) (Pressed "" 0)))
+    (define (clear (dom Page-Dom)) (→ Message)
+      (if (confirm dom "Remove every note?") (Cleared) (Pressed "" 0)))
 
     (define (heard (model Notes) (text String)) (→ Notes)
       (let ((server (● model server)))
@@ -134,7 +135,7 @@
 
     ;; A note from the draft, unless it is empty, and the command that counts
     ;; it once it has yielded.
-    (define (added (model Notes)) (→ (Pair Notes (List (Command Page-Fetch Message))))
+    (define (added (model Notes)) (→ (Pair Notes (List (Command Page-Dom Page-Fetch Message))))
       (if (= (● model draft) "")
           (Pair model (Nil))
           (let ((count (+ (● model added) 1)))
@@ -148,19 +149,19 @@
                                                        (yield)
                                                        (with-draft dom
                                                                    (lambda (node)
-                                                                     ((● dom focus-node) node)))
+                                                                     (focus-node dom node)))
                                                        (Added count)))))))
 
     ;; Does `act` to the draft field, if the view still shows it.
-    (define (with-draft (dom Dom) (act (Fn Node → Unit))) (→ Unit)
-      (match ((● dom element-by-id) "draft")
+    (define (with-draft (dom Page-Dom) (act (Fn Node → Unit))) (→ Unit)
+      (match (element-by-id dom "draft")
         ((Some node) (act node))
         ((None) (unit))))
 
     ;; The field's input event, which inserting fires, carries the new draft;
     ;; the command's own answer leaves it as it is.
-    (define (bullet (dom Dom)) (→ Message)
-      (with-draft dom (lambda (node) ((● dom insert-text) node 0 0 "- ") (unit)))
+    (define (bullet (dom Page-Dom)) (→ Message)
+      (with-draft dom (lambda (node) (insert-text dom node 0 0 "- ") (unit)))
       (Pressed "" 0))
 
     (define (view (model Notes)) (→ (Html Message))
@@ -243,7 +244,7 @@
                 (Chords (list (new Chord (key "Escape") (modifiers 0))))
                 (lambda (event) (Typed "")))))
 
-    (define (notes) (→ (Interface-Handler Page-Fetch Notes Message))
+    (define (notes) (→ (Interface-Handler Page-Dom Page-Fetch Notes Message))
       (new Interface-Handler
         (initialize start)
         (update update)

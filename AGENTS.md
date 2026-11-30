@@ -81,7 +81,7 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   that a function is handed, may keep and may pass on. A library is
   generic over the class, and a program names the host's type
   (`Host-Clock`, `Standard-Output`). A new capability is a class; those
-  not yet moved are records of functions (`Gpu`, `Dom`) called through
+  not yet moved are records of functions (`Gpu`, `Tcp`) called through
   their fields, `((● gpu submit) buffers)`. A port's operations
   answer a `Result`, which a body may not drop: chain them with
   `result-let*`. `main` asks
