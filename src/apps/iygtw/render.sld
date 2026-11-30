@@ -5,7 +5,7 @@
    (snail core base)
    (snail shell math)
    (only (snail shell gpu) Gpu)
-   (snail shell graphics scene)
+   (snail shell graphics gltf)
    (prefix (snail shell graphics renderer) api:)
    (except (snail shell game) Rider)
    (only (snail shell game rigid-body)
@@ -18,19 +18,11 @@
          unit-vector
          rotated
          between-rotations)
-   (snail shell graphics gltf)
-   (snail shell graphics gltf animation)
-   (snail shell graphics animation)
    (only (snail shell graphics pod) Vec2f Vec3f Vec4f Mat4x4f)
-   (only (snail shell graphics raster) camera-3d Pinhole-Range Camera-3D Camera-3D-scene-time-set)
-   (snail shell graphics forward environment)
-   (snail shell graphics forward scene)
-   (snail shell graphics forward render)
-   (only (snail shell graphics passes) Photographic)
+   (snail shell graphics forward)
    (apps iygtw ride)
    (apps iygtw soil)
-   (apps iygtw rider)
-   )
+   (apps iygtw rider))
   (begin
 
     ;; ---- Posed actors ----

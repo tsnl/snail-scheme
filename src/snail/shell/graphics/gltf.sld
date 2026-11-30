@@ -1,21 +1,7 @@
-;; A glTF 2.0 scene, a .gltf file's JSON or a .glb file, read into what
-;; drawing it needs: the buffers and images it names, each
-;; primitive's accessors as byte offsets into its buffers laid end to end,
-;; its materials, and each primitive placed by the node hierarchy of the
-;; default scene. The buffers' bytes are not read here: they go to the
-;; device whole, and a compute pass unpacks each accessor ((snail shell
-;; graphics forward scene)). A scene that cannot be read stops the reading
-;; with why: one that is not JSON, names an item it does not have, or
-;; stores its geometry compressed.
-;;
-;; Read: triangle primitives, POSITION, NORMAL, TEXCOORD_0 and TANGENT,
-;; indices of any width, metallic-roughness materials with their base
-;; color, metal-roughness, normal and emissive textures, alpha modes, and
-;; KHR_materials_emissive_strength. Buffers and images are files named by
-;; URIs relative to the scene's, base64 data: URIs, a GLB file's binary
-;; chunk, or for an image a buffer view; sparse accessors, other texture
-;; coordinate sets and cameras are not read, nor
-;; geometry compressed by Draco or meshopt.
+;; glTF 2.0 scenes: a .gltf file's JSON or a .glb file read into what
+;; drawing it needs, its skins and animation clips, the poses a clip gives
+;; a rig, the unit shapes low-poly scenes are built from, each as a glTF
+;; primitive, and scene graphs of models flattened into one.
 (define-library (snail shell graphics gltf)
   (export
    Gltf
@@ -34,7 +20,13 @@
    Buffer-source-set
    Placed-matrix-set
    Gltf-placed-set
-   Material Alpha-Mode Opaque-Material Masked-Material Blended-Material alpha-code blended-material?
+   Material
+   Alpha-Mode
+   Opaque-Material
+   Masked-Material
+   Blended-Material
+   alpha-code
+   blended-material?
    Placed
    read-gltf
    append-gltf
@@ -47,17 +39,103 @@
    gltf-numbers
    source-bytes
    buffer-bytes
-   scene-materials drawable-materials placed-center position-at
+   scene-materials
+   drawable-materials
+   placed-center
+   position-at
    gltf-bounds
    gltf-transformed
    gltf-scaled
-   uri-path)
+   uri-path
+   Transform
+   Rig
+   Rig-Node
+   Joint
+   Track
+   Clip
+   Property
+   Translation
+   Rotation
+   Scale
+   Interpolation
+   Stepped
+   Interpolated
+   Skin-Binding
+   rigid-binding
+   Influence
+   v4
+   unit-matrix
+   matrix-from
+   sample-pose
+   blend-poses
+   blend-branch
+   named-branch
+   named-node
+   posed-nodes
+   skin-palette
+   matrix-product
+   product-column
+   plus
+   times
+   joint-palette
+   clip-time
+   rigid-influence
+   shift-influence
+   Rigged
+   read-rigged-gltf
+   named-clip
+   Mesh
+   Box
+   Pyramid
+   Prism
+   Sphere
+   Tile
+   Tetrahedron
+   Octahedron
+   Geometry
+   geometry
+   all-meshes
+   mesh-index
+   Mesh-Vertex
+   Shape-Data
+   shape-data
+   shape-gltf
+   Scene-Node
+   Model-Node
+   Group-Node
+   scene-geometry
+   Sky-Source
+   Baked-Sky
+   Panorama)
   (import
    (snail core base)
    (only (snail shell little-endian) uint-le u32)
    (snail shell wire)
-   (snail shell json))
+   (snail shell json)
+   (snail shell graphics pod)
+   (snail shell math))
   (begin
+
+    ;; ---- Reading a scene ----
+
+    ;; A glTF 2.0 scene, a .gltf file's JSON or a .glb file, read into what
+    ;; drawing it needs: the buffers and images it names, each
+    ;; primitive's accessors as byte offsets into its buffers laid end to end,
+    ;; its materials, and each primitive placed by the node hierarchy of the
+    ;; default scene. The buffers' bytes are not read here: they go to the
+    ;; device whole, and a compute pass unpacks each accessor ((snail shell
+    ;; graphics forward scene)). A scene that cannot be read stops the reading
+    ;; with why: one that is not JSON, names an item it does not have, or
+    ;; stores its geometry compressed.
+    ;;
+    ;; Read: triangle primitives, POSITION, NORMAL, TEXCOORD_0 and TANGENT,
+    ;; indices of any width, metallic-roughness materials with their base
+    ;; color, metal-roughness, normal and emissive textures, alpha modes, and
+    ;; KHR_materials_emissive_strength. Buffers and images are files named by
+    ;; URIs relative to the scene's, base64 data: URIs, a GLB file's binary
+    ;; chunk, or for an image a buffer view; sparse accessors, other texture
+    ;; coordinate sets and cameras are not read, nor
+    ;; geometry compressed by Draco or meshopt.
 
     ;; ---- The scene ----
 
@@ -311,7 +389,7 @@
                                        " is shorter than the scene says"))
             (subarray bytes 0 (● buffer length)))))
 
-    ;; ---- Accessors ----
+    ;; ---- Scene accessors ----
 
     ;; An accessor starts where its buffer does, then its view, then
     ;; itself; a view without a stride packs its elements. One with a
@@ -830,5 +908,794 @@
       (match (json-member json name)
         ((Some (Json-Bool value)) value)
         (_ default)))
+
+    ;; ---- Poses and skinning ----
+
+    ;; A clip edits local transforms. The hierarchy places those transforms in
+    ;; the instance, then inverse binds carry rest vertices to their posed joints.
+
+    (define (v4 (x F32) (y F32) (z F32) (w F32)) (→ Vec4f)
+      (new Vec4f (x x) (y y) (z z) (w w)))
+    (define unit-matrix (→ Mat4x4f)
+      (new Mat4x4f (x (v4 1.0 0.0 0.0 0.0)) (y (v4 0.0 1.0 0.0 0.0))
+           (z (v4 0.0 0.0 1.0 0.0)) (w (v4 0.0 0.0 0.0 1.0))))
+    (define (matrix-from (values (List F64))) (→ Mat4x4f)
+      (let ((a (list->array (map f64->f32 values))))
+        (let ((col (lambda ((i I64)) (→ Vec4f)
+                     (v4 (array-ref a i)
+                         (array-ref a (+ i 1))
+                         (array-ref a (+ i 2))
+                         (array-ref a (+ i 3))))))
+          (new Mat4x4f (x (col 0)) (y (col 4)) (z (col 8)) (w (col 12))))))
+
+    (define (times (a Vec4f) (k F32)) (→ Vec4f)
+      (v4 (* k (● a x)) (* k (● a y)) (* k (● a z)) (* k (● a w))))
+    (define (plus (a Vec4f) (b Vec4f)) (→ Vec4f)
+      (v4 (+ (● a x) (● b x)) (+ (● a y) (● b y)) (+ (● a z) (● b z)) (+ (● a w) (● b w))))
+    (define (dot4 (a Vec4f) (b Vec4f)) (→ F32)
+      (+ (+ (* (● a x) (● b x)) (* (● a y) (● b y)))
+         (+ (* (● a z) (● b z)) (* (● a w) (● b w)))))
+    (define (product-column (a Mat4x4f) (v Vec4f)) (→ Vec4f)
+      (plus (plus (times (● a x) (● v x)) (times (● a y) (● v y)))
+            (plus (times (● a z) (● v z)) (times (● a w) (● v w)))))
+    (define (matrix-product (a Mat4x4f) (b Mat4x4f)) (→ Mat4x4f)
+      (new Mat4x4f (x (product-column a (● b x))) (y (product-column a (● b y)))
+           (z (product-column a (● b z))) (w (product-column a (● b w)))))
+
+    ;; ---- Local poses ----
+
+    (record Transform
+      ((translation Vec4f)
+       (rotation Vec4f)
+       (scale Vec4f)))
+    (define (matrix-of (t Transform)) (→ Mat4x4f)
+      (let* ((q (● t rotation)) (x (● q x)) (y (● q y)) (z (● q z)) (w (● q w)) (s (● t scale))
+             (p (● t translation)))
+        (new Mat4x4f
+          (x (times (v4 (- 1.0 (* 2.0 (+ (* y y) (* z z)))) (* 2.0 (+ (* x y) (* z w)))
+                        (* 2.0 (- (* x z) (* y w))) 0.0) (● s x)))
+          (y (times (v4 (* 2.0 (- (* x y) (* z w))) (- 1.0 (* 2.0 (+ (* x x) (* z z))))
+                        (* 2.0 (+ (* y z) (* x w))) 0.0) (● s y)))
+          (z (times (v4 (* 2.0 (+ (* x z) (* y w))) (* 2.0 (- (* y z) (* x w)))
+                        (- 1.0 (* 2.0 (+ (* x x) (* y y)))) 0.0) (● s z)))
+          (w (v4 (● p x) (● p y) (● p z) 1.0)))))
+
+    (record Rig-Node
+      ((name String)
+       (node I64)
+       (parent I64)
+       (fixed (Option Mat4x4f))))
+    (record Joint
+      ((node I64)
+       (inverse-bind Mat4x4f)))
+    (record Rig
+      ((rest (Array Transform))
+       (hierarchy (List Rig-Node))
+       (joints (List Joint))))
+    (enum Property (Translation) (Rotation) (Scale))
+    (enum Interpolation (Stepped) (Interpolated))
+    (record Track
+      ((node I64)
+       (property Property)
+       (rule Interpolation)
+       (times (Array F64))
+       (values (Array Vec4f))))
+    (record Clip
+      ((name String)
+       (duration F64)
+       (tracks (List Track))))
+
+    (define (lerp (a Vec4f) (b Vec4f) (t F32)) (→ Vec4f)
+      (plus (times a (- 1.0 t)) (times b t)))
+    ;; q and -q encode the same rotation. Take the short arc, with normalized
+    ;; lerp near coincident keys to avoid dividing by the sine of zero.
+    (define (slerp (a Vec4f) (b Vec4f) (t F32)) (→ Vec4f)
+      (let* ((dot (dot4 a b)) (end (if (< dot 0.0) (times b -1.0) b)) (c (min 1.0 (abs dot))))
+        (if (> c 0.9995)
+            (let ((q (lerp a end t))) (times q (/ 1.0 (sqrt (dot4 q q)))))
+            (let* ((angle (acos (f32->f64 c))) (part (* angle (f32->f64 t))) (size (sin angle)))
+              (plus (times a (f64->f32 (/ (sin (- angle part)) size)))
+                    (times end (f64->f32 (/ (sin part) size))))))))
+
+    (define (clip-time (clip Clip) (seconds F64) (looping Bool)) (→ F64)
+      (let ((d (● clip duration)))
+        (if (and looping (> d 0.0))
+            (- seconds (* d (floor (/ seconds d))))
+            (max 0.0 (min seconds d)))))
+
+    ;; With at least two keys, find the last one at or before t.
+    (define (left-key (keys (Array F64)) (t F64) (lo I64) (hi I64)) (→ I64)
+      (let ((mid (quotient (+ lo hi) 2)))
+        (cond ((<= (- hi lo) 1) lo)
+              ((<= (array-ref keys mid) t) (left-key keys t mid hi))
+              (else (left-key keys t lo mid)))))
+    (define (sample-track (track Track) (t F64)) (→ Vec4f)
+      (let* ((keys (● track times)) (vs (● track values)) (end (- (array-length keys) 1)))
+        (cond ((<= t (array-ref keys 0)) (array-ref vs 0))
+              ((>= t (array-ref keys end)) (array-ref vs end))
+              (else (let* ((i (left-key keys t 0 end)) (a (array-ref vs i)))
+                      (match (● track rule)
+                        ((Stepped) a)
+                        ((Interpolated)
+                         (let* ((start (array-ref keys i))
+                                (f (f64->f32 (/ (- t start) (- (array-ref keys (+ i 1)) start)))))
+                           ((match (● track property) ((Rotation) slerp) (_ lerp))
+                            a (array-ref vs (+ i 1)) f)))))))))
+
+    ;; The asset is shared. Only the new pose's array is written.
+    (define (sample-pose (rig Rig) (clip Clip) (t F64)) (→ (Array Transform))
+      (let ((pose (array-copy (● rig rest))))
+        (for-each (lambda (track)
+                    (let* ((i (● track node)) (local (array-ref pose i)) (v (sample-track track t)))
+                      (array-set! pose i
+                                  (match (● track property)
+                                    ((Translation) (Transform-translation-set local v))
+                                    ((Rotation) (Transform-rotation-set local v))
+                                    ((Scale) (Transform-scale-set local v)))))) (● clip tracks))
+        pose))
+    (define (blend-local (u Transform) (v Transform) (t F32)) (→ Transform)
+      (cond ((<= t 0.0) u) ((>= t 1.0) v)
+            (else (new Transform (translation (lerp (● u translation) (● v translation) t))
+                       (scale (lerp (● u scale) (● v scale) t))
+                       (rotation (slerp (● u rotation) (● v rotation) t))))))
+    (define (blend-poses (a (Array Transform)) (b (Array Transform)) (t F32)) (→ (Array Transform))
+      (cond ((<= t 0.0) a) ((>= t 1.0) b)
+            (else (array-generate (array-length a)
+                                  (lambda (i) (blend-local (array-ref a i) (array-ref b i) t))))))
+    (define (named-node (rig Rig) (name String)) (→ (Option I64))
+      (match (find (lambda (link) (= (● link name) name)) (● rig hierarchy))
+        ((Some link) (Some (● link node))) (_ (None))))
+    (define (named-branch (rig Rig) (name String)) (→ (List I64))
+      (let ((selected (make-array (array-length (● rig rest)) #f)))
+        (reverse (fold-left (lambda (found link)
+                              (let ((p (● link parent)) (i (● link node)))
+                                (if (or (= (● link name) name)
+                                        (and (>= p 0) (array-ref selected p)))
+                                    (begin (array-set! selected i #t) (Cons i found)) found)))
+                            (Nil)
+                            (● rig hierarchy)))))
+    (define (blend-branch (a (Array Transform)) (b (Array Transform)) (t F32) (branch (List I64)))
+      (→ (Array Transform))
+      (let ((pose (array-copy a)))
+        (for-each (lambda (i) (array-set! pose i (blend-local (array-ref a i) (array-ref b i) t)))
+                  branch)
+        pose))
+
+    ;; ---- Skinning ----
+
+    ;; Parents precede children, including ancestors which are not joints.
+    ;; Applying the instance at each root keeps inverse binds in model space.
+    (define (posed-nodes (rig Rig) (pose (Array Transform)) (instance Mat4x4f)) (→ (Array Mat4x4f))
+      (let ((world (make-array (array-length pose) unit-matrix)))
+        (for-each (lambda (link)
+                    (let ((parent (● link parent)) (i (● link node)))
+                      (array-set! world i (matrix-product
+                                           (if (< parent 0) instance (array-ref world parent))
+                                           (match (● link fixed)
+                                             ((Some m) m)
+                                             ((None) (matrix-of (array-ref pose i))))))))
+                  (● rig hierarchy))
+        world))
+    (define (skin-palette (rig Rig) (world (Array Mat4x4f))) (→ (List Mat4x4f))
+      (map
+       (lambda (joint) (matrix-product (array-ref world (● joint node)) (● joint inverse-bind)))
+       (● rig joints)))
+    (define (joint-palette (rig Rig) (pose (Array Transform)) (instance Mat4x4f)) (→ (List Mat4x4f))
+      (skin-palette rig (posed-nodes rig pose instance)))
+
+    (record Influence
+      ((joints Vec4i)
+       (weights Vec4f))
+      (deriving Pod))
+    ;; A mesh instance consumes consecutive palette slots. Indices in the
+    ;; mesh stay local, so the same binding can be used for several actors.
+    (record Skin-Binding
+      ((slots I64)
+       (vertices (List Influence))))
+    (define (rigid-binding (count I64)) (→ Skin-Binding)
+      (unless (> count 0) (panic "invalid moving vertex range"))
+      (let ((v (rigid-influence 0)))
+        (new Skin-Binding (slots 1) (vertices (map (lambda (_) v) (iota count))))))
+    (define (rigid-influence (slot I32)) (→ Influence)
+      (new Influence (joints (new Vec4i (x slot) (y slot) (z slot) (w slot)))
+           (weights (v4 1.0 0.0 0.0 0.0))))
+    (define (shift-influence (influence Influence) (base I32)) (→ Influence)
+      (let ((j (● influence joints)))
+        (Influence-joints-set influence
+                              (new Vec4i (x (+ base (● j x))) (y (+ base (● j y)))
+                                   (z (+ base (● j z))) (w (+ base (● j w)))))))
+
+    ;; ---- Skins and clips ----
+
+    ;; Decode a glTF skin and its animation once. All mesh placements in the
+    ;; returned model use raw mesh coordinates. Each skin owns a contiguous part
+    ;; of the palette, and an unskinned mesh node gets one rigid palette entry.
+
+    (record Rigged
+      ((model Gltf)
+       (rig Rig)
+       (clips (List Clip))
+       (binding Skin-Binding)))
+    (define (named-clip (model Rigged) (name String)) (→ Clip)
+      (match (find (lambda (c) (= (● c name) name)) (● model clips))
+        ((Some c) c) ((None) (unreadable (string-append "no animation named " name)))))
+
+    ;; ---- Animation accessors ----
+
+    (record Data
+      ((document Document)
+       (bytes Bytes)
+       (nodes (Array Json))))
+    (define (int (json Json)) (→ I64)
+      (match json ((Json-Integer i) i) (_ (unreadable "expected a node index"))))
+    (define (accessor (data Data) (index I64)) (→ Attribute)
+      (gltf-ref (● data document accessors) index "accessor"))
+    (define (expect-floats (a Attribute) (width I64)) (→ Attribute)
+      (unless (and (= (● a component) 5126) (= (● a width) width) (not (● a normalized)))
+        (unreadable "wrong shape or component type for animation accessor"))
+      a)
+    (define (component (bytes Bytes) (a Attribute) (i I64) (k I64)) (→ F32)
+      (let* ((type (● a component)) (size (match type (5121 1) (5123 2) (_ 4)))
+             (at (+ (● a offset) (+ (* i (● a stride)) (* k size))))
+             (byte (lambda ((n I64) (shift I32)) (→ I32)
+                     (i32-shift-left (u8->i32 (array-ref bytes (+ at n))) shift)))
+             (lo (byte 0 0)))
+        (match type
+          (5121 (i32->f32 lo))
+          (5123 (i32->f32 (i32-or lo (byte 1 8))))
+          (_ (let ((v (bits->f32 (i32-or (i32-or lo (byte 1 8)) (i32-or (byte 2 16) (byte 3 24))))))
+               (unless (<= (abs v) 3.4028234e38) (unreadable "nonfinite animation value"))
+               v)))))
+    (define (value-at (bytes Bytes) (a Attribute) (i I64)) (→ Vec4f)
+      (let ((v (lambda ((k I64)) (→ F32) (component bytes a i k))))
+        (v4 (v 0) (v 1) (v 2) (if (= (● a width) 4) (v 3) 0.0))))
+    (define (local-vector (node Json) (name String) (defaults (List F64))) (→ Vec4f)
+      (let ((v (map f64->f32 (gltf-numbers node name defaults))))
+        (v4 (list-ref v 0) (list-ref v 1) (list-ref v 2) (if (= (length v) 4) (list-ref v 3) 0.0))))
+    (define (rotation-key (v Vec4f)) (→ Vec4f)
+      (let ((n (sqrt (+ (+ (* (● v x) (● v x)) (* (● v y) (● v y)))
+                        (+ (* (● v z) (● v z)) (* (● v w) (● v w)))))))
+        (unless (< (abs (- n 1.0)) 0.01) (unreadable "invalid rotation quaternion"))
+        (v4 (/ (● v x) n) (/ (● v y) n) (/ (● v z) n) (/ (● v w) n))))
+    (define (rest-local (node Json)) (→ Transform)
+      (new Transform (translation (local-vector node "translation" (list 0.0 0.0 0.0)))
+           (rotation (rotation-key (local-vector node "rotation" (list 0.0 0.0 0.0 1.0))))
+           (scale (local-vector node "scale" (list 1.0 1.0 1.0)))))
+
+    (define identity-values (→ (List F64))
+      (list 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0))
+    (define (fixed-matrix (node Json)) (→ (Option Mat4x4f))
+      (match (json-member node "matrix")
+        ((None) (None)) (_ (Some (matrix-from (gltf-numbers node "matrix" identity-values))))))
+
+    ;; ---- Hierarchy and bind pose ----
+
+    (define (descendants (nodes (Array Json)) (i I64) (parent I64)) (→ (List Rig-Node))
+      (let ((n (array-ref nodes i)))
+        (Cons (new Rig-Node
+                (name (gltf-text n "name" ""))
+                (node i)
+                (parent parent)
+                (fixed (fixed-matrix n)))
+              (concatenate (map (lambda (child) (descendants nodes (int child) i))
+                                (gltf-items n "children"))))))
+    (define (hierarchy (nodes (Array Json))) (→ (List Rig-Node))
+      (let* ((n (array-length nodes)) (ids (iota n)) (child? (make-array n #f)))
+        (for-each (lambda (i)
+                    (for-each (lambda (child)
+                                (let ((j (int child)))
+                                  (when (gltf-ref child? j "node")
+                                    (unreadable "a node has multiple parents"))
+                                  (array-set! child? j #t)))
+                              (gltf-items (array-ref nodes i) "children")))
+                  ids)
+        (let ((links (concatenate (map (lambda (i) (descendants nodes i -1))
+                                       (filter (lambda (i) (not (array-ref child? i))) ids)))))
+          (unless (= (length links) n) (unreadable "the rig's nodes form a loop"))
+          links)))
+    (define (skin-joints (data Data) (skin Json)) (→ (List Joint))
+      (let* ((nodes (map int (gltf-items skin "joints"))) (count (length nodes))
+             (binds (match (json-member skin "inverseBindMatrices")
+                      ((Some a) (Some (expect-floats (accessor data (int a)) 16)))
+                      ((None) (None)))))
+        (when (or (= count 0) (not (= count (length (delete-duplicates = nodes)))))
+          (unreadable "invalid skin joints"))
+        (map-indexed (lambda (i node)
+                       (gltf-ref (● data nodes) node "joint node")
+                       (new Joint (node node) (inverse-bind
+                                               (match binds ((None) unit-matrix)
+                                                      ((Some a)
+                                                       (when (< (● a count) count)
+                                                         (unreadable
+                                                          "missing inverse bind matrices"))
+                                                       (matrix-from (map (lambda (k)
+                                                                           (f32->f64 (component
+                                                                                      (● data bytes)
+                                                                                      a
+                                                                                      i
+                                                                                      k)))
+                                                                         (iota 16))))))))
+                     nodes)))
+    ;; Each skin's first palette slot and its exclusive limit.
+    (define (skin-ranges (skins (List (List Joint)))) (→ (Array (Pair I64 I64)))
+      (let loop ((todo skins) (at 0) (ranges (Nil)))
+        (match todo ((Nil) (list->array (reverse ranges)))
+               ((Cons joints rest) (let ((end (+ at (length joints))))
+                                     (loop rest
+                                           end
+                                           (Cons (Pair at end) ranges)))))))
+    (define (skin-id (data Data) (p Placed)) (→ I64)
+      (gltf-integer (array-ref (● data nodes) (● p node)) "skin" -1))
+    (define (require-attr (a (Option Attribute)) (count I64)) (→ Attribute)
+      (match a
+        ((Some a)
+         (unless (and (= (● a width) 4) (= (● a count) count))
+           (unreadable "skin attributes must be VEC4 per vertex"))
+         a)
+        ((None) (unreadable "a skinned primitive needs JOINTS_0 and WEIGHTS_0"))))
+    (define (vertex-influence (bytes Bytes)
+                              (j Attribute)
+                              (w Attribute)
+                              (range (Pair I64 I64))
+                              (i I64))
+      (→ Influence)
+      (let* ((slot (lambda ((k I64)) (→ I32)
+                     (let ((s (+ (● range first) (f32->i64 (component bytes j i k)))))
+                       (unless (< s (● range second)) (unreadable "vertex joint outside its skin"))
+                       (i64->i32 s))))
+             (v (value-at bytes w i)) (total (+ (+ (● v x) (● v y)) (+ (● v z) (● v w)))))
+        (unless (and (> total 0.0) (>= (min (min (● v x) (● v y)) (min (● v z) (● v w))) 0.0))
+          (unreadable "invalid skin weights"))
+        (new Influence (joints (new Vec4i (x (slot 0)) (y (slot 1)) (z (slot 2)) (w (slot 3))))
+             (weights
+              (v4 (/ (● v x) total) (/ (● v y) total) (/ (● v z) total) (/ (● v w) total))))))
+    (define (skin-vertices (p Primitive) (bytes Bytes) (range (Pair I64 I64))) (→ (List Influence))
+      (let* ((n (● p positions count))
+             (j (require-attr (● p joints) n))
+             (w (require-attr (● p weights) n)))
+        (unless (and (member? (● j component) (list 5121 5123)) (not (● j normalized))
+                     (or (and (= (● w component) 5126) (not (● w normalized)))
+                         (and (member? (● w component) (list 5121 5123)) (● w normalized))))
+          (unreadable "unsupported skin joint or weight encoding"))
+        (map (lambda (i) (vertex-influence bytes j w range i)) (iota n))))
+
+    ;; ---- Clips ----
+
+    (define (key-times (data Data) (input I64)) (→ (Array F64))
+      (let* ((a (expect-floats (accessor data input) 1))
+             (keys (array-generate (● a count)
+                                   (lambda (i) (f32->f64 (component (● data bytes) a i 0))))))
+        (when (< (array-ref keys 0) 0.0) (unreadable "animation starts before zero"))
+        (for-each (lambda (i) (unless (< (array-ref keys i) (array-ref keys (+ i 1)))
+                                (unreadable "animation key times must increase")))
+                  (iota (- (● a count) 1)))
+        keys))
+    (define (interpolation (s Json)) (→ Interpolation)
+      (let ((mode (gltf-text s "interpolation" "LINEAR")))
+        (cond ((= mode "STEP") (Stepped)) ((= mode "LINEAR") (Interpolated))
+              (else (unreadable (string-append "unsupported animation interpolation: " mode))))))
+    (define (target-property (target Json)) (→ Property)
+      (let ((path (gltf-text target "path" "")))
+        (cond ((= path "translation") (Translation)) ((= path "rotation") (Rotation))
+              ((= path "scale") (Scale))
+              (else (unreadable "unsupported animation target")))))
+    (define (key-values (data Data) (s Json) (property Property) (count I64)) (→ (Array Vec4f))
+      (let ((a (expect-floats (accessor data (gltf-integer s "output" -1))
+                              (match property ((Rotation) 4) (_ 3)))))
+        (unless (= count (● a count)) (unreadable "animation key and value counts differ"))
+        (array-generate count (lambda (i) (let ((v (value-at (● data bytes) a i)))
+                                            (match property
+                                              ((Rotation) (rotation-key v))
+                                              (_ v)))))))
+    (define (track-of (data Data) (samplers (Array Json)) (channel Json)) (→ Track)
+      (let* ((target (match (json-member channel "target")
+                       ((Some v) v)
+                       ((None) (unreadable "missing animation target"))))
+             (node (gltf-integer target "node" -1))
+             (n (gltf-ref (● data nodes) node "animation node"))
+             (s (gltf-ref samplers (gltf-integer channel "sampler" -1) "animation sampler"))
+             (property (target-property target))
+             (rule (interpolation s))
+             (times (key-times data (gltf-integer s "input" -1))))
+        (match (json-member n "matrix")
+          ((Some _) (unreadable "an animated node cannot specify a matrix"))
+          (_ (unit)))
+        (new Track (node node) (property property) (times times) (rule rule)
+             (values (key-values data s property (array-length times))))))
+    (define (clip-of (data Data) (animation Json)) (→ Clip)
+      (let* ((samplers (list->array (gltf-items animation "samplers")))
+             (tracks (map (lambda (channel) (track-of data samplers channel))
+                          (gltf-items animation "channels")))
+             (seen (make-array (* 3 (array-length (● data nodes))) #f)))
+        (for-each (lambda (track)
+                    (let ((k (+ (* 3 (● track node))
+                                (match (● track property)
+                                  ((Translation) 0)
+                                  ((Rotation) 1)
+                                  ((Scale) 2)))))
+                      (when (array-ref seen k) (unreadable "repeated animation target"))
+                      (array-set! seen k #t))) tracks)
+        (new Clip (name (gltf-text animation "name" ""))
+             (duration (fold-left (lambda (d track) (let ((keys (● track times)))
+                                                      (max d
+                                                           (array-ref keys
+                                                                      (- (array-length keys) 1)))))
+                                  0.0
+                                  tracks))
+             (tracks tracks))))
+
+    ;; ---- Assembly ----
+
+    (define (supported-layout! (json Json)) (→ Unit)
+      (for-each (lambda (a)
+                  (match (json-member a "sparse")
+                    ((Some _) (unreadable "sparse animation accessors are unsupported"))
+                    (_ (unit)))
+                  (when (< (gltf-integer a "bufferView" -1) 0)
+                    (unreadable "animation accessors need a buffer view")))
+                (gltf-items json "accessors"))
+      (for-each (lambda (mesh)
+                  (for-each (lambda (p) (match (json-member p "attributes")
+                                          ((Some attrs)
+                                           (when (or (>= (gltf-integer attrs "JOINTS_1" -1) 0)
+                                                     (>= (gltf-integer attrs "WEIGHTS_1" -1) 0))
+                                             (unreadable
+                                              "more than four vertex influences are unsupported")))
+                                          (_ (unit))))
+                            (gltf-items mesh "primitives"))) (gltf-items json "meshes")))
+    (define (load-buffers (buffers (List Buffer)) (read (Fn (List String) → (List Bytes))))
+      (→ (List Bytes))
+      (let* ((paths (concatenate
+                     (map (lambda (b) (match (● b source) ((File-Source p) (list p)) (_ (Nil))))
+                          buffers)))
+             (files (zip paths (read paths))))
+        (map (lambda (b) (buffer-bytes b files)) buffers)))
+
+    ;; Keep resolved sources for geometry upload. The CPU reads the same byte
+    ;; offsets as the GPU, including the alignment gaps between buffers.
+    (define (read-rigged-gltf (file Bytes) (base String) (read (Fn (List String) → (List Bytes))))
+      (→ Rigged)
+      (let* ((doc (read-document file base)) (g (● doc scene)) (json (● doc json)))
+        (supported-layout! json)
+        (let* ((loaded (zip (● g buffers) (load-buffers (● g buffers) read)))
+               (bytes (make-array (● g size) (i32->u8 0)))
+               (buffers (map (lambda (pair) (let ((b (● pair first)) (src (● pair second)))
+                                              (array-copy! bytes (● b start) src 0 (● b length))
+                                              (Buffer-source-set b (Data-Source src)))) loaded))
+               (data (new Data
+                       (document doc)
+                       (bytes bytes)
+                       (nodes (list->array (gltf-items json "nodes"))))))
+          (rigged-model data (Gltf-buffers-set g buffers)))))
+
+    (define (placement-influences (d Data) (p Placed) (ranges (Array (Pair I64 I64)))
+                                  (rigid (List I64)) (first I64)) (→ (List Influence))
+                                  (let ((s (skin-id d p)) (prim (● p primitive)))
+                                    (if (>= s 0)
+                                        (skin-vertices prim (● d bytes) (gltf-ref ranges s "skin"))
+                                        (match (list-index (lambda (n) (= n (● p node))) rigid)
+                                          ((Some k)
+                                           (let ((v (rigid-influence (i64->i32 (+ first k)))))
+                                             (map (lambda (_) v) (iota (● prim positions count)))))
+                                          ((None) (panic "missing rigid mesh node"))))))
+    (define (rigged-model (d Data) (g Gltf)) (→ Rigged)
+      (let* ((json (● d document json)) (nodes (● d nodes)) (placed (● g placed))
+             (skins (map (lambda (s) (skin-joints d s)) (gltf-items json "skins")))
+             (ranges (skin-ranges skins)) (joints (concatenate skins)) (first (length joints))
+             (rigid (delete-duplicates =
+                                       (map (lambda (p) (● p node))
+                                            (filter (lambda (p) (< (skin-id d p) 0)) placed))))
+             (attachments (map (lambda (n) (new Joint (node n) (inverse-bind unit-matrix))) rigid)))
+        (new Rigged
+          (rig (new Rig
+                 (rest (array-map rest-local nodes))
+                 (hierarchy (hierarchy nodes))
+                 (joints (append joints attachments))))
+          (clips (map (lambda (a) (clip-of d a)) (gltf-items json "animations")))
+          (model
+           (Gltf-placed-set g (map (lambda (p) (Placed-matrix-set p identity-values)) placed)))
+          (binding (new Skin-Binding (slots (+ first (length attachments)))
+                        (vertices (concatenate
+                                   (map (lambda (p) (placement-influences d p ranges rigid first))
+                                        placed))))))))
+
+    ;; ---- Unit shapes ----
+
+    ;; The unit shapes low-poly scenes are built from, and each as a glTF
+    ;; primitive the forward renderer draws: a shape's own vertices, so its
+    ;; faces shade flat, then its triangles' indices.
+    ;;
+    ;;   (create-mesh! r (shape-gltf (Box) materials 0) (lambda (_) (Nil)) (None) (None))
+
+    ;; ---- Shapes ----
+
+    ;; Each stands on y = 0 within the unit cell around the origin: a box,
+    ;; a square pyramid, a hexagonal prism, a sphere, a flat tile, a
+    ;; tetrahedron and an octahedron.
+    (enum Mesh
+      (Box)
+      (Pyramid)
+      (Prism)
+      (Sphere)
+      (Tile)
+      (Tetrahedron)
+      (Octahedron)
+      (deriving Serialize Deserialize))
+
+    (define all-meshes (→ (List Mesh))
+      (list (Box) (Pyramid) (Prism) (Sphere) (Tile) (Tetrahedron) (Octahedron)))
+
+    (define (mesh-index (mesh Mesh)) (→ I64)
+      (match mesh
+        ((Box) 0)
+        ((Pyramid) 1)
+        ((Prism) 2)
+        ((Sphere) 3)
+        ((Tile) 4)
+        ((Tetrahedron) 5)
+        ((Octahedron) 6)))
+
+    ;; ---- Geometry ----
+
+    ;; Faces have their own vertices, so shading stays flat; texture
+    ;; coordinates project the unit cell onto a face's main plane, top up on
+    ;; upright faces.
+    (record Mesh-Vertex
+      ((position Vec3f)
+       (normal Vec3f)
+       (uv Vec2f))
+      (deriving Pod))
+
+    ;; A shape's vertices and the triangles over them.
+    (record Geometry
+      ((vertices (List Mesh-Vertex))
+       (indices (List I32))))
+
+    (define (point (x F64) (y F64) (z F64)) (→ Vec3f)
+      (new Vec3f (x (f64->f32 x)) (y (f64->f32 y)) (z (f64->f32 z))))
+
+    (define (minus (a Vec3f) (b Vec3f)) (→ Vec3f)
+      (new Vec3f (x (- (● a x) (● b x))) (y (- (● a y) (● b y))) (z (- (● a z) (● b z)))))
+
+    (define (cross (a Vec3f) (b Vec3f)) (→ Vec3f)
+      (new Vec3f
+        (x (- (* (● a y) (● b z)) (* (● a z) (● b y))))
+        (y (- (* (● a z) (● b x)) (* (● a x) (● b z))))
+        (z (- (* (● a x) (● b y)) (* (● a y) (● b x))))))
+
+    ;; A convex face as a fan of triangles, its normal from its first three
+    ;; corners.
+    (define (face (corners (List Vec3f))) (→ Geometry)
+      (let* ((a (list-ref corners 0))
+             (normal (cross (minus (list-ref corners 1) a) (minus (list-ref corners 2) a))))
+        (new Geometry
+          (vertices (map (lambda (corner)
+                           (new Mesh-Vertex
+                             (position corner)
+                             (normal normal)
+                             (uv (projected normal corner))))
+                         corners))
+          (indices (concatenate (map (lambda (i) (list 0 (i64->i32 i) (i64->i32 (+ i 1))))
+                                     (list-drop (iota (- (length corners) 1)) 1)))))))
+
+    (define (projected (normal Vec3f) (corner Vec3f)) (→ Vec2f)
+      (let ((nx (abs (● normal x))) (ny (abs (● normal y))) (nz (abs (● normal z))))
+        (cond
+         ((and (>= ny nx) (>= ny nz)) (new Vec2f (x (+ (● corner x) 0.5)) (y (+ (● corner z) 0.5))))
+         ((>= nx nz) (new Vec2f (x (+ (● corner z) 0.5)) (y (- 1.0 (● corner y)))))
+         (else (new Vec2f (x (+ (● corner x) 0.5)) (y (- 1.0 (● corner y))))))))
+
+    ;; Faces joined into one shape, each face's indices moved past those
+    ;; before it.
+    (define (joined (faces (List Geometry))) (→ Geometry)
+      (fold-left (lambda (shape next)
+                   (let ((base (i64->i32 (length (● shape vertices)))))
+                     (new Geometry
+                       (vertices (append (● shape vertices) (● next vertices)))
+                       (indices (append (● shape indices)
+                                        (map (lambda (i) (+ i base)) (● next indices)))))))
+                 (new Geometry (vertices (Nil)) (indices (Nil)))
+                 faces))
+
+    ;; A prism or pyramid of `sides` around y. A square's corners lie on a
+    ;; larger circle, so a box spans the unit cell.
+    (define (prism (sides I64) (top? Bool)) (→ Geometry)
+      (let* ((radius (if (= sides 4) 0.70710678 0.5))
+             (ring (lambda (y)
+                     (map (lambda (i)
+                            (let ((angle (/ (* (* 2.0 pi) (+ (i64->f64 i) 0.5)) (i64->f64 sides))))
+                              (point (* radius (cos angle)) y (* radius (sin angle)))))
+                          (iota sides))))
+             (bottom (ring 0.0))
+             (upper (ring 1.0))
+             (around (map (lambda (i)
+                            (let ((j (modulo (+ i 1) sides)))
+                              (face (if top?
+                                        (list (list-ref bottom i)
+                                              (list-ref upper i)
+                                              (list-ref upper j)
+                                              (list-ref bottom j))
+                                        (list (list-ref bottom i)
+                                              (point 0.0 1.0 0.0)
+                                              (list-ref bottom j))))))
+                          (iota sides))))
+        (joined (append around
+                        (Cons (face bottom) (if top? (list (face (reverse upper))) (Nil)))))))
+
+    (define (sphere) (→ Geometry)
+      (let ((at (lambda (row column)
+                  (let ((phi (/ (* pi (i64->f64 row)) 6.0))
+                        (theta (/ (* (* 2.0 pi) (i64->f64 column)) 10.0)))
+                    (point (* (* 0.5 (sin phi)) (cos theta))
+                           (+ 0.5 (* 0.5 (cos phi)))
+                           (* (* 0.5 (sin phi)) (sin theta)))))))
+        (joined (concatenate
+                 (map (lambda (row)
+                        (map (lambda (column)
+                               (face (distinct (list (at row column)
+                                                     (at row (+ column 1))
+                                                     (at (+ row 1) (+ column 1))
+                                                     (at (+ row 1) column)))))
+                             (iota 10)))
+                      (iota 6))))))
+
+    ;; A pole's quad has two corners at the pole: its face is a triangle.
+    (define (distinct (corners (List Vec3f))) (→ (List Vec3f))
+      (fold-left (lambda (kept corner)
+                   (if (any? (lambda (other) (near? other corner)) kept)
+                       kept
+                       (append kept (list corner))))
+                 (Nil)
+                 corners))
+
+    (define (near? (a Vec3f) (b Vec3f)) (→ Bool)
+      (let ((d (minus a b)))
+        (< (+ (+ (abs (● d x)) (abs (● d y))) (abs (● d z))) 0.000001)))
+
+    ;; Triangular faces over corners, wound so their normals face outward.
+    (define (solid (corners (List Vec3f)) (faces (List (List I64)))) (→ Geometry)
+      (joined
+       (map (lambda (corner-indices) (face (map (lambda (i) (list-ref corners i)) corner-indices)))
+            faces)))
+
+    (define (geometry (mesh Mesh)) (→ Geometry)
+      (match mesh
+        ((Box) (prism 4 #t))
+        ((Pyramid) (prism 4 #f))
+        ((Prism) (prism 6 #t))
+        ((Sphere) (sphere))
+        ((Tile)
+         (face (list (point -0.5 0.0 -0.5)
+                     (point -0.5 0.0 0.5)
+                     (point 0.5 0.0 0.5)
+                     (point 0.5 0.0 -0.5))))
+        ((Tetrahedron)
+         (solid (list (point 0.0 1.0 0.0)
+                      (point 0.5 0.0 0.0)
+                      (point -0.25 0.0 0.433)
+                      (point -0.25 0.0 -0.433))
+                (list (list 0 2 1) (list 0 3 2) (list 0 1 3) (list 1 2 3))))
+        ((Octahedron)
+         (solid (list (point 0.0 1.0 0.0)
+                      (point 0.5 0.5 0.0)
+                      (point 0.0 0.5 0.5)
+                      (point -0.5 0.5 0.0)
+                      (point 0.0 0.5 -0.5)
+                      (point 0.0 0.0 0.0))
+                (list (list 0 2 1)
+                      (list 0 3 2)
+                      (list 0 4 3)
+                      (list 0 1 4)
+                      (list 5 1 2)
+                      (list 5 2 3)
+                      (list 5 3 4)
+                      (list 5 4 1))))))
+
+
+    ;; ---- As glTF ----
+
+    (define vertex-shape (→ (Shape Mesh-Vertex)) (shape))
+    (define index-shape (→ (Shape I32)) (shape))
+
+    (define (attribute (at I64) (step I64) (width I64) (component I64) (count I64)) (→ Attribute)
+      (new Attribute
+        (offset at)
+        (stride step)
+        (width width)
+        (component component)
+        (normalized #f)
+        (count count)))
+
+    ;; A shape's vertices then its indices, placed from `start` in a glTF's
+    ;; buffer, and the primitive that draws them with material `material`.
+    (record Shape-Data
+      ((bytes Bytes)
+       (primitive Primitive)))
+
+    (define (shape-data (mesh Mesh) (start I64) (material I64)) (→ Shape-Data)
+      (let* ((g (geometry mesh))
+             (v (pack vertex-shape (● g vertices)))
+             (n (length (● g vertices)))
+             (normals (● (list-ref (● vertex-shape layout fields) 1) offset)))
+        (new Shape-Data
+          (bytes (array-append v (pack index-shape (● g indices))))
+          (primitive (new Primitive
+                       (positions (attribute start (stride vertex-shape) 3 5126 n))
+                       (normals (Some (attribute (+ start normals) (stride vertex-shape) 3 5126 n)))
+                       (uvs (None))
+                       (tangents (None))
+                       (joints (None))
+                       (weights (None))
+                       (indices (Some (attribute (+ start (array-length v))
+                                                 4
+                                                 1
+                                                 5125
+                                                 (length (● g indices)))))
+                       (material material)
+                       (low (list -0.5 0.0 -0.5))
+                       (high (list 0.5 1.0 0.5)))))))
+
+    ;; A glTF of the shape alone, drawn with `materials`' `material`.
+    (define (shape-gltf (mesh Mesh) (materials (List Material)) (material I64)) (→ Gltf)
+      (let ((d (shape-data mesh 0 material)))
+        (new Gltf
+          (buffers (list (new Buffer (source (Data-Source (● d bytes))) (start 0)
+                              (length (array-length (● d bytes))))))
+          (size (array-length (● d bytes)))
+          (images (Nil))
+          (materials materials)
+          (placed (list (new Placed
+                          (node -1)
+                          (matrix
+                           (list 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0))
+                          (primitive (● d primitive))))))))
+
+    ;; ---- Scene graphs ----
+
+    ;; A scene graph of glTF models, each placed by its groups' transforms,
+    ;; which `scene-geometry` flattens into one glTF in world coordinates; and
+    ;; where a tool's sky comes from.
+
+    ;; glTF supplies geometry and materials. A group's local transform places its children.
+    (enum Scene-Node
+      (Model-Node ((asset String)))
+      (Group-Node ((transform Mat4x4f) (children (List Scene-Node))))
+      (deriving Serialize Deserialize))
+
+    (define (placements (node Scene-Node) (world Mat4x4f)) (→ (List (Pair String Mat4x4f)))
+      (match node
+        ((Model-Node asset) (list (Pair asset world)))
+        ((Group-Node local children)
+         (let ((parent (matrix-product world local)))
+           (concatenate (map (lambda (child) (placements child parent)) children))))))
+    (define (columns (m Mat4x4f)) (→ (List F64))
+      (concatenate (map (lambda ((v Vec4f)) (→ (List F64))
+                          (map f32->f64 (list (● v x) (● v y) (● v z) (● v w))))
+                        (list (● m x) (● m y) (● m z) (● m w)))))
+    ;; Read each referenced asset once. Repeated placements share its buffers and materials.
+    (define (scene-geometry (node Scene-Node) (load (Fn String → Gltf))) (→ Gltf)
+      (match node
+        ((Model-Node path) (load path))
+        (_
+         (let* ((items (placements node unit-matrix))
+                (assets (delete-duplicates = (map (lambda (p) (● p first)) items)))
+                (models (map (lambda (asset)
+                               (let* ((g (load asset))
+                                      (copies
+                                       (filter (lambda (p) (= asset (● p first))) items)))
+                                 (Gltf-placed-set g (concatenate (map (lambda (p)
+                                                                        (● (gltf-transformed g
+                                                                                             (columns
+                                                                                              (● p
+                                                                                                 second)))
+                                                                           placed))
+                                                                      copies)))))
+                             assets)))
+           (match models ((Nil) (unreadable "the scene has no models"))
+                  ((Cons first rest) (fold-left append-gltf first rest)))))))
+    (enum Sky-Source
+      (Baked-Sky ((period I64)))
+      (Panorama ((file String)))
+      (deriving Serialize Deserialize))
 
     ))

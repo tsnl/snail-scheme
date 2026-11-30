@@ -137,13 +137,11 @@
    (snail shell page)
    (snail core table)
    (only (snail shell wire) derive-serialize derive-deserialize)
-   (only (snail shell dom) Dom no-event Allow)
+   (only (snail shell dom) Dom no-event Allow Checked Value Chords Chord)
    (only (snail core io) Clock)
    (rename (snail shell gpu) (Image Gpu-Image))
    (prefix (snail shell ui) ui:)
-   (snail core base)
-   (only (snail shell page) Page-Storage)
-   (only (snail shell dom) Checked Value Allow Chords Chord))
+   (snail core base))
   (begin
 
     ;; ---- Input ----

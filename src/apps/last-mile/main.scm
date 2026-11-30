@@ -1,7 +1,6 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell app) display-frame! presented! interrupt-display! change-display!)
  (snail shell app)
  (snail shell page)
  (snail core table)
@@ -12,8 +11,6 @@
  (snail shell png)
  (snail shell game)
  (only (snail shell game chassis) warm-traffic!)
- (only (snail shell game) Driver-Controls neutral-driver)
- (only (snail shell game) aboard?)
  (only (snail shell dom) Dom)
  (only (snail shell dom page) fired-event)
  (only (snail shell ui) root-message)

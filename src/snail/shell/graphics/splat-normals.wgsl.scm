@@ -1,7 +1,7 @@
 ;; Six standard normal numbers a row, for sampling split gaussians'
 ;; children: each from a PCG hash of its index and a seed, two uniform
 ;; numbers at a time turned normal by Box and Muller's transform. COUNT
-;; comes first, from (snail shell graphics splat-fit).
+;; comes first, from (snail shell graphics splat-train).
 ((var storage read) (@group 0) (@binding 0) (seed (array u32)))
 
 ((var storage read_write) (@group 0) (@binding 1) (normals (array f32)))

@@ -130,7 +130,7 @@ it holds nothing.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/kernel.sld)
 
-## `(snail shell graphics scan)`
+### Prefix sums
 
 An exclusive prefix sum of a storage buffer's `u32` numbers, in place: each
 number becomes the sum of those before it, by Blelloch's work-efficient
@@ -145,9 +145,9 @@ Since a scan's value at an index depends only on what comes before it, a
 scan over a buffer's whole capacity is correct below any count the device
 computes, whatever lies past it.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/scan.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/kernel.sld)
 
-## `(snail shell graphics radix-sort)`
+### Radix sort
 
 A stable least-significant-digit radix sort of `u32` keys and their `u32`
 values, eight bits a pass. `make-sorter` makes a `Sorter` once for a
@@ -171,7 +171,7 @@ to sort. `dispatch-sort` encodes the sort into a compute pass.
   the device more than the runs do
   ([Checks](../graphics/plan.md#checks)).
 - **The digit table** holds 256 counts a workgroup, laid out digit-major
-  and scanned with `(snail shell graphics scan)`. Laid out by block instead,
+  and scanned with `(snail shell graphics kernel)`. Laid out by block instead,
   it would hold as many words as there are keys.
 
 Ranking a key within its block is a count of the matching digits before it
@@ -179,4 +179,4 @@ in workgroup memory, the simplest stable ranking. At step 7,000 of
 bicycle's training, sorting 4.2 million depth keys of 32 bits takes 0.60 ms
 and 1.66 million tile entries of 16 bits 0.16 ms, on an RTX 5090.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/radix-sort.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/kernel.sld)

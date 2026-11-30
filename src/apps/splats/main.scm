@@ -14,7 +14,7 @@
 ;; cannot be shown leave the view as it was, and the page says why.
 ;;
 ;; T draws the splats tile by tile, by the renderer training descends
-;; through ((snail shell graphics splat-view)), and again as quads. Every
+;; through ((snail shell graphics splat-train)), and again as quads. Every
 ;; two seconds the console has the frame rate and, where the device has
 ;; timestamps, one frame's compute and render passes timed on it.
 (import
@@ -28,10 +28,30 @@
  (snail shell gpu)
  (snail shell graphics pod)
  (only (snail shell graphics gltf) uri-path unreadable attempt-reading)
- (snail shell graphics colmap)
- (snail shell graphics ply)
- (snail shell graphics splat)
- (snail shell graphics splat-view)
+ (only (snail shell graphics splat-train)
+       Colmap-Image
+       Splat-View
+       encode-splat-view
+       image-center
+       image-rotation
+       make-splat-view
+       poses-up
+       present-splat-view
+       read-images
+       release-splat-view
+       write-view-camera)
+ (only (snail shell graphics splat)
+       Cloud
+       Splats
+       cloud-center
+       draw-splats
+       make-splats
+       read-ply
+       release-splats
+       sort-splats
+       splat-camera
+       write-cloud
+       write-transforms)
  (snail shell graphics fly)
  (apps splats rings))
 

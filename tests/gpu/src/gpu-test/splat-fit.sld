@@ -15,8 +15,7 @@
            (log tensor-log))
    (only (snail shell tensor eval) bytes->values values->bytes)
    (snail shell tensor lower)
-   (snail shell graphics splat-train)
-   (snail shell graphics splat-fit))
+   (snail shell graphics splat-train))
   (begin
 
     (define (floats (values (List F64))) (→ Bytes) (values->bytes (list->array values) (Float)))

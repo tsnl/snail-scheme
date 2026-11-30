@@ -2,7 +2,7 @@
 ;; by brute force: a workgroup takes 256 points at a time into workgroup
 ;; memory and each invocation keeps its three smallest distances, as 3D
 ;; Gaussian Splatting's initialization does to size each gaussian. COUNT
-;; comes first, from (snail shell graphics splat-fit).
+;; comes first, from (snail shell graphics splat-train).
 ((var storage read) (@group 0) (@binding 0) (points (array f32)))
 
 ((var storage read_write) (@group 0) (@binding 1) (distances (array f32)))

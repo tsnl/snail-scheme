@@ -13,29 +13,26 @@
    (snail core base)
    (apps last-mile lamps)
    (snail shell math)
-   (snail shell app)
+   (only (snail shell app) Vec3)
    (only (snail shell gpu) Gpu)
    (only (snail shell graphics pod) Vec4f Vec3f Vec2f Mat4x4f)
-   (only (snail shell graphics animation)
-         posed-nodes
-         skin-palette
-         named-branch
-         unit-matrix
-         product-column)
-   (snail shell graphics gltf animation)
    (snail shell graphics gltf)
-   (only (snail shell graphics raster) camera-3d Pinhole-Range Camera-3D Camera-3D-scene-time-set)
-   (snail shell graphics forward scene)
-   (only (snail shell graphics passes) Photographic)
-   (snail shell graphics forward environment)
-   (snail shell graphics scene)
+   (only (snail shell graphics forward)
+         camera-3d
+         Pinhole-Range
+         Camera-3D
+         Camera-3D-scene-time-set
+         Photographic
+         daylight
+         daylight-bytes
+         pack-skin
+         piece
+         rgb
+         with-shapes)
    (prefix (snail shell graphics renderer) api:)
    (snail shell game)
    (only (snail shell game chassis) chassis-clearance walker-height)
    (prefix (snail shell game rigid-body) rigid:)
-   (snail shell game scenery)
-   (only (snail shell graphics mesh) Box)
-   (snail shell graphics forward lights)
    (apps last-mile district)
    (apps last-mile city)
    (apps last-mile game))

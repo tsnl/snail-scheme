@@ -7,7 +7,7 @@
    (snail core io)
    (snail shell fetch)
    (snail shell files)
-   (only (snail shell graphics recording) Recording recording-to))
+   (only (snail shell graphics renderer) Recording recording-to))
   (begin
     (define (trace-query? (query String)) (→ Bool)
       (let ((end (match (string-index query #\&) ((Some i) i) (_ (string-length query)))))

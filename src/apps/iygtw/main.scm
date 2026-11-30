@@ -1,7 +1,6 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell app) display-frame! presented! interrupt-display! change-display!)
  (snail core table)
  (snail shell wire)
  (snail shell app)

@@ -2,9 +2,7 @@
  (snail core base)
  (snail core io)
  (snail shell graphics pod)
- (snail shell graphics animation)
- (snail shell graphics gltf)
- (snail shell graphics gltf animation))
+ (snail shell graphics gltf))
 
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (near (a F32) (b F32)) (→ Bool) (< (abs (- a b)) 0.0001))

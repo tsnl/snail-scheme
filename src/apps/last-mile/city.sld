@@ -9,7 +9,7 @@
    (prefix (snail shell graphics renderer) api:)
    (snail shell little-endian)
    (snail shell graphics gltf)
-   (snail shell graphics forward lights)
+   (snail shell graphics forward)
    (only (snail shell graphics pod) Vec3f)
    (snail shell game))
   (begin

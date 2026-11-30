@@ -45,4 +45,4 @@ The chase camera advances a focus in world space. Pass `follow` the previous `Ch
 
 The gait section blends idle, stride, upper-body action and riding clips on a generic rig. Distance walked advances stride. A pedestrian follows waypoints and resumes them after fleeing a nearby disturbance.
 
-`(snail shell game scenery)` places the mesh shapes into a glTF scene and builds matrices for moving them. [Scenery](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/game/scenery.sld)
+Scenery, a section of `(snail shell graphics forward)`, places the mesh shapes into a glTF scene and builds matrices for moving them.

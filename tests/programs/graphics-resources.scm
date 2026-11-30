@@ -6,12 +6,8 @@
  (snail core io)
  (snail shell gpu)
  (snail shell graphics pod)
- (snail shell graphics mesh)
  (snail shell graphics gltf)
- (only (snail shell graphics raster) camera-3d Parallel)
- (only (snail shell graphics animation) unit-matrix)
- (only (snail shell graphics passes) Neutral)
- (only (snail shell graphics forward environment) furnace-bytes)
+ (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
 (define (shape (r api:Renderer) (name String) (s Mesh)) (→ (api:Handle api:Mesh-Resource))

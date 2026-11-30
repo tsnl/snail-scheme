@@ -17,7 +17,7 @@ left, toward the viewer and right. `walk-region` is the four walking rows
 alone, the first frame of each the figure standing still, and
 `face-region`, in a picture of those rows, the standing figure facing the
 viewer from the shoulders up: a portrait. `universal-book` and `walk-book`
-are a whole sheet and its walking rows as `(snail shell sprite)`
+are a whole sheet and its walking rows as `(snail shell graphics atlas)`
 spritebooks.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/lpc/layout.sld)

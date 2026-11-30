@@ -33,7 +33,7 @@
          Wheel)
    (only (snail shell math) sin cos asin atan atan2 exp)
    (snail shell graphics pod)
-   (only (snail shell graphics raster) Camera-3D camera-3d Pinhole))
+   (only (snail shell graphics forward) Camera-3D camera-3d Pinhole))
   (begin
 
     ;; Where it is, its heading and pitch in radians, the keys held, where

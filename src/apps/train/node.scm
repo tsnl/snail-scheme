@@ -25,7 +25,7 @@
        Clock)
  (only (snail shell resource) Resources)
  (only (snail shell gpu) host-gpu)
- (only (snail shell graphics ply) write-ply)
+ (only (snail shell graphics splat) write-ply)
  (apps train dataset)
  (apps train trainer)
  (only (datasets mipnerf360 bicycle) files photographs))

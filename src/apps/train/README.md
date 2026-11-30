@@ -1,7 +1,7 @@
 # Train
 
 3D Gaussian Splatting (Kerbl et al., 2023) trained on a COLMAP scene, with
-`(snail shell graphics splat-fit)` on the tensor library
+`(snail shell graphics splat-train)` on the tensor library
 ([tensors](../../../doc/book/graphics/tensors.md#training-on-photographs)).
 It reads the scene's photographs and sparse reconstruction, starts a
 gaussian at each sparse point, and trains for the reference's 30,000
@@ -63,7 +63,7 @@ scene's files from its own `store/` as the trainer asks for them.
   out. `linked-dataset` reads a generated library's linked files.
 - `main.scm` and `node.scm`, the page and the program on Node, name the
   dataset they link and say what is kept: on Node, the cloud, written by
-  `(snail shell graphics ply)`.
+  `(snail shell graphics splat)`.
 
 Another of Mip-NeRF 360's scenes is another library to import:
 `(datasets mipnerf360 garden)`, say, or `room`, at the size the paper

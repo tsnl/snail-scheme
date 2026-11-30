@@ -147,7 +147,7 @@ repeated texels wait for filtered textures, with mips.
 
 ## Instances and the sun
 
-`(snail shell graphics mesh)` holds seven unit shapes, each standing on y =
+`(snail shell graphics gltf)` holds seven unit shapes, each standing on y =
 0 within the unit cell, and makes each a glTF the forward renderer
 uploads. `(apps siegework draw)` draws Siegework's batches of
 items as instances of those meshes, one solid and one translucent mesh a
@@ -175,7 +175,7 @@ Siegework keeps each batch's items until the batch's version changes.
 
 ## Scans, sorts and gaussian splats
 
-`(snail shell graphics scan)` computes an exclusive prefix sum of a storage
+`(snail shell graphics kernel)` computes an exclusive prefix sum of a storage
 buffer's `u32` numbers in place, by Blelloch's work-efficient scan
 (`scan.wgsl.scm`). A workgroup of 256 invocations scans a tile of 512
 numbers in workgroup memory, an upsweep building a tree of partial sums and
@@ -187,7 +187,7 @@ count, keeping each level's sums, uniform and bind groups, and
 `dispatch-scan` encodes it into a compute pass; dispatches in a pass see
 the writes of those before them.
 
-`(snail shell graphics radix-sort)` sorts `u32` keys and their `u32` values,
+`(snail shell graphics kernel)` sorts `u32` keys and their `u32` values,
 least-significant digit first, eight bits a pass (`radix-sort.wgsl.scm`).
 A pass's workgroups share the blocks of 256 keys in runs, the first
 workgroup taking the first run. A pass counts each run's keys by digit into
@@ -248,7 +248,7 @@ order, nothing activated, the rows that are no gaussian left out. `write-cloud` 
 65,536 gaussians at a time, since a write's bytes are copied whole into the
 runtime's memory on their way and a trained scene's run to a gigabyte.
 
-`(snail shell graphics splat-view)` draws the same splats tile by tile, as
+`(snail shell graphics splat-train)` draws the same splats tile by tile, as
 training renders them ([differentiable
 splatting](tensors.md#differentiable-splatting)): `splat-train`'s graph,
 rendered for viewing, lowered to a program that is given the splats' own
@@ -289,7 +289,7 @@ transform rows, which it turns each frame, and shows a trained scene in
 their place: a `.ply` dropped on the page, picked, or named by
 `?cloud=ADDRESS`. A reconstruction's frame has no up of its own, so the
 viewer takes it from the cameras that photographed the scene, COLMAP's
-`images.bin`, read by `(snail shell graphics colmap)`, whose `poses-up` is
+`images.bin`, read by `(snail shell graphics splat-train)`, whose `poses-up` is
 the mean of their ups. It turns the cloud upright by its transform row,
 where the harmonics turn with it, and starts at the first camera. `(snail
 shell graphics fly)` flies the view, as it does the path tracer's, and its

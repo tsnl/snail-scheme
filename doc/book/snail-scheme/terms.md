@@ -59,7 +59,7 @@ Names are kebab-case. A type, record, enum case or class is
 Upper-Kebab-Case, each word capitalized: `Standard-Output`, `Not-Found`,
 `Camera-3D`. Everything else, values, functions, fields, macros and
 libraries, is lower-kebab-case: `write-line`, `scene-time`,
-`(snail shell graphics raster)`. A record's derived names join the two:
+`(snail shell graphics forward)`. A record's derived names join the two:
 `Camera-3D-scene-time-set`. Nothing checks the convention; only the
 highlighter (`(snail shell highlight)`) reads a capital letter, as a type's.
 WGSL keeps its own spelling: a struct derived with `Pod` drops
