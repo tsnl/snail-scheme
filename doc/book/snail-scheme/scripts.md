@@ -14,11 +14,8 @@ embeds another.
 
 ## The workspace
 
-The nearest ancestor with `snail-scheme-workspace.datum` is the script's
-workspace. It can extend one local base. Each folder in the chain is a layer
-whose `src/` contributes to the shared library tree for builds and editor
-checks. Standalone trees without a declaration use the nearest `src/` and
-the standard libraries.
+The workspace is the nearest folder above the script that holds `src/`.
+Imports search the workspace's `src/` and then the standard libraries.
 
 A script may sit anywhere in the workspace. Since imports resolve under `src/`,
 an application keeps its script beside its libraries:
