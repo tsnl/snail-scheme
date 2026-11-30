@@ -1,8 +1,9 @@
 ;; Child processes with piped standard streams, a command run to its end,
 ;; and replacing the program with a command, as the capability
-;; `Processes`: a record of its operations, so a test makes its own. The
-;; host's start an operation that waits on the native host and wait by
-;; ticket, as (snail shell socket)'s do. Stage 0's tool runner,
+;; `Processes`: a record of its operations. A child's standard streams are
+;; ports, read and written as any other. The host's start an operation
+;; that waits on the native host and wait by ticket, as (snail shell
+;; socket)'s do, and answer what went wrong as an Io-Error. Stage 0's tool runner,
 ;; host/chez/snail/stage0/process.sls, has the same name; Chez never sees src/.
 (define-library (snail shell process)
   (export
@@ -10,15 +11,24 @@
    Signals
    host-processes host-signals
    Command
-   Process
+   Process process-id
+   Child-Input child-input
+   Child-Output child-output
    Stream Stdout Stderr
    Signal Terminate Kill Interrupt
    Exit Exited Signaled
-   Captured
-   Process-Error)
+   Captured)
   (import
    (snail core base)
-   (only (snail core io) Host Process-Environment host-environment)
+   (only (snail core io)
+         Host
+         Process-Environment
+         host-environment
+         Io-Error
+         Read-Port
+         read-some
+         Write-Port
+         write-all)
    (prefix (snail runtime native process) host-)
    (only (snail core task) through-host))
   (begin
@@ -34,11 +44,63 @@
        (arguments (List String))
        (directory String)))
 
-    ;; The token belongs to the `Processes` that spawned the process, as
-    ;; a socket's does; `id` is the operating system's process id.
-    (record Process
-      ((token Any)
-       (id I32)))
+    ;; A child: the host's handle and the operating system's process id,
+    ;; in a case this library does not export, as a socket's handle is.
+    (enum Process
+      (Spawned
+       ((handle I32)
+        (id I32))))
+
+    (define (process-id (child Process)) (→ I32)
+      (match child
+        ((Spawned _ id) id)))
+
+    (define (process-handle (child Process)) (→ I32)
+      (match child
+        ((Spawned handle _) handle)))
+
+    ;; A child's standard input, and its standard output or error, as
+    ;; ports. A read asks for at most 65,536 bytes; a write writes every
+    ;; byte, after any part the host takes.
+    (enum Child-Input
+      (Input-Of
+       ((child Process))))
+
+    (enum Child-Output
+      (Output-Of
+       ((child Process)
+        (stream Stream))))
+
+    (define (child-input (child Process)) (→ Child-Input)
+      (Input-Of child))
+
+    (define (child-output (child Process) (stream Stream)) (→ Child-Output)
+      (Output-Of child stream))
+
+    (instance (Read-Port Child-Output)
+      (define (read-some (port Child-Output) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+        (match port
+          ((Output-Of child stream)
+           (let ((count (i64->i32 (min (max maximum 1) 65536))))
+             (native (lambda (ticket)
+                       (host-start-read-output ticket
+                                               (process-handle child)
+                                               (stream-descriptor stream)
+                                               count))
+                     held-read))))))
+
+    (instance (Write-Port Child-Input)
+      (define (write-all (port Child-Input) (bytes Bytes)) (→ (Result Unit Io-Error))
+        (match port
+          ((Input-Of child)
+           (let loop ((rest bytes))
+             (if (= (array-length rest) 0)
+                 (Ok (unit))
+                 (match (native (lambda (ticket)
+                                  (host-start-write-input ticket (process-handle child) rest))
+                                count)
+                   ((Ok written) (loop (subarray rest (i32->i64 written) (array-length rest))))
+                   ((Err error) (Err error)))))))))
 
     (enum Stream
       (Stdout)
@@ -65,8 +127,6 @@
        (stdout Bytes)
        (stderr Bytes)))
 
-    (record Process-Error
-      ((code String)))
 
     ;; Spawning starts the child with its three standard streams piped to
     ;; the parent. Reading gives an available prefix of at most `maximum`
@@ -81,15 +141,13 @@
     ;; standard streams, and nothing of the program runs after. It returns
     ;; only when it cannot, with why.
     (record Processes
-      ((spawn (Fn Command → (Result Process Process-Error)))
-       (read-output (Fn Process Stream I32 → (Result (Option Bytes) Process-Error)))
-       (write-input (Fn Process Bytes → (Result I32 Process-Error)))
-       (close-input (Fn Process → (Result Unit Process-Error)))
-       (send-signal (Fn Process Signal → (Result Unit Process-Error)))
-       (wait-exit (Fn Process → (Result Exit Process-Error)))
-       (close-process (Fn Process → (Result Unit Process-Error)))
-       (run (Fn Command Bytes → (Result Captured Process-Error)))
-       (exec (Fn Command → Process-Error))))
+      ((spawn (Fn Command → (Result Process Io-Error)))
+       (close-input (Fn Process → (Result Unit Io-Error)))
+       (send-signal (Fn Process Signal → (Result Unit Io-Error)))
+       (wait-exit (Fn Process → (Result Exit Io-Error)))
+       (close-process (Fn Process → (Result Unit Io-Error)))
+       (run (Fn Command Bytes → (Result Captured Io-Error)))
+       (exec (Fn Command → Io-Error))))
 
     ;; Node's child processes.
     (define (host-processes (host Host)) (→ Processes)
@@ -101,19 +159,6 @@
                       (send-command command path)
                       (native host-start-spawn spawned))
                      ((Err error) (Err error)))))
-          (read-output (lambda (child stream maximum)
-                         (if (and (>= maximum 1) (<= maximum 65536))
-                             (native (lambda (ticket)
-                                       (host-start-read-output ticket
-                                                               (process-handle child)
-                                                               (stream-descriptor stream)
-                                                               maximum))
-                                     held-read)
-                             (Err (new Process-Error (code "EINVAL"))))))
-          (write-input (lambda (child bytes)
-                         (native (lambda (ticket)
-                                   (host-start-write-input ticket (process-handle child) bytes))
-                                 count)))
           (close-input (lambda (child)
                          (answered (host-close-input (process-handle child)) done)))
           (send-signal (lambda (child signal)
@@ -136,7 +181,7 @@
                     ((Ok path)
                      (send-command command path)
                      (host-exec)
-                     (new Process-Error (code (held-text 0))))
+                     (held-error))
                     ((Err error) error)))))))
 
     ;; ---- Termination ----
@@ -161,19 +206,6 @@
 
     (define (received-signal (number I32)) (→ Signal)
       (if (= number 2) (Interrupt) (Terminate)))
-
-    ;; ---- Native tokens ----
-
-    ;; Private to the native binding: a token another `Processes` made crosses
-    ;; as handle 0, which the host refuses with EBADF.
-    (record Native-Process
-      ((handle I32)))
-
-    (define (process-handle (child Process)) (→ I32)
-      (let ((token (● child token)))
-        (match (downcast Native-Process token)
-          ((Some native) (● native handle))
-          ((None) 0))))
 
     ;; The host reads a command a character at a time: its directory, the
     ;; program's path, the name it is run as, then its arguments.
@@ -210,7 +242,7 @@
     ;; spawn, run and exec one rule, and the host runs the path it is given.
 
     (define (located (environment Process-Environment) (command Command))
-      (→ (Result String Process-Error))
+      (→ (Result String Io-Error))
       (let ((program (● command program)))
         (match (string-index program #\/)
           ((Some _) (Ok program))
@@ -218,7 +250,8 @@
            (match (find (lambda (path) (executable? (● command directory) path))
                         (candidates environment program))
              ((Some path) (Ok path))
-             ((None) (Err (new Process-Error (code "ENOENT")))))))))
+             ((None)
+              (Err (new Io-Error (code "ENOENT") (message "the program is not on PATH")))))))))
 
     ;; Where each entry of PATH, in order, would hold `program`.
 
@@ -255,14 +288,22 @@
     ;; (snail runtime native process).
 
     (define (native (start (Fn I64 → Unit)) (success (Fn I32 → T)))
-      (→ (Result T Process-Error))
+      (→ (Result T Io-Error))
       (∀ (T))
       (through-host start (lambda (ticket) (answered (host-finish ticket) success))))
 
-    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T Process-Error)) (∀ (T))
+    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T Io-Error)) (∀ (T))
       (if (< answer 0)
-          (Err (new Process-Error (code (held-text 0))))
+          (Err (held-error))
           (Ok (success answer))))
+
+    ;; A failure holds its code and then its message.
+    (define (held-error) (→ Io-Error)
+      (new Io-Error
+        (code (held-text 0))
+        (message (match (utf8->string (held-bytes 1))
+                   ((Ok text) text)
+                   ((Err _) "")))))
 
     (define (held-bytes (position I32)) (→ Bytes)
       (array-generate (i32->i64 (host-held-length position))
@@ -275,7 +316,7 @@
                        (lambda (index) (i32->char (host-held-byte position (i64->i32 index))))))
 
     (define (spawned (handle I32)) (→ Process)
-      (new Process (token (Any (new Native-Process (handle handle)))) (id (host-held-number))))
+      (Spawned handle (host-held-number)))
 
     (define (held-read (answer I32)) (→ (Option Bytes))
       (if (= answer 0) (None) (Some (held-bytes 0))))

@@ -15,7 +15,7 @@
     ((Exited code) (string-append "exited " (show code)))
     ((Signaled name) (string-append "signaled " name))))
 
-(define (report (out Standard-Output) (result (Result Captured Process-Error)))
+(define (report (out Standard-Output) (result (Result Captured Io-Error)))
   (→ (Result Unit Io-Error))
   (match result ((Ok captured) (result-let* ((_ (write-line out (exit-text (● captured exit)))))
                                  (ok-or-panic (write-string out (text (● captured stdout))))

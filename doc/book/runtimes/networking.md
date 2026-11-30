@@ -250,21 +250,26 @@ delivery protocol and retains no managed wrapper.
 
 `(snail shell process)` provides `Processes`: child processes with
 their standard streams piped to the program. Import it and hand a
-`Processes` to the code using it. Every operation returns `Result` with a
-`Process-Error` whose `code` is a string such as `"EBADF"` or a native error
+`Processes` to the code using it. Every operation returns `Result` with an
+`Io-Error` whose `code` is a string such as `"EBADF"` or a native error
 code. As for sockets, nothing cancels a waiting task.
+
+A child's standard streams are ports: `(child-input process)` is a
+`Child-Input`, written with `write-all`, and `(child-output process
+stream)` a `Child-Output` of `(Stdout)` or `(Stderr)`, read with
+`read-some` ([ports](../libraries/core.md#ports)). A read asks for at most
+65,536 bytes and answers an available nonempty prefix, or `None` at its
+end. `(process-id process)` is the operating system's process id.
 
 | Operation | Success value |
 | --- | --- |
-| `spawn (Command program arguments directory)` | `Process`; `(● process id)` is the operating system's process id. |
-| `read-output process stream maximum` | `Some Bytes`, an available nonempty prefix of `(Stdout)` or `(Stderr)`, or `None` at its end. |
-| `write-input process bytes` | `I32` count of bytes the pipe took, at most 65,536. |
+| `spawn (Command program arguments directory)` | `Process`. |
 | `close-input process` | `Unit`; the child reads EOF once written bytes drain. |
 | `send-signal process signal` | `Unit` after sending `(Terminate)`, `(Kill)` or `(Interrupt)`. |
 | `wait-exit process` | `(Exited code)`, or `(Signaled name)` with the signal's name, such as `"SIGTERM"`. |
 | `close-process process` | `Unit`. |
 | `run (Command …) input` | `(Captured exit stdout stderr)`, once the command has run to its end with `input`, a `Bytes`, as its standard input. |
-| `exec (Command …)` | Nothing: the command replaces the program. It returns a `Process-Error`, not a `Result`, and only when the command could not start. |
+| `exec (Command …)` | Nothing: the command replaces the program. It returns an `Io-Error`, not a `Result`, and only when the command could not start. |
 
 A `Command`'s program is found on `PATH` when it has no slash, as execvp
 finds it: in the first entry holding a regular file the process may
@@ -278,17 +283,17 @@ NUL) is `EINVAL`, and a signal to a child that has exited is `ESRCH`.
 Writing after `close-input` is `EPIPE`.
 
 Output stays in the pipe until it is read, even after the child exits, so
-waiting first and reading after loses nothing. The pipes keep backpressure,
-though: a child that writes more than a pipe and its stream buffer hold,
-about 64 KiB each, blocks until it is read, so a program expecting more
-output than that reads while it waits. Read limits are 1–65,536
-bytes, which the library checks. There is one pending read per stream and one pending write; a read
-of each stream and a write can overlap, and any number of `wait-exit`s may
-be pending. A write waits until the pipe takes its bytes, so a child that
-does not read holds it. Closing a process that is still running kills it
-with SIGKILL and revokes the handle, as closing a socket does; closing it
-again succeeds. A `Process` carries an `Any` token belonging to the
-`Processes` that spawned it, and another's token reaching the native binding is `EBADF`.
+waiting first and reading after loses nothing of a small output. The pipes
+keep backpressure, though: a child that writes more than a pipe and its
+stream buffer hold, about 64 KiB each, blocks until it is read, so a program
+expecting more reads while it waits, each stream from a task of its own, as
+`tests/run.scm` does. There is one pending read per stream and one pending
+write; a read of each stream and a write can overlap, and any number of
+`wait-exit`s may be pending. A write waits until the pipe takes its bytes,
+so a child that does not read holds it. Closing a process that is still
+running kills it with SIGKILL and revokes the handle, as closing a socket
+does; closing it again succeeds. A `Process` holds its handle in a case the
+library does not export, so no program forges one.
 `tests/programs/process.scm` runs `/bin/sh` through each operation.
 
 `run` and `exec` are for a tool that runs once, such as a command line

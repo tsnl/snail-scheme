@@ -67,7 +67,7 @@ export function processImports(program, tasks, processes, termination) {
       try { result = runChild(directory, program, name, args, input); }
       catch (error) {
         if (!isCoded(error)) throw error;
-        return answer(failed(error.code));
+        return answer(failed(error.code, error.message));
       }
       return answer({value: result.code < 0 ? 1 : 0, number: result.code,
                      strings: [encode(result.signal), result.stdout, result.stderr]});
