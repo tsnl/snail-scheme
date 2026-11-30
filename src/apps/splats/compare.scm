@@ -245,7 +245,7 @@
 
 ;; A file of the scene, by its path in it.
 (define (scene-file (resources Resources) (path String)) (→ Bytes)
-  (match (find (lambda (file) (string=? (● file first) path)) files)
+  (match (find (lambda (file) (= (● file first) path)) files)
     ((Some file) (read-resource resources (● file second)))
     ((None) (panic (string-append "compare: the scene has no file " path)))))
 

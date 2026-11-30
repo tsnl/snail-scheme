@@ -188,7 +188,7 @@
       (unless holds (panic what)))
 
     (define (expect-text (actual String) (wanted String) (what String)) (→ Unit)
-      (expect (string=? actual wanted)
+      (expect (= actual wanted)
               (string-append what "\n  actual: " actual "\n  wanted: " wanted)))
 
     ;; A command that ran to status 0, as a test expects of most.

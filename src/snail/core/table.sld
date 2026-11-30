@@ -73,7 +73,7 @@
              (if (= leaf-hash hash)
                  (Leaf hash
                        (Cons (Pair key value)
-                             (filter (lambda (entry) (not (string=? (● entry first) key)))
+                             (filter (lambda (entry) (not (= (● entry first) key)))
                                      entries)))
                  (join hash
                        (Leaf hash (list (Pair key value)))
@@ -100,7 +100,7 @@
             ((Empty) table)
             ((Leaf leaf-hash entries)
              (if (= leaf-hash hash)
-                 (match (filter (lambda (entry) (not (string=? (● entry first) key))) entries)
+                 (match (filter (lambda (entry) (not (= (● entry first) key))) entries)
                    ((Nil) (Empty))
                    (rest (Leaf hash rest)))
                  table))

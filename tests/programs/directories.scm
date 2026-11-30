@@ -13,7 +13,7 @@
 (define (answer (describe (Fn T → String)) (result (Result T File-Error))) (→ String) (∀ (T))
   (match result
     ((Ok value)
-     (let ((text (describe value))) (if (string=? text "") "ok" (string-append "ok " text))))
+     (let ((text (describe value))) (if (= text "") "ok" (string-append "ok " text))))
     ((Err error) (string-append "error: " (file-error-message error)))))
 
 (define (done (value Unit)) (→ String)

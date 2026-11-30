@@ -86,11 +86,11 @@
     (define (sample-picker (samples I32)) (→ (ui:Html Hud-Action))
       (let* ((keys (Chords (list (chord "Tab" shift-key) (chord "p" 0) (chord "Escape" 0))))
              (keydown (ui:On "keydown" (list (Key)) keys (lambda (e)
-                                                           (if (string=? (● e key) "Tab")
+                                                           (if (= (● e key) "Tab")
                                                                (Focus-Control "ride-reset")
                                                                (Ride-Key 112)))))
              (change (ui:On "change" (list (Value)) (Allow)
-                            (lambda (e) (Set-Samples (if (string=? (● e value) "4") 4 1)))))
+                            (lambda (e) (Set-Samples (if (= (● e value) "4") 4 1)))))
              (options (map (lambda (n)
                              (ui:Element "option" (list (ui:Flag-Property "selected" (= n samples)))
                                          (list (ui:Text (repr n))))) (list 1 4)))
@@ -187,7 +187,7 @@
                     (list (button "bicycle"
                                   (Ride-Key 102)
                                   action
-                                  (list (ui:Flag-Property "hidden" (string=? action ""))))
+                                  (list (ui:Flag-Property "hidden" (= action ""))))
                           (button "light"
                                   (Ride-Key 108)
                                   (light-name (● s light))

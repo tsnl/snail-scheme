@@ -256,7 +256,7 @@
     ;; Where each entry of PATH, in order, would hold `program`.
 
     (define (candidates (environment Process-Environment) (program String)) (→ (List String))
-      (map (lambda (entry) (string-append (if (string=? entry "") "." entry) "/" program))
+      (map (lambda (entry) (string-append (if (= entry "") "." entry) "/" program))
            (path-entries environment)))
 
     ;; PATH's entries, empty ones included.

@@ -21,7 +21,7 @@
                                           (string-append (● e kind)
                                                          " "
                                                          (repr (array-length (● e bytes))))))
-                 (when (string=? (● e kind) "resource")
+                 (when (= (● e kind) "resource")
                    (let ((b (● e bytes)))
                      (unless (= (u8->i32 (array-ref b 24578)) (i64->i32 (remainder 24578 251)))
                        (panic "lost recorded bytes")))))))

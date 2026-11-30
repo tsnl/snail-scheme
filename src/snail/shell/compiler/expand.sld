@@ -116,7 +116,7 @@
       (let ((key (ident-key ident)))
         (let lookup ((env env))
           (match env
-            ((Frame other binding rest) (if (string=? other key) (Some binding) (lookup rest)))
+            ((Frame other binding rest) (if (= other key) (Some binding) (lookup rest)))
             ((Top top imports)
              (match (top-binding cx top imports key)
                ((Some binding) (Some binding))
@@ -164,7 +164,7 @@
 
     (define (core-form? (cx Context) (env Env) (syntax Syntax) (name String)) (→ Bool)
       (match (head-binding cx env syntax)
-        ((Some (Core keyword)) (string=? keyword name))
+        ((Some (Core keyword)) (= keyword name))
         (_ #f)))
 
     ;; ---- Expansion context ----
@@ -382,7 +382,7 @@
                    builtin-types)))
 
     (define (builtin-library? (key String)) (→ Bool)
-      (string=? key "snail.core.forms"))
+      (= key "snail.core.forms"))
 
     ;; ---- Libraries ----
 
@@ -472,9 +472,9 @@
     (define (record-link (cx Context) (handle String) (relative String) (loc Loc))
       (→ Context)
       (let ((path (beside (written-in cx loc) relative)))
-        (match (find (lambda (use) (string=? (● use handle) handle)) (● cx links))
+        (match (find (lambda (use) (= (● use handle) handle)) (● cx links))
           ((Some use)
-           (unless (string=? (● use path) path)
+           (unless (= (● use path) path)
              (compile-error loc
                             (string-append "two files link as "
                                            relative
@@ -520,7 +520,7 @@
                                                    path)))
                               ((Pair "." _) kept)
                               ((Pair ".." (Cons parent rest))
-                               (if (string=? parent "..") (Cons name kept) rest))
+                               (if (= parent "..") (Cons name kept) rest))
                               (_ (Cons name kept))))
                           (Nil)
                           names)))
@@ -542,7 +542,7 @@
       (let ((linked
              (map (lambda (use) (Pair use (linked-file cx use)))
                   uses)))
-        (Pair (delete-duplicates (lambda (a b) (string=? (● a digest) (● b digest)))
+        (Pair (delete-duplicates (lambda (a b) (= (● a digest) (● b digest)))
                                  (map (lambda (record) (● record second)) linked))
               (fold-left (lambda (cx entry)
                            (add-value cx
@@ -640,7 +640,7 @@
     (define (expand-library-run (cx Context) (env Env) (forms (List Syntax)))
       (→ Context)
       (let* ((cx (expand-top-level cx env forms))
-             (cx (if (string=? (● cx prefix) "main") (with-entry cx) cx)))
+             (cx (if (= (● cx prefix) "main") (with-entry cx) cx)))
         (Context-program-set cx
                              (program-with-library (● cx program)
                                                    (● cx prefix)
@@ -945,7 +945,7 @@
 
     (define (written-in (cx Context) (loc Loc)) (→ String)
       (match (● cx recipe)
-        ((Some (Recipe copy file)) (if (string=? (● loc file) copy) file (● loc file)))
+        ((Some (Recipe copy file)) (if (= (● loc file) copy) file (● loc file)))
         ((None) (● loc file))))
 
     ;; A program's leading `import` forms' specs, and the body after them.
@@ -994,7 +994,7 @@
       (→ (Table Binding))
       (match (table-ref imports (● entry first))
         ((Some existing)
-         (if (string=? (binding-identity existing) (binding-identity (● entry second)))
+         (if (= (binding-identity existing) (binding-identity (● entry second)))
              imports
              (compile-error loc (string-append "conflicting imports of " (● entry first)))))
         ((None) (table-set imports (● entry first) (● entry second)))))
@@ -1135,7 +1135,7 @@
                      (map (lambda (item) (expect-ident item "a quantified variable")) binders))
                     (_ (compile-error (syntax-loc form) "expected (∀ (variable ...))")))))
              (unless (= (length variables)
-                        (length (delete-duplicates string=? (ident-names variables))))
+                        (length (delete-duplicates = (ident-names variables))))
                (compile-error (syntax-loc form) "duplicate quantified variable"))
              (Definition-Header-variables-set header variables)))
           (("⊨") (Definition-Header-constraints-set header items))
@@ -1153,7 +1153,7 @@
           ((Nil) (Pair header forms))
           ((Cons form rest)
            (let ((name (definition-clause form)))
-             (if (string=? name "") (Pair header (clause-free forms))
+             (if (= name "") (Pair header (clause-free forms))
                  (begin
                    (when (member? name seen)
                      (compile-error (syntax-loc form)
@@ -1162,7 +1162,7 @@
 
     (define (clause-free (body (List Syntax))) (→ (List Syntax))
       (for-each (lambda (item)
-                  (unless (string=? (definition-clause item) "")
+                  (unless (= (definition-clause item) "")
                     (compile-error (syntax-loc item) "definition clauses must precede the body")))
                 body)
       body)
@@ -1201,7 +1201,7 @@
         ((Form (Cons _ (Cons (Form parameters _) rest)) _)
          (or (any? (lambda (parameter) (match parameter ((Form _ _) #t) (_ #f))) parameters)
              (match rest
-               ((Cons clause _) (not (string=? (definition-clause clause) "")))
+               ((Cons clause _) (not (= (definition-clause clause) "")))
                ((Nil) #f))))
         (_ #f)))
 
@@ -1540,7 +1540,7 @@
     (define (scan-enum (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form)) (name (declared-name head))
              (cases (data-cases form))
-             (own? (lambda (case) (string=? (ident-key (● case name)) (ident-key name))))
+             (own? (lambda (case) (= (ident-key (● case name)) (ident-key name))))
              (id (unique-name cx name))
              (cx (bind-top cx
                            env
@@ -1570,7 +1570,7 @@
       (let* ((head (declaration-head form)) (name (declared-name head)) (id (unique-name cx name))
              (params (ident-names (declared-params head)))
              (cx (bind-top cx env name (Class-Name id))))
-        (unless (= (length params) (length (delete-duplicates string=? params)))
+        (unless (= (length params) (length (delete-duplicates = params)))
           (compile-error (syntax-loc head) "class parameters must be distinct"))
         (fold-left (lambda (cx declaration)
                      (bind-member cx env (● (parse-declaration declaration) name)))
@@ -1869,7 +1869,7 @@
                                (requires (List Syntax))
                                (loc Loc))
       (→ (Pair (Pair Instance Env) Context))
-      (let* ((vars (delete-duplicates string=?
+      (let* ((vars (delete-duplicates =
                                       (concatenate
                                        (map (lambda (type) (free-type-names cx env type))
                                             type-args))))
@@ -1927,7 +1927,7 @@
 
     (define (instance-method-name (class Class) (ident Syntax)) (→ String)
       (let ((name (expect-name ident "a method name")))
-        (match (find (lambda (method) (string=? (short-name method) name)) (● class methods))
+        (match (find (lambda (method) (= (short-name method) name)) (● class methods))
           ((Some method) method)
           ((None)
            (compile-error (syntax-loc ident)
@@ -1973,7 +1973,7 @@
       (unless (every? (lambda (required)
                         (let ((required (substitute-constraint substitution required)))
                           (any? (lambda (given)
-                                  (and (string=? (● required class) (● given class))
+                                  (and (= (● required class) (● given class))
                                        (types=? (● required types) (● given types))))
                                 (● expected constraints))))
                       (● own constraints))
@@ -2030,7 +2030,7 @@
       (→ Unit)
       (for-each (lambda (method)
                   (unless (any? (lambda (definition)
-                                  (string=? (● definition method) method))
+                                  (= (● definition method) method))
                                 methods)
                     (compile-error loc
                                    (string-append "instance is missing a method: "
@@ -2091,7 +2091,7 @@
     ;; error.
 
     (define (primitive-library? (cx Context)) (→ Bool)
-      (string=? (● cx prefix) "snail.core.primitive"))
+      (= (● cx prefix) "snail.core.primitive"))
 
     (define (declare-primitive (cx Context) (env Env) (form Syntax)) (→ Context)
       (unless (core-form? cx env form "primitive")
@@ -2346,7 +2346,7 @@
       (match entry
         ((Form (Cons label (Cons value (Nil))) loc)
          (let* ((label (expect-name label "a field label"))
-                (slot (list-index (lambda (name) (string=? name label)) labels)))
+                (slot (list-index (lambda (name) (= name label)) labels)))
            (match slot
              ((Some slot)
               (threading cx ((name (fresh "field")) (value (expand-expr env value)))
@@ -2617,14 +2617,14 @@
     (define (constant-value (element String) (value Syntax)) (→ Datum)
       (match value
         ((Atom (D-Int n) loc)
-         (cond ((string=? element "U8") (in-range n 0 255 element loc))
-               ((string=? element "I32") (in-range n -2147483648 2147483647 element loc))
-               ((string=? element "I64") (D-Int n))
+         (cond ((= element "U8") (in-range n 0 255 element loc))
+               ((= element "I32") (in-range n -2147483648 2147483647 element loc))
+               ((= element "I64") (D-Int n))
                (else (not-a-constant-value element loc))))
         ((Atom (D-Bool b) loc)
-         (if (string=? element "Bool") (D-Bool b) (not-a-constant-value element loc)))
+         (if (= element "Bool") (D-Bool b) (not-a-constant-value element loc)))
         ((Atom (D-Char c) loc)
-         (if (string=? element "Char") (D-Char c) (not-a-constant-value element loc)))
+         (if (= element "Char") (D-Char c) (not-a-constant-value element loc)))
         (_ (not-a-constant-value element (syntax-loc value)))))
 
     (define (in-range (n I64) (low I64) (high I64) (element String) (loc Loc)) (→ Datum)
@@ -2775,7 +2775,7 @@
                     (let ((identifier-name (ident-name variable)))
                       (when (< 1
                                (length (filter (lambda (other)
-                                                 (string=? (ident-key other) (ident-key variable)))
+                                                 (= (ident-key other) (ident-key variable)))
                                                variables)))
                         (compile-error (syntax-loc variable)
                                        (string-append "pattern variable bound twice: "
@@ -2899,7 +2899,7 @@
     (type Bindings (List (Pair String Bound)))
 
     (define (literal? (ident Syntax) (literals (List Syntax))) (→ Bool)
-      (any? (lambda (literal) (string=? (ident-key literal) (ident-key ident))) literals))
+      (any? (lambda (literal) (= (ident-key literal) (ident-key ident))) literals))
 
     (define (match-pattern (cx Context)
                            (pattern Syntax)
@@ -2936,12 +2936,12 @@
            (match (resolve cx env input)
              ((Some a)
               (match (resolve cx macro-env literal)
-                ((Some b) (string=? (binding-identity a) (binding-identity b)))
+                ((Some b) (= (binding-identity a) (binding-identity b)))
                 ((None) #f)))
              ((None)
               (match (resolve cx macro-env literal)
                 ((Some _) #f)
-                ((None) (string=? name identifier-name))))))
+                ((None) (= name identifier-name))))))
           (_ #f))))
 
     (define (match-items (cx Context)
@@ -3010,7 +3010,7 @@
     (define (pattern-keys (pattern Syntax) (literals (List Syntax))) (→ (List String))
       (match pattern
         ((Ident name _ _)
-         (if (or (string=? name "_") (string=? name "...") (literal? pattern literals))
+         (if (or (= name "_") (= name "...") (literal? pattern literals))
              (Nil)
              (list (ident-key pattern))))
         ((Form items _) (concatenate (map (lambda (item) (pattern-keys item literals)) items)))
@@ -3057,7 +3057,7 @@
                                             ((Some (Many matches))
                                              (list (Pair key matches)))
                                             (_ (Nil))))
-                                        (delete-duplicates string=? (template-keys template))))))
+                                        (delete-duplicates = (template-keys template))))))
         (match repeated
           ((Nil)
            (compile-error (● expansion loc)
@@ -3260,13 +3260,13 @@
       (define own-run?
         (lambda (run) (every? (lambda (item)
                                 (match item
-                                  ((Define name _) (string=? (name-owner name) (● run first)))
+                                  ((Define name _) (= (name-owner name) (● run first)))
                                   (_ #t)))
                               (● run second))))
 
       (define run-length
         (lambda (expansion name)
-          (match (find (lambda (run) (string=? (● run first) name)) (expansion-runs expansion))
+          (match (find (lambda (run) (= (● run first) name)) (expansion-runs expansion))
             ((Some run) (length (● run second)))
             ((None) -1))))
 

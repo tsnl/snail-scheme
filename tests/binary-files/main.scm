@@ -15,7 +15,7 @@
 
 (define (failed? (result (Result Bytes Io-Error)) (code String)) (→ Bool)
   (match result
-    ((Err error) (string=? (● error code) code))
+    ((Err error) (= (● error code) code))
     ((Ok _) #f)))
 
 (define (sized? (result (Result Bytes Io-Error)) (size I64)) (→ Bool)

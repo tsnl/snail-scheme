@@ -23,7 +23,7 @@
 (define (files (c Context) (directory String)) (→ (List String))
   (match (list-directory (● c fs) directory)
     ((Ok names)
-     (list-sort string<? (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
+     (list-sort < (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
     ((Err why) (panic (string-append directory ": " (file-error-message why))))))
 
 (define (manifest (c Context) (directory String)) (→ Json)
@@ -45,7 +45,7 @@
                  output
                  "the output is the script path without its extension")
     (let ((generation (resolved c output)))
-      (expect (string=? (parent-of generation) (parent-of output))
+      (expect (= (parent-of generation) (parent-of output))
               "the generation lies beside its link")
       (expect
        (equal-names? (files c generation) (list "host" "main.mjs" "main.wasm" "package.json"))
@@ -187,7 +187,7 @@
 (define (member-of (json Json) (name String)) (→ Json)
   (match json
     ((Json-Object fields)
-     (match (find (lambda (field) (string=? (● field first) name)) fields)
+     (match (find (lambda (field) (= (● field first) name)) fields)
        ((Some found) (● found second))
        ((None) (panic (string-append "no " name " in the manifest")))))
     (_ (panic "the manifest is not an object"))))

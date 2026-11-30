@@ -32,7 +32,7 @@
                              ((Some _) standalone)
                              ((None) (if (file-exists? fs (string-append root "/src"))
                                          (Some root) (None))))))
-              (if (string=? root "") nearest (loop (directory-of root) nearest))))))
+              (if (= root "") nearest (loop (directory-of root) nearest))))))
 
     (define (directory-of (path String)) (→ String)
       (match (string-index-right path #\/)
@@ -56,7 +56,7 @@
           (let ((physical (physical-directory fs "" root (Nil) (file-loc (manifest root)))))
             (source-directories fs (base-chain fs physical (Nil))))
           (let ((own (string-append root "/src")))
-            (if (string=? root standard) (list own) (list own (string-append standard "/src"))))))
+            (if (= root standard) (list own) (list own (string-append standard "/src"))))))
 
     (define (base-chain (fs Fs) (root String) (parents (List String))) (→ (List String))
       (let ((chain (Cons root parents)) (path (manifest root)))
@@ -86,7 +86,7 @@
       (match clauses
         ((Nil) (None))
         ((Cons (Form (Cons (Ident "extends" _ _) (Cons (Atom (D-String path) at) (Nil))) _) (Nil))
-         (when (or (string=? path "") (member? #\null (string->list path)))
+         (when (or (= path "") (member? #\null (string->list path)))
            (compile-error at "extends needs a nonempty local path without NUL"))
          (Some (physical-directory fs root path (Nil) at)))
         (_ (compile-error loc "expected (workspace) or (workspace (extends \"path\"))"))))
@@ -101,8 +101,8 @@
                                 (loc Loc))
       (→ String)
       (fold-left (lambda (directory name)
-                   (cond ((or (string=? name "") (string=? name ".")) directory)
-                         ((string=? name "..") (directory-of directory))
+                   (cond ((or (= name "") (= name ".")) directory)
+                         ((= name "..") (directory-of directory))
                          (else (physical-child fs directory name links loc))))
                  (if (string-prefix? "/" path) "" parent)
                  (split-path path)))

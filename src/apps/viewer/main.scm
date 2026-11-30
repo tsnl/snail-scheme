@@ -232,7 +232,7 @@
   (match (attempt-reading (lambda () (chosen r fetch out view files)))
     ((Ok replacing)
      ((● dom set-text) ((● dom document-root))
-      (if (string=? (described settings) (described first-settings))
+      (if (= (described settings) (described first-settings))
           ""
           (described settings)))
      (let ((next (replaced r view (● replacing first) (● replacing second))))
@@ -328,10 +328,10 @@
 ;; since a scene at an address names its files relative to it. A scene
 ;; among the user's files reads nothing they did not choose.
 (define (address-of (files (List Chosen)) (top String) (path String)) (→ String)
-  (match (find (lambda (file) (string=? (● file path) path)) files)
+  (match (find (lambda (file) (= (● file path) path)) files)
     ((Some file) (● file address))
     ((None)
-     (if (any? (lambda (file) (and (string=? (● file path) top) (string=? (● file address) top)))
+     (if (any? (lambda (file) (and (= (● file path) top) (= (● file address) top)))
                files)
          path
          (unreadable (string-append path " is not among the files chosen"))))))
@@ -390,7 +390,7 @@
              paths))
 
 (define (depth (path String)) (→ I64)
-  (length (filter (lambda (char) (char=? char #\/)) (string->list path))))
+  (length (filter (lambda (char) (= char #\/)) (string->list path))))
 
 
 

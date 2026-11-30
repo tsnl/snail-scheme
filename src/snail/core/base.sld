@@ -52,8 +52,7 @@
    char-numeric?
    char-alphabetic?
    digit-value
-   char=? char<?
-   string string-length string-byte string-append substring string=? string<? make-string
+   string string-length string-byte string-append substring make-string
    string->list list->string string-join string-concatenate string-generate string-index
    string-index-right string-search string-prefix? string-suffix?
    string->utf8 utf8->string Utf8-Error
@@ -816,12 +815,6 @@
     (define (integer->char (code I64)) (→ Char)
       (i32->char (i64->i32 code)))
 
-    (define (char=? (a Char) (b Char)) (→ Bool)
-      (= a b))
-
-    (define (char<? (a Char) (b Char)) (→ Bool)
-      (< a b))
-
     (define (char-whitespace? (char Char)) (→ Bool)
       (or (= char #\space) (= char #\tab) (= char #\newline) (= char #\return)))
 
@@ -840,9 +833,6 @@
     ;; length and offsets count bytes, and `substring` takes offsets that
     ;; begin scalars. A program that reads a text's scalars converts it
     ;; explicitly, to an array or a list of them.
-
-    (define (string<? (a String) (b String)) (→ Bool)
-      (< a b))
 
     (define (string->list (text String)) (→ (List Char))
       (array->list (string->utf32-array text)))

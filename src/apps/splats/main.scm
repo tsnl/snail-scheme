@@ -305,7 +305,7 @@
 
 (define (suffix? (text String) (suffix String)) (→ Bool)
   (and (>= (string-length text) (string-length suffix))
-       (string=?
+       (=
         (substring text (- (string-length text) (string-length suffix)) (string-length text))
         suffix)))
 

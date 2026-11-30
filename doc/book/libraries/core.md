@@ -45,6 +45,9 @@ The prelude. Its exports, by kind:
   `ignore` (a body may not drop a `Result`,
   [terms](../snail-scheme/terms.md)), `Pair`, `List`, and `Never` with
   `absurd`.
+- **Comparison**: `=` is `Eq`'s and `<`, `<=`, `>` and `>=` are `Ord`'s, on
+  numbers, characters, booleans and text alike; there is no `string=?` or
+  `char<?` beside them.
 - **Numbers**: the classes `Num`, `Eq`, `Ord`, `Integral` and `Fractional`, with
   their operations, and every conversion between `I32`, `I64`, `F32` and
   `F64`, including their bits.

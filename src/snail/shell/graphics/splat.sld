@@ -97,7 +97,7 @@
 
     ;; Where a field of `Gaussian` starts in its record, in 32-bit words.
     (define (gaussian-word (name String)) (→ I64)
-      (match (find (lambda (f) (string=? (● f name) name)) (● gaussian-shape layout fields))
+      (match (find (lambda (f) (= (● f name) name)) (● gaussian-shape layout fields))
         ((Some f) (quotient (● f offset) 4))
         ((None) (panic (string-append "splat: a Gaussian has no field " name)))))
 

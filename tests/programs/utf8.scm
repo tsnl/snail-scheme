@@ -104,6 +104,6 @@
                                               "😀🐌"
                                               (string (i32->char 0) (i32->char 1114111)))))
                      (write-line out (repr (match (utf8->string (string->utf8 text))
-                                             ((Ok decoded) (string=? decoded text))
+                                             ((Ok decoded) (= decoded text))
                                              ((Err _) #f)))))))
     (Ok (unit))))

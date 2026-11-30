@@ -139,7 +139,7 @@
       (if (never-answered? type) "?abort" "?resume"))
 
     (define (named-prompt? (label String)) (→ Bool)
-      (not (or (string=? label "?abort") (string=? label "?resume"))))
+      (not (or (= label "?abort") (= label "?resume"))))
 
     (define (never-answered? (prompt Type)) (→ Bool)
       (match prompt
@@ -149,8 +149,8 @@
     ;; Whether something may resume a suspension to `label`.
 
     (define (resumed? (declarations Declarations) (label String)) (→ Bool)
-      (cond ((string=? label "?abort") #f)
-            ((string=? label "?resume") #t)
+      (cond ((= label "?abort") #f)
+            ((= label "?resume") #t)
             (else (match (table-ref (● declarations types) label)
                     ((Some (T-Fun _ prompt)) (not (never-answered? prompt)))
                     (_ #t)))))
@@ -256,7 +256,7 @@
     (define (primitive-flow (name String) (type Type)) (→ Flow)
       (match type
         ((T-Fun params _)
-         (if (string=? name "prim:suspend")
+         (if (= name "prim:suspend")
              (To (list (unnamed-prompt (list-ref params 0))))
              (either (map (lambda (param) (Applying (type-key param)))
                           (filter function-type? params)))))
@@ -318,7 +318,7 @@
     ;; or for any caller.
 
     (define (local-key (known Known) (name String) (type Type)) (→ String)
-      (if (string=? (● known summarizing) "")
+      (if (= (● known summarizing) "")
           (string-append "local " name " " (type-key type))
           (string-append "local " (● known summarizing) " " name)))
 
@@ -458,7 +458,7 @@
     ;; same, which suspends what that `with-prompt` may.
 
     (define (resume-read-equations (name String) (type Type) (flow Flow)) (→ (List Equation))
-      (if (string=? name "prim:with-prompt")
+      (if (= name "prim:with-prompt")
           (match type
             ((T-Fun (Cons (T-Con "Prompt" (Cons _ (Cons answer (Nil)))) _) result)
              (list (typed-equation (T-Fun (list answer) result) flow)))

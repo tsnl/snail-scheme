@@ -428,8 +428,8 @@
     ;; The canvas's preferred format is one of the two WebGPU allows.
 
     (define (texture-format-named (name String)) (→ Texture-Format)
-      (cond ((string=? name "bgra8unorm") (Bgra8-Unorm))
-            ((string=? name "rgba8unorm") (Rgba8-Unorm))
+      (cond ((= name "bgra8unorm") (Bgra8-Unorm))
+            ((= name "rgba8unorm") (Rgba8-Unorm))
             (else (panic (string-append "gpu: unexpected canvas format " name)))))
 
     (enum Texture-Usage
@@ -1400,7 +1400,7 @@
     ;; The words of a text separated by single spaces.
 
     (define (words (text String)) (→ (List String))
-      (if (string=? text "")
+      (if (= text "")
           (Nil)
           (match (string-index text #\space)
             ((Some at)

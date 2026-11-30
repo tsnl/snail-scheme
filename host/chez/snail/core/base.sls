@@ -19,11 +19,11 @@
    quotient
    remainder
    modulo
-   =
-   <
-   <=
-   >
-   >=
+   (rename (equal-values? =)
+           (before? <)
+           (before-or-equal? <=)
+           (after? >)
+           (after-or-equal? >=))
    negate
    abs
    min
@@ -53,12 +53,10 @@
    char->integer
    integer->char
    i32->char
-   char=?
-   char<?
    char-whitespace?
    char-numeric?
    char-alphabetic?
-   string string-length string-append substring string=? string<? make-string
+   string string-length string-append substring make-string
    string->list list->string string-join string-concatenate string-generate string-index
    string-index-right string-prefix? string-suffix?
    string->utf8 utf8->string Utf8-Error string->utf32-array utf32-array->string
@@ -99,6 +97,25 @@
       ((_ value (else body ...)) (begin body ...))
       ((_ value ((datum ...) body ...) clause ...)
        (if (member value (list datum ...)) (begin body ...) (case-clauses value clause ...)))))
+
+  ;; ---- Comparisons ----
+
+  ;; `=` and the orderings are class methods in `snail-scheme`, of numbers,
+  ;; text and characters alike. Here each is one procedure that asks which
+  ;; it was given; this library's own code keeps Chez's.
+  (define (equal-values? a b)
+    (cond ((number? a) (= a b)) ((string? a) (string=? a b)) ((char? a) (char=? a b))
+          (else (equal? a b))))
+
+  (define (before? a b)
+    (cond ((number? a) (< a b)) ((string? a) (string<? a b)) (else (char<? a b))))
+
+  (define (before-or-equal? a b)
+    (cond ((number? a) (<= a b)) ((string? a) (string<=? a b)) (else (char<=? a b))))
+
+  (define (after? a b) (before? b a))
+
+  (define (after-or-equal? a b) (before-or-equal? b a))
 
   ;; ---- Values ----
 

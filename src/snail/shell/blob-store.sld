@@ -86,7 +86,7 @@
              (hash (fold-file-chunks fs path (max 1 (min size blob-part-size)) (sha256-start) step))
              (digest (bytes->hex (sha256-finish hash))))
         (if (or (not (= size (● hash size)))
-                (match expected ((Some d) (not (string=? d digest))) ((None) #f)))
+                (match expected ((Some d) (not (= d digest))) ((None) #f)))
             (Err "contents changed during the build")
             (begin
               (when (= size 0) (stage! fs scratch 0 (make-array 0 (i32->u8 0))))
@@ -141,5 +141,5 @@
                 (let ((bytes (array-concatenate
                               (map (lambda (p) (read-bytes fs (string-append root "/" (● p path))))
                                    parts))))
-                  (if (string=? digest (bytes->hex (sha256 bytes))) (Some bytes) (None)))
+                  (if (= digest (bytes->hex (sha256 bytes))) (Some bytes) (None)))
                 (None)))))))

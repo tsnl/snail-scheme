@@ -341,7 +341,7 @@
                 (if (def-prefix? name) (Definition) (Call)))))))
 
     (define (binding-name? (name String) (base String)) (→ Bool)
-      (or (string=? name base) (string-suffix? (string-append "-" base) name)))
+      (or (= name base) (string-suffix? (string-append "-" base) name)))
 
     ;; A name of more than three scalars that begins with "def" in any case.
 
@@ -451,7 +451,7 @@
              (start (indentation chars))
              (rest (utf32-array->string (subarray chars start (array-length chars)))))
         (cond ((not (code-mode? (● line mode))) (Pair text 0))
-              ((string=? rest "") (Pair "" 0))
+              ((= rest "") (Pair "" 0))
               ((string-prefix? ";;;" rest) (Pair text 0))
               (else (let ((column (stack-indent frames)))
                       (Pair (string-append (make-string column #\space) rest) (- column start)))))))

@@ -50,8 +50,8 @@
                  (action String)
                  (arguments (List String)))
   (→ Script-Job)
-  (let ((run? (cond ((string=? action "build") #f)
-                    ((string=? action "run") #t)
+  (let ((run? (cond ((= action "build") #f)
+                    ((= action "run") #t)
                     (else (panic (usage))))))
     (match (build-flags arguments (None) (Debug))
       ((Pair (Some flags) rest) (script-request fs environment tools run? flags rest))
@@ -99,8 +99,8 @@
                ((None) (None))) arguments))))
 
 (define (platform-named (name String)) (→ Platform)
-  (cond ((string=? name "node") (Node))
-        ((string=? name "browser") (Browser))
+  (cond ((= name "node") (Node))
+        ((= name "browser") (Browser))
         (else (panic (string-append "unknown target " name ": expected node or browser")))))
 
 (define (script-request (fs Fs)
@@ -240,7 +240,7 @@
       ((Nil) (reverse changed))
       ((Cons path rest)
        (let* ((before (read-file fs path)) (after (format-source before width)))
-         (if (string=? before after)
+         (if (= before after)
              (loop rest changed)
              (begin
                (when write? (write-file fs path after))
@@ -307,9 +307,9 @@
      (format-command fs in out (format-request arguments)))
     ((Cons _ (Cons root (Cons runtime (Cons toolchain (Cons action arguments)))))
      (let ((tools (tools-of environment root runtime toolchain)))
-       (cond ((and (string=? action "lsp") (null? arguments))
+       (cond ((and (= action "lsp") (null? arguments))
               (serve-language processes fs clock in out tools))
-             ((string=? action "wat") (print-wat fs environment out tools arguments))
+             ((= action "wat") (print-wat fs environment out tools arguments))
              (else
               (invoke processes fs clock out (request fs environment tools action arguments))))))
     (_ (panic (usage)))))

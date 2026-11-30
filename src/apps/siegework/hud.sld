@@ -383,7 +383,7 @@
 
     (define (refusal (game Game)) (→ (List Panel))
       (match (● game selected)
-        ((Some _) (if (string=? (● game message) "")
+        ((Some _) (if (= (● game message) "")
                       (Nil)
                       (list (new Panel (key "message")
                                  (place (At (far-side game) 0))

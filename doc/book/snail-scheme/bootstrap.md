@@ -25,6 +25,7 @@ project parser fixture.
 | `(new Case (field expression) ...)` | Compile-time field selection and sequential initializer bindings, followed by the private constructor. |
 | `(● object field ...)`, `set!` | Registered field slots, with ordinary object aliasing. |
 | `match` | Case tests and field bindings. |
+| `=`, `<` and their kin | One procedure each, which asks whether it was given numbers, text or characters: the methods of `Eq` and `Ord` the compiler's source uses. |
 | Types, quantifiers and constraints | Erased after the host adapter has recognized their syntax. |
 | `make-prompt`, `with-prompt`, `suspend` | A delimited escape to the nearest `with-prompt` of the prompt, whose handler runs there. Stage 0 never resumes: the compiler suspends only to stop. |
 | Compiler tables | Host tables whose externally visible traversal order agrees with the typed library. |

@@ -112,7 +112,7 @@
     (removed! c (public p "obsolete.txt"))
     (succeeded (page p) "second page build")
     (let ((second (page-output p)))
-      (expect (not (string=? second first)) "a build publishes a new generation")
+      (expect (not (= second first)) "a build publishes a new generation")
       (expect-text (text-of c (string-append second "/manifest.webmanifest")) custom
                    "custom manifest replaces the default whole")
       (expect (not (file-exists? (● c fs) (string-append second "/obsolete.txt")))
@@ -144,7 +144,7 @@
     (failed-with (page p) "cannot be symbolic links" "a link in public/")
     (unchanged "and leaves the output unchanged")
     (removed! c (public p "recursive-link"))
-    (unless (string=? (first-line (● (command c "id" (list "-u") "/" "") stdout)) "0")
+    (unless (= (first-line (● (command c "id" (list "-u") "/" "") stdout)) "0")
       (succeeded (command c "chmod" (list "0" (public p "nested")) "/" "") "chmod")
       (let ((ran (page p)))
         (succeeded (command c "chmod" (list "755" (public p "nested")) "/" "") "chmod")
@@ -182,14 +182,14 @@
 (define (member-of (json Json) (name String)) (→ (Option Json))
   (match json
     ((Json-Object members)
-     (match (find (lambda (member) (string=? (● member first) name)) members)
+     (match (find (lambda (member) (= (● member first) name)) members)
        ((Some found) (Some (● found second)))
        ((None) (None))))
     (_ (None))))
 
 (define (string-member? (json Json) (name String) (wanted String)) (→ Bool)
   (match (member-of json name)
-    ((Some (Json-String value)) (string=? value wanted))
+    ((Some (Json-String value)) (= value wanted))
     (_ #f)))
 
 (define (some? (value (Option Json))) (→ Bool)

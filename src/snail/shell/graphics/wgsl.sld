@@ -329,21 +329,21 @@
       (string-append callee "(" (string-join (map expression arguments) ", ") ")"))
 
     (define (unary (name String)) (→ (Option String))
-      (cond ((string=? name "-") (Some "-"))
-            ((string=? name "not") (Some "!"))
-            ((string=? name "bit-not") (Some "~"))
-            ((string=? name "address-of") (Some "&"))
-            ((string=? name "deref") (Some "*"))
+      (cond ((= name "-") (Some "-"))
+            ((= name "not") (Some "!"))
+            ((= name "bit-not") (Some "~"))
+            ((= name "address-of") (Some "&"))
+            ((= name "deref") (Some "*"))
             (else (None))))
 
     (define (binary (name String)) (→ (Option String))
       (cond
        ((member? name (list "+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "<<" ">>")) (Some name))
-       ((string=? name "and") (Some "&&"))
-       ((string=? name "or") (Some "||"))
-       ((string=? name "bit-and") (Some "&"))
-       ((string=? name "bit-or") (Some "|"))
-       ((string=? name "bit-xor") (Some "^"))
+       ((= name "and") (Some "&&"))
+       ((= name "or") (Some "||"))
+       ((= name "bit-and") (Some "&"))
+       ((= name "bit-or") (Some "|"))
+       ((= name "bit-xor") (Some "^"))
        (else (None))))
 
     ;; ---- Types ----

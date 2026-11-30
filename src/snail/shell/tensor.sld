@@ -200,7 +200,7 @@
         ((Signed) "i32")))
 
     (define (same-etype? (a Etype) (b Etype)) (→ Bool)
-      (string=? (etype-wgsl a) (etype-wgsl b)))
+      (= (etype-wgsl a) (etype-wgsl b)))
 
     ;; ---- Accessors ----
 
@@ -537,7 +537,7 @@
       (node (● n kind) args (● n ports)))
 
     (define (port-of (node Node) (name String)) (→ Port)
-      (match (find (lambda (port) (string=? (● port name) name)) (● node ports))
+      (match (find (lambda (port) (= (● port name) name)) (● node ports))
         ((Some port) port)
         ((None) (panic (string-append "tensor: no port " name)))))
 

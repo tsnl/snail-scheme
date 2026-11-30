@@ -5,7 +5,7 @@
 
 (define (check (out Standard-Output) (name String) (actual String) (expected String))
   (→ (Result Unit Io-Error))
-  (unless (string=? actual expected) (panic (string-append name ": " actual)))
+  (unless (= actual expected) (panic (string-append name ": " actual)))
   (write-line out name))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))

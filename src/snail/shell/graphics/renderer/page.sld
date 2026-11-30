@@ -11,7 +11,7 @@
   (begin
     (define (trace-query? (query String)) (→ Bool)
       (let ((end (match (string-index query #\&) ((Some i) i) (_ (string-length query)))))
-        (or (string=? (substring query 0 end) "trace=1")
+        (or (= (substring query 0 end) "trace=1")
             (and (< end (string-length query))
                  (trace-query? (substring query (+ end 1) (string-length query)))))))
     ;; Where the page's renderer records, when its address asks it to.

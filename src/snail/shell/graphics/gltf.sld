@@ -356,10 +356,10 @@
         (_ 4)))
 
     (define (element-count (type String)) (→ I64)
-      (cond ((string=? type "VEC2") 2)
-            ((string=? type "VEC3") 3)
-            ((string=? type "VEC4") 4)
-            ((string=? type "MAT4") 16)
+      (cond ((= type "VEC2") 2)
+            ((= type "VEC3") 3)
+            ((= type "VEC4") 4)
+            ((= type "MAT4") 16)
             (else 1)))
 
     ;; ---- Meshes ----
@@ -431,9 +431,9 @@
                          (gltf-numbers material "emissiveFactor" (list 0.0 0.0 0.0))))
           (emissive-texture (image material "emissiveTexture"))
           (alpha (let ((mode (gltf-text material "alphaMode" "OPAQUE")))
-                   (cond ((string=? mode "MASK") (Masked-Material))
-                         ((string=? mode "BLEND") (Blended-Material))
-                         ((string=? mode "OPAQUE") (Opaque-Material))
+                   (cond ((= mode "MASK") (Masked-Material))
+                         ((= mode "BLEND") (Blended-Material))
+                         ((= mode "OPAQUE") (Opaque-Material))
                          (else (unreadable (string-append "unknown alphaMode: " mode))))))
           (alpha-cutoff (number-or material "alphaCutoff" 0.5))
           (double-sided (bool-or material "doubleSided" #f))
@@ -686,7 +686,7 @@
       (let* ((from (match (string-index uri #\,)
                      ((Some at) (+ at 1))
                      ((None) (string-length uri))))
-             (letters (list->array (filter (lambda (char) (not (char=? char #\=)))
+             (letters (list->array (filter (lambda (char) (not (= char #\=)))
                                            (string->list
                                             (substring uri from (string-length uri))))))
              (sextet (lambda ((index I64)) (→ I64) (letter-value (array-ref letters index)))))

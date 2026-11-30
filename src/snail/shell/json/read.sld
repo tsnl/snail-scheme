@@ -54,7 +54,7 @@
           index))
 
     (define (at? (chars (Array Char)) (index I64) (char Char)) (→ Bool)
-      (and (< index (array-length chars)) (char=? (array-ref chars index) char)))
+      (and (< index (array-length chars)) (= (array-ref chars index) char)))
 
     (define (read-value (chars (Array Char)) (index I64)) (→ (Option (Pair Json I64)))
       (cond ((at? chars index #\{) (read-members chars (skip-space chars (+ index 1)) (Nil)))
@@ -69,7 +69,7 @@
       (→ (Option (Pair Json I64)))
       (let ((end (+ index (string-length word))))
         (if (and (<= end (array-length chars))
-                 (string=? (utf32-array->string (subarray chars index end)) word))
+                 (= (utf32-array->string (subarray chars index end)) word))
             (Some (Pair value end))
             (None))))
 

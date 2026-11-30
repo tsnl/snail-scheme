@@ -69,7 +69,7 @@
     (define (write-field (field Wat) (pieces (List String))) (→ (List String))
       (match field
         ((Node (Cons (Word head) parts))
-         (if (or (string=? head "func") (string=? head "rec"))
+         (if (or (= head "func") (= head "rec"))
              (Cons ")"
                    (fold-left (lambda (pieces part)
                                 (write-wat part
@@ -81,7 +81,7 @@
     (define (own-line? (head String) (part Wat)) (→ Bool)
       (match part
         ((Node (Cons (Word inner) _))
-         (or (string=? head "rec")
+         (or (= head "rec")
              (not (member? inner (list "type" "param" "result" "local" "export")))))
         (_ #f)))
 
@@ -217,18 +217,18 @@
 
     (define (mangle (text String)) (→ String)
       (if (array-fold (lambda (kept byte)
-                        (and kept (char=? (mangle-char (i32->char (u8->i32 byte)))
-                                          (i32->char (u8->i32 byte)))))
+                        (and kept (= (mangle-char (i32->char (u8->i32 byte)))
+                                     (i32->char (u8->i32 byte)))))
                       #t
                       (string->utf8 text))
           text
           (utf32-array->string (array-map mangle-char (string->utf32-array text)))))
 
     (define (mangle-char (c Char)) (→ Char)
-      (cond ((char=? c #\space) #\_)
-            ((char=? c #\,) #\~)
-            ((char=? c #\() #\<)
-            ((char=? c #\)) #\>)
+      (cond ((= c #\space) #\_)
+            ((= c #\,) #\~)
+            ((= c #\() #\<)
+            ((= c #\)) #\>)
             ((member? c (list #\" #\; #\[ #\] #\{ #\})) #\_)
             ((and (> (char->integer c) 32) (< (char->integer c) 127)) c)
             (else #\_)))
@@ -263,7 +263,7 @@
 
     (define (wat=? (a Wat) (b Wat)) (→ Bool)
       (match (Pair a b)
-        ((Pair (Word x) (Word y)) (string=? x y))
+        ((Pair (Word x) (Word y)) (= x y))
         ((Pair (Node xs) (Node ys))
          (and (= (length xs) (length ys))
               (every? (lambda (pair) (wat=? (● pair first) (● pair second))) (zip xs ys))))
@@ -271,7 +271,7 @@
 
     (define (wat-rename (from String) (to String) (tree Wat)) (→ Wat)
       (match tree
-        ((Word text) (if (string=? text from) (Word to) tree))
+        ((Word text) (if (= text from) (Word to) tree))
         ((Node items) (Node (map (lambda (item) (wat-rename from to item)) items)))))
 
     ;; A declaration's name: an export's exported name, else its first `$id`.
@@ -369,7 +369,7 @@
         (_ (rep m type))))
 
     (define (array-get (array String)) (→ String)
-      (if (string=? array "$arr.i8") "array.get_u" "array.get"))
+      (if (= array "$arr.i8") "array.get_u" "array.get"))
 
     (define (register-type! (m Module) (key String) (type String) (definition Wat))
       (→ String)
@@ -879,7 +879,7 @@
     ;; leaves the range both hosts compute alike.
 
     (define (table-bytes (element String) (values (List Datum))) (→ Bytes)
-      (let ((width (cond ((string=? element "U8") 1) ((string=? element "I64") 8) (else 4)))
+      (let ((width (cond ((= element "U8") 1) ((= element "I64") 8) (else 4)))
             (integers (list->array (map table-integer values))))
         (array-generate (* width (array-length integers))
                         (lambda (index)
@@ -1010,7 +1010,7 @@
 
     (define (self-name? (self (Option String)) (name String)) (→ Bool)
       (match self
-        ((Some own) (string=? own name))
+        ((Some own) (= own name))
         ((None) #f)))
 
     ;; A closure without captures is one immutable global.
@@ -1197,7 +1197,7 @@
       (let* ((values (emit-args fn args))
              (call (wat* (call-op tail?) (Cons (id target) (append prefix values)))))
         (match (● fn entry)
-          ((Some entry) (if (and tail? (string=? target (● entry code)))
+          ((Some entry) (if (and tail? (= target (● entry code)))
                             (repeat-call entry values call) (list call)))
           ((None) (list call)))))
 
@@ -1293,7 +1293,7 @@
 
     (define (variable-read? (code Wat)) (→ Bool)
       (match code
-        ((Node (Cons (Word head) _)) (or (string=? head "local.get") (string=? head "global.get")))
+        ((Node (Cons (Word head) _)) (or (= head "local.get") (= head "global.get")))
         (_ #f)))
 
     ;; The program value a callee names, when it is neither a local nor a
@@ -2765,7 +2765,7 @@
 
     (define (supertype-first? (a (Pair I64 Wat)) (b (Pair I64 Wat))) (→ Bool)
       (if (= (● a first) (● b first))
-          (string<? (type-definition-name (● a second)) (type-definition-name (● b second)))
+          (< (type-definition-name (● a second)) (type-definition-name (● b second)))
           (< (● a first) (● b first))))
 
     (define (type-definition-name (definition Wat)) (→ String)
@@ -2837,7 +2837,7 @@
 
     (define (module-wat (m Module)) (→ Wat)
       (let ((declared
-             (list-sort string<? (delete-duplicates string=? (● m declared)))))
+             (list-sort < (delete-duplicates = (● m declared)))))
         (wat* "module"
               (concatenate
                (list (type-group (● m types))
@@ -2866,7 +2866,7 @@
     (define (sort-named (entries (List (Pair String A))))
       (→ (List (Pair String A)))
       (∀ (A))
-      (list-sort (lambda (a b) (string<? (● a first) (● b first))) entries))
+      (list-sort (lambda (a b) (< (● a first) (● b first))) entries))
 
     ;; Host exposures are adapters around ordinary functions.
     (define (emit-exposure! (m Module) (item Item)) (→ Unit)

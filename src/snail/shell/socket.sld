@@ -59,7 +59,7 @@
           ((Nil) (if (and (= dots 3) (> digits 0)) (Some (+ (* address 256) octet)) (None)))
           ((Cons char rest)
            (let ((next (+ (* octet 10) (digit-value char))))
-             (cond ((and (char=? char #\.) (> digits 0) (< dots 3))
+             (cond ((and (= char #\.) (> digits 0) (< dots 3))
                     (loop rest (+ dots 1) 0 0 (+ (* address 256) octet)))
                    ((and (char-numeric? char) (not (and (= digits 1) (= octet 0))) (<= next 255))
                     (loop rest dots (+ digits 1) next address))

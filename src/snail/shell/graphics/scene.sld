@@ -38,11 +38,11 @@
         ((Model-Node path) (load path))
         (_
          (let* ((items (placements node unit-matrix))
-                (assets (delete-duplicates string=? (map (lambda (p) (● p first)) items)))
+                (assets (delete-duplicates = (map (lambda (p) (● p first)) items)))
                 (models (map (lambda (asset)
                                (let* ((g (load asset))
                                       (copies
-                                       (filter (lambda (p) (string=? asset (● p first))) items)))
+                                       (filter (lambda (p) (= asset (● p first))) items)))
                                  (Gltf-placed-set g (concatenate (map (lambda (p)
                                                                         (● (gltf-transformed g
                                                                                              (columns
