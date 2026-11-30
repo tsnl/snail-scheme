@@ -11,7 +11,9 @@
 ;; caller's pass. Then a line fitted by Adam, its loss read back after 300
 ;; steps of one lowered program.
 (define-library (gpu-test tensor)
-  (export tensor-checks)
+  (export
+   tensor-checks
+   half-checks)
   (import
    (snail core base)
    (snail core io)
@@ -187,11 +189,9 @@
 
     ;; Products large enough to be lowered a block at a time, against the
     ;; evaluator: of floats, of shapes no block divides, batched over an
-    ;; operand the batch shares, transposed, and by a fill; of halves, one
-    ;; large and one small; and the gradients of a loss through one, more
-    ;; products. tests/gpu.mjs runs them again on the device opened
-    ;; without cooperative matrices, so both of a half product's paths
-    ;; run wherever the device has them.
+    ;; operand the batch shares, transposed, and by a fill; and the
+    ;; gradients of a loss through one, more products. Products of halves
+    ;; are among the half checks.
     (define (matrix (name String) (shape (List I64)) (seed I64)) (→ View)
       (constant name
                 shape
@@ -211,17 +211,17 @@
         (append (list (matmul a (matrix "b" (list 50 90) 2))
                       (matmul (matrix "batched" (list 3 40 33) 3) (matrix "shared" (list 33 64) 4))
                       (matmul (transpose (matrix "x" (list 50 70) 5)) (matrix "y" (list 50 40) 6))
-                      (matmul a (fill 0.5 (list 50 40) (Float)))
-                      (matmul/f16 (matrix "h1" (list 64 48) 9) (matrix "h2" (list 48 128) 10))
-                      (matmul/f16 (matrix "s1" (list 5 3) 11) (matrix "s2" (list 3 4) 12)))
+                      (matmul a (fill 0.5 (list 50 40) (Float))))
                 gradients)))
 
     ;; Each candidate blocking of every product (a product of halves on
     ;; cooperative matrices has four, any other five), then the ones a
     ;; sweep chooses.
     (define (matmul-agreement (gpu Host-Gpu)) (→ String)
-      (let* ((roots (matrix-products))
-             (expected (evaluate roots (empty-table)))
+      (blockings-agreement gpu (matrix-products)))
+
+    (define (blockings-agreement (gpu Host-Gpu) (roots (List View))) (→ String)
+      (let* ((expected (evaluate roots (empty-table)))
              (givens
               (append (map (lambda (k) (Given-candidate-set nothing-given (Some k))) (iota 5))
                       (list nothing-given)))
@@ -249,10 +249,16 @@
         ((Some value) value)
         ((None) (panic key))))
 
+    ;; A float within a part in a thousand, a half within a part in a
+    ;; hundred, which allows its transcendental functions a few units in
+    ;; its last place; an infinity the same one; an integer exactly.
     (define (values-agree? (etype Etype) (got F64) (want F64)) (→ Bool)
-      (match etype
-        ((Float) (< (abs (- got want)) (* 0.001 (max 1.0 (abs want)))))
-        (_ (= got want))))
+      (let ((near (lambda (part)
+                    (or (= got want) (< (abs (- got want)) (* part (max 1.0 (abs want))))))))
+        (match etype
+          ((Float) (near 0.001))
+          ((Half) (near 0.01))
+          (_ (= got want)))))
 
     (define (disagreement (gpu Host-Gpu) (program Program)
                           (roots (List View))
@@ -274,6 +280,93 @@
                              (f64->string (array-ref want i))))
              ((None) (disagreement gpu program more rest (+ k 1))))))
         (_ (string-append (repr k) " sinks agree"))))
+
+    ;; ---- Halves ----
+
+    ;; Halves, on a device with WGSL's `f16`, as Node's has and a page's may
+    ;; not: each operation on halves against the evaluator, which rounds
+    ;; each to a half as the device does; a param and sinks of an odd number
+    ;; of halves, whose last word is half padding; floats converted past
+    ;; 65504, an infinity, as a gradient too large for halves would be; tanh
+    ;; past where e^2x overflows a float, and erf, in floats; a gradient
+    ;; through halves; and products of halves in each blocking.
+    (define (half-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+      (result-let* ((_ (write-line out (string-append "halves: " (half-agreement gpu)))))
+        (write-line out (string-append "half matmul: " (blockings-agreement gpu (half-products))))))
+
+    (define (half-params) (→ (List View))
+      (list (param "x" (list 64 48) (Float))
+            (param "big" (list 20000) (Float))
+            (param "rows" (list 100) (Unsigned))
+            (param "odd" (list 7) (Half))))
+
+    (define half-inputs (→ (Table (Array F64))) (table-set inputs "odd" (wave 7 3.0)))
+
+    (define (half-sinks) (→ (List View))
+      (let* ((x (list-ref (half-params) 0))
+             (big (convert (list-ref (half-params) 1) (Half)))
+             (rows (list-ref (half-params) 2))
+             (odd (list-ref (half-params) 3))
+             (h (convert x (Half)))
+             (half (lambda (value) (fill value (Nil) (Half))))
+             (product (matmul h (transpose (narrow h 0 0 8)))))
+        (list (convert (* x (scalar 1e5)) (Half))
+              (* h h)
+              (/ (+ h (half 0.5)) (half 3.0))
+              (tensor-exp h)
+              (sigmoid h)
+              (tanh h)
+              (erf h)
+              (sqrt (absolute h))
+              (power (absolute h) (half 2.5))
+              (where (greater h (half 0.2)) (tensor-sin h) (half 0.0))
+              (convert h (Signed))
+              (sum big (list 0))
+              (amax big (list 0))
+              (amin (narrow h 1 3 7) (list 1))
+              (mean h)
+              (scatter-add (gather h rows) rows 64)
+              (transpose h)
+              (concat (list (narrow h 1 0 1) (narrow h 1 5 2)) 1)
+              (+ odd odd)
+              (sum-all odd)
+              (fill 1.5 (list 3) (Half))
+              (constant "three"
+                        (list 3)
+                        (Half)
+                        (values->bytes (list->array (list 0.25 -4.0 1000.0)) (Half)))
+              (tanh (* x (scalar 40.0)))
+              (erf x)
+              (erf (* x (scalar 1e-3)))
+              (convert (list-ref (grad (sum-all (convert (square product) (Float))) (list x)) 0)
+                       (Half)))))
+
+    (define (half-agreement (gpu Host-Gpu)) (→ String)
+      (let ((program (lower gpu "halves" (half-sinks) (Nil))))
+        (for-each (lambda (p)
+                    (let ((name (param-label p)))
+                      (write-param gpu program
+                                   name
+                                   (values->bytes (table-value half-inputs name) (etype-of p)))))
+                  (half-params))
+        (run-program gpu program)
+        (let ((report
+               (disagreement gpu program (half-sinks) (evaluate (half-sinks) half-inputs) 0)))
+          (release-program gpu program)
+          report)))
+
+    ;; Products of halves: on cooperative matrices, whole blocks and not,
+    ;; batched over an operand the batch shares; one small enough to be a
+    ;; product of floats, converted; and the gradients through one.
+    (define (half-products) (→ (List View))
+      (let* ((half (lambda (name shape seed) (convert (matrix name shape seed) (Half))))
+             (z (half "z" (list 40 37) 8))
+             (w (half "w" (list 37 50) 7)))
+        (append (list (matmul (half "h1" (list 64 48) 9) (half "h2" (list 48 128) 10))
+                      (matmul (half "a" (list 70 50) 1) (half "b" (list 50 90) 2))
+                      (matmul (half "batched" (list 3 40 33) 3) (half "shared" (list 33 64) 4))
+                      (matmul (half "s1" (list 5 3) 11) (half "s2" (list 3 4) 12)))
+                (grad (sum-all (convert (square (matmul z w)) (Float))) (list z w)))))
 
     ;; ---- Profiling ----
 

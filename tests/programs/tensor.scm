@@ -206,25 +206,78 @@
 
 ;; Float params are uploaded as f32. Adding one at 2^24 rounds back to
 ;; 2^24 on each step of a sequential reduction or scatter.
-;; Floats rounded to halves, as `half-round` and `matmul/f16` round them,
-;; saturating at 65504 where packing them makes an infinity (halves-line);
-;; a product of halves, and of the same floats.
-(define (half-rounding (out Standard-Output)) (→ (Result Unit Io-Error))
-  (let* ((x (param "x" (list 7) (Float)))
+;; Floats converted to halves: to the nearest, a tie to the even one,
+;; and past 65504 an infinity of its sign; halves added in halves; a
+;; product of halves summed in floats and rounded once; a sum of more
+;; ones than halves count to, and a mean of more than a half holds,
+;; both in floats; and halves as their bytes, two each.
+(define (half-values (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 8) (Float)))
          (a (param "a" (list 1 2) (Float)))
          (b (param "b" (list 2 1) (Float)))
-         (inputs
-          (fold-left (lambda (t pair) (table-set t (● pair first) (list->array (● pair second))))
-                     (empty-table)
-                     (list
-                      (Pair "x" (list 1.0 0.1 65519.0 65520.0 1e5 2.9802322387695312e-8 0.333333))
-                      (Pair "a" (list 0.1 0.333333))
-                      (Pair "b" (list 3.0 3.0)))))
-         (results (evaluate (list (half-round x) (matmul/f16 a b) (matmul a b)) inputs)))
-    (result-let* ((_ (exact-values out "half-round" (list-ref results 0))))
+         (half (lambda (v) (convert v (Half))))
+         (float (lambda (v) (convert v (Float))))
+         (inputs (inputs-of (list (Pair "x"
+                                        (list->array (list 1.0
+                                                           0.1
+                                                           65519.0
+                                                           65520.0
+                                                           1e5
+                                                           -1e5
+                                                           2.9802322387695312e-8
+                                                           0.333333)))
+                                  (Pair "a" (list->array (list 0.1 0.333333)))
+                                  (Pair "b" (list->array (list 3.0 3.0))))))
+         (results (evaluate (list (float (half x))
+                                  (float (+ (half x) (half x)))
+                                  (float (matmul (half a) (half b)))
+                                  (float (sum-all (fill 1.0 (list 4096) (Half))))
+                                  (float (mean (fill 1.0 (list 100000) (Half)))))
+                            inputs))
+         (bytes (values->bytes (list->array (list 1.5 -2.0 65504.0)) (Half))))
+    (result-let* ((_ (exact-values out "f16 of f32" (list-ref results 0)))
+                  (_ (exact-values out "f16 doubled" (list-ref results 1)))
+                  (_ (exact-values out
+                                   "f16 product, sum, mean"
+                                   (list->array (map (lambda (r) (array-ref r 0))
+                                                     (list-tail results 2))))))
       (exact-values out
-                    "f16 product, f32 product"
-                    (list->array (map (lambda (r) (array-ref r 0)) (list-tail results 1)))))))
+                    (string-append "f16 bytes: " (repr (array-length bytes)))
+                    (bytes->values bytes (Half))))))
+
+;; tanh and erf in floats and in halves, and their gradients, through
+;; halves too: a loss in floats of a product of halves hands each half
+;; its gradient as a half, and each float its own as a float.
+(define (tanh-erf (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 7) (Float)))
+         (w (param "w" (list 3 2) (Float)))
+         (b (param "b" (list 2) (Float)))
+         (y (param "y" (list 4 3) (Float)))
+         (inputs (inputs-of (list (Pair "x" (list->array (list -30.0 -1.0 0.0 1e-8 0.5 1.0 30.0)))
+                                  (Pair "w" (ramp 6 0.2 -0.4))
+                                  (Pair "b" (ramp 2 0.5 0.1))
+                                  (Pair "y" (ramp 12 0.1 -0.5)))))
+         (half (lambda (v) (convert v (Half))))
+         (results (evaluate (list (tanh x)
+                                  (erf x)
+                                  (convert (tanh (half x)) (Float))
+                                  (convert (erf (half x)) (Float)))
+                            inputs))
+         (loss (sum-all (* (tanh (matmul y w)) (erf b))))
+         (through (sum-all (convert (* (half w) (fill 3.0 (list 3 2) (Half))) (Float))))
+         (dw (list-ref (grad through (list w)) 0)))
+    (result-let* ((_ (show-values out "tanh" (list-ref results 0)))
+                  (_ (show-values out "erf" (list-ref results 1)))
+                  (_ (exact-values out
+                                   "erf near 0"
+                                   (list->array (list (array-ref (list-ref results 1) 3)))))
+                  (_ (show-values out "f16 tanh" (list-ref results 2)))
+                  (_ (show-values out "f16 erf" (list-ref results 3)))
+                  (_ (check out "tanh erf dw" loss w inputs))
+                  (_ (check out "tanh erf db" loss b inputs)))
+      (show-values out
+                   (string-append "f16 product dw, " (etype-wgsl (etype-of dw)))
+                   (only-value (list dw) inputs)))))
 
 (define (exact-values (out Standard-Output) (label String) (values (Array F64)))
   (→ (Result Unit Io-Error))
@@ -232,22 +285,27 @@
               (string-append label ": " (string-join (map f64->string (array->list values)) " "))))
 
 ;; A product large enough to be a matrix product node, against the same
-;; sum of products written out.
-(define (large-product (out Standard-Output)) (→ (Result Unit Io-Error))
+;; sum of products written out, in floats, and in halves, whose sum the
+;; node takes in floats and rounds once.
+(define (large-product (out Standard-Output) (etype Etype)) (→ (Result Unit Io-Error))
   (let* ((a (param "a" (list 40 37) (Float)))
          (b (param "b" (list 37 50) (Float)))
          (wave (lambda (n s)
                  (array-generate n
                                  (lambda (i) (/ (i64->f64 (- (modulo (* (+ i s) 31) 17) 8)) 4.0)))))
          (inputs (table-set (table-set (empty-table) "a" (wave 1480 1)) "b" (wave 1850 2)))
-         (results
-          (evaluate (list (matmul a b) (sum (* (unsqueeze a 2) (unsqueeze b 0)) (list 1))) inputs))
+         (product (matmul (convert a etype) (convert b etype)))
+         (written (convert (sum (* (unsqueeze a 2) (unsqueeze b 0)) (list 1)) etype))
+         (results (evaluate (list (convert product (Float)) (convert written (Float))) inputs))
          (same (every? (lambda (i)
                          (= (array-ref (list-ref results 0) i) (array-ref (list-ref results 1) i)))
                        (iota 2000))))
-    (write-line out (string-append "large product: " (match (● (matmul a b) node kind)
-                                                       ((Matrix-Product _) "a matrix product node")
-                                                       (_ "another node"))
+    (write-line out (string-append "large "
+                                   (etype-wgsl etype)
+                                   " product: "
+                                   (match (● product node kind)
+                                     ((Matrix-Product) "a matrix product node")
+                                     (_ "another node"))
                                    (if same ", the same values" ", other values")))))
 
 (define (precision (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -683,8 +741,10 @@
                 (_ (as-wgsl out))
                 (_ (halves-line out))
                 (_ (filtered-rows out))
-                (_ (half-rounding out))
-                (_ (large-product out))
+                (_ (half-values out))
+                (_ (tanh-erf out))
+                (_ (large-product out (Float)))
+                (_ (large-product out (Half)))
                 (_ (precision out))
                 (_ (discrete-gradients out))
                 (_ (gradients out))

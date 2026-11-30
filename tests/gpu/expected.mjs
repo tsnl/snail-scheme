@@ -46,12 +46,19 @@ export const deviceLines = [
 export const tensorLines = [
   'tensor: 36 sinks agree',
   'fused tensor: 36 sinks agree',
-  'matmul: 8 sinks agree in each blocking and as swept',
+  'matmul: 6 sinks agree in each blocking and as swept',
   'profiled: a time for each step, between 0 and 1 seconds',
   'swapped: 5 7 6 8 / 1 2 3 4 / 1 2 3 4',
   'assigned: 9',
   'bound: 2 4 6 8 / 2 3 4 5',
   'fitted: from above 1 to below 1e-4, b 1.0',
+];
+
+// Halves, which Node's device computes and a page's may not: each
+// operation on them, and products of them in each blocking.
+export const halfLines = [
+  'halves: 26 sinks agree',
+  'half matmul: 6 sinks agree in each blocking and as swept',
 ];
 
 export const splatLines = [
