@@ -326,7 +326,7 @@
                                 (note!
                                  recording
                                  (list "destroy" (show (object-id object))))))))))
-          (new Pair (first value) (second (reverse (● recording lines)))))))
+          (Pair value (reverse (● recording lines))))))
 
     ;; ---- Objects ----
 

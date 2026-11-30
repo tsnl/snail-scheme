@@ -191,7 +191,7 @@ matches and displays the contents.
 `Repr` instances for the numeric scalars, booleans, characters, strings,
 `Unit`, lists, arrays, `Option`, `Result` and `Pair`: lists as
 `(element ...)`, arrays as `#(element ...)`, and the others by their
-constructors, such as `(new Pair (first 1) (second "one"))`. A record or
+constructors, such as `(Pair 1 "one")`. A record or
 enum derives constructor notation:
 
 ```scheme

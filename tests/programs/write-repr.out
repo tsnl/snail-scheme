@@ -17,7 +17,7 @@
 ((Some "hello") (None))
 (Ok "success")
 (Err "failure")
-(new Pair (first "key") (second (Some "value")))
+(Pair "key" (Some "value"))
 #("a" "b\tc")
 #()
 (Rock)

@@ -627,7 +627,7 @@
       ;; The merge is linear in the list length, but uses constant stack.
       ;; Equal elements come from the left run first, preserving stability.
       (let loop ((left left) (right right) (reversed (Nil)))
-        (match (new Pair (first left) (second right))
+        (match (Pair left right)
           ((Pair (Nil) _) (fold-left (lambda (rest item) (Cons item rest)) right reversed))
           ((Pair _ (Nil)) (fold-left (lambda (rest item) (Cons item rest)) left reversed))
           ((Pair (Cons a rest-a) (Cons b rest-b))
@@ -673,7 +673,7 @@
            (match bs
              ((Nil) (reverse pairs))
              ((Cons b more-bs)
-              (loop more-as more-bs (Cons (new Pair (first a) (second b)) pairs))))))))
+              (loop more-as more-bs (Cons (Pair a b) pairs))))))))
 
     (define (iota (count I64)) (→ (List I64))
       (let loop ((index (- count 1)) (items (Nil)))
@@ -925,7 +925,7 @@
         ((Some lead)
          (let loop ((next 1) (code (● lead bits)))
            (if (= next (● lead width))
-               (Some (new Pair (first (i32->char code)) (second (+ index next))))
+               (Some (Pair (i32->char code) (+ index next)))
                (match (continuation bytes
                                     (+ index next)
                                     (if (= next 1) (● lead low) 128)
@@ -1469,6 +1469,6 @@
 
         (match value
           ((Pair first second)
-           (string-append "(new Pair (first " (repr first) ") (second " (repr second) "))")))))
+           (string-append "(Pair " (repr first) " " (repr second) ")")))))
 
     ))

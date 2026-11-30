@@ -162,7 +162,7 @@
       (Json-Object members))
 
     (define (field (name String) (value Json)) (→ (Pair String Json))
-      (new Pair (first name) (second value)))
+      (Pair name value))
 
     (define (member-at (json Json) (path (List String))) (→ (Option Json))
       (match path
@@ -215,7 +215,7 @@
       (match chars
         ((Nil) (Nil))
         ((Cons #\% (Cons high (Cons low rest)))
-         (match (new Pair (first (hex-value high)) (second (hex-value low)))
+         (match (Pair (hex-value high) (hex-value low))
            ((Pair (Some high) (Some low))
             (Cons (i32->u8 (+ (* high 16) low)) (percent-decoded rest)))
            (_ (append (array->list (string->utf8 "%"))
@@ -540,7 +540,7 @@
       (⊨ (Write-Port P))
       (let ((params
              (match (json-member json "params") ((Some params) params) ((None) (Json-Null)))))
-        (match (new Pair (first (json-member json "id")) (second (text-at json (list "method"))))
+        (match (Pair (json-member json "id") (text-at json (list "method")))
           ((Pair (Some id) (Some method)) (request fs out server id method params))
           ((Pair (None) (Some method)) (notified processes fs clock out server method params))
           (_ (Ok server)))))
@@ -636,9 +636,7 @@
         (_ (None))))
 
     (define (opened (server Server) (uri (Option String)) (text (Option String))) (→ Server)
-      (match (new Pair
-               (first (match uri ((Some uri) (uri->path uri)) ((None) (None))))
-               (second text))
+      (match (Pair (match uri ((Some uri) (uri->path uri)) ((None) (None))) text)
         ((Pair (Some path) (Some text))
          (Server-documents-set server
                                (Cons (new Document (path path) (text text))
@@ -712,15 +710,15 @@
                             (path String))
       (→ (Pair (List Report) (Option Typed)))
       (match (document-check fs workspace path)
-        ((None) (new Pair (first (Nil)) (second (None))))
+        ((None) (Pair (Nil) (None)))
         ((Some check)
          (match (match check
                   ((Script-Check script platform)
                    (check-script processes fs clock tools script platform))
                   ((Library-Check owner name)
                    (check-library processes fs clock tools owner name)))
-           ((Ok typed) (new Pair (first (Nil)) (second (Some typed))))
-           ((Err failure) (new Pair (first (failure-reports fs path failure)) (second (None))))))))
+           ((Ok typed) (Pair (Nil) (Some typed)))
+           ((Err failure) (Pair (failure-reports fs path failure) (None)))))))
 
     ;; Checks every open document, then publishes what failed and keeps the
     ;; checked programs' names; when every check failed, those of the last
@@ -941,7 +939,7 @@
         (let loop ((from start) (cursor start) (out (Nil)))
           (let ((piece (lambda () (spanned from cursor type modifiers out))))
             (cond
-             ((>= (● cursor at) (● token end)) (new Pair (first cursor) (second (reverse (piece)))))
+             ((>= (● cursor at) (● token end)) (Pair cursor (reverse (piece))))
              ((char=? (array-ref chars (● cursor at)) #\newline)
               (let ((next (step chars cursor))) (loop next next (piece))))
              (else (loop from (step chars cursor) out)))))))

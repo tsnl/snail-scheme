@@ -38,7 +38,7 @@
     (else (Scissors))))
 
 (define (compute-outcome (player-action Action) (computer-action Action)) (→ Outcome)
-  (match (new Pair (first player-action) (second computer-action))
+  (match (Pair player-action computer-action)
     ((Pair (Rock) (Scissors)) (Win))
     ((Pair (Paper) (Rock)) (Win))
     ((Pair (Scissors) (Paper)) (Win))

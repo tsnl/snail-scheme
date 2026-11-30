@@ -165,7 +165,7 @@
       (∀ (M))
       (match attributes
         ((Cons (On event captures prevent _) rest)
-         (Cons (new Pair (first event) (second ((● dom listen) node event captures prevent)))
+         (Cons (Pair event ((● dom listen) node event captures prevent))
                (listen-all dom node rest)))
         ((Cons _ rest) (listen-all dom node rest))
         ((Nil) (Nil))))
@@ -175,7 +175,7 @@
     ;; Tags and keys already match. Keep the DOM handles and install the new
     ;; message functions even when every visible property is unchanged.
     (define (patch-matched (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
-      (match (new Pair (first shown) (second html))
+      (match (Pair shown html)
         ((Pair (Shown-Text node text) (Text updated))
          (unless (string=? text updated) ((● dom set-text) node updated))
          (Shown-Text node updated))
@@ -190,7 +190,7 @@
         (_ (panic "internal error: a match of different kinds"))))
 
     (define (matches? (shown (Shown M)) (html (Html M))) (→ Bool) (∀ (M))
-      (match (new Pair (first shown) (second html))
+      (match (Pair shown html)
         ((Pair (Shown-Text _ _) (Text _)) #t)
         ((Pair (Shown-Element _ tag attributes _ _) (Element new-tag new-attributes _))
          (and (string=? tag new-tag) (string=? (key-of attributes) (key-of new-attributes))))
@@ -215,7 +215,7 @@
                 old))
 
     (define (same-name? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
-      (match (new Pair (first a) (second b))
+      (match (Pair a b)
         ((Pair (Attr x _) (Attr y _)) (string=? x y))
         ((Pair (String-Property x _) (String-Property y _)) (string=? x y))
         ((Pair (Number-Property x _) (Number-Property y _)) (string=? x y))
@@ -224,7 +224,7 @@
 
     (define (same-value? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (and (same-name? a b)
-           (match (new Pair (first a) (second b))
+           (match (Pair a b)
              ((Pair (Attr _ x) (Attr _ y)) (string=? x y))
              ((Pair (String-Property _ x) (String-Property _ y)) (string=? x y))
              ((Pair (Number-Property _ x) (Number-Property _ y)) (= x y))
@@ -267,7 +267,7 @@
                             (updated (List (Attribute M))))
       (→ Bool)
       (∀ (M))
-      (match (new Pair (first (listening event old)) (second (listening event updated)))
+      (match (Pair (listening event old) (listening event updated))
         ((Pair (Some (On _ captures prevent _)) (Some (On _ new-captures new-prevent _)))
          (and (= (capture-bits captures) (capture-bits new-captures))
               (same-prevent? prevent new-prevent)))
@@ -283,7 +283,7 @@
             attributes))
 
     (define (same-prevent? (a Prevent) (b Prevent)) (→ Bool)
-      (match (new Pair (first a) (second b))
+      (match (Pair a b)
         ((Pair (Allow) (Allow)) #t)
         ((Pair (Always) (Always)) #t)
         ((Pair (Chords x) (Chords y))
@@ -383,14 +383,13 @@
          (if (string=? (html-key html) "")
              (match unkeyed
                ((Cons first others)
-                (Cons (new Pair (first (matching first html)) (second html))
+                (Cons (Pair (matching first html) html)
                       (taking-from keyed others rest)))
                ((Nil)
-                (Cons (new Pair (first (None)) (second html)) (taking-from keyed unkeyed rest))))
-             (Cons (new Pair (first (match (table-ref keyed (html-key html))
-                                      ((Some shown) (matching shown html))
-                                      ((None) (None))))
-                        (second html))
+                (Cons (Pair (None) html) (taking-from keyed unkeyed rest))))
+             (Cons (Pair (match (table-ref keyed (html-key html))
+                           ((Some shown) (matching shown html))
+                           ((None) (None))) html)
                    (taking-from keyed unkeyed rest))))
         ((Nil) (Nil))))
 
@@ -508,7 +507,7 @@
                   (map (lambda (pair)
                          (match (listening (● pair first) attributes)
                            ((Some (On _ _ _ message))
-                            (list (new Pair (first message) (second (● pair second)))))
+                            (list (Pair message (● pair second))))
                            (_ (Nil))))
                        listeners))
                  (concatenate (map listener-functions children))))))

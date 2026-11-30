@@ -86,8 +86,7 @@
                       (byte (- 255.0 (* d (if (< v 1.0) 161.0 175.0))))
                       (byte (- 255.0 (* d (if (< v 1.0) 91.0 224.0)))))
           (loop (+ p 1)))))
-    (new Pair (first (png-data-url (rgba->png side side image)))
-         (second (png-data-url (rgba->png side side error))))))
+    (Pair (png-data-url (rgba->png side side image)) (png-data-url (rgba->png side side error)))))
 
 ;; ---- Instrument panel ----
 

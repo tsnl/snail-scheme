@@ -65,10 +65,8 @@
              (within (map (lambda (folder) (string-append prefix folder "/"))
                           (Cons "sparse/0" folders))))
         (map (lambda (member)
-               (new Pair
-                 (first (substring (● member first) (string-length prefix)
-                                   (string-length (● member first))))
-                 (second (● member second))))
+               (Pair (substring (● member first) (string-length prefix)
+                                (string-length (● member first))) (● member second)))
              (zip-members fs web (machine-cache environment)
                           (scene-archive scene)
                           (lambda (name)

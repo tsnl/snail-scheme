@@ -329,11 +329,9 @@
                                           (None))))
                            (match next
                              ((Some spawn)
-                              (new Pair (first spawn) (second (spawn-motor g roads spawn))))
+                              (Pair spawn (spawn-motor g roads spawn)))
                              ((None)
-                              (new Pair
-                                (first (if dead m (traffic-route roads m b nearby)))
-                                (second c))))))
+                              (Pair (if dead m (traffic-route roads m b nearby)) c)))))
     (define (near-car? (pos XZ) (cars (List Rigid-Body)) (radius F64)) (→ Bool)
       (any? (lambda (c) (< (distance pos (xz (● c center x) (● c center z))) radius)) cars))
     (define (walker-at (g Area) (b Body) (active (Option Rigid-Body)) (cars (List Rigid-Body)))

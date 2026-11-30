@@ -123,16 +123,14 @@
       (if (not (fits? bytes (+ at 24) (* 8 count)))
           (Err "cameras.bin: truncated")
           (let ((p (focal (f64s-at bytes (+ at 24) count))))
-            (Ok (new Pair
-                  (first (new Colmap-Camera
-                           (id (i32-at bytes at))
-                           (width (integer-at bytes (+ at 8) 8))
-                           (height (integer-at bytes (+ at 16) 8))
-                           (fx (list-ref p 0))
-                           (fy (list-ref p 1))
-                           (cx (list-ref p 2))
-                           (cy (list-ref p 3))))
-                  (second (+ at (+ 24 (* 8 count)))))))))
+            (Ok (Pair (new Colmap-Camera
+                        (id (i32-at bytes at))
+                        (width (integer-at bytes (+ at 8) 8))
+                        (height (integer-at bytes (+ at 16) 8))
+                        (fx (list-ref p 0))
+                        (fy (list-ref p 1))
+                        (cx (list-ref p 2))
+                        (cy (list-ref p 3))) (+ at (+ 24 (* 8 count))))))))
 
     ;; ---- Images ----
 
@@ -149,17 +147,15 @@
              (let ((next (+ (+ end 9) (* 24 (integer-at bytes (+ end 1) 8)))))
                (if (> next (array-length bytes))
                    (Err "images.bin: truncated")
-                   (Ok (new Pair
-                         (first (new Colmap-Image
-                                  (id (i32-at bytes at))
-                                  (rotation (f64s-at bytes (+ at 4) 4))
-                                  (translation (f64s-at bytes (+ at 36) 3))
-                                  (camera (i32-at bytes (+ at 60)))
-                                  (name (list->string (map (lambda (k)
-                                                             (integer->char
-                                                              (byte-at bytes (+ (+ at 64) k))))
-                                                           (iota (- end (+ at 64))))))))
-                         (second next)))))))
+                   (Ok (Pair (new Colmap-Image
+                               (id (i32-at bytes at))
+                               (rotation (f64s-at bytes (+ at 4) 4))
+                               (translation (f64s-at bytes (+ at 36) 3))
+                               (camera (i32-at bytes (+ at 60)))
+                               (name (list->string (map (lambda (k)
+                                                          (integer->char
+                                                           (byte-at bytes (+ (+ at 64) k))))
+                                                        (iota (- end (+ at 64))))))) next))))))
         ((None) (Err "images.bin: truncated"))))
 
     ;; Where the 0 byte ending a name from `at` is.
@@ -246,12 +242,10 @@
           (let ((next (+ (+ at 51) (* 8 (integer-at bytes (+ at 43) 8)))))
             (if (> next (array-length bytes))
                 (Err "points3D.bin: truncated")
-                (Ok (new Pair
-                      (first (new Colmap-Point
-                               (position (f64s-at bytes (+ at 8) 3))
-                               (color (map (lambda (k)
-                                             (/ (i64->f64 (byte-at bytes (+ at (+ 32 k)))) 255.0))
-                                           (iota 3)))))
-                      (second next)))))))
+                (Ok (Pair (new Colmap-Point
+                            (position (f64s-at bytes (+ at 8) 3))
+                            (color (map (lambda (k)
+                                          (/ (i64->f64 (byte-at bytes (+ at (+ 32 k)))) 255.0))
+                                        (iota 3)))) next))))))
 
     ))

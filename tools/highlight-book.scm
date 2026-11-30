@@ -57,8 +57,7 @@
   (match json
     ((Json-Object members)
      (Json-Object (map (lambda (member)
-                         (new Pair (first (● member first))
-                              (second (change (● member first) (● member second)))))
+                         (Pair (● member first) (change (● member first) (● member second))))
                        members)))
     (other other)))
 
@@ -109,9 +108,9 @@
   (match lines
     ((Cons line rest)
      (if (closes? fence line)
-         (new Pair (first (reverse body)) (second lines))
+         (Pair (reverse body) lines)
          (until-closing fence rest (Cons line body))))
-    ((Nil) (new Pair (first (reverse body)) (second (Nil))))))
+    ((Nil) (Pair (reverse body) (Nil)))))
 
 (define (first-only (lines (List String))) (→ (List String))
   (match lines

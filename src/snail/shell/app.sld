@@ -233,25 +233,21 @@
       (let ((contacts (● gestures contacts)))
         (match input
           ((Pointer-Down pointer x y button)
-           (new Pair
-             (first (new Gestures
-                      (contacts (press-contact contacts
-                                               (new Contact
-                                                 (pointer pointer)
-                                                 (button button)
-                                                 (start-x x)
-                                                 (start-y y)
-                                                 (x x)
-                                                 (y y)
-                                                 (mode (Holding)))))))
-             (second (Nil))))
+           (Pair (new Gestures
+                   (contacts (press-contact contacts
+                                            (new Contact
+                                              (pointer pointer)
+                                              (button button)
+                                              (start-x x)
+                                              (start-y y)
+                                              (x x)
+                                              (y y)
+                                              (mode (Holding)))))) (Nil)))
           ((Pointer-Move pointer x y) (move-contact contacts pointer x y))
           ((Pointer-Up pointer x y) (release-contact contacts pointer x y))
           ((Pointer-Cancel pointer)
-           (new Pair
-             (first (new Gestures (contacts (without-contact contacts pointer))))
-             (second (Nil))))
-          (_ (new Pair (first gestures) (second (Nil)))))))
+           (Pair (new Gestures (contacts (without-contact contacts pointer))) (Nil)))
+          (_ (Pair gestures (Nil))))))
 
     ;; A pointer that goes down again replaces its old press, which also
     ;; recovers from a release that never arrived.
@@ -278,10 +274,8 @@
                                                     (Contact-y-set (Contact-x-set c x) y)
                                                     c))
                                               contacts)))
-                              (new Pair
-                                (first (new Gestures (contacts moved)))
-                                (second (pinch contacts moved))))))
-        ((None) (new Pair (first (new Gestures (contacts contacts))) (second (list (Point x y)))))))
+                              (Pair (new Gestures (contacts moved)) (pinch contacts moved)))))
+        ((None) (Pair (new Gestures (contacts contacts)) (list (Point x y))))))
 
     ;; A held pointer drags once it is eight pixels from where it went down,
     ;; and its first drag covers the whole way from there.
@@ -290,16 +284,14 @@
       (let ((moved (Contact-y-set (Contact-x-set contact x) y)))
         (match (● contact mode)
           ((Dragging)
-           (new Pair (first (new Gestures (contacts (list moved))))
-                (second (list (Drag (- x (● contact x)) (- y (● contact y)))))))
+           (Pair (new Gestures (contacts (list moved)))
+                 (list (Drag (- x (● contact x)) (- y (● contact y))))))
           ((Holding) (if (far? contact x y)
-                         (new Pair
-                           (first
-                            (new Gestures (contacts (list (Contact-mode-set moved (Dragging))))))
-                           (second (list (Drag (- x (● contact start-x))
-                                               (- y (● contact start-y))))))
-                         (new Pair (first (new Gestures (contacts (list moved)))) (second (Nil)))))
-          ((Pinched) (new Pair (first (new Gestures (contacts (list moved)))) (second (Nil)))))))
+                         (Pair (new Gestures (contacts (list (Contact-mode-set moved (Dragging)))))
+                               (list (Drag (- x (● contact start-x))
+                                           (- y (● contact start-y)))))
+                         (Pair (new Gestures (contacts (list moved))) (Nil))))
+          ((Pinched) (Pair (new Gestures (contacts (list moved))) (Nil))))))
 
     (define (far? (contact Contact) (x I32) (y I32)) (→ Bool)
       (let ((dx (- x (● contact start-x))) (dy (- y (● contact start-y))))
@@ -327,14 +319,18 @@
       (→ (Pair Gestures (List Gesture)))
       (match (find (lambda (c) (= (● c pointer) pointer)) contacts)
         ((Some contact)
-         (new Pair (first (new Gestures (contacts (without-contact contacts pointer))))
-              (second (match (● contact mode)
-                        ((Holding)
-                         (if (far? contact x y)
-                             (Nil)
-                             (list (Tap x y (● contact button)))))
-                        (_ (Nil))))))
-        ((None) (new Pair (first (new Gestures (contacts contacts))) (second (Nil))))))
+         (Pair (new Gestures (contacts (without-contact contacts pointer))) (match (● contact mode)
+                                                                              ((Holding)
+                                                                               (if
+                                                                                (far? contact x y)
+                                                                                (Nil)
+                                                                                (list (Tap x
+                                                                                           y
+                                                                                           (●
+                                                                                            contact
+                                                                                            button)))))
+                                                                              (_ (Nil)))))
+        ((None) (Pair (new Gestures (contacts contacts)) (Nil)))))
 
     ;; ---- HUD ----
 
@@ -691,7 +687,7 @@
                       (new Vec3 (x 0.0) (y 0.0) (z -1.0))
                       (new Vec3 (x 0.0) (y 1.0) (z 0.0))))
              (right (normalize (cross forward sky))))
-        (new Pair (first right) (second (cross right forward)))))
+        (Pair right (cross right forward))))
 
     ;; Where the ray through pixel (x, y) meets the ground plane y = 0.
 
@@ -835,7 +831,7 @@
                   (show-hud? (>= (+ since-hud elapsed) 100))
                   (shown (if show-hud?
                              (show-hud dom scene next drawn hud)
-                             (new Pair (first next) (second hud)))))
+                             (Pair next hud))))
              ((● events report-ready))
              (loop (● shown first)
                    drawn
@@ -902,6 +898,6 @@
                       ((● scene update) state (Hover 0 0))
                       drawing
                       (new Hud (shown shown) (hovered (None))))
-            (new Pair (first state) (second (new Hud (shown shown) (hovered (● hud hovered))))))))
+            (Pair state (new Hud (shown shown) (hovered (● hud hovered)))))))
 
     ))

@@ -42,9 +42,8 @@
       (match message
         ((Load)
          (let ((request (+ (● model request) 1)))
-           (new Pair
-             (first (Model-request-set (Model-display-set model (Waiting)) request))
-             (second (list (lambda () (Loaded request (load-text fetch))))))))
+           (Pair (Model-request-set (Model-display-set model (Waiting)) request)
+                 (list (lambda () (Loaded request (load-text fetch)))))))
         ((Cancel)
          (stay (Model-request-set (Model-display-set model (Showing "canceled"))
                                   (+ (● model request) 1))))
@@ -56,7 +55,7 @@
                    model)))))
 
     (define (stay (model Model)) (→ (Pair Model (List (Fn → Msg))))
-      (new Pair (first model) (second (Nil))))
+      (Pair model (Nil)))
 
     (define (load-text (fetch Fetch)) (→ (Result String String))
       (match ((● fetch request) "GET" "/api/text" (Nil) "")

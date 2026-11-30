@@ -193,19 +193,19 @@
             "link-handle"))
 
     (define builtin-types (→ (List (Pair String I64)))
-      (list (new Pair (first "U8") (second 0))
-            (new Pair (first "I32") (second 0))
-            (new Pair (first "I64") (second 0))
-            (new Pair (first "F32") (second 0))
-            (new Pair (first "F64") (second 0))
-            (new Pair (first "Bool") (second 0))
-            (new Pair (first "Char") (second 0))
-            (new Pair (first "Unit") (second 0))
-            (new Pair (first "String") (second 0))
-            (new Pair (first "Array") (second 1))
-            (new Pair (first "Constant-Array") (second 1))
-            (new Pair (first "Prompt") (second 2))
-            (new Pair (first "Fn") (second 0))))
+      (list (Pair "U8" 0)
+            (Pair "I32" 0)
+            (Pair "I64" 0)
+            (Pair "F32" 0)
+            (Pair "F64" 0)
+            (Pair "Bool" 0)
+            (Pair "Char" 0)
+            (Pair "Unit" 0)
+            (Pair "String" 0)
+            (Pair "Array" 1)
+            (Pair "Constant-Array" 1)
+            (Pair "Prompt" 2)
+            (Pair "Fn" 0)))
 
     ;; Unique names look like `snail.core.base:map`; diagnostics show the source
     ;; name.
@@ -512,7 +512,7 @@
 
     (define (expr-references (expr Expr)) (→ (List String))
       (reverse
-       (● (collect-references (new Pair (first (empty-table)) (second (Nil))) expr) second)))
+       (● (collect-references (Pair (empty-table) (Nil)) expr) second)))
 
     ;; Adds the names not yet seen to the found list, newest first, and to
     ;; the seen table.
@@ -525,7 +525,7 @@
            ((Pair seen names)
             (if (table-contains? seen name)
                 found
-                (new Pair (first (table-set seen name #t)) (second (Cons name names)))))))
+                (Pair (table-set seen name #t) (Cons name names))))))
         (_ (fold-left collect-references found (expr-children expr)))))
 
     ;; ---- Declared entities ----
@@ -590,7 +590,7 @@
         ((T-Rigid name)
          (if (member? name vars)
              (match (assoc-ref bindings name)
-               ((None) (Some (Cons (new Pair (first name) (second type)) bindings)))
+               ((None) (Some (Cons (Pair name type) bindings)))
                ((Some bound) (if (type=? bound type) (Some bindings) (None))))
              (if (type=? pattern type) (Some bindings) (None))))
         ((T-Con name args)
@@ -809,7 +809,7 @@
 
     (define (program-with-library (program Program) (name String) (items (List Item))) (→ Program)
       (Program-libraries-set (Program-items-set program (append items (● program items)))
-                             (Cons (new Pair (first name) (second (length items)))
+                             (Cons (Pair name (length items))
                                    (● program libraries))))
 
     ;; Divides items in program order, such as the program's own or their
@@ -822,7 +822,7 @@
           ((Cons (Pair name count) rest)
            (loop rest
                  (list-tail items count)
-                 (Cons (new Pair (first name) (second (take items count))) out)))
+                 (Cons (Pair name (take items count)) out)))
           ((Nil) (reverse out)))))
 
     ;; ---- Wire identities ----
@@ -938,9 +938,9 @@
       (let ((done (fold-left (lambda (done item)
                                (match (step (● done second) item)
                                  ((Pair value state)
-                                  (new Pair (first (Cons value (● done first))) (second state)))))
-                             (new Pair (first (Nil)) (second state)) items)))
-        (new Pair (first (reverse (● done first))) (second (● done second)))))
+                                  (Pair (Cons value (● done first)) state))))
+                             (Pair (Nil) state) items)))
+        (Pair (reverse (● done first)) (● done second))))
 
     ;; ---- Primitives ----
 
@@ -975,11 +975,9 @@
       (define (identity-fixture (label String) (field Type)) (→ (Pair Program Case))
         (let ((case (new Case (name "test:Payload") (type "test:Payload") (tag 0)
                          (fields (list (new Field (name label) (type field)))))))
-          (new Pair
-            (first (program-with-type empty-program
-                                      (new Data-Type (name "test:Payload") (params (Nil))
-                                           (cases (list case)))))
-            (second case))))
+          (Pair (program-with-type empty-program
+                                   (new Data-Type (name "test:Payload") (params (Nil))
+                                        (cases (list case)))) case)))
 
       (define (identity (fixture (Pair Program Case))) (→ I64)
         (case-type-id (● fixture first) (● fixture second)))

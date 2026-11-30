@@ -181,7 +181,7 @@
             ((or (string=? method "CONNECT") (not (string-prefix? "/" target)))
              (Err (Unsupported "request target form")))
             ((not (target? target)) (Err (Malformed "request target")))
-            (else (Ok (new Pair (first method) (second target))))))
+            (else (Ok (Pair method target)))))
 
     (define (request-headers (lines (List String))) (→ (Result (List Header) Http-Error))
       (let loop ((lines lines) (headers (Nil)))
@@ -366,7 +366,7 @@
           ((Err error) (Err error))
           ((Ok name) (match (percent-decode (substring piece (min (+ equals 1) length) length) #t)
                        ((Err error) (Err error))
-                       ((Ok value) (Ok (new Pair (first name) (second value)))))))))
+                       ((Ok value) (Ok (Pair name value))))))))
 
     ;; The URL standard's form decoding, which URLSearchParams applies: `&`
     ;; separates pairs, and empty pieces are skipped.

@@ -123,7 +123,7 @@
                ((Cons joints rest) (let ((end (+ at (length joints))))
                                      (loop rest
                                            end
-                                           (Cons (new Pair (first at) (second end)) ranges)))))))
+                                           (Cons (Pair at end) ranges)))))))
     (define (skin-id (data Data) (p Placed)) (→ I64)
       (gltf-integer (array-ref (● data nodes) (● p node)) "skin" -1))
     (define (require-attr (a (Option Attribute)) (count I64)) (→ Attribute)

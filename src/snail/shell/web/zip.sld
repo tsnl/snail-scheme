@@ -180,7 +180,7 @@
                        archive
                        root
                        (filter (lambda (entry) (not (kept? fs root entry))) entries))
-        (map (lambda (entry) (new Pair (first (● entry name)) (second (member-path root entry))))
+        (map (lambda (entry) (Pair (● entry name) (member-path root entry)))
              entries)))
 
     (define (folder? (entry Zip-Entry)) (→ Bool)

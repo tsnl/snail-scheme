@@ -70,7 +70,7 @@
       (let ((end (+ index (string-length word))))
         (if (and (<= end (array-length chars))
                  (string=? (utf32-array->string (subarray chars index end)) word))
-            (Some (new Pair (first value) (second end)))
+            (Some (Pair value end))
             (None))))
 
     ;; An optional minus and digits, then a fraction or an exponent or
@@ -81,7 +81,7 @@
         (if (any? (lambda (char) (at? chars end char)) (list #\. #\e #\E))
             (read-float chars index)
             (match (string->i64 (utf32-array->string (subarray chars index end)))
-              ((Some number) (Some (new Pair (first (Json-Integer number)) (second end))))
+              ((Some number) (Some (Pair (Json-Integer number) end)))
               ((None) (None))))))
 
     ;; The digits as one integer, with the fraction's length and the
@@ -98,9 +98,7 @@
         (match exponent
           ((Some (Pair power end))
            (let ((magnitude (scaled (i64->f64 (● fraction digits)) (+ (● fraction scale) power))))
-             (Some (new Pair
-                     (first (Json-Number (if negative (- 0.0 magnitude) magnitude)))
-                     (second end)))))
+             (Some (Pair (Json-Number (if negative (- 0.0 magnitude) magnitude)) end))))
           ((None) (None)))))
 
     (record Decimal
@@ -132,9 +130,9 @@
                             (+ index 1)))
                  (end (digits-end chars start)))
             (match (string->i64 (utf32-array->string (subarray chars start end)))
-              ((Some power) (Some (new Pair (first (* sign power)) (second end))))
+              ((Some power) (Some (Pair (* sign power) end)))
               ((None) (None))))
-          (Some (new Pair (first 0) (second index)))))
+          (Some (Pair 0 index))))
 
     ;; `value` times ten to `power`. Powers of ten up to 10^22 are exact
     ;; doubles, so a number of up to 15 digits and such a power is one
@@ -159,13 +157,13 @@
     (define (read-items (chars (Array Char)) (index I64) (items (List Json)))
       (→ (Option (Pair Json I64)))
       (if (and (null? items) (at? chars index #\]))
-          (Some (new Pair (first (Json-Array (Nil))) (second (+ index 1))))
+          (Some (Pair (Json-Array (Nil)) (+ index 1)))
           (match (read-value chars index)
             ((Some (Pair item end))
              (let ((next (skip-space chars end)) (items (Cons item items)))
                (cond ((at? chars next #\,) (read-items chars (skip-space chars (+ next 1)) items))
                      ((at? chars next #\])
-                      (Some (new Pair (first (Json-Array (reverse items))) (second (+ next 1)))))
+                      (Some (Pair (Json-Array (reverse items)) (+ next 1))))
                      (else (None)))))
             ((None) (None)))))
 
@@ -174,14 +172,14 @@
     (define (read-members (chars (Array Char)) (index I64) (members (List (Pair String Json))))
       (→ (Option (Pair Json I64)))
       (if (and (null? members) (at? chars index #\}))
-          (Some (new Pair (first (Json-Object (Nil))) (second (+ index 1))))
+          (Some (Pair (Json-Object (Nil)) (+ index 1)))
           (match (read-member chars index)
             ((Some (Pair member end))
              (let ((next (skip-space chars end)) (members (Cons member members)))
                (cond
                 ((at? chars next #\,) (read-members chars (skip-space chars (+ next 1)) members))
                 ((at? chars next #\})
-                 (Some (new Pair (first (Json-Object (reverse members))) (second (+ next 1)))))
+                 (Some (Pair (Json-Object (reverse members)) (+ next 1))))
                 (else (None)))))
             ((None) (None)))))
 
@@ -196,7 +194,7 @@
                       (read-value chars (skip-space chars (+ colon 1)))
                       (None))
              ((Some (Pair value after))
-              (Some (new Pair (first (new Pair (first name) (second value))) (second after))))
+              (Some (Pair (Pair name value) after)))
              ((None) (None)))))
         ((None) (None))))
 
@@ -204,7 +202,7 @@
 
     (define (read-string-value (chars (Array Char)) (index I64)) (→ (Option (Pair Json I64)))
       (match (read-string chars index (Nil))
-        ((Some (Pair text end)) (Some (new Pair (first (Json-String text)) (second end))))
+        ((Some (Pair text end)) (Some (Pair (Json-String text) end)))
         ((None) (None))))
 
     ;; A string's text after its opening quote, and the index after its
@@ -214,7 +212,7 @@
     (define (read-string (chars (Array Char)) (index I64) (text (List Char)))
       (→ (Option (Pair String I64)))
       (cond ((at? chars index #\")
-             (Some (new Pair (first (list->string (reverse text))) (second (+ index 1)))))
+             (Some (Pair (list->string (reverse text)) (+ index 1))))
             ((at? chars index #\\)
              (match (read-escape chars (+ index 1))
                ((Some (Pair char next)) (read-string chars next (Cons char text)))
@@ -224,14 +222,14 @@
             (else (None))))
 
     (define short-escapes (→ (List (Pair Char Char)))
-      (list (new Pair (first #\") (second #\"))
-            (new Pair (first #\\) (second #\\))
-            (new Pair (first #\/) (second #\/))
-            (new Pair (first #\b) (second (integer->char 8)))
-            (new Pair (first #\f) (second (integer->char 12)))
-            (new Pair (first #\n) (second #\newline))
-            (new Pair (first #\r) (second (integer->char 13)))
-            (new Pair (first #\t) (second #\tab))))
+      (list (Pair #\" #\")
+            (Pair #\\ #\\)
+            (Pair #\/ #\/)
+            (Pair #\b (integer->char 8))
+            (Pair #\f (integer->char 12))
+            (Pair #\n #\newline)
+            (Pair #\r (integer->char 13))
+            (Pair #\t #\tab)))
 
     ;; The character an escape names, after its backslash.
 
@@ -241,7 +239,7 @@
           (match (if (< index (array-length chars))
                      (assoc-ref short-escapes (array-ref chars index))
                      (None))
-            ((Some char) (Some (new Pair (first char) (second (+ index 1)))))
+            ((Some char) (Some (Pair char (+ index 1))))
             ((None) (None)))))
 
     ;; Four hex digits after `\u`; a high surrogate that an escaped low one
@@ -253,10 +251,8 @@
          (match (low-surrogate chars (+ index 4) code)
            ((Some low)
             (Some
-             (new Pair
-               (first (i32->char (+ (+ 65536 (* (- code 55296) 1024)) (- low 56320))))
-               (second (+ index 10)))))
-           ((None) (Some (new Pair (first (i32->char code)) (second (+ index 4)))))))
+             (Pair (i32->char (+ (+ 65536 (* (- code 55296) 1024)) (- low 56320))) (+ index 10))))
+           ((None) (Some (Pair (i32->char code) (+ index 4))))))
         ((None) (None))))
 
     ;; The low surrogate escaped at `index`, when `high` is a high one.
@@ -273,10 +269,9 @@
 
     (define (hex-value (chars (Array Char)) (index I64)) (→ (Option I32))
       (fold-left (lambda (value offset)
-                   (match (new Pair (first value)
-                               (second (if (< (+ index offset) (array-length chars))
-                                           (hex-digit (array-ref chars (+ index offset)))
-                                           (None))))
+                   (match (Pair value (if (< (+ index offset) (array-length chars))
+                                          (hex-digit (array-ref chars (+ index offset)))
+                                          (None)))
                      ((Pair (Some total) (Some digit)) (Some (+ (* total 16) digit)))
                      (_ (None))))
                  (ann (Some 0) (Option I32)) (iota 4)))

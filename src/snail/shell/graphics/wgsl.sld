@@ -6,7 +6,7 @@
 ;;   (generate-library (apps quad shaders)
 ;;     (import (snail core base) (snail shell graphics wgsl))
 ;;     (shader-library (list "apps" "quad" "shaders")
-;;                     (list (new Pair (first "quad") (second (link-file "quad.wgsl.scm"))))))
+;;                     (list (Pair "quad" (link-file "quad.wgsl.scm")))))
 ;;
 ;; Struct declarations of a record deriving Pod come from its Shape at run
 ;; time, prepended with `declarations`, so a shader names those structs
@@ -137,10 +137,8 @@
           ((Cons name (Cons (Form params _) rest))
            (let ((result (match rest
                            ((Cons (Form (Cons (Ident "->" _ _) result) _) body)
-                            (new Pair
-                              (first (string-append " -> " (attributed result loc)))
-                              (second body)))
-                           (body (new Pair (first "") (second body))))))
+                            (Pair (string-append " -> " (attributed result loc)) body))
+                           (body (Pair "" body)))))
              (string-append (● split first)
                             "fn "
                             (identifier name)
@@ -163,10 +161,9 @@
         ((Cons (Form (Cons (Ident name _ _) arguments) _) rest)
          (if (and (> (string-length name) 1) (string-prefix? "@" name))
              (let ((more (attributes rest)))
-               (new Pair (first (string-append (attribute name arguments) " " (● more first)))
-                    (second (● more second))))
-             (new Pair (first "") (second items))))
-        (_ (new Pair (first "") (second items)))))
+               (Pair (string-append (attribute name arguments) " " (● more first)) (● more second)))
+             (Pair "" items)))
+        (_ (Pair "" items))))
 
     (define (attribute (name String) (arguments (List Source-syntax))) (→ String)
       (if (null? arguments)

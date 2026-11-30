@@ -63,17 +63,15 @@
       (→ (Table (Array F64)))
       (fold-left (lambda (table pair) (table-set table (● pair first) (● pair second)))
                  (empty-table)
-                 (list (new Pair (first "x") (second (wave (* 64 48) 2.0)))
-                       (new Pair (first "w") (second (wave (* 48 8) 0.5)))
-                       (new Pair (first "big") (second (wave 20000 1.0)))
-                       (new Pair (first "rows") (second (labels 100 64)))
-                       (new Pair (first "packed") (second (packed (* 40 6))))
-                       (new Pair
-                         (first "keys")
-                         (second (array-generate 3000
-                                                 (lambda (i)
-                                                   (i64->f64
-                                                    (remainder (* i 2654435761) 65536)))))))))
+                 (list (Pair "x" (wave (* 64 48) 2.0))
+                       (Pair "w" (wave (* 48 8) 0.5))
+                       (Pair "big" (wave 20000 1.0))
+                       (Pair "rows" (labels 100 64))
+                       (Pair "packed" (packed (* 40 6)))
+                       (Pair "keys" (array-generate 3000
+                                                    (lambda (i)
+                                                      (i64->f64
+                                                       (remainder (* i 2654435761) 65536))))))))
 
     (define (params) (→ (List View))
       (list (param "x" (list 64 48) (Float))
@@ -189,7 +187,7 @@
                           (expected (List (Array F64)))
                           (k I64))
       (→ String)
-      (match (new Pair (first roots) (second expected))
+      (match (Pair roots expected)
         ((Pair (Cons root more) (Cons want rest))
          (let* ((got (bytes->values (read-sink gpu program k) (etype-of root)))
                 (bad (find (lambda (i)
@@ -233,8 +231,8 @@
       (let* ((a (param "a" (list 2 2) (Signed)))
              (b (param "b" (list 2 2) (Signed)))
              (program (lower gpu "swap" (list a)
-                             (list (new Pair (first a) (second (transpose b)))
-                                   (new Pair (first b) (second a))))))
+                             (list (Pair a (transpose b))
+                                   (Pair b a)))))
         (write-param gpu program "a" (values->bytes (list->array (list 1.0 2.0 3.0 4.0)) (Signed)))
         (write-param gpu program "b" (values->bytes (list->array (list 5.0 6.0 7.0 8.0)) (Signed)))
         (run-program gpu program)
@@ -250,7 +248,7 @@
       (let* ((a (param "a" (Nil) (Signed)))
              (program (lower gpu "assign" (Nil)
                              (list
-                              (new Pair (first a) (second (fill 9.0 (Nil) (Signed))))))))
+                              (Pair a (fill 9.0 (Nil) (Signed)))))))
         (run-program gpu program)
         (let ((report (signed-words (read-param gpu program "a"))))
           (release-program gpu program)
@@ -270,7 +268,7 @@
              (program (lower-with gpu "bound"
                                   (list (+ a a))
                                   (list
-                                   (new Pair (first a) (second (+ a (fill 1.0 (list 4) (Signed))))))
+                                   (Pair a (+ a (fill 1.0 (list 4) (Signed)))))
                                   given))
              (encoder ((● gpu create-command-encoder)))
              (pass ((● gpu begin-compute-pass) encoder)))

@@ -16,9 +16,7 @@
   (constant "input" shape (Float) (values->bytes (list->array xs) (Float))))
 
 (define (named (name String) (v View)) (→ (Pair String View))
-  (new Pair
-    (first (string-append name "[" (string-join (map show (shape-of v)) ",") "]"))
-    (second v)))
+  (Pair (string-append name "[" (string-join (map show (shape-of v)) ",") "]") v))
 
 (define (dx (loss View) (x View)) (→ View) (list-ref (grad (sum-all loss) (list x)) 0))
 
@@ -192,7 +190,7 @@
          (us (updates))
          (program (if (member? "fused" mode)
                       (fuse-program (map (lambda (r) (● r second)) rs) us)
-                      (new Pair (first (map (lambda (r) (● r second)) rs)) (second us))))
+                      (Pair (map (lambda (r) (● r second)) rs) us)))
          (roots (zip (map (lambda (r) (● r first)) rs) (● program first))))
     (if (member? "gpu" mode)
         (let ((gpu (host-gpu host)))

@@ -48,9 +48,7 @@
              ((Some at)
               (let ((width (digits bytes at 0)))
                 (if (= (byte-at bytes (● width second)) 10)
-                    (Some (new Pair
-                            (first (new Pair (first (● height first)) (second (● width first))))
-                            (second (+ 1 (● width second)))))
+                    (Some (Pair (Pair (● height first) (● width first)) (+ 1 (● width second))))
                     (None))))
              ((None) (None)))))
         ((None) (None))))
@@ -71,7 +69,7 @@
       (let ((byte (byte-at bytes at)))
         (if (and (>= byte 48) (<= byte 57))
             (digits bytes (+ at 1) (+ (* value 10) (- byte 48)))
-            (new Pair (first value) (second at)))))
+            (Pair value at))))
 
     ;; Each row's start, found by stepping over its runs: four channels,
     ;; each `width` pixels of runs.

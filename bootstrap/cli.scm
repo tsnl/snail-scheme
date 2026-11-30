@@ -94,11 +94,9 @@
   (match arguments
     ((Cons "--target" (Cons name rest)) (build-flags rest (Some (platform-named name)) mode))
     ((Cons "--release" rest) (build-flags rest platform (Release)))
-    (_ (new Pair
-         (first (match platform
-                  ((Some platform) (Some (new Build-Flags (platform platform) (mode mode))))
-                  ((None) (None))))
-         (second arguments)))))
+    (_ (Pair (match platform
+               ((Some platform) (Some (new Build-Flags (platform platform) (mode mode))))
+               ((None) (None))) arguments))))
 
 (define (platform-named (name String)) (→ Platform)
   (cond ((string=? name "node") (Node))

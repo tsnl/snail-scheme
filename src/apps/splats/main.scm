@@ -61,7 +61,7 @@
                    (shown Shown)
                    (fly Fly))
   (→ Unit)
-  (let loop ((shown shown) (fly fly) (timing (new Pair (first 0) (second 0))))
+  (let loop ((shown shown) (fly fly) (timing (Pair 0 0)))
     (match (next-event events)
       ((Frame-Event elapsed)
        (let* ((canvas ((● gpu current-texture)))
@@ -74,7 +74,7 @@
              (submit-frame gpu shown canvas fly))
          ((● gpu work-done))
          ((● events report-ready))
-         (loop shown fly (if due (new Pair (first 0) (second 0)) timing))))
+         (loop shown fly (if due (Pair 0 0) timing))))
       ((Input-Event (Key-Down 111 _))
        ((● picker open-picker) (Some-Files))
        (loop shown fly timing))
@@ -180,7 +180,7 @@
 
 ;; Frames and milliseconds since the last report.
 (define (counted (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
-  (new Pair (first (+ 1 (● timing first))) (second (+ elapsed (● timing second)))))
+  (Pair (+ 1 (● timing first)) (+ elapsed (● timing second))))
 
 ;; Every two seconds, the frames and milliseconds since the last report,
 ;; and, where the device has timestamps, this frame's two passes' times
@@ -254,16 +254,14 @@
      (let ((turn (upright (poses-up (● scene poses))))
            (splats (standing gpu (● scene cloud) 1 (● info format))))
        (write-transforms gpu splats (list (pose turn 0.0 0.0 0.0)))
-       (new Pair
-         (first (new Shown
-                  (splats splats)
-                  (turned (None))
-                  (tiled (● shown tiled))
-                  (view (None))))
-         (second (start-of scene turn)))))
+       (Pair (new Shown
+               (splats splats)
+               (turned (None))
+               (tiled (● shown tiled))
+               (view (None))) (start-of scene turn))))
     ((Err why)
      (say dom out why)
-     (new Pair (first shown) (second fly)))))
+     (Pair shown fly))))
 
 ;; What the page says beside the view, and the console with it.
 (define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
@@ -385,7 +383,7 @@
                   (view (None))))
          (over-rings (fly-over (list -2.5 -1.0 -2.5) (list 2.5 1.0 2.5))))
     (match (match (query-files ((● fetch page-address)))
-             ((Nil) (new Pair (first rings) (second over-rings)))
+             ((Nil) (Pair rings over-rings))
              (files (opened dom fetch out gpu info rings over-rings files)))
       ((Pair shown fly) (view-loop events dom picker fetch out gpu info shown fly))))
   (unit))

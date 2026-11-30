@@ -174,9 +174,7 @@
       (let* ((low (lambda (key)
                     (if (= bits 32) key (i64->f64 (remainder (f64->i64 key) (expt-i 2 bits))))))
              (pair-at (lambda (i)
-                        (new Pair
-                          (first (element ports keys (list i)))
-                          (second (element ports values (list i))))))
+                        (Pair (element ports keys (list i)) (element ports values (list i)))))
              (all (iota (element-count keys)))
              (pairs (append (list-sort (lambda (a b) (< (low (● a first)) (low (● b first))))
                                        (map pair-at (take all count)))
@@ -215,12 +213,11 @@
 
     (define (scanned (ports (Table (Array F64))) (a View)) (→ (Array F64))
       (list->array (reverse (● (fold-left (lambda (state i)
-                                            (new Pair
-                                              (first (Cons (● state second) (● state first)))
-                                              (second (rounded (Unsigned)
-                                                               (+ (● state second)
-                                                                  (element ports a (list i)))))))
-                                          (new Pair (first (Nil)) (second 0.0))
+                                            (Pair (Cons (● state second) (● state first))
+                                                  (rounded (Unsigned)
+                                                           (+ (● state second)
+                                                              (element ports a (list i))))))
+                                          (Pair (Nil) 0.0)
                                           (iota (element-count a)))
                                first))))
 

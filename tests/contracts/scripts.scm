@@ -182,7 +182,7 @@
 ;; ---- Helpers ----
 
 (define (field (name String) (value Json)) (→ (Pair String Json))
-  (new Pair (first name) (second value)))
+  (Pair name value))
 
 (define (member-of (json Json) (name String)) (→ Json)
   (match json

@@ -38,12 +38,12 @@
                        (give played
                              (Build (Turret) (offset world (● d first) (● d second)) #f)))
                      played
-                     (list (new Pair (first -2) (second 0))
-                           (new Pair (first 0) (second 2))
-                           (new Pair (first 2) (second 0))
-                           (new Pair (first 0) (second -2))
-                           (new Pair (first -2) (second 2))
-                           (new Pair (first 2) (second -2))))
+                     (list (Pair -2 0)
+                           (Pair 0 2)
+                           (Pair 2 0)
+                           (Pair 0 -2)
+                           (Pair -2 2)
+                           (Pair 2 -2)))
           (Upgrade (offset world 0 0)))))
 
 (define (play (played Played) (rounds I64)) (→ Played)

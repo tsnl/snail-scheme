@@ -8,7 +8,7 @@
   (● resource value))
 (define (alias (resource Resource)) (→ Resource) resource)
 (define (duplicate (resource Resource)) (→ (Pair Resource Resource))
-  (new Pair (first resource) (second resource)))
+  (Pair resource resource))
 (define (pair-value (resources (Pair Resource Resource))) (→ I64)
   (+ (● resources first value) (● resources second value)))
 (define (combine (a Resource) (b Resource)) (→ I64)

@@ -5,12 +5,6 @@
                    (snail shell graphics wgsl))
                   (lambda ((resources Resources))
                     (shader-library resources (list "snail" "shell" "graphics" "forward" "shaders")
-                                    (list (new Pair
-                                            (first "forward-shader")
-                                            (second (link-file "material.wgsl.scm")))
-                                          (new Pair
-                                            (first "unpack-shader")
-                                            (second (link-file "unpack.wgsl.scm")))
-                                          (new Pair
-                                            (first "water-shader")
-                                            (second (link-file "water.wgsl.scm")))))))
+                                    (list (Pair "forward-shader" (link-file "material.wgsl.scm"))
+                                          (Pair "unpack-shader" (link-file "unpack.wgsl.scm"))
+                                          (Pair "water-shader" (link-file "water.wgsl.scm"))))))

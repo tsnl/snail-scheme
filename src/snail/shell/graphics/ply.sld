@@ -127,8 +127,8 @@
          (cond ((and (begins? line (list "property" "float")) (= (length line) 3))
                 (property-names count rest (Cons (list-ref line 2) names)))
                ((begins? line (list "property")) (Err "ply: every vertex property must be a float"))
-               (else (Ok (new Pair (first count) (second (reverse names)))))))
-        ((Nil) (Ok (new Pair (first count) (second (reverse names)))))))
+               (else (Ok (Pair count (reverse names))))))
+        ((Nil) (Ok (Pair count (reverse names))))))
 
     ;; Where each property this reader uses sits among the names.
 

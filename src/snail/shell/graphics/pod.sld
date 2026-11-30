@@ -164,7 +164,7 @@
     ;; A derived field: its label and the layout of its type.
 
     (define (field-layout (name String) (shape (Shape F))) (→ (Pair String Layout)) (∀ (F))
-      (new Pair (first name) (second (● shape layout))))
+      (Pair name (● shape layout)))
 
     ;; Each field at the next multiple of its alignment.
 

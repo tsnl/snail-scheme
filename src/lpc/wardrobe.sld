@@ -80,7 +80,7 @@
         ((None) (Some (Nil)))))
 
     (define (same-slot? (a Slot) (b Slot)) (→ Bool)
-      (match (new Pair (first a) (second b))
+      (match (Pair a b)
         ((Pair (Torso) (Torso)) #t)
         ((Pair (Legs) (Legs)) #t)
         ((Pair (Feet) (Feet)) #t)

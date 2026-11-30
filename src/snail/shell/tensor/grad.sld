@@ -221,7 +221,7 @@
         (if (and (> size 0)
                  (<= (+ start size) (list-ref shape axis))
                  (same-addresses? (without-ones run) (without-ones a)))
-            (Some (new Pair (first start) (second size)))
+            (Some (Pair start size))
             (None))))
 
     (define (run-shape (shape (List I64)) (axis I64) (size I64)) (→ (List I64))
@@ -262,14 +262,12 @@
       (let* ((etype (etype-of (● (list-ref runs 0) g)))
              (gap (lambda (size) (fill 0.0 (run-shape shape axis size) etype)))
              (end (fold-left (lambda (state run)
-                               (new Pair
-                                 (first (Cons (● run g)
-                                              (if (> (● run start) (● state second))
-                                                  (Cons (gap (- (● run start) (● state second)))
-                                                        (● state first))
-                                                  (● state first))))
-                                 (second (+ (● run start) (● run size)))))
-                             (new Pair (first (Nil)) (second 0))
+                               (Pair (Cons (● run g)
+                                           (if (> (● run start) (● state second))
+                                               (Cons (gap (- (● run start) (● state second)))
+                                                     (● state first))
+                                               (● state first))) (+ (● run start) (● run size))))
+                             (Pair (Nil) 0)
                              runs))
              (pieces (if (< (● end second) (list-ref shape axis))
                          (Cons (gap (- (list-ref shape axis) (● end second))) (● end first))
@@ -367,11 +365,9 @@
     (define (concat-adjoints (args (List View)) (axis I64) (g View)) (→ (List (Option View)))
       (reverse (● (fold-left (lambda (state a)
                                (let ((size (list-ref (shape-of a) axis)))
-                                 (new Pair
-                                   (first (Cons (Some (narrow g axis (● state second) size))
-                                                (● state first)))
-                                   (second (+ (● state second) size)))))
-                             (new Pair (first (Nil)) (second 0))
+                                 (Pair (Cons (Some (narrow g axis (● state second) size))
+                                             (● state first)) (+ (● state second) size))))
+                             (Pair (Nil) 0)
                              args)
                   first)))
 
@@ -551,16 +547,14 @@
       (let ((axis (- (rank g) 1)))
         (reverse (● (fold-left (lambda (state o)
                                  (let ((size (product (expr-tile o))) (at (● state second)))
-                                   (new Pair
-                                     (first (Cons (match o
-                                                    ((Literal _ _) (None))
-                                                    (_ (Some (shaped (narrow g axis at size)
-                                                                     (append
-                                                                      (take (shape-of g) axis)
-                                                                      (expr-tile o))))))
-                                                  (● state first)))
-                                     (second (+ at size)))))
-                               (new Pair (first (Nil)) (second 0))
+                                   (Pair (Cons (match o
+                                                 ((Literal _ _) (None))
+                                                 (_ (Some (shaped (narrow g axis at size)
+                                                                  (append
+                                                                   (take (shape-of g) axis)
+                                                                   (expr-tile o))))))
+                                               (● state first)) (+ at size))))
+                               (Pair (Nil) 0)
                                operands)
                     first))))
 
@@ -860,17 +854,15 @@
       (reverse
        (● (fold-left (lambda (state o)
                        (let ((size (product (expr-tile o))) (at (● state second)))
-                         (new Pair
-                           (first (Cons (match o
-                                          ((Literal _ _) (None))
-                                          (_ (Some
-                                              (Apply (Pick (map (lambda (j) (+ at j)) (iota size)))
-                                                     (list g)
-                                                     (expr-etype g)
-                                                     (expr-tile o)))))
-                                        (● state first)))
-                           (second (+ at size)))))
-                     (new Pair (first (Nil)) (second 0))
+                         (Pair (Cons (match o
+                                       ((Literal _ _) (None))
+                                       (_ (Some
+                                           (Apply (Pick (map (lambda (j) (+ at j)) (iota size)))
+                                                  (list g)
+                                                  (expr-etype g)
+                                                  (expr-tile o)))))
+                                     (● state first)) (+ at size))))
+                     (Pair (Nil) 0)
                      operands)
           first)))
 

@@ -72,24 +72,22 @@
              (r (normalized (cross forward sky)))
              (u (cross r forward))
              (f forward))
-        (new Pair
-          (first (list (list-ref r 0) (list-ref u 0) (negate (list-ref f 0)) 0.0
-                       (list-ref r 1) (list-ref u 1) (negate (list-ref f 1)) 0.0
-                       (list-ref r 2) (list-ref u 2) (negate (list-ref f 2)) 0.0
-                       (negate (dot r eye)) (negate (dot u eye)) (dot f eye) 1.0))
-          (second (list (list-ref r 0) (list-ref r 1) (list-ref r 2) 0.0
-                        (list-ref u 0) (list-ref u 1) (list-ref u 2) 0.0
-                        (negate (list-ref f 0)) (negate (list-ref f 1)) (negate (list-ref f 2)) 0.0
-                        (list-ref eye 0) (list-ref eye 1) (list-ref eye 2) 1.0)))))
+        (Pair (list (list-ref r 0) (list-ref u 0) (negate (list-ref f 0)) 0.0
+                    (list-ref r 1) (list-ref u 1) (negate (list-ref f 1)) 0.0
+                    (list-ref r 2) (list-ref u 2) (negate (list-ref f 2)) 0.0
+                    (negate (dot r eye)) (negate (dot u eye)) (dot f eye) 1.0)
+              (list (list-ref r 0) (list-ref r 1) (list-ref r 2) 0.0
+                    (list-ref u 0) (list-ref u 1) (list-ref u 2) 0.0
+                    (negate (list-ref f 0)) (negate (list-ref f 1)) (negate (list-ref f 2)) 0.0
+                    (list-ref eye 0) (list-ref eye 1) (list-ref eye 2) 1.0))))
 
     (define (perspective (fov F64) (aspect F64) (near F64) (far F64))
       (→ (Pair (List F64) (List F64)))
       (unless (and (> near 0.0) (> far near)) (panic "perspective needs 0 < near < far"))
       (let* ((f (/ 1.0 (tan (/ fov 2.0)))) (a (/ far (- near far))) (b (* near a)))
-        (new Pair
-          (first (list (/ f aspect) 0.0 0.0 0.0 0.0 f 0.0 0.0 0.0 0.0 a -1.0 0.0 0.0 b 0.0))
-          (second (list (/ aspect f) 0.0 0.0 0.0 0.0 (/ 1.0 f) 0.0 0.0 0.0 0.0 0.0 (/ 1.0 b)
-                        0.0 0.0 -1.0 (/ a b))))))
+        (Pair (list (/ f aspect) 0.0 0.0 0.0 0.0 f 0.0 0.0 0.0 0.0 a -1.0 0.0 0.0 b 0.0)
+              (list (/ aspect f) 0.0 0.0 0.0 0.0 (/ 1.0 f) 0.0 0.0 0.0 0.0 0.0 (/ 1.0 b)
+                    0.0 0.0 -1.0 (/ a b)))))
 
     ;; The projection and its inverse; depth runs from 0 at the near plane
     ;; to 1 at the far one, as WebGPU expects. A parallel lens sees from a
@@ -104,24 +102,23 @@
                 (x (/ y aspect))
                 (near (negate distance))
                 (z (/ 1.0 (- near (* distance 4.0)))))
-           (new Pair
-             (first (list x 0.0 0.0 0.0 0.0 y 0.0 0.0 0.0 0.0 z 0.0 0.0 0.0 (* near z) 1.0))
-             (second (list (/ 1.0 x)
-                           0.0
-                           0.0
-                           0.0
-                           0.0
-                           (/ 1.0 y)
-                           0.0
-                           0.0
-                           0.0
-                           0.0
-                           (/ 1.0 z)
-                           0.0
-                           0.0
-                           0.0
-                           (negate near)
-                           1.0)))))))
+           (Pair (list x 0.0 0.0 0.0 0.0 y 0.0 0.0 0.0 0.0 z 0.0 0.0 0.0 (* near z) 1.0)
+                 (list (/ 1.0 x)
+                       0.0
+                       0.0
+                       0.0
+                       0.0
+                       (/ 1.0 y)
+                       0.0
+                       0.0
+                       0.0
+                       0.0
+                       (/ 1.0 z)
+                       0.0
+                       0.0
+                       0.0
+                       (negate near)
+                       1.0))))))
 
     (define (multiply (a (List F64)) (b (List F64))) (→ (List F64))
       (map (lambda (index)

@@ -58,14 +58,13 @@
 
     ;; Path P gives `(Some (new Source (key KEY) (bytes image-I)))`.
     (define (art-entry (first-key I32) (index I64) (path String)) (→ (Pair String Syntax))
-      (new Pair (first path)
-           (second (form "Some"
-                         (list (form "new"
-                                     (list (Symbol-Syntax "Source")
-                                           (form "key"
-                                                 (list (Integer-Syntax (+ (i32->i64 first-key)
-                                                                          index))))
-                                           (form "bytes" (list (image-name index))))))))))
+      (Pair path (form "Some"
+                       (list (form "new"
+                                   (list (Symbol-Syntax "Source")
+                                         (form "key"
+                                               (list (Integer-Syntax (+ (i32->i64 first-key)
+                                                                        index))))
+                                         (form "bytes" (list (image-name index)))))))))
 
     (define (image-name (index I64)) (→ Syntax)
       (Symbol-Syntax (string-append "image-" (show index))))
@@ -98,10 +97,9 @@
 
     ;; Ramp K gives `(list C ...)`.
     (define (ramp-entry (ramp (Pair String (List I32)))) (→ (Pair String Syntax))
-      (new Pair (first (● ramp first))
-           (second (form "list"
-                         (map (lambda (color) (Integer-Syntax (i32->i64 color)))
-                              (● ramp second))))))
+      (Pair (● ramp first) (form "list"
+                                 (map (lambda (color) (Integer-Syntax (i32->i64 color)))
+                                      (● ramp second)))))
 
     ;; The quoted strings of the file in order: each key is followed by its
     ;; colors, so a string that is not a color starts the next ramp.
@@ -112,10 +110,10 @@
                       ((Some color) (match ramps
                                       ((Cons (Pair key colors) rest)
                                        (Cons
-                                        (new Pair (first key) (second (append colors (list color))))
+                                        (Pair key (append colors (list color)))
                                         rest))
                                       ((Nil) ramps)))
-                      ((None) (Cons (new Pair (first word) (second (Nil))) ramps))))
+                      ((None) (Cons (Pair word (Nil)) ramps))))
                   (Nil)
                   (quoted-strings text))))
 

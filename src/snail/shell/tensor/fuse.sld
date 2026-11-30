@@ -88,11 +88,9 @@
       (→ (Pair (List View) (List (Pair View View))))
       (let ((fused (fused-with (append sinks (map (lambda (u) (● u second)) updates))
                                (update-targets updates))))
-        (new Pair
-          (first (take fused (length sinks)))
-          (second
-           (map (lambda (pair) (new Pair (first (● pair first first)) (second (● pair second))))
-                (zip updates (list-drop fused (length sinks))))))))
+        (Pair (take fused (length sinks))
+              (map (lambda (pair) (Pair (● pair first first) (● pair second)))
+                   (zip updates (list-drop fused (length sinks)))))))
 
     (define (fused-with (roots (List View)) (targets (Table Node))) (→ (List View))
       (let* ((order (toposort roots))
@@ -524,7 +522,7 @@
       (let ((args (● v node args)) (shape (● (port-of (● v node) (● v port)) shape)))
         (if (untiled? inner)
             (match (seen-all args (lambda (a) (seen-through (● a accessor) (● v accessor) shape)))
-              ((Some views) (Some (new Pair (first (lifted inner tile)) (second views))))
+              ((Some views) (Some (Pair (lifted inner tile) views)))
               ((None) (None)))
             (let ((lead (take shape (- (length shape) (length (expr-tile inner))))))
               (match (tile-view (● v accessor) (product (expr-tile inner)) tile)
@@ -532,7 +530,7 @@
                  (match (seen-all args
                                   (lambda (a) (seen-leading (● a accessor) (● split first) lead)))
                    ((Some views)
-                    (Some (new Pair (first (picked inner (● split second) tile)) (second views))))
+                    (Some (Pair (picked inner (● split second) tile) views)))
                    ((None) (None))))
                 ((None) (None)))))))
 
@@ -575,12 +573,10 @@
                               (tile-indices tile))))
             (if (and (every? (lambda (p) (= (remainder p size) 0)) steps)
                      (every? (lambda (p) (< p size)) places))
-                (Some (new Pair
-                        (first (new Accessor
-                                 (offset (quotient (● a offset) size))
-                                 (shape (take (● a shape) lead))
-                                 (pitch (map (lambda (p) (quotient p size)) steps))))
-                        (second places)))
+                (Some (Pair (new Accessor
+                              (offset (quotient (● a offset) size))
+                              (shape (take (● a shape) lead))
+                              (pitch (map (lambda (p) (quotient p size)) steps))) places))
                 (None)))))
 
     ;; An argument a producer of tiles reads through `inner`, at `lead`
@@ -804,10 +800,8 @@
         ((Apply op operands _ tile)
          (let ((inner (fold-left (lambda (state o)
                                    (let ((next (expression-name o (● state first))))
-                                     (new Pair
-                                       (first (● next first))
-                                       (second (Cons (● next second) (● state second))))))
-                                 (new Pair (first names) (second (Nil)))
+                                     (Pair (● next first) (Cons (● next second) (● state second)))))
+                                 (Pair names (Nil))
                                  operands)))
            (named-once (● inner first)
                        (string-append (op-text op)
@@ -822,13 +816,11 @@
 
     (define (named-once (names Names) (text String)) (→ (Pair Names String))
       (match (table-ref (● names numbers) text)
-        ((Some number) (new Pair (first names) (second (string-append "#" (show number)))))
+        ((Some number) (Pair names (string-append "#" (show number))))
         ((None)
-         (new Pair
-           (first (new Names
-                    (numbers (table-set (● names numbers) text (● names count)))
-                    (count (+ (● names count) 1))))
-           (second (string-append "#" (show (● names count))))))))
+         (Pair (new Names
+                 (numbers (table-set (● names numbers) text (● names count)))
+                 (count (+ (● names count) 1))) (string-append "#" (show (● names count)))))))
 
     (define (buffer-count (args (List View))) (→ I64)
       (length
@@ -848,15 +840,13 @@
               (fold-left (lambda (t pair) (table-set t (view-key (● pair second)) (● pair first)))
                          (empty-table)
                          (zip (iota (length order)) order))))
-        (new Pair
-          (first (map (lambda (body)
-                        (map-loads body
-                                   (lambda (k etype tile)
-                                     (match (table-ref index (view-key (list-ref args k)))
-                                       ((Some j) (Load j etype tile))
-                                       ((None) (panic "fuse: a load of no argument"))))))
-                      bodies))
-          (second order))))
+        (Pair (map (lambda (body)
+                     (map-loads body
+                                (lambda (k etype tile)
+                                  (match (table-ref index (view-key (list-ref args k)))
+                                    ((Some j) (Load j etype tile))
+                                    ((None) (panic "fuse: a load of no argument"))))))
+                   bodies) order)))
 
     ;; The views a body loads, each once, in the order it first loads them.
     (define (first-loads (e Expr) (args (List View)) (seen (List View))) (→ (List View))

@@ -39,7 +39,7 @@
                       (append current (list "01")) (append old (list "-1"))
                       (append current (list "one"))
                       (list "store" "chunks" "25000001" "aa" digest "1")))
-         (files (map (lambda (p) (new Pair (first (string-join p "/")) (second (text)))) paths))
+         (files (map (lambda (p) (Pair (string-join p "/") (text))) paths))
          (serve (static-resource-service resources files)))
     (result-for-each (lambda (p)
                        (match (serve "GET" p)

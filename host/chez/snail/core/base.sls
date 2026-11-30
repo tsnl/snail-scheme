@@ -211,7 +211,7 @@
     (let loop ((as as) (bs bs) (out '()))
       (if (or (null? as) (null? bs))
           (reverse out)
-          (loop (cdr as) (cdr bs) (cons (new Pair (first (car as)) (second (car bs))) out)))))
+          (loop (cdr as) (cdr bs) (cons (Pair (car as) (car bs)) out)))))
 
   (define (map-indexed f items)
     (let loop ((items items) (index 0) (out '()))

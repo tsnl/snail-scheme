@@ -111,8 +111,8 @@
       (→ Unit)
       (∀ (S))
       (let ((booted (match (load-save storage)
-                      ((Some bytes) (new Pair (first (decode bytes)) (second 1)))
-                      ((None) (new Pair (first (initialize)) (second 2))))))
+                      ((Some bytes) (Pair (decode bytes) 1))
+                      ((None) (Pair (initialize) 2)))))
         ((● events report-boot) (● booted second))
         (run (● booted first) (lambda (state) ((● storage store-save) (encode state)) (unit)))))
 

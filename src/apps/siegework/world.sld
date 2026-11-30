@@ -451,9 +451,7 @@
       (and (not (● world started)) (playing? world)))
 
     (define (fresh-id (world World)) (→ (Pair I64 World))
-      (new Pair
-        (first (● world next-id))
-        (second (World-next-id-set world (+ (● world next-id) 1)))))
+      (Pair (● world next-id) (World-next-id-set world (+ (● world next-id) 1))))
 
     ;; ---- Lookups and replacements ----
 
@@ -568,9 +566,7 @@
              ((Pair (Pair inside wires) tree)
               (loop inside wires (match powered ((None) (Some (reverse tree))) (_ powered))))))
           ((None)
-           (new Pair
-             (first (match powered ((Some tree) tree) ((None) (Nil))))
-             (second (reverse wires)))))))
+           (Pair (match powered ((Some tree) tree) ((None) (Nil))) (reverse wires))))))
 
     ;; Adds the shortest link from the tree to a new node until none is left.
     (define (grow (nodes (Array Node))
@@ -589,7 +585,7 @@
                  (array-set inside to #t)
                  (Cons (new Wire (from (array-ref nodes from)) (to (array-ref nodes to))) wires)
                  (Cons (array-ref nodes to) tree))))
-        ((None) (new Pair (first (new Pair (first inside) (second wires))) (second tree)))))
+        ((None) (Pair (Pair inside wires) tree))))
 
     ;; The first of the shortest links with one end inside, so ties go to
     ;; the older pair.

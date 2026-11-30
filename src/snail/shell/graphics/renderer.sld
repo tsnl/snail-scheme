@@ -376,21 +376,16 @@
       (reverse
        (● (fold-left (lambda (acc p)
                        (let ((tables (● (handle-value p) palette frames)))
-                         (new Pair
-                           (first (+ (● acc first) (length (concatenate tables))))
-                           (second (Cons (reverse (● (fold-left (lambda (b t)
-                                                                  (new Pair
-                                                                    (first
-                                                                     (+ (● b first) (length t)))
-                                                                    (second (Cons (● b first)
-                                                                                  (● b second)))))
-                                                                (new Pair
-                                                                  (first (● acc first))
-                                                                  (second (Nil)))
-                                                                tables)
-                                                     second))
-                                         (● acc second))))))
-                     (new Pair (first 0) (second (Nil)))
+                         (Pair (+ (● acc first) (length (concatenate tables)))
+                               (Cons (reverse (● (fold-left (lambda (b t)
+                                                              (Pair (+ (● b first) (length t))
+                                                                    (Cons (● b first)
+                                                                          (● b second))))
+                                                            (Pair (● acc first) (Nil))
+                                                            tables)
+                                                 second))
+                                     (● acc second)))))
+                     (Pair 0 (Nil))
                      palettes)
           second)))
     ;; Every live palette's frames written as the frame table, and each of
@@ -550,15 +545,13 @@
                          read (None)))
     (define (mesh-bounds (mesh (Handle Mesh-Resource))) (→ (Pair (List F64) (List F64)))
       (let ((model (● (handle-value mesh) model)))
-        (new Pair (first (● model low)) (second (● model high)))))
+        (Pair (● model low) (● model high))))
     ;; A mesh's vertices and triangles.
     (define (mesh-counts (mesh (Handle Mesh-Resource))) (→ (Pair I64 I64))
       (let ((model (● (handle-value mesh) model)))
-        (new Pair
-          (first (● model vertex-count))
-          (second
-           (quotient (fold-left (lambda (n d) (+ n (i32->i64 (● d count)))) 0 (● model draws))
-                     3)))))
+        (Pair (● model vertex-count)
+              (quotient (fold-left (lambda (n d) (+ n (i32->i64 (● d count)))) 0 (● model draws))
+                        3))))
 
     ;; ---- Lights and skies ----
 
@@ -716,9 +709,7 @@
                                    (rebinned! r key fixtures (length moving))))
                      ((None) (rebinned! r key fixtures (length moving))))))
         (update-moving-lights! (● r gpu) (● grid grid) moving)
-        (new Pair
-          (first (● grid grid plane))
-          (second (not (and (null? fixtures) (null? moving)))))))
+        (Pair (● grid grid plane) (not (and (null? fixtures) (null? moving))))))
     (define (rebinned! (r Renderer) (key Bytes) (fixtures (List Punctual)) (moving I64)) (→ Grid)
       (match (● r grid) ((Some old) (release-plane (● r gpu) (● old grid plane))) ((None) (unit)))
       (let* ((capacity (min 2730 (max 8 (* 2 moving))))
@@ -753,11 +744,10 @@
           (panic "a frame's directional lights cast at most one shadow"))
         (match (match shadowed ((Nil) lit) (_ shadowed))
           ((Cons key _)
-           (new Pair
-             (first (Some key))
-             (second (filter (lambda (l) (not (string=? (● l shining light) (● key shining light))))
-                             lit))))
-          ((Nil) (new Pair (first (None)) (second (Nil)))))))
+           (Pair (Some key)
+                 (filter (lambda (l) (not (string=? (● l shining light) (● key shining light))))
+                         lit)))
+          ((Nil) (Pair (None) (Nil))))))
     (define (key-light (key (Option Shining-Slot))) (→ Key-Light)
       (match key
         ((Some l) (let ((k (● l shining)))
@@ -832,7 +822,7 @@
     (define (renderer-output (r Renderer)) (→ Plane)
       (match (● r image) ((Some p) p) (_ (panic "renderer has no completed frame"))))
     (define (renderer-size (r Renderer)) (→ (Pair I32 I32))
-      (new Pair (first (● r width)) (second (● r height))))
+      (Pair (● r width) (● r height)))
 
     ;; ---- Replay ----
 

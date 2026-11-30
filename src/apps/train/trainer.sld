@@ -322,11 +322,9 @@
       (run-program gpu (● p densify))
       (let ((live (f64->i64 (scalar-of (read-sink gpu (● p densify) 0)))))
         (if (and (> (* 2 live) (● p capacity)) (< (● p capacity) most))
-            (new Pair
-              (first (let ((capacity (min most (* 2 (● p capacity)))))
-                       (grown gpu p scene capacity (max (● p sensor capacity) (* 8 capacity)))))
-              (second live))
-            (new Pair (first p) (second live)))))
+            (Pair (let ((capacity (min most (* 2 (● p capacity)))))
+                    (grown gpu p scene capacity (max (● p sensor capacity) (* 8 capacity)))) live)
+            (Pair p live))))
 
     ;; Programs twice as roomy for entries once the last step's binning
     ;; asked for more than three quarters of them, up to 2^27.
@@ -585,7 +583,7 @@
                (densify? (and (>= step 500) (<= step 15000) (= (remainder step 100) 0)))
                (after (if densify?
                           (densified gpu roomier scene step (● options gaussians))
-                          (new Pair (first roomier) (second (● run live))))))
+                          (Pair roomier (● run live)))))
           (when (and (= (remainder step 3000) 0) (<= step 15000))
             (run-program gpu (● (● after first) reset)))
           (when (= (remainder step 10) 0) ((● gpu work-done)))

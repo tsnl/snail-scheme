@@ -256,18 +256,17 @@
                      (and (cell=? (● route goal) goal)
                           (eq-bool? (● route burrower) burrower)))
                    (● world routes))
-        ((Some route) (new Pair (first (● route field)) (second world)))
+        ((Some route) (Pair (● route field) world))
         ((None) (let ((field (search-distances (● world land paths) (passable world burrower)
                                                (goal-cells world goal))))
-                  (new Pair (first field)
-                       (second (World-routes-set world
-                                                 (take
-                                                  (Cons (new Route
-                                                          (goal goal)
-                                                          (burrower burrower)
-                                                          (field field))
-                                                        (● world routes))
-                                                  8))))))))
+                  (Pair field (World-routes-set world
+                                                (take
+                                                 (Cons (new Route
+                                                         (goal goal)
+                                                         (burrower burrower)
+                                                         (field field))
+                                                       (● world routes))
+                                                 8)))))))
 
     (define (eq-bool? (a Bool) (b Bool)) (→ Bool)
       (if a b (not b)))
@@ -384,10 +383,10 @@
     (define (heading (world World) (crowd (Array I64)) (enemy Enemy))
       (→ (Pair (Option Cell) World))
       (if (engaged? world enemy)
-          (new Pair (first (None)) (second world))
+          (Pair (None) world)
           (match (route-field world (target-cell world enemy) (● enemy burrower))
             ((Pair field world)
-             (new Pair (first (next-cell world field crowd (● enemy cell))) (second world))))))
+             (Pair (next-cell world field crowd (● enemy cell)) world)))))
 
     (define (walkable? (world World) (cell Cell)) (→ Bool)
       (match (ground-at (● world land) cell)
@@ -423,12 +422,11 @@
         (fold-left (lambda (found enemy)
                      (match (heading (● found second) crowd enemy)
                        ((Pair (Some cell) world)
-                        (new Pair (first (if (walkable? world cell)
-                                             (● found first)
-                                             (Cons cell (● found first))))
-                             (second world)))
-                       ((Pair (None) world) (new Pair (first (● found first)) (second world)))))
-                   (new Pair (first (Nil)) (second world))
+                        (Pair (if (walkable? world cell)
+                                  (● found first)
+                                  (Cons cell (● found first))) world))
+                       ((Pair (None) world) (Pair (● found first) world))))
+                   (Pair (Nil) world)
                    (filter (lambda (record) (● record burrower)) (● world enemies)))))
 
     (define (chip (world World) (cell Cell) (amount I64)) (→ World)

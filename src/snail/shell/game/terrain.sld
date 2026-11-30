@@ -105,10 +105,10 @@
              (det (- (* bx cz) (* bz cx)))
              (u (/ (- (* (- x ax) cz) (* (- z az) cx)) det))
              (v (/ (- (* bx (- z az)) (* bz (- x ax))) det)) (w (- (- 1.0 u) v)))
-        (new Pair (first (min w (min u v)))
-             (second (* 0.01
-                        (+ (+ (* w (i64->f64 (i16 b (+ i 4)))) (* u (i64->f64 (i16 b (+ i 10)))))
-                           (* v (i64->f64 (i16 b (+ i 16))))))))))
+        (Pair (min w (min u v)) (* 0.01
+                                   (+ (+ (* w (i64->f64 (i16 b (+ i 4))))
+                                         (* u (i64->f64 (i16 b (+ i 10)))))
+                                      (* v (i64->f64 (i16 b (+ i 16)))))))))
 
     (define (cell-height (g Terrain) (cell I64) (x F64) (z F64)) (→ F64)
       (let* ((b (● g data)) (last (entry b (● g index) (+ cell 1))))

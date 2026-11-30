@@ -7,7 +7,7 @@
 (define (identity (value I64)) (→ I64)
   value)
 (define (duplicate (function (Fn I64 → I64))) (→ (Pair (Fn I64 → I64) (Fn I64 → I64)))
-  (new Pair (first function) (second function)))
+  (Pair function function))
 (define (invoke (function (Fn → Unit))) (→ Unit)
   (function))
 

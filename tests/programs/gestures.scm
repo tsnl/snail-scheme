@@ -20,14 +20,11 @@
                                                                       (● state first)
                                                                       input)
                                                                 ((Pair gestures meanings)
-                                                                 (new Pair (first gestures)
-                                                                      (second (append
-                                                                               (● state second)
-                                                                               (map gesture-text
-                                                                                    meanings)))))))
-                                                            (new Pair
-                                                              (first no-gestures)
-                                                              (second (Nil)))
+                                                                 (Pair gestures (append
+                                                                                 (● state second)
+                                                                                 (map gesture-text
+                                                                                      meanings))))))
+                                                            (Pair no-gestures (Nil))
                                                             inputs)
                                                  second)
                                               "; "))))
