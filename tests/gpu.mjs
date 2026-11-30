@@ -9,7 +9,7 @@ import {execFile} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {assertLines, deviceLines, splatLines, tensorLines, trainingLines} from './gpu/expected.mjs';
+import {assertLines, deviceLines, halfLines, splatLines, tensorLines, trainingLines} from './gpu/expected.mjs';
 
 const [root, packages] = process.argv.slice(2);
 const execute = promisify(execFile);
@@ -96,10 +96,18 @@ async function checkAxes(built) {
 }
 
 await checkPackage('node', ['format: rgba8unorm', ...deviceLines]);
-await checkPackage('node-tensors', tensorLines);
+await checkPackage('node-tensors', [...tensorLines, ...halfLines]);
 // Again on the device opened without cooperative matrices, so a product
 // of halves takes the path every device has.
-await checkPackage('node-tensors', tensorLines, {SNAIL_GPU_WITHOUT: 'wgpu-cooperative-matrix'});
+await checkPackage('node-tensors', [...tensorLines, ...halfLines], {SNAIL_GPU_WITHOUT: 'wgpu-cooperative-matrix'});
+// And on one without f16: every check in floats passes, and lowering
+// halves refuses.
+await assert.rejects(runPackage(await packageDirectory('node-tensors'), [], {SNAIL_GPU_WITHOUT: 'shader-f16'}),
+  error => {
+    assert.equal(error.stderr.trim().split('\n').at(-1),
+      'snail: tensor lower: halves computes in f16, which this device lacks (shader-f16)');
+    return true;
+  });
 await checkTensorReference();
 await checkPackage('node-splat-training', [...splatLines, ...trainingLines]);
 await checkMatrices();

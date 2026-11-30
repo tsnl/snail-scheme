@@ -38,25 +38,46 @@ through `r`. An out-of-range axis raises an error giving the index and
 the valid range. Reductions and permutations reject repeated axes.
 
 `matmul` broadcasts the leading axes of both matrices. It accepts
-`(..., m, k)` and `(..., k, n)` and returns `(..., m, n)` in their shared
-batch shape. `matmul/f16` multiplies floats the same way with each element
-first rounded to the nearest binary16, as `half-round` rounds it, and the
-products summed in floats: what tensor cores compute from halves. On a
-device with cooperative matrices of halves a large one runs on them, and
-anywhere else as a product of floats of the same rounded values, so the
-two differ only in the order of the sums
-([Matrix products](../graphics/tensors.md#matrix-products)). A contraction or sum over zero elements gives zero. The mean
-of an empty floating-point tensor is NaN.
+`(..., m, k)` and `(..., k, n)` of one type and returns `(..., m, n)` in
+their shared batch shape. A product of halves multiplies them exactly and
+sums in floats, rounding each sum to a half once: what tensor cores compute.
+On a device with cooperative matrices of halves a large one runs on them,
+and anywhere else as a product of floats of the same values, so the two
+differ only in the order of the sums
+([Matrix products](../graphics/tensors.md#matrix-products)). A contraction
+or sum over zero elements gives zero. The mean of an empty floating-point
+tensor is NaN.
+
+### Halves
+
+An element is an `Etype`: `Float` (f32), `Half` (f16, binary16), or a
+32-bit integer, `Unsigned` or `Signed`. Nothing converts between types but
+a `convert` in the graph, so a program in halves says where it widens: no
+operation casts its operands on its own. Converting a float to a half
+rounds to the nearest, a tie to the even one, and a value past 65504 is an
+infinity of its sign, as the device's conversion makes it, so a gradient too
+large for halves shows up as one. Halves compute in halves, and the library's
+own sums of them widen explicitly: `sum`, `mean`, `scatter-add` and a small
+`matmul` convert each half to a float and the total back once, so a sum of
+4,096 ones is 4,096, not the 2,048 a half accumulator stops at. A half
+takes two bytes in a buffer; `write-param`, `read-param` and `read-sink`
+move its elements' bytes, and lowering pads an odd count to a whole word.
+
+A graph of halves is built and evaluated on the CPU anywhere. Lowering one
+panics on a device without WGSL's `f16` (the `shader-f16` feature), which
+Node's device has on most GPUs, and on lavapipe, CI's; a page has it where
+its browser exposes it. Gradients of halves are halves, converted back where the graph
+converted: a param trained in halves is an f32 param converted where it is
+used, and Adam updates the f32 one (`adam-updates` refuses any other).
 
 - **Leaves**: `param` (a buffer the host writes, by name), `constant`,
   `fill`, `scalar`, `zeros-like`, `ones-like`. A float fill is finite in
-  single precision, since WGSL has no literal for an infinity.
+  its precision, since WGSL has no literal for an infinity.
 - **Maps and reductions**: the elementwise operations (`exp`, `log`,
-  `sigmoid`, `where`, `maximum`, comparisons, `convert`, `bitcast`, …;
-  `halves` reads each u32 of a row as the two f16s it holds, and
-  `half-round` rounds each float to the nearest one, saturating at 65504
-  and passing its gradient through), `sum`, `sum-all`, `mean`, `amax`,
-  `amin`, `matmul` and `matmul/f16`; `mapped` and
+  `sigmoid`, `tanh`, `erf`, `where`, `maximum`, comparisons, `convert`,
+  `bitcast` between types of one width, …; `halves` reads each u32 of a
+  row as the two f16s it holds, as floats), `sum`, `sum-all`, `mean`,
+  `amax`, `amin` and `matmul`; `mapped` and
   `reduced` take an `Expr` body directly, and `mapped-ports` a map of
   several bodies, one kernel writing a port for each, as fusing also
   makes them. A body is refused where an operation's operands, tile or
@@ -94,7 +115,10 @@ a reduction over its span, a custom node by its own adjoint. A port that
 nothing the loss depends on reads has no gradient, and adds nothing.
 
 A matrix product hands back two matrix products. Scalar operations can
-reuse their output, as `sigmoid` does for its derivative `y * (1 - y)`.
+reuse their output, as `sigmoid` does for its derivative `y * (1 - y)` and
+`tanh` for `1 - y^2`; `erf`'s is `2/sqrt(pi) e^(-x^2)`. A conversion
+between floats hands back the gradient converted to its operand's type,
+and one to or from an integer hands back none.
 Elementwise minima and maxima split the gradient equally at a tie, and
 `amin` and `amax` divide it among all winners in each reduction slice.
 The derivative of `x^0` with respect to `x` is zero, including at zero.
@@ -123,7 +147,8 @@ of each `Trained` param and of the two moments Adam keeps for it, as
 the step count are params of the program (`moment-names`), which start at
 zeros as every buffer does and which a host may write, as densification
 does. A learning rate is a view, so a schedule is a param the host writes
-each step. Each supplied gradient has its parameter's shape. At step `t`,
+each step. Each supplied gradient has its parameter's shape, and both are
+f32, as the moments are. At step `t`,
 the update divides the first moment by `1 - beta1^t` and the second by
 `1 - beta2^t`. Epsilon is added to the square root of the corrected
 second moment.
@@ -131,7 +156,9 @@ second moment.
 ### Evaluation on the CPU
 
 `(evaluate sinks inputs)` evaluates the same graph on the CPU, each port an
-array of `F64` rounded, wrapped or saturated as the GPU computes it: the executable
+array of `F64` rounded, wrapped or saturated as the GPU computes it
+(`rounded-to`), a half rounded after each operation as the device rounds
+it: the executable
 specification each kind of node's kernels are tested against, and the way
 gradients are checked by finite differences without a device. A custom
 node has no CPU form, so a graph with one is not evaluated here.
@@ -149,7 +176,11 @@ the caller's, as often as it likes; `write-param`, `read-param` and
 `read-sink` move data; `release-program` lets it all go.
 
 - **Kernels** are generated per node with every size a literal, so two
-  nodes computing alike share a pipeline. A `Fill` argument is a literal
+  nodes computing alike share a pipeline. A kernel naming `f16` enables
+  it, and `lower` panics on a device without `shader-f16` when any port
+  holds halves. WGSL has no erf: `tensor_erf` is a polynomial in single
+  precision within 1.1 units in the last place, and a half's erf and power
+  are computed in floats. A `Fill` argument is a literal
   too, with no buffer. A kernel WGSL refuses would leave the whole pass
   invalid, every sink reading zeros, so what builds a node refuses what
   WGSL would, and lowering refuses a buffer past the device's

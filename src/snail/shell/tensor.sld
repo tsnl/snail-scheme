@@ -28,11 +28,16 @@
   (export
    Etype
    Float
+   Half
    Unsigned
    Signed
    etype-wgsl
    same-etype?
+   floating?
+   etype-bytes
+   buffer-bytes
    finite-in?
+   rounded-to
    Accessor
    dense-accessor
    contiguous-pitch
@@ -42,6 +47,8 @@
    Neg
    Exp
    Sigmoid
+   Tanh
+   Erf
    Log
    Sqrt
    Sin
@@ -74,7 +81,6 @@
    Pack
    Pick
    Halves
-   Half-Round
    Product
    Fold
    Expr
@@ -141,6 +147,8 @@
    absolute
    square
    sigmoid
+   tanh
+   erf
    maximum
    minimum
    power
@@ -154,7 +162,6 @@
    convert
    bitcast
    halves
-   half-round
    reduced
    reduce
    sum
@@ -163,7 +170,6 @@
    amax
    amin
    matmul
-   matmul/f16
    copy
    place
    reshape
@@ -234,28 +240,56 @@
 
     ;; ---- Element types ----
 
+    ;; What an element is: a float in single precision, f32; a binary16
+    ;; float, f16, a `Half`; or a 32-bit integer. Every operation answers
+    ;; a type its operands name, and nothing converts between types but a
+    ;; `convert` the graph holds, so a program in halves says where it
+    ;; widens. The library's own sums of halves, `sum`, `mean` and
+    ;; `matmul`, convert each half to a float and the total back, as tensor
+    ;; cores sum products of halves in floats. A graph of halves is built
+    ;; and evaluated anywhere; lowering one panics on a device without
+    ;; WGSL's `f16` (`shader-f16`).
     (enum Etype
       (Float)
+      (Half)
       (Unsigned)
       (Signed))
 
     (define (etype-wgsl (etype Etype)) (→ String)
       (match etype
         ((Float) "f32")
+        ((Half) "f16")
         ((Unsigned) "u32")
         ((Signed) "i32")))
 
     (define (same-etype? (a Etype) (b Etype)) (→ Bool)
       (= (etype-wgsl a) (etype-wgsl b)))
 
-    ;; Whether a value is one a literal of the type can hold: a float
-    ;; finite in single precision, since WGSL has no literal for an
-    ;; infinity or NaN and may assume none arise; any integer, wrapped.
-    (define (finite-in? (etype Etype) (value F64)) (→ Bool)
+    (define (floating? (etype Etype)) (→ Bool)
       (match etype
-        ((Float) (let ((single (f32->f64 (f64->f32 value))))
-                   (and (= single single) (< (abs single) (/ 1.0 0.0)))))
-        (_ #t)))
+        ((Float) #t)
+        ((Half) #t)
+        (_ #f)))
+
+    ;; An element's bytes in a buffer; a buffer of `count` of them, at
+    ;; least one word and a whole number of words, as WebGPU copies and
+    ;; binds them.
+    (define (etype-bytes (etype Etype)) (→ I64)
+      (match etype
+        ((Half) 2)
+        (_ 4)))
+
+    (define (buffer-bytes (etype Etype) (count I64)) (→ I64)
+      (max 4 (* 4 (quotient (+ (* (etype-bytes etype) count) 3) 4))))
+
+    ;; Whether a value is one a literal of the type can hold: a float
+    ;; finite once rounded to its precision, since WGSL has no literal for
+    ;; an infinity or NaN and may assume none arise; any integer, wrapped.
+    (define (finite-in? (etype Etype) (value F64)) (→ Bool)
+      (if (floating? etype)
+          (let ((held (rounded-to etype value)))
+            (and (= held held) (< (abs held) (/ 1.0 0.0))))
+          #t))
 
     ;; ---- Accessors ----
 
@@ -298,22 +332,27 @@
         ((Smallest) "min")))
 
     ;; What a map's body applies. `Round` rounds to the nearest integer, a
-    ;; tie to the even one, as WGSL's `round` does; `Half-Round` rounds a
-    ;; float to the nearest binary16, a tie to the even one, and keeps it a
-    ;; float, saturating at 65504, the largest binary16. A comparison answers 1
-    ;; or 0 in its operands' type; `Select` takes a condition, then the value where it is not 0,
-    ;; then the value where it is. The last five are of tiles: `Pack` joins
-    ;; its operands' elements, in order, into one tile; `Pick` takes its
-    ;; operand's elements at the given places, counted row-major, so it
-    ;; transposes, reshapes and selects; `Halves` reads each u32 of its
-    ;; operand as the two binary16 floats it holds, low half first, as WGSL's
-    ;; `unpack2x16float` does, so m words are 2m floats; `Product` multiplies a tile of (m, k), or a
-    ;; row of k, by one of (k, c); `Fold` combines all of its operand's
-    ;; elements into one.
+    ;; tie to the even one, as WGSL's `round` does; `Erf` is the error
+    ;; function, 2/sqrt(pi) times the integral of e^(-t^2) from 0. A
+    ;; conversion between floats rounds to the nearest, and one past 65504,
+    ;; the largest half, is an infinity of its sign, as the device's
+    ;; conversion makes it, so that a gradient too large for halves shows up
+    ;; as one. A comparison answers 1 or 0 in its operands' type; `Select`
+    ;; takes a condition, then the value where it is not 0, then the value
+    ;; where it is. The last five are of tiles: `Pack` joins its operands'
+    ;; elements, in order, into one tile; `Pick` takes its operand's
+    ;; elements at the given places, counted row-major, so it transposes,
+    ;; reshapes and selects; `Halves` reads each u32 of its operand as the
+    ;; two binary16 floats it holds, low half first, as WGSL's
+    ;; `unpack2x16float` does, so m words are 2m floats; `Product`
+    ;; multiplies a tile of (m, k), or a row of k, by one of (k, c); `Fold`
+    ;; combines all of its operand's elements into one.
     (enum Op
       (Neg)
       (Exp)
       (Sigmoid)
+      (Tanh)
+      (Erf)
       (Log)
       (Sqrt)
       (Sin)
@@ -321,7 +360,6 @@
       (Abs)
       (Floor)
       (Round)
-      (Half-Round)
       (Sign)
       (Add)
       (Sub)
@@ -355,6 +393,8 @@
         ((Neg) "neg")
         ((Exp) "exp")
         ((Sigmoid) "sigmoid")
+        ((Tanh) "tanh")
+        ((Erf) "erf")
         ((Log) "log")
         ((Sqrt) "sqrt")
         ((Sin) "sin")
@@ -362,7 +402,6 @@
         ((Abs) "abs")
         ((Floor) "floor")
         ((Round) "round")
-        ((Half-Round) "half")
         ((Sign) "sign")
         ((Add) "add")
         ((Sub) "sub")
@@ -496,7 +535,9 @@
          (or (finite-in? etype value)
              (panic (string-append "tensor: a body's literal "
                                    (f64->string value)
-                                   ", which f32 cannot hold"))))
+                                   ", which "
+                                   (etype-wgsl etype)
+                                   " cannot hold"))))
         (_ #t)))
 
     (define (tile-words (tile (List I64))) (→ String)
@@ -509,9 +550,10 @@
     ;; type the one they make (`result-etype`): floats alone for the
     ;; transcendental operations, `floor`, `round` and `pow`; integers alone
     ;; for the bit operations; no u32 for `sign`; u32 words for `halves`;
-    ;; and the operands an operation combines of one type.
+    ;; a bitcast between types of one width, so never of a half; and the
+    ;; operands an operation combines of one type.
     (define (etypes-fit? (op Op) (types (List Etype)) (etype Etype)) (→ Bool)
-      (let* ((float (same-etype? (list-ref types 0) (Float)))
+      (let* ((float (floating? (list-ref types 0)))
              (unsigned (same-etype? (list-ref types 0) (Unsigned)))
              (alike (lambda (ks)
                       (every? (lambda (k)
@@ -523,6 +565,8 @@
                ((Neg) #t)
                ((Exp) float)
                ((Sigmoid) float)
+               ((Tanh) float)
+               ((Erf) float)
                ((Log) float)
                ((Sqrt) float)
                ((Sin) float)
@@ -530,7 +574,6 @@
                ((Abs) #t)
                ((Floor) float)
                ((Round) float)
-               ((Half-Round) float)
                ((Sign) (not unsigned))
                ((Pow) (and float (combined)))
                ((Bit-And) (and (not float) (combined)))
@@ -540,7 +583,7 @@
                ((Shift-Right) (not float))
                ((Select) (alike (list 1 2)))
                ((Convert _) #t)
-               ((Bitcast _) #t)
+               ((Bitcast to) (= (etype-bytes (list-ref types 0)) (etype-bytes to)))
                ((Pack) (alike (iota (length types))))
                ((Pick _) #t)
                ((Halves) unsigned)
@@ -640,8 +683,9 @@
     ;; exclusive sums: port `ids` holds their indices in order and 0 past
     ;; them, `live` 1 below their count and 0 from it, and `count` the
     ;; count; a `Matrix-Product` multiplies its first argument, (..., m,
-    ;; k), by its second, (..., k, c), in floats, each rounded to binary16
-    ;; first when `half` (Matrices).
+    ;; k), by its second, (..., k, c), floats or halves, summing the
+    ;; products in floats and rounding each sum to the type once
+    ;; (Matrices).
     (enum Kind
       (Param ((name String)))
       (Constant ((name String) (data Bytes)))
@@ -655,7 +699,7 @@
       (Sort ((bits I64)))
       (Prefix-Sum)
       (Compact)
-      (Matrix-Product ((half Bool)))
+      (Matrix-Product)
       (Custom-Kind ((custom Custom))))
 
     (define (kind-text (kind Kind)) (→ String)
@@ -677,7 +721,7 @@
         ((Sort bits) (string-append "sort " (repr bits)))
         ((Prefix-Sum) "scan")
         ((Compact) "compact")
-        ((Matrix-Product half) (if half "matrix-product f16" "matrix-product"))
+        ((Matrix-Product) "matrix-product")
         ((Custom-Kind c) (string-append "custom " (● c name)))))
 
     ;; A port: what one buffer of a node holds.
@@ -805,13 +849,21 @@
 
     ;; Keep the row-major bytes that established the constant's key.
     (define (constant (name String) (shape (List I64)) (etype Etype) (data Bytes)) (→ View)
-      (unless (= (array-length data) (* 4 (product shape)))
-        (panic (string-append "tensor: constant " name " needs four bytes an element")))
+      (unless (= (array-length data) (* (etype-bytes etype) (product shape)))
+        (panic (string-append "tensor: constant "
+                              name
+                              " needs "
+                              (repr (etype-bytes etype))
+                              " bytes an element")))
       (single (Constant name (array-copy data)) (Nil) shape etype))
 
     (define (fill (value F64) (shape (List I64)) (etype Etype)) (→ View)
       (unless (finite-in? etype value)
-        (panic (string-append "tensor: a fill of " (f64->string value) ", which f32 cannot hold")))
+        (panic (string-append "tensor: a fill of "
+                              (f64->string value)
+                              ", which "
+                              (etype-wgsl etype)
+                              " cannot hold")))
       (single (Fill value) (Nil) shape etype))
 
     (define (scalar (value F64)) (→ View) (fill value (Nil) (Float)))
@@ -985,7 +1037,8 @@
     (define (absolute (a View)) (→ View) (unary (Abs) a))
     (define (square (a View)) (→ View) (binary (Mul) a a))
     (define (sigmoid (a View)) (→ View) (unary (Sigmoid) a))
-    (define (half-round (a View)) (→ View) (unary (Half-Round) a))
+    (define (tanh (a View)) (→ View) (unary (Tanh) a))
+    (define (erf (a View)) (→ View) (unary (Erf) a))
     (define (maximum (a View) (b View)) (→ View) (binary (Max) a b))
     (define (minimum (a View) (b View)) (→ View) (binary (Min) a b))
     (define (power (a View) (b View)) (→ View) (binary (Pow) a b))
@@ -1048,8 +1101,14 @@
 
     ;; The reduced axes keep size 1, so the result broadcasts back against
     ;; its operand; `squeeze` drops them. A reduction combines trailing
-    ;; axes, so the operand is seen with the reduced ones last.
+    ;; axes, so the operand is seen with the reduced ones last. A sum of
+    ;; halves is a sum of floats, converted back once.
     (define (reduce (op Reduction) (a View) (indices (List I64))) (→ View)
+      (match (Pair op (etype-of a))
+        ((Pair (Sum) (Half)) (convert (reduce op (convert a (Float)) indices) (Half)))
+        (_ (reduce-axes op a indices))))
+
+    (define (reduce-axes (op Reduction) (a View) (indices (List I64))) (→ View)
       (let* ((axes (axis-indices indices (rank a)))
              (kept (filter (lambda (k) (not (member? k axes))) (iota (rank a))))
              (gone (filter (lambda (k) (member? k axes)) (iota (rank a))))
@@ -1074,14 +1133,20 @@
     (define (sum-all (a View)) (→ View)
       (reshape (sum a (iota (rank a))) (Nil)))
 
+    ;; The mean of halves is that of floats, converted back once: a count
+    ;; past 65504 is no half.
     (define (mean (a View)) (→ View)
       (let ((n (element-count a)))
-        (if (= n 0)
-            (match (etype-of a)
-              ;; Store the f32 quiet NaN directly: WGSL rejects a constant 0/0.
-              ((Float) (constant "empty mean" (Nil) (Float) #u8(0 0 192 127)))
-              (_ (panic "tensor: an empty integer mean is undefined")))
-            (/ (sum-all a) (fill (i64->f64 n) (Nil) (etype-of a))))))
+        (match (etype-of a)
+          ((Half) (convert (mean (convert a (Float))) (Half)))
+          ;; Store the f32 quiet NaN directly: WGSL rejects a constant 0/0.
+          ((Float)
+           (if (= n 0)
+               (constant "empty mean" (Nil) (Float) #u8(0 0 192 127))
+               (/ (sum-all a) (fill (i64->f64 n) (Nil) (Float)))))
+          (_ (if (= n 0)
+                 (panic "tensor: an empty integer mean is undefined")
+                 (/ (sum-all a) (fill (i64->f64 n) (Nil) (etype-of a))))))))
 
     ;; ---- Matrices ----
 
@@ -1089,24 +1154,14 @@
     ;; the types one: at each (..., m, c), the sum over k of a's row times
     ;; b's column. A product over k of at most 16, into rows of at most
     ;; 16, is a map of tiles, which kernels reading it can take in; one of
-    ;; floats into at least 32 rows and 32 columns is a matrix product
-    ;; node, which the lowering computes a block at a time; any other is a
-    ;; reduction of the products.
+    ;; floats or halves into at least 32 rows and 32 columns is a matrix
+    ;; product node, which the lowering computes a block at a time, on the
+    ;; device's cooperative matrices for halves where it has them; any
+    ;; other is a reduction of the products. Halves are multiplied exactly
+    ;; and summed in floats, as tensor cores sum them, and each sum is
+    ;; rounded to a half once: a small product of halves is one of floats,
+    ;; converted.
     (define (matmul (a View) (b View)) (→ View)
-      (multiplied a b #f))
-
-    ;; The product of a and b with each element rounded to binary16 first
-    ;; (`half-round`) and the products summed in floats: what tensor cores
-    ;; compute from halves, and on any device the same products, summed in
-    ;; another order. A large one is lowered on the device's cooperative
-    ;; matrices where it has them; a small one is the product of the
-    ;; rounded operands.
-    (define (matmul/f16 (a View) (b View)) (→ View)
-      (unless (and (same-etype? (etype-of a) (Float)) (same-etype? (etype-of b) (Float)))
-        (panic "tensor: matmul/f16 multiplies floats"))
-      (multiplied a b #t))
-
-    (define (multiplied (a View) (b View) (half Bool)) (→ View)
       (let ((na (- (rank a) 2)) (nb (- (rank b) 2)) (sa (shape-of a)) (sb (shape-of b)))
         (unless (and (>= na 0)
                      (>= nb 0)
@@ -1116,17 +1171,15 @@
         (let* ((batch (broadcast-shape (take sa na) (take sb nb)))
                (left (broadcast-to a (append batch (list-drop sa na))))
                (right (broadcast-to b (append batch (list-drop sb nb))))
+               (etype (etype-of a))
                (m (list-ref sa na))
                (k (list-ref sb nb))
                (c (list-ref sb (+ nb 1))))
-          (cond ((or (= (element-count left) 0) (= c 0))
-                 (fill 0.0 (append batch (list m c)) (etype-of a)))
-                ((and (>= m 32) (>= c 32) (same-etype? (etype-of a) (Float)))
-                 (single (Matrix-Product half)
-                         (list left right)
-                         (append batch (list m c))
-                         (Float)))
-                (half (multiplied (half-round a) (half-round b) #f))
+          (cond ((or (= (element-count left) 0) (= c 0)) (fill 0.0 (append batch (list m c)) etype))
+                ((and (>= m 32) (>= c 32) (floating? etype))
+                 (single (Matrix-Product) (list left right) (append batch (list m c)) etype))
+                ((same-etype? etype (Half))
+                 (convert (matmul (convert a (Float)) (convert b (Float))) (Half)))
                 ((and (<= k 16) (<= c 16)) (tile-product left right))
                 (else (summed-product left right))))))
 
@@ -1268,8 +1321,14 @@
                  (single (Gather) (list source ids) shape (etype-of source)))))))
 
     ;; Each row i of `source` added to row `indices[i]` of `rows` zero rows,
-    ;; an index a row.
+    ;; an index a row. A device adds atomically to words, so halves are
+    ;; added as floats and converted back once.
     (define (scatter-add (source View) (indices View) (rows I64)) (→ View)
+      (if (same-etype? (etype-of source) (Half))
+          (convert (scatter-add (convert source (Float)) indices rows) (Half))
+          (scatter-rows source indices rows)))
+
+    (define (scatter-rows (source View) (indices View) (rows I64)) (→ View)
       (let ((ids (row-indices indices)))
         (unless (and (>= (rank source) 1) (= (element-count ids) (list-ref (shape-of source) 0)))
           (panic "tensor: a scatter adds each row of its source by an index of its own"))
@@ -1500,7 +1559,7 @@
 
     (define (grad (loss View) (wrt (List View))) (→ (List View))
       (unless (null? (shape-of loss)) (panic "grad: the loss must be a scalar"))
-      (unless (same-etype? (etype-of loss) (Float)) (panic "grad: the loss must be floating point"))
+      (unless (floating? (etype-of loss)) (panic "grad: the loss must be floating point"))
       (let ((shares (fold-left backward
                                (accumulate (empty-table) loss (ones-like loss))
                                (reverse (toposort (list loss))))))
@@ -1825,14 +1884,13 @@
             (None)))
           ((Scatter-Add _) (list (Some (gather (g) (list-ref args 1))) (None)))
           ((Concat axis) (concat-adjoints args axis (g)))
-          ((Matrix-Product half) (matrix-adjoints (list-ref args 0) (list-ref args 1) half (g))))))
+          ((Matrix-Product) (matrix-adjoints (list-ref args 0) (list-ref args 1) (g))))))
 
-    ;; d/da = g b^T and d/db = a^T g, products again, of halves when the
-    ;; product's operands were rounded to them, as mixed-precision training
+    ;; d/da = g b^T and d/db = a^T g, products again, of the forward
+    ;; product's type: halves for halves, as mixed-precision training
     ;; computes gradients in the precision of the forward pass.
-    (define (matrix-adjoints (a View) (b View) (half Bool) (g View)) (→ (List (Option View)))
-      (let ((product (lambda (x y) (if half (matmul/f16 x y) (matmul x y)))))
-        (list (Some (product g (transpose b))) (Some (product (transpose a) g)))))
+    (define (matrix-adjoints (a View) (b View) (g View)) (→ (List (Option View)))
+      (list (Some (matmul g (transpose b))) (Some (matmul (transpose a) g))))
 
     ;; A custom rule must account for each argument, including the ones
     ;; it marks discrete. Dropping a share here would silently produce zero.
@@ -2065,13 +2123,16 @@
 
     (define (op-adjoints (op Op) (args (List View)) (y View) (g View))
       (→ (List (Option View)))
-      (let ((a (list-ref args 0))
-            (b (if (> (length args) 1) (list-ref args 1) y))
-            (two (scalar 2.0)))
+      (let* ((a (list-ref args 0))
+             (b (if (> (length args) 1) (list-ref args 1) y))
+             (literal (lambda (value) (fill value (Nil) (etype-of y))))
+             (two (literal 2.0)))
         (match op
           ((Neg) (list (Some (negate g))))
           ((Exp) (list (Some (* g y))))
           ((Sigmoid) (list (Some (* g (* y (- (ones-like y) y))))))
+          ((Tanh) (list (Some (* g (- (ones-like y) (square y))))))
+          ((Erf) (list (Some (* g (* (literal two-over-root-pi) (exp (negate (square a))))))))
           ((Log) (list (Some (/ g a))))
           ((Sqrt) (list (Some (/ g (* two y)))))
           ((Sin) (list (Some (* g (cos a)))))
@@ -2084,12 +2145,14 @@
           ((Select)
            (let ((zero (zeros-like g)))
              (list (None) (Some (where a g zero)) (Some (where a zero g)))))
-          ((Convert _)
-           (list (match (etype-of a)
-                   ((Float) (Some g))
-                   (_ (None)))))
-          ((Half-Round) (list (Some g)))
+          ((Convert to)
+           (list (if (and (floating? (etype-of a)) (floating? to))
+                     (Some (if (same-etype? to (etype-of a)) g (convert g (etype-of a))))
+                     (None))))
           (_ (flat-shares op args)))))
+
+    ;; 2/sqrt(pi), the error function's slope at 0.
+    (define two-over-root-pi (→ F64) 1.1283791670955126)
 
     ;; Only explicitly discrete or locally constant operations stop the
     ;; gradient. A missing rule for a new operation must be observable.
@@ -2267,6 +2330,11 @@
           ((Neg) (fit (list (minus g))))
           ((Exp) (fit (list (times g y))))
           ((Sigmoid) (fit (list (times g (times y (both (Sub) (Literal 1.0 (expr-etype y)) y))))))
+          ((Tanh) (fit (list (times g (both (Sub) (Literal 1.0 (expr-etype y)) (times y y))))))
+          ((Erf)
+           (fit (list (times g
+                             (times (Literal two-over-root-pi (expr-etype y))
+                                    (of (Exp) (minus (times a a))))))))
           ((Log) (fit (list (over g a))))
           ((Sqrt) (fit (list (over g (times (Literal 2.0 (expr-etype y)) y)))))
           ((Sin) (fit (list (times g (of (Cos) a)))))
@@ -2295,11 +2363,13 @@
                     (fitted (operation (Select) (list condition g zero)) (list-ref operands 1)))
                    (Some
                     (fitted (operation (Select) (list condition zero g)) (list-ref operands 2))))))
-          ((Convert _)
-           (list (match (expr-etype a)
-                   ((Float) (Some g))
-                   (_ (None)))))
-          ((Half-Round) (list (Some g)))
+          ((Convert to)
+           (list (cond ((not (and (floating? (expr-etype a)) (floating? to))) (None))
+                       ((same-etype? to (expr-etype a)) (Some g))
+                       (else (Some (Apply (Convert (expr-etype a))
+                                          (list g)
+                                          (expr-etype a)
+                                          (expr-tile g)))))))
           ((Pack) (pack-shares operands g))
           ((Pick indices) (list (Some (scattered g indices a))))
           ((Fold combining) (list (Some (folded-share combining a y g))))
@@ -2401,7 +2471,10 @@
     ;;                 (list (new Trained (param w) (grad dw) (rate (scalar 0.01)))))
     ;;
     ;; A learning rate is a view, so a schedule is a param the host writes
-    ;; each step. For each param p with gradient g, at step t from 1:
+    ;; each step. A param, its gradient and its moments are f32: a program
+    ;; computing in halves trains an f32 copy of each param and converts it
+    ;; where it uses it, so a step too small for a half still adds up. For
+    ;; each param p with gradient g, at step t from 1:
     ;;
     ;;   m := b1 m + (1 - b1) g            v := b2 v + (1 - b2) g^2
     ;;   p := p - rate (m / (1 - b1^t)) / (sqrt(v / (1 - b2^t)) + epsilon)
@@ -2447,6 +2520,9 @@
       (→ (List (Pair View View)))
       (unless (equal-lists? (shape-of (● each grad)) (shape-of (● each param)))
         (panic "adam: the gradient must have its parameter's shape"))
+      (unless (and (same-etype? (etype-of (● each param)) (Float))
+                   (same-etype? (etype-of (● each grad)) (Float)))
+        (panic "adam: a trained param and its gradient are f32; train halves through an f32 copy"))
       (let* ((p (● each param))
              (g (● each grad))
              (names (moment-names prefix p))
@@ -2551,7 +2627,7 @@
         (match (● n kind)
           ((Param name) (list (input-of inputs name (car-of (● n ports)))))
           ((Constant _ data) (list (bytes->values data out)))
-          ((Fill value) (list (dense-of n default-port (lambda (_) (rounded out value)))))
+          ((Fill value) (list (dense-of n default-port (lambda (_) (rounded-to out value)))))
           ((Map bodies)
            (map-indexed (lambda (k body)
                           (dense-of n
@@ -2581,10 +2657,10 @@
           ((Sort bits) (sorted ports (arg 0) (arg 1) (sort-count ports n) bits))
           ((Prefix-Sum) (list (scanned ports (arg 0))))
           ((Compact) (compacted ports (arg 0)))
-          ((Matrix-Product half)
+          ((Matrix-Product)
            (list (dense-of n
                            default-port
-                           (lambda (index) (product-at ports (arg 0) (arg 1) half index)))))
+                           (lambda (index) (product-at ports (arg 0) (arg 1) out index)))))
           ((Custom-Kind c)
            (panic (string-append "eval: custom node " (● c name) " has no CPU form"))))))
 
@@ -2593,7 +2669,7 @@
         ((Some values)
          (unless (= (array-length values) (product (● port shape)))
            (panic (string-append "eval: wrong number of elements for param " name)))
-         (array-map (lambda (x) (rounded (● port etype) x)) values))
+         (array-map (lambda (x) (rounded-to (● port etype) x)) values))
         ((None) (panic (string-append "eval: no input for param " name)))))
 
     (define (car-of (items (List T))) (→ T) (∀ (T))
@@ -2628,8 +2704,8 @@
       (→ F64)
       (fold-left (lambda (sum i)
                    (if (= (f64->i64 (element ports indices (list i))) (car-of index))
-                       (rounded (etype-of source)
-                                (+ sum (element ports source (Cons i (cdr-of index)))))
+                       (rounded-to (etype-of source)
+                                   (+ sum (element ports source (Cons i (cdr-of index)))))
                        sum))
                  0.0
                  (iota (car-of (shape-of source)))))
@@ -2701,11 +2777,11 @@
     (define (scanned (ports (Table (Array F64))) (a View)) (→ (Array F64))
       (list->array (reverse (● (fold-left (lambda (state i)
                                             (Pair (Cons (● state second) (● state first))
-                                                  (rounded (Unsigned)
-                                                           (+ (● state second)
-                                                              (element ports
-                                                                a
-                                                                (unflatten i (shape-of a)))))))
+                                                  (rounded-to (Unsigned)
+                                                              (+ (● state second)
+                                                                 (element ports
+                                                                   a
+                                                                   (unflatten i (shape-of a)))))))
                                           (Pair (Nil) 0.0)
                                           (iota (element-count a)))
                                first))))
@@ -2745,7 +2821,7 @@
       (match e
         ((Load k _ tile)
          (map (lambda (t) (element ports (list-ref args k) (append index t))) (tile-indices tile)))
-        ((Literal value etype) (list (rounded etype value)))
+        ((Literal value etype) (list (rounded-to etype value)))
         ((Apply op operands etype tile)
          (tiled op operands etype tile (map (lambda (o) (body-at o ports args index)) operands)))))
 
@@ -2789,20 +2865,20 @@
                (folded (Sum)
                        etype
                        (map (lambda (j)
-                              (rounded etype
-                                       (* (list-ref a (+ (* (quotient at c) k) j))
-                                          (list-ref b (+ (* j c) (remainder at c))))))
+                              (rounded-to etype
+                                          (* (list-ref a (+ (* (quotient at c) k) j))
+                                             (list-ref b (+ (* j c) (remainder at c))))))
                             (iota k))))
              (iota (* (quotient (length a) k) c)))))
 
     ;; Values combined in order, each step rounded.
     (define (folded (op Reduction) (etype Etype) (xs (List F64))) (→ F64)
       (fold-left (lambda (acc x)
-                   (rounded etype
-                            (match op
-                              ((Sum) (+ acc x))
-                              ((Largest) (max acc x))
-                              ((Smallest) (min acc x)))))
+                   (rounded-to etype
+                               (match op
+                                 ((Sum) (+ acc x))
+                                 ((Largest) (max acc x))
+                                 ((Smallest) (min acc x)))))
                  (car-of xs)
                  (cdr-of xs)))
 
@@ -2812,45 +2888,46 @@
     (define (operated (op Op) (from Etype) (to Etype) (xs (List F64))) (→ F64)
       (let ((a (car-of xs))
             (b (if (null? (cdr-of xs)) 0.0 (car-of (cdr-of xs))))
-            (float (float? from)))
-        (rounded to
-                 (match op
-                   ((Neg) (negate a))
-                   ((Exp) (math:exp a))
-                   ((Sigmoid)
-                    (let ((z (math:exp (negate (abs a)))))
-                      (/ (if (< a 0.0) z 1.0) (+ 1.0 z))))
-                   ((Log) (math:log a))
-                   ((Sqrt) (sqrt a))
-                   ((Sin) (math:sin a))
-                   ((Cos) (math:cos a))
-                   ((Abs) (abs a))
-                   ((Floor) (floor a))
-                   ((Round) (round a))
-                   ((Half-Round) (half-rounded a))
-                   ((Sign) (cond ((> a 0.0) 1.0) ((< a 0.0) -1.0) (else 0.0)))
-                   ((Add) (+ a b))
-                   ((Sub) (- a b))
-                   ((Mul) (* a b))
-                   ((Div) (divided float a b))
-                   ((Pow) (expt a b))
-                   ((Max) (max a b))
-                   ((Min) (min a b))
-                   ((Less) (truth (< a b)))
-                   ((Less-Equal) (truth (<= a b)))
-                   ((Greater) (truth (> a b)))
-                   ((Greater-Equal) (truth (>= a b)))
-                   ((Equal) (truth (= a b)))
-                   ((Not-Equal) (truth (not (= a b))))
-                   ((Bit-And) (i64->f64 (i64-and (f64->i64 a) (f64->i64 b))))
-                   ((Bit-Or) (i64->f64 (i64-or (f64->i64 a) (f64->i64 b))))
-                   ((Bit-Xor) (i64->f64 (i64-xor (f64->i64 a) (f64->i64 b))))
-                   ((Shift-Left) (i64->f64 (i64-shift-left (f64->i64 a) (shift-amount b))))
-                   ((Shift-Right) (i64->f64 (i64-shift-right (f64->i64 a) (shift-amount b))))
-                   ((Select) (if (= a 0.0) (list-ref xs 2) b))
-                   ((Convert _) (converted from to a))
-                   ((Bitcast _) (bitcast-value from to a))
-                   (_ (panic "eval: a tile's own operation applied to each element"))))))
+            (float (floating? from)))
+        (rounded-to to
+                    (match op
+                      ((Neg) (negate a))
+                      ((Exp) (math:exp a))
+                      ((Sigmoid)
+                       (let ((z (math:exp (negate (abs a)))))
+                         (/ (if (< a 0.0) z 1.0) (+ 1.0 z))))
+                      ((Tanh) (tanh-value a))
+                      ((Erf) (erf-value a))
+                      ((Log) (math:log a))
+                      ((Sqrt) (sqrt a))
+                      ((Sin) (math:sin a))
+                      ((Cos) (math:cos a))
+                      ((Abs) (abs a))
+                      ((Floor) (floor a))
+                      ((Round) (round a))
+                      ((Sign) (cond ((> a 0.0) 1.0) ((< a 0.0) -1.0) (else 0.0)))
+                      ((Add) (+ a b))
+                      ((Sub) (- a b))
+                      ((Mul) (* a b))
+                      ((Div) (divided float a b))
+                      ((Pow) (expt a b))
+                      ((Max) (max a b))
+                      ((Min) (min a b))
+                      ((Less) (truth (< a b)))
+                      ((Less-Equal) (truth (<= a b)))
+                      ((Greater) (truth (> a b)))
+                      ((Greater-Equal) (truth (>= a b)))
+                      ((Equal) (truth (= a b)))
+                      ((Not-Equal) (truth (not (= a b))))
+                      ((Bit-And) (i64->f64 (i64-and (f64->i64 a) (f64->i64 b))))
+                      ((Bit-Or) (i64->f64 (i64-or (f64->i64 a) (f64->i64 b))))
+                      ((Bit-Xor) (i64->f64 (i64-xor (f64->i64 a) (f64->i64 b))))
+                      ((Shift-Left) (i64->f64 (i64-shift-left (f64->i64 a) (shift-amount b))))
+                      ((Shift-Right) (i64->f64 (i64-shift-right (f64->i64 a) (shift-amount b))))
+                      ((Select) (if (= a 0.0) (list-ref xs 2) b))
+                      ((Convert _) (converted from to a))
+                      ((Bitcast _) (bitcast-value from to a))
+                      (_ (panic "eval: a tile's own operation applied to each element"))))))
 
     (define (truth (value Bool)) (→ F64) (if value 1.0 0.0))
 
@@ -2866,53 +2943,70 @@
 
     ;; A conversion as WGSL's: a float to an integer rounds toward zero and
     ;; saturates at the type's bounds that a float holds, NaN at 0; an
-    ;; integer to another wraps (`rounded`).
+    ;; integer to another wraps, and any value to a float rounds
+    ;; (`rounded-to`).
     (define (converted (from Etype) (to Etype) (a F64)) (→ F64)
-      (cond ((float? to) a)
-            ((not (float? from)) a)
+      (cond ((floating? to) a)
+            ((not (floating? from)) a)
             ((not (= a a)) 0.0)
             (else (match to
                     ((Unsigned) (max 0.0 (min 4294967040.0 (truncate a))))
                     (_ (max -2147483648.0 (min 2147483520.0 (truncate a))))))))
 
-    (define (float? (etype Etype)) (→ Bool)
-      (match etype
-        ((Float) #t)
-        (_ #f)))
+    ;; tanh x, from e^(2|x|): 1 within single precision past 20, and x
+    ;; itself within it below 10^-6, where e^(2|x|) - 1 would cancel.
+    (define (tanh-value (x F64)) (→ F64)
+      (let ((m (abs x)) (sign (if (< x 0.0) -1.0 1.0)))
+        (cond ((not (= x x)) x)
+              ((< m 1e-6) x)
+              ((> m 20.0) sign)
+              (else (let ((e (math:exp (* 2.0 m)))) (* sign (/ (- e 1.0) (+ e 1.0))))))))
 
-    ;; A value as its type holds it: single precision, or wrapped to 32
-    ;; bits.
+    ;; erf x as 2/sqrt(pi) e^(-x^2) times the sum over n of
+    ;; 2^n x^(2n+1) / (1 3 5 ... (2n+1)), whose terms are all of x's sign,
+    ;; so nothing cancels; past 6, erf is 1 within double precision.
+    (define (erf-value (x F64)) (→ F64)
+      (cond ((not (= x x)) x)
+            ((> (abs x) 6.0) (if (< x 0.0) -1.0 1.0))
+            (else (* two-over-root-pi (* (math:exp (negate (* x x))) (erf-series x))))))
+
+    (define (erf-series (x F64)) (→ F64)
+      (let loop ((n 0) (term x) (total x))
+        (let ((next (/ (* term (* 2.0 (* x x))) (i64->f64 (+ (* 2 n) 3)))))
+          (if (<= (abs next) (* 1e-17 (abs total)))
+              total
+              (loop (+ n 1) next (+ total next))))))
+
     ;; Element (..., i, j) of a's matrix product by b: the sum over k of
-    ;; a's (..., i, k) times b's (..., k, j), each rounded to binary16
-    ;; first when `half`, summed exactly and rounded to a float once.
+    ;; a's (..., i, k) times b's (..., k, j), summed exactly and rounded to
+    ;; the product's type once.
     (define (product-at (ports (Table (Array F64)))
                         (a View)
                         (b View)
-                        (half Bool)
+                        (etype Etype)
                         (index (List I64)))
       (→ F64)
       (let* ((n (length index))
              (lead (take index (- n 2)))
              (i (list-ref index (- n 2)))
              (j (list-ref index (- n 1)))
-             (operand (lambda (x) (if half (half-rounded x) x)))
              (k (list-ref (shape-of a) (- n 1))))
-        (rounded (Float)
-                 (fold-left (lambda (total kk)
-                              (+ total
-                                 (* (operand (element ports a (append lead (list i kk))))
-                                    (operand (element ports b (append lead (list kk j)))))))
-                            0.0
-                            (iota k)))))
+        (rounded-to etype
+                    (fold-left (lambda (total kk)
+                                 (+ total
+                                    (* (element ports a (append lead (list i kk)))
+                                       (element ports b (append lead (list kk j))))))
+                               0.0
+                               (iota k)))))
 
-    ;; A float rounded to the nearest binary16, as `Half-Round` does,
-    ;; saturating at 65504.
-    (define (half-rounded (x F64)) (→ F64)
-      (half-value (half-bits (f64->f32 (max -65504.0 (min 65504.0 x))))))
-
-    (define (rounded (etype Etype) (value F64)) (→ F64)
+    ;; A value as its type holds it: a float rounded to single precision or
+    ;; to the nearest half, past 65504 an infinity, through single
+    ;; precision as the device rounds a float; an integer wrapped to 32
+    ;; bits.
+    (define (rounded-to (etype Etype) (value F64)) (→ F64)
       (match etype
         ((Float) (f32->f64 (f64->f32 value)))
+        ((Half) (half-value (half-bits (f64->f32 value))))
         ((Unsigned) (i64->f64 (modulo (f64->i64 value) 4294967296)))
         ((Signed) (i64->f64 (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648)))))
 
@@ -2924,30 +3018,46 @@
         (match to
           ((Float)
            (f32->f64 (bits->f32 (i64->i32 (- (modulo (+ bits 2147483648) 4294967296) 2147483648)))))
-          (_ (rounded to (i64->f64 bits))))))
+          (_ (rounded-to to (i64->f64 bits))))))
 
     ;; ---- Bytes ----
 
-    ;; 32-bit little-endian words, as a buffer holds them.
+    ;; Elements as a buffer holds them, little-endian: a half in two
+    ;; bytes, any other in a word of four.
 
     (define (bytes->values (data Bytes) (etype Etype)) (→ (Array F64))
-      (array-generate (quotient (array-length data) 4)
-                      (lambda (i)
-                        (let ((word (fold-left (lambda (word k)
-                                                 (+ (* word 256)
-                                                    (i32->i64
-                                                     (u8->i32 (array-ref data (+ (* 4 i) k))))))
-                                               0
-                                               (list 3 2 1 0))))
-                          (bitcast-value (Unsigned) etype (i64->f64 word))))))
+      (let ((width (etype-bytes etype)))
+        (array-generate (quotient (array-length data) width)
+                        (lambda (i)
+                          (bits-value etype
+                                      (fold-left (lambda (bits k)
+                                                   (+ (* bits 256)
+                                                      (i32->i64 (u8->i32 (array-ref data
+                                                                                    (+ (* width i)
+                                                                                       k))))))
+                                                 0
+                                                 (reverse (iota width))))))))
 
     (define (values->bytes (values (Array F64)) (etype Etype)) (→ Bytes)
-      (array-generate (* 4 (array-length values))
-                      (lambda (b)
-                        (let ((word (f64->i64 (bitcast-value etype
-                                                             (Unsigned)
-                                                             (array-ref values (quotient b 4))))))
-                          (i32->u8 (i64->i32 (remainder (quotient word (expt-i 256 (remainder b 4)))
-                                                        256)))))))
+      (let ((width (etype-bytes etype)))
+        (array-generate (* width (array-length values))
+                        (lambda (b)
+                          (let ((bits (value-bits etype (array-ref values (quotient b width)))))
+                            (i32->u8 (i64->i32 (remainder (quotient bits
+                                                                    (expt-i 256
+                                                                            (remainder b width)))
+                                                          256))))))))
+
+    ;; An element's bits, unsigned, and the element of those bits.
+
+    (define (value-bits (etype Etype) (value F64)) (→ I64)
+      (match etype
+        ((Half) (half-bits (f64->f32 value)))
+        (_ (f64->i64 (bitcast-value etype (Unsigned) value)))))
+
+    (define (bits-value (etype Etype) (bits I64)) (→ F64)
+      (match etype
+        ((Half) (half-value bits))
+        (_ (bitcast-value (Unsigned) etype (i64->f64 bits)))))
 
     ))

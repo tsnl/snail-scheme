@@ -309,7 +309,7 @@
                   (panic "tensor lower: two updates of one param")))
              (assignments (map (lambda (u) (prepare-update u written)) updates))
              (roots (append targets (append sinks (map (lambda (u) (● u second)) assignments))))
-             (order (toposort roots))
+             (order (halves-held gpu label (toposort roots)))
              (last (last-uses order))
              (pinned (pinned-keys roots))
              (in-place (in-place-ports assignments sinks order last))
@@ -353,6 +353,19 @@
           (candidate (● given candidate)))))
 
     (define (port-key (n Node) (port String)) (→ String) (string-append (● n key) "." port))
+
+    ;; The nodes, refused on a device without WGSL's `f16` when any port
+    ;; holds halves: a graph of halves is built anywhere, and lowered only
+    ;; where a kernel can compute them.
+    (define (halves-held (gpu G) (label String) (order (List Node))) (→ (List Node)) (∀ (G))
+      (⊨ (Gpu G))
+      (when (and (any? (lambda (n) (any? (lambda (p) (same-etype? (● p etype) (Half))) (● n ports)))
+                       order)
+                 (not (member? "shader-f16" (device-features gpu))))
+        (panic (string-append "tensor lower: "
+                              label
+                              " computes in f16, which this device lacks (shader-f16)")))
+      order)
 
     ;; An update's param's name, or a node's key when it is no param, which
     ;; `prepare-update` refuses.
@@ -442,7 +455,20 @@
 
     ;; ---- Buffers ----
 
-    (define (bytes-of (port Port)) (→ I64) (max 4 (* 4 (product (● port shape)))))
+    ;; A port's buffer: its elements, two bytes a half and four any other,
+    ;; in whole words, which WebGPU copies and binds.
+    (define (bytes-of (port Port)) (→ I64) (buffer-bytes (● port etype) (product (● port shape))))
+
+    ;; A port's elements' bytes, without the padding of its last word.
+    (define (element-bytes (port Port)) (→ I64)
+      (* (etype-bytes (● port etype)) (product (● port shape))))
+
+    ;; Data of a buffer's words, `bytes` long, zeros after the elements it
+    ;; holds, as a buffer of an odd number of halves pads its last word.
+    (define (whole-words (data Bytes) (bytes I64)) (→ Bytes)
+      (if (= (array-length data) bytes)
+          data
+          (array-append data (make-array (- bytes (array-length data)) (i32->u8 0)))))
 
     ;; A storage buffer of `size` bytes, refused past what the device binds:
     ;; WebGPU would make it invalid, and with it every pass that binds it,
@@ -508,7 +534,7 @@
                                           (new Binding (buffer (● made second)) (port port))))))
           ((Constant name data)
            (let ((buffer (new-buffer gpu (string-append (● b label) "/" name) (bytes-of port))))
-             (write-buffer gpu buffer 0 data)
+             (write-buffer gpu buffer 0 (whole-words data (bytes-of port)))
              (buffer-set (made-buffer b "constant" buffer (bytes-of port)) key buffer)))
           (_
            (match (table-ref (● b in-place) key)
@@ -559,7 +585,7 @@
       (→ Build) (∀ (G)) (⊨ (Gpu G))
       (if (= workgroups 0)
           b
-          (let* ((with (pipeline-for gpu b code entry))
+          (let* ((with (pipeline-for gpu b (with-halves code) entry))
                  (pipeline (● with second))
                  (group (group-for gpu (string-append (● b label) "/" entry) pipeline entries))
                  (rows (rows-of workgroups)))
@@ -571,6 +597,13 @@
                                              code
                                              entry)
                                    (● with first steps))))))
+
+    ;; Code that names `f16` enables it first, as WGSL asks of a module
+    ;; computing in halves, unless it does already.
+    (define (with-halves (code String)) (→ String)
+      (match (Pair (string-search code "f16" 0) (string-search code "enable f16;" 0))
+        ((Pair (Some _) (None)) (string-append "enable f16;\n" code))
+        (_ code)))
 
     (define (group-for (gpu G) (label String)
                        (pipeline Gpu-Compute-Pipeline)
@@ -710,7 +743,7 @@
           ((Prefix-Sum) (scan-steps gpu b n))
           ((Compact) (generated gpu b n (compact-code n) (tiles (element-count (arg 0)) 256)))
           ((Custom-Kind c) (custom-steps gpu b n c))
-          ((Matrix-Product half) (product-steps gpu b n half))
+          ((Matrix-Product) (product-steps gpu b n))
           (_ (if (every? (lambda (p) (member? 0 (● p shape))) (● n ports))
                  b
                  (generated gpu b n (thread-code n) (tiles (threads n) 256)))))))
@@ -882,9 +915,11 @@
     ;; any accessor, transposed, broadcast or offset, in one place, so the
     ;; product reads whole blocks with no bound to check, for one pass over
     ;; each operand, little beside the product. An operand broadcast on
-    ;; every leading axis is packed once, and every batch reads it. The
-    ;; product writes the port itself when its matrices are whole blocks,
-    ;; and otherwise scratch, which is cropped into the port.
+    ;; every leading axis is packed once, and every batch reads it. Every
+    ;; path sums in floats: the product writes the port itself when it is
+    ;; of floats and its matrices are whole blocks, and otherwise scratch,
+    ;; which is cropped into the port, each sum rounded to a half for a
+    ;; product of halves.
     ;;
     ;; The product is computed a block of 64 x 64 at a time. On a device
     ;; with cooperative matrices of halves summed in floats, 16 x 16 or 8 x
@@ -892,12 +927,12 @@
     ;; computes each block as cooperative matrices of the larger side the
     ;; device has, multiplied and added a side along k at a time: of 16 x
     ;; 16, 4 x 4 of them, 146 TFLOPS of 4096 x 4096 x 4096 on an RTX 5090,
-    ;; 70% of its 209.5; lavapipe, which CI runs on, has only 8 x 8. Anywhere else a workgroup of 256 threads computes
-    ;; each block through workgroup memory, 4 x 4 a thread, 16 along k at
-    ;; a time: 25 TFLOPS of the same product in floats there. A product of
-    ;; halves on that path packs the halves' values as floats, so both
-    ;; paths multiply the same values and differ only in the order of the
-    ;; sums.
+    ;; 70% of its 209.5; lavapipe, which CI runs on, has only 8 x 8.
+    ;; Anywhere else a workgroup of 256 threads computes each block through
+    ;; workgroup memory, 4 x 4 a thread, 16 along k at a time: 25 TFLOPS of
+    ;; the same product in floats there. A product of halves on that path
+    ;; packs the halves as floats, which hold them exactly, so both paths
+    ;; multiply the same values and differ only in the order of the sums.
 
     ;; The side of the cooperative matrices of halves summed in floats the
     ;; device has, the larger where it has both, if it has them and halves
@@ -992,9 +1027,10 @@
 
     ;; Both operands packed, the product, and the crop, the scratch then
     ;; back in the pool, in the blocking chosen for the product's shape.
-    (define (product-steps (gpu G) (b Build) (n Node) (half Bool)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (product-steps (gpu G) (b Build) (n Node)) (→ Build) (∀ (G)) (⊨ (Gpu G))
       (let* ((p (product-shape n))
-             (side (if half (cooperative-side gpu) (None)))
+             (etype (● (port-of n default-port) etype))
+             (side (if (same-etype? etype (Half)) (cooperative-side gpu) (None)))
              (halves (some-side? side))
              (chosen (chosen-blocking gpu b p side))
              (blocking (● chosen second))
@@ -1009,17 +1045,15 @@
                                                (● right first)
                                                (● p left)
                                                (● left second)
-                                               half
                                                halves
                                                mp
                                                kp)
                                   (● p right)
                                   (● right second)
-                                  half
                                   halves
                                   kp
                                   cp))
-             (whole (and (= (● p m) mp) (= (● p c) cp)))
+             (whole (and (= (● p m) mp) (= (● p c) cp) (same-etype? etype (Float))))
              (out (if whole
                       (Pair packed (buffer-of b n default-port))
                       (taken gpu packed "product/out" (list-ref sizes 2))))
@@ -1033,7 +1067,7 @@
              (done (if whole
                        multiplied
                        (given-back (dispatched gpu multiplied
-                                               (crop-code (● p batches) (● p m) (● p c) mp cp)
+                                               (crop-code (● p batches) (● p m) (● p c) mp cp etype)
                                                "main"
                                                (list (Pair 0 (● out second))
                                                      (Pair 1 (buffer-of b n default-port)))
@@ -1066,18 +1100,16 @@
           ((Subgroup _ _ _) (cooperative-code (● p batches) mp kp cp strides blocking)))))
 
     ;; A view's matrices packed into `into`, `rows` by `columns` each, the
-    ;; rest zeros: as floats, rounded to halves when `half`, or as halves,
-    ;; two a word.
+    ;; rest zeros: as floats, or as halves, two a word.
     (define (packed-into (gpu G) (b Build)
                          (v View)
                          (into Gpu-Buffer)
-                         (half Bool)
                          (halves Bool)
                          (rows I64)
                          (columns I64))
       (→ Build) (∀ (G)) (⊨ (Gpu G))
       (dispatched gpu b
-                  (pack-code v half halves rows columns)
+                  (pack-code v halves rows columns)
                   "main"
                   (if (fill? v)
                       (list (Pair 1 into))
@@ -1085,8 +1117,8 @@
                   (tiles (* (batches-of v) (* rows (if halves (quotient columns 2) columns))) 256)))
 
     ;; A thread a word: its matrix, row and column, the view's element
-    ;; there if it has one.
-    (define (pack-code (v View) (half Bool) (halves Bool) (rows I64) (columns I64)) (→ String)
+    ;; there if it has one, as a float; a half is one exactly.
+    (define (pack-code (v View) (halves Bool) (rows I64) (columns I64)) (→ String)
       (let* ((shape (shape-of v))
              (r (length shape))
              (lead (take shape (- r 2)))
@@ -1099,14 +1131,11 @@
                      (string-append "select(0.0f, "
                                     (match (● v node kind)
                                       ((Fill value) (literal (Float) value))
-                                      (_ (string-append "a0[" at "]")))
+                                      (_ (as-type (Float) (string-append "a0[" at "]"))))
                                     ", row < " (u (list-ref shape (- r 2)))
-                                    " && " column " < " (u (list-ref shape (- r 1))) ")"))))
-             (value (lambda (column) (if (and half (not halves))
-                                         (half-text (element column))
-                                         (element column)))))
+                                    " && " column " < " (u (list-ref shape (- r 1))) ")")))))
         (thread-kernel
-         (string-append (if (fill? v) "" (storage 0 "a0" "read" "f32"))
+         (string-append (if (fill? v) "" (storage 0 "a0" "read" (etype-wgsl (etype-of v))))
                         (storage 1 "out" "read_write" (if halves "u32" "f32")))
          count
          (string-append "  let bt = i / " (u (* rows units)) ";\n"
@@ -1114,19 +1143,11 @@
                         "  let unit = i % " (u units) ";\n"
                         (if halves
                             (string-append "  out[i] = pack2x16float(vec2f("
-                                           (clamped (value "(2u * unit)"))
+                                           (element "(2u * unit)")
                                            ", "
-                                           (clamped (value "(2u * unit + 1u)"))
+                                           (element "(2u * unit + 1u)")
                                            "));\n")
-                            (string-append "  out[i] = " (value "unit") ";\n"))))))
-
-    ;; A float rounded to the nearest half and kept a float, saturating at
-    ;; the largest half, 65504, as `Half-Round` does.
-    (define (half-text (x String)) (→ String)
-      (string-append "unpack2x16float(pack2x16float(vec2f(" (clamped x) ", 0.0f))).x"))
-
-    (define (clamped (x String)) (→ String)
-      (string-append "clamp(" x ", -65504.0f, 65504.0f)"))
+                            (string-append "  out[i] = " (element "unit") ";\n"))))))
 
     ;; The block a workgroup computes: its batch, and its first row and
     ;; column; then the base of each operand's matrix and of the output's.
@@ -1318,16 +1339,19 @@
             "}\n")))
         (_ (panic "tensor lower: a threads' blocking has no subgroup"))))
 
-    ;; The product's matrices, padded, into the port's, a thread an
-    ;; element.
-    (define (crop-code (batches I64) (m I64) (c I64) (mp I64) (cp I64)) (→ String)
+    ;; The product's matrices, padded sums in floats, into the port's, a
+    ;; thread an element, each rounded to the port's type.
+    (define (crop-code (batches I64) (m I64) (c I64) (mp I64) (cp I64) (etype Etype)) (→ String)
       (thread-kernel (string-append (storage 0 "a0" "read" "f32")
-                                    (storage 1 "out" "read_write" "f32"))
+                                    (storage 1 "out" "read_write" (etype-wgsl etype)))
                      (* batches (* m c))
                      (string-append "  let bt = i / " (u (* m c)) ";\n"
                                     "  let row = (i / " (u c) ") % " (u m) ";\n"
-                                    "  out[i] = a0[bt * " (u (* mp cp)) " + row * " (u cp)
-                                    " + i % " (u c) "];\n")))
+                                    "  out[i] = "
+                                    (as-type etype
+                                             (string-append "a0[bt * " (u (* mp cp)) " + row * "
+                                                            (u cp) " + i % " (u c) "]"))
+                                    ";\n")))
 
     ;; ---- Sweeps ----
 
@@ -1465,8 +1489,8 @@
     (define (sink-built (gpu G) (state (Pair Build (List Sink))) (view View))
       (→ (Pair Build (List Sink))) (∀ (G)) (⊨ (Gpu G))
       (let* ((b (● state first))
-             (bytes (* 4 (element-count view)))
-             (size (max 4 bytes))
+             (bytes (* (etype-bytes (etype-of view)) (element-count view)))
+             (size (buffer-bytes (etype-of view) (element-count view)))
              (direct (and (whole-buffer? view)
                           (not (fill? view))
                           (pooled? (● view node kind))
@@ -1599,9 +1623,9 @@
       (⊨ (Gpu G))
       (match (table-ref (● program params) name)
         ((Some binding)
-         (unless (= (array-length data) (* 4 (product (● binding port shape))))
+         (unless (= (array-length data) (element-bytes (● binding port)))
            (panic (string-append "tensor: param " name " written with the wrong number of bytes")))
-         (write-buffer gpu (● binding buffer) 0 data))
+         (write-buffer gpu (● binding buffer) 0 (whole-words data (bytes-of (● binding port)))))
         ((None) (panic (string-append "tensor: the program has no param " name)))))
 
     ;; A param's buffer, for a host to copy into on the device, as from a
@@ -1642,15 +1666,18 @@
         ((Sorting sorter) (dispatch-sort gpu pass sorter))
         ((Scanning scan) (dispatch-scan gpu pass scan))))
 
-    ;; Sink `k`'s bytes as the last run left them.
+    ;; Sink `k`'s bytes as the last run left them, its whole words copied
+    ;; and read, and the padding of an odd number of halves dropped.
     (define (read-sink (gpu G) (program Program) (k I64)) (→ Bytes) (∀ (G)) (⊨ (Gpu G))
-      (let* ((sink (list-ref (● program sinks) k)) (size (i64->i32 (● sink size))))
+      (let* ((sink (list-ref (● program sinks) k))
+             (size (● sink size))
+             (words (i64->i32 (* 4 (quotient (+ size 3) 4)))))
         (if (= size 0)
             #u8()
             (let ((encoder (create-command-encoder gpu)))
-              (copy-buffer-to-buffer gpu encoder (● sink buffer) 0 (● sink readback) 0 size)
+              (copy-buffer-to-buffer gpu encoder (● sink buffer) 0 (● sink readback) 0 words)
               (submit gpu (list (finish gpu encoder)))
-              (read-buffer gpu (● sink readback) 0 size)))))
+              (subarray (read-buffer gpu (● sink readback) 0 words) 0 size)))))
 
     ;; A param's bytes, through a buffer made for the reading.
     (define (read-param (gpu G) (program Program) (name String)) (→ Bytes) (∀ (G)) (⊨ (Gpu G))
@@ -1664,13 +1691,9 @@
                 (encoder (create-command-encoder gpu)))
            (copy-buffer-to-buffer gpu encoder (● binding buffer) 0 readback 0 (i64->i32 size))
            (submit gpu (list (finish gpu encoder)))
-           (let ((data
-                  (read-buffer gpu
-                               readback
-                               0
-                               (i64->i32 (* 4 (product (● binding port shape)))))))
+           (let ((data (read-buffer gpu readback 0 (i64->i32 size))))
              (destroy gpu (Buffer-Object readback))
-             data)))
+             (subarray data 0 (element-bytes (● binding port))))))
         ((None) (panic (string-append "tensor: the program has no param " name)))))
 
     (define (release-program (gpu G) (program Program)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
@@ -1878,10 +1901,38 @@
                      "  return select(v, -v, odd);\n"
                      "}\n"))
 
+    ;; The error function in single precision, within 1.1 units in the
+    ;; last place against the exact function, from a polynomial of |x|
+    ;; below 0.9277 and of e^(-x^2 ...) above, after Norbert Juffa's
+    ;; `erff`.
+    (define erf-wgsl
+      (→ String)
+      (string-append "fn tensor_erf(a: f32) -> f32 {\n"
+                     "  let t = abs(a);\n"
+                     "  let s = a * a;\n"
+                     "  if (t > 0.927734375) {\n"
+                     "    var r = fma(-1.72853470e-5, t, 3.83197126e-4);\n"
+                     "    let w = fma(-3.88396438e-3, t, 2.42546219e-2);\n"
+                     "    r = fma(r, s, w);\n"
+                     "    r = fma(r, t, -1.06777877e-1);\n"
+                     "    r = fma(r, t, -6.34846687e-1);\n"
+                     "    r = fma(r, t, -1.28717512e-1);\n"
+                     "    r = fma(r, t, -t);\n"
+                     "    return sign(a) * (1.0 - exp(r));\n"
+                     "  }\n"
+                     "  var r = -5.96761703e-4;\n"
+                     "  r = fma(r, s, 4.99119423e-3);\n"
+                     "  r = fma(r, s, -2.67681349e-2);\n"
+                     "  r = fma(r, s, 1.12819925e-1);\n"
+                     "  r = fma(r, s, -3.76125336e-1);\n"
+                     "  r = fma(r, s, 1.28379166e-1);\n"
+                     "  return fma(r, a, a);\n"
+                     "}\n"))
+
     ;; A node's buffer arguments, read only, then its ports.
     (define (declared (n Node)) (→ String)
       (string-append
-       (if (bodied? n) power-wgsl "")
+       (if (bodied? n) (string-append power-wgsl erf-wgsl) "")
        (string-join (map (lambda (pair)
                            (storage (● pair first)
                                     (string-append "a" (repr (● pair first)))
@@ -1941,22 +1992,31 @@
                  (string-append "a" (repr (arg-binding n k)) "[" at "]"))))))
 
     ;; A value as its type holds it, as the evaluator rounds it: a float
-    ;; rounded to single precision, an integer wrapped to 32 bits. WGSL
-    ;; refuses a literal its type cannot hold, an infinity or NaN among
-    ;; them, and a module refused makes the whole pass invalid, so that
-    ;; every sink reads zeros: a fill and a body refuse one where they are
-    ;; built (`finite-in?`).
+    ;; rounded to single precision or to a half, an integer wrapped to 32
+    ;; bits. WGSL refuses a literal its type cannot hold, an infinity or
+    ;; NaN among them, and a module refused makes the whole pass invalid,
+    ;; so that every sink reads zeros: a fill and a body refuse one where
+    ;; they are built (`finite-in?`).
     (define (literal (etype Etype) (value F64)) (→ String)
       (match etype
-        ((Float)
-         (unless (finite-in? etype value)
-           (panic (string-append "tensor lower: no f32 literal for " (f64->string value))))
-         (string-append "f32(" (f64->string (f32->f64 (f64->f32 value))) ")"))
+        ((Float) (float-literal etype value))
+        ((Half) (float-literal etype value))
         ((Unsigned) (u (modulo (f64->i64 value) 4294967296)))
         ((Signed)
          (string-append "i32("
                         (repr (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648))
                         ")"))))
+
+    (define (float-literal (etype Etype) (value F64)) (→ String)
+      (unless (finite-in? etype value)
+        (panic (string-append "tensor lower: no "
+                              (etype-wgsl etype)
+                              " literal for "
+                              (f64->string value))))
+      (string-append (etype-wgsl etype)
+                     "("
+                     (f64->string (rounded-to etype value))
+                     ")"))
 
     ;; A copy of a view, dense, from binding 0 to binding 1.
     (define (copy-code (view View)) (→ String)
@@ -2277,7 +2337,13 @@
 
     ;; An operation on its operands' text, of type `from-etype`, answering
     ;; `to-etype`. A shift takes its amount's low five bits, as WGSL does
-    ;; at run time; WGSL refuses a constant amount of 32 or more.
+    ;; at run time; WGSL refuses a constant amount of 32 or more. `tanh`
+    ;; takes its operand within 10 of 0, past which it is 1 in either
+    ;; precision and an implementation through e^2x would overflow. The
+    ;; error function and a power of halves are computed in floats
+    ;; (`erf-wgsl`, `power-wgsl`), whose constants a half cannot hold, and
+    ;; a conversion to halves converts a float, so that one past 65504 is
+    ;; the infinity of its sign wherever it comes from.
     (define (applied-text (op Op) (operands (List String)) (from-etype Etype) (to-etype Etype))
       (→ String)
       (let* ((a (list-ref operands 0))
@@ -2291,8 +2357,10 @@
           ((Neg) (string-append "(" from "(0) - " a ")"))
           ((Exp) (call "exp"))
           ((Sigmoid)
-           (let ((z (string-append "exp(-abs(" a "))")))
-             (string-append "(select(1.0f, " z ", " a " < 0.0f) / (1.0f + " z "))")))
+           (let ((z (string-append "exp(-abs(" a "))")) (one (string-append to "(1)")))
+             (string-append "(select(" one ", " z ", " a " < " to "(0)) / (" one " + " z "))")))
+          ((Tanh) (string-append "tanh(clamp(" a ", " to "(-10), " to "(10)))"))
+          ((Erf) (as-type to-etype (string-append "tensor_erf(" (as-type (Float) a) ")")))
           ((Log) (call "log"))
           ((Sqrt) (call "sqrt"))
           ((Sin) (call "sin"))
@@ -2300,13 +2368,18 @@
           ((Abs) (call "abs"))
           ((Floor) (call "floor"))
           ((Round) (call "round"))
-          ((Half-Round) (half-text a))
           ((Sign) (call "sign"))
           ((Add) (infix "+"))
           ((Sub) (infix "-"))
           ((Mul) (infix "*"))
           ((Div) (infix "/"))
-          ((Pow) (string-append "tensor_pow(" a ", " b ")"))
+          ((Pow)
+           (as-type to-etype
+                    (string-append "tensor_pow("
+                                   (as-type (Float) a)
+                                   ", "
+                                   (as-type (Float) b)
+                                   ")")))
           ((Max) (string-append "max(" a ", " b ")"))
           ((Min) (string-append "min(" a ", " b ")"))
           ((Less) (truth (infix "<")))
@@ -2323,9 +2396,17 @@
           ((Select)
            (string-append "select(" (list-ref operands 2) ", " b ", "
                           (unequal-text a (string-append from "(0)")) ")"))
-          ((Convert _) (string-append to "(" a ")"))
+          ((Convert _)
+           (if (and (same-etype? to-etype (Half)) (not (same-etype? from-etype (Half))))
+               (string-append "f16(" (as-type (Float) a) ")")
+               (string-append to "(" a ")")))
           ((Bitcast _) (string-append "bitcast<" to ">(" a ")"))
           (_ (panic "tensor lower: a tile's own operation applied to each element")))))
+
+    ;; `text` as a value of `etype`, by WGSL's conversion, which keeps a
+    ;; value of that type as it is.
+    (define (as-type (etype Etype) (text String)) (→ String)
+      (string-append (etype-wgsl etype) "(" text ")"))
 
     ;; ---- Row text ----
 
@@ -2425,6 +2506,7 @@
                                                         (_ "atomic<u32>"))))
          (element-count source)
          (match etype
+           ((Half) (panic "tensor lower: a scatter adds halves as floats"))
            ((Float) (string-append "  let at = " target ";\n"
                                    "  let v = " value ";\n"
                                    "  var old = atomicLoad(&out[at]);\n"
@@ -2451,15 +2533,19 @@
         ((Largest) (string-append "max(" a ", " b ")"))
         ((Smallest) (string-append "min(" a ", " b ")"))))
 
+    ;; What a reduction starts from: 0, or the type's least or largest
+    ;; value, a float's finite one.
     (define (identity-of (op Reduction) (etype Etype)) (→ String)
       (match op
         ((Sum) (string-append (etype-wgsl etype) "(0)"))
         ((Largest) (match etype
                      ((Float) "-0x1.fffffep+127f")
+                     ((Half) "f16(-65504)")
                      ((Unsigned) "0u")
                      ((Signed) "i32(-2147483648)")))
         ((Smallest) (match etype
                       ((Float) "0x1.fffffep+127f")
+                      ((Half) "f16(65504)")
                       ((Unsigned) "4294967295u")
                       ((Signed) "i32(2147483647)")))))
 
@@ -3241,7 +3327,7 @@
     (define (port-elements (n Node)) (→ I64)
       (fold-left + 0 (map (lambda (p) (product (● p shape))) (● n ports))))
 
-    (define (port-bytes (n Node)) (→ I64) (* 4 (port-elements n)))
+    (define (port-bytes (n Node)) (→ I64) (fold-left + 0 (map element-bytes (● n ports))))
 
     ;; ---- Reads ----
 

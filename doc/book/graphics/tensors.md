@@ -30,14 +30,16 @@ nodes.
 | `Concat` | Views joined along an axis; `stack` joins them along a new one |
 | `Sort`, `Prefix-Sum` | `u32` keys and values sorted stably, all or as many as a count says; an exclusive prefix sum |
 | `Compact` | The rows whose flag is not 0: their indices packed to the front, which rows are below their count, and the count |
-| `Matrix-Product` | A product of float matrices, `(..., m, k)` by `(..., k, c)`, a block at a time, of halves on cooperative matrices where the device has them |
+| `Matrix-Product` | A product of matrices of floats or halves, `(..., m, k)` by `(..., k, c)`, summed in floats a block at a time, of halves on cooperative matrices where the device has them |
 | `Custom-Kind` | Kernels a library writes in WGSL, with their own adjoint |
 
 A map's body is an `Expr`: `Load k`, argument k's element at the map's
-index; a `Literal`; or `Apply`, one of 38 operations (`Op`) on others. Each
-carries its element type, so a body may convert or reinterpret between
-types; a conversion of a float to an integer saturates, a tie rounds to
-even and a shift takes its amount's low five bits, as WGSL's do. A body is
+index; a `Literal`; or `Apply`, one of 39 operations (`Op`) on others. Each
+carries its element type, f32, f16, u32 or i32, so a body may convert or
+reinterpret between types; a conversion of a float to an integer
+saturates, one of a float to a half past 65504 is an infinity, a tie
+rounds to even and a shift takes its amount's low five bits, as WGSL's
+do. A body is
 checked where it is built: each operation's operands, tile and types, and
 each literal finite. A load never addresses: its argument is a view, and the view's
 accessor says where its elements are. An operation such as `+`, `exp` or
@@ -402,22 +404,22 @@ matrix padded with zeros to whole blocks: rows and columns to multiples of
 64, and `k` to a multiple of 16. Packing reads any view, transposed,
 broadcast or offset, so the product reads whole blocks with nothing to
 check, for one pass over each operand. An operand broadcast over every
-batch axis is packed once and read by every batch. The product writes
-the port directly when its matrices are whole blocks, and otherwise
-scratch, which is cropped into the port.
+batch axis is packed once and read by every batch. Every path sums in
+floats: the product writes the port directly when it is of floats and
+its matrices are whole blocks, and otherwise scratch, which is cropped into
+the port, each sum rounded to a half once for a product of halves.
 
 It is computed a block at a time, in one of the product's candidate
 blockings. Floats take a workgroup of 256 threads a block, through
 workgroup memory, each thread 4 by 4, 4 by 8, 8 by 4 or 8 by 8 of a block
-of 64 or 128 square. A product of halves, from `matmul/f16`, takes one
-subgroup a block on a device with cooperative matrices of halves summed in
-floats (`device-features` names them,
-`wgpu-cooperative-matrix-16x16x16-f16-f32` and `-8x8x8-`), of the largest
-side the device has, 4 by 4, 4 by 2, 2 by 4 or 2 by 2 of them: 16 square on
-an RTX 5090 and 8 on lavapipe, which CI runs on. Packing rounds a product
-of halves' operands with `pack2x16float` on either path, so a device
-without cooperative matrices multiplies the same values as floats and only
-the order of the sums differs.
+of 64 or 128 square. A product of halves takes one subgroup a block on a
+device with cooperative matrices of halves summed in floats
+(`device-features` names them, `wgpu-cooperative-matrix-16x16x16-f16-f32`
+and `-8x8x8-`), of the largest side the device has, 4 by 4, 4 by 2, 2 by 4
+or 2 by 2 of them: 16 square on an RTX 5090 and 8 on lavapipe, which CI
+runs on. A device without cooperative matrices packs the halves as floats,
+which hold them exactly, so it multiplies the same values and only the
+order of the sums differs.
 
 Which blocking is fastest depends on the device and the product's shape,
 so lowering sweeps them: each candidate's kernel runs once untimed and
