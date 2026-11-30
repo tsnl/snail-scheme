@@ -17,11 +17,7 @@
 (define-library (snail shell compiler prepare)
   (export
    Prepared
-   prepare-program
-   Suspensions
-   yields
-   holds-yield-point?
-   may-resume?)
+   prepare-program)
   (import
    (snail core base)
    (snail core table)
@@ -37,7 +33,7 @@
     ;; with what each call may suspend to.
     (record Prepared
       ((declarations Declarations)
-       (suspensions Suspensions)
+       (quiet Bool)
        (definitions (List Definition))
        (entry (Option String))
        (exposed (List (Item Expr)))))
@@ -53,7 +49,7 @@
              (suspensions (program-suspensions (● specialized declarations) definitions)))
         (new Prepared
           (declarations (● specialized declarations))
-          (suspensions suspensions)
+          (quiet (● suspensions quiet))
           (definitions (map (lambda (definition) (control-definition suspensions definition))
                             definitions))
           (entry (match (find (lambda (item) (match item ((Entry _ _ _) #t) (_ #f))) items)
@@ -594,17 +590,6 @@
                                                         args))))
                  (_ #t))
                (every? (lambda (child) (yield-free? suspensions child)) (expr-children expr)))))
-
-    ;; A yield inside a let's value can leave that value's block. A prepared
-    ;; site is marked explicitly; for a checked let the summary classifies
-    ;; its value. Lambda bodies execute in a separate function.
-    (define (holds-yield-point? (suspensions Suspensions) (expr Expr)) (→ Bool)
-      (match (● expr term)
-        ((Lambda _ _) #f)
-        ((Yield-Let _ _ _) #t)
-        ((Let _ value body)
-         (or (not (null? (yields suspensions value))) (holds-yield-point? suspensions body)))
-        (_ (any? (lambda (child) (holds-yield-point? suspensions child)) (expr-children expr)))))
 
     ;; ---- Resume routines ----
 
@@ -1148,14 +1133,11 @@
             (lambda ()
               (let ((inner (bind suspensions "x.1" (call f (list (number 1)))
                                  (call g (list (local "x.1" i64))))))
-                (expect (holds-yield-point? suspensions inner) #t)
-                (expect (holds-yield-point? suspensions
-                                            (expr (If (local "c.1" bool) inner (number 2)) i64))
+                (expect (holds-yield-point? inner) #t)
+                (expect (holds-yield-point? (expr (If (local "c.1" bool) inner (number 2)) i64))
                         #t)
-                (expect (holds-yield-point? suspensions (call f (list (number 1)))) #f)
-                (expect
-                 (holds-yield-point? suspensions (expr (Lambda (list "y.1") inner) (● g type)))
-                 #f))))
+                (expect (holds-yield-point? (call f (list (number 1)))) #f)
+                (expect (holds-yield-point? (expr (Lambda (list "y.1") inner) (● g type))) #f))))
 
           (test-yields)
           (test-delimited)

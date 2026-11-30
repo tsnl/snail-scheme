@@ -22,10 +22,7 @@
    (only (snail shell compiler specialize)
          Declarations)
    (only (snail shell compiler prepare)
-         Prepared
-         Suspensions
-         yields
-         holds-yield-point?))
+         Prepared))
   (begin
 
     ;; ---- Text ----
@@ -143,7 +140,7 @@
     ;; or pending work. Only the Wasm output builders change during emission.
     (record Module
       ((declarations Declarations)
-       (suspensions Suspensions)
+       (quiet Bool)
        (type-ids (Table String))
        (remaining-data-types I64)
        (types (List Wat))
@@ -684,12 +681,12 @@
                 (state (wasm-id (string-append name "%state")))
                 (slot (wasm-id (string-append name "%value")))
                 (code (emit fn body #f))
-                (unset (if (may-yield? fn body)
+                (unset (if (● m quiet)
+                           (wat "nop")
                            (wat "if" (yielding? m)
                                 (wat "then"
                                      (wat "global.set" (id state) (wat "i32.const" (int 0)))
-                                     (wat "return" (default-value result))))
-                           (wat "nop"))))
+                                     (wat "return" (default-value result)))))))
            (push! (● m globals)
                   (wat "global" (id state) (wat "mut" (Word "i32")) (wat "i32.const" (int 0))))
            (push! (● m globals)
@@ -1556,7 +1553,7 @@
     ;; unwind the next task. A program that never suspends has no record.
 
     (define (entry-clears (m Module)) (→ (List Wat))
-      (if (● (● m suspensions) quiet)
+      (if (● m quiet)
           (Nil)
           (list (wat "global.set" (id (yielding m)) (wat "ref.null" (id (yield-type m)))))))
 
@@ -1565,7 +1562,7 @@
     ;; cannot unwind to.
 
     (define (entry-returns (m Module)) (→ (List Wat))
-      (if (● (● m suspensions) quiet)
+      (if (● m quiet)
           (Nil)
           (list (wat "if" (yielding? m)
                      (wat "then"
@@ -1779,9 +1776,6 @@
     (define (yielding? (m Module)) (→ Wat)
       (wat "i32.eqz" (wat "ref.is_null" (wat "global.get" (id (yielding m))))))
 
-    (define (may-yield? (fn Fn) (value Expr)) (→ Bool)
-      (not (null? (yields (● (● fn module) suspensions) value))))
-
     ;; Each marked binding holds the decision made in preparation. A normal
     ;; return runs the body directly. On a resumable yield its frame refers
     ;; to the shared entry for this site. Inside a join the next such entry
@@ -1822,7 +1816,7 @@
     ;; leave, so that the let's own test then saves the let's body too.
 
     (define (emit-let-value (fn Fn) (value Expr)) (→ Wat)
-      (if (holds-yield-point? (● (● fn module) suspensions) value)
+      (if (holds-yield-point? value)
           (let ((label (local-id fn "yield")) (type (● value type)))
             (wat* "block"
                   (Cons (id label)
@@ -2658,7 +2652,7 @@
     ;; explicit host exports and an optional program entry.
 
     (define (emit-module (prepared Prepared)) (→ Wat)
-      (let ((m (new-module (● prepared declarations) (● prepared suspensions))))
+      (let ((m (new-module (● prepared declarations) (● prepared quiet))))
         (for-each (lambda (definition) (emit-definition! m definition)) (● prepared definitions))
         (for-each (lambda (item) (emit-exposure! m item)) (● prepared exposed))
         (match (● prepared entry) ((Some name) (emit-main! m name)) (_ (unit)))
@@ -2671,9 +2665,9 @@
       (set! (● m resume-code) (empty-table))
       (emit-function! m (● definition name) (● definition value)))
 
-    (define (new-module (declarations Declarations) (suspensions Suspensions)) (→ Module)
+    (define (new-module (declarations Declarations) (quiet Bool)) (→ Module)
       (new Module (declarations declarations)
-           (suspensions suspensions)
+           (quiet quiet)
            (type-ids (empty-table))
            (remaining-data-types 65536)
            (types (Nil))
@@ -2765,7 +2759,7 @@
       ;; same body repeatedly. Both visits must reuse the emission itself.
       (define (test-resume-sharing)
         (let* ((prepared (prepare-program (check-program empty-program)))
-               (m (new-module (● prepared declarations) (● prepared suspensions)))
+               (m (new-module (● prepared declarations) (● prepared quiet)))
                (type (T-Con "I64" (Nil)))
                (body (new Expr (term (Var "answer.1" (Nil) (Nil))) (type type) (loc no-loc)))
                (routine (new Resume-Routine (argument type) (captures (Nil)) (body body)))

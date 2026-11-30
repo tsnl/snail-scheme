@@ -14,13 +14,20 @@ text ──read───▶ located syntax
 ```
 
 `Prepared` contains declarations, concrete function definitions, an optional
-root entry, exports and host exposures. Every definition is function code.
+root entry, exports and host exposures, and one fact of the suspension
+analysis: whether the program never suspends at all. The emitter asks
+preparation nothing else. Each binding a yield can return through is
+marked in the code (`Yield-Let`), and whether a yield can leave an
+expression is whether it holds one (`holds-yield-point?` in `core.sld`).
+Every definition is function code.
 A top-level value is one too: the expander wraps its initializer as
 `(prim:cached-thunk (lambda () value))` and turns each read into a call, so
 no later pass knows values exist. The backend emits that definition as a
 function over two globals, a state and a slot: it runs the initializer on
 the first call, panics if the initializer reads its own value, and answers
-the slot afterwards. A value whose initializer is a literal needs no slot
+the slot afterwards. In a program that suspends, it also tests for a yield
+after the initializer, and leaves the slot empty when there is one, so the
+next read runs the initializer again. A value whose initializer is a literal needs no slot
 and is the plain function that answers it.
 
 The compiler is written in `snail-scheme` under `src/snail/shell/compiler/`.
