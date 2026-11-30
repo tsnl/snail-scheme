@@ -129,7 +129,10 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
 - Prefer threading pass state through functions and returning the new value.
   No signature says whether a function mutates its arguments, so the
   convention has to carry it: callers share mutable objects, and a function
-  that writes is named with a trailing `!`. Keep mutation for a boundary —
+  that writes is named with a trailing `!`. `make check` holds every
+  function to the part it can see: one that assigns a field of a
+  parameter, or stores into an array a parameter holds, has the `!`
+  (`unmarked-writers` in `(snail shell format)`). Keep mutation for a boundary —
   the runtime, a host, a cache with one owner — not for the convenience of
   a pass that could carry its state. When threading would nest a function
   six deep, name the sequence with a local binding form, as `threading`

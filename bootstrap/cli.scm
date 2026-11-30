@@ -18,7 +18,8 @@
 ;;   format [--width COLUMNS] [--check|--write FILE ...]
 ;;     formats standard input to standard output, or reports or rewrites
 ;;     each file (snail shell format) would change, as ./snail-scheme
-;;     format does;
+;;     format does; a check also reports each function that writes what
+;;     it is handed under a name without a `!`;
 ;;   compile TARGET SOURCE OUTPUT [DIRECTORY ...]
 ;;     makes one compile, (snail shell compiler)'s: the interface stage
 ;;     0 bootstraps this program through.
@@ -30,9 +31,15 @@
  (snail core io)
  (snail shell project build)
  (snail shell lsp)
- (only (snail shell format) format-source format-width)
+ (only (snail shell format) format-source format-width unmarked-writers)
  (only (snail shell compiler) compile-arguments source->wat)
- (only (snail shell compiler read) compiling Failed Requested diagnostics->string Loc)
+ (only (snail shell compiler read)
+       compiling
+       Failed
+       Requested
+       diagnostics->string
+       diagnostic->string
+       Loc)
  (snail shell process))
 
 ;; ---- Requests ----
@@ -241,15 +248,20 @@
                (when write? (expect-file (write-text-file fs path after (Create-Or-Replace)) path))
                (loop rest (Cons path changed)))))))))
 
-;; Every file that needs formatting is reported, not just the first, and
-;; then the command fails as any does, with status 1.
+;; Every file that needs formatting is reported, not just the first, with
+;; every function that writes what it is handed under a name without a
+;; `!`, and then the command fails as any does, with status 1.
 
 (define (check-files (fs Fs) (width I64) (paths (List String))) (→ Unit)
-  (match (format-files fs width #f paths)
+  (match (append (map (lambda (path) (string-append path ": needs formatting"))
+                      (format-files fs width #f paths))
+                 (concatenate (map (lambda (path) (unmarked-in fs path)) paths)))
     ((Nil) (unit))
-    (changed
-     (panic (string-join (map (lambda (path) (string-append path ": needs formatting")) changed)
-                         "\n")))))
+    (found (panic (string-join found "\n")))))
+
+(define (unmarked-in (fs Fs) (path String)) (→ (List String))
+  (map diagnostic->string
+       (unmarked-writers (expect-file (read-text-file fs path any-length) path) path)))
 
 (define (format-command (fs Fs)
                         (in Standard-Input)

@@ -616,7 +616,7 @@
                       (running (Running Model M)))
       (→ (Running Model M))
       (∀ (Model M D)) (⊨ (Dom D))
-      (match (mailbox-try-receive box)
+      (match (mailbox-try-receive! box)
         ((Some message)
          (let ((next (updated dom box update view window running message)))
            (commit (● next model))
@@ -653,7 +653,7 @@
     (define (answer (dom D) (box (Mailbox M)) (command (Fn → M)))
       (→ Unit)
       (∀ (M D)) (⊨ (Dom D))
-      (mailbox-post box (command))
+      (mailbox-post! box (command))
       (wake dom))
 
     ;; The root's one child, patched, or replaced by a new one.

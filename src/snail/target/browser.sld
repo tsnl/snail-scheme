@@ -41,7 +41,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) Scheduler dispatch-in)
+   (only (snail core task) Scheduler dispatch-in!)
    (only (snail shell resource) Host-Resources host-resources)
    (only (snail shell page) Host-Events Host-Storage host-events host-storage)
    (only (snail shell gpu) Host-Gpu host-gpu)
@@ -55,7 +55,7 @@
   (begin
 
     (define (start (scheduler Scheduler) (main (Fn → Unit))) (→ Unit)
-      (dispatch-in scheduler main)
+      (dispatch-in! scheduler main)
       (unit))
 
     ;; ---- What every host has ----

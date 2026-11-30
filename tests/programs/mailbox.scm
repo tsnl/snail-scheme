@@ -9,14 +9,14 @@
 ;; order the producers ran, and the consumer receives them in that order:
 ;; one by waking from a park, the others already waiting in the queue.
 (define (produce (mailbox (Mailbox String)) (name String)) (→ Unit)
-  (mailbox-post mailbox (string-append name " 1"))
+  (mailbox-post! mailbox (string-append name " 1"))
   (yield)
-  (mailbox-post mailbox (string-append name " 2")))
+  (mailbox-post! mailbox (string-append name " 2")))
 
 (define (consume (out Standard-Output) (mailbox (Mailbox String)) (count I64))
   (→ (Result Unit Io-Error))
   (if (> count 0)
-      (result-let* ((_ (write-line out (string-append "received " (mailbox-receive mailbox)))))
+      (result-let* ((_ (write-line out (string-append "received " (mailbox-receive! mailbox)))))
         (consume out mailbox (- count 1))) (Ok (unit))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))

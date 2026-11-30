@@ -10,14 +10,14 @@
 ;; again, still in the order they began to wait.
 (define (receive-one (out Standard-Output) (mailbox (Mailbox String)) (name String))
   (→ (Result Unit Io-Error))
-  (write-line out (string-append name " received " (mailbox-receive mailbox))))
+  (write-line out (string-append name " received " (mailbox-receive! mailbox))))
 
 (define (produce (mailbox (Mailbox String))) (→ Unit)
-  (mailbox-post mailbox "one")
+  (mailbox-post! mailbox "one")
   (yield)
-  (mailbox-post mailbox "two")
+  (mailbox-post! mailbox "two")
   (yield)
-  (mailbox-post mailbox "three"))
+  (mailbox-post! mailbox "three"))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((mailbox (make-mailbox)))

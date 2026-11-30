@@ -85,7 +85,7 @@
         (match length
           ((None) (Ok (Ended)))
           ((Some length)
-           (result-let* ((body (read-exactly in length)))
+           (result-let* ((body (read-exactly! in length)))
              (Ok (match (utf8->string body)
                    ((Ok text) (match (string->json text)
                                 ((Some json) (Message json))
@@ -99,7 +99,7 @@
       (→ (Result (Option I64) Io-Error))
       (∀ (P))
       (⊨ (Read-Port P))
-      (result-let* ((line (read-line in)))
+      (result-let* ((line (read-line! in)))
         (match line
           ((None) (Ok (None)))
           ((Some line)

@@ -346,7 +346,7 @@
            (("Prompt") (Reference (prompt-type m)))
            (("Array")
             (Reference (array-type m (element-rep m (first-type args)))))
-           (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type m type))))))
+           (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type! m type))))))
         ((T-Fun params result)
          (Reference
           (closure-type m (map (lambda (param) (rep m param)) params) (rep m result))))
@@ -477,7 +477,7 @@
     ;; base is registered first because a supertype must precede its
     ;; subtypes.
 
-    (define (data-type (m Module) (type Type)) (→ String)
+    (define (data-type! (m Module) (type Type)) (→ String)
       (require-type-capacity type)
       (let ((key (type-key type)))
         (match (known-type m key)
@@ -501,7 +501,7 @@
              type-id)))))
 
     (define (case-type (m Module) (type Type) (case Case)) (→ String)
-      (let* ((base (data-type m type))
+      (let* ((base (data-type! m type))
              (key (string-append (type-key type) "." (short-name (● case name)))))
         (match (known-type m key)
           ((Some found) found)
@@ -568,7 +568,7 @@
     ;; Temporaries and labels are numbered within their function, so a name
     ;; depends on nothing outside the body it appears in.
 
-    (define (local-id (fn Fn) (prefix String)) (→ String)
+    (define (local-id! (fn Fn) (prefix String)) (→ String)
       (let ((count (+ (● (● fn state) names) 1)))
         (set! (● (● fn state) names) count)
         (wasm-id (string-append prefix "." (i64->string count)))))
@@ -586,7 +586,7 @@
     ;; A temporary takes any value type, including a nullable reference.
 
     (define (declare-temp! (fn Fn) (rep Rep)) (→ String)
-      (let ((local (local-id fn "tmp")))
+      (let ((local (local-id! fn "tmp")))
         (push! (● (● fn state) locals) (new Local (name local) (rep rep)))
         local))
 
@@ -1093,7 +1093,7 @@
     ;; in the old activation. Reverse stores implement parallel assignment
     ;; even when arguments swap places or one reads another's side effects.
     ;; An immutable parameter passed back to its own slot can stay there.
-    (define (repeat-call (entry Loop-Entry) (args (List Wat)) (call Wat)) (→ (List Wat))
+    (define (repeat-call! (entry Loop-Entry) (args (List Wat)) (call Wat)) (→ (List Wat))
       (let ((moves (filter (lambda (move) (not (wat=? (● move second)
                                                       (wat "local.get" (id (● move first name))))))
                            (zip (● entry params) args))))
@@ -1118,7 +1118,7 @@
              (call (wat* (call-op tail?) (Cons (id target) (append prefix values)))))
         (match (● fn entry)
           ((Some entry) (if (and tail? (= target (● entry code)))
-                            (repeat-call entry values call) (list call)))
+                            (repeat-call! entry values call) (list call)))
           ((None) (list call)))))
 
     ;; Resolved locals are immutable. A direct alias keeps the same recursive
@@ -1241,7 +1241,7 @@
       (let ((m (● fn module)))
         (match (layout m (● case type))
           ((Tags) (wat "i32.const" (int (● case tag))))
-          ((Struct _) (wat* "struct.new" (Cons (id (data-type m type)) slots)))
+          ((Struct _) (wat* "struct.new" (Cons (id (data-type! m type)) slots)))
           ((Tagged)
            (if (null? slots)
                (singleton m type case)
@@ -1251,7 +1251,7 @@
     (define (singleton (m Module) (type Type) (case Case)) (→ Wat)
       (singleton-global m
                         (string-append (type-key type) ":" (● case name))
-                        (data-type m type)
+                        (data-type! m type)
                         (● case tag)))
 
     (define (singleton-global (m Module) (key String) (base String) (tag I64)) (→ Wat)
@@ -1379,13 +1379,13 @@
     ;; `struct.get` or `struct.set`.
 
     (define (field-access (fn Fn) (index I64) (record Expr)) (→ Wat)
-      (wat "struct.get" (id (data-type (● fn module) (● record type))) (int index)
+      (wat "struct.get" (id (data-type! (● fn module) (● record type))) (int index)
            (emit1 fn record)))
 
     ;; Wasm evaluates the record before the incoming value, each once.
 
     (define (field-write (fn Fn) (index I64) (record Expr) (value Expr)) (→ Wat)
-      (wat "struct.set" (id (data-type (● fn module) (● record type))) (int index)
+      (wat "struct.set" (id (data-type! (● fn module) (● record type))) (int index)
            (emit1 fn record) (emit1 fn value)))
 
     ;; A pure replacement makes a new record that shares the unchanged field
@@ -1397,7 +1397,7 @@
              (value Expr)
              (replacement Expr))
       (→ Wat)
-      (let* ((m (● fn module)) (type (● value type)) (holder (data-type m type))
+      (let* ((m (● fn module)) (type (● value type)) (holder (data-type! m type))
              (record (declare-temp! fn (Reference holder)))
              (incoming (declare-temp! fn (rep m (● replacement type)))))
         (wat "block" (wat "result" (ref-wat holder))
@@ -1582,7 +1582,7 @@
              (tail? Bool))
       (→ (List Wat))
       (let* ((value (declare-temp! fn (fn-rep fn (● scrutinee type))))
-             (done (local-id fn "match"))
+             (done (local-id! fn "match"))
              (scrutinee-code (emit1 fn scrutinee)))
         (list (wat "local.set" (id value) scrutinee-code)
               (wat* "block"
@@ -1603,7 +1603,7 @@
              (done String)
              (tail? Bool))
       (→ Wat)
-      (let* ((next (local-id fn "clause"))
+      (let* ((next (local-id! fn "clause"))
              (pattern (● clause pattern))
              (tests (pattern-code fn pattern (wat "local.get" (id value)) next))
              (body (emit1-tail fn (● clause body) tail?)))
@@ -1645,7 +1645,7 @@
            (list (wat "br_if"
                       (id fail)
                       (wat "i32.ne" value (wat "i32.const" (int (● case tag)))))))
-          ((Struct _) (fields-code fn (data-type m type) 0 case type args value fail))
+          ((Struct _) (fields-code fn (data-type! m type) 0 case type args value fail))
           ((Tagged) (tagged-pattern-code fn case args type value fail)))))
 
     ;; A case's own type is registered only when its fields are read, so a
@@ -1658,7 +1658,7 @@
                                  (value Wat)
                                  (fail String))
       (→ (List Wat))
-      (let* ((m (● fn module)) (base (data-type m type)))
+      (let* ((m (● fn module)) (base (data-type! m type)))
         (Cons (wat "br_if"
                    (id fail)
                    (wat "i32.ne"
@@ -1816,7 +1816,7 @@
 
     (define (emit-let-value (fn Fn) (value Expr)) (→ Wat)
       (if (holds-yield-point? value)
-          (let ((label (local-id fn "yield")) (type (● value type)))
+          (let ((label (local-id! fn "yield")) (type (● value type)))
             (wat* "block"
                   (Cons (id label)
                         (Cons (wat "result" (rep->wat (fn-rep fn type)))
@@ -2770,10 +2770,10 @@
                (slots (map (lambda (name) (new Local (name name) (rep (Scalar "i64")))) names))
                (entry (new Loop-Entry (code "$f") (params slots) (used #f))))
           (expect (map wat->text
-                       (repeat-call entry (list (wat "local.get" (Word "$b"))
-                                                (wat "local.get" (Word "$a"))
-                                                (wat "local.get" (Word "$same")))
-                                    (wat "unreachable")))
+                       (repeat-call! entry (list (wat "local.get" (Word "$b"))
+                                                 (wat "local.get" (Word "$a"))
+                                                 (wat "local.get" (Word "$same")))
+                                     (wat "unreachable")))
                   (list "(local.get $b)" "(local.get $a)" "(local.set $b)" "(local.set $a)"
                         "(br $recur)"))
           (expect (● entry used) #t)))
@@ -2783,9 +2783,9 @@
                (entry (new Loop-Entry (code "$walk") (params (list slot)) (used #f)))
                (rest (wat "local.get" (Word "$rest")))
                (call (wat "return_call" (Word "$walk") rest)))
-          (expect (map wat->text (repeat-call entry (list rest) call)) (list (wat->text call)))
+          (expect (map wat->text (repeat-call! entry (list rest) call)) (list (wat->text call)))
           (expect (● entry used) #f)
-          (expect (map wat->text (repeat-call entry (list (wat "local.get" (Word "$items"))) call))
+          (expect (map wat->text (repeat-call! entry (list (wat "local.get" (Word "$items"))) call))
                   (list "(br $recur)"))))
 
       (define test-wasm

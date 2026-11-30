@@ -63,13 +63,13 @@
               (else (set! (● state output) (Cons (subarray rest 0 count) (● state output)))
                     (loop (subarray rest count (array-length rest)))))))))
 
-(define (finish-stream (state Stream) (grace I32)) (→ (Result Unit Io-Error))
+(define (finish-stream! (state Stream) (grace I32)) (→ (Result Unit Io-Error))
   (assert (= grace 250))
   (if (= (● state fault) "finish")
       (Err (failure "TEST_FINISH"))
       (begin (set! (● state ended) 1) (Ok (unit)))))
 
-(define (close-stream (state Stream)) (→ (Result Unit Io-Error))
+(define (close-stream! (state Stream)) (→ (Result Unit Io-Error))
   (set! (● state ended) 2)
   (Err (failure "TEST_CLOSE")))
 
@@ -104,9 +104,9 @@
                        (listener-port (lambda (_) 0))
                        (connect (lambda (_) (panic "unexpected connect")))
                        (accept (lambda (_) (panic "unexpected accept")))
-                       (finish-connection finish-stream)
+                       (finish-connection finish-stream!)
                        (close-listener (lambda (_) (panic "unexpected listener close")))
-                       (close-connection close-stream))
+                       (close-connection close-stream!))
                      (Tcp Unit Stream))))
        (let loop ((size 1))
          (when (<= size (array-length (request)))

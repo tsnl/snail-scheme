@@ -35,7 +35,8 @@ written, and every element of an array, by whoever holds it:
 So a signature says what of the host a function can reach, and not whether
 it changes the values it is handed: that a function leaves its arguments
 as they were is a convention, which a name ending in `!` breaks out loud
-([values](values.md#mutable-records)). Two things follow.
+([values](values.md#mutable-records)), and which the formatter's check
+holds a function's own writes to. Two things follow.
 
 - A capability that is a record is no exception. A function handed a
   record with an instance of `Clock` can write its fields, and so change

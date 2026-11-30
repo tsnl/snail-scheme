@@ -78,18 +78,18 @@ its own on Chez.
 
 Cooperative tasks on a scheduler, written in `snail-scheme`. A host makes
 the scheduler, hands it to each turn and wake, and closes it; a program
-starts tasks with `dispatch` (or `dispatch-in` a scheduler) and waits with
+starts tasks with `dispatch` (or `dispatch-in!` a scheduler) and waits with
 `yield`, `sleep` and `await`. Those stop the task wherever it is, however
 deep in its calls, and the scheduler keeps the rest of it to run later. No
 function between the wait and the task's start says so in its type, and
 none takes anything for it ([suspension](../snail-scheme/suspension.md)).
 `through-host` is how every host operation waits: it starts the operation
 under a `ticket` and suspends until the host wakes it. A `Mailbox`
-(`make-mailbox`, `mailbox-post`, `mailbox-receive`,
-`mailbox-try-receive`) carries values between tasks.
+(`make-mailbox`, `mailbox-post!`, `mailbox-receive!`,
+`mailbox-try-receive!`) carries values between tasks.
 
 A task runs until it finishes: nothing cancels one, and tasks that want to
-stop each other arrange it, through a mailbox. `tasks-turn`, `tasks-wake!`
+stop each other arrange it, through a mailbox. `tasks-turn!`, `tasks-wake!`
 and `tasks-close!` are the host's side, which a program never calls.
 
 [Task operations](../runtimes/tasks.md) and [driving the
@@ -134,11 +134,11 @@ port of the class:
 - `write-string`, `write-line`, `newline` and `write` write to
   a `Write-Port`.
 - A `Buffered-Reader` over a `Read-Port` keeps what one read held past what
-  was asked for, for the next. `(read-line reader)` answers the next line
+  was asked for, for the next. `(read-line! reader)` answers the next line
   without its LF: an empty line is `(Some "")`, the end after a partial line
   answers that line, and the end before any byte is `(None)`. Every other
   byte, CR among them, is kept, and a line that is not UTF-8 is an
-  `Io-Error`. `(read-exactly reader count)` answers the next `count` bytes,
+  `Io-Error`. `(read-exactly! reader count)` answers the next `count` bytes,
   or fewer at the end.
 - `(read-all port)` answers every byte to the end.
 
@@ -150,7 +150,7 @@ typed would. Nothing is buffered: each write is one write of the host's,
 done before it answers, so a prompt appears before the program waits.
 
 ```scheme
-(read-line (buffered-reader (byte-reader (string->utf8 "one\ntwo"))))
+(read-line! (buffered-reader (byte-reader (string->utf8 "one\ntwo"))))
 ; (Ok (Some "one"))
 ```
 
