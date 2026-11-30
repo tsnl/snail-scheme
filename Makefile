@@ -28,6 +28,7 @@ test-browser:
 	node tests/browser/ui.mjs "$(CURDIR)"
 	node tests/browser/ui-requests.mjs "$(CURDIR)"
 	node tests/browser/gpu.mjs "$(CURDIR)"
+	node tests/browser/splats.mjs "$(CURDIR)"
 	node tests/browser/furnace.mjs "$(CURDIR)"
 	node tests/browser/static-resources.mjs "$(CURDIR)"
 	node tests/browser/scene-recording.mjs "$(CURDIR)"

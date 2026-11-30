@@ -40,6 +40,7 @@
        present-splat-view
        read-images
        release-splat-view
+       view-entries
        write-view-camera)
  (only (snail shell graphics splat)
        Cloud
@@ -61,7 +62,19 @@
 (record Shown
   ((splats Splats)
    (turned (Option F64))
+   (entries I64)
    (view (Option Splat-View))))
+
+;; Binning stores a 32-bit key and id per entry in separate buffers.
+(define (entry-limit (info Device-Info)) (→ I64)
+  (quotient (i32->i64 (● info storage-binding-size)) 4))
+
+(define (showing (splats Splats) (turned (Option F64)) (limit I64)) (→ Shown)
+  (new Shown
+    (splats splats)
+    (turned turned)
+    (entries (min limit (* 4 (● splats capacity))))
+    (view (None))))
 
 ;; The page's events, each answered with the next view. The view, the fly
 ;; and the frame count are what change from one event to the next; what
@@ -76,29 +89,33 @@
                    (shown Shown)
                    (fly Fly))
   (→ Unit)
-  (let loop ((shown shown) (fly fly) (timing (Pair 0 0)))
-    (match (next-event events)
-      ((Frame-Event elapsed)
-       (let* ((canvas (current-texture gpu))
-              (shown (turning gpu shown elapsed))
-              (view (fitted gpu shown canvas (● info format)))
-              (fly (flown fly elapsed))
-              (timing (counted timing elapsed))
-              (due (>= (● timing second) 2000)))
-         (if due
-             (reported out gpu view canvas fly timing info)
-             (submit-frame gpu view canvas fly))
-         (work-done gpu)
-         (report-ready events)
-         (loop (Shown-view-set shown (Some view)) fly (if due (Pair 0 0) timing))))
-      ((Input-Event (Key-Down 111 _))
-       (open-picker picker (Some-Files))
-       (loop shown fly timing))
-      ((Input-Event input) (loop shown (steered fly input) timing))
-      ((Files-Event _)
-       (match (opened dom fetch out gpu shown fly (chosen-files picker))
-         ((Pair shown fly) (loop shown fly timing))))
-      (_ (loop shown fly timing)))))
+  (let ((limit (entry-limit info)))
+    (let loop ((shown shown) (fly fly) (timing (Pair 0 0)))
+      (match (next-event events)
+        ((Frame-Event elapsed)
+         (let* ((canvas (current-texture gpu))
+                (shown (turning gpu shown elapsed))
+                (fitted (fit-view gpu shown canvas (● info format)))
+                (view (● fitted first))
+                (fly (flown fly elapsed))
+                (timing (counted timing elapsed))
+                (due (>= (● timing second) 2000)))
+           (if due
+               (reported out gpu view canvas fly timing info)
+               (submit-frame gpu view canvas fly))
+           (let* ((drawn (Shown-view-set shown (Some view)))
+                  (next (if (or due (● fitted second)) (check-room gpu drawn view limit) drawn)))
+             (work-done gpu)
+             (match (● next view) ((Some _) (report-ready events)) ((None) (unit)))
+             (loop next fly (if due (Pair 0 0) timing)))))
+        ((Input-Event (Key-Down 111 _))
+         (open-picker picker (Some-Files))
+         (loop shown fly timing))
+        ((Input-Event input) (loop shown (steered fly input) timing))
+        ((Files-Event _)
+         (match (opened dom fetch out gpu shown fly limit (chosen-files picker))
+           ((Pair shown fly) (loop shown fly timing))))
+        (_ (loop shown fly timing))))))
 
 ;; The rings posed where `elapsed` more milliseconds turn them.
 (define (turning (gpu Host-Gpu) (shown Shown) (elapsed I32)) (→ Shown)
@@ -109,24 +126,36 @@
        (Shown-turned-set shown (Some now))))
     ((None) shown)))
 
-;; Reuse the view until the canvas changes size.
-(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format))
-  (→ Splat-View)
+;; Reuse a view at this size. The second result says whether it is new.
+(define (fit-view (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format))
+  (→ (Pair Splat-View Bool))
   (let ((width (i32->i64 (● canvas width))) (height (i32->i64 (● canvas height))))
     (match (● shown view)
       ((Some view)
        (if (and (= (● view width) width) (= (● view height) height))
-           view
+           (Pair view #f)
            (begin
              (release-splat-view gpu view)
-             (fitted gpu (Shown-view-set shown (None)) canvas format))))
+             (submit gpu (Nil))
+             (fit-view gpu (Shown-view-set shown (None)) canvas format))))
       ((None)
-       (make-splat-view gpu
-                        (● shown splats)
-                        format
-                        width
-                        height
-                        (* 4 (● shown splats capacity)))))))
+       (Pair (make-splat-view gpu (● shown splats) format width height (● shown entries)) #t)))))
+
+;; A new view or a timing sample also tells us how many entries we need.
+;; If binning overflowed, release this view before allocating a larger one
+;; on the next frame.
+(define (check-room (gpu Host-Gpu) (shown Shown) (view Splat-View) (limit I64)) (→ Shown)
+  (let ((room (● shown entries)))
+    (if (>= room limit)
+        shown
+        (let ((needed (view-entries gpu view)))
+          (if (<= needed room)
+              shown
+              (begin
+                (release-splat-view gpu view)
+                (submit gpu (Nil))
+                (Shown-view-set (Shown-entries-set shown (min limit (max needed (* 2 room))))
+                                (None))))))))
 
 ;; Draw the view, timing the compute and presentation passes if requested.
 (define (frame (gpu Host-Gpu)
@@ -246,6 +275,7 @@
                 (gpu Host-Gpu)
                 (shown Shown)
                 (fly Fly)
+                (limit I64)
                 (files (List Chosen)))
   (→ (Pair Shown Fly))
   (set-text dom (document-root dom) "Loading…")
@@ -259,10 +289,7 @@
      (let ((turn (upright (poses-up (● scene poses))))
            (splats (standing gpu (● scene cloud) 1)))
        (write-transforms gpu splats (list (pose turn 0.0 0.0 0.0)))
-       (Pair (new Shown
-               (splats splats)
-               (turned (None))
-               (view (None))) (start-of scene turn))))
+       (Pair (showing splats (None) limit) (start-of scene turn))))
     ((Err why)
      (say dom out why)
      (Pair shown fly))))
@@ -380,13 +407,11 @@
               (gpu Host-Gpu))
   (→ Unit)
   (let* ((info (request-device gpu))
-         (rings (new Shown
-                  (splats (standing gpu (rings) 3))
-                  (turned (Some 0.0))
-                  (view (None))))
+         (limit (entry-limit info))
+         (rings (showing (standing gpu (rings) 3) (Some 0.0) limit))
          (over-rings (fly-over (list -2.5 -1.0 -2.5) (list 2.5 1.0 2.5))))
     (match (match (query-files (page-address fetch))
              ((Nil) (Pair rings over-rings))
-             (files (opened dom fetch out gpu rings over-rings files)))
+             (files (opened dom fetch out gpu rings over-rings limit files)))
       ((Pair shown fly) (view-loop events dom picker fetch out gpu info shown fly))))
   (unit))

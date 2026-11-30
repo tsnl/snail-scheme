@@ -33,6 +33,8 @@ starts back from the middle of the cloud.
 
 A file is read whole before it is shown, so large scenes take time to load.
 If reading fails, the viewer keeps the previous scene and explains the error.
+The viewer grows its tile buffers when a scene needs more room, up to the
+device’s storage buffer limit.
 
 ## Timing
 
