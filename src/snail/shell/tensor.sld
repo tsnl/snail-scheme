@@ -74,6 +74,7 @@
    Pack
    Pick
    Halves
+   Half-Round
    Product
    Fold
    Expr
@@ -106,6 +107,7 @@
    Prefix-Sum
    Compact
    Custom-Kind
+   Matrix-Product
    Node
    View
    View-accessor-set
@@ -152,6 +154,7 @@
    convert
    bitcast
    halves
+   half-round
    reduced
    reduce
    sum
@@ -160,6 +163,7 @@
    amax
    amin
    matmul
+   matmul/f16
    copy
    place
    reshape
@@ -254,7 +258,9 @@
         ((Smallest) "min")))
 
     ;; What a map's body applies. `Round` rounds to the nearest integer, a
-    ;; tie to the even one, as WGSL's `round` does. A comparison answers 1
+    ;; tie to the even one, as WGSL's `round` does; `Half-Round` rounds a
+    ;; float to the nearest binary16, a tie to the even one, and keeps it a
+    ;; float, saturating at 65504, the largest binary16. A comparison answers 1
     ;; or 0 in its operands' type; `Select` takes a condition, then the value where it is not 0,
     ;; then the value where it is. The last five are of tiles: `Pack` joins
     ;; its operands' elements, in order, into one tile; `Pick` takes its
@@ -275,6 +281,7 @@
       (Abs)
       (Floor)
       (Round)
+      (Half-Round)
       (Sign)
       (Add)
       (Sub)
@@ -315,6 +322,7 @@
         ((Abs) "abs")
         ((Floor) "floor")
         ((Round) "round")
+        ((Half-Round) "half")
         ((Sign) "sign")
         ((Add) "add")
         ((Sub) "sub")
@@ -482,6 +490,7 @@
                ((Abs) #t)
                ((Floor) float)
                ((Round) float)
+               ((Half-Round) float)
                ((Sign) (not unsigned))
                ((Pow) (and float (combined)))
                ((Bit-And) (and (not float) (combined)))
@@ -590,7 +599,9 @@
     ;; flag, its first argument, is not 0, given its second, the flags'
     ;; exclusive sums: port `ids` holds their indices in order and 0 past
     ;; them, `live` 1 below their count and 0 from it, and `count` the
-    ;; count.
+    ;; count; a `Matrix-Product` multiplies its first argument, (..., m,
+    ;; k), by its second, (..., k, c), in floats, each rounded to binary16
+    ;; first when `half` (Matrices).
     (enum Kind
       (Param ((name String)))
       (Constant ((name String) (data Bytes)))
@@ -604,6 +615,7 @@
       (Sort ((bits I64)))
       (Prefix-Sum)
       (Compact)
+      (Matrix-Product ((half Bool)))
       (Custom-Kind ((custom Custom))))
 
     (define (kind-text (kind Kind)) (→ String)
@@ -625,6 +637,7 @@
         ((Sort bits) (string-append "sort " (repr bits)))
         ((Prefix-Sum) "scan")
         ((Compact) "compact")
+        ((Matrix-Product half) (if half "matrix-product f16" "matrix-product"))
         ((Custom-Kind c) (string-append "custom " (● c name)))))
 
     ;; A port: what one buffer of a node holds.
@@ -932,6 +945,7 @@
     (define (absolute (a View)) (→ View) (unary (Abs) a))
     (define (square (a View)) (→ View) (binary (Mul) a a))
     (define (sigmoid (a View)) (→ View) (unary (Sigmoid) a))
+    (define (half-round (a View)) (→ View) (unary (Half-Round) a))
     (define (maximum (a View) (b View)) (→ View) (binary (Max) a b))
     (define (minimum (a View) (b View)) (→ View) (binary (Min) a b))
     (define (power (a View) (b View)) (→ View) (binary (Pow) a b))
@@ -1034,9 +1048,25 @@
     ;; (..., m, k) by (..., k, c), their leading axes broadcast together and
     ;; the types one: at each (..., m, c), the sum over k of a's row times
     ;; b's column. A product over k of at most 16, into rows of at most
-    ;; 16, is a map of tiles, which kernels reading it can take in; a
-    ;; larger one is a reduction of the products.
+    ;; 16, is a map of tiles, which kernels reading it can take in; one of
+    ;; floats into at least 32 rows and 32 columns is a matrix product
+    ;; node, which the lowering computes a block at a time; any other is a
+    ;; reduction of the products.
     (define (matmul (a View) (b View)) (→ View)
+      (multiplied a b #f))
+
+    ;; The product of a and b with each element rounded to binary16 first
+    ;; (`half-round`) and the products summed in floats: what tensor cores
+    ;; compute from halves, and on any device the same products, summed in
+    ;; another order. A large one is lowered on the device's cooperative
+    ;; matrices where it has them; a small one is the product of the
+    ;; rounded operands.
+    (define (matmul/f16 (a View) (b View)) (→ View)
+      (unless (and (same-etype? (etype-of a) (Float)) (same-etype? (etype-of b) (Float)))
+        (panic "tensor: matmul/f16 multiplies floats"))
+      (multiplied a b #t))
+
+    (define (multiplied (a View) (b View) (half Bool)) (→ View)
       (let ((na (- (rank a) 2)) (nb (- (rank b) 2)) (sa (shape-of a)) (sb (shape-of b)))
         (unless (and (>= na 0)
                      (>= nb 0)
@@ -1046,10 +1076,17 @@
         (let* ((batch (broadcast-shape (take sa na) (take sb nb)))
                (left (broadcast-to a (append batch (list-drop sa na))))
                (right (broadcast-to b (append batch (list-drop sb nb))))
+               (m (list-ref sa na))
                (k (list-ref sb nb))
                (c (list-ref sb (+ nb 1))))
           (cond ((or (= (element-count left) 0) (= c 0))
-                 (fill 0.0 (append batch (list (list-ref sa na) c)) (etype-of a)))
+                 (fill 0.0 (append batch (list m c)) (etype-of a)))
+                ((and (>= m 32) (>= c 32) (same-etype? (etype-of a) (Float)))
+                 (single (Matrix-Product half)
+                         (list left right)
+                         (append batch (list m c))
+                         (Float)))
+                (half (multiplied (half-round a) (half-round b) #f))
                 ((and (<= k 16) (<= c 16)) (tile-product left right))
                 (else (summed-product left right))))))
 

@@ -30,10 +30,11 @@ nodes.
 | `Concat` | Views joined along an axis; `stack` joins them along a new one |
 | `Sort`, `Prefix-Sum` | `u32` keys and values sorted stably, all or as many as a count says; an exclusive prefix sum |
 | `Compact` | The rows whose flag is not 0: their indices packed to the front, which rows are below their count, and the count |
+| `Matrix-Product` | A product of float matrices, `(..., m, k)` by `(..., k, c)`, a block at a time, of halves on cooperative matrices where the device has them |
 | `Custom-Kind` | Kernels a library writes in WGSL, with their own adjoint |
 
 A map's body is an `Expr`: `Load k`, argument k's element at the map's
-index; a `Literal`; or `Apply`, one of 37 operations (`Op`) on others. Each
+index; a `Literal`; or `Apply`, one of 38 operations (`Op`) on others. Each
 carries its element type, so a body may convert or reinterpret between
 types; a conversion of a float to an integer saturates, a tie rounds to
 even and a shift takes its amount's low five bits, as WGSL's do. A body is
@@ -65,8 +66,10 @@ It is a map of tiles when `k` and `c`
 are at most 16: the whole product at each matrix when it has at most 16
 elements, a row at a time otherwise. An outer product, with `k` of 1, goes
 a row at a time too: its rows share nothing, so nothing is computed twice,
-and a kernel taking it in runs a thread for each row. A larger product sees both at `(...,
-m, c, k)` and sums their product over `k`. `sum`, `amax` and `amin` see
+and a kernel taking it in runs a thread for each row. A product of floats into
+at least 32 rows and 32 columns is a `Matrix-Product` node (below); any
+other larger product sees both at `(..., m, c, k)` and sums their product
+over `k`. `sum`, `amax` and `amin` see
 their operand with the reduced axes last and keep those axes at size 1;
 over at most 16 elements each is a map folding a tile, and over more a
 reduction of one load. `concat` along the last axis into at most 16 is a
@@ -102,8 +105,9 @@ arguments, not one for each share. A body of one pick, or of one pack into
 a tile of more than one axis, is differentiated so too. A
 reduction's gradient is spread over its span, to every element for a sum
 and divided among those equal to the result for a maximum or minimum, and goes back
-through its body the same way, so a large matrix product's gradients are
-products summed again. A view's gradient reaches its port through the
+through its body the same way, so a product summed so has gradients that
+are products summed again; a `Matrix-Product`'s are two more matrix
+products, of halves when it was. A view's gradient reaches its port through the
 view's accessor: it is summed over the axes the view broadcasts, then seen
 back through the view when the view reads its whole port in some order of
 its axes. Otherwise it is a part, kept with the addresses it reads, and a
@@ -171,10 +175,11 @@ reads the last three times triples each step, and fusing twelve steps
 took 4.3 seconds before. A kernel binds
 at most eight buffers, its ports among them, so a sum of eight params is
 two maps. Types do not stop fusing: each expression carries its own. A
-reduction's body takes in maps as a map's does, so a large matrix product
+reduction's body takes in maps as a map's does, so a summed product
 computes its products as it sums them, but nothing takes in a reduction.
 Any other node keeps the map that feeds it, so reductions, gathers,
-concats, sorts and custom kernels are where fused kernels end.
+concats, sorts, matrix products and custom kernels are where fused
+kernels end.
 
 Fusing plans from the roots down: a map takes in what it can, from its
 first argument on, until nothing more fits, before anything it reads takes
@@ -385,6 +390,39 @@ Adam step. To compare all four paths with live PyTorch and JAX, run
 `python benches/tensors/reference.py` in the project shell using a Python
 environment with both frameworks installed. It also checks the sampled
 smooth losses by first and second differences in double precision.
+
+### Matrix products
+
+A `Matrix-Product` packs each operand into dense scratch first, each
+matrix padded with zeros to whole blocks: rows and columns to multiples of
+64, and `k` to a multiple of 16. Packing reads any view, transposed,
+broadcast or offset, so the product reads whole blocks with nothing to
+check, for one pass over each operand. An operand broadcast over every
+batch axis is packed once and read by every batch. The product writes
+the port directly when its matrices are whole blocks, and otherwise
+scratch, which is cropped into the port.
+
+It is computed a 64 by 64 block at a time. Floats take a workgroup of 256
+threads a block, each 4 by 4 of it, through workgroup memory, 16 along `k`
+at a time. A product of halves, from `matmul/f16`, takes one subgroup a
+block on a device with cooperative matrices of halves summed in floats
+(`device-features` names them, `wgpu-cooperative-matrix-16x16x16-f16-f32`
+and `-8x8x8-`): the largest the device has, 4 by 4 of them a block on an
+RTX 5090 and 8 by 8 on lavapipe, which CI runs on. Packing rounds a
+product of halves' operands with `pack2x16float` on either path, so a
+device without cooperative matrices multiplies the same values as floats
+and only the order of the sums differs. Square products on the 5090:
+
+| `matmul` | 2048³ | 4096³ |
+| --- | --- | --- |
+| Summed over `k` (before) | 0.19 TFLOPS | |
+| Floats, a block a workgroup | 21 TFLOPS | 27 TFLOPS |
+| `matmul/f16` on cooperative matrices, packing included | | 125–128 TFLOPS |
+
+The card's peaks are 104.8 TFLOPS of floats and 209.5 of halves summed in
+floats. `make test-gpu` checks products of every shape class against the
+evaluator twice, the second time on the device opened without cooperative
+matrices (`SNAIL_GPU_WITHOUT`), so both of a product of halves' paths run.
 
 ## Differentiable splatting
 

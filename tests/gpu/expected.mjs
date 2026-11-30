@@ -46,6 +46,7 @@ export const deviceLines = [
 export const tensorLines = [
   'tensor: 36 sinks agree',
   'fused tensor: 36 sinks agree',
+  'matmul: 8 sinks agree',
   'profiled: a time for each step, between 0 and 1 seconds',
   'swapped: 5 7 6 8 / 1 2 3 4 / 1 2 3 4',
   'assigned: 9',

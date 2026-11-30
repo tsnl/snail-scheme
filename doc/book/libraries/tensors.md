@@ -37,7 +37,13 @@ the valid range. Reductions and permutations reject repeated axes.
 
 `matmul` broadcasts the leading axes of both matrices. It accepts
 `(..., m, k)` and `(..., k, n)` and returns `(..., m, n)` in their shared
-batch shape. A contraction or sum over zero elements gives zero. The mean
+batch shape. `matmul/f16` multiplies floats the same way with each element
+first rounded to the nearest binary16, as `half-round` rounds it, and the
+products summed in floats: what tensor cores compute from halves. On a
+device with cooperative matrices of halves a large one runs on them, and
+anywhere else as a product of floats of the same rounded values, so the
+two differ only in the order of the sums
+([Matrix products](../graphics/tensors.md#matrix-products)). A contraction or sum over zero elements gives zero. The mean
 of an empty floating-point tensor is NaN.
 
 - **Leaves**: `param` (a buffer the host writes, by name), `constant`,
@@ -45,8 +51,10 @@ of an empty floating-point tensor is NaN.
   single precision, since WGSL has no literal for an infinity.
 - **Maps and reductions**: the elementwise operations (`exp`, `log`,
   `sigmoid`, `where`, `maximum`, comparisons, `convert`, `bitcast`, …;
-  `halves` reads each u32 of a row as the two f16s it holds),
-  `sum`, `sum-all`, `mean`, `amax`, `amin` and `matmul`; `mapped` and
+  `halves` reads each u32 of a row as the two f16s it holds, and
+  `half-round` rounds each float to the nearest one, saturating at 65504
+  and passing its gradient through), `sum`, `sum-all`, `mean`, `amax`,
+  `amin`, `matmul` and `matmul/f16`; `mapped` and
   `reduced` take an `Expr` body directly, and `mapped-ports` a map of
   several bodies, one kernel writing a port for each, as fusing also
   makes them. A body is refused where an operation's operands, tile or
@@ -130,9 +138,9 @@ second moment.
 computing the same values: a map whose argument another map computes takes
 that map's body in place of the load, so one kernel computes both and the
 producer's buffer is written only if something else reads it. A
-reduction's body takes in maps the same way, so a large matrix product
-computes its products as it sums them; nothing takes in a reduction, a
-gather, a concat that is not a pack, a sort or a custom kernel.
+reduction's body takes in maps the same way, so a summed product computes
+its products as it sums them; nothing takes in a reduction, a gather, a
+concat that is not a pack, a sort, a matrix product or a custom kernel.
 
 Two limits shape it: a body stays within 256 distinct expressions, each
 counted once however many times it is inlined, and within 65,536 counted

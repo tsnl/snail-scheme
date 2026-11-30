@@ -43,6 +43,7 @@
     (define (tensor-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (string-append "tensor: " (tensor-agreement gpu))))
                     (_ (write-line out (string-append "fused tensor: " (fused-agreement gpu))))
+                    (_ (write-line out (string-append "matmul: " (matmul-agreement gpu))))
                     (_ (write-line out (string-append "profiled: " (profiled-steps gpu))))
                     (_ (write-line out (string-append "swapped: " (swapped-params gpu))))
                     (_ (write-line out (string-append "assigned: " (assigned-param gpu))))
@@ -181,6 +182,48 @@
                                    name
                                    (values->bytes (table-value inputs name) (etype-of p)))))
                   (params))
+        (run-program gpu program)
+        (let ((report (disagreement gpu program roots expected 0)))
+          (release-program gpu program)
+          report)))
+
+    ;; ---- Matrix products ----
+
+    ;; Products large enough to be lowered a block at a time, against the
+    ;; evaluator: of floats, of shapes no block divides, batched over an
+    ;; operand the batch shares, transposed, and by a fill; of halves, one
+    ;; large and one small; and the gradients of a loss through one, more
+    ;; products. tests/gpu.mjs runs them again on the device opened
+    ;; without cooperative matrices, so both of a half product's paths
+    ;; run wherever the device has them.
+    (define (matrix (name String) (shape (List I64)) (seed I64)) (→ View)
+      (constant name
+                shape
+                (Float)
+                (values->bytes (array-generate (product shape)
+                                               (lambda (i)
+                                                 (/
+                                                  (i64->f64 (- (modulo (* (+ i seed) 7919) 37) 18))
+                                                  9.0)))
+                               (Float))))
+
+    (define (matrix-products) (→ (List View))
+      (let* ((a (matrix "a" (list 70 50) 1))
+             (z (matrix "z" (list 40 37) 8))
+             (w (matrix "w" (list 37 50) 7))
+             (gradients (grad (sum-all (square (matmul z w))) (list z w))))
+        (append (list (matmul a (matrix "b" (list 50 90) 2))
+                      (matmul (matrix "batched" (list 3 40 33) 3) (matrix "shared" (list 33 64) 4))
+                      (matmul (transpose (matrix "x" (list 50 70) 5)) (matrix "y" (list 50 40) 6))
+                      (matmul a (fill 0.5 (list 50 40) (Float)))
+                      (matmul/f16 (matrix "h1" (list 64 48) 9) (matrix "h2" (list 48 128) 10))
+                      (matmul/f16 (matrix "s1" (list 5 3) 11) (matrix "s2" (list 3 4) 12)))
+                gradients)))
+
+    (define (matmul-agreement (gpu Host-Gpu)) (→ String)
+      (let* ((roots (matrix-products))
+             (program (lower gpu "matmul" roots (Nil)))
+             (expected (evaluate roots (empty-table))))
         (run-program gpu program)
         (let ((report (disagreement gpu program roots expected 0)))
           (release-program gpu program)

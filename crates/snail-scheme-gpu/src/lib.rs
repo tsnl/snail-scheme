@@ -116,7 +116,7 @@ const OPTIONAL: [(&str, wgpu::Features); 7] = [
 pub struct Opened {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    optional: Vec<&'static str>,
+    optional: Vec<String>,
     adapter: wgpu::AdapterInfo,
 }
 
@@ -125,6 +125,10 @@ pub struct Opened {
 /// host/browser/gpu.mjs asks for: buffers and storage bindings up to
 /// 2 GiB less a word, 16384-texel textures, 64 bytes of color attachments per sample
 /// and 32 KiB of workgroup memory, or as much as the adapter has.
+///
+/// SNAIL_GPU_WITHOUT names optional features, by the names below,
+/// separated by spaces, that the device is opened without, so that a test
+/// can run a program as on a device that lacks them.
 ///
 /// Timestamps resolve to nanoseconds, as WebGPU's do; wgpu otherwise
 /// resolves the device's own ticks. The device checks what a browser's
@@ -148,9 +152,10 @@ fn open_device() -> std::result::Result<Opened, String> {
     if !lacking.is_empty() {
         return Err(format!("this wgpu adapter lacks {}", lacking.join(", ")));
     }
+    let without = std::env::var("SNAIL_GPU_WITHOUT").unwrap_or_default();
     let optional: Vec<_> = OPTIONAL
         .iter()
-        .filter(|(_, f)| has.contains(*f))
+        .filter(|(n, f)| has.contains(*f) && !without.split_whitespace().any(|w| w == *n))
         .copied()
         .collect();
     let features = optional
@@ -168,13 +173,37 @@ fn open_device() -> std::result::Result<Opened, String> {
     let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
         .map_err(|error| error.to_string())?;
     report_errors(&device);
-    let names = optional.iter().map(|(n, _)| *n).collect();
+    let mut names: Vec<String> = optional.iter().map(|(n, _)| n.to_string()).collect();
+    if device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX)
+    {
+        names.extend(
+            adapter
+                .cooperative_matrix_properties()
+                .iter()
+                .map(matrix_name),
+        );
+    }
     Ok(Opened {
         device,
         queue,
         optional: names,
         adapter: adapter.get_info(),
     })
+}
+
+/// A cooperative matrix configuration the device has, as a feature name:
+/// `wgpu-cooperative-matrix-16x16x16-f16-f32` multiplies 16 x 16 tiles of
+/// halves, summed in floats. A shader asks for the feature as a whole; a
+/// library uses a shape and types only where the device names them.
+fn matrix_name(m: &wgpu::CooperativeMatrixProperties) -> String {
+    let scalar = |t: wgpu::CooperativeScalarType| format!("{t:?}").to_lowercase();
+    let (ab, cr) = (scalar(m.ab_type), scalar(m.cr_type));
+    format!(
+        "wgpu-cooperative-matrix-{}x{}x{}-{ab}-{cr}",
+        m.m_size, m.n_size, m.k_size
+    )
 }
 
 /// The largest buffer or binding the program's 32-bit sizes hold, 2 GiB
@@ -247,7 +276,7 @@ struct Pending {
 pub struct Host {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    optional: Vec<&'static str>,
+    optional: Vec<String>,
     adapter: wgpu::AdapterInfo,
     resources: HashMap<i32, Resource>,
     /// Each texture's, view's and pipeline's label, which names a pass in

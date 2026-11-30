@@ -28,17 +28,18 @@ async function packageDirectory(name) {
   return built;
 }
 
-async function runPackage(built, args = []) {
-  const label = [built, ...args].join(' ');
+async function runPackage(built, args = [], env = {}) {
+  const label = [...Object.entries(env).map(([k, v]) => `${k}='${v}'`), built, ...args].join(' ');
   console.time(label);
-  const {stdout, stderr} = await execute(process.execPath, [join(built, 'main.mjs'), ...args], {cwd: root});
+  const {stdout, stderr} = await execute(process.execPath, [join(built, 'main.mjs'), ...args],
+    {cwd: root, env: {...process.env, ...env}});
   console.timeEnd(label);
   assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('WebGPU')), [], `WebGPU errors in ${label}`);
   return stdout.trimEnd().split('\n');
 }
 
-async function checkPackage(name, expected) {
-  assertLines(await runPackage(await packageDirectory(name)), expected);
+async function checkPackage(name, expected, env = {}) {
+  assertLines(await runPackage(await packageDirectory(name), [], env), expected);
 }
 
 // Shapes are part of each label. Check the length too, including empty
@@ -96,6 +97,9 @@ async function checkAxes(built) {
 
 await checkPackage('node', ['format: rgba8unorm', ...deviceLines]);
 await checkPackage('node-tensors', tensorLines);
+// Again on the device opened without cooperative matrices, so a product
+// of halves takes the path every device has.
+await checkPackage('node-tensors', tensorLines, {SNAIL_GPU_WITHOUT: 'wgpu-cooperative-matrix'});
 await checkTensorReference();
 await checkPackage('node-splat-training', [...splatLines, ...trainingLines]);
 await checkMatrices();

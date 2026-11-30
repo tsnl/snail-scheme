@@ -207,6 +207,50 @@
 
 ;; Float params are uploaded as f32. Adding one at 2^24 rounds back to
 ;; 2^24 on each step of a sequential reduction or scatter.
+;; Floats rounded to halves, as `half-round` and `matmul/f16` round them,
+;; saturating at 65504 where packing them makes an infinity (halves-line);
+;; a product of halves, and of the same floats.
+(define (half-rounding (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 7) (Float)))
+         (a (param "a" (list 1 2) (Float)))
+         (b (param "b" (list 2 1) (Float)))
+         (inputs
+          (fold-left (lambda (t pair) (table-set t (● pair first) (list->array (● pair second))))
+                     (empty-table)
+                     (list
+                      (Pair "x" (list 1.0 0.1 65519.0 65520.0 1e5 2.9802322387695312e-8 0.333333))
+                      (Pair "a" (list 0.1 0.333333))
+                      (Pair "b" (list 3.0 3.0)))))
+         (results (evaluate (list (half-round x) (matmul/f16 a b) (matmul a b)) inputs)))
+    (result-let* ((_ (exact-values out "half-round" (list-ref results 0))))
+      (exact-values out
+                    "f16 product, f32 product"
+                    (list->array (map (lambda (r) (array-ref r 0)) (list-tail results 1)))))))
+
+(define (exact-values (out Standard-Output) (label String) (values (Array F64)))
+  (→ (Result Unit Io-Error))
+  (write-line out
+              (string-append label ": " (string-join (map f64->string (array->list values)) " "))))
+
+;; A product large enough to be a matrix product node, against the same
+;; sum of products written out.
+(define (large-product (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((a (param "a" (list 40 37) (Float)))
+         (b (param "b" (list 37 50) (Float)))
+         (wave (lambda (n s)
+                 (array-generate n
+                                 (lambda (i) (/ (i64->f64 (- (modulo (* (+ i s) 31) 17) 8)) 4.0)))))
+         (inputs (table-set (table-set (empty-table) "a" (wave 1480 1)) "b" (wave 1850 2)))
+         (results
+          (evaluate (list (matmul a b) (sum (* (unsqueeze a 2) (unsqueeze b 0)) (list 1))) inputs))
+         (same (every? (lambda (i)
+                         (= (array-ref (list-ref results 0) i) (array-ref (list-ref results 1) i)))
+                       (iota 2000))))
+    (write-line out (string-append "large product: " (match (● (matmul a b) node kind)
+                                                       ((Matrix-Product _) "a matrix product node")
+                                                       (_ "another node"))
+                                   (if same ", the same values" ", other values")))))
+
 (define (precision (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 17) (Float)))
          (values
@@ -640,6 +684,8 @@
                 (_ (as-wgsl out))
                 (_ (halves-line out))
                 (_ (filtered-rows out))
+                (_ (half-rounding out))
+                (_ (large-product out))
                 (_ (precision out))
                 (_ (discrete-gradients out))
                 (_ (gradients out))

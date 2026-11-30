@@ -208,7 +208,9 @@ var<workgroup> y: array<array<f32, 16>, 16>;
                  ((Nil) 4096)))
          (features (● (request-device gpu) features))
          (lacking (filter (lambda (name) (not (member? name features)))
-                          (list "shader-f16" "wgpu-cooperative-matrix" "timestamp-query"))))
+                          (list "shader-f16"
+                                "wgpu-cooperative-matrix-16x16x16-f16-f32"
+                                "timestamp-query"))))
     (if (null? lacking)
         (products gpu out size)
         (write-line out (string-append "this device lacks " (string-join lacking ", "))))))

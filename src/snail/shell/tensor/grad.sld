@@ -357,7 +357,15 @@
             (Some (scatter-add (g) (list-ref args 1) (list-ref (shape-of (list-ref args 0)) 0)))
             (None)))
           ((Scatter-Add _) (list (Some (gather (g) (list-ref args 1))) (None)))
-          ((Concat axis) (concat-adjoints args axis (g))))))
+          ((Concat axis) (concat-adjoints args axis (g)))
+          ((Matrix-Product half) (matrix-adjoints (list-ref args 0) (list-ref args 1) half (g))))))
+
+    ;; d/da = g b^T and d/db = a^T g, products again, of halves when the
+    ;; product's operands were rounded to them, as mixed-precision training
+    ;; computes gradients in the precision of the forward pass.
+    (define (matrix-adjoints (a View) (b View) (half Bool) (g View)) (→ (List (Option View)))
+      (let ((product (lambda (x y) (if half (matmul/f16 x y) (matmul x y)))))
+        (list (Some (product g (transpose b))) (Some (product (transpose a) g)))))
 
     ;; A custom rule must account for each argument, including the ones
     ;; it marks discrete. Dropping a share here would silently produce zero.
@@ -613,6 +621,7 @@
            (list (match (etype-of a)
                    ((Float) (Some g))
                    (_ (None)))))
+          ((Half-Round) (list (Some g)))
           (_ (flat-shares op args)))))
 
     ;; Only explicitly discrete or locally constant operations stop the
@@ -823,6 +832,7 @@
            (list (match (expr-etype a)
                    ((Float) (Some g))
                    (_ (None)))))
+          ((Half-Round) (list (Some g)))
           ((Pack) (pack-shares operands g))
           ((Pick indices) (list (Some (scattered g indices a))))
           ((Fold combining) (list (Some (folded-share combining a y g))))

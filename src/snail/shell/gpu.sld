@@ -5,6 +5,7 @@
    Gpu
    request-device
    storage-binding-size
+   device-features
    create-buffer
    write-buffer
    read-buffer
@@ -843,7 +844,8 @@
     ;; `request-device` asks the page for its device once, and every other
     ;; operation needs it; asking again opens another device, which owns
     ;; none of the objects made so far. `storage-binding-size` answers the
-    ;; most bytes the device binds as storage, without asking again: a
+    ;; most bytes the device binds as storage, and `device-features` its
+    ;; optional features, Device-Info's, both without asking again: a
     ;; buffer bound whole holds no more. Offsets and sizes are in bytes. `write-texture`
     ;; takes a copy's start, the bytes of a row, the width and height
     ;; copied, and the texels. `decode-image` decodes an encoded image into
@@ -857,6 +859,7 @@
     (typeclass (Gpu G)
       (declare (request-device (gpu G)) (→ Device-Info))
       (declare (storage-binding-size (gpu G)) (→ I32))
+      (declare (device-features (gpu G)) (→ (List String)))
       (declare (create-buffer (gpu G) (descriptor Buffer-Descriptor)) (→ Gpu-Buffer))
       (declare (write-buffer (gpu G) (buffer Gpu-Buffer) (offset I32) (bytes Bytes)) (→ Unit))
       (declare (read-buffer (gpu G) (buffer Gpu-Buffer) (offset I32) (size I32)) (→ Bytes))
@@ -1315,6 +1318,8 @@
         (requested))
       (define (storage-binding-size (gpu Host-Gpu)) (→ I32)
         (host-storage-binding-size))
+      (define (device-features (gpu Host-Gpu)) (→ (List String))
+        (words (reply (host-device-features))))
       (define (create-buffer (gpu Host-Gpu) (descriptor Buffer-Descriptor)) (→ Gpu-Buffer)
         (unsafe-gpu-handle (made 0 (buffer-fields descriptor))))
       (define (write-buffer (gpu Host-Gpu) (buffer Gpu-Buffer) (offset I32) (bytes Bytes)) (→ Unit)
@@ -1736,6 +1741,8 @@
           (storage-binding-size 134217728)))
       (define (storage-binding-size (recording Recorded-Gpu)) (→ I32)
         134217728)
+      (define (device-features (recording Recorded-Gpu)) (→ (List String))
+        (Nil))
       (define (create-buffer (recording Recorded-Gpu) (descriptor Buffer-Descriptor)) (→ Gpu-Buffer)
         (unsafe-gpu-handle
          (made! recording "buffer" (buffer-fields descriptor))))
