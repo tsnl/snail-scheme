@@ -718,7 +718,7 @@
               (match (● entry second)
                 ((Global name)
                  (match (program-value (● cx program) name)
-                   ((Some (Defined (Some (Scheme (Nil) (Nil) (T-Fun (Nil) result))) _))
+                   ((Some (Defined (Scheme (Nil) (Nil) (T-Fun (Nil) result))))
                     (list (new Pair (first result) (second name))))
                    (_ (Nil))))
                 (_ (Nil))))
@@ -729,12 +729,16 @@
         ((Some entry) (Some (● entry second)))
         ((None) (None))))
 
-    ;; The parameter types an entry's signature states; without a
-    ;; signature it asks for nothing.
+    ;; The parameter types an entry's signature states, and its result's.
     (define (entry-parameters (cx Context) (name String)) (→ (List Type))
       (match (program-value (● cx program) name)
-        ((Some (Defined (Some (Scheme _ _ (T-Fun params _))) _)) params)
+        ((Some (Defined (Scheme _ _ (T-Fun params _)))) params)
         (_ (Nil))))
+
+    (define (entry-result (cx Context) (name String) (loc Loc)) (→ Type)
+      (match (program-value (● cx program) name)
+        ((Some (Defined (Scheme _ _ (T-Fun _ result)))) result)
+        (_ (compile-error loc "an entry must be a function"))))
 
     (define (with-plain-main (cx Context)) (→ Context)
       (match (root-main cx)
@@ -762,9 +766,6 @@
                                    (value Expr))
       (→ Unit)
       (let ((asked (entry-parameters cx name)))
-        (when (and (null? asked) (takes-arguments? value))
-          (compile-error (● value loc)
-                         "the parameters of main need types: each asks its target for a capability"))
         (for-each (lambda (type)
                     (match (provider provided type)
                       ((Some _) (unit))
@@ -781,18 +782,14 @@
     (define (main-finish (cx Context) (exports Exports) (library (List String)) (loc Loc))
       (→ (Option String))
       (match (program-value (● cx program) "main:main")
-        ((Some (Defined (Some (Scheme _ _ (T-Fun _ (T-Con "snail.core.base:Result" _)))) _))
+        ((Some (Defined (Scheme _ _ (T-Fun _ (T-Con "snail.core.base:Result" _)))))
          (Some (target-function exports library "finish" loc)))
         (_ (None))))
 
-    (define (takes-arguments? (value Expr)) (→ Bool)
-      (match (● value term)
-        ((Lambda params _) (not (null? params)))
-        (_ #f)))
-
     ;; `(define (started scheduler)
     ;;    (start scheduler (lambda () (main argument ...) (unit))))`,
-    ;; under a name no source can write. The thunk is Unit whatever main
+    ;; under a name no source can write, and typed as the target's `start`
+    ;; types its scheduler and its answer. The thunk is Unit whatever main
     ;; returns, so the checker's entry check is what rejects a wrong main.
     ;; A main that answers a Result hands it to the target's `finish`
     ;; instead, which a body may not drop.
@@ -811,10 +808,19 @@
                     ((None) (expr (Seq called (expr (Lit (D-Unit)) loc)) loc))))
              (call (App (var start) (list (var (● local first)) (expr (Lambda (Nil) run) loc))))
              (started (string-append main " started")))
-        (add-item (add-item (● local second)
+        (add-item (add-item (add-value (● local second)
+                                       started
+                                       (Defined (mono-scheme (started-type cx start loc))))
                             (Define started
                               (expr (Lambda (list (● local first)) (expr call loc)) loc)))
                   (Entry main started loc))))
+
+    ;; The target's `start` takes its scheduler and the thunk to run on it.
+    (define (started-type (cx Context) (start String) (loc Loc)) (→ Type)
+      (match (program-value (● cx program) start)
+        ((Some (Defined (Scheme (Nil) (Nil) (T-Fun (Cons scheduler (Cons _ (Nil))) result))))
+         (T-Fun (list scheduler) result))
+        (_ (compile-error loc "a target's start takes a scheduler and a thunk"))))
 
     ;; Each exposure, in its order.
     (define (with-target-exposures (cx Context) (provided Provided)) (→ Context)
@@ -827,7 +833,7 @@
     ;; An exposure that asks for no capability is exposed as it is. One
     ;; that does is exposed through
     ;; `(define (exposed parameter ...) (f argument ...))`, under a name no
-    ;; source can write. The wrapper is the program's, whatever library f
+    ;; source can write, typed by the parameters the host passes. The wrapper is the program's, whatever library f
     ;; is from, and its name says so: a name's prefix is the module that
     ;; holds it.
     (define (with-exposure (cx Context) (provided Provided) (item Item)) (→ Context)
@@ -845,13 +851,17 @@
                                   (arguments (List Supplied))
                                   (loc Loc))
       (→ Context)
-      (let ((params (concatenate (map (lambda (supplied)
-                                        (match (● supplied parameter)
-                                          ((Some name) (list name))
-                                          ((None) (Nil))))
-                                      arguments)))
-            (exposed (string-append (● cx prefix) ":" name " exposed")))
-        (add-item (add-item (add-value cx exposed (Defined (None) (None)))
+      (let* ((host (filter (lambda (entry) (not (provided? (● entry first))))
+                           (zip arguments (entry-parameters cx name))))
+             (params (concatenate (map (lambda (entry)
+                                         (match (● (● entry first) parameter)
+                                           ((Some name) (list name))
+                                           ((None) (Nil))))
+                                       host)))
+             (type (T-Fun (map (lambda (entry) (● entry second)) host)
+                          (entry-result cx name loc)))
+             (exposed (string-append (● cx prefix) ":" name " exposed")))
+        (add-item (add-item (add-value cx exposed (Defined (mono-scheme type)))
                             (Define exposed
                               (expr (Lambda params (entry-call name arguments loc)) loc)))
                   (Expose exposed symbol loc))))
@@ -1415,6 +1425,7 @@
              (value? (top-level-value? cx env definition))
              (global (unique-name cx ident))
              (cx (bind-top cx env ident (if value? (Thunk global) (Global global)))))
+        (check-stated-type definition)
         (when value? (check-value-header definition))
         (new Pair (first (list (Pending-Definition definition value?))) (second cx))))
 
@@ -1440,6 +1451,17 @@
         ((Some _) #f)
         ((None) (not (core-form? cx env (list-ref (● definition body) 0) "lambda")))))
 
+    ;; A library is checked before its importers, and a name may be used
+    ;; before the body that defines it, so a top-level definition's type is
+    ;; what it states: nothing is inferred for one.
+
+    (define (check-stated-type (definition Definition-Syntax)) (→ Unit)
+      (match (● (● definition header) result)
+        ((Some _) (unit))
+        ((None)
+         (compile-error (● definition loc)
+                        "a top-level definition states its type: (define name (→ Type) value) or (define (name (parameter Type) ...) (→ Result) body ...)"))))
+
     ;; One slot holds a value, so it has one type.
 
     (define (check-value-header (definition Definition-Syntax)) (→ Unit)
@@ -1448,16 +1470,16 @@
           (compile-error (● definition loc)
                          "a top-level value has one type; write a generic one as a function of no arguments"))))
 
-    ;; The type a definition states, if it states one. A value states its
-    ;; result, and its thunk takes nothing.
+    ;; The type a top-level definition states. A value states its result,
+    ;; and its thunk takes nothing.
 
-    (define (stated-type (definition Definition-Syntax) (value? Bool)) (→ (Option Syntax))
+    (define (stated-type (definition Definition-Syntax) (value? Bool)) (→ Syntax)
       (match (● (● definition header) result)
-        ((None) (None))
         ((Some result)
-         (Some (if value?
-                   (definition-callable-type (Nil) result (● definition loc))
-                   (definition-type definition))))))
+         (if value?
+             (definition-callable-type (Nil) result (● definition loc))
+             (definition-type definition)))
+        ((None) (panic "internal error: a top-level definition without a type"))))
 
     ;; `prim:cached-thunk` keeps a thunk's result for its module. The thunk
     ;; takes nothing, so an initializer holds no capability: it reaches
@@ -1479,8 +1501,7 @@
     ;; Pass 2: a declaration enters the program now; a definition or an
     ;; exposure answers the step that expands it once every declaration is in.
 
-    (define (declare (cx Context) (env Env) (signatures (Table (Pair Scheme (Option Loc))))
-              (pending Pending))
+    (define (declare (cx Context) (env Env) (signatures (Table Scheme)) (pending Pending))
       (→ (Pair (List (Fn Context → Context)) Context))
       (match pending
         ((Pending-Data form enum?)
@@ -1510,16 +1531,16 @@
     (define expose-usage (→ String) "expected (expose name \"symbol\")")
 
     (define (define-top-level (cx Context)
-              (signatures (Table (Pair Scheme (Option Loc))))
+              (signatures (Table Scheme))
               (env Env) (definition Definition-Syntax) (value? Bool))
       (→ Context)
       (let ((name (global-binding cx env (● definition name))))
         (threading cx ((value (definition-value env definition)))
-                   (let ((binding (match (table-ref signatures name)
-                                    ((Some (Pair scheme loc)) (Defined (Some scheme) loc))
-                                    ((None) (Defined (None) (None))))))
-                     (add-item (add-value cx name binding)
-                               (Define name (if value? (cached-thunk value) value)))))))
+                   (match (table-ref signatures name)
+                     ((Some scheme)
+                      (add-item (add-value cx name (Defined scheme))
+                                (Define name (if value? (cached-thunk value) value))))
+                     ((None) (panic "internal error: a definition without a signature"))))))
 
     (define (definition-value (cx Context) (env Env) (definition Definition-Syntax))
       (→ (Pair Expr Context))
@@ -1804,31 +1825,14 @@
     ;; Resolve definition headers before expanding bodies so recursive calls
     ;; and importers see the same declared contract.
 
-    (define (with-signature (cx Context) (env Env) (signatures (Table (Pair Scheme (Option Loc))))
-                            (pending Pending))
-      (→ (Table (Pair Scheme (Option Loc))))
+    (define (with-signature (cx Context) (env Env) (signatures (Table Scheme)) (pending Pending))
+      (→ (Table Scheme))
       (match pending
         ((Pending-Definition definition value?)
-         (match (stated-type definition value?)
-           ((None) signatures)
-           ((Some type)
-            (add-signature cx signatures env (● definition name) type (● definition loc)))))
+         (table-set signatures
+                    (global-binding cx env (● definition name))
+                    (resolve-scheme cx env (stated-type definition value?))))
         (_ signatures)))
-
-    (define (add-signature (cx Context)
-                           (signatures (Table (Pair Scheme (Option Loc))))
-                           (env Env)
-                           (name Syntax)
-                           (type Syntax)
-                           (loc Loc))
-      (→ (Table (Pair Scheme (Option Loc))))
-      (let ((global (global-binding cx env name)))
-        (match (table-ref signatures global)
-          ((Some _) (compile-error loc "a definition has only one type signature"))
-          ((None)
-           (table-set signatures
-                      global
-                      (new Pair (first (resolve-scheme cx env type)) (second (Some loc))))))))
 
     (define (declare-class (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form))
@@ -1977,7 +1981,7 @@
              (method (instance-method-name class (● parsed name)))
              (scheme (instance-method-scheme (● cx program) class method instance)))
         (threading cx ((global (fresh-global (short-name method)))
-                       (then (add-value global (Defined (Some scheme) (None)))))
+                       (then (add-value global (Defined scheme))))
                    (new Pair (first (new Method-Definition (method method) (global global)
                                          (expand (lambda (cx)
                                                    (threading cx ((value (instance-method-value env

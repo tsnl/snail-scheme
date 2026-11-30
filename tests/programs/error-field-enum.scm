@@ -5,7 +5,6 @@
   (Chosen ((value I64)))
   (Empty))
 
-(define main
-  (lambda ()
-    (● (Chosen 1) value)
-    (unit)))
+(define (main) (→ Unit)
+  (● (Chosen 1) value)
+  (unit))

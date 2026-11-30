@@ -5,7 +5,6 @@
   (→ I64)
   value)
 
-(define main
-  (lambda ()
-    (identity #t)
-    (unit)))
+(define (main) (→ Unit)
+  (identity #t)
+  (unit))

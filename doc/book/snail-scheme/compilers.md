@@ -107,19 +107,20 @@ lookup for construction.
 
 ### Types and conversions
 
-`check.sld` infers types, solves class requirements and
-records selected instance evidence at uses. Library checking is independent
-of importers. Named functions state their parameter and result types;
-polymorphic definitions state their quantifiers and requirements.
+`check.sld` checks each top-level definition alone against the type it
+states: it infers what the body leaves unwritten, solves class
+requirements and records selected instance evidence at uses. A
+definition's users need only its stated type, so one that fails stops
+nothing else, and one compile reports each definition's error. Nothing is
+generalized: a generic definition states its quantifiers and requirements.
 
 A function's type has no row: types unify, and nothing is subsumed. What
 a function may reach of the host is in its parameters, and the checker
 tracks nothing about what a call does.
 
 A top-level value's thunk takes nothing, so its initializer holds no
-capability. The checker knows a value in one place: it does
-not generalize the thunk's type, and refuses one its library leaves
-undecided.
+capability. A value states its type like any definition, and the expander
+refuses one that quantifies anything.
 
 ### Specialization and preparation
 
@@ -228,11 +229,9 @@ not language features.
 
 ## Whole programs
 
-The unit of checking is a library, and the unit of compilation is the
-program (`source->wat` in `src/snail/shell/compiler.sld`). The checker
-settles each library's types before it checks the libraries that import it,
-so a definition's type comes from its own library and not from how an
-importer happens to use it. Emission then keeps only what the program
+The unit of checking is a definition, and the unit of compilation is the
+program (`source->wat` in `src/snail/shell/compiler.sld`). Every top-level
+definition states its type, so no use decides one. Emission then keeps only what the program
 reaches from its entry and its exposures: each generic function is
 specialized at the types it is used at, and every call is a direct call
 within the one module. Capabilities travel as arguments, and the one global

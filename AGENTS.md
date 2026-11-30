@@ -56,8 +56,10 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   at most once, on the first read, performs nothing, and every read
   shares the result. `(define (name parameter ...) ...)` is shorthand for
   defining a lambda, and a lambda takes the same typed header. Preserve
-  typed headers and `(Fn ... → ...)`. A lambda that annotates nothing has
-  its type inferred.
+  typed headers and `(Fn ... → ...)`. Every top-level definition states
+  its type, a function by its header and a value as `(define name (→ Type)
+  value)`: the checker infers nothing for a top-level name, only what a
+  body leaves unwritten, as a local lambda that annotates nothing.
 
 - Use type checking to prove invariants that enable optimization. Preserve
   evidence about representations and foreign boundaries
@@ -239,8 +241,9 @@ time. What matters when writing code:
   capabilities it asks its target for: `(define (main (out Standard-Output)
   (gpu Gpu)) ...)`, which answers `Unit` or a `(Result Unit E)`. A top
   level holds definitions alone.
-- Libraries are checked one at a time, so an importer's use never decides a
-  definition's type: give exported functions typed headers.
+- Every top-level definition states its type and is checked alone against
+  it, so no use decides a definition's type, in its library or an
+  importer's.
 - A program runs with `./snail-scheme run --target node FILE`.
 - Builds in one checkout keep private compiler scratch under `build/snail-run/`.
   Public `snail-scheme run` executes its completed generation in the caller's

@@ -6,7 +6,7 @@
  (snail shell compiler read)
  (snail shell graphics wgsl))
 
-(define shader
+(define shader (→ String)
   "(enable f16)
 (alias Color vec4f)
 (struct VertexOut

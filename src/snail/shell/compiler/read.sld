@@ -43,7 +43,6 @@
    compiling
    recovering
    fail-if-found
-   in-source-order
    read-text
    decode-syntax
    Source
@@ -274,28 +273,6 @@
       (match found
         ((Nil) (unit))
         ((Cons first more) (stop (Failed (new Diagnostics (first first) (more more)))))))
-
-    ;; The diagnostics by file, then line, then column, the order a reader
-    ;; meets them; ones at the same place keep their order.
-
-    (define (in-source-order (diagnostics (List Source-Diagnostic))) (→ (List Source-Diagnostic))
-      (fold-left (lambda (sorted diagnostic) (insert-in-order diagnostic sorted))
-                 (Nil)
-                 diagnostics))
-
-    (define (insert-in-order (diagnostic Source-Diagnostic) (sorted (List Source-Diagnostic)))
-      (→ (List Source-Diagnostic))
-      (match sorted
-        ((Cons first rest)
-         (if (loc<? (● diagnostic loc) (● first loc))
-             (Cons diagnostic sorted)
-             (Cons first (insert-in-order diagnostic rest))))
-        ((Nil) (list diagnostic))))
-
-    (define (loc<? (a Loc) (b Loc)) (→ Bool)
-      (cond ((not (string=? (● a file) (● b file))) (string<? (● a file) (● b file)))
-            ((= (● a line) (● b line)) (< (● a column) (● b column)))
-            (else (< (● a line) (● b line)))))
 
     ;; ---- Line table ----
 

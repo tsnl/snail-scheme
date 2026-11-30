@@ -80,7 +80,9 @@
         ((None) (panic (string-append "internal error: no definition " name)))))
 
     (define (scheme-of (state State) (name String)) (→ Scheme)
-      (definition-scheme (● (● state input) typed) name))
+      (match (program-value (specialization-program state) name)
+        ((Some value) (value-scheme value))
+        ((None) (panic (string-append "internal error: no scheme for " name)))))
 
     ;; ---- Requests ----
 
@@ -235,7 +237,7 @@
                        (evidence (List Evidence)))
       (→ (Pair Term State))
       (match (program-value (specialization-program state) name)
-        ((Some (Defined _ _)) (definition-reference state name types evidence))
+        ((Some (Defined _)) (definition-reference state name types evidence))
         ((Some (Method class _))
          (match evidence
            ((Cons (Ev-Instance instance instance-types subs) rest)

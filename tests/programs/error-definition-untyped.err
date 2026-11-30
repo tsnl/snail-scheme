@@ -1,0 +1,1 @@
+a top-level definition states its type: (define name (→ Type) value) or (define (name (parameter Type) ...) (→ Result) body ...)

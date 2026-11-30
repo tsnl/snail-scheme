@@ -70,7 +70,7 @@ hyphens become underscores.
 
 | Form | Meaning |
 | --- | --- |
-| `(define name [(→ Type)] value)` | Value definition. At top level the initializer runs at most once, on the first read ([top-level values](types.md#top-level-values)). |
+| `(define name (→ Type) value)` | Value definition. At top level it states its type, and the initializer runs at most once, on the first read ([top-level values](types.md#top-level-values)). In a body the type is optional. |
 | `(define (name (param type) ...) (→ Result) [header ...] body ...)` | Typed function definition, shorthand for `(define name (lambda ((param type) ...) (→ Result) [header ...] body ...))`. Optional generic and constraint clauses precede the body. |
 | `(lambda (param ...) body ...)`, `(lambda ((param type) ...) (→ Result) [header ...] body ...)` | Function with a fixed number of parameters. It takes a definition's whole header, or annotates nothing and has its type inferred. |
 | `(if test then [else])` | `test` is `Bool`; without `else` the result is `Unit`. |

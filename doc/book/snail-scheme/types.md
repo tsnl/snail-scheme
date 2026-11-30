@@ -72,8 +72,8 @@ A lambda either writes the whole header, every parameter as `(name Type)`
 and `(→ Result)`, or annotates nothing and has its type inferred from its
 use.
 
-A value definition can carry a type in the same header position, for
-example `(define zero (→ I64) 0)`.
+A value definition states its type in the same header position, as
+`(define zero (→ I64) 0)`.
 Class methods use `declare` with the same typed function header and no
 body, for example `(declare (describe (value T)) (→ String))`. A colon
 signature is not a language form. Type-level callable signatures use the Unicode `→`;
@@ -86,9 +86,11 @@ type nothing determines defaults to `I64` or `F64`. Numeric values never
 change numeric type implicitly: use `i64->i32`, `i32->f64` and the other
 conversions. Integer arithmetic wraps.
 
-Local bindings remain monomorphic. Put explicit quantifiers on reusable
-generic functions. A library is checked before its importers, so callers do
-not decide its exported definitions' types.
+Every top-level definition states its type, a function by its header and a
+value by `(→ Type)`, so each is checked alone against it and no use decides
+it, in its library or an importer's. Inside a body, a local binding or a
+lambda that annotates nothing has its type inferred, and stays monomorphic:
+only a top-level function, which states its quantifiers, is generic.
 
 ### Constant arrays
 
@@ -134,17 +136,16 @@ and exports remain declarations, and a program starts by calling its root
   their order in the source, and one that nothing reads never runs. An
   initializer that reads its own value, directly or through another, panics
   with `initialization cycle`.
-- **One type.** A value is not generic, since it is one object. What its
-  initializer leaves open, as the element type of `(define empty (Nil))`,
-  the uses in its library decide together; when they decide nothing, state
-  it with `(→ Type)`. Write a generic one as a function of no arguments,
+- **One type.** A value states its type, as
+  `(define empty (→ (List I64)) (Nil))`, and is not generic, since it is
+  one object. Write a generic one as a function of no arguments,
   `(define (empty) (→ (List A)) (∀ (A)) (Nil))`, which makes a fresh value
   at each call.
-- **Functions.** A definition whose initializer is a lambda is a function:
-  it is code, with nothing to cache, and may be generic, recursive and
-  exposed to the host. Any other initializer makes a value, even when the
-  value is a function, as `square` above is; calling it reads the value
-  first.
+- **Functions.** A definition whose initializer is a lambda is a function,
+  as `square` above is: it is code, with nothing to cache, and may be
+  generic, recursive and exposed to the host. Any other initializer makes
+  a value, even when the value is a function, as `alias` above is; calling
+  it reads the value first.
 
 To have a fresh object at each use, write a function that constructs one.
 Application state that must survive a restart still belongs in an explicit
@@ -293,9 +294,7 @@ managed references; the staging convention above applies to calls into foreign i
 Affine values, including records that contain them, cannot cross this unrestricted
 boundary. Exposed signatures remain monomorphic; a parameter whose type the
 target provides is a capability the build supplies, and the rest are the host's.
-A function export may infer its concrete signature, and then asks its
-target for nothing; its type variables still generalize, so an unannotated
-generic identity function cannot be exposed.
+A generic function has no one entry, so it cannot be exposed.
 The host must respect the declared `snail-scheme` types: Wasm representation checks do not
 prove nominal identity or permit treating a `String` as an `Array Char`.
 
