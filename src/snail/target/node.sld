@@ -41,7 +41,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) Scheduler dispatch-in)
+   (only (snail core task) Scheduler dispatch-in!)
    (only (snail shell resource) Host-Resources host-resources)
    (only (snail shell process) Host-Processes Host-Signals host-processes host-signals)
    (only (snail shell socket) Tcp Udp Listener Connection Udp-Socket host-tcp host-udp)
@@ -49,7 +49,7 @@
   (begin
 
     (define (start (scheduler Scheduler) (main (Fn → Unit))) (→ Unit)
-      (dispatch-in scheduler main)
+      (dispatch-in! scheduler main)
       (unit))
 
     ;; ---- What every host has ----

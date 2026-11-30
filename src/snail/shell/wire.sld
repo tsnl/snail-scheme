@@ -44,10 +44,10 @@
     (define (bad-wire (why String)) (→ A) (∀ (A))
       (absurd (suspend decoding why)))
 
-    (define (encode-byte (encoder Encoder) (byte U8)) (→ Unit)
+    (define (encode-byte! (encoder Encoder) (byte U8)) (→ Unit)
       (set! (● encoder bytes) (Cons byte (● encoder bytes))))
 
-    (define (decode-byte (decoder Decoder)) (→ U8)
+    (define (decode-byte! (decoder Decoder)) (→ U8)
       (let ((position (● decoder position)))
         (when (>= position (array-length (● decoder bytes)))
           (bad-wire "wire data ended early"))
@@ -86,13 +86,13 @@
     (define (encode-unsigned (encoder Encoder) (value I64)) (→ Unit)
       (let ((low (i64->i32 (i64-and value 127))) (rest (i64-shift-right/logical value 7)))
         (if (= rest 0)
-            (encode-byte encoder (i32->u8 low))
-            (begin (encode-byte encoder (i32->u8 (i32-or low 128)))
+            (encode-byte! encoder (i32->u8 low))
+            (begin (encode-byte! encoder (i32->u8 (i32-or low 128)))
                    (encode-unsigned encoder rest)))))
 
     (define (decode-unsigned (decoder Decoder)) (→ I64)
       (let loop ((shift 0) (value 0))
-        (let ((byte (i32->i64 (u8->i32 (decode-byte decoder)))))
+        (let ((byte (i32->i64 (u8->i32 (decode-byte! decoder)))))
           (let ((value (i64-or value (i64-shift-left (i64-and byte 127) shift))))
             (if (= (i64-and byte 128) 0) value (loop (+ shift 7) value))))))
 
@@ -179,19 +179,19 @@
 
     (instance (Serialize U8)
       (define (encode (value U8) (encoder Encoder)) (→ Unit)
-        (encode-byte encoder value)))
+        (encode-byte! encoder value)))
 
     (instance (Deserialize U8)
       (define (decode (decoder Decoder)) (→ U8)
-        (decode-byte decoder)))
+        (decode-byte! decoder)))
 
     (instance (Serialize Bool)
       (define (encode (value Bool) (encoder Encoder)) (→ Unit)
-        (encode-byte encoder (if value 1 0))))
+        (encode-byte! encoder (if value 1 0))))
 
     (instance (Deserialize Bool)
       (define (decode (decoder Decoder)) (→ Bool)
-        (= (decode-byte decoder) 1)))
+        (= (decode-byte! decoder) 1)))
 
     (instance (Serialize Char)
       (define (encode (value Char) (encoder Encoder)) (→ Unit)
@@ -274,12 +274,12 @@
       (⊨ (Serialize T))
       (define (encode (value (Option T)) (encoder Encoder)) (→ Unit)
         (match value
-          ((None) (encode-byte encoder 0))
-          ((Some item) (encode-byte encoder 1) (encode item encoder)))))
+          ((None) (encode-byte! encoder 0))
+          ((Some item) (encode-byte! encoder 1) (encode item encoder)))))
 
     (instance (Deserialize (Option T))
       (⊨ (Deserialize T))
       (define (decode (decoder Decoder)) (→ (Option T))
-        (if (= (decode-byte decoder) 0) (None) (Some (decode decoder)))))
+        (if (= (decode-byte! decoder) 0) (None) (Some (decode decoder)))))
 
     ))

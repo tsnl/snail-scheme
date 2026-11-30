@@ -14,7 +14,7 @@
   ((count I64)))
 
 ;; Receiver evaluation happens once for the entire path.
-(define (visit (calls Calls) (scene Scene)) (→ Scene)
+(define (visit! (calls Calls) (scene Scene)) (→ Scene)
   (set! (● calls count) (+ (● calls count) 1))
   scene)
 
@@ -41,14 +41,14 @@
                          (scene (new Scene
                                   (position (new Point (x 13) (y 14)))
                                   (target (new Point (x 15) (y 16))))))
-                     (result-let* ((_ (write-line out (repr (● (visit calls scene) target x)))))
+                     (result-let* ((_ (write-line out (repr (● (visit! calls scene) target x)))))
                        (write-line out (repr (● calls count))))))
                 ;; So does a write's, whatever expression computes it.
                 (_ (let ((calls (new Calls (count 0)))
                          (scene (new Scene
                                   (position (new Point (x 13) (y 14)))
                                   (target (new Point (x 15) (y 16))))))
-                     (set! (● (match (Some (visit calls scene))
+                     (set! (● (match (Some (visit! calls scene))
                                 ((Some found) found)
                                 ((None) scene))
                               target

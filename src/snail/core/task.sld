@@ -10,10 +10,10 @@
 (define-library (snail core task)
   (export
    yield sleep await ticket current-scheduler
-   Scheduler make-scheduler dispatch-in
+   Scheduler make-scheduler dispatch-in!
    dispatch through-host
-   tasks-turn tasks-wake! tasks-close! tasks-running tasks-live
-   Mailbox make-mailbox mailbox-post mailbox-receive mailbox-try-receive)
+   tasks-turn! tasks-wake! tasks-close! tasks-running tasks-live
+   Mailbox make-mailbox mailbox-post! mailbox-receive! mailbox-try-receive!)
   (import
    (snail core base))
   (begin
@@ -160,10 +160,10 @@
                    (lambda (wait resume) (Stopped wait (lambda () (resume (unit)))))))
 
     (define (dispatch (work (Fn → Unit))) (→ Unit)
-      (dispatch-in (current-scheduler) work)
+      (dispatch-in! (current-scheduler) work)
       (unit))
 
-    (define (dispatch-in (scheduler Scheduler) (work (Fn → Unit))) (→ I64)
+    (define (dispatch-in! (scheduler Scheduler) (work (Fn → Unit))) (→ I64)
       (when (● scheduler closed)
         (panic "cannot dispatch to a closed scheduler"))
       (let ((id (+ (● scheduler last-task) 1)))
@@ -179,7 +179,7 @@
     ;; or by a wake, runs in the next one, and tasks that yield to each
     ;; other cannot keep the host from its events. Waking merely queues a
     ;; task: it never invokes one synchronously.
-    (define (tasks-turn (scheduler Scheduler) (now I64)) (→ I64)
+    (define (tasks-turn! (scheduler Scheduler) (now I64)) (→ I64)
       (if (● scheduler closed) -1
           (let ((batch (reverse (● scheduler ready))))
             (set! (● scheduler ready) (Nil))
@@ -301,7 +301,7 @@
          (+ (length (● scheduler timers)) (length (● scheduler waiters)))))
 
     (expose make-scheduler "tasks:create")
-    (expose tasks-turn "tasks:turn")
+    (expose tasks-turn! "tasks:turn")
     (expose tasks-wake! "tasks:wake")
     (expose tasks-close! "tasks:close")
     (expose tasks-running "tasks:running")
@@ -340,7 +340,7 @@
     (define (make-mailbox) (→ (Mailbox T)) (∀ (T))
       (new Mailbox (messages (empty-queue)) (receivers (Nil))))
 
-    (define (mailbox-post (mailbox (Mailbox T)) (message T))
+    (define (mailbox-post! (mailbox (Mailbox T)) (message T))
       (→ Unit) (∀ (T))
       (let ((receivers (reverse (● mailbox receivers))))
         (set! (● mailbox messages) (enqueue (● mailbox messages) message))
@@ -349,18 +349,18 @@
 
     ;; Taking a ticket does not suspend, so no post comes between finding
     ;; the queue empty and waiting.
-    (define (mailbox-receive (mailbox (Mailbox T)))
+    (define (mailbox-receive! (mailbox (Mailbox T)))
       (→ T) (∀ (T))
-      (match (mailbox-try-receive mailbox)
+      (match (mailbox-try-receive! mailbox)
         ((Some message) message)
         ((None)
          (let ((id (ticket)) (scheduler (current-scheduler)))
            (set! (● mailbox receivers)
                  (Cons (lambda () (tasks-wake! scheduler id) (unit)) (● mailbox receivers)))
            (await (list id)))
-         (mailbox-receive mailbox))))
+         (mailbox-receive! mailbox))))
 
-    (define (mailbox-try-receive (mailbox (Mailbox T)))
+    (define (mailbox-try-receive! (mailbox (Mailbox T)))
       (→ (Option T)) (∀ (T))
       (match (dequeue (● mailbox messages))
         ((None) (None))

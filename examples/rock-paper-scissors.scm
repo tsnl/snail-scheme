@@ -58,7 +58,7 @@
     (result-let* ((_ (write-string out (string-append "["
                                                       (repr attempt)
                                                       "] Choose: rock (r), paper (p), or scissors (s): ")))
-                  (line (read-line in)))
+                  (line (read-line! in)))
       (match line
         ((None) (Ok (None)))
         ((Some text)

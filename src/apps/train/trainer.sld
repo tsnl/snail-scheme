@@ -34,7 +34,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
+   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
    (snail shell gpu)
    (only (snail shell math) log)
    (only (snail shell random) Random make-random random-next random-below)
@@ -128,7 +128,7 @@
 
     (define (sent-for (photographs Photographs) (image Colmap-Image)) (→ Arriving)
       (let ((arriving (new Arriving (image image) (photo (make-mailbox)))))
-        (dispatch (lambda () (mailbox-post (● arriving photo) ((● photographs photograph) image))))
+        (dispatch (lambda () (mailbox-post! (● arriving photo) ((● photographs photograph) image))))
         arriving))
 
     ;; ---- Programs ----
@@ -571,7 +571,7 @@
                      (shown (Fn Programs → Unit))
                      (next Arriving))
       (→ Run)
-      (let ((step (● run step)) (p (● run programs)) (photo (mailbox-receive (● next photo))))
+      (let ((step (● run step)) (p (● run programs)) (photo (mailbox-receive! (● next photo))))
         (step-on gpu p
                  scene
                  (● next image)

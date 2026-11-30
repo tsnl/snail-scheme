@@ -92,8 +92,10 @@ The repository's formatter, which `scripts/format-scheme` and the language
 server share: `format-source` puts each import specification and field on
 its own line, indents every line under its call's first argument or two in
 for a special form's body, and breaks a line whose code runs past
-`format-width` (100 columns), never joining lines. `make check` holds every
-tracked Scheme file to it ([the formatter](../snail-scheme/toolchain.md#the-formatter)).
+`format-width` (100 columns), never joining lines. `unmarked-writers` reports
+each function that writes what it is handed under a name without a `!`.
+`make check` holds every tracked Scheme file to both
+([the formatter](../snail-scheme/toolchain.md#the-formatter)).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/format.sld)
 

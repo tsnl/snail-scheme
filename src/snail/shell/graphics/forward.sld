@@ -98,7 +98,7 @@
    Forward
    make-forward
    release-forward
-   resize-forward
+   resize-forward!
    retone-forward!
    draw-forward
    set-directional-lights!
@@ -2143,7 +2143,7 @@
       (release-plane gpu (● t output))
       (release-plane gpu (● t depth))
       (match (● t multi) ((Some p) (release-plane gpu p)) ((None) (unit))))
-    (define (resize-forward (r (Forward G)) (w I32) (h I32) (samples I32))
+    (define (resize-forward! (r (Forward G)) (w I32) (h I32) (samples I32))
       (→ (Forward G))
       (∀ (G))
       (⊨ (Gpu G))

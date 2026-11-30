@@ -27,7 +27,7 @@
   (match value ((Json-String path) path) (_ (panic "expected a file path"))))
 
 (define (input-paths (in Standard-Input)) (→ (Result (List String) Io-Error))
-  (result-let* ((line (read-line (buffered-reader in))))
+  (result-let* ((line (read-line! (buffered-reader in))))
     (match line
       ((Some line) (match (string->json line)
                      ((Some (Json-Array paths)) (Ok (map file-path paths)))

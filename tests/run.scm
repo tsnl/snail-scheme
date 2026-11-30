@@ -18,7 +18,7 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
+ (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
  (snail shell process))
 
 ;; ---- Commands ----
@@ -73,9 +73,9 @@
 ;; waiting on the other.
 (define (outputs (child Process)) (→ (Pair String String))
   (let ((errors (ann (make-mailbox) (Mailbox String))))
-    (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
+    (dispatch (lambda () (mailbox-post! errors (output-text child (Stderr)))))
     (let ((stdout (output-text child (Stdout))))
-      (Pair stdout (mailbox-receive errors)))))
+      (Pair stdout (mailbox-receive! errors)))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.
@@ -380,7 +380,7 @@
 ;; Each case in turn until none is left, then a word to `done`.
 (define (work! (work Work) (done (Mailbox Unit))) (→ Unit)
   (match (● work cases)
-    ((Nil) (mailbox-post done (unit)))
+    ((Nil) (mailbox-post! done (unit)))
     ((Cons next rest)
      (set! (● work cases) rest)
      (when (next) (set! (● work passed) (+ (● work passed) 1)))
@@ -420,7 +420,7 @@
          (done (ann (make-mailbox) (Mailbox Unit)))
          (jobs 8))
     (for-each (lambda (job) (dispatch (lambda () (work! work done)))) (iota jobs))
-    (for-each (lambda (job) (mailbox-receive done)) (iota jobs))
+    (for-each (lambda (job) (mailbox-receive! done)) (iota jobs))
     (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
       (report! suite summary)
       (unless (= (● work passed) (length cases))

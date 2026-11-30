@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (only (snail core io) Io-Error read-some write-all)
- (only (snail core task) Scheduler dispatch-in)
+ (only (snail core task) Scheduler dispatch-in!)
  (snail shell socket))
 
 ;; What a request answers, a case for each result an operation has.
@@ -46,14 +46,14 @@
 (define (requests) (→ Requests) (new Requests (slots (Nil))))
 (expose requests "requests")
 
-(define (request (tcp (Tcp Listener Connection))
-                 (udp (Udp Udp-Socket))
-                 (scheduler Scheduler)
-                 (requests Requests)
-                 (work (Fn → Answer)))
+(define (request! (tcp (Tcp Listener Connection))
+                  (udp (Udp Udp-Socket))
+                  (scheduler Scheduler)
+                  (requests Requests)
+                  (work (Fn → Answer)))
   (→ I64)
   (let* ((slot (new Slot (value (None))))
-         (id (dispatch-in scheduler (lambda () (set! (● slot value) (Some (work)))))))
+         (id (dispatch-in! scheduler (lambda () (set! (● slot value) (Some (work)))))))
     (set! (● requests slots) (Cons (Pair id slot) (● requests slots)))
     id))
 
@@ -67,7 +67,7 @@
     ((Some _) #t)
     ((None) #f)))
 
-(define (answer (requests Requests) (id I64)) (→ Answer)
+(define (answer! (requests Requests) (id I64)) (→ Answer)
   (match (● (slot requests id) value)
     ((Some result)
      (set! (● requests slots) (filter (lambda (entry) (not (= (● entry first) id)))
@@ -76,7 +76,7 @@
     ((None) (panic "the request has not answered"))))
 
 (expose answered? "answered")
-(expose answer "answer")
+(expose answer! "answer")
 
 ;; ---- Operations ----
 
@@ -159,7 +159,7 @@
                     (scheduler Scheduler)
                     (requests Requests))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Listened (open tcp)))))
+  (request! tcp udp scheduler requests (lambda () (Listened (open tcp)))))
 
 (define (begin-dial
          (tcp (Tcp Listener Connection))
@@ -168,7 +168,7 @@
          (requests Requests)
          (port I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Connected (dial tcp port)))))
+  (request! tcp udp scheduler requests (lambda () (Connected (dial tcp port)))))
 
 (define (begin-take (tcp (Tcp Listener Connection))
                     (udp (Udp Udp-Socket))
@@ -176,14 +176,14 @@
                     (requests Requests)
                     (listener Listener))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Connected (take tcp listener)))))
+  (request! tcp udp scheduler requests (lambda () (Connected (take tcp listener)))))
 
 (define (begin-receive (tcp (Tcp Listener Connection)) (udp (Udp Udp-Socket)) (scheduler Scheduler)
                        (requests Requests)
                        (connection Connection)
                        (count I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Received (receive connection count)))))
+  (request! tcp udp scheduler requests (lambda () (Received (receive connection count)))))
 
 (define (begin-send (tcp (Tcp Listener Connection))
                     (udp (Udp Udp-Socket))
@@ -191,7 +191,7 @@
                     (requests Requests)
                     (connection Connection))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Wrote (send connection)))))
+  (request! tcp udp scheduler requests (lambda () (Wrote (send connection)))))
 
 (define (begin-finish (tcp (Tcp Listener Connection))
                       (udp (Udp Udp-Socket))
@@ -200,7 +200,7 @@
                       (connection Connection)
                       (grace I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Finished (finish tcp connection grace)))))
+  (request! tcp udp scheduler requests (lambda () (Finished (finish tcp connection grace)))))
 
 (expose begin-open "begin-open")
 (expose listener "listener")
@@ -257,7 +257,7 @@
                         (scheduler Scheduler)
                         (requests Requests))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Bound (open-udp udp)))))
+  (request! tcp udp scheduler requests (lambda () (Bound (open-udp udp)))))
 
 (define (begin-send-udp (tcp (Tcp Listener Connection))
                         (udp (Udp Udp-Socket))
@@ -266,7 +266,7 @@
                         (socket Udp-Socket)
                         (port I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Wrote (send-udp udp socket port)))))
+  (request! tcp udp scheduler requests (lambda () (Wrote (send-udp udp socket port)))))
 
 (define (begin-receive-udp (tcp (Tcp Listener Connection))
                            (udp (Udp Udp-Socket))
@@ -275,7 +275,7 @@
                            (socket Udp-Socket)
                            (count I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Got (receive-udp udp socket count)))))
+  (request! tcp udp scheduler requests (lambda () (Got (receive-udp udp socket count)))))
 
 (expose begin-open-udp "begin-open-udp")
 (expose udp-socket "udp-socket")

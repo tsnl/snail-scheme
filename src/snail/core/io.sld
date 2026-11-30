@@ -24,8 +24,8 @@
    write-line
    write
    Buffered-Reader buffered-reader
-   read-line
-   read-exactly
+   read-line!
+   read-exactly!
    read-all
    Fs
    host-fs
@@ -321,7 +321,7 @@
 
     ;; The next line without its newline, or None at the end of the input.
     ;; A last line needs no newline.
-    (define (read-line (reader (Buffered-Reader P))) (→ (Result (Option String) Io-Error))
+    (define (read-line! (reader (Buffered-Reader P))) (→ (Result (Option String) Io-Error))
       (∀ (P))
       (⊨ (Read-Port P))
       (let ((pending (● reader pending)))
@@ -334,7 +334,7 @@
              ((Err error) (Err error))
              ((Ok (Some more))
               (set! (● reader pending) (array-append pending more))
-              (read-line reader))
+              (read-line! reader))
              ((Ok (None))
               (set! (● reader pending) (array))
               (if (= (array-length pending) 0) (Ok (None)) (line-text pending))))))))
@@ -351,7 +351,7 @@
         ((Err _) (Err (new Io-Error (code "EILSEQ") (message "a line is not UTF-8"))))))
 
     ;; The next `count` bytes, or fewer at the end of the input.
-    (define (read-exactly (reader (Buffered-Reader P)) (count I64)) (→ (Result Bytes Io-Error))
+    (define (read-exactly! (reader (Buffered-Reader P)) (count I64)) (→ (Result Bytes Io-Error))
       (∀ (P))
       (⊨ (Read-Port P))
       (let ((pending (● reader pending)))
@@ -363,7 +363,7 @@
               ((Err error) (Err error))
               ((Ok (Some more))
                (set! (● reader pending) (array-append pending more))
-               (read-exactly reader count))
+               (read-exactly! reader count))
               ((Ok (None)) (set! (● reader pending) (array)) (Ok pending))))))
 
     ;; Every byte to the end of the input.

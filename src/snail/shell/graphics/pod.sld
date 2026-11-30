@@ -249,7 +249,7 @@
 
     ;; ---- Scalars ----
 
-    (define (write-word (bytes Bytes) (at I64) (word I32)) (→ I64)
+    (define (write-word! (bytes Bytes) (at I64) (word I32)) (→ I64)
       (for-each (lambda (index)
                   (array-set! bytes
                               (+ at index)
@@ -262,12 +262,12 @@
     (instance (Pod F32)
       (define shape (lambda () (scalar-shape "f32" 4 4 (Float32))))
       (define pod-align (lambda (value) 4))
-      (define pod-write (lambda (value bytes at) (write-word bytes at (f32->bits value)))))
+      (define pod-write (lambda (value bytes at) (write-word! bytes at (f32->bits value)))))
 
     (instance (Pod I32)
       (define shape (lambda () (scalar-shape "i32" 4 4 (Sint32))))
       (define pod-align (lambda (value) 4))
-      (define pod-write (lambda (value bytes at) (write-word bytes at value))))
+      (define pod-write (lambda (value bytes at) (write-word! bytes at value))))
 
     ;; ---- Vectors and matrices ----
 
@@ -321,7 +321,7 @@
       (deriving Repr Serialize Deserialize))
 
     (define (words (bytes Bytes) (at I64) (values (List I32))) (→ I64)
-      (fold-left (lambda (at value) (write-word bytes at value)) at values))
+      (fold-left (lambda (at value) (write-word! bytes at value)) at values))
 
     (define (floats (bytes Bytes) (at I64) (values (List F32))) (→ I64)
       (words bytes at (map f32->bits values)))

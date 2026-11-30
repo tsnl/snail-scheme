@@ -131,7 +131,7 @@
                  (i64->i32 (if (or (● control brake) (= (● control pedal) 0.0)) 1 0)))
         (lambda () (read-body! id b))))
 
-    (define (stage-walker (index I64) (s Walker-Step)) (→ (Fn → Unit))
+    (define (stage-walker! (index I64) (s Walker-Step)) (→ (Fn → Unit))
       (let* ((b (● s body)) (road (● s road)) (p (● road point)) (n (● road normal))
              (id (stage-body b road)))
         (add-walker id (● p x) (● p y) (● p z) (● n x) (● n y) (● n z)
@@ -158,7 +158,7 @@
                                             (● size wheelbase)
                                             chassis-clearance)
                              (let* ((fleet (map (lambda (s) (stage-car size s seconds)) cars))
-                                    (walkers (map-indexed stage-walker people)))
+                                    (walkers (map-indexed stage-walker! people)))
                                (simulate seconds)
                                (for-each (lambda (write!) (write!)) fleet)
                                (for-each (lambda (write!) (write!)) walkers)
