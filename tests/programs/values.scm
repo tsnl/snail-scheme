@@ -35,9 +35,9 @@
 
 ;; A record whose field is an effectful function, with the row as a parameter.
 (record (Task e)
-  ((step (Fn I64 → I64))))
+  ((step (Fn I64 → I64 ! IO Suspend))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out ((make-counter) 25)))
                 (_ (newline out))
                 (_ (write out (map Some (list 1 2))))

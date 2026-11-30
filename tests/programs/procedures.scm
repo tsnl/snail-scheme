@@ -8,10 +8,10 @@
   value)
 (define (duplicate (function (Fn I64 → I64))) (→ (Pair (Fn I64 → I64) (Fn I64 → I64)))
   (Pair function function))
-(define (invoke (function (Fn → Unit))) (→ Unit)
+(define (invoke (function (Fn → Unit ! IO Suspend))) (→ Unit) (! IO Suspend)
   (function))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((function (● (new Callback (run identity)) run))
                           (both (duplicate function)))
                      (write-line out (repr ((● both first) ((● both second) 42)))))))

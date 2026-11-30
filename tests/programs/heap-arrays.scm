@@ -14,7 +14,7 @@
 ;; An empty array's element type comes from its signature.
 (define (empty) (→ (Array I64)) (array))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((lengths (make-array 3 (new Meters (value 1)))))
                      (array-set! lengths 2 (new Meters (value 7)))
                      (write-line out

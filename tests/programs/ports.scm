@@ -13,7 +13,7 @@
 
 (instance (Write-Port (Bracketed P))
   (⊨ (Write-Port P))
-  (define (write-all (port (Bracketed P)) (bytes Bytes)) (→ (Result Unit Io-Error))
+  (define (write-all (port (Bracketed P)) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
     (result-let* ((_ (write-string (● port inner) "["))
                   (_ (write-all (● port inner) bytes)))
       (write-string (● port inner) "]"))))
@@ -31,7 +31,9 @@
     (Ok (None))))
 
 ;; What `action` writes, kept by a `Byte-Writer`.
-(define (capture (action (Fn Byte-Writer → (Result Unit Io-Error)))) (→ String)
+(define (capture (action (Fn Byte-Writer → (Result Unit Io-Error) ! IO Suspend)))
+  (→ String)
+  (! IO Suspend)
   (let ((writer (byte-writer)))
     (ok-or-panic (action writer))
     (written-text writer)))
@@ -41,13 +43,13 @@
   (buffered-reader (byte-reader (string->utf8 text))))
 ;; ANCHOR_END: ports
 
-(define (line (out Standard-Output) (value T)) (→ (Result Unit Io-Error))
+(define (line (out Standard-Output) (value T)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (∀ (T))
   (⊨ (Repr T))
   (result-let* ((_ (write out value)))
     (newline out)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((in (lines-of "aλ😀\n\nlast")) (silent (new Silent)))
     (result-let* ((first (read-line! in))
                   (empty (read-line! in))

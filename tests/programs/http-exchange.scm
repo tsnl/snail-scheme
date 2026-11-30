@@ -79,11 +79,11 @@
   (define (close-connection (connection Stream)) (→ (Result Unit Io-Error))
     (close-stream! connection)))
 
-(define (run (state Stream) (handler (Fn Request → (Result Response String))))
-  (→ (Result Unit (Exchange-Error String)))
+(define (run (state Stream) (handler (Fn Request → (Result Response String) ! Suspend)))
+  (→ (Result Unit (Exchange-Error String))) (! IO Suspend)
   (serve-one state 250 handler))
 
-(define (echo (request Request)) (→ (Result Response String))
+(define (echo (request Request)) (→ (Result Response String)) (! Suspend)
   (sleep 1)
   (Ok (new Response (status 200) (headers (Nil)) (body (● request body)))))
 

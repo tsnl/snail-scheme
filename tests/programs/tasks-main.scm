@@ -3,7 +3,7 @@
  (snail core io)
  (snail core task))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; A program's statements run as its first task, so they may yield, sleep
   ;; and wait like any task's: a child dispatched first runs when the body
   ;; yields, and the body resumes after it.

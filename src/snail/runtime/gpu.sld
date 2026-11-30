@@ -69,97 +69,97 @@
   (import
    (snail core base))
   (begin
-    (extern start-device "snail.runtime.gpu" "start-device" (Fn I64 → Unit))
-    (extern finish-device "snail.runtime.gpu" "finish-device" (Fn I64 → I32))
-    (extern device-format "snail.runtime.gpu" "device-format" (Fn → I32))
-    (extern device-features "snail.runtime.gpu" "device-features" (Fn → I32))
-    (extern storage-binding-size "snail.runtime.gpu" "storage-binding-size" (Fn → I32))
-    (extern reply-scalar "snail.runtime.gpu" "reply-scalar" (Fn I32 → I32))
-    (extern create "snail.runtime.gpu" "create" (Fn I32 Bytes → I32))
-    (extern create-view "snail.runtime.gpu" "create-view" (Fn I32 Bytes → I32))
-    (extern destroy "snail.runtime.gpu" "destroy" (Fn I32 → Unit))
-    (extern write-buffer "snail.runtime.gpu" "write-buffer" (Fn I32 I32 Bytes → Unit))
+    (extern start-device "snail.runtime.gpu" "start-device" (Fn I64 → Unit ! IO))
+    (extern finish-device "snail.runtime.gpu" "finish-device" (Fn I64 → I32 ! IO))
+    (extern device-format "snail.runtime.gpu" "device-format" (Fn → I32 ! IO))
+    (extern device-features "snail.runtime.gpu" "device-features" (Fn → I32 ! IO))
+    (extern storage-binding-size "snail.runtime.gpu" "storage-binding-size" (Fn → I32 ! IO))
+    (extern reply-scalar "snail.runtime.gpu" "reply-scalar" (Fn I32 → I32 ! IO))
+    (extern create "snail.runtime.gpu" "create" (Fn I32 Bytes → I32 ! IO))
+    (extern create-view "snail.runtime.gpu" "create-view" (Fn I32 Bytes → I32 ! IO))
+    (extern destroy "snail.runtime.gpu" "destroy" (Fn I32 → Unit ! IO))
+    (extern write-buffer "snail.runtime.gpu" "write-buffer" (Fn I32 I32 Bytes → Unit ! IO))
     (extern write-texture
             "snail.runtime.gpu"
             "write-texture"
-            (Fn I32 I32 I32 I32 I32 I32 I32 I32 Bytes → Unit))
-    (extern start-read "snail.runtime.gpu" "start-read" (Fn I64 I32 I32 I32 → Unit))
-    (extern finish-read "snail.runtime.gpu" "finish-read" (Fn I64 → I32))
-    (extern read-byte "snail.runtime.gpu" "read-byte" (Fn I32 → U8))
-    (extern start-decode "snail.runtime.gpu" "start-decode" (Fn I64 I32 Bytes → Unit))
-    (extern finish-decode "snail.runtime.gpu" "finish-decode" (Fn I64 → I32))
-    (extern decoded-height "snail.runtime.gpu" "decoded-height" (Fn → I32))
-    (extern keep-decoded "snail.runtime.gpu" "keep-decoded" (Fn → I32))
-    (extern encoder "snail.runtime.gpu" "encoder" (Fn → I32))
+            (Fn I32 I32 I32 I32 I32 I32 I32 I32 Bytes → Unit ! IO))
+    (extern start-read "snail.runtime.gpu" "start-read" (Fn I64 I32 I32 I32 → Unit ! IO))
+    (extern finish-read "snail.runtime.gpu" "finish-read" (Fn I64 → I32 ! IO))
+    (extern read-byte "snail.runtime.gpu" "read-byte" (Fn I32 → U8 ! IO))
+    (extern start-decode "snail.runtime.gpu" "start-decode" (Fn I64 I32 Bytes → Unit ! IO))
+    (extern finish-decode "snail.runtime.gpu" "finish-decode" (Fn I64 → I32 ! IO))
+    (extern decoded-height "snail.runtime.gpu" "decoded-height" (Fn → I32 ! IO))
+    (extern keep-decoded "snail.runtime.gpu" "keep-decoded" (Fn → I32 ! IO))
+    (extern encoder "snail.runtime.gpu" "encoder" (Fn → I32 ! IO))
     (extern copy-buffer
             "snail.runtime.gpu"
             "copy-buffer"
-            (Fn I32 I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 I32 I32 → Unit ! IO))
     (extern copy-texture-to-buffer
             "snail.runtime.gpu"
             "copy-texture-to-buffer"
-            (Fn I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 → Unit ! IO))
     (extern copy-texture
             "snail.runtime.gpu"
             "copy-texture"
-            (Fn I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 I32 → Unit ! IO))
     (extern pass-color
             "snail.runtime.gpu"
             "pass-color"
-            (Fn I32 I32 F64 F64 F64 F64 I32 I32 → Unit))
-    (extern pass-no-color "snail.runtime.gpu" "pass-no-color" (Fn → Unit))
-    (extern pass-depth "snail.runtime.gpu" "pass-depth" (Fn I32 I32 F64 I32 → Unit))
-    (extern begin-pass "snail.runtime.gpu" "begin-pass" (Fn I32 → I32))
-    (extern set-pipeline "snail.runtime.gpu" "set-pipeline" (Fn I32 I32 → Unit))
-    (extern set-bind-group "snail.runtime.gpu" "set-bind-group" (Fn I32 I32 I32 → Unit))
+            (Fn I32 I32 F64 F64 F64 F64 I32 I32 → Unit ! IO))
+    (extern pass-no-color "snail.runtime.gpu" "pass-no-color" (Fn → Unit ! IO))
+    (extern pass-depth "snail.runtime.gpu" "pass-depth" (Fn I32 I32 F64 I32 → Unit ! IO))
+    (extern begin-pass "snail.runtime.gpu" "begin-pass" (Fn I32 → I32 ! IO))
+    (extern set-pipeline "snail.runtime.gpu" "set-pipeline" (Fn I32 I32 → Unit ! IO))
+    (extern set-bind-group "snail.runtime.gpu" "set-bind-group" (Fn I32 I32 I32 → Unit ! IO))
     (extern set-vertex-buffer
             "snail.runtime.gpu"
             "set-vertex-buffer"
-            (Fn I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 → Unit ! IO))
     (extern set-index-buffer
             "snail.runtime.gpu"
             "set-index-buffer"
-            (Fn I32 I32 I32 I32 → Unit))
-    (extern set-scissor "snail.runtime.gpu" "set-scissor" (Fn I32 I32 I32 I32 I32 → Unit))
-    (extern draw "snail.runtime.gpu" "draw" (Fn I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 → Unit ! IO))
+    (extern set-scissor "snail.runtime.gpu" "set-scissor" (Fn I32 I32 I32 I32 I32 → Unit ! IO))
+    (extern draw "snail.runtime.gpu" "draw" (Fn I32 I32 I32 I32 I32 → Unit ! IO))
     (extern draw-indexed
             "snail.runtime.gpu"
             "draw-indexed"
-            (Fn I32 I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 I32 I32 → Unit ! IO))
     (extern draw-indexed-indirect
             "snail.runtime.gpu"
             "draw-indexed-indirect"
-            (Fn I32 I32 I32 → Unit))
-    (extern end-pass "snail.runtime.gpu" "end-pass" (Fn I32 → Unit))
-    (extern begin-compute "snail.runtime.gpu" "begin-compute" (Fn I32 → I32))
+            (Fn I32 I32 I32 → Unit ! IO))
+    (extern end-pass "snail.runtime.gpu" "end-pass" (Fn I32 → Unit ! IO))
+    (extern begin-compute "snail.runtime.gpu" "begin-compute" (Fn I32 → I32 ! IO))
     ;; The next pass's timestamp writes: the query set, and the queries
     ;; written as it begins and as it ends.
-    (extern pass-timestamps "snail.runtime.gpu" "pass-timestamps" (Fn I32 I32 I32 → Unit))
+    (extern pass-timestamps "snail.runtime.gpu" "pass-timestamps" (Fn I32 I32 I32 → Unit ! IO))
     ;; An encoder's copy of `count` queries from `first` into a buffer at
     ;; an offset, eight bytes each.
     (extern resolve-queries
             "snail.runtime.gpu"
             "resolve-queries"
-            (Fn I32 I32 I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 I32 I32 I32 → Unit ! IO))
     (extern set-compute-pipeline
             "snail.runtime.gpu"
             "set-compute-pipeline"
-            (Fn I32 I32 → Unit))
+            (Fn I32 I32 → Unit ! IO))
     (extern set-compute-bind-group
             "snail.runtime.gpu"
             "set-compute-bind-group"
-            (Fn I32 I32 I32 → Unit))
-    (extern dispatch "snail.runtime.gpu" "dispatch" (Fn I32 I32 I32 I32 → Unit))
+            (Fn I32 I32 I32 → Unit ! IO))
+    (extern dispatch "snail.runtime.gpu" "dispatch" (Fn I32 I32 I32 I32 → Unit ! IO))
     (extern dispatch-indirect
             "snail.runtime.gpu"
             "dispatch-indirect"
-            (Fn I32 I32 I32 → Unit))
-    (extern end-compute "snail.runtime.gpu" "end-compute" (Fn I32 → Unit))
-    (extern finish "snail.runtime.gpu" "finish" (Fn I32 → I32))
-    (extern queue-buffer "snail.runtime.gpu" "queue-buffer" (Fn I32 → Unit))
-    (extern submit "snail.runtime.gpu" "submit" (Fn → Unit))
-    (extern start-done "snail.runtime.gpu" "start-done" (Fn I64 → Unit))
-    (extern finish-done "snail.runtime.gpu" "finish-done" (Fn I64 → I32))
-    (extern current-texture "snail.runtime.gpu" "current-texture" (Fn → I32))
-    (extern current-width "snail.runtime.gpu" "current-width" (Fn → I32))
-    (extern current-height "snail.runtime.gpu" "current-height" (Fn → I32))))
+            (Fn I32 I32 I32 → Unit ! IO))
+    (extern end-compute "snail.runtime.gpu" "end-compute" (Fn I32 → Unit ! IO))
+    (extern finish "snail.runtime.gpu" "finish" (Fn I32 → I32 ! IO))
+    (extern queue-buffer "snail.runtime.gpu" "queue-buffer" (Fn I32 → Unit ! IO))
+    (extern submit "snail.runtime.gpu" "submit" (Fn → Unit ! IO))
+    (extern start-done "snail.runtime.gpu" "start-done" (Fn I64 → Unit ! IO))
+    (extern finish-done "snail.runtime.gpu" "finish-done" (Fn I64 → I32 ! IO))
+    (extern current-texture "snail.runtime.gpu" "current-texture" (Fn → I32 ! IO))
+    (extern current-width "snail.runtime.gpu" "current-width" (Fn → I32 ! IO))
+    (extern current-height "snail.runtime.gpu" "current-height" (Fn → I32 ! IO))))

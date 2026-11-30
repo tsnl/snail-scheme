@@ -34,17 +34,17 @@
       (Folder))
 
     (typeclass (File-Picker P)
-      (declare (open-picker (picker P) (choice Choice)) (→ Unit))
-      (declare (chosen-files (picker P)) (→ (List Chosen)))
-      (declare (download-text (picker P) (name String)) (→ Download)))
+      (declare (open-picker (picker P) (choice Choice)) (→ Unit) (! IO))
+      (declare (chosen-files (picker P)) (→ (List Chosen)) (! IO))
+      (declare (download-text (picker P) (name String)) (→ Download) (! IO)))
 
     ;; A file offered for download, written a part at a time: a function
     ;; that writes the next part, so a test's picker makes its own.
     (record Download
-      ((write (Fn Bytes → (Result Unit Io-Error)))))
+      ((write (Fn Bytes → (Result Unit Io-Error) ! IO))))
 
     (instance (Write-Port Download)
-      (define (write-all (port Download) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Download) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO)
         ((● port write) bytes)))
 
     ))

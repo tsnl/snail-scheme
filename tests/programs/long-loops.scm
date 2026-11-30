@@ -11,7 +11,7 @@
 ;; So does the list library, however long the list.
 (define (make-numbers) (→ (List I64)) (iota 1000000))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((counter (new Counter (value 0))) (text (make-text)) (numbers (make-numbers)))
     (let loop ((index 0))
       (when (< index 3000000)

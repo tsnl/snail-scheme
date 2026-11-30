@@ -53,7 +53,7 @@
     ((Loss) "You lost")))
 
 (define (read-action (in (Buffered-Reader Standard-Input)) (out Standard-Output))
-  (→ (Result (Option Action) Io-Error))
+  (→ (Result (Option Action) Io-Error)) (! IO Suspend)
   (let loop ((attempt 1))
     (result-let* ((_ (write-string out (string-append "["
                                                       (repr attempt)
@@ -69,13 +69,13 @@
               (loop (+ attempt 1))))))))))
 
 (define (report-turn (out Standard-Output) (player Action) (computer Action))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (string-append "You chose: " (action-name player))))
                 (_ (write-line out (string-append "Computer chose: " (action-name computer)))))
     (write-line out
                 (string-append "Outcome: " (outcome->string (compute-outcome player computer))))))
 
-(define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((lines (buffered-reader in)))
     (let loop ((game 1)
                (rng (make-random 42)))

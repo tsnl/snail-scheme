@@ -114,7 +114,11 @@
        (shown (List (Shown M)))))
     (define (render-root (dom D) (parent Node)) (→ (Root D M)) (∀ (M D)) (⊨ (Dom D))
       (new Root (dom dom) (parent parent) (shown (Nil))))
-    (define (render! (root (Root D M)) (children (List (Html M)))) (→ Unit) (∀ (M D)) (⊨ (Dom D))
+    (define (render! (root (Root D M)) (children (List (Html M))))
+      (→ Unit)
+      (! IO)
+      (∀ (M D))
+      (⊨ (Dom D))
       (set! (● root shown) (patch-children (● root dom) (● root parent) (● root shown) children)))
     (define (root-message (root (Root D M)) (id I32) (event Event)) (→ (Option M)) (∀ (M D))
       (match (table-ref (listener-table (● root shown)) (repr id))
@@ -139,7 +143,7 @@
 
     ;; ---- Creating ----
 
-    (define (create (dom D) (html (Html M))) (→ (Shown M)) (∀ (M D)) (⊨ (Dom D))
+    (define (create (dom D) (html (Html M))) (→ (Shown M)) (! IO) (∀ (M D)) (⊨ (Dom D))
       (match html
         ((Text text) (Shown-Text (create-text dom text) text))
         ((Element tag attributes children)
@@ -151,7 +155,7 @@
              (Shown-Element node tag attributes (listen-all dom node attributes) shown))))))
 
     (define (apply-attribute (dom D) (node Node) (attribute (Attribute M)))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match attribute
         ((Attr name value) (set-attribute dom node name value))
@@ -161,7 +165,7 @@
         (_ (unit))))
 
     (define (listen-all (dom D) (node Node) (attributes (List (Attribute M))))
-      (→ (List (Pair String Listener)))
+      (→ (List (Pair String Listener))) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match attributes
         ((Cons (On event captures prevent _) rest)
@@ -175,7 +179,7 @@
     ;; Tags and keys already match. Keep the DOM handles and install the new
     ;; message functions even when every visible property is unchanged.
     (define (patch-matched (dom D) (shown (Shown M)) (html (Html M)))
-      (→ (Shown M))
+      (→ (Shown M)) (! IO)
       (∀ (M D))
       (⊨ (Dom D))
       (match (Pair shown html)
@@ -206,7 +210,7 @@
                               (node Node)
                               (old (List (Attribute M)))
                               (updated (List (Attribute M))))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (for-each (lambda (attribute)
                   (unless (any? (lambda (before) (same-value? before attribute)) old)
@@ -235,7 +239,7 @@
              (_ #f))))
 
     (define (clear-attribute (dom D) (node Node) (attribute (Attribute M)))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match attribute
         ((Attr name _) (set-attribute dom node name ""))
@@ -251,7 +255,7 @@
                              (old (List (Attribute M)))
                              (listeners (List (Pair String Listener)))
                              (updated (List (Attribute M))))
-      (→ (List (Pair String Listener)))
+      (→ (List (Pair String Listener))) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (for-each (lambda (pair)
                   (unless (kept-listener? (● pair first) old updated)
@@ -310,7 +314,7 @@
                             (parent Node)
                             (old (List (Shown M)))
                             (updated (List (Html M))))
-      (→ (List (Shown M)))
+      (→ (List (Shown M))) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (if (aligned? old updated) (patch-aligned dom old updated)
           (place-children dom parent old updated)))
@@ -324,7 +328,7 @@
          (match updated ((Cons html tail) (and (matches? child html) (aligned? rest tail)))
                 ((Nil) #f)))))
     (define (patch-aligned (dom D) (old (List (Shown M))) (updated (List (Html M))))
-      (→ (List (Shown M))) (∀ (M D)) (⊨ (Dom D))
+      (→ (List (Shown M))) (! IO) (∀ (M D)) (⊨ (Dom D))
       (match old
         ((Nil) (Nil))
         ((Cons child rest)
@@ -336,7 +340,7 @@
                             (parent Node)
                             (old (List (Shown M)))
                             (updated (List (Html M))))
-      (→ (List (Shown M))) (∀ (M D)) (⊨ (Dom D))
+      (→ (List (Shown M))) (! IO) (∀ (M D)) (⊨ (Dom D))
       (let* ((pairs (taking old updated))
              (taken (taken-names pairs))
              (children (map (lambda (pair)
@@ -430,7 +434,7 @@
                    (unplaced (List (Shown M)))
                    (taken (Table Bool))
                    (next (Option Node)))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match children
         ((Cons child rest)
@@ -449,7 +453,7 @@
                     (unplaced (List (Shown M)))
                     (taken (Table Bool))
                     (next (Option Node)))
-      (→ (List (Shown M)))
+      (→ (List (Shown M))) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match unplaced
         ((Cons last others)
@@ -461,7 +465,7 @@
                    (unplaced (List (Shown M)))
                    (taken (Table Bool))
                    (next (Option Node)))
-      (→ (List (Shown M)))
+      (→ (List (Shown M))) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (insert-node dom parent (shown-node child) next)
       (if (table-contains? taken (node-name child))
@@ -475,14 +479,14 @@
     ;; ignored.
 
     (define (window-shown (dom D) (attributes (List (Attribute M))))
-      (→ (Shown M))
+      (→ (Shown M)) (! IO)
       (∀ (M D))
       (⊨ (Dom D))
       (let ((node (window-node dom)))
         (Shown-Element node "#window" attributes (listen-all dom node attributes) (Nil))))
 
     (define (patch-window (dom D) (shown (Shown M)) (attributes (List (Attribute M))))
-      (→ (Shown M))
+      (→ (Shown M)) (! IO)
       (∀ (M D)) (⊨ (Dom D))
       (match shown
         ((Shown-Element node tag old listeners _)
@@ -548,12 +552,12 @@
 
     (define (run-ui (dom D) (model Model)
                     (start (List M))
-                    (update (Fn Model M → (Pair Model (List (Fn → M)))))
+                    (update (Fn Model M → (Pair Model (List (Fn → M ! IO Suspend)))))
                     (view (Fn Model → (Html M)))
                     (window (Fn Model → (List (Attribute M))))
-                    (commit (Fn Model → Unit))
-                    (checkpoint (Fn Model → Unit)))
-      (→ Model)
+                    (commit (Fn Model → Unit ! IO))
+                    (checkpoint (Fn Model → Unit ! IO Suspend)))
+      (→ Model) (! IO Suspend)
       (∀ (Model M D)) (⊨ (Dom D))
       (let ((box (make-mailbox)) (shown (create dom (view model))))
         (insert-node dom (document-root dom) (shown-node shown) (None))
@@ -568,13 +572,13 @@
                           start))))
 
     (define (serve (dom D) (box (Mailbox M))
-                   (update (Fn Model M → (Pair Model (List (Fn → M)))))
+                   (update (Fn Model M → (Pair Model (List (Fn → M ! IO Suspend)))))
                    (view (Fn Model → (Html M)))
                    (window (Fn Model → (List (Attribute M))))
-                   (commit (Fn Model → Unit))
-                   (checkpoint (Fn Model → Unit))
+                   (commit (Fn Model → Unit ! IO))
+                   (checkpoint (Fn Model → Unit ! IO Suspend))
                    (running (Running Model M)))
-      (→ Model)
+      (→ Model) (! IO Suspend)
       (∀ (Model M D)) (⊨ (Dom D))
       (commit (● running model))
       (match (next-event dom)
@@ -609,12 +613,12 @@
 
     (define (answered (dom D) (box (Mailbox M))
                       (update
-                       (Fn Model M → (Pair Model (List (Fn → M)))))
+                       (Fn Model M → (Pair Model (List (Fn → M ! IO Suspend)))))
                       (view (Fn Model → (Html M)))
                       (window (Fn Model → (List (Attribute M))))
-                      (commit (Fn Model → Unit))
+                      (commit (Fn Model → Unit ! IO))
                       (running (Running Model M)))
-      (→ (Running Model M))
+      (→ (Running Model M)) (! IO)
       (∀ (Model M D)) (⊨ (Dom D))
       (match (mailbox-try-receive! box)
         ((Some message)
@@ -627,12 +631,12 @@
     ;; the view and window of the next model shown.
 
     (define (updated (dom D) (box (Mailbox M))
-                     (update (Fn Model M → (Pair Model (List (Fn → M)))))
+                     (update (Fn Model M → (Pair Model (List (Fn → M ! IO Suspend)))))
                      (view (Fn Model → (Html M)))
                      (window (Fn Model → (List (Attribute M))))
                      (running (Running Model M))
                      (message M))
-      (→ (Running Model M))
+      (→ (Running Model M)) (! IO)
       (∀ (Model M D)) (⊨ (Dom D))
       (match (update (● running model) message)
         ((Pair model commands)
@@ -641,7 +645,7 @@
                   (patch-root dom (● running shown) (view model))
                   (patch-window dom (● running window) (window model))))))
 
-    (define (start-commands (dom D) (box (Mailbox M)) (commands (List (Fn → M))))
+    (define (start-commands (dom D) (box (Mailbox M)) (commands (List (Fn → M ! IO Suspend))))
       (→ Unit)
       (∀ (M D)) (⊨ (Dom D))
       (match commands
@@ -650,8 +654,8 @@
          (start-commands dom box rest))
         ((Nil) (unit))))
 
-    (define (answer (dom D) (box (Mailbox M)) (command (Fn → M)))
-      (→ Unit)
+    (define (answer (dom D) (box (Mailbox M)) (command (Fn → M ! IO Suspend)))
+      (→ Unit) (! Suspend IO)
       (∀ (M D)) (⊨ (Dom D))
       (mailbox-post! box (command))
       (wake dom))
@@ -659,7 +663,7 @@
     ;; The root's one child, patched, or replaced by a new one.
 
     (define (patch-root (dom D) (shown (Shown M)) (html (Html M)))
-      (→ (Shown M))
+      (→ (Shown M)) (! IO)
       (∀ (M D))
       (⊨ (Dom D))
       (if (matches? shown html) (patch-matched dom shown html)

@@ -9,7 +9,7 @@
 (define (field (name String) (value Json)) (→ (Pair String Json))
   (Pair name value))
 
-(define (store-file (fs Fs) (root String) (path String)) (→ (List Json))
+(define (store-file (fs Fs) (root String) (path String)) (→ (List Json)) (! IO Suspend)
   (match (followed-status fs path)
     ((Err why) (panic (string-append path ": " (repr why))))
     ((Ok status)
@@ -26,7 +26,7 @@
 (define (file-path (value Json)) (→ String)
   (match value ((Json-String path) path) (_ (panic "expected a file path"))))
 
-(define (input-paths (in Standard-Input)) (→ (Result (List String) Io-Error))
+(define (input-paths (in Standard-Input)) (→ (Result (List String) Io-Error)) (! IO Suspend)
   (result-let* ((line (read-line! (buffered-reader in))))
     (match line
       ((Some line) (match (string->json line)
@@ -35,7 +35,7 @@
       ((None) (panic "missing file paths")))))
 
 (define (main (fs Fs) (in Standard-Input) (out Standard-Output) (args Arguments))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match (command-line args)
     ((Cons _ (Cons root (Nil)))
      (result-let* ((paths (input-paths in)))

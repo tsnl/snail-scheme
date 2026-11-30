@@ -9,7 +9,9 @@
  (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
-(define (dangling (gpu Recorded-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (dangling (gpu Recorded-Gpu) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let* ((r (api:make-renderer gpu (None)))
          (box (api:create-gltf-mesh! r "box" (shape-gltf (Box) (list default-material) 0)
                                      (lambda (_) (Nil)) (None))))
@@ -27,6 +29,6 @@
                                                  (frames (list 0))))))
       (write-line out "not reached"))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (with-recorded-gpu (lambda (gpu) (dangling gpu out)))
   (Ok (unit)))

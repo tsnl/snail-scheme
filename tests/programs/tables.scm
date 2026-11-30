@@ -3,7 +3,7 @@
  (snail core io)
  (snail core table))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define table
     (fold-left (lambda (table i) (table-set table (string-append "key" (repr i)) (* i i)))
                (empty-table)

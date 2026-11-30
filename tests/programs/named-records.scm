@@ -12,12 +12,12 @@
 
 (record Work
   ((label String)
-   (job (Fn → Unit))))
+   (job (Fn → Unit ! IO Suspend))))
 
 (record Empty
   ())
 
-(define (marked (out Standard-Output) (label String) (value I64)) (→ I64)
+(define (marked (out Standard-Output) (label String) (value I64)) (→ I64) (! IO Suspend)
   (ok-or-panic (write-line out label))
   value)
 
@@ -38,7 +38,7 @@
   (syntax-rules ()
     ((_) (new Point (y 0) (x 0)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((point
                           (new Point (y (marked out "y first" 20)) (x (marked out "x second" 10)))))
                      (result-let* ((_ (write-line out (i64->string (● point x)))))

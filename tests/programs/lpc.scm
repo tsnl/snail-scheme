@@ -33,11 +33,11 @@
        skins)
  (lpc wardrobe))
 
-(define (missing (fs Fs) (paths (List String))) (→ (List String))
+(define (missing (fs Fs) (paths (List String))) (→ (List String)) (! IO)
   (filter (lambda (path) (not (file-exists? fs path))) paths))
 
 (define (report (fs Fs) (out Standard-Output) (title String) (paths (List String)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append title
                                  ": "
                                  (repr (length paths))
@@ -69,7 +69,7 @@
 (define (cell-text (cell Rect)) (→ String)
   (string-append "cell at " (repr (● cell x)) "," (repr (● cell y))))
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (report fs out "bodies"
                            (concatenate
                             (map (lambda (build)

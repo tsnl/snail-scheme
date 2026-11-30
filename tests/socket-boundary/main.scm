@@ -50,7 +50,7 @@
                   (udp Host-Udp)
                   (scheduler Scheduler)
                   (requests Requests)
-                  (work (Fn → Answer)))
+                  (work (Fn → Answer ! IO Suspend)))
   (→ I64)
   (let* ((slot (new Slot (value (None))))
          (id (dispatch-in! scheduler (lambda () (set! (● slot value) (Some (work)))))))
@@ -85,7 +85,7 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (open (tcp Host-Tcp)) (→ (Result Listener Io-Error))
+(define (open (tcp Host-Tcp)) (→ (Result Listener Io-Error)) (! IO Suspend)
   (tcp-listen tcp (require (endpoint "127.0.0.1" 0))))
 
 (define (listener (answer Answer)) (→ Listener)
@@ -94,18 +94,18 @@
 (define (port (tcp Host-Tcp) (listener Listener)) (→ I32)
   (listener-port tcp listener))
 
-(define (dial (tcp Host-Tcp) (port I32)) (→ (Result Tcp-Connection Io-Error))
+(define (dial (tcp Host-Tcp) (port I32)) (→ (Result Tcp-Connection Io-Error)) (! IO Suspend)
   (tcp-connect tcp (require (endpoint "127.0.0.1" port))))
 
 (define (take (tcp Host-Tcp) (listener Listener))
-  (→ (Result Tcp-Connection Io-Error))
+  (→ (Result Tcp-Connection Io-Error)) (! IO Suspend)
   (tcp-accept tcp listener))
 
 (define (connection (answer Answer)) (→ Tcp-Connection)
   (require (answered-as answer Connected)))
 
 (define (receive (connection Tcp-Connection) (count I32))
-  (→ (Result (Option Bytes) Io-Error))
+  (→ (Result (Option Bytes) Io-Error)) (! IO Suspend)
   (read-some connection (i32->i64 count)))
 
 (define (read-count (answer Answer)) (→ I32)
@@ -124,7 +124,7 @@
     ((Ok _) #f)))
 
 (define (send (connection Tcp-Connection))
-  (→ (Result I32 Io-Error))
+  (→ (Result I32 Io-Error)) (! IO Suspend)
   (match (write-all connection #u8(0 255 128 1))
     ((Ok _) (Ok 4))
     ((Err error) (Err error))))
@@ -133,15 +133,15 @@
   (require (answered-as answer Wrote)))
 
 (define (stop-listener (tcp Host-Tcp) (listener Listener))
-  (→ Unit)
+  (→ Unit) (! IO)
   (require (close-listener tcp listener)))
 
 (define (stop-connection (tcp Host-Tcp) (connection Tcp-Connection))
-  (→ Unit)
+  (→ Unit) (! IO)
   (require (close-connection connection)))
 
 (define (finish (tcp Host-Tcp) (connection Tcp-Connection) (grace I32))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (finish-connection connection grace))
 
 (define (finished? (answer Answer)) (→ Bool)
@@ -221,7 +221,7 @@
 (expose timed-out? "timed-out")
 
 (define (open-udp (udp Host-Udp))
-  (→ Udp-Socket)
+  (→ Udp-Socket) (! IO Suspend)
   (require (udp-bind udp (require (endpoint "127.0.0.1" 0)))))
 
 (define (udp-socket (answer Answer)) (→ Udp-Socket)
@@ -231,11 +231,11 @@
   (socket-port socket))
 
 (define (send-udp (udp Host-Udp) (socket Udp-Socket) (port I32))
-  (→ (Result I32 Io-Error))
+  (→ (Result I32 Io-Error)) (! IO Suspend)
   (send-datagram socket (require (endpoint "127.0.0.1" port)) #u8(0 255 128 1)))
 
 (define (receive-udp (udp Host-Udp) (socket Udp-Socket) (count I32))
-  (→ (Result Datagram Io-Error))
+  (→ (Result Datagram Io-Error)) (! IO Suspend)
   (receive-datagram socket count))
 
 (define (datagram (answer Answer)) (→ Datagram)
@@ -249,7 +249,7 @@
   (u8->i32 (array-ref (● (datagram answer) bytes) (i32->i64 index))))
 
 (define (stop-udp (udp Host-Udp) (socket Udp-Socket))
-  (→ Unit)
+  (→ Unit) (! IO)
   (require (close-socket socket)))
 
 (define (begin-open-udp (tcp Host-Tcp)

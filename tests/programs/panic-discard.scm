@@ -9,5 +9,5 @@
       (begin (panic "discarded fatal result") 0)
       42))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (repr (choose #f))))

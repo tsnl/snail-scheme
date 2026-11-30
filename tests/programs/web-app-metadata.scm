@@ -4,11 +4,11 @@
  (snail shell project build))
 
 (define (check (out Standard-Output) (name String) (actual String) (expected String))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (unless (= actual expected) (panic (string-append name ": " actual)))
   (write-line out name))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (check out "implicit head"
                           (with-web-app "<!doctype html><title>App</title>" "app.manifest.datum")
                           "<!doctype html><head><link id=\"snail-web-app\" rel=\"manifest\" href=\"./manifest.webmanifest\"><meta name=\"snail-modules\" content=\"./app.manifest.datum\"><title>App</title>"))

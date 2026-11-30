@@ -34,7 +34,7 @@
 
     ;; The kernel `entry` of `module`, labeled `label`/`entry`.
     (define (compute-kernel (gpu G) (module Gpu-Shader-Module) (label String) (entry String))
-      (→ Gpu-Compute-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Compute-Pipeline) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-compute-pipeline gpu (new Compute-Pipeline-Descriptor
                                      (label (string-append label "/" entry))
                                      (module module)
@@ -45,7 +45,7 @@
                           (index I32)
                           (label String)
                           (entries (List Bind-Group-Entry)))
-      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Bind-Group) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-bind-group gpu (new Bind-Group-Descriptor
                                (label label)
                                (pipeline (Compute-Pipeline kernel))
@@ -56,7 +56,7 @@
     ;; 65535, the most a dispatch has along an axis. Invocations past the
     ;; count run too, so a kernel returns for an index it has no item for.
     (define (dispatch-items (gpu G) (pass Gpu-Compute-Pass) (count I64) (size I64))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let ((groups (max 1 (quotient (+ count (- size 1)) size))))
@@ -67,7 +67,7 @@
 
     ;; Workgroups of 8 by 8 for every texel of a width and a height.
     (define (dispatch-texels (gpu G) (pass Gpu-Compute-Pass) (width I32) (height I32))
-      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (dispatch-workgroups gpu pass (quotient (+ width 7) 8) (quotient (+ height 7) 8) 1))
 
     ;; A uniform binds at a multiple of 256 bytes.
@@ -85,7 +85,11 @@
     (define (slot-entry (binding I32) (buffer Gpu-Buffer) (index I64)) (→ Bind-Group-Entry)
       (Buffer-Entry binding buffer (i64->i32 (* slot index)) (i64->i32 slot)))
 
-    (define (uniform-buffer (gpu G) (label String) (bytes Bytes)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+    (define (uniform-buffer (gpu G) (label String) (bytes Bytes))
+      (→ Gpu-Buffer)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((buffer (create-buffer gpu (new Buffer-Descriptor
                                          (label label)
                                          (size (i64->i32 (array-length bytes)))
@@ -95,7 +99,7 @@
 
     ;; At least 16 bytes, since no buffer binds empty.
     (define (storage-buffer (gpu G) (label String) (size I64) (more (List Buffer-Usage)))
-      (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Buffer) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-buffer gpu (new Buffer-Descriptor
                            (label label)
                            (size (i64->i32 (max 16 size)))
@@ -154,7 +158,7 @@
     ;; ---- Making a scan ----
 
     (define (make-scan (gpu G) (label String) (data Gpu-Buffer) (count I64))
-      (→ Scan)
+      (→ Scan) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((module (create-shader-module gpu
@@ -169,7 +173,7 @@
         (Scan-levels-set scan (levels gpu label scan data count))))
 
     (define (step-pipeline (gpu G) (module Gpu-Shader-Module) (entry String))
-      (→ Gpu-Compute-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Compute-Pipeline) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-compute-pipeline gpu
                                (new Compute-Pipeline-Descriptor
                                  (label (string-append "scan/" entry))
@@ -180,14 +184,14 @@
     ;; until one fits in a tile; its total goes to a sum nothing reads.
 
     (define (levels (gpu G) (label String) (scan Scan) (data Gpu-Buffer) (count I64))
-      (→ (List Level)) (∀ (G)) (⊨ (Gpu G))
+      (→ (List Level)) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((level (level-of gpu label scan data count)))
         (if (<= count 512)
             (list level)
             (Cons level (levels gpu label scan (● level sums) (tiles count 512))))))
 
     (define (level-of (gpu G) (label String) (scan Scan) (data Gpu-Buffer) (count I64))
-      (→ Level) (∀ (G)) (⊨ (Gpu G))
+      (→ Level) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((uniform (level-uniform gpu label count))
             (sums (u32-buffer gpu (string-append label "/sums") (tiles count 512))))
         (new Level
@@ -197,13 +201,21 @@
           (scan-group (level-group gpu label (● scan scan-pipeline) uniform data sums))
           (add-group (level-group gpu label (● scan add-pipeline) uniform data sums)))))
 
-    (define (u32-buffer (gpu G) (label String) (count I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+    (define (u32-buffer (gpu G) (label String) (count I64))
+      (→ Gpu-Buffer)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (create-buffer gpu (new Buffer-Descriptor
                            (label label)
                            (size (i64->i32 (* 4 count)))
                            (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    (define (level-uniform (gpu G) (label String) (count I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+    (define (level-uniform (gpu G) (label String) (count I64))
+      (→ Gpu-Buffer)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((uniform (create-buffer gpu (new Buffer-Descriptor
                                           (label (string-append label "/level"))
                                           (size 16)
@@ -219,7 +231,7 @@
                          (uniform Gpu-Buffer)
                          (data Gpu-Buffer)
                          (sums Gpu-Buffer))
-      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Bind-Group) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-bind-group gpu (new Bind-Group-Descriptor
                                (label (string-append "scan/" label))
                                (pipeline (Compute-Pipeline pipeline))
@@ -234,7 +246,11 @@
     ;; to the level below, from the top down. Dispatches in a pass see the
     ;; writes of those before them.
 
-    (define (dispatch-scan (gpu G) (pass Gpu-Compute-Pass) (scan Scan)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (dispatch-scan (gpu G) (pass Gpu-Compute-Pass) (scan Scan))
+      (→ Unit)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (set-compute-pipeline gpu pass (● scan scan-pipeline))
       (for-each (lambda (level) (dispatch-level gpu pass (● level scan-group) (● level count)))
                 (● scan levels))
@@ -243,12 +259,16 @@
                 (reverse (but-last (● scan levels)))))
 
     (define (dispatch-level (gpu G) (pass Gpu-Compute-Pass) (group Gpu-Bind-Group) (count I64))
-      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (set-compute-bind-group gpu pass 0 group)
       (dispatch-rows gpu pass (tiles count 512)))
 
     ;; `count` workgroups in rows of at most 65535.
-    (define (dispatch-rows (gpu G) (pass Gpu-Compute-Pass) (count I64)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (dispatch-rows (gpu G) (pass Gpu-Compute-Pass) (count I64))
+      (→ Unit)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((x (min count 65535)))
         (dispatch-workgroups gpu pass (i64->i32 x) (i64->i32 (tiles count x)) 1)))
 
@@ -259,7 +279,7 @@
 
     ;; Everything the scan made goes at the next submit; the buffer it
     ;; scans stays.
-    (define (release-scan (gpu G) (scan Scan)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (release-scan (gpu G) (scan Scan)) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (for-each (lambda (level)
                   (for-each (lambda (object) (destroy gpu object))
                             (list (Buffer-Object (● level uniform))
@@ -376,7 +396,7 @@
                          (count I64)
                          (key-bits I64)
                          (counted (Option Gpu-Buffer)))
-      (→ Sorter) (∀ (G)) (⊨ (Gpu G))
+      (→ Sorter) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((passes (quotient key-bits 8)))
         (unless (and (any? (lambda (bits) (= bits key-bits)) (list 8 16 24 32)) (> count 0))
           (panic "radix-sort: a sorter sorts 8, 16, 24 or 32 bits of at least one key"))
@@ -429,7 +449,11 @@
              (lambda (lane) (list (gpu-handle-id (● lane keys)) (gpu-handle-id (● lane values))))))
         (any? (lambda (id) (member? id (ids b))) (ids a))))
 
-    (define (count-buffer (gpu G) (label String) (count I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+    (define (count-buffer (gpu G) (label String) (count I64))
+      (→ Gpu-Buffer)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((buffer (u32-buffer gpu (string-append label "/count") 1)))
         (write-buffer gpu
                       buffer
@@ -438,14 +462,14 @@
         buffer))
 
     (define (sort-pipeline (gpu G) (module Gpu-Shader-Module) (entry String))
-      (→ Gpu-Compute-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Compute-Pipeline) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-compute-pipeline gpu (new Compute-Pipeline-Descriptor
                                      (label (string-append "radix-sort/" entry))
                                      (module module)
                                      (entry entry))))
 
     (define (pass-uniform (gpu G) (label String) (shift I64) (count I64))
-      (→ Gpu-Buffer)
+      (→ Gpu-Buffer) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let ((uniform (create-buffer gpu (new Buffer-Descriptor
@@ -468,7 +492,7 @@
                   (uniform Gpu-Buffer)
                   (from Sort-Lane)
                   (to Sort-Lane))
-      (→ Step) (∀ (G)) (⊨ (Gpu G))
+      (→ Step) (! IO) (∀ (G)) (⊨ (Gpu G))
       (new Step
         (uniform uniform)
         (count-group (sort-group gpu label
@@ -490,7 +514,7 @@
     (define (sort-group (gpu G) (label String)
                         (pipeline Gpu-Compute-Pipeline)
                         (entries (List Bind-Group-Entry)))
-      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Bind-Group) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-bind-group gpu (new Bind-Group-Descriptor
                                (label (string-append "radix-sort/" label))
                                (pipeline (Compute-Pipeline pipeline))
@@ -502,7 +526,7 @@
     ;; Each pass: count, scan the counts, scatter.
 
     (define (dispatch-sort (gpu G) (pass Gpu-Compute-Pass) (sorter Sorter))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (for-each (lambda (step)
@@ -519,14 +543,14 @@
                              (pipeline Gpu-Compute-Pipeline)
                              (group Gpu-Bind-Group)
                              (sorter Sorter))
-      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (set-compute-pipeline gpu pass pipeline)
       (set-compute-bind-group gpu pass 0 group)
       (dispatch-workgroups gpu pass (i64->i32 (● sorter groups)) 1 1))
 
     ;; Everything the sorter made, and its scan, goes at the next submit;
     ;; the lane it was given stays.
-    (define (release-sorter (gpu G) (sorter Sorter)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (release-sorter (gpu G) (sorter Sorter)) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (release-scan gpu (● sorter scan))
       (for-each (lambda (step)
                   (destroy gpu (Buffer-Object (● step uniform)))

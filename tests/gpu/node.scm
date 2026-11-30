@@ -7,7 +7,7 @@
  (gpu-test device))
 
 (define (main (resources Host-Resources) (host Host) (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((gpu (host-gpu host)) (info (request-device gpu)))
     (result-let* ((_ (write-line out
                                  (string-append "format: " (texture-format-name (● info format)))))

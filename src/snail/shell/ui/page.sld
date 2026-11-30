@@ -21,7 +21,7 @@
     ;; What an update starts: it acts on the page's document and fetch,
     ;; which the loop gives it, and answers a message. D and F are their
     ;; types.
-    (type (Command D F M) (Fn D F → M))
+    (type (Command D F M) (Fn D F → M ! IO Suspend))
 
     ;; An interface is a handler, in the style of winit's: a record of
     ;; pure model transitions and views, and the commands an update
@@ -35,7 +35,7 @@
        (window (Fn Model → (List (Attribute Message))))
        (messages (Fn Model → (List Message)))
        (save (Fn Model → Bytes))
-       (restore (Fn Bytes → Model))))
+       (restore (Fn Bytes → Model ! Suspend))))
 
     ;; The page's model, from its save or `initialize` with a seed, then
     ;; the interface's loop over the page's document and fetch.
@@ -46,7 +46,7 @@
              (events E)
              (storage S)
              (interface (Interface-Handler D F Model Message)))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (∀ (Model Message E S F D)) (⊨ (Events E) (Page-Storage S) (Fetch F) (Dom D))
       (run-page events storage (lambda () ((● interface initialize) (random-seed events)))
                 (● interface save)
@@ -63,8 +63,8 @@
              (events E)
              (interface (Interface-Handler D F Model Message))
              (model Model)
-             (save (Fn Model → Unit)))
-      (→ Unit)
+             (save (Fn Model → Unit ! IO Suspend)))
+      (→ Unit) (! IO Suspend)
       (∀ (Model Message E F D)) (⊨ (Events E) (Fetch F) (Dom D))
       (run-ui dom
               model

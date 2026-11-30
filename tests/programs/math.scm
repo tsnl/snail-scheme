@@ -104,7 +104,7 @@
 ;; ---- Reports ----
 
 (define (unary (out Standard-Output) (name String) (f (Fn F64 → F64)) (range F64))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (x)
                                       (write-line out
                                                   (string-join (list name (repr x) (repr (f x)))
@@ -116,7 +116,7 @@
                                     (unary-sweep f range (+ (string-length name) 1) 0 20000))))))
 
 (define (binary (out Standard-Output) (name String) (f (Fn F64 F64 → F64)) (range F64))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (for-each (lambda (x)
               (for-each (lambda (y)
                           (ok-or-panic (write-line out
@@ -129,7 +129,7 @@
                                  " sweep "
                                  (repr (binary-sweep f range (+ (string-length name) 1) 0 20000)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (unary out "sin" sin 1e3))
                 (_ (unary out "cos" cos 1e3))
                 (_ (unary out "tan" tan 1e3))

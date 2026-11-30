@@ -69,7 +69,7 @@
                      (arguments (List String))
                      (directory String)
                      (input String))
-      (→ Ran)
+      (→ Ran) (! IO Suspend)
       (let ((processes (● c processes)))
         (match (spawn processes
                       (new Command (program program) (arguments arguments) (directory directory)))
@@ -86,28 +86,30 @@
     ;; A child's standard output and error, each to its end: the error by a
     ;; task of its own, so a child that fills either pipe is never left
     ;; waiting on the other.
-    (define (outputs (child Process)) (→ (Pair String String))
+    (define (outputs (child Process)) (→ (Pair String String)) (! IO Suspend)
       (let ((errors (ann (make-mailbox) (Mailbox String))))
         (dispatch (lambda () (mailbox-post! errors (output-text child (Stderr)))))
         (let ((stdout (output-text child (Stdout))))
           (Pair stdout (mailbox-receive! errors)))))
 
-    (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
+    (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran) (! IO Suspend)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))
 
-    (define (node (c Context) (arguments (List String)) (directory String)) (→ Ran)
+    (define (node (c Context) (arguments (List String)) (directory String)) (→ Ran) (! IO Suspend)
       (command c "node" (Cons "--no-warnings" arguments) directory ""))
 
     ;; A child left running, for a test that talks to it as it runs.
     (define (spawned (c Context) (program String) (arguments (List String)) (directory String))
-      (→ Process)
+      (→ Process) (! IO Suspend)
       (match (spawn (● c processes)
                     (new Command (program program) (arguments arguments) (directory directory)))
         ((Ok child) child)
         ((Err error) (panic (string-append program ": " (● error code))))))
 
     ;; What a running child writes to `stream` until it has written `marker`.
-    (define (read-until (c Context) (child Process) (stream Stream) (marker String)) (→ String)
+    (define (read-until (c Context) (child Process) (stream Stream) (marker String))
+      (→ String)
+      (! IO Suspend)
       (let loop ((text ""))
         (if (contains? text marker)
             text
@@ -115,7 +117,7 @@
               ((Ok (Some chunk)) (loop (string-append text (decoded chunk))))
               (_ (panic (string-append "the child ended before writing " marker ": " text)))))))
 
-    (define (output-text (child Process) (stream Stream)) (→ String)
+    (define (output-text (child Process) (stream Stream)) (→ String) (! IO Suspend)
       (match (read-all (child-output child stream))
         ((Ok bytes) (decoded bytes))
         ((Err error) (string-append "<" (● error message) ">"))))
@@ -134,7 +136,7 @@
 
     ;; A fresh directory of the test's own, outside the repository, so no
     ;; workspace declaration above it applies.
-    (define (scratch (c Context) (name String)) (→ String)
+    (define (scratch (c Context) (name String)) (→ String) (! IO Suspend)
       (let* ((temporary (match (environment-variable (● c environment) "TMPDIR")
                           ((Some directory) directory)
                           ((None) "/tmp")))
@@ -146,34 +148,34 @@
 
     ;; The directory at `path` and those above it, which the contract
     ;; needs: made, or there already.
-    (define (directories! (c Context) (path String)) (→ Unit)
+    (define (directories! (c Context) (path String)) (→ Unit) (! IO)
       (match (make-directories (● c fs) path)
         ((Ok _) (unit))
         ((Err error) (expect #f (string-append "making " path ": " (file-error-message error))))))
 
     ;; `text` at `path`, with the directories above it made.
-    (define (put! (c Context) (path String) (text String)) (→ Unit)
+    (define (put! (c Context) (path String) (text String)) (→ Unit) (! IO)
       (match (parent path)
         ((Some directory) (directories! c directory))
         ((None) (unit)))
       (expect-file (write-text-file (● c fs) path text (Create-Or-Replace)) path))
 
-    (define (text-of (c Context) (path String)) (→ String)
+    (define (text-of (c Context) (path String)) (→ String) (! IO)
       (expect-file (read-text-file (● c fs) path any-length) path))
 
     ;; The path with every symbolic link in it followed.
-    (define (resolved (c Context) (path String)) (→ String)
+    (define (resolved (c Context) (path String)) (→ String) (! IO Suspend)
       (let ((ran (command c "realpath" (list path) "/" "")))
         (expect (= (● ran status) 0) (string-append "realpath: " (● ran stderr)))
         (trimmed (● ran stdout))))
 
     ;; A symbolic link at `path` to `target`, made by the system's `ln`:
     ;; WASI refuses a link to an absolute target.
-    (define (link! (c Context) (target String) (path String)) (→ Unit)
+    (define (link! (c Context) (target String) (path String)) (→ Unit) (! IO Suspend)
       (succeeded (command c "ln" (list "-s" target path) "/" "") "ln")
       (unit))
 
-    (define (removed! (c Context) (path String)) (→ Unit)
+    (define (removed! (c Context) (path String)) (→ Unit) (! IO)
       (match (remove-tree (● c fs) path)
         (_ (unit))))
 

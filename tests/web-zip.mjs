@@ -99,7 +99,7 @@ const program = `(import
  (snail shell resource)
  (sample notes))
 
-(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-for-each (lambda (note)
               (write-line out (string-append (● note first) " "
                                              (repr (array-length (read-resource resources (● note second)))))))

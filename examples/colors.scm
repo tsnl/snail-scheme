@@ -42,7 +42,7 @@
       ((Primary value) (to-hex value))
       ((Rgb value) (to-hex value)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (color)
                                       (write-line out (to-hex color)))
                                     (list (Primary (Red))

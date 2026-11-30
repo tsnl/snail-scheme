@@ -16,7 +16,7 @@
                       ", " (repr (array-length (● d bytes))) " bytes"))
       ((None) "no indices"))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (mesh)
                                       (write-line out
                                                   (string-append "shape "

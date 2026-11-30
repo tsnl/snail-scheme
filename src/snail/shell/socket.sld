@@ -151,12 +151,18 @@
     (typeclass (Tcp T)
       (type (Listener-Of T))
       (type (Connection-Of T))
-      (declare (tcp-listen (tcp T) (endpoint Endpoint)) (→ (Result (Listener-Of T) Io-Error)))
+      (declare (tcp-listen (tcp T) (endpoint Endpoint))
+        (→ (Result (Listener-Of T) Io-Error))
+        (! IO Suspend))
       (declare (listener-port (tcp T) (listener (Listener-Of T))) (→ I32))
-      (declare (tcp-connect (tcp T) (endpoint Endpoint)) (→ (Result (Connection-Of T) Io-Error)))
+      (declare (tcp-connect (tcp T) (endpoint Endpoint))
+        (→ (Result (Connection-Of T) Io-Error))
+        (! IO Suspend))
       (declare (tcp-accept (tcp T) (listener (Listener-Of T)))
-        (→ (Result (Connection-Of T) Io-Error)))
-      (declare (close-listener (tcp T) (listener (Listener-Of T))) (→ (Result Unit Io-Error))))
+        (→ (Result (Connection-Of T) Io-Error)) (! IO Suspend))
+      (declare (close-listener (tcp T) (listener (Listener-Of T)))
+        (→ (Result Unit Io-Error))
+        (! IO)))
 
     ;; Node's TCP, which only a Host makes.
     (enum Host-Tcp
@@ -168,7 +174,9 @@
     (instance (Tcp Host-Tcp)
       (type (Listener-Of Host-Tcp) Listener)
       (type (Connection-Of Host-Tcp) Tcp-Connection)
-      (define (tcp-listen (tcp Host-Tcp) (endpoint Endpoint)) (→ (Result Listener Io-Error))
+      (define (tcp-listen (tcp Host-Tcp) (endpoint Endpoint))
+        (→ (Result Listener Io-Error))
+        (! IO Suspend)
         (native (lambda (ticket)
                   (host-start-listen ticket
                                      (address-number endpoint)
@@ -179,44 +187,50 @@
         (match listener
           ((Open-Listener _ port) port)))
       (define (tcp-connect (tcp Host-Tcp) (endpoint Endpoint))
-        (→ (Result Tcp-Connection Io-Error))
+        (→ (Result Tcp-Connection Io-Error)) (! IO Suspend)
         (native (lambda (ticket)
                   (host-start-connect ticket (address-number endpoint) (Endpoint-port endpoint)))
                 connected))
-      (define (tcp-accept (tcp Host-Tcp) (listener Listener)) (→ (Result Tcp-Connection Io-Error))
+      (define (tcp-accept (tcp Host-Tcp) (listener Listener))
+        (→ (Result Tcp-Connection Io-Error))
+        (! IO Suspend)
         (native (lambda (ticket) (host-start-accept ticket (listener-handle listener)))
                 connected))
-      (define (close-listener (tcp Host-Tcp) (listener Listener)) (→ (Result Unit Io-Error))
+      (define (close-listener (tcp Host-Tcp) (listener Listener)) (→ (Result Unit Io-Error)) (! IO)
         (answered (host-close-tcp (listener-handle listener)) done)))
 
     ;; What a connection is besides a port: it is finished, its writes sent
     ;; within a grace in milliseconds, and closed.
     (typeclass (Connection C)
-      (declare (finish-connection (connection C) (grace I32)) (→ (Result Unit Io-Error)))
-      (declare (close-connection (connection C)) (→ (Result Unit Io-Error))))
+      (declare (finish-connection (connection C) (grace I32))
+        (→ (Result Unit Io-Error))
+        (! IO Suspend))
+      (declare (close-connection (connection C)) (→ (Result Unit Io-Error)) (! IO)))
 
     (instance (Connection Tcp-Connection)
       (define (finish-connection (connection Tcp-Connection) (grace I32))
-        (→ (Result Unit Io-Error))
+        (→ (Result Unit Io-Error)) (! IO Suspend)
         (if (>= grace 0)
             (native (lambda (ticket)
                       (host-start-finish-connection ticket (connection-handle connection) grace))
                     done)
             (Err (invalid "a grace is not negative"))))
-      (define (close-connection (connection Tcp-Connection)) (→ (Result Unit Io-Error))
+      (define (close-connection (connection Tcp-Connection)) (→ (Result Unit Io-Error)) (! IO)
         (answered (host-close-tcp (connection-handle connection)) done)))
 
     ;; A read asks for at most `read-limit` bytes.
     (instance (Read-Port Tcp-Connection)
       (define (read-some (port Tcp-Connection) (maximum I64))
-        (→ (Result (Option Bytes) Io-Error))
+        (→ (Result (Option Bytes) Io-Error)) (! IO Suspend)
         (let ((count (i64->i32 (min (max maximum 1) (i32->i64 read-limit)))))
           (native (lambda (ticket) (host-start-read ticket (connection-handle port) count))
                   held-read))))
 
     ;; The host may write a part, and the rest is written after it.
     (instance (Write-Port Tcp-Connection)
-      (define (write-all (port Tcp-Connection) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Tcp-Connection) (bytes Bytes))
+        (→ (Result Unit Io-Error))
+        (! IO Suspend)
         (let loop ((rest bytes))
           (if (= (array-length rest) 0)
               (Ok (unit))
@@ -231,7 +245,9 @@
     ;; A network that binds sockets, and says what its sockets are.
     (typeclass (Udp U)
       (type (Socket-Of U))
-      (declare (udp-bind (udp U) (endpoint Endpoint)) (→ (Result (Socket-Of U) Io-Error))))
+      (declare (udp-bind (udp U) (endpoint Endpoint))
+        (→ (Result (Socket-Of U) Io-Error))
+        (! IO Suspend)))
 
     ;; Node's UDP, which only a Host makes.
     (enum Host-Udp
@@ -242,7 +258,9 @@
 
     (instance (Udp Host-Udp)
       (type (Socket-Of Host-Udp) Udp-Socket)
-      (define (udp-bind (udp Host-Udp) (endpoint Endpoint)) (→ (Result Udp-Socket Io-Error))
+      (define (udp-bind (udp Host-Udp) (endpoint Endpoint))
+        (→ (Result Udp-Socket Io-Error))
+        (! IO Suspend)
         (native (lambda (ticket)
                   (host-start-bind ticket
                                    (address-number endpoint)
@@ -253,16 +271,20 @@
     ;; A socket that sends and receives datagrams.
     (typeclass (Datagram-Socket S)
       (declare (socket-port (socket S)) (→ I32))
-      (declare (send-datagram (socket S) (peer Endpoint) (bytes Bytes)) (→ (Result I32 Io-Error)))
-      (declare (receive-datagram (socket S) (maximum I32)) (→ (Result Datagram Io-Error)))
-      (declare (close-socket (socket S)) (→ (Result Unit Io-Error))))
+      (declare (send-datagram (socket S) (peer Endpoint) (bytes Bytes))
+        (→ (Result I32 Io-Error))
+        (! IO Suspend))
+      (declare (receive-datagram (socket S) (maximum I32))
+        (→ (Result Datagram Io-Error))
+        (! IO Suspend))
+      (declare (close-socket (socket S)) (→ (Result Unit Io-Error)) (! IO)))
 
     (instance (Datagram-Socket Udp-Socket)
       (define (socket-port (socket Udp-Socket)) (→ I32)
         (match socket
           ((Open-Udp-Socket _ port) port)))
       (define (send-datagram (socket Udp-Socket) (peer Endpoint) (bytes Bytes))
-        (→ (Result I32 Io-Error))
+        (→ (Result I32 Io-Error)) (! IO Suspend)
         (cond ((= (Endpoint-port peer) 0) (Err (invalid "a datagram's peer has no port")))
               ((> (array-length bytes) (i32->i64 datagram-limit))
                (Err (new Io-Error (code "EMSGSIZE") (message "the datagram is too large"))))
@@ -273,7 +295,9 @@
                                                (Endpoint-port peer)
                                                bytes))
                             count))))
-      (define (receive-datagram (socket Udp-Socket) (maximum I32)) (→ (Result Datagram Io-Error))
+      (define (receive-datagram (socket Udp-Socket) (maximum I32))
+        (→ (Result Datagram Io-Error))
+        (! IO Suspend)
         (if (and (>= maximum 0) (<= maximum datagram-limit))
             (match (native (lambda (ticket)
                              (host-start-receive ticket (udp-handle socket) maximum))
@@ -281,7 +305,7 @@
               ((Ok datagram) datagram)
               ((Err error) (Err error)))
             (Err (invalid "a receive is not from 0 to 65507 bytes"))))
-      (define (close-socket (socket Udp-Socket)) (→ (Result Unit Io-Error))
+      (define (close-socket (socket Udp-Socket)) (→ (Result Unit Io-Error)) (! IO)
         (answered (host-close-udp (udp-handle socket)) done)))
 
     ;; An endpoint crosses to the host as two I32s, its port and its
@@ -295,8 +319,8 @@
     ;; An operation that waits on the host: `start` starts it under its
     ;; ticket, and `success` reads its answer when it did not fail.
 
-    (define (native (start (Fn I64 → Unit)) (success (Fn I32 → T)))
-      (→ (Result T Io-Error))
+    (define (native (start (Fn I64 → Unit ! IO)) (success (Fn I32 → T ! IO)))
+      (→ (Result T Io-Error)) (! IO Suspend)
       (∀ (T))
       (through-host start (lambda (ticket) (answered (host-finish ticket) success))))
 
@@ -305,42 +329,45 @@
     ;; code and its message. A handle in an answer is the shell's from then
     ;; on.
 
-    (define (answered (answer I32) (success (Fn I32 → T))) (→ (Result T Io-Error)) (∀ (T))
+    (define (answered (answer I32) (success (Fn I32 → T ! IO)))
+      (→ (Result T Io-Error))
+      (! IO)
+      (∀ (T))
       (if (< answer 0)
           (Err (new Io-Error (code (held-text 0)) (message (held-message 1))))
           (Ok (success answer))))
 
-    (define (held-message (position I32)) (→ String)
+    (define (held-message (position I32)) (→ String) (! IO)
       (match (utf8->string (held-bytes position))
         ((Ok text) text)
         ((Err _) "")))
 
-    (define (held-bytes (position I32)) (→ Bytes)
+    (define (held-bytes (position I32)) (→ Bytes) (! IO)
       (array-generate (i32->i64 (host-held-length position))
                       (lambda (index) (i32->u8 (host-held-byte position (i64->i32 index))))))
 
     ;; Error codes and addresses are ASCII.
 
-    (define (held-text (position I32)) (→ String)
+    (define (held-text (position I32)) (→ String) (! IO)
       (string-generate (i32->i64 (host-held-length position))
                        (lambda (index) (i32->char (host-held-byte position (i64->i32 index))))))
 
-    (define (listening (handle I32)) (→ Listener)
+    (define (listening (handle I32)) (→ Listener) (! IO)
       (Open-Listener handle (host-held-number)))
 
     (define (connected (handle I32)) (→ Tcp-Connection)
       (Open-Connection handle))
 
-    (define (bound (handle I32)) (→ Udp-Socket)
+    (define (bound (handle I32)) (→ Udp-Socket) (! IO)
       (Open-Udp-Socket handle (host-held-number)))
 
-    (define (held-read (answer I32)) (→ (Option Bytes))
+    (define (held-read (answer I32)) (→ (Option Bytes)) (! IO)
       (if (= answer 0) (None) (Some (held-bytes 0))))
 
     ;; Node names a datagram's sender by its dotted text, which `endpoint`
     ;; parses as it would any other.
 
-    (define (held-datagram (_ I32)) (→ (Result Datagram Io-Error))
+    (define (held-datagram (_ I32)) (→ (Result Datagram Io-Error)) (! IO)
       (match (endpoint (held-text 0) (host-held-number))
         ((Ok peer) (Ok (new Datagram (peer peer) (bytes (held-bytes 1)))))
         ((Err error) (Err error))))

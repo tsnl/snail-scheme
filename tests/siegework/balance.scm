@@ -75,7 +75,7 @@
     (and (playing? world) (= (● world tick) 3000))))
 
 (define (check (out Standard-Output) (claim String) (holds? (Fn I64 → Bool)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((broken (filter (lambda (seed) (not (holds? seed))) (seeds))))
     (write-line out (string-append claim
                                    ": "
@@ -84,7 +84,7 @@
                                        (string-append "broken on seeds "
                                                       (string-join (map repr broken) " ")))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (check out
                           "an extractor and a turret are ready before the first attack"
                           ready-for-first-attack?))

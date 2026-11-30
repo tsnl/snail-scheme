@@ -15,5 +15,5 @@
                                                  (b:repr (b:● pair right))))))
 
 (b:define main
-          (b:lambda ((out Standard-Output)) (→ (b:Result b:Unit Io-Error))
+          (b:lambda ((out Standard-Output)) (→ (b:Result b:Unit Io-Error)) (! b:IO b:Suspend)
                     (write-line out (b:repr (b:new Pair2 (left 3) (right 4))))))

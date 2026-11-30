@@ -48,7 +48,7 @@
     ;; the suspensions are those of a closed graph. Lowering then rewrites
     ;; each body on its own. The program's entry and exposures name copies.
 
-    (define (prepare-program (typed Typed)) (→ Prepared)
+    (define (prepare-program (typed Typed)) (→ Prepared) (! Suspend)
       (let* ((items (● typed items))
              (specialized (specialize typed items))
              (definitions (● specialized definitions))
@@ -172,7 +172,7 @@
     ;; names it calls; it never copies them itself, so each recipe is made
     ;; exactly once.
 
-    (define (complete (state State)) (→ (Pair (List Definition) State))
+    (define (complete (state State)) (→ (Pair (List Definition) State)) (! Suspend)
       (let loop ((state state) (items (Nil)))
         (match (● state worklist)
           ((Cons recipe rest)
@@ -209,7 +209,9 @@
                       (map (lambda (sub) (ground-evidence inst sub)) subs)))
         ((Ev-Hole _) (panic "internal error: unsolved evidence"))))
 
-    (define (copy-expr (state State) (inst Instantiation) (expr Expr)) (→ (Pair Expr State))
+    (define (copy-expr (state State) (inst Instantiation) (expr Expr))
+      (→ (Pair Expr State))
+      (! Suspend)
       (threading state ((copied (copy-term inst expr)))
                  (Pair
                   (new Expr (term copied) (type (ground inst (● expr type))) (loc (● expr loc)))
@@ -219,7 +221,9 @@
     ;; sibling terms are steps in the order they are written. A reference
     ;; and a match's patterns hold types; every other term is its children.
 
-    (define (copy-term (state State) (inst Instantiation) (expr Expr)) (→ (Pair Term State))
+    (define (copy-term (state State) (inst Instantiation) (expr Expr))
+      (→ (Pair Term State))
+      (! Suspend)
       (match (● expr term)
         ((Var name types evidence)
          (reference state
@@ -237,7 +241,9 @@
                                      (expr-children expr))))
                     (Pair (with-children term children) state)))))
 
-    (define (copy-clause (state State) (inst Instantiation) (clause Clause)) (→ (Pair Clause State))
+    (define (copy-clause (state State) (inst Instantiation) (clause Clause))
+      (→ (Pair Clause State))
+      (! Suspend)
       (threading state ((body (copy-expr inst (● clause body))))
                  (Pair (new Clause (pattern (copy-pattern inst (● clause pattern))) (body body))
                        state)))
@@ -296,7 +302,7 @@
     ;; A program keeps only the definitions reached from an entry or an
     ;; exposure. Its declarations keep no syntax items.
 
-    (define (specialize (typed Typed) (roots (List (Item Expr)))) (→ Specialized)
+    (define (specialize (typed Typed) (roots (List (Item Expr)))) (→ Specialized) (! Suspend)
       (let* ((input (checked-source typed))
              (program (● typed program))
              (start (new State (input input) (types (empty-table))

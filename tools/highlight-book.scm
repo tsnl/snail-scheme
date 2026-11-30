@@ -213,14 +213,14 @@
 
 ;; ---- The invocation ----
 
-(define (read-input (in Standard-Input)) (→ (Result String Io-Error))
+(define (read-input (in Standard-Input)) (→ (Result String Io-Error)) (! IO Suspend)
   (result-let* ((bytes (read-all in)))
     (match (utf8->string bytes)
       ((Ok text) (Ok text))
       ((Err _) (Err (new Io-Error (code "EILSEQ") (message "standard input is not UTF-8")))))))
 
 (define (main (arguments Arguments) (in Standard-Input) (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match (command-line arguments)
     ((Cons _ (Cons "supports" (Cons renderer (Nil))))
      (if (= renderer "html")

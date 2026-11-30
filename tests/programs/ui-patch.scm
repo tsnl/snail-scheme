@@ -17,7 +17,7 @@
 (enum Msg
   (Next ((from I64))))
 
-(define (update (step I64) (message Msg)) (→ (Pair I64 (List (Fn → Msg))))
+(define (update (step I64) (message Msg)) (→ (Pair I64 (List (Fn → Msg ! IO Suspend))))
   (match message ((Next from)
                   (unless (= from step) (panic "listener captured a stale model"))
                   (Pair (+ from 1) (Nil)))))

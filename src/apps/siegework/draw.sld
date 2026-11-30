@@ -250,7 +250,9 @@
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
       (string-append (repr shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
-    (define (make-shapes (r (api:Renderer Host-Gpu)) (paints (List Paint))) (→ Shapes)
+    (define (make-shapes (r (api:Renderer Host-Gpu)) (paints (List Paint)))
+      (→ Shapes)
+      (! IO Suspend)
       (let* ((table (looks paints))
              (palette
               (api:create-palette! r (new api:Palette-Source (materials materials) (images (Nil))
@@ -268,7 +270,7 @@
                                   (list 0 1)))
                            all-meshes))))
         (new Shapes (paints (length paints)) (palette palette) (meshes meshes))))
-    (define (dispose-shapes! (r (api:Renderer Host-Gpu)) (shapes Shapes)) (→ Unit)
+    (define (dispose-shapes! (r (api:Renderer Host-Gpu)) (shapes Shapes)) (→ Unit) (! IO Suspend)
       (for-each (lambda (mesh) (api:dispose! r mesh)) (● shapes meshes))
       (api:dispose! r (● shapes palette)))
 
@@ -284,7 +286,9 @@
         (array-append (subarray (uniform (v3 a a a)) 0 144) (subarray sky 144 (array-length sky)))))
     ;; The drawing's sky for this background and ambient light, baked again
     ;; only when either changes, the old one disposed of.
-    (define (sky! (d Drawing) (r (api:Renderer Host-Gpu)) (background I32) (ambient F32)) (→ Unit)
+    (define (sky! (d Drawing) (r (api:Renderer Host-Gpu)) (background I32) (ambient F32))
+      (→ Unit)
+      (! IO Suspend)
       (unless (match (● d sky)
                 ((Some s) (and (= (● s first first) background) (= (● s first second) ambient)))
                 ((None) #f))
@@ -309,7 +313,7 @@
 
     ;; The shapes with every paint seen so far: when there are more paints,
     ;; the old shapes are disposed of and new ones made.
-    (define (shapes! (d Drawing) (r (api:Renderer Host-Gpu))) (→ Unit)
+    (define (shapes! (d Drawing) (r (api:Renderer Host-Gpu))) (→ Unit) (! IO Suspend)
       (match (● d shapes)
         ((Some s) (unless (= (● s paints) (length (● d seen)))
                     (dispose-shapes! r s)
@@ -352,7 +356,7 @@
          (list (sunlight (● frame light))))))
     ;; A view drawn onto the canvas, the first frame making the renderer and
     ;; the sun.
-    (define (draw! (gpu Host-Gpu) (frame Frame) (d Drawing)) (→ Drawing)
+    (define (draw! (gpu Host-Gpu) (frame Frame) (d Drawing)) (→ Drawing) (! IO Suspend)
       (let ((r (match (● d renderer)
                  ((Some r) r)
                  ((None) (request-device gpu)

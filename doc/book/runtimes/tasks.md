@@ -33,9 +33,8 @@ in `snail-scheme`:
 
 A task waits by [suspending](../snail-scheme/suspension.md): `yield`,
 `sleep` and `await` stop it where it is, however deep in its calls, and
-the scheduler keeps the rest of it. Waiting needs no capability and is in
-no type, so an ordinary function may call a callback that waits, and a
-function that waits is written like any other.
+the scheduler keeps the rest of it. Waiting needs no capability. The `Suspend` effect is checked even when
+a task waits through a callback.
 
 The host creates one explicit `Scheduler` for a program and passes it to
 the program's `main` export, turns, wakes and closure. That export is the

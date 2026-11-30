@@ -150,8 +150,10 @@
     ;; ((snail shell project build)'s `build-script`), whose files the
     ;; library it writes can link.
 
-    (define (write-generated-library (fs Fs) (arguments Arguments) (library (Fn → Syntax)))
-      (→ Unit)
+    (define (write-generated-library (fs Fs)
+                                     (arguments Arguments)
+                                     (library (Fn → Syntax ! IO Suspend)))
+      (→ Unit) (! IO Suspend)
       (match (command-line arguments)
         ((Cons _ (Cons path _))
          (expect-file (write-binary-file fs path (syntax->bytes (library))) path))
@@ -167,7 +169,7 @@
     ;; ...)))`, one pair for each file under `directory`.
 
     (define (files-library (fs Fs) (name (List String)) (accessor String) (directory String))
-      (→ Syntax)
+      (→ Syntax) (! IO)
       (library-syntax name
                       (list accessor)
                       (list (list "snail" "core" "base") (list "snail" "shell" "resource"))
@@ -190,14 +192,14 @@
     ;; in name order. The root may name a published generation through its
     ;; output link. Its entries are directories or regular files.
 
-    (define (files-under (fs Fs) (directory String) (prefix String)) (→ (List String))
+    (define (files-under (fs Fs) (directory String) (prefix String)) (→ (List String)) (! IO)
       (match (list-directory fs (string-append directory "/" prefix))
         ((Ok names)
          (concatenate (map (lambda (name) (file-or-files fs directory (string-append prefix name)))
                            (list-sort < names))))
         ((Err _) (panic (string-append "cannot list " directory "/" prefix)))))
 
-    (define (file-or-files (fs Fs) (directory String) (path String)) (→ (List String))
+    (define (file-or-files (fs Fs) (directory String) (path String)) (→ (List String)) (! IO)
       (match (file-status fs (string-append directory "/" path))
         ((Ok status)
          (match (● status kind)

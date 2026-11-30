@@ -9,16 +9,16 @@
  (snail shell process)
  (contracts support))
 
-(define (build (c Context) (project String)) (→ Ran)
+(define (build (c Context) (project String)) (→ Ran) (! IO Suspend)
   (snail c (list "build" "--target" "node" "main.scm") project))
 
 ;; What the project's build directory holds, hidden names included.
-(define (inventory (c Context) (project String)) (→ (List String))
+(define (inventory (c Context) (project String)) (→ (List String)) (! IO)
   (match (list-directory (● c fs) (string-append project "/build"))
     ((Ok names) (list-sort < names))
     ((Err why) (panic (string-append "no build directory: " (file-error-message why))))))
 
-(define (link-target (c Context) (path String)) (→ String)
+(define (link-target (c Context) (path String)) (→ String) (! IO Suspend)
   (first-line (● (succeeded (command c "readlink" (list path) "/" "") "readlink") stdout)))
 
 (define (same-names? (a (List String)) (b (List String))) (→ Bool)
@@ -26,7 +26,7 @@
 
 ;; The checker's solver finds a class with no instance; that error reaches
 ;; the user through a build as a type error does.
-(define (errors (c Context) (project String)) (→ Unit)
+(define (errors (c Context) (project String)) (→ Unit) (! IO Suspend)
   (directories! c (string-append project "/src"))
   (put! c (string-append project "/main.scm")
         "(import (snail core base)) (define (main) (→ Unit) (ann \"wrong type\" I64) (unit))")
@@ -43,7 +43,7 @@
 ;; A producer reads real input files when the build runs it, and is compiled
 ;; and run in private compiler scratch, so the workspace's build directory
 ;; holds only the script's generation and its link.
-(define (producers (c Context) (project String)) (→ Unit)
+(define (producers (c Context) (project String)) (→ Unit) (! IO Suspend)
   (put! c (string-append project "/main.scm")
         "(import (snail core base) (generated flag)) (define (main) (→ Unit) (ann (value) String) (unit))")
   (put! c (string-append project "/flag.txt") "valid")
@@ -80,7 +80,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((c (context arguments fs processes environment))
          (project (scratch c "failures-workspace")))
     (errors c project)

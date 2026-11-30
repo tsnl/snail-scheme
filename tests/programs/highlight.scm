@@ -39,7 +39,7 @@
           (tiles? rest (● token end) end)))
     ((Nil) (= index end))))
 
-(define (show-tokens (out Standard-Output) (text String)) (→ (Result Unit Io-Error))
+(define (show-tokens (out Standard-Output) (text String)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((chars (string->utf32-array text)) (tokens (highlight-tokens text)))
     (unless (and (tiles? tokens 0 (array-length chars))
                  (=
@@ -56,18 +56,18 @@
                                                        tokens)
                                                   " "))))))
 
-(define (show-reading (out Standard-Output) (text String)) (→ (Result Unit Io-Error))
+(define (show-reading (out Standard-Output) (text String)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (show-tokens out text)))
     (write-line out (string-append "  read: " (reading text)))))
 
 ;; The forms the reader makes of `text`, or the error it stops with.
-(define (reading (text String)) (→ String)
+(define (reading (text String)) (→ String) (! IO Suspend)
   (match (compiling (lambda () (read-text text "sample.sld")))
     ((Ok forms) (string-join (map syntax->string forms) " "))
     ((Err (Failed diagnostics)) (diagnostics->string diagnostics))
     ((Err (Requested _)) "the reader asked for an input")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; ---- Samples ----
   ;; A definition's name, a comment, a number and the core forms.
   (result-let* ((_ (show-reading out "(define (twice (x I64)) (→ I64) ; doubles\n  (* 2 x))"))

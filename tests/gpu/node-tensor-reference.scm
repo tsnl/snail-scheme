@@ -119,7 +119,7 @@
                  (named "empty-pack" (square (concat (list e e) 1)))
                  (named "empty-product" (matmul e (transpose e))))))))
 
-(define (report (out Standard-Output) (name String) (xs (Array F64))) (→ Unit)
+(define (report (out Standard-Output) (name String) (xs (Array F64))) (→ Unit) (! IO Suspend)
   (ok-or-panic (write-line out (string-join (Cons name (map f64->string (array->list xs))) " "))))
 
 ;; The optimizer runs three times on one program. Check every committed
@@ -136,11 +136,13 @@
 (define (param-name (v View)) (→ String)
   (match (● v node kind) ((Param name) name) (_ (panic "expected a parameter"))))
 
-(define (report-step (out Standard-Output) (step I64) (p View) (xs (Array F64))) (→ Unit)
+(define (report-step (out Standard-Output) (step I64) (p View) (xs (Array F64)))
+  (→ Unit)
+  (! IO Suspend)
   (report out (string-append "step" (repr step) "." (param-name p)) xs))
 
 (define (cpu (out Standard-Output) (roots (List (Pair String View))) (us (List (Pair View View))))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let* ((targets (map (lambda (u) (● u first)) us))
          (values (map (lambda (u) (● u second)) us))
          (initial
@@ -161,7 +163,7 @@
                 (gpu Host-Gpu)
                 (roots (List (Pair String View)))
                 (us (List (Pair View View))))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let ((program (lower gpu "tensor reference" (map (lambda (r) (● r second)) roots) us)))
     (for-each (lambda (step)
                 (write-param gpu program "g" (values->bytes (list-ref gradients step) (Float)))
@@ -181,7 +183,9 @@
               (iota (length gradients)))
     (release-program gpu program)))
 
-(define (check-values (mode (List String)) (out Standard-Output) (host Host)) (→ Unit)
+(define (check-values (mode (List String)) (out Standard-Output) (host Host))
+  (→ Unit)
+  (! IO Suspend)
   (let* ((rs (cases))
          (us (updates))
          (program (if (member? "fused" mode)
@@ -212,7 +216,7 @@
       ("unsqueeze" (unsqueeze x axis))
       (_ (panic "unknown tensor operation")))))
 
-(define (main (args Arguments) (out Standard-Output) (host Host)) (→ Unit)
+(define (main (args Arguments) (out Standard-Output) (host Host)) (→ Unit) (! IO Suspend)
   (match (list-drop (command-line args) 1)
     ((Cons "axis" (Cons op (Cons index (Nil))))
      (match (string->i64 index)

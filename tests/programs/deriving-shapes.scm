@@ -31,10 +31,10 @@
    (name String))
   (deriving Repr Serialize Deserialize))
 
-(define (round (thing T)) (→ T) (∀ (T)) (⊨ (Serialize T) (Deserialize T))
+(define (round (thing T)) (→ T) (! Suspend) (∀ (T)) (⊨ (Serialize T) (Deserialize T))
   (deserialize (serialize thing)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (odd)
                                       (write-line out (repr (ann (round odd) Odd))))
                                     (list (Both 1 "two")

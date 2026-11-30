@@ -170,7 +170,7 @@ permits recursion. A copy's name keys its types. Asking for a
 reserved name again does not spend the finite specialization budget.
 
 `prepare.sld` specializes the whole reachable graph before reading any
-body, and then finds what no type says: which calls may suspend. For each
+body, and then determines which specialized calls may capture a frame. For each
 definition, each parameter of function type, each local a let binds to a
 lambda, and the other function values of each type, it writes down what a
 call may suspend to, in terms of the calls it makes, and solves those

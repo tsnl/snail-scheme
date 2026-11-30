@@ -7,5 +7,5 @@
 
 (define b (→ I64) (+ a 1))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (repr a)))

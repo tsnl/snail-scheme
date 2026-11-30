@@ -36,7 +36,7 @@
 (define (describe (point Point)) (→ String)
   (string-append (repr (● point x)) "," (repr (● point y))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (describe (corner))))
                 (_ (write-line out (describe (labelled))))
                 (_ (write-line out (string-join (map describe (on-the-axis (list 1 2))) " ")))

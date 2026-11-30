@@ -37,7 +37,7 @@
                 (integrate! box 0.01)) (iota 220))
     (check (and (< (abs (- (● box center y) 0.5)) 0.003) (< (squared (velocity box)) 0.00001)
                 (= (squared (● fixed momentum)) 0.0)) "falling body did not settle on the plane")))
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((a (block -0.48)) (b (block 0.48)) (shape (list (ball (v3 0.0 0.0 0.0) 0.5))))
     (apply-impulse! a (● a center) (v3 4.0 0.0 0.0))
     (check (near (squared (spin a)) 0.0) "central impulse spun a box")

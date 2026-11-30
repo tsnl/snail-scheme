@@ -68,7 +68,7 @@
 
 (define (numbers (values (List F64))) (→ String) (string-join (map f64->string values) " "))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (match (read-cameras cameras) ((Ok read) (result-for-each (lambda (c)
                                                                                (write-line out
                                                                                            (string-append

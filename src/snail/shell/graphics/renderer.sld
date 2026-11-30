@@ -108,7 +108,7 @@
     ;; brings one back.
     (record (Slot T)
       ((state (State T))
-       (release (Fn T → Unit))))
+       (release (Fn T → Unit ! IO))))
     (enum (Handle T)
       (Handle-Of
        ((id I64)
@@ -296,7 +296,7 @@
     ;; A renderer on the device `gpu` asks for, before anything is made on
     ;; it.
     (define (make-renderer (gpu G) (recording (Option Recording)))
-      (→ (Renderer G))
+      (→ (Renderer G)) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((format (● (request-device gpu) format)) (device (make-forward-device gpu)))
@@ -320,7 +320,7 @@
     (define (live-in (table (Table (Handle T)))) (→ (List (Handle T))) (∀ (T))
       (filter live? (table-values table)))
     ;; Everything left disposed of, then the device's objects let go.
-    (define (release-renderer! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (release-renderer! (r (Renderer G))) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((gpu (● r gpu)))
         (for-each discard! (live-in (● r meshes)))
         (for-each discard! (● r palettes))
@@ -338,12 +338,16 @@
       (match result
         ((Ok _) (unit))
         ((Err error) (panic (string-append "recording the renderer: " (● error message))))))
-    (define (recorded! (r (Renderer G)) (change Change)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (recorded! (r (Renderer G)) (change Change)) (→ Unit) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (match (● r recording)
         ((Some out) (recorded (write-entry! out "resource" (serialize change))))
         ((None) (unit))))
     ;; A new handle, with the next ID.
-    (define (made! (r (Renderer G)) (kind String) (name String) (value T) (release (Fn T → Unit)))
+    (define (made! (r (Renderer G))
+                   (kind String)
+                   (name String)
+                   (value T)
+                   (release (Fn T → Unit ! IO)))
       (→ (Handle T))
       (∀ (T G)) (⊨ (Gpu G))
       (let ((id (● r next)))
@@ -360,11 +364,11 @@
         ((None) (unit)))
       (table-set table (handle-name h) h))
     ;; The resource's handle a tombstone, then its GPU objects let go.
-    (define (discard! (h (Handle T))) (→ Unit) (∀ (T))
+    (define (discard! (h (Handle T))) (→ Unit) (! IO) (∀ (T))
       (let ((value (handle-value h)) (slot (handle-slot h)))
         (set! (● slot state) (Disposed))
         ((● slot release) value)))
-    (define (dispose! (r (Renderer G)) (h (Handle T))) (→ Unit) (∀ (T G)) (⊨ (Gpu G))
+    (define (dispose! (r (Renderer G)) (h (Handle T))) (→ Unit) (! IO Suspend) (∀ (T G)) (⊨ (Gpu G))
       (discard! h)
       (recorded! r (Dispose (handle-id h))))
 
@@ -390,7 +394,7 @@
           second)))
     ;; Every live palette's frames written as the frame table, and each of
     ;; its materials' uniforms told where its own begin.
-    (define (lay-out-frames! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (lay-out-frames! (r (Renderer G))) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((palettes (● r palettes)))
         (unless (null? palettes)
           (write-frames! (● r forward)
@@ -404,7 +408,7 @@
                   (zip palettes (frame-bases palettes)))))
     ;; Every live skinned mesh's influences end to end, each mesh told where
     ;; its own begin.
-    (define (lay-out-skins! (r (Renderer G))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (lay-out-skins! (r (Renderer G))) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let loop ((left (live-in (● r meshes))) (at 0) (all (Nil)))
         (match left
           ((Nil)
@@ -420,7 +424,7 @@
     ;; ---- Palettes ----
 
     (define (palette-of-source! (r (Renderer G)) (id I64) (source Palette-Source))
-      (→ (Handle Palette-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Palette-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded palette's ID is not the next one"))
       (let* ((palette
               (make-palette (● r gpu) (● source materials) (● source images) (● source frames)))
@@ -440,7 +444,7 @@
         (lay-out-frames! r)
         h))
     (define (create-palette! (r (Renderer G)) (source Palette-Source))
-      (→ (Handle Palette-Resource))
+      (→ (Handle Palette-Resource)) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (palette-of-source! r (● r next) source))
@@ -448,9 +452,9 @@
     ;; nothing for each material.
     (define (create-gltf-palette! (r (Renderer G))
                                   (g Gltf)
-                                  (read (Fn (List String) → (List Bytes)))
+                                  (read (Fn (List String) → (List Bytes) ! IO Suspend))
                                   (frames (Option (List (List Material-Frame)))))
-      (→ (Handle Palette-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Palette-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((files (model-files g read)) (materials (drawable-materials g)))
         (create-palette! r (new Palette-Source
                              (materials materials)
@@ -483,7 +487,7 @@
          (- (● model vertex-count) (match (● model skin) ((Some s) (● s vertices)) ((None) 0))))))
     (define (mesh-of-source! (r (Renderer G)) (id I64) (name String) (s Mesh-Source)
                              (palette (Handle Palette-Resource)) (owns Bool))
-      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded mesh's ID is not the next one"))
       (let* ((p (● (handle-value palette) palette))
              (model (upload-model (● r gpu) (● r unpacker) (source-gltf s (● p materials))
@@ -500,10 +504,10 @@
         (match (● model skin) ((Some _) (lay-out-skins! r)) ((None) (unit)))
         h))
     (define (mesh-source (g Gltf)
-                         (read (Fn (List String) → (List Bytes)))
+                         (read (Fn (List String) → (List Bytes) ! IO Suspend))
                          (palette (Handle Palette-Resource))
                          (skin (Option Skin-Layout)))
-      (→ Mesh-Source)
+      (→ Mesh-Source) (! IO Suspend)
       (let ((buffers (model-buffers g (model-buffer-files g read))))
         (new Mesh-Source
           (size (● g size))
@@ -521,7 +525,7 @@
                           (read (Fn (List String) → (List Bytes)))
                           (palette (Handle Palette-Resource))
                           (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #f))
     ;; A mesh with a palette of its own glTF's materials, disposed of with
     ;; it. An authored asset's blended primitives must be convex shells,
@@ -529,9 +533,9 @@
     (define (create-gltf-mesh! (r (Renderer G))
                                (name String)
                                (g Gltf)
-                               (read (Fn (List String) → (List Bytes)))
+                               (read (Fn (List String) → (List Bytes) ! IO Suspend))
                                (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (check-transparent-meshes g
                                 (model-buffers g (model-buffer-files g read))
                                 (drawable-materials g))
@@ -540,9 +544,9 @@
     ;; One mesh of every model a scene graph places, each placement baked in.
     (define (create-scene-mesh! (r (Renderer G))
                                 (name String)
-                                (read (Fn (List String) → (List Bytes)))
+                                (read (Fn (List String) → (List Bytes) ! IO Suspend))
                                 (node Scene-Node))
-      (→ (Handle Mesh-Resource)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (create-gltf-mesh! r
                          name
                          (drawable
@@ -561,19 +565,19 @@
     ;; ---- Lights and skies ----
 
     (define (lights-of! (r (Renderer G)) (id I64) (name String) (lights Light-Set))
-      (→ (Handle Light-Set)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Light-Set)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded light set's ID is not the next one"))
       (let ((h (made! r "light set" name lights (lambda (_) (unit)))))
         (set! (● r lights) (named (● r lights) h))
         (recorded! r (Lights-Made id name lights))
         h))
     (define (create-light-set! (r (Renderer G)) (name String) (lights Light-Set))
-      (→ (Handle Light-Set))
+      (→ (Handle Light-Set)) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (lights-of! r (● r next) name lights))
     (define (directional-of! (r (Renderer G)) (id I64) (name String) (shadows (Option I32)))
-      (→ (Handle Directional-Light)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Directional-Light)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded directional light's ID is not the next one"))
       (match shadows
         ((Some side)
@@ -593,10 +597,10 @@
     ;; A directional light, and the cascades of its shadows, `side` texels
     ;; square, when it casts them.
     (define (create-directional-light! (r (Renderer G)) (name String) (shadows (Option I32)))
-      (→ (Handle Directional-Light)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Directional-Light)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (directional-of! r (● r next) name shadows))
     (define (sky-of! (r (Renderer G)) (id I64) (name String) (bytes Bytes))
-      (→ (Handle Sky))
+      (→ (Handle Sky)) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded sky's ID is not the next one"))
@@ -610,7 +614,7 @@
         h))
     ;; A sky from its baked bytes.
     (define (create-sky! (r (Renderer G)) (name String) (bytes Bytes))
-      (→ (Handle Sky))
+      (→ (Handle Sky)) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (sky-of! r (● r next) name bytes))
@@ -625,7 +629,7 @@
     ;; Each draw's instances: their bones, in the frame's order, and a
     ;; record each, naming its first bone, its frame, and its mesh's skin.
     (define (placed-draws (r (Renderer G)) (draws (List Draw)))
-      (→ (List Instanced))
+      (→ (List Instanced)) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let loop ((left draws) (bone 0) (record 0) (bones (Nil)) (records (Nil)) (out (Nil)))
@@ -716,7 +720,7 @@
     ;; fixtures, by their handles, or more moving lights than it has room
     ;; for, then its moving lights; and whether any light shades the frame.
     (define (light-inputs! (r (Renderer G)) (placements (List Placed-Lights)))
-      (→ (Pair Plane Bool))
+      (→ (Pair Plane Bool)) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((resolved (resolved-lights r placements))
@@ -734,7 +738,7 @@
         (update-moving-lights! (● r gpu) (● grid grid) moving)
         (Pair (● grid grid plane) (not (and (null? fixtures) (null? moving))))))
     (define (rebinned! (r (Renderer G)) (key Bytes) (fixtures (List Punctual)) (moving I64))
-      (→ Grid)
+      (→ Grid) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (match (● r grid) ((Some old) (release-plane (● r gpu) (● old grid plane))) ((None) (unit)))
@@ -802,7 +806,7 @@
     ;; A frame encoded: the forward context sized and toned for it, its
     ;; draws placed and its lights binned, then its passes.
     (define (encode! (r (Renderer G)) (f Renderer-Frame) (encoder Gpu-Command-Encoder))
-      (→ Plane)
+      (→ Plane) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((f (checked f))
@@ -819,7 +823,11 @@
                (lights (light-inputs! r (● f lights))))
           (draw-forward encoder forward draws (named-value (● r skies) (● f sky) "sky") key
                         (● lights first) (● lights second) (● f camera) (● f exposure)))))
-    (define (completed! (r (Renderer G)) (p Plane) (f Renderer-Frame)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
+    (define (completed! (r (Renderer G)) (p Plane) (f Renderer-Frame))
+      (→ Plane)
+      (! IO Suspend)
+      (∀ (G))
+      (⊨ (Gpu G))
       (set! (● r image) (Some p))
       (set! (● r width) (● f width))
       (set! (● r height) (● f height))
@@ -827,13 +835,17 @@
         ((Some out) (recorded (write-entry! out "frame" (serialize f))))
         ((None) (unit)))
       p)
-    (define (render! (r (Renderer G)) (f Renderer-Frame)) (→ Plane) (∀ (G)) (⊨ (Gpu G))
+    (define (render! (r (Renderer G)) (f Renderer-Frame))
+      (→ Plane)
+      (! IO Suspend)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((encoder (create-command-encoder (● r gpu))) (p (encode! r f encoder)))
         (submit (● r gpu) (list (finish (● r gpu) encoder)))
         (completed! r p f)))
     ;; The compositor for the surface's format, made with the first frame
     ;; presented; a replay presents none.
-    (define (compositor! (r (Renderer G))) (→ Compositor) (∀ (G)) (⊨ (Gpu G))
+    (define (compositor! (r (Renderer G))) (→ Compositor) (! IO) (∀ (G)) (⊨ (Gpu G))
       (match (● r compositor)
         ((Some blit) blit)
         ((None) (let ((p (make-compositor (● r gpu) (● r format))))
@@ -841,7 +853,7 @@
                   p))))
     ;; A frame drawn and composed onto `surface` in one submission.
     (define (present-render! (r (Renderer G)) (f Renderer-Frame) (surface Image))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((encoder (create-command-encoder (● r gpu))) (p (encode! r f encoder)))
@@ -862,12 +874,12 @@
     ;; with, and what disposes of each resource.
     (record Replaying
       ((palettes (Table (Handle Palette-Resource)))
-       (disposals (Table (Fn → Unit)))))
+       (disposals (Table (Fn → Unit ! IO Suspend)))))
     (define (kept! (state Replaying) (r (Renderer G)) (h (Handle T))) (→ Unit) (∀ (T G)) (⊨ (Gpu G))
       (set! (● state disposals)
             (table-set (● state disposals) (repr (handle-id h)) (lambda () (dispose! r h)))))
     (define (replayed! (r (Renderer G)) (state Replaying) (change Change))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (match change
@@ -892,7 +904,9 @@
            ((None) (panic "a recording disposes of what it never made"))))))
     ;; A recording's entries, up to `limit` of them, made and drawn again by
     ;; a renderer that has made nothing yet; how many were read.
-    (define (replay! (r (Renderer G)) (in (Buffered-Reader P)) (limit (Option I64))) (→ I64)
+    (define (replay! (r (Renderer G)) (in (Buffered-Reader P)) (limit (Option I64)))
+      (→ I64)
+      (! IO Suspend)
       (∀ (P G))
       (⊨ (Read-Port P) (Gpu G))
       (unless (= (● r next) 1)
@@ -925,7 +939,7 @@
     ;; Where a renderer records: any port, which a renderer keeps without
     ;; naming its type, as a function that writes to it.
     (record Recording
-      ((write (Fn Bytes → (Result Unit Io-Error)))))
+      ((write (Fn Bytes → (Result Unit Io-Error) ! IO Suspend))))
 
     (define (recording-to (port P)) (→ Recording)
       (∀ (P))
@@ -933,12 +947,12 @@
       (new Recording (write (lambda (bytes) (write-all port bytes)))))
 
     (instance (Write-Port Recording)
-      (define (write-all (port Recording) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Recording) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
         ((● port write) bytes)))
 
     ;; Binary lines are bounded so a large mesh never becomes one JSON string.
     (define part-size (→ I64) 24576)
-    (define (write-block! (out P) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (define (write-block! (out P) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (let loop ((at 0))
@@ -950,7 +964,9 @@
                                                           "\""))))
                 (loop end)))
             (Ok (unit)))))
-    (define (write-entry! (out P) (kind String) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (define (write-entry! (out P) (kind String) (bytes Bytes))
+      (→ (Result Unit Io-Error))
+      (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (result-let* ((_ (write-line out
@@ -962,14 +978,14 @@
         (write-block! out bytes)))
 
     ;; A recording that cannot be read, or is not one, fails the program.
-    (define (next-line (in (Buffered-Reader P))) (→ (Option String))
+    (define (next-line (in (Buffered-Reader P))) (→ (Option String)) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (match (read-line! in)
         ((Ok line) line)
         ((Err error) (panic (string-append "reading a recording: " (● error message))))))
 
-    (define (read-part (in (Buffered-Reader P)) (n I64)) (→ Bytes)
+    (define (read-part (in (Buffered-Reader P)) (n I64)) (→ Bytes) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (match (next-line in)
@@ -983,7 +999,7 @@
              (unless (= n (array-length part)) (panic "recording block size mismatch"))
              part)))))
     ;; Allocate the joined block only after every promised chunk has arrived.
-    (define (read-block (in (Buffered-Reader P)) (size I64)) (→ Bytes)
+    (define (read-block (in (Buffered-Reader P)) (size I64)) (→ Bytes) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (unless (and (>= size 0) (<= size 2147483647)) (panic "invalid recording block size"))
@@ -1002,7 +1018,7 @@
       (match (json-member json key)
         ((Some v) v)
         ((None) (panic (string-append "a recording entry lacks " key)))))
-    (define (read-entry (in (Buffered-Reader P)) (header String)) (→ Entry)
+    (define (read-entry (in (Buffered-Reader P)) (header String)) (→ Entry) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (match (string->json header)
@@ -1015,8 +1031,10 @@
            (_ (panic "invalid recording entry header"))))
         ((None) (panic "invalid recording entry header"))))
     ;; Each entry in turn, up to `limit` of them; how many were read.
-    (define (read-entries! (in (Buffered-Reader P)) (limit (Option I64)) (each (Fn Entry → Unit)))
-      (→ I64)
+    (define (read-entries! (in (Buffered-Reader P))
+                           (limit (Option I64))
+                           (each (Fn Entry → Unit ! IO Suspend)))
+      (→ I64) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (match limit ((Some n) (when (< n 0) (panic "negative recording limit"))) (_ (unit)))

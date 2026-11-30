@@ -32,7 +32,7 @@
 (define (sum (items (List T)) (zero T)) (→ T) (∀ (T)) (⊨ (Num T))
   (fold-left + zero items))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (describe (list 1 2 3))))
                 (_ (write-line out (describe (list (Some #t) (None)))))
                 (_ (write-line out (describe-twice (list (list 1) (list)))))

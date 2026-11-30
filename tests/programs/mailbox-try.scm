@@ -11,7 +11,7 @@
     ((Some message) message)
     ((None) "none")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((mailbox (make-mailbox)))
                      (result-let* ((_ (write-line out (tried mailbox))))
                        (mailbox-post! mailbox "first")

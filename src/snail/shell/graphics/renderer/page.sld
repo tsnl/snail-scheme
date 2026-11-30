@@ -16,7 +16,7 @@
                  (trace-query? (substring query (+ end 1) (string-length query)))))))
     ;; Where the page's renderer records, when its address asks it to.
     (define (page-recording (fetch F) (files P))
-      (→ (Option Recording))
+      (→ (Option Recording)) (! IO)
       (∀ (F P))
       (⊨ (Fetch F) (File-Picker P))
       (let* ((url (page-address fetch))

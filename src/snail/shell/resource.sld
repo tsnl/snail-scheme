@@ -49,7 +49,7 @@
     ;; first time a task asks for it, and the task waits until it has;
     ;; another type with an instance can serve them otherwise.
     (typeclass (Resources R)
-      (declare (resource-bytes (resources R) (handles (List I32))) (→ (List Bytes))))
+      (declare (resource-bytes (resources R) (handles (List I32))) (→ (List Bytes)) (! IO Suspend)))
 
     ;; The host's linked files, which only a Host makes.
     (enum Host-Resources
@@ -59,14 +59,16 @@
       (The-Resources))
 
     (instance (Resources Host-Resources)
-      (define (resource-bytes (resources Host-Resources) (handles (List I32))) (→ (List Bytes))
+      (define (resource-bytes (resources Host-Resources) (handles (List I32)))
+        (→ (List Bytes))
+        (! IO Suspend)
         (host-bytes handles)))
 
     ;; Every read starts, under a ticket of its own, before the task waits,
     ;; so the host reads the files together; the task waits once, for all
     ;; of them, then takes each file's bytes in order.
 
-    (define (host-bytes (handles (List I32))) (→ (List Bytes))
+    (define (host-bytes (handles (List I32))) (→ (List Bytes)) (! IO Suspend)
       (let ((ids (map (lambda (handle) (let ((id (ticket))) (host-read id handle) id)) handles)))
         (await ids)
         (map held-bytes ids)))
@@ -74,18 +76,22 @@
     ;; The host holds a file's bytes from `finish` until its next `finish`,
     ;; and nothing between the two calls lets another task run.
 
-    (define (held-bytes (id I64)) (→ Bytes)
+    (define (held-bytes (id I64)) (→ Bytes) (! IO)
       (array-generate (i32->i64 (host-finish id)) (lambda (index) (host-byte (i64->i32 index)))))
 
     ;; The file's bytes, as they were when the host first read them.
 
-    (define (read-resource (resources R) (linked Resource)) (→ Bytes) (∀ (R)) (⊨ (Resources R))
+    (define (read-resource (resources R) (linked Resource))
+      (→ Bytes)
+      (! IO Suspend)
+      (∀ (R))
+      (⊨ (Resources R))
       (list-ref (read-resources resources (list linked)) 0))
 
     ;; Each file's bytes, in the order given, the files read together.
 
     (define (read-resources (resources R) (linked (List Resource)))
-      (→ (List Bytes)) (∀ (R)) (⊨ (Resources R))
+      (→ (List Bytes)) (! IO Suspend) (∀ (R)) (⊨ (Resources R))
       (resource-bytes resources (map (lambda (file) ((● file handle))) linked)))
 
     ))

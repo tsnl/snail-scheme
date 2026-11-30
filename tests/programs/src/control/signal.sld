@@ -9,5 +9,5 @@
     ;; a third.
     (define signalling (→ (Prompt I64 Unit)) (make-prompt))
 
-    (define (signal (value I64)) (→ Unit)
+    (define (signal (value I64)) (→ Unit) (! Suspend)
       (suspend signalling value))))

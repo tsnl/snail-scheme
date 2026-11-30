@@ -995,7 +995,7 @@
         ((None) (Nil))))
 
     (define (check-instance-overlap (instance Instance) (others (List Instance)) (loc Loc))
-      (→ Unit)
+      (→ Unit) (! Suspend)
       (for-each (lambda (other)
                   (when (and (not (= (● instance name) (● other name)))
                              (heads-overlap? (● instance types) (● other types)))
@@ -1180,8 +1180,8 @@
     ;; `step` over each item in order, threading the state and collecting
     ;; the values, so a sequence of steps is itself one step.
 
-    (define (each (state S) (step (Fn S A → (Pair B S))) (items (List A)))
-      (→ (Pair (List B) S))
+    (define (each (state S) (step (Fn S A → (Pair B S) ! Suspend)) (items (List A)))
+      (→ (Pair (List B) S)) (! Suspend)
       (∀ (S A B))
       (let ((done (fold-left (lambda (done item)
                                (match (step (● done second) item)

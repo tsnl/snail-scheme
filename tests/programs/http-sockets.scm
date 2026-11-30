@@ -16,7 +16,7 @@
                    (lambda (index) (i32->char (u8->i32 (array-ref bytes index))))))
 
 
-(define (echo (request Request)) (→ (Result Response String))
+(define (echo (request Request)) (→ (Result Response String)) (! Suspend)
   (sleep 1)
   (Ok (new Response
         (status 200)

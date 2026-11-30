@@ -7,7 +7,7 @@
 ;; sees is the handler's, or the one the body is resumed with.
 (define asking (→ (Prompt I64 I64)) (make-prompt))
 
-(define (ask (n I64)) (→ I64)
+(define (ask (n I64)) (→ I64) (! Suspend)
   (suspend asking n))
 
 (record Point
@@ -19,25 +19,25 @@
   (Box
    ((width I64))))
 
-(define (point) (→ Point) (new Point (x 1) (y (ask 2))))
+(define (point) (→ Point) (! Suspend) (new Point (x 1) (y (ask 2))))
 
-(define (shape) (→ Shape) (Box (ask 3)))
+(define (shape) (→ Shape) (! Suspend) (Box (ask 3)))
 
-(define (text) (→ String) (string-append "x" (repr (ask 4))))
+(define (text) (→ String) (! Suspend) (string-append "x" (repr (ask 4))))
 
-(define (adder) (→ (Fn I64 → I64)) (let ((z (ask 5))) (lambda (y) (* y z))))
+(define (adder) (→ (Fn I64 → I64)) (! Suspend) (let ((z (ask 5))) (lambda (y) (* y z))))
 
-(define (ratio) (→ F64) (/ (i64->f64 (ask 6)) 4.0))
+(define (ratio) (→ F64) (! Suspend) (/ (i64->f64 (ask 6)) 4.0))
 
-(define (flag) (→ Bool) (> (ask 7) 100))
+(define (flag) (→ Bool) (! Suspend) (> (ask 7) 100))
 
 ;; `body`'s value when each question is answered with ten times itself.
-(define (answered (body (Fn → A))) (→ A) (∀ (A))
+(define (answered (body (Fn → A ! Suspend))) (→ A) (! Suspend) (∀ (A))
   (with-prompt asking body (lambda (n resume) (resume (* n 10)))))
 
 ;; Two specializations resume at the same source sites. The first frame keeps
 ;; a pattern binding, and the second keeps the closure that reads it.
-(define (two-reads (item (Option A)) (use (Fn A I64 → String))) (→ String) (∀ (A))
+(define (two-reads (item (Option A)) (use (Fn A I64 → String))) (→ String) (! Suspend) (∀ (A))
   (match item
     ((Some saved)
      (let* ((first (ask 1)) (finish (lambda (last) (use saved (+ first last)))))
@@ -47,7 +47,7 @@
 ;; A prompt carries whatever its type says: records out, strings back.
 (define naming (→ (Prompt Point String)) (make-prompt))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (● (answered point) y))))
                 (_ (write-line out (repr (match (answered shape) ((Dot) 0) ((Box width) width)))))
                 (_ (write-line out (answered text)))

@@ -10,10 +10,10 @@
  (snail shell json)
  (snail shell compiler digest))
 
-(define (digest (out Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
+(define (digest (out Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append (repr (array-length bytes)) " " (bytes->hex (sha256 bytes)))))
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (digest out (string->utf8 "")))
                 (_ (digest out (string->utf8 "abc")))
                 (_ (digest out

@@ -12,33 +12,33 @@
 (define script
   (→ String)
   (string-append "(import (snail core base) (snail core io) (tools greeting))\n"
-                 "(define (main (arguments Arguments) (out Standard-Output)) (→ (Result Unit Io-Error))\n"
+                 "(define (main (arguments Arguments) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)\n"
                  "  (result-let* ((_ (write-line out (greeting))))\n"
                  "    (match (command-line arguments)\n"
                  "      ((Cons _ rest) (result-for-each (lambda (argument) (write-line out argument)) rest))\n"
                  "      ((Nil) (Ok (unit))))))\n"))
 
 ;; The visible names in a directory, sorted.
-(define (files (c Context) (directory String)) (→ (List String))
+(define (files (c Context) (directory String)) (→ (List String)) (! IO)
   (match (list-directory (● c fs) directory)
     ((Ok names)
      (list-sort < (filter (lambda (name) (not (contains? (substring name 0 1) "."))) names)))
     ((Err why) (panic (string-append directory ": " (file-error-message why))))))
 
-(define (manifest (c Context) (directory String)) (→ Json)
+(define (manifest (c Context) (directory String)) (→ Json) (! IO)
   (match (string->json (text-of c (string-append directory "/package.json")))
     ((Some json) json)
     ((None) (panic "package.json is not JSON"))))
 
-(define (size (c Context) (file String)) (→ I64)
+(define (size (c Context) (file String)) (→ I64) (! IO)
   (match (file-status (● c fs) file)
     ((Ok status) (● status size))
     ((Err why) (panic (string-append file ": " (file-error-message why))))))
 
-(define (packages (c Context) (workspace String)) (→ Unit)
+(define (packages (c Context) (workspace String)) (→ Unit) (! IO Suspend)
   (let* ((in (lambda ((name String)) (→ String) (string-append workspace "/" name)))
          (output (in "build/apps/hello/main"))
-         (build (lambda ((arguments (List String))) (→ Ran)
+         (build (lambda ((arguments (List String))) (→ Ran) (! IO Suspend)
                   (succeeded (snail c (Cons "build" arguments) workspace) "build"))))
     (expect-text (first-line (● (build (list "--target" "node" "apps/hello/main.scm")) stdout))
                  output
@@ -70,7 +70,7 @@
         (standalone c generation (● ran stdout))))))
 
 ;; The package copied elsewhere runs on its own, and through npm.
-(define (standalone (c Context) (generation String) (printed String)) (→ Unit)
+(define (standalone (c Context) (generation String) (printed String)) (→ Unit) (! IO Suspend)
   (let* ((elsewhere (scratch c "package"))
          (hello (string-append elsewhere "/hello")))
     (succeeded (command c "cp" (list "-R" generation hello) "/" "") "copying the package")
@@ -88,10 +88,10 @@
         (expect-text (● started stdout) printed "as it does through npm")))
     (removed! c elsewhere)))
 
-(define (drawing (c Context) (workspace String)) (→ Unit)
+(define (drawing (c Context) (workspace String)) (→ Unit) (! IO Suspend)
   (put! c (string-append workspace "/apps/drawing/main.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell gpu)) "
-                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out \"no device asked for\"))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend) (write-line out \"no device asked for\"))"))
   (succeeded (snail c (list "build" "--target" "node" "apps/drawing/main.scm") workspace)
              "build drawing")
   (let* ((output (string-append workspace "/build/apps/drawing/main"))
@@ -107,7 +107,7 @@
                  "no device asked for\n"
                  "and runs without it until it asks")))
 
-(define (releases (c Context) (workspace String)) (→ Unit)
+(define (releases (c Context) (workspace String)) (→ Unit) (! IO Suspend)
   (let* ((output (string-append workspace "/build/apps/hello/main"))
          (debug (size c (string-append (resolved c output) "/main.wasm"))))
     (succeeded
@@ -125,7 +125,7 @@
         stdout)
      "hello from src\none\n" "run runs the release build")))
 
-(define (pages (c Context) (workspace String)) (→ Unit)
+(define (pages (c Context) (workspace String)) (→ Unit) (! IO Suspend)
   (let ((output (string-append workspace "/build/apps/hello/main")))
     (put! c
           (string-append workspace "/apps/hello/public/index.html")
@@ -145,7 +145,7 @@
                        "content=\"./main.wasm\"")
             "as a release page does")))
 
-(define (refusals (c Context) (workspace String)) (→ Unit)
+(define (refusals (c Context) (workspace String)) (→ Unit) (! IO Suspend)
   (failed-with (snail c (list "run" "--target" "deno" "apps/hello/main.scm") workspace)
                "unknown target deno" "an unknown target")
   (failed-with (snail c (list "run" "--target" "node" "apps/missing.scm") workspace)
@@ -167,7 +167,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((c (context arguments fs processes environment))
          (workspace (scratch c "scripts")))
     (put! c (string-append workspace "/src/tools/greeting.sld")

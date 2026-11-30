@@ -34,7 +34,7 @@
 (define shader (→ String) (string-append (declarations paint-shape) paint))
 
 (define (pipeline-for (gpu Host-Gpu) (module Gpu-Shader-Module) (format Texture-Format))
-  (→ Gpu-Render-Pipeline)
+  (→ Gpu-Render-Pipeline) (! IO)
   (create-render-pipeline gpu
                           (new Render-Pipeline-Descriptor
                             (label "test")
@@ -51,7 +51,7 @@
                             (depth (None)))))
 
 (define (group-for (gpu Host-Gpu) (pipeline Gpu-Render-Pipeline) (color Gpu-Buffer))
-  (→ Gpu-Bind-Group)
+  (→ Gpu-Bind-Group) (! IO)
   (create-bind-group gpu (new Bind-Group-Descriptor
                            (label "test")
                            (pipeline (Render-Pipeline pipeline))
@@ -62,7 +62,7 @@
               (view Gpu-Texture-View)
               (pipeline Gpu-Render-Pipeline)
               (group Gpu-Bind-Group))
-  (→ Unit)
+  (→ Unit) (! IO)
   (let ((pass (begin-render-pass gpu encoder
                                  (new Render-Pass-Descriptor
                                    (colors (list (Some (new Color-Attachment (resolve (None))
@@ -92,7 +92,7 @@
    (onscreen Gpu-Render-Pipeline)
    (onscreen-group Gpu-Bind-Group)))
 
-(define (painting (gpu Host-Gpu) (info Device-Info)) (→ Painting)
+(define (painting (gpu Host-Gpu) (info Device-Info)) (→ Painting) (! IO Suspend)
   (let* ((module
           (create-shader-module gpu
                                 (new Shader-Module-Descriptor (label "test") (code shader))))
@@ -120,7 +120,7 @@
 ;; The texels of the texture's first row and the image's, each row copied
 ;; at 256 bytes, the alignment a copy into a buffer needs.
 
-(define (frame (gpu Host-Gpu) (p Painting)) (→ (Pair Bytes Bytes))
+(define (frame (gpu Host-Gpu) (p Painting)) (→ (Pair Bytes Bytes)) (! IO Suspend)
   (let ((encoder (create-command-encoder gpu)) (readback (● p readback)))
     (fill gpu encoder (● p target-view) (● p offscreen) (● p offscreen-group))
     (fill gpu
@@ -159,7 +159,7 @@
                       (swaps (list (Pair 16711680 255)))))))))
 
 ;; The picture as a PNG data URL, read back from the atlas.
-(define (picture-url (gpu Host-Gpu)) (→ String)
+(define (picture-url (gpu Host-Gpu)) (→ String) (! IO Suspend)
   (let* ((encoder (create-command-encoder gpu))
          (atlas (atlas-pictures gpu (make-atlas gpu "test" 16 1) encoder (list two-texel-picture))))
     (submit gpu (list (finish gpu encoder)))
@@ -169,7 +169,7 @@
 
 ;; The page's first bytes, and why a missing file has none.
 
-(define (fetched (fetch Page-Fetch)) (→ String)
+(define (fetched (fetch Page-Fetch)) (→ String) (! IO Suspend)
   (string-append (match (fetch-bytes fetch "index.html")
                    ((Ok bytes)
                     (list->string (map (lambda (byte) (integer->char (i32->i64 (u8->i32 byte))))
@@ -185,7 +185,7 @@
               (fetch Page-Fetch)
               (events Host-Events)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((info (request-device gpu)) (p (painting gpu info)))
                      (result-let* ((_ (write-line out
                                                   (string-append "format: "

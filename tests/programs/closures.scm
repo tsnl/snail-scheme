@@ -14,7 +14,7 @@
 
 (define (add5) (→ (Fn I64 → I64)) (adder 5))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out ((add5) 10)))
                 (_ (newline out))
                 (_ (write out ((compose (add5) (adder 100)) 1)))

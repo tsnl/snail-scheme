@@ -4,7 +4,7 @@
  (sample representation))
 
 
-(define (line (out Standard-Output) (value T)) (→ (Result Unit Io-Error))
+(define (line (out Standard-Output) (value T)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (∀ (T))
   (⊨ (Repr T))
   (result-let* ((_ (write out value)))
@@ -37,7 +37,7 @@
 ;; A representation is pure, and write uses the active output-port handler.
 (define (represented) (→ String) (repr (Some "pure")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (line out ""))
                 (_ (line out "quote: \"; slash: \\; line:\nreturn:\rtab:\tλ😀"))
                 (_ (line out #\space))

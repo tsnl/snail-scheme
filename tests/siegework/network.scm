@@ -18,7 +18,7 @@
 (define (run (world World) (ticks I64)) (→ World)
   (if (= ticks 0) world (run (advance world) (- ticks 1))))
 
-(define (order (out Standard-Output) (world World) (action Action)) (→ World)
+(define (order (out Standard-Output) (world World) (action Action)) (→ World) (! IO Suspend)
   (match (act world action)
     ((Ok world) world)
     ((Err rejection)
@@ -37,12 +37,12 @@
 (define (cell-text (cell Cell)) (→ String)
   (string-append (repr (● cell x)) "," (repr (● cell y))))
 
-(define (report-wires (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
+(define (report-wires (out Standard-Output) (world World)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append "wires "
                                  (string-join (map wire-text (● (● world network) wires))
                                               " "))))
 
-(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append "tick "
                                  (repr (● world tick))
                                  ", produced "
@@ -64,7 +64,7 @@
                                                    (● world buildings))
                                               "; "))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ()
                      (define west (new Cell (x 30) (y 35)))
                      (define relay (new Cell (x 30) (y 39)))

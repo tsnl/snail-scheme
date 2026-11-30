@@ -40,9 +40,9 @@
     (_ (panic "camera positions need x,y,z"))))
 
 (define (read-model (r (api:Renderer Host-Gpu)) (fs Fs) (path String))
-  (→ (api:Handle api:Mesh-Resource))
+  (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
   (let ((read (lambda ((paths (List String)))
-                (→ (List Bytes))
+                (→ (List Bytes)) (! IO Suspend)
                 (map (lambda (p) (expect-file (read-binary-file fs p any-length) p)) paths))))
     (match (attempt-reading (lambda () (api:create-scene-mesh! r "scene" read (Model-Node path))))
       ((Ok h) h) ((Err why) (panic why)))))
@@ -52,7 +52,7 @@
       (Baked-Sky
        (cond ((< minute 300) 3) ((< minute 600) 0) ((< minute 960) 1) ((< minute 1150) 2) (else 3)))
       (Panorama path)))
-(define (sky-bytes (fs Fs) (sky Sky-Source)) (→ Bytes)
+(define (sky-bytes (fs Fs) (sky Sky-Source)) (→ Bytes) (! IO Suspend)
   (match sky
     ((Baked-Sky p) (daylight-bytes p))
     ((Panorama path)
@@ -77,7 +77,7 @@
 ;; Each duration ends when the last submitted draw finishes. Readback and
 ;; encoding are separate from timing. All iterations reuse the same scene.
 (define (benchmark (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (view api:Renderer-Frame)
-                   (clock Host-Clock) (started I64) (fs Fs) (path String)) (→ Unit)
+                   (clock Host-Clock) (started I64) (fs Fs) (path String)) (→ Unit) (! IO Suspend)
                    (let* ((now (lambda () (monotonic-nanoseconds clock)))
                           (frame (lambda () (let ((start (now)))
                                               (api:render! r view)
@@ -134,7 +134,7 @@
 ;; The scene's sky and its sun, which casts shadows unless the arguments
 ;; say otherwise.
 (define (light-scene! (args Arguments) (fs Fs) (r (api:Renderer Host-Gpu)) (sky Sky-Source))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let ((shadows (setting args "shadows" "on")))
     (api:create-directional-light! r "sun" (cond ((= shadows "on") (Some 1024))
                                                  ((= shadows "off") (None))
@@ -153,7 +153,7 @@
                 (gpu Host-Gpu)
                 (clock Host-Clock)
                 (r (api:Renderer Host-Gpu)))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let ((replay (setting args "replay" ""))
         (timing (setting args "timing" ""))
         (started (monotonic-nanoseconds clock)))
@@ -183,7 +183,7 @@
                       (gpu Host-Gpu)
                       (clock Host-Clock)
                       (port (Option api:Recording)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((r (api:make-renderer gpu port))
          (_ (drawn! args fs gpu clock r))
          (path (setting args "output" "render.png"))
@@ -205,7 +205,7 @@
                                        " · " (repr w) "×" (repr h))))))
 
 (define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Host-Clock))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((gpu (host-gpu host)) (record (setting args "record" "")))
     (request-device gpu)
     (cond ((= record "") (run-renderer args fs out gpu clock (None)))

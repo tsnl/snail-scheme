@@ -246,7 +246,7 @@
     ;; ---- Lowering ----
 
     (define (lower (gpu G) (label String) (sinks (List View)) (updates (List (Pair View View))))
-      (→ Program) (∀ (G)) (⊨ (Gpu G))
+      (→ Program) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (lower-with gpu label sinks updates nothing-given))
 
     ;; Three timed runs of each candidate, after one untimed: enough to
@@ -300,7 +300,7 @@
                         (sinks (List View))
                         (updates (List (Pair View View)))
                         (given Given))
-      (→ Program) (∀ (G)) (⊨ (Gpu G))
+      (→ Program) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((targets (map (lambda (u) (● u first)) updates))
              (written (pinned-keys targets))
              (_ (unless (= (length
@@ -393,7 +393,7 @@
                         (t I64)
                         (last (Table I64))
                         (pinned (Table Bool)))
-      (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (→ Build) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       ;; Only a custom kernel reads a Fill through a buffer. Sinks and
       ;; assignments, like generated kernels, can copy its literal directly.
       (if (match (● n kind)
@@ -447,7 +447,7 @@
     ;; A storage buffer of `size` bytes, refused past what the device binds:
     ;; WebGPU would make it invalid, and with it every pass that binds it,
     ;; so that every sink would read zeros.
-    (define (new-buffer (gpu G) (label String) (size I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
+    (define (new-buffer (gpu G) (label String) (size I64)) (→ Gpu-Buffer) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((most (i32->i64 (storage-binding-size gpu))))
         (when (> size most)
           (panic (string-append "tensor lower: "
@@ -464,7 +464,7 @@
 
     ;; A buffer of `size` bytes: a free one from the pool, or a new one.
     (define (taken (gpu G) (b Build) (label String) (size I64))
-      (→ (Pair Build Gpu-Buffer))
+      (→ (Pair Build Gpu-Buffer)) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (match (table-ref (● b pool) (repr size))
@@ -497,7 +497,7 @@
     ;; A port's buffer: a param's its own, by name; a constant's written
     ;; with its data; one writing an update in place its param's; any
     ;; other from the pool.
-    (define (port-given (gpu G) (b Build) (n Node) (port Port)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (port-given (gpu G) (b Build) (n Node) (port Port)) (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((key (port-key n (● port name))))
         (match (● n kind)
           ((Param name)
@@ -519,7 +519,7 @@
 
     ;; A param's buffer: the given one of its name and size, or its own.
     (define (param-buffer-for (gpu G) (b Build) (name String) (port Port))
-      (→ (Pair Build Gpu-Buffer)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build Gpu-Buffer)) (! IO) (∀ (G)) (⊨ (Gpu G))
       (match (table-ref (● b given) name)
         ((Some binding)
          (if (= (bytes-of (● binding port)) (bytes-of port))
@@ -556,7 +556,7 @@
                         (entry String)
                         (entries (List (Pair I64 Gpu-Buffer)))
                         (workgroups I64))
-      (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (if (= workgroups 0)
           b
           (let* ((with (pipeline-for gpu b code entry))
@@ -575,7 +575,7 @@
     (define (group-for (gpu G) (label String)
                        (pipeline Gpu-Compute-Pipeline)
                        (entries (List (Pair I64 Gpu-Buffer))))
-      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Bind-Group) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-bind-group gpu
                          (new Bind-Group-Descriptor
                            (label label)
@@ -592,7 +592,7 @@
         (Pair (quotient (+ workgroups (- y 1)) y) y)))
 
     (define (pipeline-for (gpu G) (b Build) (code String) (entry String))
-      (→ (Pair Build Gpu-Compute-Pipeline)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build Gpu-Compute-Pipeline)) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((key (string-append entry "#" code)))
         (match (table-ref (● b pipelines) key)
           ((Some pipeline) (Pair b pipeline))
@@ -616,7 +616,7 @@
     ;; A generated kernel's dispatch: its buffer arguments at their
     ;; bindings, its ports after them.
     (define (generated (gpu G) (b Build) (n Node) (code String) (workgroups I64))
-      (→ Build)
+      (→ Build) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (dispatched gpu b code "main" (kernel-entries b n) workgroups))
@@ -679,7 +679,11 @@
     (define (view-port-key (view View)) (→ String) (port-key (● view node) (● view port)))
 
     ;; Every word of a buffer set to zero.
-    (define (zeroed (gpu G) (b Build) (buffer Gpu-Buffer) (size I64)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (zeroed (gpu G) (b Build) (buffer Gpu-Buffer) (size I64))
+      (→ Build)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (dispatched gpu b
                   zero-code
                   "main"
@@ -690,7 +694,7 @@
 
     ;; Each kind's dispatches, its ports already given buffers.
 
-    (define (node-steps (gpu G) (b Build) (n Node)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (node-steps (gpu G) (b Build) (n Node)) (→ Build) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let ((out (lambda () (port-of n default-port))) (arg (lambda (k) (list-ref (● n args) k))))
         (match (● n kind)
           ((Param _) b)
@@ -730,7 +734,7 @@
     ;; reads them where they are, so it copies nothing, unless one is a
     ;; fill or part of a buffer: then both are copied into scratch the pool
     ;; lends for the sort.
-    (define (sort-steps (gpu G) (b Build) (n Node) (bits I64)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (sort-steps (gpu G) (b Build) (n Node) (bits I64)) (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((keys (list-ref (● n args) 0))
              (values (list-ref (● n args) 1))
              (lent (or (lent? keys) (lent? values)))
@@ -761,7 +765,7 @@
 
     ;; Keys and values copied into two buffers the pool lends.
     (define (lent-lane (gpu G) (b Build) (keys View) (values View))
-      (→ (Pair Build Sort-Lane))
+      (→ (Pair Build Sort-Lane)) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((k (taken gpu b "sort/keys" (* 4 (element-count keys))))
@@ -786,7 +790,7 @@
           (view-buffer b count)
           (panic "tensor lower: a count is a port of one u32, seen whole")))
 
-    (define (scan-steps (gpu G) (b Build) (n Node)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (scan-steps (gpu G) (b Build) (n Node)) (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((out (buffer-of b n default-port))
              (scan (make-scan gpu (string-append (● b label) "/scan")
                               out
@@ -795,7 +799,7 @@
 
     ;; A view's elements written densely into `buffer`.
     (define (copied-into (gpu G) (b Build) (view View) (buffer Gpu-Buffer))
-      (→ Build)
+      (→ Build) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (if (fill? view)
@@ -813,7 +817,11 @@
 
     ;; Every port zeroed, then each kernel over the bindings it uses: the
     ;; arguments first, then the ports.
-    (define (custom-steps (gpu G) (b Build) (n Node) (c Custom)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (custom-steps (gpu G) (b Build) (n Node) (c Custom))
+      (→ Build)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((buffers (append (map (lambda (a) (view-buffer b a)) (● n args))
                              (map (lambda (port) (buffer-of b n (● port name))) (● n ports)))))
         (fold-left (lambda (b kernel)
@@ -834,7 +842,7 @@
     ;; Over more: a workgroup reduces each part of 4096, and the parts are
     ;; reduced the same way, level by level, until one part is left.
     (define (reduce-steps (gpu G) (b Build) (n Node) (op Reduction) (span (List I64)))
-      (→ Build)
+      (→ Build) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (let ((count (product span)) (outputs (product (● (port-of n default-port) shape))))
@@ -851,7 +859,7 @@
                            (outputs I64)
                            (span I64)
                            (from (Option Gpu-Buffer)))
-      (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((parts (tiles span 4096))
              (code (level-code n op outputs span parts (some? from)))
              (source (match from
@@ -902,7 +910,7 @@
     ;; The side of the cooperative matrices of halves summed in floats the
     ;; device has, the larger where it has both, if it has them and halves
     ;; in shaders.
-    (define (cooperative-side (gpu G)) (→ (Option I64)) (∀ (G)) (⊨ (Gpu G))
+    (define (cooperative-side (gpu G)) (→ (Option I64)) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((features (device-features gpu))
              (has (lambda (side)
                     (member? (string-append "wgpu-cooperative-matrix-"
@@ -992,7 +1000,11 @@
 
     ;; Both operands packed, the product, and the crop, the scratch then
     ;; back in the pool, in the blocking chosen for the product's shape.
-    (define (product-steps (gpu G) (b Build) (n Node) (half Bool)) (→ Build) (∀ (G)) (⊨ (Gpu G))
+    (define (product-steps (gpu G) (b Build) (n Node) (half Bool))
+      (→ Build)
+      (! IO Suspend)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((p (product-shape n))
              (side (if half (cooperative-side gpu) (None)))
              (halves (some-side? side))
@@ -1075,7 +1087,7 @@
                          (halves Bool)
                          (rows I64)
                          (columns I64))
-      (→ Build) (∀ (G)) (⊨ (Gpu G))
+      (→ Build) (! IO) (∀ (G)) (⊨ (Gpu G))
       (dispatched gpu b
                   (pack-code v half halves rows columns)
                   "main"
@@ -1347,7 +1359,7 @@
     ;; first candidate wins.
 
     (define (chosen-blocking (gpu G) (b Build) (p Product-Shape) (side (Option I64)))
-      (→ (Pair Build Blocking)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build Blocking)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let ((candidates (blockings side)) (key (sweep-key p side)))
         (match (● b candidate)
           ((Some place) (Pair b (list-ref candidates (min place (- (length candidates) 1)))))
@@ -1358,7 +1370,7 @@
                             (side (Option I64))
                             (candidates (List Blocking))
                             (key String))
-      (→ (Pair Build Blocking)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build Blocking)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (if (or (<= (● b sweep) 0) (not (member? "timestamp-query" (device-features gpu))))
           (Pair b (list-ref candidates 0))
           (match (table-ref (● b swept) key)
@@ -1409,7 +1421,7 @@
                             (p Product-Shape)
                             (side (Option I64))
                             (blocking Blocking))
-      (→ (Pair Build F64)) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build F64)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((mp (padded (● p m) (block-rows blocking)))
              (kp (padded (● p k) 16))
              (cp (padded (● p c) (block-columns blocking)))
@@ -1437,7 +1449,7 @@
 
     ;; The seconds a run of `step` takes on the device: one run untimed,
     ;; then `runs` in a pass it times.
-    (define (timed-runs (gpu G) (step Step) (runs I64)) (→ F64) (∀ (G)) (⊨ (Gpu G))
+    (define (timed-runs (gpu G) (step Step) (runs I64)) (→ F64) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((warm (create-command-encoder gpu))
              (pass (begin-compute-pass gpu warm)))
         (encode-step gpu pass step)
@@ -1463,7 +1475,7 @@
     ;; in order, in any shape, a copy otherwise; and a buffer to read it
     ;; back through.
     (define (sink-built (gpu G) (state (Pair Build (List Sink))) (view View))
-      (→ (Pair Build (List Sink))) (∀ (G)) (⊨ (Gpu G))
+      (→ (Pair Build (List Sink))) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((b (● state first))
              (bytes (* 4 (element-count view)))
              (size (max 4 bytes))
@@ -1594,7 +1606,7 @@
     ;; ---- Running ----
 
     (define (write-param (gpu G) (program Program) (name String) (data Bytes))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (match (table-ref (● program params) name)
@@ -1618,22 +1630,26 @@
 
     ;; The program's steps encoded into the caller's compute pass, in order.
     (define (encode-steps (gpu G) (pass Gpu-Compute-Pass) (program Program))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (for-each (lambda (step) (encode-step gpu pass step)) (● program steps)))
 
     ;; The program's steps in a compute pass of their own, submitted.
-    (define (run-program (gpu G) (program Program)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (run-program (gpu G) (program Program)) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (run-steps gpu (● program steps)))
 
-    (define (run-steps (gpu G) (steps (List Step))) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (run-steps (gpu G) (steps (List Step))) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((encoder (create-command-encoder gpu)) (pass (begin-compute-pass gpu encoder)))
         (for-each (lambda (step) (encode-step gpu pass step)) steps)
         (end-compute-pass gpu pass)
         (submit gpu (list (finish gpu encoder)))))
 
-    (define (encode-step (gpu G) (pass Gpu-Compute-Pass) (step Step)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (encode-step (gpu G) (pass Gpu-Compute-Pass) (step Step))
+      (→ Unit)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (match step
         ((Dispatch pipeline group x y _ _)
          (set-compute-pipeline gpu pass pipeline)
@@ -1643,7 +1659,11 @@
         ((Scanning scan) (dispatch-scan gpu pass scan))))
 
     ;; Sink `k`'s bytes as the last run left them.
-    (define (read-sink (gpu G) (program Program) (k I64)) (→ Bytes) (∀ (G)) (⊨ (Gpu G))
+    (define (read-sink (gpu G) (program Program) (k I64))
+      (→ Bytes)
+      (! IO Suspend)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let* ((sink (list-ref (● program sinks) k)) (size (i64->i32 (● sink size))))
         (if (= size 0)
             #u8()
@@ -1653,7 +1673,11 @@
               (read-buffer gpu (● sink readback) 0 size)))))
 
     ;; A param's bytes, through a buffer made for the reading.
-    (define (read-param (gpu G) (program Program) (name String)) (→ Bytes) (∀ (G)) (⊨ (Gpu G))
+    (define (read-param (gpu G) (program Program) (name String))
+      (→ Bytes)
+      (! IO Suspend)
+      (∀ (G))
+      (⊨ (Gpu G))
       (match (table-ref (● program params) name)
         ((Some binding)
          (let* ((size (bytes-of (● binding port)))
@@ -1673,7 +1697,7 @@
              data)))
         ((None) (panic (string-append "tensor: the program has no param " name)))))
 
-    (define (release-program (gpu G) (program Program)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (release-program (gpu G) (program Program)) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (for-each (lambda (step)
                   (match step
                     ((Sorting sorter) (release-sorter gpu sorter))
@@ -1690,7 +1714,7 @@
     (record Stash
       ((params (Table Binding))))
 
-    (define (stash-params (gpu G) (program Program)) (→ Stash) (∀ (G)) (⊨ (Gpu G))
+    (define (stash-params (gpu G) (program Program)) (→ Stash) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let* ((encoder (create-command-encoder gpu))
              (copies (map (lambda (name)
                             (match (table-ref (● program params) name)
@@ -1714,7 +1738,11 @@
 
     ;; Each stashed param copied into the program's of the same name, as
     ;; much of it as both hold, and the stash destroyed.
-    (define (unstash-params (gpu G) (stash Stash) (program Program)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (unstash-params (gpu G) (stash Stash) (program Program))
+      (→ Unit)
+      (! IO)
+      (∀ (G))
+      (⊨ (Gpu G))
       (let ((encoder (create-command-encoder gpu)))
         (for-each (lambda (name)
                     (match (Pair (table-ref (● stash params) name)
@@ -1748,7 +1776,7 @@
     ;; WebGPU developer features are on. A query set holds at most 4096
     ;; queries, so the steps are timed 2048 at a time.
     (define (profile-program (gpu G) (program Program))
-      (→ (List (Pair String F64)))
+      (→ (List (Pair String F64))) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (concatenate (map (lambda (steps) (timed-steps gpu steps)) (groups (● program steps) 2048))))
@@ -1761,7 +1789,7 @@
 
     ;; The steps, each in a timed pass of its own, then their times read.
     (define (timed-steps (gpu G) (steps (List Step)))
-      (→ (List (Pair String F64)))
+      (→ (List (Pair String F64))) (! IO Suspend)
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((count (length steps))
@@ -1790,7 +1818,7 @@
                         (encoder Gpu-Command-Encoder)
                         (writes Timestamp-Writes)
                         (step Step))
-      (→ Unit) (∀ (G)) (⊨ (Gpu G))
+      (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (let ((pass (begin-timed-compute-pass gpu encoder writes)))
         (encode-step gpu pass step)
         (end-compute-pass gpu pass)))

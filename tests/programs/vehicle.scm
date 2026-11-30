@@ -108,7 +108,7 @@
                 (= (● cut focus x) 300.0))
            "chase rig snapped over a bump or depended on frame subdivision")))
 
-(define (chained-impacts (g Area)) (→ Unit)
+(define (chained-impacts (g Area)) (→ Unit) (! IO)
   ;; Start in midair with 20 cm between bumpers. A glancing hit must turn
   ;; the rear car and carry momentum through both cars ahead of it.
   (let* ((car (lambda ((x F64) (z F64)) (→ Rigid-Body)
@@ -177,7 +177,7 @@
                                 (xz 0.75 -0.75) (xz 2.0 1.0)))))
             (list (xz 8.0 0.0) (xz 20.0 -2.0) (xz 16.0 -3.5) (xz 0.0 0.0))))
 
-(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (collisions)
   (boarding)
   (bicycles)

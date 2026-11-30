@@ -5,7 +5,7 @@
 (record Box
   ((value I64)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((items (array-generate 9 (lambda (index) index))) (alias items))
                      (result-let* ((_ (write out (array->list alias)))
                                    (_ (newline out)))

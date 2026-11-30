@@ -83,7 +83,7 @@
                    (info Device-Info)
                    (shown Shown)
                    (fly Fly))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let loop ((shown shown) (fly fly) (timing (Pair 0 0)))
     (match (next-event events)
       ((Frame-Event elapsed)
@@ -110,7 +110,7 @@
       (_ (loop shown fly timing)))))
 
 ;; The rings posed where `elapsed` more milliseconds turn them.
-(define (turning (gpu Host-Gpu) (shown Shown) (elapsed I32)) (→ Shown)
+(define (turning (gpu Host-Gpu) (shown Shown) (elapsed I32)) (→ Shown) (! IO)
   (match (● shown turned)
     ((Some seconds)
      (let ((now (+ seconds (/ (i32->f64 elapsed) 1000.0))))
@@ -121,7 +121,9 @@
 ;; The splats with a view made for the canvas's size while they are drawn
 ;; tile by tile, made again when the canvas changes size, and with none
 ;; while they are drawn as quads.
-(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format)) (→ Shown)
+(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format))
+  (→ Shown)
+  (! IO Suspend)
   (match (● shown view)
     ((Some view)
      (if (and (● shown tiled)
@@ -149,7 +151,7 @@
                (canvas Image)
                (fly Fly)
                (queries (Option Gpu-Query-Set)))
-  (→ Gpu-Command-Encoder)
+  (→ Gpu-Command-Encoder) (! IO)
   (let* ((camera (splat-camera (fly-eye fly)
                                (fly-target fly)
                                (new Vec3f (x 0.0) (y 1.0) (z 0.0))
@@ -169,11 +171,11 @@
       (end-pass gpu pass))
     encoder))
 
-(define (submit-frame (gpu Host-Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit)
+(define (submit-frame (gpu Host-Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit) (! IO)
   (submit gpu (list (finish gpu (frame gpu shown canvas fly (None))))))
 
 (define (compute-pass (gpu Host-Gpu) (encoder Gpu-Command-Encoder) (queries (Option Gpu-Query-Set)))
-  (→ Gpu-Compute-Pass)
+  (→ Gpu-Compute-Pass) (! IO)
   (match queries
     ((Some q)
      (begin-timed-compute-pass gpu
@@ -186,7 +188,7 @@
                      (encoder Gpu-Command-Encoder)
                      (canvas Image)
                      (queries (Option Gpu-Query-Set)))
-  (→ Gpu-Render-Pass)
+  (→ Gpu-Render-Pass) (! IO)
   (let ((descriptor (new Render-Pass-Descriptor
                       (colors (list (Some (new Color-Attachment
                                             (resolve (None))
@@ -219,7 +221,7 @@
                   (fly Fly)
                   (timing (Pair I32 I32))
                   (info Device-Info))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let ((line
          (string-append "frames: " (repr (● timing first)) " in " (repr (● timing second)) " ms")))
     (if (member? "timestamp-query" (● info features))
@@ -244,7 +246,7 @@
   (f64->string (/ (round (* seconds 100000.0)) 100.0)))
 
 ;; A cloud on the device, with `rows` rows of transforms to pose it by.
-(define (standing (gpu Host-Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats)
+(define (standing (gpu Host-Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats) (! IO)
   (let ((splats (make-splats gpu "cloud" format (● cloud count) rows)))
     (write-cloud gpu splats 0 cloud)
     splats))
@@ -269,7 +271,7 @@
                 (shown Shown)
                 (fly Fly)
                 (files (List Chosen)))
-  (→ (Pair Shown Fly))
+  (→ (Pair Shown Fly)) (! IO Suspend)
   (set-text dom (document-root dom) "Loading…")
   (match (attempt-reading (lambda () (chosen fetch files)))
     ((Ok scene)
@@ -291,13 +293,13 @@
      (Pair shown fly))))
 
 ;; What the page says beside the view, and the console with it.
-(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit)
+(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit) (! IO Suspend)
   (set-text dom (document-root dom) message)
   (ok-or-panic (write-line out message)))
 
 ;; The scene among the files: its cloud, the first .ply, and its poses,
 ;; an `images.bin` if there is one. Only those two are fetched, together.
-(define (chosen (fetch Page-Fetch) (files (List Chosen))) (→ Scene)
+(define (chosen (fetch Page-Fetch) (files (List Chosen))) (→ Scene) (! IO Suspend)
   (let ((ending (lambda (suffix) (find (lambda (file) (suffix? (● file path) suffix)) files))))
     (match (ending ".ply")
       ((Some cloud)
@@ -311,19 +313,19 @@
           (scene-of (● cloud path) (list-ref (fetched fetch (list (● cloud address))) 0) (Nil)))))
       ((None) (unreadable (string-append "no .ply among " (repr (length files)) " files"))))))
 
-(define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image))) (→ Scene)
+(define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image))) (→ Scene) (! Suspend)
   (let ((cloud (told path (read-ply bytes 0))))
     (when (= (● cloud count) 0) (unreadable (string-append path ": no gaussians")))
     (new Scene (cloud cloud) (poses poses))))
 
 ;; What a file read as, or the refusal that names it.
-(define (told (path String) (result (Result T String))) (→ T) (∀ (T))
+(define (told (path String) (result (Result T String))) (→ T) (! Suspend) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err why) (unreadable (string-append path ": " why)))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes))
+(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes)) (! IO Suspend)
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)
@@ -401,7 +403,7 @@
               (fetch Page-Fetch)
               (out Standard-Output)
               (gpu Host-Gpu))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let* ((info (request-device gpu))
          (rings (new Shown
                   (splats (standing gpu (rings) 3 (● info format)))

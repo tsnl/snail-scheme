@@ -13,7 +13,7 @@
   (→ I64)
   (function 7))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (map (lambda (function) (function 5)) (handlers)))))
                 (_ (let ((function (lambda (value) (code value))))
                      (write-line out (repr (function 5)))))

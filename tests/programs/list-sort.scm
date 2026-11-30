@@ -12,7 +12,7 @@
 
 ;; A permutation exercises the halves and merges beyond a few elements.
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define shuffled (→ (List I64)) (map (lambda (index) (remainder (* index 97) 257)) (iota 257)))
   (result-let* ((_ (write-line out (repr (ann (list-sort < (Nil)) (List I64)))))
                 (_ (write-line out (repr (list-sort < (list 42)))))

@@ -6,7 +6,7 @@
 ;; Files through the host, with a path whose scalars are not all ASCII.
 (define (path) (→ String) "build/tests/files-λ😀.txt")
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((file (path)))
     (expect-file (write-text-file fs file "first line\nsecond λ line\n" (Create-Or-Replace)) file))
   (result-let* ((_ (write out (file-exists? fs (path))))

@@ -9,9 +9,9 @@
  (snail shell static-resource))
 
 (define (main (fetch Page-Fetch) (store Page-Static-Resources) (dom Page-Dom) (events Host-Events))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let* ((attr (lambda (key value) (set-attribute dom (document-root dom) key value)))
-         (progress (lambda ((p Static-Progress)) (→ Unit)
+         (progress (lambda ((p Static-Progress)) (→ Unit) (! IO)
                      (attr "data-progress"
                            (string-append (repr (● p downloaded)) "/" (repr (● p cached))
                                           "/" (repr (● p total))))))

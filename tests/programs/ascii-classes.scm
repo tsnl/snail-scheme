@@ -2,7 +2,7 @@
  (snail core base)
  (snail core io))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-for-each (lambda (number)
                      (let ((char (integer->char number)))
                        (write-line out (string-append (repr (char-whitespace? char)) " "

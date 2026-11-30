@@ -27,7 +27,7 @@
       (declare (encode (value T) (encoder Encoder)) (→ Unit)))
 
     (typeclass (Deserialize T)
-      (declare (decode (decoder Decoder)) (→ T)))
+      (declare (decode (decoder Decoder)) (→ T) (! Suspend)))
 
     ;; ---- Byte streams ----
 
@@ -41,13 +41,13 @@
 
     (define decoding (→ (Prompt String Never)) (make-prompt))
 
-    (define (bad-wire (why String)) (→ A) (∀ (A))
+    (define (bad-wire (why String)) (→ A) (! Suspend) (∀ (A))
       (absurd (suspend decoding why)))
 
     (define (encode-byte! (encoder Encoder) (byte U8)) (→ Unit)
       (set! (● encoder bytes) (Cons byte (● encoder bytes))))
 
-    (define (decode-byte! (decoder Decoder)) (→ U8)
+    (define (decode-byte! (decoder Decoder)) (→ U8) (! Suspend)
       (let ((position (● decoder position)))
         (when (>= position (array-length (● decoder bytes)))
           (bad-wire "wire data ended early"))
@@ -63,7 +63,10 @@
 
     ;; Read a whole value with `read`.
     ;; A failed read leaves its caller free to keep the current state.
-    (define (read-wire (bytes Bytes) (read (Fn Decoder → T))) (→ (Result T String)) (∀ (T))
+    (define (read-wire (bytes Bytes) (read (Fn Decoder → T ! Suspend)))
+      (→ (Result T String))
+      (! Suspend)
+      (∀ (T))
       (with-prompt decoding
                    (lambda ()
                      (let* ((decoder (new Decoder (bytes bytes) (position 0)))
@@ -73,7 +76,7 @@
                            (Err "wire data has trailing bytes"))))
                    (lambda (why resume) (Err why))))
 
-    (define (deserialize (bytes Bytes)) (→ T) (∀ (T)) (⊨ (Deserialize T))
+    (define (deserialize (bytes Bytes)) (→ T) (! Suspend) (∀ (T)) (⊨ (Deserialize T))
       (match (read-wire bytes decode)
         ((Ok value) value)
         ((Err why) (panic why))))
@@ -90,7 +93,7 @@
             (begin (encode-byte! encoder (i32->u8 (i32-or low 128)))
                    (encode-unsigned encoder rest)))))
 
-    (define (decode-unsigned (decoder Decoder)) (→ I64)
+    (define (decode-unsigned (decoder Decoder)) (→ I64) (! Suspend)
       (let loop ((shift 0) (value 0))
         (let ((byte (i32->i64 (u8->i32 (decode-byte! decoder)))))
           (let ((value (i64-or value (i64-shift-left (i64-and byte 127) shift))))
@@ -99,7 +102,7 @@
     (define (encode-signed (encoder Encoder) (value I64)) (→ Unit)
       (encode-unsigned encoder (i64-xor (i64-shift-left value 1) (i64-shift-right value 63))))
 
-    (define (decode-signed (decoder Decoder)) (→ I64)
+    (define (decode-signed (decoder Decoder)) (→ I64) (! Suspend)
       (let ((value (decode-unsigned decoder)))
         (i64-xor (i64-shift-right/logical value 1) (negate (i64-and value 1)))))
 
@@ -108,10 +111,10 @@
     (define (encode-case-id (encoder Encoder) (id I32)) (→ Unit)
       (encode-signed encoder (i32->i64 id)))
 
-    (define (decode-case-id (decoder Decoder)) (→ I32)
+    (define (decode-case-id (decoder Decoder)) (→ I32) (! Suspend)
       (i64->i32 (decode-signed decoder)))
 
-    (define (expect-case-id (decoder Decoder) (id I32)) (→ Unit)
+    (define (expect-case-id (decoder Decoder) (id I32)) (→ Unit) (! Suspend)
       (unless (= (decode-case-id decoder) id)
         (bad-wire "wire data has a different schema")))
 
@@ -166,7 +169,7 @@
         (encode-signed encoder value)))
 
     (instance (Deserialize I64)
-      (define (decode (decoder Decoder)) (→ I64)
+      (define (decode (decoder Decoder)) (→ I64) (! Suspend)
         (decode-signed decoder)))
 
     (instance (Serialize I32)
@@ -174,7 +177,7 @@
         (encode-signed encoder (i32->i64 value))))
 
     (instance (Deserialize I32)
-      (define (decode (decoder Decoder)) (→ I32)
+      (define (decode (decoder Decoder)) (→ I32) (! Suspend)
         (i64->i32 (decode-signed decoder))))
 
     (instance (Serialize U8)
@@ -182,7 +185,7 @@
         (encode-byte! encoder value)))
 
     (instance (Deserialize U8)
-      (define (decode (decoder Decoder)) (→ U8)
+      (define (decode (decoder Decoder)) (→ U8) (! Suspend)
         (decode-byte! decoder)))
 
     (instance (Serialize Bool)
@@ -190,7 +193,7 @@
         (encode-byte! encoder (if value 1 0))))
 
     (instance (Deserialize Bool)
-      (define (decode (decoder Decoder)) (→ Bool)
+      (define (decode (decoder Decoder)) (→ Bool) (! Suspend)
         (= (decode-byte! decoder) 1)))
 
     (instance (Serialize Char)
@@ -198,7 +201,7 @@
         (encode-unsigned encoder (char->integer value))))
 
     (instance (Deserialize Char)
-      (define (decode (decoder Decoder)) (→ Char)
+      (define (decode (decoder Decoder)) (→ Char) (! Suspend)
         (integer->char (decode-unsigned decoder))))
 
     (instance (Serialize Unit)
@@ -214,7 +217,7 @@
         (encode-signed encoder (f64->bits value))))
 
     (instance (Deserialize F64)
-      (define (decode (decoder Decoder)) (→ F64)
+      (define (decode (decoder Decoder)) (→ F64) (! Suspend)
         (bits->f64 (decode-signed decoder))))
 
     (instance (Serialize F32)
@@ -222,7 +225,7 @@
         (encode-signed encoder (i32->i64 (f32->bits value)))))
 
     (instance (Deserialize F32)
-      (define (decode (decoder Decoder)) (→ F32)
+      (define (decode (decoder Decoder)) (→ F32) (! Suspend)
         (bits->f32 (i64->i32 (decode-signed decoder)))))
 
     ;; A String travels as its UTF-8, which a decoder checks.
@@ -232,7 +235,7 @@
         (encode (string->utf8 value) encoder)))
 
     (instance (Deserialize String)
-      (define (decode (decoder Decoder)) (→ String)
+      (define (decode (decoder Decoder)) (→ String) (! Suspend)
         (match (utf8->string (ann (decode decoder) Bytes))
           ((Ok text) text)
           ((Err _) (panic "decoded text is not UTF-8")))))
@@ -245,7 +248,7 @@
 
     (instance (Deserialize (Array T))
       (⊨ (Deserialize T))
-      (define (decode (decoder Decoder)) (→ (Array T))
+      (define (decode (decoder Decoder)) (→ (Array T)) (! Suspend)
         (decode-elements decoder (decode-unsigned decoder) decode)))
 
     (instance (Serialize (List T))
@@ -256,7 +259,7 @@
 
     (instance (Deserialize (List T))
       (⊨ (Deserialize T))
-      (define (decode (decoder Decoder)) (→ (List T))
+      (define (decode (decoder Decoder)) (→ (List T)) (! Suspend)
 
         (array->list (decode-elements decoder (decode-unsigned decoder) decode))))
 
@@ -265,8 +268,8 @@
 
     (define (decode-elements (decoder Decoder)
                              (count I64)
-                             (decode-one (Fn Decoder → T)))
-      (→ (Array T))
+                             (decode-one (Fn Decoder → T ! Suspend)))
+      (→ (Array T)) (! Suspend)
       (∀ (T))
       (array-generate count (lambda (index) (decode-one decoder))))
 
@@ -279,7 +282,7 @@
 
     (instance (Deserialize (Option T))
       (⊨ (Deserialize T))
-      (define (decode (decoder Decoder)) (→ (Option T))
+      (define (decode (decoder Decoder)) (→ (Option T)) (! Suspend)
         (if (= (decode-byte! decoder) 0) (None) (Some (decode decoder)))))
 
     ))

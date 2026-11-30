@@ -22,10 +22,10 @@
   (deriving Eq))
 ;; ANCHOR_END: eq
 
-(define (say (out Standard-Output) (equal Bool)) (→ (Result Unit Io-Error))
+(define (say (out Standard-Output) (equal Bool)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (if equal "equal" "different")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (say out (= (Point 1 2) (Point 1 2))))
                 (_ (say out (= (Point 1 2) (Point 2 1))))
                 (_ (say out (= (Circle (Point 0 0) 1) (Circle (Point 0 0) 1))))

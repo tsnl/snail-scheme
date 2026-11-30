@@ -13,7 +13,7 @@ const project = await mkdtemp(join(tmpdir(), 'snail-run-workspace-'));
 const caller = await mkdtemp(join(tmpdir(), 'snail-run-caller-'));
 const source = finish => `(import (snail core base) (snail core io))
   (define (main (arguments Arguments) (in Standard-Input) (out Standard-Output) (fs Fs))
-    (→ (Result Unit Io-Error))
+    (→ (Result Unit Io-Error)) (! IO Suspend)
     (result-let* ((_ (result-for-each (lambda (argument) (write-line out argument)) (command-line arguments)))
                   (line (read-line! (buffered-reader in)))
                   (_ (write-line out (match line ((Some line) line) ((None) "EOF")))))
@@ -47,7 +47,7 @@ try {
   // An unterminated prompt is written before the read waits, and one
   // reader shares stdin between counts of bytes and lines.
   await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io))
-    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (let ((lines (buffered-reader in)))
         (result-let* ((_ (write-string out "prompt> "))
                       (first (read-exactly! lines 2))
@@ -67,7 +67,7 @@ try {
   // A task waiting on standard input holds up no other: main's sleep ends
   // and it writes while the reader still waits.
   await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io) (snail core task))
-    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (dispatch (lambda () (ok-or-panic (result-let* ((line (read-line! (buffered-reader in))) (_ (write out line))) (newline out)))))
       (sleep 10)
       (write-line out "tick"))`);
@@ -86,7 +86,7 @@ try {
   assert.equal(await realpath(join(project, 'build/main')), beforeFailure, 'failed rebuild never runs the preceding output');
 
   // The original CLI PID is now the application; no signal forwarding exists.
-  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (result-let* ((_ (write-line out "ready")) (_ (read-line! (buffered-reader in)))) (Ok (unit))))');
+  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend) (result-let* ((_ (write-line out "ready")) (_ (read-line! (buffered-reader in)))) (Ok (unit))))');
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const waiting = run(), stopped = assert.rejects(waiting, {signal});
     await ready(waiting.child);

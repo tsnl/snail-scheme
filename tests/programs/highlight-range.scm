@@ -15,7 +15,7 @@
                     marked))
       (panic (string-append "unexpected display range at " (repr point) " in " text)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; Whole tokens, including a point inside an astral character or a string.
   (check-range "alpha beta" 2 0 "alpha")
   (check-range "α😀name rest" 1 0 "α😀name")

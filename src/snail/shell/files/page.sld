@@ -22,13 +22,13 @@
       (The-File-Picker))
 
     (instance (File-Picker Page-File-Picker)
-      (define (open-picker (picker Page-File-Picker) (choice Choice)) (→ Unit)
+      (define (open-picker (picker Page-File-Picker) (choice Choice)) (→ Unit) (! IO)
         (host-open-picker (match choice
                             ((Some-Files) 0)
                             ((Folder) 1))))
-      (define (chosen-files (picker Page-File-Picker)) (→ (List Chosen))
+      (define (chosen-files (picker Page-File-Picker)) (→ (List Chosen)) (! IO)
         (page-chosen))
-      (define (download-text (picker Page-File-Picker) (name String)) (→ Download)
+      (define (download-text (picker Page-File-Picker) (name String)) (→ Download) (! IO)
         (let ((id (host-open-download (string->utf8 name))))
           (new Download
             (write (lambda (bytes)
@@ -38,7 +38,7 @@
     ;; The listing is each file's path and address, a NUL after each,
     ;; read as fields from the last back to the first.
 
-    (define (page-chosen) (→ (List Chosen))
+    (define (page-chosen) (→ (List Chosen)) (! IO)
       (pairs (map list->string
                   (fold-right (lambda (index fields)
                                 (let ((scalar (host-reply-scalar (i64->i32 index))))

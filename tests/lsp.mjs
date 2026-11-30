@@ -43,7 +43,7 @@ const program = `(import
  (snail core io)
  (demo twice))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((n (twice (lambda (x) (+ x 1)) 40)))
     (result-let* ((_ (write-line out "🐌"))) (write-line out (repr n)))))
 `;

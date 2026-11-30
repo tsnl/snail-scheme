@@ -9,10 +9,10 @@
 ;; either runs and takes it. The woken receivers find nothing and wait
 ;; again, still in the order they began to wait.
 (define (receive-one (out Standard-Output) (mailbox (Mailbox String)) (name String))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append name " received " (mailbox-receive! mailbox))))
 
-(define (produce (mailbox (Mailbox String))) (→ Unit)
+(define (produce (mailbox (Mailbox String))) (→ Unit) (! Suspend)
   (mailbox-post! mailbox "one")
   (yield)
   (mailbox-post! mailbox "two")

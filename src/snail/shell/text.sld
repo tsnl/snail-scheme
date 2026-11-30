@@ -23,45 +23,48 @@
 
     ;; ---- The runtime's services ----
 
-    (extern char-upcase "snail.core.support" "snail:text/simple-upper" (Fn Char → Char))
-    (extern char-downcase "snail.core.support" "snail:text/simple-lower" (Fn Char → Char))
-    (extern char-foldcase "snail.core.support" "snail:text/simple-fold" (Fn Char → Char))
-    (extern properties "snail.core.support" "snail:text/properties" (Fn Char → I32))
-    (extern digit-value "snail.core.support" "snail:text/digit-value" (Fn Char → I32))
-    (extern upcase "snail.core.support" "snail:text/upcase" (Fn String → I32))
-    (extern downcase "snail.core.support" "snail:text/downcase" (Fn String → I32))
-    (extern foldcase "snail.core.support" "snail:text/foldcase" (Fn String → I32))
-    (extern reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8))
-    (extern grapheme-clusters "snail.core.support" "snail:text/grapheme-clusters" (Fn String → I32))
-    (extern grapheme-end "snail.core.support" "snail:text/grapheme-end" (Fn I32 → I32))
+    (extern char-upcase "snail.core.support" "snail:text/simple-upper" (Fn Char → Char ! IO))
+    (extern char-downcase "snail.core.support" "snail:text/simple-lower" (Fn Char → Char ! IO))
+    (extern char-foldcase "snail.core.support" "snail:text/simple-fold" (Fn Char → Char ! IO))
+    (extern properties "snail.core.support" "snail:text/properties" (Fn Char → I32 ! IO))
+    (extern digit-value "snail.core.support" "snail:text/digit-value" (Fn Char → I32 ! IO))
+    (extern upcase "snail.core.support" "snail:text/upcase" (Fn String → I32 ! IO))
+    (extern downcase "snail.core.support" "snail:text/downcase" (Fn String → I32 ! IO))
+    (extern foldcase "snail.core.support" "snail:text/foldcase" (Fn String → I32 ! IO))
+    (extern reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8 ! IO))
+    (extern grapheme-clusters
+            "snail.core.support"
+            "snail:text/grapheme-clusters"
+            (Fn String → I32 ! IO))
+    (extern grapheme-end "snail.core.support" "snail:text/grapheme-end" (Fn I32 → I32 ! IO))
 
     ;; ---- Properties ----
 
     ;; The binary properties are bits of one answer: 1 Alphabetic,
     ;; 2 White_Space, 4 Lowercase and 8 Uppercase.
 
-    (define (property? (char Char) (bit I32)) (→ Bool)
+    (define (property? (char Char) (bit I32)) (→ Bool) (! IO)
       (not (= (i32-and (properties char) bit) 0)))
 
-    (define (char-unicode-alphabetic? (char Char)) (→ Bool)
+    (define (char-unicode-alphabetic? (char Char)) (→ Bool) (! IO)
       (property? char 1))
 
-    (define (char-unicode-whitespace? (char Char)) (→ Bool)
+    (define (char-unicode-whitespace? (char Char)) (→ Bool) (! IO)
       (property? char 2))
 
-    (define (char-lower-case? (char Char)) (→ Bool)
+    (define (char-lower-case? (char Char)) (→ Bool) (! IO)
       (property? char 4))
 
-    (define (char-upper-case? (char Char)) (→ Bool)
+    (define (char-upper-case? (char Char)) (→ Bool) (! IO)
       (property? char 8))
 
     ;; A decimal digit's value in any script, or nothing for anything else.
 
-    (define (char-digit-value (char Char)) (→ (Option I64))
+    (define (char-digit-value (char Char)) (→ (Option I64)) (! IO)
       (let ((value (digit-value char)))
         (if (< value 0) (None) (Some (i32->i64 value)))))
 
-    (define (char-unicode-numeric? (char Char)) (→ Bool)
+    (define (char-unicode-numeric? (char Char)) (→ Bool) (! IO)
       (match (char-digit-value char)
         ((Some _) #t)
         ((None) #f)))
@@ -72,13 +75,13 @@
     ;; into "SS"; folded strings compare equal ignoring case. The runtime
     ;; answers a mapping's length and holds its UTF-8 until the next.
 
-    (define (string-upcase (text String)) (→ String)
+    (define (string-upcase (text String)) (→ String) (! IO)
       (reply (upcase text)))
 
-    (define (string-downcase (text String)) (→ String)
+    (define (string-downcase (text String)) (→ String) (! IO)
       (reply (downcase text)))
 
-    (define (string-foldcase (text String)) (→ String)
+    (define (string-foldcase (text String)) (→ String) (! IO)
       (reply (foldcase text)))
 
     ;; ---- Grapheme clusters ----
@@ -88,7 +91,7 @@
     ;; sequence. The runtime answers where each ends, and they hold their
     ;; text's bytes between.
 
-    (define (string->grapheme-cluster-array (text String)) (→ (Array String))
+    (define (string->grapheme-cluster-array (text String)) (→ (Array String)) (! IO)
       (let ((count (grapheme-clusters text)))
         (let loop ((index 0) (start 0) (clusters (Nil)))
           (if (= index count)
@@ -96,7 +99,7 @@
               (let ((end (i32->i64 (grapheme-end index))))
                 (loop (+ index 1) end (Cons (substring text start end) clusters)))))))
 
-    (define (reply (count I32)) (→ String)
+    (define (reply (count I32)) (→ String) (! IO)
       (match (utf8->string (array-generate (i32->i64 count)
                                            (lambda (index) (reply-byte (i64->i32 index)))))
         ((Ok text) text)

@@ -9,7 +9,7 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (receive-four (connection Tcp-Connection)) (→ Bytes)
+(define (receive-four (connection Tcp-Connection)) (→ Bytes) (! IO Suspend)
   (let loop ((bytes #u8()))
     (if (= (array-length bytes) 4)
         bytes

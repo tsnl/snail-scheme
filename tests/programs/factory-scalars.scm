@@ -16,7 +16,7 @@
 
 (define (nan) (→ F64) (sqrt -1.0))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (overflow)))
                 (_ (newline out))
                 (_ (write out (multiply)))

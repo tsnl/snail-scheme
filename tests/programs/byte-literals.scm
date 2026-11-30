@@ -237,7 +237,7 @@
 (define (signature) (→ Bytes)
   #u8(137 80 78 71 13 10 26 10))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (array-length (every-byte))))
                 (_ (newline out))
                 (_ (write out (checksum (every-byte))))

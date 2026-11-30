@@ -114,7 +114,7 @@
 ;; each value emitted and carries on.
 (define emitting (→ (Prompt I64 Unit)) (make-prompt))
 
-(define (count-down (n I64)) (→ Unit)
+(define (count-down (n I64)) (→ Unit) (! Suspend)
   (when (> n 0)
     (suspend emitting n)
     (count-down (- n 1))))
@@ -132,7 +132,7 @@
                (set! (● a text) (● b text))
                (set! (● b text) temporary)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (string-append "seven squared is " (i64->string (square 7)))))
                 ;; Nothing converts implicitly: an I64 becomes an F64 only when asked.
                 (_ (write-line out (f64->string (/ (i64->f64 (answer)) 8.0))))

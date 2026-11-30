@@ -8,7 +8,9 @@
 ;; as a task does, so a dispatched read returns before its work, and a
 ;; timer progresses meanwhile.
 
-(define (check (out Standard-Output) (ok Bool) (label String)) (→ (Result Unit Io-Error))
+(define (check (out Standard-Output) (ok Bool) (label String))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (if ok (write-line out label) (begin
                                   (panic label)
                                   (Ok (unit)))))
@@ -23,7 +25,9 @@
     ((Ok bytes) (= (array-length bytes) size))
     ((Err _) #f)))
 
-(define (cases (fs Fs) (out Standard-Output) (directory String)) (→ (Result Unit Io-Error))
+(define (cases (fs Fs) (out Standard-Output) (directory String))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let ((path (string-append directory "/bytes")))
     (result-let* ((_
                    (check out (sized? (read-binary-file fs (string-append directory "/empty") 0) 0)
@@ -54,7 +58,9 @@
       (sleep 5)
       (write-line out "timer progresses"))))
 
-(define (main (arguments Arguments) (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (arguments Arguments) (fs Fs) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let ((directory (list-ref (command-line arguments) 1)))
     (ignore (make-directories fs directory))
     (let ((file (string-append directory "/empty")))

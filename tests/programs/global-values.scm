@@ -29,7 +29,7 @@
 (define alias (→ (Fn I64 → I64)) identity)
 ;; ANCHOR_END: values
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (● counter value))))
                 (_ (write-line out (repr total)))
                 (_ (write-line out (repr total)))

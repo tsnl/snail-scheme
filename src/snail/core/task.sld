@@ -32,13 +32,13 @@
     ;; is over.
     (define waiting (→ (Prompt Wait Unit)) (make-prompt))
 
-    (define (yield) (→ Unit)
+    (define (yield) (→ Unit) (! Suspend)
       (suspend waiting (Yield)))
 
-    (define (sleep (delay I64)) (→ Unit)
+    (define (sleep (delay I64)) (→ Unit) (! Suspend)
       (suspend waiting (Sleep delay)))
 
-    (define (await (tickets (List I64))) (→ Unit)
+    (define (await (tickets (List I64))) (→ Unit) (! Suspend)
       (suspend waiting (Await tickets)))
 
     ;; ---- Queues ----
@@ -70,9 +70,9 @@
       (Finished)
       (Stopped
        ((wait Wait)
-        (next (Fn → Step)))))
+        (next (Fn → Step ! IO Suspend)))))
 
-    (type Run (Fn → Step))
+    (type Run (Fn → Step ! IO Suspend))
 
     ;; A task that is ready, under its id.
     (record Runnable
@@ -140,7 +140,7 @@
         ticket))
 
     ;; A step, with `scheduler` the running one while it runs.
-    (define (stepped (scheduler Scheduler) (run Run)) (→ Step)
+    (define (stepped (scheduler Scheduler) (run Run)) (→ Step) (! IO Suspend)
       (let ((outer (● running scheduler)))
         (set! (● running scheduler) (Some scheduler))
         (let ((step (run)))
@@ -152,18 +152,18 @@
     ;; A task from its start to its first wait, or to its end. A wait hands
     ;; over the rest of the task as the step that runs it to its next: the
     ;; `with-prompt` is around the task again whenever that step runs.
-    (define (start-task (work (Fn → Unit))) (→ Step)
+    (define (start-task (work (Fn → Unit ! IO Suspend))) (→ Step) (! IO Suspend)
       (with-prompt waiting
                    (lambda ()
                      (work)
                      (Finished))
                    (lambda (wait resume) (Stopped wait (lambda () (resume (unit)))))))
 
-    (define (dispatch (work (Fn → Unit))) (→ Unit)
+    (define (dispatch (work (Fn → Unit ! IO Suspend))) (→ Unit)
       (dispatch-in! (current-scheduler) work)
       (unit))
 
-    (define (dispatch-in! (scheduler Scheduler) (work (Fn → Unit))) (→ I64)
+    (define (dispatch-in! (scheduler Scheduler) (work (Fn → Unit ! IO Suspend))) (→ I64)
       (when (● scheduler closed)
         (panic "cannot dispatch to a closed scheduler"))
       (let ((id (+ (● scheduler last-task) 1)))
@@ -179,7 +179,7 @@
     ;; or by a wake, runs in the next one, and tasks that yield to each
     ;; other cannot keep the host from its events. Waking merely queues a
     ;; task: it never invokes one synchronously.
-    (define (tasks-turn! (scheduler Scheduler) (now I64)) (→ I64)
+    (define (tasks-turn! (scheduler Scheduler) (now I64)) (→ I64) (! IO Suspend)
       (if (● scheduler closed) -1
           (let ((batch (reverse (● scheduler ready))))
             (set! (● scheduler ready) (Nil))
@@ -191,7 +191,7 @@
 
     ;; Once the scheduler closes, the rest of the batch is forgotten.
     (define (run-batch! (scheduler Scheduler) (now I64) (batch (List Runnable)))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (match batch
         ((Nil) (unit))
         ((Cons (Runnable id run) rest)
@@ -311,8 +311,8 @@
 
     ;; No suspension occurs between allocating a ticket and starting its
     ;; operation. Completion is delivered between turns, after await parks.
-    (define (through-host (start (Fn I64 → Unit)) (finish (Fn I64 → A)))
-      (→ A)
+    (define (through-host (start (Fn I64 → Unit ! IO)) (finish (Fn I64 → A ! IO)))
+      (→ A) (! IO Suspend)
       (∀ (A))
       (let ((id (ticket)))
         (start id)
@@ -350,7 +350,7 @@
     ;; Taking a ticket does not suspend, so no post comes between finding
     ;; the queue empty and waiting.
     (define (mailbox-receive! (mailbox (Mailbox T)))
-      (→ T) (∀ (T))
+      (→ T) (! Suspend) (∀ (T))
       (match (mailbox-try-receive! mailbox)
         ((Some message) message)
         ((None)

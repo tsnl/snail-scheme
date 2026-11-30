@@ -6,31 +6,33 @@
 ;; the function that suspends or in any between it and its `with-prompt`.
 (define failing (→ (Prompt String Never)) (make-prompt))
 
-(define (fail (why String)) (→ A) (∀ (A))
+(define (fail (why String)) (→ A) (! Suspend) (∀ (A))
   (absurd (suspend failing why)))
 
-(define (attempt (work (Fn → A))) (→ (Result A String)) (∀ (A))
+(define (attempt (work (Fn → A ! IO Suspend))) (→ (Result A String)) (! IO Suspend) (∀ (A))
   (with-prompt failing (lambda () (Ok (work))) (lambda (why resume) (Err why))))
 
-(define (positive (n I64)) (→ I64)
+(define (positive (n I64)) (→ I64) (! Suspend)
   (when (< n 0)
     (fail (string-append "negative: " (repr n))))
   n)
 
-(define (checked (out Standard-Output) (n I64)) (→ I64)
+(define (checked (out Standard-Output) (n I64)) (→ I64) (! IO Suspend)
   (positive n)
   (ok-or-panic (write-line out (string-append "added " (repr n))))
   n)
 
-(define (total (out Standard-Output) (items (List I64))) (→ I64)
+(define (total (out Standard-Output) (items (List I64))) (→ I64) (! IO Suspend)
   (fold-left (lambda (sum n) (+ sum (checked out n))) 0 items))
 
-(define (report (out Standard-Output) (result (Result I64 String))) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (result (Result I64 String)))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (match result
     ((Ok value) (write-line out (repr value)))
     ((Err why) (write-line out (string-append "failed: " why)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (report out (attempt (lambda () (total out (list 1 2 3))))))
                 (_ (report out (attempt (lambda () (total out (list 1 -2 3))))))
                 ;; ANCHOR: again

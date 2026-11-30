@@ -34,7 +34,7 @@
   (Done ((what String))))
 
 (type (Command M)
-      (Fn → M))
+      (Fn → M ! IO Suspend))
 
 (define (update (dom Memory-Dom) (model Model) (message Msg)) (→ (Pair Model (List (Command Msg))))
   (match message
@@ -51,7 +51,7 @@
 (define (logged (model Model) (what String)) (→ Model)
   (Model-log-set model (append (● model log) (list what))))
 
-(define (indent (dom Memory-Dom)) (→ Msg)
+(define (indent (dom Memory-Dom)) (→ Msg) (! IO)
   (match (element-by-id dom "text")
     ((Some node)
      (let ((took (insert-text dom node 0 0 "  ")))
@@ -67,7 +67,7 @@
                             (repr (● (measure dom node) line-height))))))
     ((None) (Done "no field"))))
 
-(define (late (dom Memory-Dom)) (→ Msg)
+(define (late (dom Memory-Dom)) (→ Msg) (! IO Suspend)
   (match (element-by-id dom "text")
     ((Some node)
      (yield)
@@ -79,10 +79,10 @@
                             (repr (string-length (string-property dom node "value")))))))
     ((None) (Done "no field"))))
 
-(define (ask (dom Memory-Dom)) (→ Msg)
+(define (ask (dom Memory-Dom)) (→ Msg) (! IO)
   (if (confirm dom "Hide the field?") (Hide) (Done "kept")))
 
-(define (missing (dom Memory-Dom)) (→ Msg)
+(define (missing (dom Memory-Dom)) (→ Msg) (! IO)
   (match (element-by-id dom "text")
     ((Some node) (Done "still there"))
     ((None) (Done "field gone"))))

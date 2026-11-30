@@ -45,7 +45,9 @@
                (direction toward)
                (irradiance (v3 0.0 0.0 0.0))
                (disc 1.0)))))
-    (define (frame (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (f api:Renderer-Frame)) (→ Bytes)
+    (define (frame (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (f api:Renderer-Frame))
+      (→ Bytes)
+      (! IO Suspend)
       (api:render! r f)
       (read-linear gpu (api:renderer-forward r)))
     (define (value (bytes Bytes) (x I64) (channel I64)) (→ F64)
@@ -75,7 +77,7 @@
            ((Some c) c)
            ((None) (panic "the sun casts no shadow"))))
         ((None) (panic "the renderer has no sun"))))
-    (define (cutout-depths (gpu Host-Gpu) (r (api:Renderer Host-Gpu))) (→ Unit)
+    (define (cutout-depths (gpu Host-Gpu) (r (api:Renderer Host-Gpu))) (→ Unit) (! IO Suspend)
       (let* ((cam (camera 8.0))
              (depth (read-plane gpu (● (api:renderer-forward r) target depth) 96 32 4))
              (cascades (sun-cascades r))
@@ -94,7 +96,7 @@
                        (r (api:Renderer Host-Gpu))
                        (parts (List I64))
                        (ambient Bytes))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (check (> (- (value ambient 88 0) (value ambient 72 0)) 0.80)
              "red ORM channel modulates ambient")
       (let* ((lit (api:Renderer-Frame-shining-set
@@ -110,7 +112,7 @@
         (check (and (> dark 0.40) (< (abs (- dark open)) 0.04)) "AO leaves direct light intact")))
     ;; The output is scaled and swizzled by the compositor. A raw byte copy
     ;; between this RGBA16F source and BGRA8 destination would be invalid.
-    (define (composition (gpu Host-Gpu)) (→ Unit)
+    (define (composition (gpu Host-Gpu)) (→ Unit) (! IO Suspend)
       (let* ((input (make-plane gpu
                                 "test/float"
                                 1
@@ -141,7 +143,7 @@
     (define (translated (x F32) (y F32) (z F32)) (→ Mat4x4f)
       (new Mat4x4f (x (● unit-matrix x)) (y (● unit-matrix y))
            (z (● unit-matrix z)) (w (v4 x y z 1.0))))
-    (define (check-scene-graph (g Gltf)) (→ Unit)
+    (define (check-scene-graph (g Gltf)) (→ Unit) (! IO Suspend)
       (let* ((child (Model-Node "box.gltf"))
              (root (Group-Node (translated 4.0 0.0 0.0)
                                (list child (Group-Node (translated 0.0 3.0 0.0) (list child)))))
@@ -158,7 +160,9 @@
               (< (abs (- (- (list-ref (● b second) 1) (list-ref (● a second) 1)) 3.0)) 0.001))
          "recorded group hierarchy composes transforms and shares model buffers")))
     ;; The shells placed apart by their bones: the blue one comes nearer.
-    (define (moving-painter (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (parts (List I64))) (→ Unit)
+    (define (moving-painter (gpu Host-Gpu) (r (api:Renderer Host-Gpu)) (parts (List I64)))
+      (→ Unit)
+      (! IO Suspend)
       (painter (frame gpu r (seen 8.0 "flat" (still parts)))
                (frame gpu r (seen 8.0 "flat"
                                   (drawn parts (list unit-matrix unit-matrix unit-matrix
@@ -168,7 +172,7 @@
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
     (define (parts-renderer (gpu Host-Gpu) (recording (Option api:Recording)) (g Gltf))
-      (→ (api:Renderer Host-Gpu))
+      (→ (api:Renderer Host-Gpu)) (! IO Suspend)
       (let* ((r (api:make-renderer gpu recording))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (api:create-gltf-palette! r g none (None))))
@@ -186,7 +190,7 @@
     ;; A frame without the opaque and masked parts shows the blended box
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
-    (define (selected-parts (gpu Host-Gpu) (g Gltf)) (→ Unit)
+    (define (selected-parts (gpu Host-Gpu) (g Gltf)) (→ Unit) (! IO Suspend)
       (let* ((trace (byte-writer))
              (r (parts-renderer gpu (Some (api:recording-to trace)) g))
              (parts (iota (length (● g placed))))
@@ -206,7 +210,9 @@
           (coverage (read-linear gpu (api:renderer-forward replay)))
           (cutout-depths gpu replay)
           (api:release-renderer! replay))))
-    (define (forward-material-check (gpu Host-Gpu) (resources Host-Resources)) (→ String)
+    (define (forward-material-check (gpu Host-Gpu) (resources Host-Resources))
+      (→ String)
+      (! IO Suspend)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
              (r (parts-renderer gpu (None) model))
              (parts (iota (length (● model placed))))

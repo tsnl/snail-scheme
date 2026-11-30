@@ -11,10 +11,10 @@
  (prefix (snail shell graphics renderer) api:))
 
 (define (shape (r (api:Renderer Recorded-Gpu)) (name String) (s Mesh))
-  (→ (api:Handle api:Mesh-Resource))
+  (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
   (api:create-gltf-mesh! r name (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))
 
-(define (drawn (r (api:Renderer Recorded-Gpu))) (→ Unit)
+(define (drawn (r (api:Renderer Recorded-Gpu))) (→ Unit) (! IO Suspend)
   (api:render! r (api:renderer-frame (camera-3d (new Vec3f (x 0.0) (y 5.0) (z 0.0))
                                                 (new Vec3f (x 0.0) (y 0.0) (z 0.0))
                                                 (Parallel 2.0)
@@ -26,7 +26,7 @@
                                              (frames (list 0))))))
   (unit))
 
-(define (swapped (gpu Recorded-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (swapped (gpu Recorded-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((r (api:make-renderer gpu (None)))
          (box (shape r "shape" (Box))))
     (api:create-sky! r "sky" furnace-bytes)
@@ -48,6 +48,6 @@
         (api:release-renderer! r)
         (write-line out "the renderer's release disposed of the tile and the sky")))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (with-recorded-gpu (lambda (gpu) (swapped gpu out)))
   (Ok (unit)))

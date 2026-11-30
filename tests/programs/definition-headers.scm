@@ -39,7 +39,7 @@
   (→ I64)
   42)
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (i64->string (twice 21))))
                 (_ (write-line out (i64->string (length (ann (empty) (List I64))))))
                 (_ (write-line out (i64->string (apply-one (lambda (value) (+ value 1)) 41))))

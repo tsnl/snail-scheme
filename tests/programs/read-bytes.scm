@@ -3,7 +3,7 @@
  (snail core base)
  (snail core io))
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define image
     (expect-file (read-binary-file fs "tests/programs/data/pixel.png" any-length)
                  "tests/programs/data/pixel.png"))

@@ -7,7 +7,7 @@
  (only (snail shell tensor) Float param scalar)
  (snail shell tensor lower))
 
-(define (main) (→ Unit)
+(define (main) (→ Unit) (! IO Suspend)
   (with-recorded-gpu
    (lambda (gpu)
      (lower gpu "large" (list (* (param "x" (list 40000000) (Float)) (scalar 2.0))) (Nil))

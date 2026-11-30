@@ -71,7 +71,7 @@ try {
   await write('src/assets/art/hero.bin', hero);
   await write('src/assets/art/villain.bin', villain);
   await write('main.scm', `(import (snail core base) (snail core io) (snail shell resource) (assets sprites))
-(define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-join (map (lambda (byte) (repr (u8->i32 byte))) (array->list (read-resource resources (hero)))) ",")))\n`);
   const tile = Buffer.from([1, 8, 3]);
   await write('main.resources/maps/tile.bin', tile);
@@ -155,7 +155,7 @@ try {
   await write('main.resources/exact.bin', large.subarray(0, blobPartSize));
   await write('main.resources/empty.bin', Buffer.alloc(0));
   await write('main.scm', `(import (snail core base) (snail core io) (snail shell resource))
-    (define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error))
+    (define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (let ((b (read-resource resources (link-file "main.resources/large.bin"))))
         (write-line out (string-join (list (repr (array-length b))
           (repr (u8->i32 (array-ref b ${blobPartSize - 1}))) (repr (u8->i32 (array-ref b ${blobPartSize})))

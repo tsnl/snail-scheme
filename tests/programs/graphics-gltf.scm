@@ -79,7 +79,7 @@
 (define (numbers (values (List F64))) (→ String)
   (string-join (map (lambda (value) (repr (/ (round (* value 1000.0)) 1000.0))) values) " "))
 
-(define (read (file Bytes)) (→ (Result Gltf String))
+(define (read (file Bytes)) (→ (Result Gltf String)) (! IO Suspend)
   (attempt-reading (lambda () (read-gltf file "models/x/"))))
 
 (define (buffers (gltf Gltf)) (→ String)
@@ -92,7 +92,7 @@
                     (● gltf buffers))
                ", "))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (match (read (string->utf8 scene))
                      ((Ok gltf) (unless (let ((m (list-ref (● gltf materials) 0)))
                                           (and (= (● m subsurface) 0.75)

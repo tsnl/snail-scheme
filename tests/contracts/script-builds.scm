@@ -12,7 +12,7 @@
 (define source
   (→ String)
   (string-append "(import (snail core base) (snail core io) (greeting))\n"
-                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-string out (greeting)))\n"))
+                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend) (write-string out (greeting)))\n"))
 
 (record Project
   ((c Context)
@@ -24,20 +24,20 @@
 (define (public (p Project) (name String)) (→ String)
   (in p (string-append "page/public/" name)))
 
-(define (build (p Project) (target String) (file String)) (→ Ran)
+(define (build (p Project) (target String) (file String)) (→ Ran) (! IO Suspend)
   (snail (● p c) (list "build" "--target" target file) (● p root)))
 
-(define (page (p Project)) (→ Ran)
+(define (page (p Project)) (→ Ran) (! IO Suspend)
   (build p "browser" "page/main.scm"))
 
-(define (page-output (p Project)) (→ String)
+(define (page-output (p Project)) (→ String) (! IO Suspend)
   (resolved (● p c) (in p "build/page/main")))
 
 ;; The chosen build mode reaches imported libraries.
-(define (modes (p Project)) (→ Unit)
+(define (modes (p Project)) (→ Unit) (! IO Suspend)
   (put! (● p c) (in p "mode.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell build-mode))\n"
-                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (repr debug-build?)))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend) (write-line out (repr debug-build?)))"))
   (for-each (lambda (mode)
               (let ((ran (snail (● p c)
                                 (append (Cons "run" (● mode first))
@@ -48,7 +48,7 @@
             (list (Pair (Nil) "#t")
                   (Pair (list "--release") "#f"))))
 
-(define (lay-out! (p Project)) (→ Unit)
+(define (lay-out! (p Project)) (→ Unit) (! IO Suspend)
   (let ((c (● p c)))
     (put! c (in p "src/greeting.sld")
           (string-append "(define-library (greeting) (export greeting) (import (snail core base)) "
@@ -61,7 +61,7 @@
       (expect-file (write-binary-file (● c fs) file #u8(0 255 127)) file))
     (put! c (public p "obsolete.txt") "first generation")))
 
-(define (scripts (p Project)) (→ Unit)
+(define (scripts (p Project)) (→ Unit) (! IO Suspend)
   (let ((c (● p c)))
     (expect-text (first-line (● (succeeded (build p "node" "cli.scm") "cli build") stdout))
                  (in p "build/cli")
@@ -72,7 +72,7 @@
                     stdout)
                  "hello project" "the workspace src/ reaches the compiler")))
 
-(define (first-page (p Project)) (→ String)
+(define (first-page (p Project)) (→ String) (! IO Suspend)
   (let ((c (● p c)))
     (succeeded (page p) "page build")
     (let ((first (page-output p)))
@@ -106,7 +106,7 @@
                    "the page holds the browser host")
       first)))
 
-(define (second-page (p Project) (first String)) (→ String)
+(define (second-page (p Project) (first String)) (→ String) (! IO Suspend)
   (let* ((c (● p c))
          (custom
           "{\"id\":\"/custom-project-app\",\"name\":\"My application\",\"start_url\":\"./\",\"display\":\"fullscreen\"}"))
@@ -124,10 +124,10 @@
       second)))
 
 ;; Each refused build leaves the published generation as it was.
-(define (refusals (p Project) (second String)) (→ Unit)
+(define (refusals (p Project) (second String)) (→ Unit) (! IO Suspend)
   (let* ((c (● p c))
          (unchanged (lambda ((what String))
-                      (→ Unit)
+                      (→ Unit) (! IO Suspend)
                       (expect-text (page-output p) second what))))
     (put! c (in p "page/main.scm") "(import (snail core base)) (missing-function)")
     (expect (not (= (● (page p) status) 0)) "a broken page does not build")
@@ -153,7 +153,7 @@
         (failed-with ran "cannot read directory" "an unreadable public directory")
         (unchanged "an unreadable public directory is not silently omitted")))))
 
-(define (occupied (p Project)) (→ Unit)
+(define (occupied (p Project)) (→ Unit) (! IO Suspend)
   (let ((c (● p c)))
     (put! c (in p "build/occupied/keep.txt") "unmanaged")
     (failed-with (build p "node" "occupied.scm") "unmanaged build output" "an occupied output")
@@ -166,7 +166,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((c (context arguments fs processes environment))
          (p (new Project (c c) (root (scratch c "workspace")))))
     (directories! c (in p "src"))

@@ -27,7 +27,9 @@
     ((Lost) "lost")
     ((Resigned) "resigned")))
 
-(define (report (out Standard-Output) (name String) (world World)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (name String) (world World))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (string-append name
                                  ": tick "
                                  (repr (● world tick))
@@ -111,7 +113,9 @@
        ((None) "nothing")))
     ((None) "gone")))
 
-(define (watch (out Standard-Output) (world World) (ticks I64)) (→ (Result Unit Io-Error))
+(define (watch (out Standard-Output) (world World) (ticks I64))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (if (> ticks 0) (let ((next (advance world)))
                     (result-let* ((_ (result-for-each (lambda (shot)
                                                         (write-line out (string-append "tick "
@@ -152,7 +156,7 @@
                     (string-append "aims at " (repr (● cell x)) "," (repr (● cell y))))
                    ((None) "has not fired"))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define lost (run (started (new-world 1)) 6000))
   (define defended (defend (started (new-world 1)) 1000))
   (result-let* ((_ (write-line out

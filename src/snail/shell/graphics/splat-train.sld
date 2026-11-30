@@ -1236,7 +1236,7 @@
                              (width I64)
                              (height I64)
                              (entries I64))
-      (→ Splat-View) (∀ (G)) (⊨ (Gpu G))
+      (→ Splat-View) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (let* ((p (viewed-params splats))
              (sensor (new Sensor (width width) (height height) (capacity entries)))
              (drawn (render (viewed-cloud p) (camera-param) sensor (Viewing)))
@@ -1251,7 +1251,7 @@
                         (sensor Sensor)
                         (module Gpu-Shader-Module)
                         (pipeline Gpu-Render-Pipeline))
-      (→ Splat-View) (∀ (G)) (⊨ (Gpu G))
+      (→ Splat-View) (! IO) (∀ (G)) (⊨ (Gpu G))
       (new Splat-View
         (program program)
         (width (● sensor width))
@@ -1268,7 +1268,7 @@
                                                                          0
                                                                          0))))))))
 
-    (define (present-module-of (gpu G) (width I64)) (→ Gpu-Shader-Module) (∀ (G)) (⊨ (Gpu G))
+    (define (present-module-of (gpu G) (width I64)) (→ Gpu-Shader-Module) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-shader-module gpu
                             (new Shader-Module-Descriptor
                               (label "splat/present")
@@ -1278,7 +1278,7 @@
                                                    splat-present-shader)))))
 
     (define (present-pipeline-of (gpu G) (module Gpu-Shader-Module) (format Texture-Format))
-      (→ Gpu-Render-Pipeline) (∀ (G)) (⊨ (Gpu G))
+      (→ Gpu-Render-Pipeline) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-render-pipeline gpu
                               (new Render-Pipeline-Descriptor
                                 (label "splat/present")
@@ -1299,26 +1299,26 @@
 
     ;; The camera the next frame is seen from.
     (define (write-view-camera (gpu G) (view Splat-View) (camera Splat-Camera))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (write-param gpu (● view program) "camera" (pack (shape) (colmap-camera camera))))
 
     ;; Projecting, binning and blending, into the caller's compute pass.
     (define (encode-splat-view (gpu G) (pass Gpu-Compute-Pass) (view Splat-View))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (encode-steps gpu pass (● view program)))
 
     ;; How many tile entries the last frame's binning asked for, which past
     ;; the view's room for them dropped the rest.
-    (define (view-entries (gpu G) (view Splat-View)) (→ I64) (∀ (G)) (⊨ (Gpu G))
+    (define (view-entries (gpu G) (view Splat-View)) (→ I64) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
       (f64->i64 (array-ref (bytes->values (read-sink gpu (● view program) 1) (Float)) 0)))
 
     ;; The image blended, covering the caller's render pass's target.
     (define (present-splat-view (gpu G) (pass Gpu-Render-Pass) (view Splat-View))
-      (→ Unit)
+      (→ Unit) (! IO)
       (∀ (G))
       (⊨ (Gpu G))
       (set-pipeline gpu pass (● view present-pipeline))
@@ -1326,7 +1326,7 @@
       (draw gpu pass 3 1 0 0))
 
     ;; What the view made goes at the next submit; the splats' buffers stay.
-    (define (release-splat-view (gpu G) (view Splat-View)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
+    (define (release-splat-view (gpu G) (view Splat-View)) (→ Unit) (! IO) (∀ (G)) (⊨ (Gpu G))
       (release-program gpu (● view program))
       (for-each (lambda (object) (destroy gpu object))
                 (list (Bind-Group-Object (● view present-group))

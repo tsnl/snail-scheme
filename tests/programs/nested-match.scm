@@ -27,7 +27,7 @@
     (#t "yes")
     (#f "no")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (text)
                                       (write-line out text)) (list (describe (None))
                                                                    (describe (Some (None)))

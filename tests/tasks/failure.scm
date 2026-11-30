@@ -5,5 +5,5 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch (lambda () (panic "child failed")))
-  (dispatch (lambda () (yield) (write-line out "survived")))
+  (dispatch (lambda () (yield) (ok-or-panic (write-line out "survived"))))
   (Ok (unit)))

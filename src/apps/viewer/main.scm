@@ -120,11 +120,11 @@
                    (events Host-Events)
                    (fetch Page-Fetch)
                    (out Standard-Output)
-                   (save (Fn Settings → Unit))
+                   (save (Fn Settings → Unit ! IO Suspend))
                    (view (Option View))
                    (fly Fly)
                    (settings Settings))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let loop ((view view) (fly fly) (settings settings) (timing (Pair 0 0)))
     (match (next-event events)
       ((Frame-Event elapsed)
@@ -182,7 +182,7 @@
                (view View)
                (fly Fly)
                (settings Settings))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let* ((surface (current-texture gpu)) (w (● surface width)) (h (● surface height))
          (frame (api:renderer-frame (fly-camera fly (/ (i32->f64 w) (i32->f64 h))) w h
                                     (i64->i32 (● settings samples))
@@ -198,7 +198,9 @@
                           (● view cascade))
                          surface)))
 
-(define (timed (out Standard-Output) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
+(define (timed (out Standard-Output) (timing (Pair I32 I32)) (elapsed I32))
+  (→ (Pair I32 I32))
+  (! IO Suspend)
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
     (if (< total 2000)
         (Pair frames total)
@@ -223,7 +225,7 @@
                 (fly Fly)
                 (files (List Chosen))
                 (eye (Option (List F64))))
-  (→ (Pair (Option View) Fly))
+  (→ (Pair (Option View) Fly)) (! IO Suspend)
   (set-text dom (document-root dom) "Loading…")
   (match (attempt-reading (lambda () (chosen r fetch out view files)))
     ((Ok replacing)
@@ -251,7 +253,7 @@
                   (view (Option View))
                   (mesh (Option (api:Handle api:Mesh-Resource)))
                   (lighting (Option Lighting)))
-  (→ View)
+  (→ View) (! IO Suspend)
   (match view
     ((Some old)
      (match mesh ((Some _) (api:dispose! r (● old mesh))) ((None) (unit)))
@@ -269,7 +271,7 @@
        ((None) (panic "a light with no view to light"))))))
 
 ;; The high sun's sky and key light.
-(define (daylit (r (api:Renderer Host-Gpu))) (→ Lighting)
+(define (daylit (r (api:Renderer Host-Gpu))) (→ Lighting) (! IO Suspend)
   (let ((d (daylight 1)))
     (new Lighting
       (sky (api:create-sky! r "sky" (daylight-bytes 1)))
@@ -281,7 +283,7 @@
   (match view ((Some v) (string-append what " " (repr (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
-(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit)
+(define (say (dom Page-Dom) (out Standard-Output) (message String)) (→ Unit) (! IO Suspend)
   (set-text dom (document-root dom) message)
   (ok-or-panic (write-line out message)))
 
@@ -295,7 +297,7 @@
                 (out Standard-Output)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting)))
+  (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting))) (! IO Suspend)
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -307,6 +309,7 @@
                           (lambda (path)
                             (loaded-scene r (fresh view "scene") out (lambda ((paths (List String)))
                                                                        (→ (List Bytes))
+                                                                       (! IO Suspend)
                                                                        (read fetch
                                                                              files
                                                                              path
@@ -316,14 +319,14 @@
 
 ;; The bytes of the paths that the file at `top` names, fetched together.
 (define (read (fetch Page-Fetch) (files (List Chosen)) (top String) (paths (List String)))
-  (→ (List Bytes))
+  (→ (List Bytes)) (! IO Suspend)
   (fetched fetch (map (lambda (path) (address-of files top path)) paths)))
 
 ;; Where a path that the file at `top` names is fetched from: a file
 ;; chosen, at its address; or, when `top` is a link, the path itself,
 ;; since a scene at an address names its files relative to it. A scene
 ;; among the user's files reads nothing they did not choose.
-(define (address-of (files (List Chosen)) (top String) (path String)) (→ String)
+(define (address-of (files (List Chosen)) (top String) (path String)) (→ String) (! Suspend)
   (match (find (lambda (file) (= (● file path) path)) files)
     ((Some file) (● file address))
     ((None)
@@ -333,7 +336,7 @@
          (unreadable (string-append path " is not among the files chosen"))))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes))
+(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes)) (! IO Suspend)
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)
@@ -346,19 +349,22 @@
     ((None) #t)))
 
 ;; `f` of what an option holds.
-(define (within (option (Option A)) (f (Fn A → B))) (→ (Option B)) (∀ (A B))
+(define (within (option (Option A)) (f (Fn A → B ! IO Suspend)))
+  (→ (Option B))
+  (! IO Suspend)
+  (∀ (A B))
   (match option
     ((Some value) (Some (f value)))
     ((None) (None))))
 
 ;; An HDR file read, which a file that is not one refuses.
-(define (radiance (name String) (bytes Bytes)) (→ Hdr)
+(define (radiance (name String) (bytes Bytes)) (→ Hdr) (! Suspend)
   (match (read-hdr bytes)
     ((Ok hdr) hdr)
     ((Err why) (unreadable (string-append name ": " why)))))
 
 ;; A panorama's light, which has no key light of its own.
-(define (hdr-light (r (api:Renderer Host-Gpu)) (name String) (hdr Hdr)) (→ Lighting)
+(define (hdr-light (r (api:Renderer Host-Gpu)) (name String) (hdr Hdr)) (→ Lighting) (! IO Suspend)
   (new Lighting
     (sky (api:create-sky! r name (hdr-bytes hdr)))
     (key (new api:Shining (light "sun") (direction (v3 0.0 1.0 0.0)) (irradiance (v3 0.0 0.0 0.0))
@@ -392,8 +398,8 @@
 
 ;; A scene, and a line saying how large it is.
 (define (loaded-scene (r (api:Renderer Host-Gpu)) (name String) (out Standard-Output)
-                      (read (Fn (List String) → (List Bytes))) (path String))
-  (→ (api:Handle api:Mesh-Resource))
+                      (read (Fn (List String) → (List Bytes) ! IO Suspend)) (path String))
+  (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
   (let* ((h (api:create-scene-mesh! r name read (Model-Node path)))
          (n (api:mesh-counts h))
          (bounds (api:mesh-bounds h)))
@@ -417,14 +423,14 @@
               (events Host-Events)
               (storage Host-Storage)
               (out Standard-Output))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (run-page events
             storage
             (lambda () first-settings)
             saved
             restored
-            (lambda ((settings Settings) (save (Fn Settings → Unit)))
-              (→ Unit)
+            (lambda ((settings Settings) (save (Fn Settings → Unit ! IO Suspend)))
+              (→ Unit) (! IO Suspend)
               (viewed gpu dom fetch picker events out settings save))))
 
 ;; The page from its query's files, or from nothing, with the settings it
@@ -436,8 +442,8 @@
                 (events Host-Events)
                 (out Standard-Output)
                 (settings Settings)
-                (save (Fn Settings → Unit)))
-  (→ Unit)
+                (save (Fn Settings → Unit ! IO Suspend)))
+  (→ Unit) (! IO Suspend)
   (let* ((r (api:make-renderer gpu (page-recording fetch picker)))
          (_ (api:create-directional-light! r "sun" (Some 1024)))
          (outside (fly-over (list -1.0 -1.0 -1.0) (list 1.0 1.0 1.0)))

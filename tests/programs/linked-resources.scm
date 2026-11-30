@@ -25,13 +25,13 @@
   (define (read-static-file (store Logged-Store)
                             (catalog String)
                             (file Static-File)
-                            (progress (Fn I64 → Unit)))
-    (→ (Result Static-Body String))
+                            (progress (Fn I64 → Unit ! IO Suspend)))
+    (→ (Result Static-Body String)) (! IO Suspend)
     (ok-or-panic (write-line (● store out) (string-append "read " (● file name))))
     (progress 1)
     (Ok (new Static-Body (bytes (make-array 2 (i32->u8 7))) (cached #f)))))
 
-(define (alias-progress (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (alias-progress (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((file (lambda (name) (new Static-File (name name) (digest (make-string 64 #\a)) (size 2))))
          (store (Logged-Store out)))
     (match (acquire-files store "resources.json" (list (file "first") (file "alias"))
@@ -41,7 +41,9 @@
       ((Err why) (panic why) (Ok (unit)))
       ((Ok files) (write-line out (string-append (repr (table-count files)) " names"))))))
 
-(define (serve-parts (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (serve-parts (resources Host-Resources) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let* ((digest (make-string 64 #\a))
          (tail (list "aa" digest))
          (old (append (list "store" "chunks") tail))
@@ -60,7 +62,9 @@
                          ((None) (write-line out "no part"))))
                      paths)))
 
-(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (bytes)
                                       (write-line out (string-append (repr (array-length bytes))
                                                                      " bytes, starting "

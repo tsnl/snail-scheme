@@ -32,7 +32,7 @@
 (define (sum (v (Vec3 I64))) (→ I64)
   (+ (● v x) (+ (● v y) (● v z))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (area (Circle 2))))
                 (_ (newline out))
                 (_ (write out (area (Rectangle 3 4))))

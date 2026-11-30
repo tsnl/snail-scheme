@@ -117,12 +117,14 @@
 
     ;; Writes every byte, or fails.
     (typeclass (Write-Port P)
-      (declare (write-all (port P) (bytes Bytes)) (→ (Result Unit Io-Error))))
+      (declare (write-all (port P) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)))
 
     ;; The next bytes, at most `maximum` and at least one, or None at the
     ;; end of the input.
     (typeclass (Read-Port P)
-      (declare (read-some (port P) (maximum I64)) (→ (Result (Option Bytes) Io-Error))))
+      (declare (read-some (port P) (maximum I64))
+        (→ (Result (Option Bytes) Io-Error))
+        (! IO Suspend)))
 
     ;; ---- The host's streams ----
 
@@ -136,50 +138,58 @@
     ;; before anything else asks it: the host copies it into the runtime's
     ;; reply, and the bytes are read from there.
 
-    (extern host-start-open "snail.core.streams" "start-open" (Fn I64 I32 Bytes → Unit))
-    (extern host-start-read "snail.core.streams" "start-read" (Fn I64 I32 I32 → Unit))
-    (extern host-start-write "snail.core.streams" "start-write" (Fn I64 I32 Bytes → Unit))
-    (extern host-start-close "snail.core.streams" "start-close" (Fn I64 I32 → Unit))
-    (extern host-start-read-file "snail.core.streams" "start-read-file" (Fn I64 I32 Bytes → Unit))
-    (extern host-start-write-file "snail.core.streams" "start-write-file" (Fn I64 Bytes → Unit))
-    (extern host-finish "snail.core.streams" "finish" (Fn I64 → I32))
-    (extern host-held-length "snail.core.streams" "held-length" (Fn → I32))
-    (extern host-held-copy "snail.core.streams" "held-copy" (Fn I32 → Unit))
-    (extern support-reply-reserve "snail.core.support" "snail:io/reply-reserve" (Fn I32 → I32))
+    (extern host-start-open "snail.core.streams" "start-open" (Fn I64 I32 Bytes → Unit ! IO))
+    (extern host-start-read "snail.core.streams" "start-read" (Fn I64 I32 I32 → Unit ! IO))
+    (extern host-start-write "snail.core.streams" "start-write" (Fn I64 I32 Bytes → Unit ! IO))
+    (extern host-start-close "snail.core.streams" "start-close" (Fn I64 I32 → Unit ! IO))
+    (extern host-start-read-file
+            "snail.core.streams"
+            "start-read-file"
+            (Fn I64 I32 Bytes → Unit ! IO))
+    (extern host-start-write-file
+            "snail.core.streams"
+            "start-write-file"
+            (Fn I64 Bytes → Unit ! IO))
+    (extern host-finish "snail.core.streams" "finish" (Fn I64 → I32 ! IO))
+    (extern host-held-length "snail.core.streams" "held-length" (Fn → I32 ! IO))
+    (extern host-held-copy "snail.core.streams" "held-copy" (Fn I32 → Unit ! IO))
+    (extern support-reply-reserve "snail.core.support" "snail:io/reply-reserve" (Fn I32 → I32 ! IO))
 
-    (define (stream-answer (start (Fn I64 → Unit))) (→ (Result I32 Io-Error))
+    (define (stream-answer (start (Fn I64 → Unit ! IO))) (→ (Result I32 Io-Error)) (! IO Suspend)
       (let ((answer (through-host start host-finish)))
         (if (< answer 0)
             (Err (held-error))
             (Ok answer))))
 
-    (define (held-error) (→ Io-Error)
+    (define (held-error) (→ Io-Error) (! IO)
       (let* ((text (host-text (held-reply) reply-byte-at))
              (end (match (string-index text #\null) ((Some at) at) ((None) 0))))
         (new Io-Error
           (code (substring text 0 end))
           (message (substring text (min (+ end 1) (string-length text)) (string-length text))))))
 
-    (define (held-reply) (→ I32)
+    (define (held-reply) (→ I32) (! IO)
       (let ((count (host-held-length)))
         (host-held-copy (support-reply-reserve count))
         count))
 
-    (define (reply-byte-at (index I64)) (→ U8)
+    (define (reply-byte-at (index I64)) (→ U8) (! IO)
       (support-reply-byte (i64->i32 index)))
 
-    (define (held-bytes) (→ Bytes)
+    (define (held-bytes) (→ Bytes) (! IO)
       (array-generate (i32->i64 (held-reply)) reply-byte-at))
 
     ;; A read asks for at most a mebibyte, which the host holds at once.
-    (define (stream-read (stream I32) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+    (define (stream-read (stream I32) (maximum I64))
+      (→ (Result (Option Bytes) Io-Error))
+      (! IO Suspend)
       (let ((count (i64->i32 (min (max maximum 1) 1048576))))
         (match (stream-answer (lambda (ticket) (host-start-read ticket stream count)))
           ((Ok 0) (Ok (None)))
           ((Ok _) (Ok (Some (held-bytes))))
           ((Err error) (Err error)))))
 
-    (define (stream-write (stream I32) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (define (stream-write (stream I32) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (stream-done (stream-answer (lambda (ticket) (host-start-write ticket stream bytes)))))
 
     (define (stream-done (answer (Result I32 Io-Error))) (→ (Result Unit Io-Error))
@@ -188,10 +198,10 @@
         ((Err error) (Err error))))
 
     ;; A mode of 0 opens a file to read, and 1 makes it empty to write.
-    (define (stream-open (mode I32) (path String)) (→ (Result I32 Io-Error))
+    (define (stream-open (mode I32) (path String)) (→ (Result I32 Io-Error)) (! IO Suspend)
       (stream-answer (lambda (ticket) (host-start-open ticket mode (string->utf8 path)))))
 
-    (define (stream-close (stream I32)) (→ (Result Unit Io-Error))
+    (define (stream-close (stream I32)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (stream-done (stream-answer (lambda (ticket) (host-start-close ticket stream)))))
 
     ;; A whole file is one operation: the host opens, reads or writes, and
@@ -200,13 +210,15 @@
     ;; path and bytes as one, the path's UTF-8 and a NUL, which no path
     ;; holds, before the bytes.
 
-    (define (stream-read-file (path String) (limit I32)) (→ (Result Bytes Io-Error))
+    (define (stream-read-file (path String) (limit I32)) (→ (Result Bytes Io-Error)) (! IO Suspend)
       (match (stream-answer (lambda (ticket)
                               (host-start-read-file ticket limit (string->utf8 path))))
         ((Ok _) (Ok (held-bytes)))
         ((Err error) (Err error))))
 
-    (define (stream-write-file (path String) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (define (stream-write-file (path String) (bytes Bytes))
+      (→ (Result Unit Io-Error))
+      (! IO Suspend)
       (let ((request (array-append (array-append (string->utf8 path) #u8(0)) bytes)))
         (stream-done (stream-answer (lambda (ticket) (host-start-write-file ticket request))))))
 
@@ -234,15 +246,21 @@
       (The-Standard-Input))
 
     (instance (Write-Port Standard-Output)
-      (define (write-all (port Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Standard-Output) (bytes Bytes))
+        (→ (Result Unit Io-Error))
+        (! IO Suspend)
         (stream-write 1 bytes)))
 
     (instance (Write-Port Standard-Error)
-      (define (write-all (port Standard-Error) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Standard-Error) (bytes Bytes))
+        (→ (Result Unit Io-Error))
+        (! IO Suspend)
         (stream-write 2 bytes)))
 
     (instance (Read-Port Standard-Input)
-      (define (read-some (port Standard-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+      (define (read-some (port Standard-Input) (maximum I64))
+        (→ (Result (Option Bytes) Io-Error))
+        (! IO Suspend)
         (stream-read 0 maximum)))
 
     ;; ---- Ports in memory ----
@@ -287,22 +305,22 @@
 
     ;; ---- Text output ----
 
-    (define (write-string (out P) (text String)) (→ (Result Unit Io-Error))
+    (define (write-string (out P) (text String)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-all out (string->utf8 text)))
 
-    (define (newline (out P)) (→ (Result Unit Io-Error))
+    (define (newline (out P)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-string out "\n"))
 
-    (define (write-line (out P) (text String)) (→ (Result Unit Io-Error))
+    (define (write-line (out P) (text String)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-string out (string-append text "\n")))
 
-    (define (write (out P) (value T)) (→ (Result Unit Io-Error))
+    (define (write (out P) (value T)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P T))
       (⊨ (Write-Port P) (Repr T))
       (write-string out (repr value)))
@@ -321,7 +339,9 @@
 
     ;; The next line without its newline, or None at the end of the input.
     ;; A last line needs no newline.
-    (define (read-line! (reader (Buffered-Reader P))) (→ (Result (Option String) Io-Error))
+    (define (read-line! (reader (Buffered-Reader P)))
+      (→ (Result (Option String) Io-Error))
+      (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (let ((pending (● reader pending)))
@@ -351,7 +371,9 @@
         ((Err _) (Err (new Io-Error (code "EILSEQ") (message "a line is not UTF-8"))))))
 
     ;; The next `count` bytes, or fewer at the end of the input.
-    (define (read-exactly! (reader (Buffered-Reader P)) (count I64)) (→ (Result Bytes Io-Error))
+    (define (read-exactly! (reader (Buffered-Reader P)) (count I64))
+      (→ (Result Bytes Io-Error))
+      (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (let ((pending (● reader pending)))
@@ -367,7 +389,7 @@
               ((Ok (None)) (set! (● reader pending) (array)) (Ok pending))))))
 
     ;; Every byte to the end of the input.
-    (define (read-all (in P)) (→ (Result Bytes Io-Error))
+    (define (read-all (in P)) (→ (Result Bytes Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (let loop ((chunks (Nil)))
@@ -397,60 +419,60 @@
     (extern support-path-exists
             "snail.core.support"
             "snail:io/file-exists"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-make-directory
             "snail.core.support"
             "snail:io/make-directory"
-            (Fn String → I32))
-    (extern support-path-rename "snail.core.support" "snail:io/rename" (Fn String → I32))
+            (Fn String → I32 ! IO))
+    (extern support-path-rename "snail.core.support" "snail:io/rename" (Fn String → I32 ! IO))
     (extern support-path-remove-file
             "snail.core.support"
             "snail:io/remove-file"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-remove-directory
             "snail.core.support"
             "snail:io/remove-directory"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-list
             "snail.core.support"
             "snail:io/list-directory"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-status
             "snail.core.support"
             "snail:io/file-status"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-followed-status
             "snail.core.support"
             "snail:io/followed-status"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-make-link
             "snail.core.support"
             "snail:io/make-symbolic-link"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-read-link
             "snail.core.support"
             "snail:io/read-symbolic-link"
-            (Fn String → I32))
+            (Fn String → I32 ! IO))
     (extern support-path-hard-link
             "snail.core.support"
             "snail:io/make-hard-link"
-            (Fn String → I32))
-    (extern support-reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8))
-    (extern support-status-size "snail.core.support" "snail:io/status-size" (Fn → I64))
+            (Fn String → I32 ! IO))
+    (extern support-reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8 ! IO))
+    (extern support-status-size "snail.core.support" "snail:io/status-size" (Fn → I64 ! IO))
     (extern support-status-modified
             "snail.core.support"
             "snail:io/status-modified"
-            (Fn → I64))
+            (Fn → I64 ! IO))
     (extern support-path-read-text
             "snail.core.support"
             "snail:io/read-text"
-            (Fn I64 String → I32))
+            (Fn I64 String → I32 ! IO))
     (extern support-path-write-text
             "snail.core.support"
             "snail:io/write-text"
-            (Fn I32 String → I32))
+            (Fn I32 String → I32 ! IO))
 
-    (define (file-exists? (fs Fs) (path String)) (→ Bool)
+    (define (file-exists? (fs Fs) (path String)) (→ Bool) (! IO)
       (= (support-path-exists path) 1))
 
     ;; A file open to read or write, for the length of one call. The
@@ -466,22 +488,30 @@
        ((stream I32))))
 
     (instance (Read-Port File-Input)
-      (define (read-some (port File-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+      (define (read-some (port File-Input) (maximum I64))
+        (→ (Result (Option Bytes) Io-Error))
+        (! IO Suspend)
         (match port
           ((Open-Input stream) (stream-read stream maximum)))))
 
     (instance (Write-Port File-Output)
-      (define (write-all (port File-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port File-Output) (bytes Bytes)) (→ (Result Unit Io-Error)) (! IO Suspend)
         (match port
           ((Open-Output stream) (stream-write stream bytes)))))
 
-    (define (call-with-input-file (fs Fs) (path String) (body (Fn File-Input → A))) (→ A) (∀ (A))
+    (define (call-with-input-file (fs Fs) (path String) (body (Fn File-Input → A ! IO Suspend)))
+      (→ A)
+      (! IO Suspend)
+      (∀ (A))
       (let* ((handle (or-fail (stream-open 0 path) path))
              (result (body (Open-Input handle))))
         (or-fail (stream-close handle) path)
         result))
 
-    (define (call-with-output-file (fs Fs) (path String) (body (Fn File-Output → A))) (→ A) (∀ (A))
+    (define (call-with-output-file (fs Fs) (path String) (body (Fn File-Output → A)))
+      (→ A)
+      (! IO Suspend)
+      (∀ (A))
       (let* ((handle (or-fail (stream-open 1 path) path))
              (result (body (Open-Output handle))))
         (or-fail (stream-close handle) path)
@@ -494,8 +524,12 @@
 
     ;; Fold a binary file without holding it all in memory. Each callback
     ;; receives a fresh array, exactly width bytes except at the end.
-    (define (fold-file-chunks (fs Fs) (path String) (width I64) (initial T) (step (Fn T Bytes → T)))
-      (→ T)
+    (define (fold-file-chunks (fs Fs)
+                              (path String)
+                              (width I64)
+                              (initial T)
+                              (step (Fn T Bytes → T ! IO Suspend)))
+      (→ T) (! IO Suspend)
       (∀ (T))
       (when (or (<= width 0) (> width 2147483647)) (panic "invalid file chunk width"))
       (call-with-input-file fs path
@@ -509,7 +543,7 @@
 
     ;; Up to `width` bytes, fewer only at the end, from reads that may each
     ;; answer fewer.
-    (define (file-chunk (in File-Input) (width I64) (path String)) (→ Bytes)
+    (define (file-chunk (in File-Input) (width I64) (path String)) (→ Bytes) (! IO Suspend)
       (let loop ((chunks (Nil)) (count 0))
         (if (= count width)
             (array-concatenate (reverse chunks))
@@ -593,13 +627,13 @@
 
     ;; Makes one directory, whose parent must exist.
 
-    (define (make-directory (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (make-directory (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-make-directory path)))
 
     ;; Makes the directory and each missing parent. A directory already there
     ;; is success; anything else there is Already-Exists.
 
-    (define (make-directories (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (make-directories (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (match (make-directory fs path)
         ((Err (Not-Found)) (make-with-parents fs path))
         (made (directory-there fs path made))))
@@ -608,7 +642,7 @@
     ;; then: a trailing or doubled slash names a parent twice, as `a/b` and
     ;; `a/b/`, and another process may have made it meanwhile.
 
-    (define (make-with-parents (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (make-with-parents (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (match (parent-path path)
         ((Some parent) (match (make-directories fs parent)
                          ((Ok _) (directory-there fs path (make-directory fs path)))
@@ -619,7 +653,7 @@
     ;; made a success when what is there is a directory.
 
     (define (directory-there (fs Fs) (path String) (made (Result Unit File-Error)))
-      (→ (Result Unit File-Error))
+      (→ (Result Unit File-Error)) (! IO)
       (match made
         ((Err (Already-Exists)) (if (directory? fs path) (Ok (unit)) made))
         (_ made)))
@@ -633,7 +667,7 @@
                 ((= (array-ref bytes index) (char->byte #\/)) (Some (substring path 0 index)))
                 (else (loop (- index 1)))))))
 
-    (define (directory? (fs Fs) (path String)) (→ Bool)
+    (define (directory? (fs Fs) (path String)) (→ Bool) (! IO)
       (match (file-status fs path)
         ((Ok status) (match (● status kind)
                        ((Directory) #t)
@@ -644,23 +678,23 @@
     ;; there at once, so a reader of `to` sees the old file or the new one
     ;; and never neither: this is how a writer publishes a complete file.
 
-    (define (rename-file (fs Fs) (from String) (to String)) (→ (Result Unit File-Error))
+    (define (rename-file (fs Fs) (from String) (to String)) (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-rename (path-pair from to))))
 
     ;; Removes a file or a symbolic link, never a directory.
 
-    (define (remove-file (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (remove-file (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-remove-file path)))
 
     ;; Removes an empty directory.
 
-    (define (remove-directory (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (remove-directory (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-remove-directory path)))
 
     ;; Removes what is at `path` and, if it is a directory, everything in it
     ;; first. A symbolic link is removed, never followed.
 
-    (define (remove-tree (fs Fs) (path String)) (→ (Result Unit File-Error))
+    (define (remove-tree (fs Fs) (path String)) (→ (Result Unit File-Error)) (! IO)
       (match (file-status fs path)
         ((Ok status) (match (● status kind)
                        ((Directory) (match (list-directory fs path)
@@ -670,7 +704,7 @@
         ((Err error) (Err error))))
 
     (define (remove-entries (fs Fs) (directory String) (names (List String)))
-      (→ (Result Unit File-Error))
+      (→ (Result Unit File-Error)) (! IO)
       (match names
         ((Nil) (remove-directory fs directory))
         ((Cons name rest) (match (remove-tree fs (string-append directory "/" name))
@@ -680,7 +714,7 @@
     ;; The names in a directory, without "." and "..", in the order of
     ;; their scalars, whatever order the host keeps them in.
 
-    (define (list-directory (fs Fs) (path String)) (→ (Result (List String) File-Error))
+    (define (list-directory (fs Fs) (path String)) (→ (Result (List String) File-Error)) (! IO)
       (match (path-result (support-path-list path))
         ((Ok 0) (Ok (Nil)))
         ((Ok count) (Ok (reply-names fs count)))
@@ -688,20 +722,20 @@
 
     ;; The reply's text, split at each NUL, which begins no other scalar.
 
-    (define (reply-names (fs Fs) (count I32)) (→ (List String))
+    (define (reply-names (fs Fs) (count I32)) (→ (List String)) (! IO)
       (let loop ((text (reply-text fs count)) (names (Nil)))
         (match (string-index text #\null)
           ((Some at) (loop (substring text (+ at 1) (string-length text))
                            (Cons (substring text 0 at) names)))
           ((None) (reverse (Cons text names))))))
 
-    (define (reply-text (fs Fs) (count I32)) (→ String)
+    (define (reply-text (fs Fs) (count I32)) (→ String) (! IO)
       (host-text count (lambda (index) (support-reply-byte (i64->i32 index)))))
 
     ;; Text the host hands over a byte at a time: `count` bytes, which it
     ;; promises are UTF-8, and the program checks.
 
-    (define (host-text (count I32) (byte (Fn I64 → U8))) (→ String)
+    (define (host-text (count I32) (byte (Fn I64 → U8 ! IO))) (→ String) (! IO)
       (match (utf8->string (array-generate (i32->i64 count) byte))
         ((Ok text) text)
         ((Err _) (panic "the host's text is not UTF-8"))))
@@ -712,17 +746,17 @@
     ;; The status of the path itself: a symbolic link is a Symbolic-Link,
     ;; whatever it names.
 
-    (define (file-status (fs Fs) (path String)) (→ (Result File-Status File-Error))
+    (define (file-status (fs Fs) (path String)) (→ (Result File-Status File-Error)) (! IO)
       (status-result fs (support-path-status path)))
 
     ;; The status of what a read of `path` finds, following each symbolic
     ;; link to the file it names, so never a Symbolic-Link. A link that names
     ;; nothing is Not-Found here, though file-status finds the link.
 
-    (define (followed-status (fs Fs) (path String)) (→ (Result File-Status File-Error))
+    (define (followed-status (fs Fs) (path String)) (→ (Result File-Status File-Error)) (! IO)
       (status-result fs (support-path-followed-status path)))
 
-    (define (status-result (fs Fs) (code I32)) (→ (Result File-Status File-Error))
+    (define (status-result (fs Fs) (code I32)) (→ (Result File-Status File-Error)) (! IO)
       (match (path-result code)
         ((Ok kind)
          (Ok (new File-Status
@@ -743,12 +777,12 @@
     ;; directory.
 
     (define (make-symbolic-link (fs Fs) (target String) (path String))
-      (→ (Result Unit File-Error))
+      (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-make-link (path-pair target path))))
 
     ;; A symbolic link's target. A path that is not a link is Other-Error.
 
-    (define (read-symbolic-link (fs Fs) (path String)) (→ (Result String File-Error))
+    (define (read-symbolic-link (fs Fs) (path String)) (→ (Result String File-Error)) (! IO)
       (match (path-result (support-path-read-link path))
         ((Ok count) (Ok (reply-text fs count)))
         ((Err error) (Err error))))
@@ -758,7 +792,7 @@
     ;; where the two would lie on different file systems.
 
     (define (make-hard-link (fs Fs) (existing String) (path String))
-      (→ (Result Unit File-Error))
+      (→ (Result Unit File-Error)) (! IO)
       (path-done (support-path-hard-link (path-pair existing path))))
 
     ;; ---- Whole files ----
@@ -777,7 +811,7 @@
     ;; crates/snail-scheme-support/src/paths.rs numbers the refusals after
     ;; the other File-Errors' codes.
 
-    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String File-Error))
+    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String File-Error)) (! IO)
       (let ((code (support-path-read-text limit path)))
         (case code
           ((-6) (Err (Not-Regular-File)))
@@ -791,7 +825,9 @@
     ;; The bytes of the file at `path`, if it holds at most `limit`. The
     ;; task waits while the host reads.
 
-    (define (read-binary-file (fs Fs) (path String) (limit I64)) (→ (Result Bytes File-Error))
+    (define (read-binary-file (fs Fs) (path String) (limit I64))
+      (→ (Result Bytes File-Error))
+      (! IO Suspend)
       (if (< limit 0)
           (Err (Other-Error))
           (match (stream-read-file path (i64->i32 (min limit any-length)))
@@ -801,7 +837,9 @@
     ;; The file at `path` holding `bytes`, made or replaced. The task waits
     ;; while the host writes.
 
-    (define (write-binary-file (fs Fs) (path String) (bytes Bytes)) (→ (Result Unit File-Error))
+    (define (write-binary-file (fs Fs) (path String) (bytes Bytes))
+      (→ (Result Unit File-Error))
+      (! IO Suspend)
       (match (stream-write-file path bytes)
         ((Ok _) (Ok (unit)))
         ((Err error) (Err (stream-file-error error)))))
@@ -830,7 +868,7 @@
     ;; holding NUL fails before the scalar service runs.
 
     (define (write-text-file (fs Fs) (path String) (text String) (mode Write-Mode))
-      (→ (Result Unit File-Error))
+      (→ (Result Unit File-Error)) (! IO)
       (match (string-index path #\null)
         ((Some _) (Err (Other-Error)))
         ((None)
@@ -843,7 +881,7 @@
     ;; program gives a type of its own an instance to fix the time a test
     ;; sees.
     (typeclass (Clock C)
-      (declare (monotonic-nanoseconds (clock C)) (→ I64)))
+      (declare (monotonic-nanoseconds (clock C)) (→ I64) (! IO)))
 
     ;; The host's clock, which only a Host makes.
     (enum Host-Clock
@@ -853,13 +891,13 @@
       (The-Clock))
 
     (instance (Clock Host-Clock)
-      (define (monotonic-nanoseconds (clock Host-Clock)) (→ I64)
+      (define (monotonic-nanoseconds (clock Host-Clock)) (→ I64) (! IO)
         (support-monotonic-nanoseconds)))
 
     (extern support-monotonic-nanoseconds
             "snail.core.support"
             "snail:clock/monotonic"
-            (Fn → I64))
+            (Fn → I64 ! IO))
 
     ;; ---- Command line ----
 
@@ -872,17 +910,17 @@
     (define (command-line (arguments Arguments)) (→ (List String))
       (● arguments values))
 
-    (extern argument-count "snail.core.support" "snail:process/argument-count" (Fn → I32))
+    (extern argument-count "snail.core.support" "snail:process/argument-count" (Fn → I32 ! IO))
     (extern argument-length
             "snail.core.support"
             "snail:process/argument-length"
-            (Fn I32 → I32))
-    (extern argument-byte "snail.core.support" "snail:process/argument-byte" (Fn I32 I32 → U8))
+            (Fn I32 → I32 ! IO))
+    (extern argument-byte "snail.core.support" "snail:process/argument-byte" (Fn I32 I32 → U8 ! IO))
 
-    (define (host-arguments (host Host)) (→ Arguments)
+    (define (host-arguments (host Host)) (→ Arguments) (! IO)
       (new Arguments (values (host-command-line))))
 
-    (define (host-command-line) (→ (List String))
+    (define (host-command-line) (→ (List String)) (! IO)
       (map (lambda (index)
              (let ((argument (i64->i32 index)))
                (host-text (argument-length argument)
@@ -897,8 +935,8 @@
     ;; while the program runs. A class of the two functions that read it,
     ;; so a test gives a type of its own an instance.
     (typeclass (Process-Environment E)
-      (declare (environment-variable (environment E) (name String)) (→ (Option String)))
-      (declare (working-directory (environment E)) (→ (Option String))))
+      (declare (environment-variable (environment E) (name String)) (→ (Option String)) (! IO))
+      (declare (working-directory (environment E)) (→ (Option String)) (! IO)))
 
     ;; The host's environment, which only a Host makes.
     (enum Host-Environment
@@ -909,30 +947,33 @@
 
     (instance (Process-Environment Host-Environment)
       (define (environment-variable (environment Host-Environment) (name String))
-        (→ (Option String))
+        (→ (Option String)) (! IO)
         (host-variable name))
-      (define (working-directory (environment Host-Environment)) (→ (Option String))
+      (define (working-directory (environment Host-Environment)) (→ (Option String)) (! IO)
         (host-directory)))
 
     (extern variable-length
             "snail.core.support"
             "snail:process/variable-length"
-            (Fn String → I32))
-    (extern variable-byte "snail.core.support" "snail:process/variable-byte" (Fn I32 String → U8))
+            (Fn String → I32 ! IO))
+    (extern variable-byte
+            "snail.core.support"
+            "snail:process/variable-byte"
+            (Fn I32 String → U8 ! IO))
     (extern directory-length
             "snail.core.support"
             "snail:process/directory-length"
-            (Fn → I32))
-    (extern directory-byte "snail.core.support" "snail:process/directory-byte" (Fn I32 → U8))
+            (Fn → I32 ! IO))
+    (extern directory-byte "snail.core.support" "snail:process/directory-byte" (Fn I32 → U8 ! IO))
 
-    (define (host-variable (name String)) (→ (Option String))
+    (define (host-variable (name String)) (→ (Option String)) (! IO)
       (let ((length (variable-length name)))
         (if (< length 0)
             (None)
             (Some
              (host-text length (lambda (position) (variable-byte (i64->i32 position) name)))))))
 
-    (define (host-directory) (→ (Option String))
+    (define (host-directory) (→ (Option String)) (! IO)
       (let ((length (directory-length)))
         (if (< length 0)
             (None)

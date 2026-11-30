@@ -20,7 +20,7 @@
                                             "\n"))
                            (iota 16384))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (value)
                                       (write-line out (json->string value))) (list (Json-Null)
                                                                                    (Json-Bool #t)
