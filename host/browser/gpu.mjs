@@ -51,9 +51,10 @@ async function pageImage(device, encoded) {
 }
 
 // A device of `gpu`, the page's or Node's, with the baseline features and
-// the optional ones its adapter has. Buffers and storage bindings up to 1
-// GiB, 16384-texel textures, 64 bytes of color attachments per sample and
-// 32 KiB of workgroup memory, or as much as the adapter has.
+// the optional ones its adapter has. Buffers and storage bindings up to
+// 2 GiB less a word, the most the program's 32-bit sizes hold, 16384-texel
+// textures, 64 bytes of color attachments per sample and 32 KiB of
+// workgroup memory, or as much as the adapter has.
 export async function requestDevice(gpu) {
   const adapter = await gpu.requestAdapter() ?? await gpu.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) throw new Error('this host offers no WebGPU adapter');
@@ -61,8 +62,8 @@ export async function requestDevice(gpu) {
   if (missing.length) throw new Error(`this WebGPU adapter lacks ${missing.join(', ')}`);
   const optional = OPTIONAL.filter(name => adapter.features.has(name)), limits = adapter.limits;
   const device = await adapter.requestDevice({requiredFeatures: [...REQUIRED, ...optional], requiredLimits: {
-    maxBufferSize: Math.min(limits.maxBufferSize, 2 ** 30),
-    maxStorageBufferBindingSize: Math.min(limits.maxStorageBufferBindingSize, 2 ** 30),
+    maxBufferSize: Math.min(limits.maxBufferSize, 2 ** 31 - 4),
+    maxStorageBufferBindingSize: Math.min(limits.maxStorageBufferBindingSize, 2 ** 31 - 4),
     maxTextureDimension2D: Math.min(limits.maxTextureDimension2D, 16384),
     maxColorAttachmentBytesPerSample: Math.min(limits.maxColorAttachmentBytesPerSample, 64),
     maxComputeWorkgroupStorageSize: Math.min(limits.maxComputeWorkgroupStorageSize, 32768)}});

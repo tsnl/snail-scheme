@@ -786,7 +786,10 @@
     ;; ---- The capability ----
 
     ;; `request-device` asks the page for its device once, and every other
-    ;; operation needs it. Offsets and sizes are in bytes. `write-texture`
+    ;; operation needs it; asking again opens another device, which owns
+    ;; none of the objects made so far. `storage-binding-size` answers the
+    ;; most bytes the device binds as storage, without asking again: a
+    ;; buffer bound whole holds no more. Offsets and sizes are in bytes. `write-texture`
     ;; takes a copy's start, the bytes of a row, the width and height
     ;; copied, and the texels. `decode-image` decodes an encoded image into
     ;; a texture of its own, or nothing when the bytes are no image the
@@ -798,6 +801,7 @@
     ;; may hold.
     (record Gpu
       ((request-device (Fn → Device-Info))
+       (storage-binding-size (Fn → I32))
        (create-buffer (Fn Buffer-Descriptor → Gpu-Buffer))
        (write-buffer (Fn Gpu-Buffer I32 Bytes → Unit))
        (read-buffer (Fn Gpu-Buffer I32 I32 → Bytes))
@@ -1149,6 +1153,7 @@
     (define (host-gpu (host Host)) (→ Gpu)
       (new Gpu
         (request-device requested)
+        (storage-binding-size host-storage-binding-size)
         (create-buffer
          (lambda (descriptor) (unsafe-gpu-handle (made 0 (buffer-fields descriptor)))))
         (write-buffer
@@ -1471,6 +1476,7 @@
                                   (format (Bgra8-Unorm))
                                   (features (Nil))
                                   (storage-binding-size 134217728))))
+                             (storage-binding-size (lambda () 134217728))
                              (create-buffer
                               (lambda (descriptor)
                                 (unsafe-gpu-handle

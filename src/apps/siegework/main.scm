@@ -12,8 +12,7 @@
  (apps siegework hud)
  (only (snail shell gpu) Gpu)
  (only (snail shell dom) Dom)
- (only (snail shell page) Events)
- (only (snail shell page) Page-Storage)
+ (only (snail shell page) Events Page-Storage)
  (only (snail core io) Clock))
 
 (define (main (fetch Fetch)
