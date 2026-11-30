@@ -145,7 +145,8 @@ on npm's `@napi-rs/canvas` package, at the version the repository's
 program's first `request-device` and its first `decode-image`
 ([WebGPU on Node](../graphics/plan.md#webgpu-on-node)). The addon is
 native code, so such a package runs on machines of its builder's system
-and architecture. Inside the repository, Node finds the copy of the canvas
+and architecture, which its `package.json` names in `os` and `cpu`, so
+that npm refuses to install it on another; build it on each. Inside the repository, Node finds the copy of the canvas
 package `npm ci` installed; elsewhere, `npm install` in the package
 fetches it. Other programs depend on nothing.
 

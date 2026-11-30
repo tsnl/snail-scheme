@@ -357,7 +357,11 @@ the scratch. It is released no later than the first. To grow, a host
 stashes the params (`stash-params`, copies on the device), releases its
 programs, lowers larger ones, and gives the params back (`unstash-params`,
 as much of each as both hold), so two sets of scratch are never held at
-once.
+once. A `Given` also says how a sweep chooses among a node's candidate
+kernels ([Matrix products](#matrix-products)): `sweep` runs of each,
+`default-sweep` (3) unless `Given-sweep-set` says otherwise, 0 for none;
+and `candidate`, a candidate every such node takes by its place, in place
+of a sweep, as a test of each takes them in turn.
 
 `(profile-program gpu program)` answers each step's seconds on the device,
 with its kernel's entry and code. Each step runs in a compute pass of its
@@ -402,27 +406,44 @@ batch axis is packed once and read by every batch. The product writes
 the port directly when its matrices are whole blocks, and otherwise
 scratch, which is cropped into the port.
 
-It is computed a 64 by 64 block at a time. Floats take a workgroup of 256
-threads a block, each 4 by 4 of it, through workgroup memory, 16 along `k`
-at a time. A product of halves, from `matmul/f16`, takes one subgroup a
-block on a device with cooperative matrices of halves summed in floats
-(`device-features` names them, `wgpu-cooperative-matrix-16x16x16-f16-f32`
-and `-8x8x8-`): the largest the device has, 4 by 4 of them a block on an
-RTX 5090 and 8 by 8 on lavapipe, which CI runs on. Packing rounds a
-product of halves' operands with `pack2x16float` on either path, so a
-device without cooperative matrices multiplies the same values as floats
-and only the order of the sums differs. Square products on the 5090:
+It is computed a block at a time, in one of the product's candidate
+blockings. Floats take a workgroup of 256 threads a block, through
+workgroup memory, each thread 4 by 4, 4 by 8, 8 by 4 or 8 by 8 of a block
+of 64 or 128 square. A product of halves, from `matmul/f16`, takes one
+subgroup a block on a device with cooperative matrices of halves summed in
+floats (`device-features` names them,
+`wgpu-cooperative-matrix-16x16x16-f16-f32` and `-8x8x8-`), of the largest
+side the device has, 4 by 4, 4 by 2, 2 by 4 or 2 by 2 of them: 16 square on
+an RTX 5090 and 8 on lavapipe, which CI runs on. Packing rounds a product
+of halves' operands with `pack2x16float` on either path, so a device
+without cooperative matrices multiplies the same values as floats and only
+the order of the sums differs.
 
-| `matmul` | 2048³ | 4096³ |
-| --- | --- | --- |
-| Summed over `k` (before) | 0.19 TFLOPS | |
-| Floats, a block a workgroup | 21 TFLOPS | 27 TFLOPS |
-| `matmul/f16` on cooperative matrices, packing included | | 125–128 TFLOPS |
+Which blocking is fastest depends on the device and the product's shape,
+so lowering sweeps them: each candidate's kernel runs once untimed and
+then `sweep` times, 3 unless the `Given` says otherwise, in a pass the
+device times, over scratch of its own sizes, and the fastest is lowered.
+A lowering sweeps each shape once. Without a sweep, or on a device without
+`timestamp-query`, a product takes its first blocking, 64 square, 4 by 4 a
+thread or tile. On the 5090:
 
-The card's peaks are 104.8 TFLOPS of floats and 209.5 of halves summed in
-floats. `make test-gpu` checks products of every shape class against the
-evaluator twice, the second time on the device opened without cooperative
-matrices (`SNAIL_GPU_WITHOUT`), so both of a product of halves' paths run.
+| `matmul` | Before | First blocking | Swept |
+| --- | --- | --- | --- |
+| Floats, 2048³ | 0.19 TFLOPS | 21 TFLOPS | 21 TFLOPS |
+| Floats, 4096³ | | 26 TFLOPS | 25–26 TFLOPS |
+| Halves, 1000³ | | 32 TFLOPS | 45 TFLOPS |
+| Halves, 4096³ | | 126 TFLOPS | 140 TFLOPS |
+
+The float blockings run within a few percent of one another there, so a
+sweep of floats only confirms the first; the halves' differ by up to 2.5
+times. A sweep cost the lowering 100 to 300 ms a shape. The card's peaks
+are 104.8 TFLOPS of floats and 209.5 of halves summed in floats. A product
+of few blocks, as 256 by 8192 by 256 is, leaves most of the device idle in
+any blocking (0.87 TFLOPS); splitting its `k` among workgroups would fill
+it, and is not done. `make test-gpu` checks products of every shape class
+against the evaluator in each blocking and as swept, twice, the second
+time on the device opened without cooperative matrices
+(`SNAIL_GPU_WITHOUT`), so both of a product of halves' paths run.
 
 ## Differentiable splatting
 

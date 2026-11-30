@@ -1312,36 +1312,66 @@
                                (string-append directory "/host/" file)
                                (string-append "cannot copy the native host's " file)))
                   node-files)
-        (when (member? "snail.runtime.gpu" libraries)
-          (build-gpu-host processes
-                          builder
-                          (string-append directory "/host/native/snail-scheme-gpu.node")))
-        (let ((file (string-append directory "/host/browser/blob-format.mjs")))
-          (expect-file (write-text-file fs file (blob-host-format) (Create-Or-Replace)) file))
-        (let ((file (string-append directory "/main.mjs")))
-          (expect-file (write-text-file fs file (node-main name) (Create-Or-Replace)) file))
-        (let ((file (string-append directory "/package.json")))
-          (expect-file (write-text-file fs
-                                        file
-                                        (json->string (node-manifest fs root name libraries))
-                                        (Create-Or-Replace))
-                       file))))
+        (let ((platform (if (member? "snail.runtime.gpu" libraries)
+                            (build-gpu-host processes
+                                            builder
+                                            (string-append directory
+                                                           "/host/native/snail-scheme-gpu.node"))
+                            (Nil))))
+          (let ((file (string-append directory "/host/browser/blob-format.mjs")))
+            (expect-file (write-text-file fs file (blob-host-format) (Create-Or-Replace)) file))
+          (let ((file (string-append directory "/main.mjs")))
+            (expect-file (write-text-file fs file (node-main name) (Create-Or-Replace)) file))
+          (let ((file (string-append directory "/package.json")))
+            (expect-file (write-text-file fs
+                                          file
+                                          (json->string
+                                           (node-manifest fs root name libraries platform))
+                                          (Create-Or-Replace))
+                         file)))))
 
     ;; The GPU host's addon, built for this machine in a Cargo target of
     ;; its own, which Cargo then keeps up to date, and copied to
-    ;; `destination`.
+    ;; `destination`; and the machine's system and architecture as Node
+    ;; names them, `linux` and `x64`, which the addon runs on alone.
 
     (define (build-gpu-host (processes P) (builder Builder) (destination String))
-      (→ Unit)
+      (→ (List String))
       (∀ (P))
       (⊨ (Processes P))
       (let ((root (● (● builder tools) root)))
-        (run-tool processes
-                  (new Command
-                    (program (string-append root "/scripts/build-gpu"))
-                    (arguments (list (string-append root "/build/native-gpu") destination))
-                    (directory root))
-                  "build the GPU host")))
+        (words-of (tool-output processes
+                               (new Command
+                                 (program (string-append root "/scripts/build-gpu"))
+                                 (arguments
+                                  (list (string-append root "/build/native-gpu") destination))
+                                 (directory root))
+                               "build the GPU host"))))
+
+    ;; A tool's standard output, once it has ended as `run-tool` requires.
+    (define (tool-output (processes P) (command Command) (name String))
+      (→ String) (∀ (P)) (⊨ (Processes P))
+      (match (run-command processes command #u8())
+        ((Err error) (fail-build (string-append "cannot run " name ": " (● error code))))
+        ((Ok captured)
+         (match (Pair (● captured exit) (utf8->string (● captured stdout)))
+           ((Pair (Exited 0) (Ok text)) text)
+           ((Pair (Exited 0) (Err _)) (fail-build (string-append name " wrote no text")))
+           ((Pair exit _)
+            (fail-build (string-append name " failed: " (failure-text captured exit))))))))
+
+    ;; The words of a text, between spaces and line ends.
+    (define (words-of (text String)) (→ (List String))
+      (let loop ((chars (string->list text)) (word (Nil)) (words (Nil)))
+        (match chars
+          ((Nil) (reverse (with-word word words)))
+          ((Cons char rest)
+           (if (char-whitespace? char)
+               (loop rest (Nil) (with-word word words))
+               (loop rest (Cons char word) words))))))
+
+    (define (with-word (word (List Char)) (words (List String))) (→ (List String))
+      (if (null? word) words (Cons (list->string (reverse word)) words)))
 
     ;; The package's entry, which runs NAME.wasm beside it with its own
     ;; arguments. Node warns that WASI is experimental as the runner loads,
@@ -1364,24 +1394,36 @@
 
     ;; package.json: the package is private, which keeps npm from
     ;; publishing it until its author gives it a version and a name of
-    ;; their own. `npm start` and its one command, NAME, run main.mjs.
+    ;; their own. `npm start` and its one command, NAME, run main.mjs. A
+    ;; package holding the GPU host names the system and architecture it
+    ;; was built for, `platform`, so that npm refuses it on another.
 
-    (define (node-manifest (fs Fs) (root String) (name String) (libraries (List String))) (→ Json)
+    (define (node-manifest (fs Fs) (root String) (name String)
+                           (libraries (List String))
+                           (platform (List String)))
+      (→ Json)
       (let ((command (base-name name)))
         (Json-Object
-         (append (list (Pair "name" (Json-String command))
-                       (Pair "private" (Json-Bool #t))
-                       (Pair "scripts"
-                             (Json-Object (list (Pair "start" (Json-String "node main.mjs")))))
-                       (Pair "bin" (Json-Object (list (Pair command (Json-String "main.mjs"))))))
-                 (if (member? "snail.runtime.gpu" libraries)
-                     (list (Pair "dependencies" (Json-Object (map (lambda (package)
-                                                                    (Pair package
-                                                                          (pinned-version fs
-                                                                                          root
-                                                                                          package)))
-                                                                  (list "@napi-rs/canvas")))))
-                     (Nil))))))
+         (concatenate
+          (list (list (Pair "name" (Json-String command))
+                      (Pair "private" (Json-Bool #t))
+                      (Pair "scripts"
+                            (Json-Object (list (Pair "start" (Json-String "node main.mjs")))))
+                      (Pair "bin" (Json-Object (list (Pair command (Json-String "main.mjs"))))))
+                (if (member? "snail.runtime.gpu" libraries)
+                    (list (Pair "dependencies" (Json-Object (map (lambda (package)
+                                                                   (Pair package
+                                                                         (pinned-version fs
+                                                                                         root
+                                                                                         package)))
+                                                                 (list "@napi-rs/canvas")))))
+                    (Nil))
+                (match platform
+                  ((Cons os (Cons cpu (Nil)))
+                   (list (Pair "os" (Json-Array (list (Json-String os))))
+                         (Pair "cpu" (Json-Array (list (Json-String cpu))))))
+                  ((Nil) (Nil))
+                  (_ (fail-build "the GPU host's build named no system and architecture"))))))))
 
     ;; The version of `package` the repository's package.json pins, which
     ;; its own runs use too.

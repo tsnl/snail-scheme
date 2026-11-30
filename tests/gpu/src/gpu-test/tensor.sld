@@ -216,14 +216,28 @@
                       (matmul/f16 (matrix "s1" (list 5 3) 11) (matrix "s2" (list 3 4) 12)))
                 gradients)))
 
+    ;; Each candidate blocking of every product (a product of halves on
+    ;; cooperative matrices has four, any other five), then the ones a
+    ;; sweep chooses.
     (define (matmul-agreement (gpu Host-Gpu)) (→ String)
       (let* ((roots (matrix-products))
-             (program (lower gpu "matmul" roots (Nil)))
-             (expected (evaluate roots (empty-table))))
-        (run-program gpu program)
-        (let ((report (disagreement gpu program roots expected 0)))
-          (release-program gpu program)
-          report)))
+             (expected (evaluate roots (empty-table)))
+             (givens
+              (append (map (lambda (k) (Given-candidate-set nothing-given (Some k))) (iota 5))
+                      (list nothing-given)))
+             (reports (map (lambda (given)
+                             (let ((program (lower-with gpu "matmul" roots (Nil) given)))
+                               (run-program gpu program)
+                               (let ((report (disagreement gpu program roots expected 0)))
+                                 (release-program gpu program)
+                                 report)))
+                           givens))
+             (wrong
+              (filter (lambda (r) (not (= r (string-append (repr (length roots)) " sinks agree"))))
+                      reports)))
+        (if (null? wrong)
+            (string-append (repr (length roots)) " sinks agree in each blocking and as swept")
+            (string-join wrong "; "))))
 
     (define (param-label (view View)) (→ String)
       (match (● view node kind)
