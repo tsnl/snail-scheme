@@ -135,13 +135,12 @@ Encrypted members, other methods and names that are not UTF-8 are refused.
 `inflate`, which decodes a DEFLATE stream (RFC 1951), the format a zip
 archive's members, gzip files and PNG images keep their bytes in, into the
 number of bytes it must make, as a zip archive's directory gives it. Its
-stored, fixed and dynamic blocks are each a section of the source. The
-input is read as a stream of bits whose place is threaded through every
-step as a number, so decoding allocates nothing but its output and each
-block's codes; a code of up to 10 bits is found in a table, and a longer
-one a bit at a time. A stream that breaks the format, or makes more or
-fewer bytes than it should, answers why. It decodes about 55 MB a second
-on Node.
+bit reader uses a lookup table for Huffman codes up to ten bits long and
+reads longer codes a bit at a time. The parser checks decoded lengths and
+collects literal bytes, stored input spans and backward copies. A single
+loop expands them into a fresh byte array. An overlapping copy can double
+its available prefix on each step. A malformed stream or one with the
+wrong output size produces an error.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/zip.sld)
 

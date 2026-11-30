@@ -116,7 +116,12 @@
         ((Flat-Array)
          (and (or (variable? f "prim:array-set") (variable? f "prim:array-replace-range"))
               (variable? (list-ref fields 0) (● s name))
-              (every? read (list-drop fields 1))))
+              ;; Wasm array.copy preserves the source bytes of an overlapping
+              ;; move. Reading this same private array as the source is safe.
+              (if (and (variable? f "prim:array-replace-range")
+                       (variable? (list-ref fields 2) (● s name)))
+                  (and (read (list-ref fields 1)) (every? read (list-drop fields 3)))
+                  (every? read (list-drop fields 1)))))
         ((Struct-Slots c) (and (variable? f (● c name)) (every? read fields)))))
 
     ;; ---- Rewriting the proven calls ----

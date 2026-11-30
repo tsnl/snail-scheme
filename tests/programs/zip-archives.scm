@@ -15,8 +15,6 @@
  (snail shell zip)
  (only (snail shell compiler digest) sha256 bytes->hex))
 
-(legacy-mutation)
-
 (define (archive) (→ Resource) (link-file "data/notes.zip"))
 
 (define (ok (result (Result T String))) (→ T) (∀ (T))
@@ -94,8 +92,7 @@
                                  (string-append "CRC-32 of 123456789: "
                                                 (repr (crc32 (string->utf8 "123456789"))))))
                   (_ (let* ((stored (named "notes/stored.txt"))
-                            (damaged (array-copy (span bytes stored))))
-                       (array-set! damaged 50 (i32->u8 88))
+                            (damaged (array-set (span bytes stored) 50 (i32->u8 88))))
                        (write-line out
                                    (string-append "a damaged byte: "
                                                   (told (entry-contents stored damaged))))))

@@ -297,10 +297,9 @@
     ;; `inflate` decodes the stream at a byte of its input into exactly the
     ;; number of bytes it must make, as a zip archive's directory gives it. The
     ;; input is a stream of bits, each byte's lowest first, and a bit's place
-    ;; in it is threaded through every step, so decoding allocates nothing but
-    ;; its output and each block's codes. The output is written front to back
-    ;; by the loops that own it. A stream that breaks the format, or makes
-    ;; more or fewer bytes than it should, answers why.
+    ;; in it is threaded through every step. Parsing checks the output bounds
+    ;; and records literal spans and backreferences. One private array loop
+    ;; expands those runs, including copies that overlap their own output.
 
     ;; ---- Bits ----
 
@@ -353,15 +352,14 @@
         (new Code
           (fast (fast-table lengths counts))
           (counts counts)
-          (symbols (code-order lengths counts)))))
+          (symbols (code-order lengths)))))
 
     (define (length-counts (lengths (Array I64))) (→ (Array I64))
-      (let ((counts (make-array 16 0)))
-        (array-for-each (lambda (length)
-                          (when (> length 0)
-                            (array-set! counts length (+ (array-ref counts length) 1))))
-                        lengths)
-        counts))
+      (let count ((k 0) (counts (make-array 16 0)))
+        (if (= k (array-length lengths)) counts
+            (let ((width (array-ref lengths k)))
+              (if (= width 0) (count (+ k 1) counts)
+                  (count (+ k 1) (array-set counts width (+ (array-ref counts width) 1))))))))
 
     ;; Of the 2^L codes of length L, those that do not begin with a shorter
     ;; code are left for length L.
@@ -375,56 +373,52 @@
 
     ;; The symbols by the length of their codes, then by symbol.
 
-    (define (code-order (lengths (Array I64)) (counts (Array I64))) (→ (Array I64))
-      (let ((next (make-array 16 0))
-            (symbols (make-array (array-fold (lambda (sum count) (+ sum count)) 0 counts) 0)))
-        (let loop ((length 1))
-          (when (< length 15)
-            (array-set! next (+ length 1) (+ (array-ref next length) (array-ref counts length)))
-            (loop (+ length 1))))
-        (each-coded lengths
-                    (lambda (symbol length)
-                      (array-set! symbols (array-ref next length) symbol)
-                      (array-set! next length (+ (array-ref next length) 1))))
-        symbols))
-
-    ;; Calls `visit` with each symbol that has a code and the code's
-    ;; length, in the order of the symbols.
-
-    (define (each-coded (lengths (Array I64)) (visit (Fn I64 I64 → Unit))) (→ Unit)
-      (let loop ((symbol 0))
-        (when (< symbol (array-length lengths))
-          (when (> (array-ref lengths symbol) 0) (visit symbol (array-ref lengths symbol)))
-          (loop (+ symbol 1)))))
+    (define (code-order (lengths (Array I64))) (→ (Array I64))
+      (let order ((width 1) (symbol 0) (symbols (Nil)))
+        (cond ((> width 15) (list->array (reverse symbols)))
+              ((= symbol (array-length lengths)) (order (+ width 1) 0 symbols))
+              ((= width (array-ref lengths symbol))
+               (order width (+ symbol 1) (Cons symbol symbols)))
+              (else (order width (+ symbol 1) symbols)))))
 
     ;; Each length's first code: one past the last code of the length
     ;; before it, doubled.
 
     (define (first-codes (counts (Array I64))) (→ (Array I64))
-      (let ((firsts (make-array 16 0)))
-        (let loop ((length 1) (code 0))
-          (when (< length 16)
-            (let ((code (* (+ code (array-ref counts (- length 1))) 2)))
-              (array-set! firsts length code)
-              (loop (+ length 1) code))))
-        firsts))
+      (let loop ((width 1) (first 0) (codes (make-array 16 0)))
+        (if (= width 16) codes
+            (let ((next (* 2 (+ first (array-ref counts (- width 1))))))
+              (loop (+ width 1) next (array-set codes width next))))))
 
     ;; A code reaches the table first bit first, the lowest of the next
     ;; bits, so its entries are at the code's bits reversed, with every
     ;; value of the bits that follow it.
 
+    (record Fast-Code
+      ((start I64)
+       (step I64)
+       (entry I64)))
+
+    (define (short-codes (lengths (Array I64)) (counts (Array I64))) (→ (List Fast-Code))
+      (let loop ((symbol 0) (next (first-codes counts)) (found (Nil)))
+        (if (= symbol (array-length lengths)) found
+            (let ((width (array-ref lengths symbol)))
+              (if (or (= width 0) (> width fast-bits)) (loop (+ symbol 1) next found)
+                  (let ((code (array-ref next width)))
+                    (loop (+ symbol 1) (array-set next width (+ code 1))
+                          (Cons (new Fast-Code (start (reversed code width))
+                                     (step (i64-shift-left 1 width))
+                                     (entry (+ (* symbol 16) width))) found))))))))
+
     (define (fast-table (lengths (Array I64)) (counts (Array I64))) (→ (Array I64))
-      (let ((fast (make-array (i64-shift-left 1 fast-bits) 0)) (next (first-codes counts)))
-        (each-coded lengths
-                    (lambda (symbol length)
-                      (let ((code (array-ref next length)))
-                        (array-set! next length (+ code 1))
-                        (when (<= length fast-bits)
-                          (let loop ((index (reversed code length)))
-                            (when (< index (array-length fast))
-                              (array-set! fast index (+ (* symbol 16) length))
-                              (loop (+ index (i64-shift-left 1 length)))))))))
-        fast))
+      (let fill ((codes (short-codes lengths counts)) (offset 0)
+                 (fast (make-array (i64-shift-left 1 fast-bits) 0)))
+        (match codes
+          ((Nil) fast)
+          ((Cons code rest)
+           (let ((index (+ (● code start) offset)))
+             (if (>= index (array-length fast)) (fill rest 0 fast)
+                 (fill codes (+ offset (● code step)) (array-set fast index (● code entry)))))))))
 
     (define (reversed (code I64) (length I64)) (→ I64)
       (let loop ((code code) (length length) (result 0))
@@ -491,15 +485,11 @@
       (least-amounts 1 distance-extras))
 
     (define (least-amounts (first I64) (extras (Array I64))) (→ (Array I64))
-      (let ((least (make-array (array-length extras) first)))
-        (let loop ((k 1))
-          (when (< k (array-length least))
-            (array-set! least
-                        k
-                        (+ (array-ref least (- k 1))
-                           (i64-shift-left 1 (array-ref extras (- k 1)))))
-            (loop (+ k 1))))
-        least))
+      (let loop ((k 1) (least (make-array (array-length extras) first)))
+        (if (= k (array-length least)) least
+            (loop (+ k 1)
+                  (array-set least k (+ (array-ref least (- k 1))
+                                        (i64-shift-left 1 (array-ref extras (- k 1)))))))))
 
     ;; The length or distance that symbol `index` begins at bit `at`, whose
     ;; extra bits follow it.
@@ -511,32 +501,26 @@
       (→ I64)
       (+ (array-ref bases index) (bits input at (array-ref extras index))))
 
-    ;; `length` bytes from `distance` back. A copy that overlaps what it
-    ;; writes repeats it, so it goes a byte at a time; one that does not is
-    ;; one move.
-
-    (define (copy! (output Bytes) (written I64) (distance I64) (length I64))
-      (→ Unit)
-      (! Invalid-Zip)
-      (when (> distance written) (fail "a copy reaches back before the stream's start"))
-      (when (> (+ written length) (array-length output)) (too-long))
-      (if (>= distance length)
-          (array-copy! output written output (- written distance) length)
-          (let loop ((k 0))
-            (when (< k length)
-              (array-set! output (+ written k) (array-ref output (+ (- written distance) k)))
-              (loop (+ k 1))))))
-
     (define (too-long) (→ A) (! Invalid-Zip) (∀ (A))
       (fail "the stream makes more bytes than it should"))
 
     ;; ---- Blocks ----
 
-    ;; Where a block ends: the bit after it, and how many bytes of the
-    ;; output are written.
+    ;; A stored block can point into the original input. Literal bytes are
+    ;; grouped to bound the size of the temporary list in a long coded block.
+    ;; Backreferences remain compact even when they expand to many bytes.
+    (enum Run
+      (Literals ((bytes Bytes)))
+      (Stored ((start I64) (length I64)))
+      (Backreference ((distance I64) (length I64))))
+
     (record Place
       ((at I64)
-       (written I64)))
+       (written I64)
+       (runs (List Run))))
+
+    (define (flush-literals (pending (List U8)) (runs (List Run))) (→ (List Run))
+      (if (null? pending) runs (Cons (Literals (list->array (reverse pending))) runs)))
 
     ;; A coded block's symbols up to its end: a literal is a byte, 256 is
     ;; the end, and 257 to 285 are lengths, each followed by a distance;
@@ -544,17 +528,23 @@
     ;; end read as 0, so each symbol, and each copy, is checked to have
     ;; ended within it before it is used.
 
-    (define (symbols! (input Bytes) (output Bytes) (literals Code) (distances Code) (place Place))
+    (define (block-symbols (input Bytes) (size I64) (literals Code) (distances Code) (place Place))
       (→ Place) (! Invalid-Zip)
-      (let loop ((at (● place at)) (written (● place written)))
+      (let loop ((at (● place at))
+                 (written (● place written))
+                 (runs (● place runs))
+                 (pending (Nil)))
         (let* ((entry (decode literals input at))
                (symbol (i64-shift-right/logical entry 4))
                (at (within input (+ at (i64-and entry 15)))))
           (cond ((< symbol 256)
-                 (when (>= written (array-length output)) (too-long))
-                 (array-set! output written (i32->u8 (i64->i32 symbol)))
-                 (loop at (+ written 1)))
-                ((= symbol 256) (new Place (at at) (written written)))
+                 (when (>= written size) (too-long))
+                 (let ((bytes (Cons (i32->u8 (i64->i32 symbol)) pending)))
+                   (if (= (i64-and (+ written 1) 4095) 0)
+                       (loop at (+ written 1) (flush-literals bytes runs) (Nil))
+                       (loop at (+ written 1) runs bytes))))
+                ((= symbol 256)
+                 (new Place (at at) (written written) (runs (flush-literals pending runs))))
                 ((> symbol 285) (fail "a block holds a length symbol of no length"))
                 (else
                  (let* ((index (- symbol 257))
@@ -564,9 +554,13 @@
                         (code (i64-shift-right/logical entry 4))
                         (at (+ at (i64-and entry 15)))
                         (distance (copy-amount distance-bases distance-extras input at code))
-                        (at (within input (+ at (array-ref distance-extras code)))))
-                   (copy! output written distance length)
-                   (loop at (+ written length))))))))
+                        (end (within input (+ at (array-ref distance-extras code)))))
+                   (when (> distance written)
+                     (fail "a copy reaches back before the stream's start"))
+                   (when (> (+ written length) size) (too-long))
+                   (loop end (+ written length)
+                         (Cons (Backreference distance length) (flush-literals pending runs))
+                         (Nil))))))))
 
     (define (within (input Bytes) (at I64)) (→ I64) (! Invalid-Zip)
       (if (> at (* (array-length input) 8)) (fail "the stream ends inside a block") at))
@@ -574,7 +568,7 @@
     ;; A stored block starts at the next byte: its length in two bytes,
     ;; their complement, then that many bytes as they are.
 
-    (define (stored! (input Bytes) (output Bytes) (place Place)) (→ Place) (! Invalid-Zip)
+    (define (stored-block (input Bytes) (size I64) (place Place)) (→ Place) (! Invalid-Zip)
       (let* ((from (+ (quotient (+ (● place at) 7) 8) 4))
              (length (bits input (* (- from 4) 8) 16))
              (written (● place written)))
@@ -582,9 +576,9 @@
           (fail "a stored block's length and its complement disagree"))
         (when (> (+ from length) (array-length input))
           (fail "the stream ends inside a block"))
-        (when (> (+ written length) (array-length output)) (too-long))
-        (array-copy! output written input from length)
-        (new Place (at (* (+ from length) 8)) (written (+ written length)))))
+        (when (> (+ written length) size) (too-long))
+        (new Place (at (* (+ from length) 8)) (written (+ written length))
+             (runs (Cons (Stored from length) (● place runs))))))
 
     ;; A dynamic block sends its codes before its symbols: how many literal
     ;; and length codes (257 to 286) and distance codes (1 to 30) it has,
@@ -592,7 +586,7 @@
     ;; bits each in a fixed order; then every literal's and distance's
     ;; code length, coded by that code.
 
-    (define (dynamic! (input Bytes) (output Bytes) (place Place)) (→ Place) (! Invalid-Zip)
+    (define (dynamic-block (input Bytes) (size I64) (place Place)) (→ Place) (! Invalid-Zip)
       (let* ((at (● place at))
              (literals (+ (bits input at 5) 257))
              (distances (+ (bits input (+ at 5) 5) 1))
@@ -605,22 +599,20 @@
                                    (+ at (+ 14 (* 3 sent)))))
                (lengths (● read lengths)))
           (when (= (array-ref lengths 256) 0) (fail "a block's code has no end"))
-          (symbols! input
-                    output
-                    (make-code (subarray lengths 0 literals))
-                    (make-code (subarray lengths literals (+ literals distances)))
-                    (new Place (at (● read at)) (written (● place written)))))))
+          (block-symbols input
+                         size
+                         (make-code (subarray lengths 0 literals))
+                         (make-code (subarray lengths literals (+ literals distances)))
+                         (Place-at-set place (● read at))))))
 
     (define length-order (→ (Array I64))
       (array 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15))
 
     (define (length-code (input Bytes) (at I64) (sent I64)) (→ Code) (! Invalid-Zip)
-      (let ((lengths (make-array 19 0)))
-        (let loop ((k 0))
-          (when (< k sent)
-            (array-set! lengths (array-ref length-order k) (bits input (+ at (* 3 k)) 3))
-            (loop (+ k 1))))
-        (make-code lengths)))
+      (let loop ((k 0) (lengths (make-array 19 0)))
+        (if (= k sent) (make-code lengths)
+            (loop (+ k 1) (array-set lengths (array-ref length-order k)
+                                     (bits input (+ at (* 3 k)) 3))))))
 
     ;; The lengths a dynamic block sends, and the bit after them. Symbols
     ;; 0 to 15 are lengths; 16 repeats the last length 3 to 6 times, 17
@@ -630,60 +622,61 @@
        (at I64)))
 
     (define (code-lengths (input Bytes) (code Code) (count I64) (at I64))
-      (→ Lengths)
-      (! Invalid-Zip)
-      (let ((lengths (make-array count 0)))
-        (let loop ((k 0) (at at))
-          (if (>= k count)
-              (new Lengths (lengths lengths) (at at))
-              (let* ((entry (decode code input at))
-                     (symbol (i64-shift-right/logical entry 4))
-                     (at (+ at (i64-and entry 15))))
-                (if (< symbol 16)
-                    (begin (array-set! lengths k symbol) (loop (+ k 1) at))
-                    (let* ((extra (cond ((= symbol 16) 2) ((= symbol 17) 3) (else 7)))
-                           (times (+ (cond ((= symbol 18) 11) (else 3)) (bits input at extra))))
-                      (when (> (+ k times) count)
-                        (fail "a block's code lengths run past its codes"))
-                      (when (and (= symbol 16) (= k 0))
-                        (fail "a block repeats a length before any"))
-                      (fill! lengths k times (if (= symbol 16) (array-ref lengths (- k 1)) 0))
-                      (loop (+ k times) (+ at extra)))))))))
+      (→ Lengths) (! Invalid-Zip)
+      (let loop ((k 0) (at at) (last 0) (lengths (Nil)))
+        (if (= k count) (new Lengths (lengths (list->array (reverse lengths))) (at at))
+            (let* ((entry (decode code input at))
+                   (symbol (i64-shift-right/logical entry 4))
+                   (at (+ at (i64-and entry 15))))
+              (if (< symbol 16) (loop (+ k 1) at symbol (Cons symbol lengths))
+                  (let* ((extra (cond ((= symbol 16) 2) ((= symbol 17) 3) (else 7)))
+                         (times (+ (if (= symbol 18) 11 3) (bits input at extra)))
+                         (value (if (= symbol 16) last 0)))
+                    (when (> (+ k times) count) (fail "a block's code lengths run past its codes"))
+                    (when (and (= k 0) (= symbol 16)) (fail "a block repeats a length before any"))
+                    (loop (+ k times) (+ at extra) value (repeat-length lengths times value))))))))
 
-    (define (fill! (lengths (Array I64)) (from I64) (times I64) (length I64)) (→ Unit)
-      (let loop ((k 0))
-        (when (< k times)
-          (array-set! lengths (+ from k) length)
-          (loop (+ k 1)))))
+    (define (repeat-length (lengths (List I64)) (times I64) (value I64)) (→ (List I64))
+      (if (= times 0) lengths (repeat-length (Cons value lengths) (- times 1) value)))
 
     ;; ---- Streams ----
 
     ;; Type 0 is stored, 1 coded by the fixed codes, 2 by codes the block
     ;; sends; 3 is no type.
 
-    (define (block! (input Bytes) (output Bytes) (type I64) (place Place)) (→ Place) (! Invalid-Zip)
-      (cond ((= type 0) (stored! input output place))
-            ((= type 1) (symbols! input output fixed-literals fixed-distances place))
-            ((= type 2) (dynamic! input output place))
+    (define (read-block (input Bytes) (size I64) (type I64) (place Place)) (→ Place) (! Invalid-Zip)
+      (cond ((= type 0) (stored-block input size place))
+            ((= type 1) (block-symbols input size fixed-literals fixed-distances place))
+            ((= type 2) (dynamic-block input size place))
             (else (fail "a block of no type"))))
 
-    ;; Each block begins with a bit that says whether it is the last, and
-    ;; two that give its type.
+    ;; A backreference starts with the preceding `back` bytes already present.
+    ;; Each move doubles the available prefix until the run is complete.
+    ;; The output never escapes this loop.
+    (define (expand-runs (input Bytes) (size I64) (runs (List Run))) (→ Bytes)
+      (let fill ((runs runs) (at 0) (left 0) (back 0) (out (make-array size (i32->u8 0))))
+        (if (> left 0)
+            (let ((n (min left back)))
+              (fill runs (+ at n) (- left n) (+ back n)
+                    (array-replace-range out at out (- at back) n)))
+            (match runs
+              ((Nil) out)
+              ((Cons (Backreference distance length) rest) (fill rest at length distance out))
+              ((Cons (Stored from length) rest)
+               (fill rest (+ at length) 0 0 (array-replace-range out at input from length)))
+              ((Cons (Literals bytes) rest)
+               (let ((n (array-length bytes)))
+                 (fill rest (+ at n) 0 0 (array-replace-range out at bytes 0 n))))))))
 
     (define (inflated (input Bytes) (start I64) (size I64)) (→ Bytes) (! Invalid-Zip)
-      (let ((output (make-array size (i32->u8 0))))
-        (let loop ((place (new Place (at (* start 8)) (written 0))))
-          (let* ((at (● place at))
-                 (next (block! input
-                               output
-                               (bits input (+ at 1) 2)
-                               (new Place (at (+ at 3)) (written (● place written))))))
-            (if (= (bits input at 1) 0)
-                (loop next)
-                (begin
-                  (unless (= (● next written) size)
-                    (fail "the stream makes fewer bytes than it should"))
-                  output))))))
+      (let loop ((place (new Place (at (* start 8)) (written 0) (runs (Nil)))))
+        (let* ((at (● place at))
+               (next (read-block input size (bits input (+ at 1) 2) (Place-at-set place (+ at 3)))))
+          (if (= (bits input at 1) 0) (loop next)
+              (begin
+                (unless (= (● next written) size)
+                  (fail "the stream makes fewer bytes than it should"))
+                (expand-runs input size (reverse (● next runs))))))))
 
     ;; The `size` bytes the stream at byte `start` of `input` makes.
 
