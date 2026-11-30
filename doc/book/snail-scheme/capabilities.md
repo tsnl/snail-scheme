@@ -184,6 +184,12 @@ it. Code that was handed neither a `Host` nor something made from one
 reaches nothing of the host's, so whether a function can acquire a
 capability it was not given is also in its parameters.
 
+That holds only if a capability gives up nothing it was made from. A
+record's fields are any holder's to read and write, so a capability type
+that holds authority is an enum whose cases its library does not export,
+as `Host` is: a standard stream holds no `Host` to take, and a file's
+stream is no number to forge (`tests/programs/error-port-fields.scm`).
+
 A `main` may ask for the `Host` itself, to make a capability later or not
 at all. A program on Node makes its `Gpu` this way, so one that draws
 nothing links no device
