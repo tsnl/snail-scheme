@@ -5,8 +5,8 @@
 ;;
 ;; A task waits by suspending: `yield`, `sleep` and `await` stop it where
 ;; it is, however deep in its calls, and its scheduler keeps the rest of
-;; it to run later. No function between the wait and the task's start says
-;; so in its type, and none takes anything for it.
+;; it to run later. A function that may wait carries Suspend in its effect
+;; row. The scheduler supplies the surrounding prompt for each task.
 (define-library (snail core task)
   (export
    yield sleep await ticket current-scheduler

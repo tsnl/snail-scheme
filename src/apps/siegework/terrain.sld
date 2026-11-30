@@ -77,7 +77,6 @@
        (hub Cell)
        (starter Cell)
        (ground (Array Ground))
-       (paths Path-Queue)
        (mainland (Array Bool))
        (sites (List Site))
        (fronts (List Cell))))
@@ -115,29 +114,26 @@
                              (array-generate (* map-size map-size)
                                              (lambda (index)
                                                (first-ground biome seed (index-cell index))))))
-             (paths (make-path-queue))
-             (wired (joined paths ground hub (lambda (g) (match g ((Rock) #f) (_ #t)))))
+             (wired (joined ground hub (lambda (g) (match g ((Rock) #f) (_ #t)))))
              (starter (starter-cell seed hub)))
         (new Land (seed seed)
              (biome biome)
              (hub hub)
              (starter starter)
              (ground ground)
-             (paths paths)
-             (mainland (joined paths ground hub (lambda (g) (match g ((Water) #f) (_ #t)))))
+             (mainland (joined ground hub (lambda (g) (match g ((Water) #f) (_ #t)))))
              (sites
               (Cons (new Site (cell starter) (rate 2))
                     (crystal-sites seed hub fronts ground wired)))
              (fronts fronts))))
 
     ;; The cells joined to the hub through ground that `crosses?` accepts.
-    (define (joined (paths Path-Queue)
-                    (ground (Array Ground))
+    (define (joined (ground (Array Ground))
                     (hub Cell)
                     (crosses? (Fn Ground → Bool)))
       (→ (Array Bool))
       (array-map (lambda (steps) (>= steps 0))
-                 (search-distances paths (array-map crosses? ground) (list hub))))
+                 (distance-field (array-map crosses? ground) (list hub))))
 
     ;; ---- Hashing ----
 

@@ -257,8 +257,8 @@
                           (eq-bool? (● route burrower) burrower)))
                    (● world routes))
         ((Some route) (Pair (● route field) world))
-        ((None) (let ((field (search-distances (● world land paths) (passable world burrower)
-                                               (goal-cells world goal))))
+        ((None) (let ((field (distance-field (passable world burrower)
+                                             (goal-cells world goal))))
                   (Pair field (World-routes-set world
                                                 (take
                                                  (Cons (new Route
@@ -353,15 +353,12 @@
          (lambda (n) (array-ref crowd (cell-index n))))))
 
     (define (crowding (world World)) (→ (Array I64))
-      (let ((counts (make-array (* map-size map-size) 0)))
-        (for-each (lambda (e)
-                    (array-set! counts
-                                (cell-index (● e cell))
-                                (+ 1
-                                   (array-ref counts
-                                              (cell-index (● e cell))))))
-                  (● world enemies))
-        counts))
+      (let count ((enemies (● world enemies)) (counts (make-array (* map-size map-size) 0)))
+        (match enemies
+          ((Nil) counts)
+          ((Cons enemy rest)
+           (let ((at (cell-index (● enemy cell))))
+             (count rest (array-set counts at (+ 1 (array-ref counts at)))))))))
 
     ;; On its period an enemy that is not engaged steps toward its target,
     ;; unless the step is into rock still being dug.

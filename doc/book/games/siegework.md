@@ -16,7 +16,9 @@ derived from the buildings, a siege on a fixed schedule, a world that
 changes only through orders and ticks, and a scene and HUD drawn from the
 state alone.
 
-Terrain generation and enemy routing share the map’s breadth-first search
-queue. The queue holds cell indices and marks each cell when it enters.
-Each route keeps its own distance array, so walkers and burrowers can
-follow different goals across the same map.
+Terrain generation and enemy routing use the same breadth-first search.
+It visits one distance at a time, from every goal, and returns a distance
+array for that query. Walkers and burrowers can retain different fields
+for the same map. When terrain generation needs a pass through closed
+ground, its search counts closed cells and stops as soon as it reaches
+the requested start.

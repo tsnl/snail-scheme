@@ -124,9 +124,10 @@ next member's, and `entry-contents` gives a member's bytes from its span,
 kept as they are or deflated, checked against the directory's length and
 CRC-32 (`crc32`). An archive past 4 GiB, or of more than 65,535 members,
 keeps its wide numbers in Zip64's records, which every function reads.
-Nothing here reads a file or the web: each function reads the bytes it is
-given. Encrypted members, other methods and names that are not UTF-8 are
-refused.
+Each function reads the bytes it receives. Malformed input performs a
+private `Invalid-Zip` operation. The entry points handle it and return
+`Err`, so callers can decode bytes in a function with an empty effect row.
+Encrypted members, other methods and names that are not UTF-8 are refused.
 
 `inflate`, which decodes a DEFLATE stream (RFC 1951), the format a zip
 archive's members, gzip files and PNG images keep their bytes in, into the

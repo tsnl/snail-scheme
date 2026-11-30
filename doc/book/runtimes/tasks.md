@@ -211,13 +211,16 @@ that needs the consumer to keep pace must arrange that in its protocol.
   (expect-item (channel-stream channel)))
 ```
 
-An iterator is a repeatable producer. `(unfold-iterator state step)` takes
-a step function that returns `Some (Pair item next-state)` or `None`.
-`iterator-next` returns the item and the remaining iterator. The original
-iterator still denotes its original position. `iterator->stream` gives that
-iterator a private cursor. Reading or polling the stream asks for one step
-and remembers the rest. Multiple readers share the cursor, and converting
-the original iterator again starts an independent stream.
+`(unfold-iterator state step)` builds an iterator from an initial state and
+a function returning `Some (Pair item next-state)` or `None`. `iterator-next`
+returns the item and the remaining iterator. Calling it twice on the original
+iterator runs the step twice with the same state. Both calls yield the same
+item when the step uses immutable data. A step can still observe changes to
+a captured legacy record or array.
+
+`iterator->stream` gives an iterator a private cursor. Reading or polling
+the stream asks for one step and remembers the rest. Multiple readers share
+the cursor. Converting the original iterator again starts an independent stream.
 
 ```scheme
 (define (countdown (n I64)) (→ (Option (Pair I64 I64)))

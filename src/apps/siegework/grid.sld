@@ -16,9 +16,6 @@
    neighbors
    line-cells
    crossing-path
-   Path-Queue
-   make-path-queue
-   search-distances
    distance-field)
   (import
    (snail core base)
@@ -104,101 +101,56 @@
 
     ;; ---- Passes ----
 
-    ;; The closed cells on a way from `start` to the nearest goal that
-    ;; crosses as few of them as possible: opening them joins the two. The
-    ;; search grows from the goals in rounds. Round k reaches every cell
-    ;; whose best way crosses k closed cells, spreading through open cells
-    ;; within the round and into closed ones for the next. Each cell keeps
-    ;; the neighbor it was reached from, so the way is read back from
-    ;; `start`. The array is the search's own.
+    ;; Round k reaches every cell whose best path crosses k closed cells.
+    ;; Neighbors go on the front of the current or following round. Prepending
+    ;; them in reverse preserves the east, west, south, north tie order.
+    (define (crossing-parents (open (Array Bool)) (goals (List Cell)) (target I64)) (→ (Array I64))
+      (let visit ((current goals) (next (Nil)) (edges goals) (parent -1)
+                  (from (make-array (* map-size map-size) -1)))
+        (match edges
+          ((Cons cell rest)
+           (let ((at (cell-index cell)))
+             (cond ((< parent 0) (visit current next rest parent (array-set from at at)))
+                   ((>= (array-ref from at) 0) (visit current next rest parent from))
+                   ((array-ref open at)
+                    (visit (Cons cell current) next rest parent (array-set from at parent)))
+                   (else (visit current (Cons cell next) rest parent (array-set from at parent))))))
+          ((Nil)
+           (match current
+             ((Cons cell rest)
+              (let ((at (cell-index cell)))
+                (if (= at target) from
+                    (visit rest next (reverse (neighbors cell)) at from))))
+             ((Nil) (if (null? next) from (visit next (Nil) (Nil) parent from))))))))
+
+    ;; Opening exactly these cells joins start to a goal. Each seed is
+    ;; its own parent. A search with no goals has no path.
     (define (crossing-path (open (Array Bool)) (goals (List Cell)) (start Cell)) (→ (List Cell))
-      (let ((from (make-array (* map-size map-size) -1)))
-        (for-each (lambda (goal)
-                    (array-set!
-                     from
-                     (cell-index goal)
-                     (cell-index goal)))
-                  goals)
-        (let round ((current goals) (next (Nil)))
-          (match current
-            ((Nil) (if (null? next)
-                       (let back ((index (cell-index start))
-                                  (closed (Nil)))
-                         (let ((closed (if (array-ref open index)
-                                           closed
-                                           (Cons (index-cell index)
-                                                 closed))))
-                           (if (= (array-ref from index) index)
-                               closed
-                               (back (array-ref from index) closed))))
-                       (round next (Nil))))
-            ((Cons cell rest)
-             (let ((reached (filter (lambda (n)
-                                      (= (array-ref from (cell-index n))
-                                         -1))
-                                    (neighbors cell))))
-               (for-each (lambda (n)
-                           (array-set!
-                            from
-                            (cell-index n)
-                            (cell-index cell)))
-                         reached)
-               (round
-                (append
-                 (filter (lambda (n) (array-ref open (cell-index n)))
-                         reached)
-                 rest)
-                (append (filter (lambda (n)
-                                  (not (array-ref open (cell-index n))))
-                                reached)
-                        next))))))))
+      (let* ((at (cell-index start)) (from (crossing-parents open goals at)))
+        (if (< (array-ref from at) 0) (Nil)
+            (let back ((at at) (closed (Nil)))
+              (let ((parent (array-ref from at))
+                    (closed (if (array-ref open at) closed (Cons (index-cell at) closed))))
+                (if (= parent at) closed (back parent closed)))))))
 
     ;; ---- Distance fields ----
 
-    ;; A map owns one FIFO of cell indices. A search finishes synchronously.
-    ;; Several routes may keep their answers after the next search starts.
-    (record Path-Queue
-      ((slots (Array I64))))
+    (define (open-neighbors (open (Array Bool)) (at I64) (next (List I64))) (→ (List I64))
+      (define (add (index I64) (inside Bool) (rest (List I64))) (→ (List I64))
+        (if (and inside (array-ref open index)) (Cons index rest) rest))
+      (let ((x (remainder at map-size)))
+        (add (+ at 1) (< (+ x 1) map-size)
+             (add (- at 1) (> x 0)
+                  (add (+ at map-size) (< (+ at map-size) (array-length open))
+                       (add (- at map-size) (>= at map-size) next))))))
 
-    (define (make-path-queue) (→ Path-Queue)
-      (new Path-Queue (slots (make-array (* map-size map-size) 0))))
-
-    (record Search
-      ((open (Array Bool))
-       (distance (Array I64))
-       (queue (Array I64))))
-
-    ;; Mark on enqueue, including duplicate goals. Each cell occupies at
-    ;; most one slot, so a full map fits even when every cell is a goal.
-    (define (enqueue! (search Search) (cell I64) (steps I64) (end I64)) (→ I64)
-      (if (= (array-ref (● search distance) cell) -1)
-          (begin (array-set! (● search distance) cell steps)
-                 (array-set! (● search queue) end cell)
-                 (+ end 1))
-          end))
-
-    (define (reach! (search Search) (cell I64) (steps I64) (end I64)) (→ I64)
-      (if (array-ref (● search open) cell) (enqueue! search cell steps end) end))
-
-    (define (expand! (search Search) (cell I64) (end I64)) (→ I64)
-      (let* ((steps (+ 1 (array-ref (● search distance) cell))) (x (remainder cell map-size))
-             (end (if (< (+ x 1) map-size) (reach! search (+ cell 1) steps end) end))
-             (end (if (> x 0) (reach! search (- cell 1) steps end) end))
-             (end (if (< (+ cell map-size) (* map-size map-size))
-                      (reach! search (+ cell map-size) steps end) end)))
-        (if (>= cell map-size) (reach! search (- cell map-size) steps end) end)))
-
-    ;; Each in-bounds goal starts at zero, even on closed ground. Neighbors
-    ;; must be open. Unreachable cells keep -1 in the caller's fresh field.
-    (define (search-distances (paths Path-Queue) (open (Array Bool)) (goals (List Cell)))
-      (→ (Array I64))
-      (let* ((distance (make-array (* map-size map-size) -1))
-             (search (new Search (open open) (distance distance) (queue (● paths slots))))
-             (seeds (fold-left (lambda (end goal) (enqueue! search (cell-index goal) 0 end))
-                               0 goals)))
-        (let visit ((head 0) (end seeds))
-          (if (= head end) distance
-              (visit (+ head 1) (expand! search (array-ref (● paths slots) head) end))))))
-
+    ;; Every cell in a frontier has the same distance. A goal can be on
+    ;; closed ground. Each visited cell adds its open neighbors once.
     (define (distance-field (open (Array Bool)) (goals (List Cell))) (→ (Array I64))
-      (search-distances (make-path-queue) open goals))))
+      (let visit ((frontier (map cell-index goals)) (next (Nil)) (steps 0)
+                  (distance (make-array (* map-size map-size) -1)))
+        (match frontier
+          ((Nil) (if (null? next) distance (visit next (Nil) (+ steps 1) distance)))
+          ((Cons at rest)
+           (if (>= (array-ref distance at) 0) (visit rest next steps distance)
+               (visit rest (open-neighbors open at next) steps (array-set distance at steps)))))))))

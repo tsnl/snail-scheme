@@ -614,22 +614,18 @@
 
     ;; Every cell within reach of one of `nodes`.
     (define (lit-cells (nodes (List Node))) (→ (Array Bool))
-      (let ((seen (make-array (* map-size map-size) #f)))
-        (for-each
-         (lambda (node) (light! seen (● node cell) (● node reach)))
-         nodes)
-        seen))
-
-    (define (light! (seen (Array Bool)) (center Cell) (radius I64)) (→ Unit)
-      (let ((offsets (map (lambda (i) (- i radius)) (iota (+ 1 (* 2 radius))))))
-        (for-each (lambda (dy)
-                    (for-each (lambda (dx)
-                                (let ((cell
-                                       (new Cell (x (+ (● center x) dx)) (y (+ (● center y) dy)))))
-                                  (when (and (in-bounds? cell) (within? cell center radius))
-                                    (array-set! seen (cell-index cell) #t))))
-                              offsets))
-                  offsets)))
+      (let light ((nodes nodes) (x 0) (y 0) (seen (make-array (* map-size map-size) #f)))
+        (match nodes
+          ((Nil) seen)
+          ((Cons node rest)
+           (let ((radius (● node reach)) (center (● node cell)))
+             (cond ((> y (* 2 radius)) (light rest 0 0 seen))
+                   ((> x (* 2 radius)) (light nodes 0 (+ y 1) seen))
+                   (else (let ((cell (new Cell (x (+ (● center x) (- x radius)))
+                                          (y (+ (● center y) (- y radius))))))
+                           (if (and (in-bounds? cell) (within? cell center radius))
+                               (light nodes (+ x 1) y (array-set seen (cell-index cell) #t))
+                               (light nodes (+ x 1) y seen))))))))))
 
     (define (visible? (world World) (cell Cell)) (→ Bool)
       (array-ref (● world visible) (cell-index cell)))
