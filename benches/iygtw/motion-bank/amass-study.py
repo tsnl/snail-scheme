@@ -1,12 +1,13 @@
 """Run matched from-scratch Snail flow pilots on increasingly many AMASS walks."""
 import argparse
 import fcntl
-from collections import defaultdict
 import hashlib
 import importlib
 import json
 from pathlib import Path
 import sys
+
+import training_rows
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 study = importlib.import_module("day-flow-study")
@@ -14,15 +15,6 @@ study = importlib.import_module("day-flow-study")
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def ranked(rows):
-    # Round-robin performers before taking nested prefixes of the training set.
-    by_subject = defaultdict(list)
-    for row in sorted(rows, key=lambda r: r["reference_sha256"]):
-        by_subject[row["subject"]].append(row)
-    return [group[i] for i in range(max(map(len, by_subject.values())))
-            for _, group in sorted(by_subject.items()) if i < len(group)]
 
 
 def publish(path, text):
@@ -44,8 +36,9 @@ def pilot(a):
     for r in data:
         if sha(ref(r)) != r["reference_sha256"]:
             raise ValueError("cycle failed integrity check")
-    bank = ranked(r for r in data if r["split"] == "train")
-    held = ranked(r for r in data if r["split"] == "test")
+    bank = training_rows.training_bank(data)
+    training_rows.publish(root, bank)
+    held = training_rows.ranked(r for r in data if r["split"] == "test")
     if {r["subject"] for r in bank} & {r["subject"] for r in held}:
         raise ValueError("performer appears in both splits")
     if (not all(0 < n <= len(bank) for n in a.sizes) or a.sizes != sorted(set(a.sizes))
@@ -66,8 +59,7 @@ def pilot(a):
     for n in a.sizes:
         weights = out/f"trained-{n}.bin"
         if not weights.exists():
-            publish(out/f"train-{n}.tsv", run("resume-bank", a.rounds, initial, weights,
-                                              *(ref(r) for r in bank[:n])))
+            publish(out/f"train-{n}.tsv", run("resume-index", a.rounds, initial, weights, root, n))
         models.append((f"train-{n}", weights))
     results = []
     for row in held:

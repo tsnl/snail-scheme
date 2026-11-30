@@ -14,6 +14,7 @@
  (snail shell tensor grad)
  (apps iygtw walking flow)
  (apps iygtw walking reference)
+ (apps iygtw walking training-rows)
  (only (apps iygtw walk) reset-walk! fallen?))
 
 ;; ---- Sampling and physics ----
@@ -305,25 +306,44 @@
       (remove-file fs partial)
       (match published ((Ok _) (unit)) ((Err error) (panic (show error)))))))
 
-(define (train (out Output-Port) (p Policy) (clips (Array Stride)) (n I64) (saved Sagittal-Flow-V1))
+(define (train-from (out Output-Port) (p Policy) (count I64) (clip-at (Fn I64 → Stride))
+                    (n I64) (saved Sagittal-Flow-V1))
   (→ Sagittal-Flow-V1)
   (unless (>= n (● saved round)) (panic "requested round precedes checkpoint"))
   (write-line out "round\theld_frame\tmax_link_m\tmax_pitch_rad")
-  (let ((start (restore p saved)) (seed (● saved seed)) (clip (array-ref clips 0)))
+  (let ((start (restore p saved)) (seed (● saved seed)) (clip (clip-at 0)))
     (report out p start clip (● saved round))
     (let loop ((i (● saved round)) (w start))
       (if (= i n)
           (begin (when (> i (● saved round)) (report out p w clip i))
                  (snapshot p w seed i))
-          (let ((sample (array-ref clips
-                                   (random-below (make-random (+ seed (* i 3109)))
-                                                 (array-length clips)))))
+          (let ((sample (clip-at (random-below (make-random (+ seed (* i 3109))) count))))
             (loop (+ i 1) (round-of-training p w sample (+ (+ seed 10000) (* i 1009)))))))))
+
+(define (train (out Output-Port) (p Policy) (clips (Array Stride)) (n I64) (saved Sagittal-Flow-V1))
+  (→ Sagittal-Flow-V1)
+  (train-from out p (array-length clips) (lambda (i) (array-ref clips i)) n saved))
+
+(define (train-index (out Output-Port) (fs Fs) (p Policy) (panel String) (count I64)
+                     (n I64) (saved Sagittal-Flow-V1)) (→ Sagittal-Flow-V1)
+                     (let ((rows (decode-training-rows
+                                  (read-bytes fs (string-append panel "/training.rows")))))
+                       (unless (and (> count 0) (<= count (● rows count)))
+                         (panic "invalid training bank size"))
+                       (train-from out p count (lambda (i)
+                                                 (decode-stride
+                                                  (read-bytes fs (string-append panel "/cycles/"
+                                                                                (reference-name rows
+                                                                                                i)))))
+                                   n saved)))
 
 (define (main (args Arguments) (out Output-Port) (resources Resources) (fs Fs) (clock Clock))
   (→ Unit)
   (let ((p (policy)) (clip (read-stride resources)))
     (match (list-tail (command-line args) 1)
+      ((Cons "resume-index" (Cons n (Cons from (Cons dest (Cons panel (Cons count (Nil)))))))
+       (save fs clock dest (train-index out fs p panel (integer count) (integer n)
+                                        (deserialize (read-bytes fs from)))))
       ((Cons "resume-bank" (Cons n (Cons from (Cons dest (Cons first rest)))))
        (let ((clips (list->array
                      (map (lambda (path) (decode-stride (read-bytes fs path))) (Cons first rest)))))
@@ -373,4 +393,4 @@
                       (snapshot p (initial p seed) seed 0)))))
       (_
        (panic
-        "usage: ROUNDS SEED OUTPUT | resume TOTAL INPUT OUTPUT | resume-bank TOTAL INPUT OUTPUT REF... | rollout-ref INPUT REF FRAME DRAW TICKS | motor-reference REF FRAME TICKS | eval INPUT | replay INPUT FRAME | rollout INPUT FRAME DRAW TICKS")))))
+        "usage: ROUNDS SEED OUTPUT | resume TOTAL INPUT OUTPUT | resume-bank TOTAL INPUT OUTPUT REF... | resume-index TOTAL INPUT OUTPUT PANEL COUNT | rollout-ref INPUT REF FRAME DRAW TICKS | motor-reference REF FRAME TICKS | eval INPUT | replay INPUT FRAME | rollout INPUT FRAME DRAW TICKS")))))

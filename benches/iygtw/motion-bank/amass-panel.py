@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from pose_review import pose_sheet
+import training_rows
 
 gait = importlib.import_module("gait-panel")
 rig = importlib.import_module("supplement-mosaic")
@@ -151,6 +152,7 @@ def publish(datasets, output):
             pose_sheet(out/"test-cycles.png", held)
         manifest = dict(format="amass-planar-walk-v1", source="https://amass.is.tue.mpg.de/download.php",
                         archives=archives, rows=rows)
+        training_rows.publish(out, training_rows.training_bank(rows))
         (out/"manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False)+"\n")
         if output.exists():
             if (output/"manifest.json").read_bytes() != (out/"manifest.json").read_bytes():
