@@ -48,6 +48,22 @@ copies a map-sized array. With reuse the compiler emits indexed writes.
 The original and new dense algorithms differ in their bookkeeping, so
 the last two rows isolate the compiler's contribution.
 
+## Packing a GPU upload
+
+Packing 16,384 vertices produces 524,288 bytes. Each vertex has a three-component
+position, a two-component texture coordinate and a 32-bit material index.
+Creating the vertices and checking the CRC are outside the timer. All 24 runs
+produced CRC-32 `2359210365`.
+
+| Packer | Median | Range of nine samples |
+| --- | ---: | ---: |
+| Mutable destination | 2.210 ms | 1.930–10.444 ms |
+| Immutable words and private array reuse | 1.996 ms | 1.933–5.799 ms |
+
+The medians fall within each other's sample ranges. The second implementation
+forms each vertex independently and copies its bytes into a private dense array.
+These measurements cover CPU packing. They exclude device transfer and rendering.
+
 ## Reproduction
 
 Use a separate checkout for each revision.
@@ -94,3 +110,10 @@ release optimizer and timed application source.
     value
     (reuse-loop (program-of (● fn module)) name value body))
 ```
+
+
+For GPU packing, build `benches/immutability/vertices.scm` with `--release
+--target node` and run its `main.mjs` on CPU 2. The samples used the packer from
+`1eca755bd` as the baseline and the packer from `e772d8362` for immutable
+words. The baseline benchmark imported a private copy of the old packing
+library and declared `(legacy-mutation)`. Both ran with the same compiler.
