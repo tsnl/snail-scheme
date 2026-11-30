@@ -601,15 +601,20 @@
                                "rasterize_backward"
                                (list 0 1 2 3 4 5 6)
                                (tile-count sensor))))
-        (adjoint no-gradient)))
+        (adjoint (lambda (args outs)
+                   (panic "splat: second derivatives of rasterization are unsupported")))))
 
     ;; ---- Loss ----
 
     ;; The structural similarity of two H x W x C images at each pixel and
     ;; channel, through a gaussian window of 11 pixels at sigma 1.5 with
     ;; zeros past the edges, as the reference computes it; fused into a
-    ;; custom node (splat-ssim) whose adjoint, another, gives x's gradient.
+    ;; custom node (splat-ssim). Symmetry gives either image's gradient
+    ;; with the same backward kernel.
     (define (ssim (x View) (y View)) (→ View)
+      (unless (and (= (rank x) 3) (equal-lists? (shape-of x) (shape-of y))
+                   (same-etype? (etype-of x) (Float)) (same-etype? (etype-of y) (Float)))
+        (panic "ssim: expected two floating-point images of the same H x W x C shape"))
       (list-ref (ssim-ports x y) 0))
 
     ;; The forward node's ports: the map, and three derivatives of it a
@@ -635,26 +640,25 @@
     (define (ssim-adjoint (args (List View)) (outs (List (Option View)))) (→ (List (Option View)))
       (match (list-ref outs 0)
         ((Some g)
-         (let* ((x (list-ref args 0))
-                (y (list-ref args 1))
-                (shape (shape-of x))
-                (backward (new Custom
-                            (name (string-append "splat-ssim-backward " (ssim-constants shape)))
-                            (kernels (list (kernel (string-append (ssim-constants shape)
-                                                                  splat-ssim-shader
-                                                                  splat-ssim-backward-shader)
-                                                   "ssim_backward"
-                                                   (list 0 1 2 3 4)
-                                                   (ssim-tiles shape))))
-                            (adjoint no-gradient))))
-           (list (Some (only-port (custom backward
-                                          (list x y (list-ref (ssim-ports x y) 1) g)
-                                          (list (new Port
-                                                  (name "grad")
-                                                  (shape shape)
-                                                  (etype (Float)))))))
-                 (None))))
+         (let ((x (list-ref args 0)) (y (list-ref args 1)))
+           (list (Some (ssim-gradient x y g)) (Some (ssim-gradient y x g)))))
         ((None) (list (None) (None)))))
+
+    (define (ssim-gradient (x View) (y View) (g View)) (→ View)
+      (let* ((shape (shape-of x))
+             (backward (new Custom
+                         (name (string-append "splat-ssim-backward " (ssim-constants shape)))
+                         (kernels (list (kernel (string-append (ssim-constants shape)
+                                                               splat-ssim-shader
+                                                               splat-ssim-backward-shader)
+                                                "ssim_backward"
+                                                (list 0 1 2 3 4)
+                                                (ssim-tiles shape))))
+                         (adjoint (lambda (args outs)
+                                    (panic "ssim: second derivatives are unsupported"))))))
+        (only-port (custom backward
+                           (list x y (list-ref (ssim-ports x y) 1) g)
+                           (list (new Port (name "grad") (shape shape) (etype (Float))))))))
 
     (define (ssim-tiles (shape (List I64))) (→ I64)
       (* (tiles (list-ref shape 0) 16) (tiles (list-ref shape 1) 16)))
