@@ -2,7 +2,8 @@
 
 Macros are hygienic `syntax-rules` transformers, defined with
 `define-syntax` at the top level or in a local body. Surface forms such as
-`let*`, `cond`, `case` and the variadic `list` are macros in `(snail core base)`.
+`record`, `let*`, `cond`, `case` and the variadic `list` are macros in
+`(snail core base)`.
 So is what a `deriving` clause expands to, a use of a macro in its class's
 library ([below](#deriving)): a macro can expand into an `instance`, as
 into any declaration. They expand before checking, so generated
@@ -37,11 +38,10 @@ the same way (`tests/programs/deriving-own.scm`):
 {{#include ../../../tests/programs/deriving-own.scm:own}}
 ```
 
-A use is handed the declaration's keyword, its head with its parameters,
-and each case: its name, the name as text and, for each field, a fresh
-variable to bind, the label, the label as text and the field's type. What
-the macro expands to resolves in the macro's library, whatever the
-deriving library imports.
+A use is handed the declaration's head with its parameters, and each case:
+its name, the name as text and, for each field, a fresh variable to bind,
+the label, the label as text and the field's type. What the macro expands
+to resolves in the macro's library, whatever the deriving library imports.
 
 ## Generated libraries
 

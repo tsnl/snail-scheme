@@ -438,10 +438,29 @@
     (define (data-type-of (m Module) (name String)) (→ Data-Type)
       (program-type (program-of m) name))
 
+    ;; How a data type's values are laid out, which its cases alone decide.
+    ;; A type whose cases all lack fields is its case's tag, an i32. A type
+    ;; of one case, as a record is, is that case's struct, which needs no
+    ;; tag. Any other is a base struct holding the tag, with a final
+    ;; subtype for each case that has fields; a field-less case is the base
+    ;; struct itself.
+    (enum Layout
+      (Tags)
+      (Struct ((case Case)))
+      (Tagged))
+
+    (define (layout (m Module) (name String)) (→ Layout)
+      (let ((cases (● (data-type-of m name) cases)))
+        (if (every? (lambda (case) (null? (● case fields))) cases)
+            (Tags)
+            (match cases
+              ((Cons case (Nil)) (Struct case))
+              (_ (Tagged))))))
+
     (define (tag-enum? (m Module) (name String)) (→ Bool)
-      (let ((data (data-type-of m name)))
-        (and (● data enum?)
-             (every? (lambda (case) (null? (● case fields))) (● data cases)))))
+      (match (layout m name)
+        ((Tags) #t)
+        (_ #f)))
 
     (define (case-field-types (m Module) (type Type) (case Case)) (→ (List Type))
       (match type
@@ -460,10 +479,9 @@
         ((T-Con name _) name)
         (_ (panic "internal error: not a named type"))))
 
-    ;; A record is one GC struct. An enum is a base struct holding the tag,
-    ;; with a final subtype for each case that has fields; a field-less case
-    ;; is the base struct itself. The base is registered first because a
-    ;; supertype must precede its subtypes.
+    ;; The struct of a type whose values are references. A tagged type's
+    ;; base is registered first because a supertype must precede its
+    ;; subtypes.
 
     (define (data-type (m Module) (type Type)) (→ String)
       (require-type-capacity type)
@@ -476,16 +494,16 @@
            (set! (● m remaining-data-types) (- (● m remaining-data-types) 1))
            (let ((type-id (wasm-id key)) (data (data-type-of m (type-name type))))
              (put! (● m type-ids) key type-id)
-             (if (● data enum?)
-                 (begin
-                   (push! (● m types)
-                          (wat "type" (id type-id)
-                               (wat "sub" (wat "struct" (wat "field" (Word "i32"))))))
-                   (for-each (lambda (case) (case-type m type case) (unit))
-                             (filter (lambda (case) (not (null? (● case fields)))) (● data cases))))
-                 (push! (● m types)
-                        (wat "type" (id type-id)
-                             (wat* "struct" (case-fields m type (record-case m type))))))
+             (match (layout m (● data name))
+               ((Struct case)
+                (push! (● m types)
+                       (wat "type" (id type-id) (wat* "struct" (case-fields m type case)))))
+               (_
+                (push! (● m types)
+                       (wat "type" (id type-id)
+                            (wat "sub" (wat "struct" (wat "field" (Word "i32"))))))
+                (for-each (lambda (case) (case-type m type case) (unit))
+                          (filter (lambda (case) (not (null? (● case fields)))) (● data cases)))))
              type-id)))))
 
     (define (case-type (m Module) (type Type) (case Case)) (→ String)
@@ -502,12 +520,6 @@
                                                                        (case-fields m
                                                                                     type
                                                                                     case)))))))))))
-
-    ;; A record has one case, whose declared fields are its complete layout.
-    (define (record-case (m Module) (type Type)) (→ Case)
-      (match (● (data-type-of m (type-name type)) cases)
-        ((Cons case _) case)
-        ((Nil) (panic "internal error: a record has one case"))))
 
     ;; ---- Functions ----
 
@@ -1303,18 +1315,20 @@
     (define (construct (fn Fn) (case Case) (type Type) (args (List Expr))) (→ Wat)
       (construct-slots fn case type (map (lambda (arg) (emit1 fn arg)) args)))
 
-    ;; Tag enums are i32 constants; field-less cases of other enums are shared
-    ;; immutable globals of the base type, so constructing them allocates
-    ;; nothing. `slots` contains one value per declared field.
+    ;; A tag is an i32 constant; a field-less case of a tagged type is a
+    ;; shared immutable global of the base type, so constructing it
+    ;; allocates nothing. `slots` contains one value per declared field.
 
     (define (construct-slots (fn Fn) (case Case) (type Type) (slots (List Wat))) (→ Wat)
-      (let* ((m (● fn module)) (name (● case type)))
-        (cond ((tag-enum? m name) (wat "i32.const" (int (● case tag))))
-              ((not (● (data-type-of m name) enum?))
-               (wat* "struct.new" (Cons (id (data-type m type)) slots)))
-              ((null? slots) (singleton m type case))
-              (else (wat* "struct.new" (Cons (id (case-type m type case))
-                                             (Cons (wat "i32.const" (int (● case tag))) slots)))))))
+      (let ((m (● fn module)))
+        (match (layout m (● case type))
+          ((Tags) (wat "i32.const" (int (● case tag))))
+          ((Struct _) (wat* "struct.new" (Cons (id (data-type m type)) slots)))
+          ((Tagged)
+           (if (null? slots)
+               (singleton m type case)
+               (wat* "struct.new" (Cons (id (case-type m type case))
+                                        (Cons (wat "i32.const" (int (● case tag))) slots))))))))
 
     (define (singleton (m Module) (type Type) (case Case)) (→ Wat)
       (singleton-global m
@@ -1447,9 +1461,10 @@
 
     ;; ---- Fields ----
 
-    ;; Only a record's fields are read and written this way; an enum's are
-    ;; read where a pattern matches its case. A record's reference has its
-    ;; own struct type, so a field is one `struct.get` or `struct.set`.
+    ;; Only a record's fields are read and written this way; another case's
+    ;; are read where a pattern matches it. A record has one case, so its
+    ;; reference has that case's struct type, and a field is one
+    ;; `struct.get` or `struct.set`.
 
     (define (field-access (fn Fn) (index I64) (record Expr)) (→ Wat)
       (wat "struct.get" (id (data-type (● fn module) (● record type))) (int index)
@@ -1712,34 +1727,38 @@
       (let* ((m (● fn module))
              (case (match (program-value (program-of m) constructor)
                      ((Some (Constructor case _)) case)
-                     (_ (panic "internal error: not a constructor"))))
-             (name (● case type)))
-        (cond ((tag-enum? m name)
-               (list (wat "br_if"
-                          (id fail)
-                          (wat "i32.ne" value (wat "i32.const" (int (● case tag)))))))
-              ((not (● (data-type-of m name) enum?))
-               (fields-code fn (data-type m type) 0 case type args value fail))
-              (else
-               ;; A case's own type is registered only when its fields are
-               ;; read, so a field-less case never declares one.
-               (let ((base (data-type m type)))
-                 (Cons (wat "br_if"
-                            (id fail)
-                            (wat "i32.ne"
-                                 (wat "struct.get" (id base) (int 0) value)
-                                 (wat "i32.const" (int (● case tag)))))
-                       (if (every? wild? args)
-                           (Nil)
-                           (let* ((case-id (case-type m type case))
-                                  (cast (declare-temp! fn (Reference case-id))))
-                             (Cons (wat "local.set"
-                                        (id cast)
-                                        (wat "ref.cast"
-                                             (ref-wat case-id)
-                                             value))
-                                   (fields-code fn case-id 1 case type args
-                                                (wat "local.get" (id cast)) fail))))))))))
+                     (_ (panic "internal error: not a constructor")))))
+        (match (layout m (● case type))
+          ((Tags)
+           (list (wat "br_if"
+                      (id fail)
+                      (wat "i32.ne" value (wat "i32.const" (int (● case tag)))))))
+          ((Struct _) (fields-code fn (data-type m type) 0 case type args value fail))
+          ((Tagged) (tagged-pattern-code fn case args type value fail)))))
+
+    ;; A case's own type is registered only when its fields are read, so a
+    ;; field-less case never declares one.
+
+    (define (tagged-pattern-code (fn Fn)
+                                 (case Case)
+                                 (args (List Pattern))
+                                 (type Type)
+                                 (value Wat)
+                                 (fail String))
+      (→ (List Wat))
+      (let* ((m (● fn module)) (base (data-type m type)))
+        (Cons (wat "br_if"
+                   (id fail)
+                   (wat "i32.ne"
+                        (wat "struct.get" (id base) (int 0) value)
+                        (wat "i32.const" (int (● case tag)))))
+              (if (every? wild? args)
+                  (Nil)
+                  (let* ((case-id (case-type m type case))
+                         (cast (declare-temp! fn (Reference case-id))))
+                    (Cons (wat "local.set" (id cast) (wat "ref.cast" (ref-wat case-id) value))
+                          (fields-code fn case-id 1 case type args
+                                       (wat "local.get" (id cast)) fail)))))))
 
     (define (wild? (pattern Pattern)) (→ Bool)
       (match pattern

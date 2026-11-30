@@ -165,13 +165,26 @@ Save.
   (Empty))
 ```
 
-Every record and every enum case with fields is a heap object. Its fields
-are mutable by default; there is no per-field mutation annotation. A record
-`Name` defines its constructor and pure `Name-field-set` operations, which
-produce shallow replacement records. It generates no field getters or mutable
-setter functions.
+The language has one data declaration, `enum`: a type and its cases, each
+a constructor with named fields. Every case with fields is a heap object.
+Its fields are mutable; there is no per-field mutation annotation.
 
-Construct a record with `new`, naming every field exactly once:
+**A record is an enum of one case named after it.** `record` is a macro of
+`(snail core base)` that writes exactly that, so the declaration above is
+
+```scheme
+(enum (Vec3 T)
+  (Vec3 ((x T) (y T) (z T))))
+```
+
+and the compiler knows enums alone. The name is then the type's and its
+constructor's at once, and that is what makes a type a record: whoever can
+name the type can build one and select its fields.
+
+A constructor is a function, applied by position, `(Vec3 1.0 2.0 3.0)` and
+`(Empty)`, or passed as the function it is. `new` builds any case by its
+fields' labels instead, naming every field exactly once
+(`tests/programs/record-constructors.scm`):
 
 ```scheme
 (new Vec3 (z 3.0) (x 1.0) (y 2.0))
@@ -179,27 +192,27 @@ Construct a record with `new`, naming every field exactly once:
 
 Fields may appear in any order. Initializers run once each, from left to right
 as written; their names select the destination slots. Unknown, repeated and
-missing fields are compile errors. Field types and the expected record type
+missing fields are compile errors. Field types and the expected type
 guide inference, including generic records and callback fields. There are no
 defaults or spreads. A visible type alias does not grant access to a hidden
-constructor.
-
-Record constructors are used only through `new`. Use an ordinary function or
-lambda for a factory, such as `(lambda (x y) (new Point (x x) (y y)))`.
-Record patterns remain positional: `(match point ((Point x y) ...))`.
+constructor. Patterns are positional: `(match point ((Point x y) ...))`.
 Function arguments remain positional; `new` does not add keyword arguments
 to `Fn` or change its calling convention.
 
-Read record fields by path: `(● segment from x)`. Each step follows an
+Read a record's fields by path: `(● segment from x)`. Each step follows an
 ordinary object reference. Reads are pure. `(set! (● segment from x) 3)`
 writes the resolved slot, evaluating the receiver and incoming value once.
-There are no field typeclasses, computed property overloads,
+A record `Name` also has pure `Name-field-set` operations, which
+produce shallow replacement records. There are no field getters or setter
+functions, field typeclasses, computed property overloads,
 or borrowed receiver types.
 
-Enum cases are constructors, not types, and are always applied: `(Empty)`.
-Use `match` to select an enum case and bind its fields. There are no generated
-case getters or mutable setters. A field path requires a nominal record receiver;
-for mutable enum payloads, store a record in the case and access its fields after
+Only a record's fields are selected by label. The fields of any other
+case, one of several or one named otherwise than its type, are bound where
+`match` selects the case, so a library that exports a type without its
+case keeps what its values hold to itself
+([capabilities](capabilities.md#host)). For mutable payloads of an enum
+of several cases, store a record in the case and access its fields after
 matching.
 
 A field read shares the value the field holds; see [values](values.md).

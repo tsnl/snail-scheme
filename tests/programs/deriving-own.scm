@@ -4,14 +4,13 @@
 
 ;; ANCHOR: own
 ;; A class offers deriving by defining `derive-CLASS` beside itself. A use
-;; is handed the declaration: its keyword, its head, and each case with
-;; its fields.
+;; is handed the declaration: its head, and each case with its fields.
 (typeclass (Counted T)
   (declare (field-count (value T)) (→ I64)))
 
 (define-syntax derive-counted
   (syntax-rules ()
-    ((_ keyword (name param ...) (case text (field label label-text type) ...) ...)
+    ((_ (name param ...) (case text (field label label-text type) ...) ...)
      (instance (Counted (name param ...))
        (define field-count
          (lambda (value)

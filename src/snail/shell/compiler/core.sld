@@ -68,6 +68,7 @@
    Data-Type
    Case
    Field
+   record-case
    Class
    Class-methods-set
    match-types
@@ -175,7 +176,6 @@
             "syntax-rules"
             "quote"
             "declare"
-            "record"
             "new"
             "enum"
             "type"
@@ -530,12 +530,11 @@
 
     ;; ---- Declared entities ----
 
-    ;; A record is a data type with one case named after it.
+    ;; Every data type is an enum: a name, its parameters and its cases.
     (record Data-Type
       ((name String)
        (params (List String))
-       (cases (List Case))
-       (enum? Bool)))
+       (cases (List Case))))
 
     (record Case
       ((name String)
@@ -548,6 +547,18 @@
     (record Field
       ((name String)
        (type Type)))
+
+    ;; A record is a type whose one case has its own name, as the `record`
+    ;; macro of (snail core base) writes it. The name is then the type's
+    ;; and its constructor's at once, so whoever can name the type can
+    ;; build one, and its fields are selected by label. Any other case is
+    ;; built and opened only by whoever can name the case, which is how a
+    ;; library keeps what a handle holds to itself.
+
+    (define (record-case (data Data-Type)) (→ (Option Case))
+      (match (● data cases)
+        ((Cons case (Nil)) (if (string=? (● case name) (● data name)) (Some case) (None)))
+        (_ (None))))
 
     ;; Method schemes quantify the class parameters first and require the
     ;; class itself as their first constraint. Every parameter is a type,
@@ -967,8 +978,7 @@
           (new Pair
             (first (program-with-type empty-program
                                       (new Data-Type (name "test:Payload") (params (Nil))
-                                           (cases (list case))
-                                           (enum? #f))))
+                                           (cases (list case)))))
             (second case))))
 
       (define (identity (fixture (Pair Program Case))) (→ I64)

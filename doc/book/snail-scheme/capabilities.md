@@ -182,9 +182,10 @@ reaches nothing of the host's, so whether a function can acquire a
 capability it was not given is also in its parameters.
 
 That holds only if a capability gives up nothing it was made from. A
-record's fields are any holder's to read and write, so a capability type
-that holds authority is an enum whose cases its library does not export,
-as `Host` is: a standard stream holds no `Host` to take, and a file's
+record's fields are any holder's to read and write, since its name is its
+constructor's. So a capability type that holds authority is an enum whose
+case has a name of its own, which its library does not export, as `Host`
+is: a standard stream holds no `Host` to take, and a file's
 stream is no number to forge (`tests/programs/error-port-fields.scm`).
 The host's handles are the same: a socket, a child process, a GPU object,
 a DOM node or listener and a fetch stream each keep their id in such a

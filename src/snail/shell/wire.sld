@@ -123,7 +123,7 @@
 
     (define-syntax derive-serialize
       (syntax-rules ()
-        ((_ kind (name param ...) (case text (field label label-text type) ...) ...)
+        ((_ (name param ...) (case text (field label label-text type) ...) ...)
          (instance (Serialize (name param ...))
            (⊨ (Serialize param) ...)
            (define encode
@@ -134,20 +134,21 @@
                   (encode field encoder) ...
                   (unit)) ...)))))))
 
-    ;; A record is one case, built by label. For an enum, the TypeId read
-    ;; selects the case; an unknown one is another schema.
+    ;; A type of one case, as a record is, expects that case's TypeId. Among
+    ;; several, the TypeId read selects the case; an unknown one is another
+    ;; schema.
 
     (define-syntax derive-deserialize
-      (syntax-rules (record enum)
-        ((_ record (name param ...) (case text (field label label-text type) ...))
+      (syntax-rules ()
+        ((_ (name param ...) (case text (field label label-text type) ...))
          (instance (Deserialize (name param ...))
            (⊨ (Deserialize param) ...)
            (define decode
              (lambda (decoder)
                (expect-case-id decoder (case-id case))
                (let* ((field (decode decoder)) ...)
-                 (new name (label field) ...))))))
-        ((_ enum (name param ...) (case text (field label label-text type) ...) ...)
+                 (case field ...))))))
+        ((_ (name param ...) (case text (field label label-text type) ...) ...)
          (instance (Deserialize (name param ...))
            (⊨ (Deserialize param) ...)
            (define decode

@@ -80,6 +80,18 @@
 
     ;; ---- Derived syntax ----
 
+    ;; A record is an enum of one case named after it, so its name is its
+    ;; type's and its constructor's at once: it is built by position,
+    ;; `(Point 1 2)`, or by label, `(new Point (x 1) (y 2))`, and its fields
+    ;; are read and written by label, `(● point x)`. What follows the fields,
+    ;; a `(deriving Class ...)` clause, is the enum's.
+    (define-syntax record
+      (syntax-rules ()
+        ((_ (name parameter ...) fields clause ...)
+         (enum (name parameter ...) (name fields) clause ...))
+        ((_ name fields clause ...)
+         (enum name (name fields) clause ...))))
+
     (define-syntax let*
       (syntax-rules ()
         ((_ () body ...) (begin body ...))
@@ -1344,12 +1356,13 @@
       (declare (repr (value T)) (→ String)))
 
     ;; `(deriving Repr)` on a record or an enum is a use of this macro, in
-    ;; the form the expander's "Deriving" section describes. A record is
-    ;; written as its construction, an enum's case as its call.
+    ;; the form the expander's "Deriving" section describes. A type of one
+    ;; case, as a record is, is written as its construction by label, and
+    ;; a case among several as its call.
 
     (define-syntax derive-repr
-      (syntax-rules (record enum)
-        ((_ record (name param ...) (case text (field label label-text type) ...))
+      (syntax-rules ()
+        ((_ (name param ...) (case text (field label label-text type) ...))
          (instance (Repr (name param ...))
            (⊨ (Repr param) ...)
            (define repr
@@ -1361,7 +1374,7 @@
                          text
                          (string-append " (" label-text " " (repr field) ")") ...
                          ")"))))))))
-        ((_ enum (name param ...) (case text (field label label-text type) ...) ...)
+        ((_ (name param ...) (case text (field label label-text type) ...) ...)
          (instance (Repr (name param ...))
            (⊨ (Repr param) ...)
            (define repr

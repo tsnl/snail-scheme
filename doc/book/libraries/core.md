@@ -8,7 +8,7 @@ itself, and Chez runs the same three as stage 0 of the
 ## `(snail core forms)`
 
 The core forms and the builtin types: `define`, `lambda`, `if`, `begin`,
-`let`, `define-syntax` and `syntax-rules`, `quote`, `record`, `new`, `enum`,
+`let`, `define-syntax` and `syntax-rules`, `quote`, `new`, `enum`,
 `type`, `typeclass`, `instance`, `match`, `ann`, `extern`,
 `expose` and the field read `●`, with `I32`, `I64`, `F32`, `F64`, `U8`,
 `Bool`, `Char`, `Unit`, `String`, `Array`, `Bytes`, `Fn` and their kin. The
@@ -37,7 +37,8 @@ such as integer division by zero, can trap.
 
 The prelude. Its exports, by kind:
 
-- **Forms**: the core forms, and derived syntax: `let*`, `letrec`, `cond`,
+- **Forms**: the core forms, and derived syntax: `record`, an enum of one
+  case named after it, `let*`, `letrec`, `cond`,
   `case`, `when`, `unless`, `and`, `or`, `do`, `not` and `set!`.
 - **Data**: `Option`, `Result` with `result-let*`, `result-for-each` and
   `ignore` (a body may not drop a `Result`,

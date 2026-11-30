@@ -1343,9 +1343,7 @@
       (Pending-Definition
        ((definition Definition-Syntax)
         (value? Bool)))
-      (Pending-Data
-       ((form Syntax)
-        (enum? Bool)))
+      (Pending-Data ((form Syntax)))
       (Pending-Class ((form Syntax)))
       (Pending-Instance ((form Syntax)))
       (Pending-Extern ((form Syntax)))
@@ -1401,8 +1399,7 @@
          (compile-error (syntax-loc form)
                         "primitives are declared only in (snail core primitive)"))
         ((Some (Core "define")) (scan-definition cx env form))
-        ((Some (Core "record")) (scan-data cx env form #f))
-        ((Some (Core "enum")) (scan-data cx env form #t))
+        ((Some (Core "enum")) (scan-data cx env form))
         ((Some (Core "type")) (new Pair (first (Nil)) (second (scan-alias cx env form))))
         ((Some (Core "typeclass"))
          (new Pair (first (list (Pending-Class form))) (second (scan-class cx env form))))
@@ -1425,17 +1422,17 @@
         (when value? (check-value-header definition))
         (new Pair (first (list (Pending-Definition definition value?))) (second cx))))
 
-    ;; A record or enum binds its names, then the instances it derives are
-    ;; scanned after it.
+    ;; An enum binds its names, then the instances it derives are scanned
+    ;; after it.
 
-    (define (scan-data (cx Context) (env Env) (form Syntax) (enum? Bool))
+    (define (scan-data (cx Context) (env Env) (form Syntax))
       (→ (Pair (List Pending) Context))
-      (let ((cx (if enum? (scan-enum cx env form) (scan-record cx env form))))
-        (threading cx ((derived (derived-instances env form enum?))
+      (let ((cx (scan-enum cx env form)))
+        (threading cx ((derived (derived-instances env form))
                        (scanned (each (lambda (cx instance) (scan-top-level cx env instance))
                                       derived)))
                    (new Pair
-                     (first (Cons (Pending-Data form enum?) (concatenate scanned)))
+                     (first (Cons (Pending-Data form) (concatenate scanned)))
                      (second cx)))))
 
     ;; A top-level definition whose initializer is not a lambda is a value:
@@ -1500,8 +1497,8 @@
     (define (declare (cx Context) (env Env) (signatures (Table Scheme)) (pending Pending))
       (→ (Pair (List (Fn Context → Context)) Context))
       (match pending
-        ((Pending-Data form enum?)
-         (new Pair (first (Nil)) (second (declare-data cx env form enum?))))
+        ((Pending-Data form)
+         (new Pair (first (Nil)) (second (declare-data cx env form))))
         ((Pending-Class form) (new Pair (first (Nil)) (second (declare-class cx env form))))
         ((Pending-Instance form) (declare-instance cx env form))
         ((Pending-Extern form) (new Pair (first (Nil)) (second (declare-extern cx env form))))
@@ -1570,27 +1567,29 @@
     (define (unique-name (cx Context) (ident Syntax)) (→ String)
       (global-name cx (ident-key ident)))
 
-    ;; A record's name is both its type and its constructor.
-
-    (define (scan-record (cx Context) (env Env) (form Syntax)) (→ Context)
-      (let* ((head (declaration-head form)) (name (declared-name head))
-             (cx (bind-top cx
-                           env
-                           name
-                           (Type-Name (unique-name cx name)
-                                      (length (declared-params head))
-                                      (Some (unique-name cx name))))))
-        (bind-replacements cx env name (record-fields form))))
+    ;; An enum binds its name as a type and each case as a constructor. A
+    ;; case named after the type shares its name, which is then both; when
+    ;; it is the only case the type is a record, as the `record` macro
+    ;; writes one, and its fields have replacers.
 
     (define (scan-enum (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form)) (name (declared-name head))
+             (cases (data-cases form))
+             (own? (lambda (case) (string=? (ident-key (● case name)) (ident-key name))))
+             (id (unique-name cx name))
              (cx (bind-top cx
                            env
                            name
-                           (Type-Name (unique-name cx name)
+                           (Type-Name id
                                       (length (declared-params head))
-                                      (None)))))
-        (fold-left (lambda (cx case) (scan-case cx env case)) cx (enum-cases form))))
+                                      (if (any? own? cases) (Some id) (None)))))
+             (cx (fold-left (lambda (cx case)
+                              (if (own? case) cx (bind-member cx env (● case name))))
+                            cx
+                            cases)))
+        (match cases
+          ((Cons case (Nil)) (if (own? case) (bind-replacements cx env name (● case fields)) cx))
+          (_ cx))))
 
     (define (scan-alias (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form)) (name (declared-name head)))
@@ -1636,18 +1635,8 @@
            (fields (form-items fields "a field list"))))
         (_ (compile-error (syntax-loc case) "expected (Case) or (Case ((field type) ...))"))))
 
-    ;; A data type's cases: an enum's as declared, a record's one case named
-    ;; after the record.
-
-    (define (data-cases (form Syntax) (enum? Bool)) (→ (List Case-Syntax))
-      (if enum?
-          (map parse-case (enum-cases form))
-          (list (new Case-Syntax
-                  (name (declared-name (declaration-head form)))
-                  (fields (record-fields form))))))
-
-    (define (scan-case (cx Context) (env Env) (case Syntax)) (→ Context)
-      (bind-member cx env (● (parse-case case) name)))
+    (define (data-cases (form Syntax)) (→ (List Case-Syntax))
+      (map parse-case (declaration-body form)))
 
     ;; A field is `(name type)`.
     ;; All fields are mutable; there is no second field grammar.
@@ -1663,7 +1652,7 @@
 
     ;; Only a record's fields have a name a program writes: the pure
     ;; replacement `Name-label-set`. Reads and writes use resolved paths;
-    ;; enum fields are bound by patterns.
+    ;; any other case's fields are bound by patterns.
     (define (bind-replacements (cx Context) (env Env) (name Syntax) (fields (List Syntax)))
       (→ Context)
       (fold-left (lambda (cx field)
@@ -1701,7 +1690,7 @@
          (map (lambda (param) (expect-ident param "a type parameter")) params))
         (_ (Nil))))
 
-    ;; A record or enum may end with `(deriving Class ...)`.
+    ;; An enum may end with `(deriving Class ...)`.
 
     (define (deriving-clause? (syntax Syntax)) (→ Bool)
       (match syntax
@@ -1720,15 +1709,6 @@
         ((Cons head _) head)
         ((Nil) (compile-error (syntax-loc form) "expected a declaration"))))
 
-    (define (record-fields (form Syntax)) (→ (List Syntax))
-      (match (declaration-body form)
-        ((Nil) (Nil))
-        ((Cons fields (Nil)) (form-items fields "a field list"))
-        (_ (compile-error (syntax-loc form) "expected (record Name ((field type) ...))"))))
-
-    (define (enum-cases (form Syntax)) (→ (List Syntax))
-      (declaration-body form))
-
     (define (derived-classes (form Syntax)) (→ (List Syntax))
       (concatenate (map form-tail (filter deriving-clause? (form-tail form)))))
 
@@ -1739,21 +1719,19 @@
                  env
                  params))
 
-    ;; A case is its name followed by an optional field list; a record is one
-    ;; case named after the record.
+    ;; A case is its name followed by an optional field list.
 
-    (define (declare-data (cx Context) (env Env) (form Syntax) (enum? Bool)) (→ Context)
+    (define (declare-data (cx Context) (env Env) (form Syntax)) (→ Context)
       (let* ((head (declaration-head form)) (params (declared-params head))
              (id (match (resolve cx env (declared-name head))
                    ((Some (Type-Name id _ _)) id)
                    (_ (panic "internal error: type"))))
              (scope (type-scope env params))
-             (cases (data-cases form enum?))
+             (cases (data-cases form))
              (data (new Data-Type (name id)
                         (params (ident-names params))
                         (cases (map-indexed (lambda (tag case) (resolve-case cx scope case id tag))
-                                            cases))
-                        (enum? enum?))))
+                                            cases)))))
         (Context-program-set cx
                              (fold-left (lambda (program case)
                                           (with-case-values program data case))
@@ -1778,18 +1756,19 @@
           (_ (compile-error (syntax-loc ident)
                             (string-append "not a constructor: " identifier-name))))))
 
-    ;; A case's constructor, and for a record its fields' accessors and
-    ;; replacers, all pure: an enum's fields are read by match.
+    ;; A case's constructor, and for a record its fields' accessors, writers
+    ;; and replacers: any other case's fields are read by match.
 
     (define (with-case-values (program Program) (data Data-Type) (case Case)) (→ Program)
       (let* ((self (T-Con (● data name) (map T-Rigid (● data params))))
              (field-types (map (lambda (field) (● field type)) (● case fields)))
              (constructor (Constructor case (generic-scheme data field-types self)))
              (program (program-with-value program (● case name) constructor)))
-        (if (● data enum?)
-            program
-            (fold-left (lambda (program index) (with-field-values program data case self index))
-                       program (iota (length (● case fields)))))))
+        (match (record-case data)
+          ((Some _)
+           (fold-left (lambda (program index) (with-field-values program data case self index))
+                      program (iota (length (● case fields)))))
+          ((None) program))))
 
     (define (with-field-values (program Program) (data Data-Type) (case Case) (self Type)
                                (index I64))
@@ -2327,25 +2306,13 @@
       (let ((identifier-name (ident-name ident)))
         (match (resolve cx env ident)
           ((Some (Local name)) (expr (Var name (Nil) (Nil)) loc))
-          ((Some (Global name))
-           (check-constructor-reference cx name loc)
-           (expr (Var name (Nil) (Nil)) loc))
+          ((Some (Global name)) (expr (Var name (Nil) (Nil)) loc))
           ((Some (Thunk name)) (expr (App (expr (Var name (Nil) (Nil)) loc) (Nil)) loc))
-          ((Some (Type-Name _ _ (Some constructor)))
-           (expr (Var (check-constructor-reference cx constructor loc) (Nil) (Nil)) loc))
+          ((Some (Type-Name _ _ (Some constructor))) (expr (Var constructor (Nil) (Nil)) loc))
           ((Some (Type-Name _ _ (None)))
            (compile-error loc (string-append "a type is not a value: " identifier-name)))
           ((None) (compile-error loc (string-append "unbound identifier " identifier-name)))
           (_ (compile-error loc (string-append "syntax used as a value: " identifier-name))))))
-
-    (define (check-constructor-reference (cx Context) (name String) (loc Loc))
-      (→ String)
-      (match (program-value (● cx program) name)
-        ((Some (Constructor case _))
-         (unless (● (program-type (● cx program) (● case type)) enum?)
-           (compile-error loc "construct records with (new Record (field expression) ...)")))
-        (_ (unit)))
-      name)
 
     ;; `(● receiver label ...)`: the receiver is expanded once, and each
     ;; label but the last reads a field of the record before it. The last
@@ -2398,8 +2365,10 @@
            (_ (compile-error (syntax-loc place) "a place must select a field"))))
         (_ (compile-error loc "expected (set! (● receiver field ...) value)"))))
 
-    ;; Resolve names once into slots. The checker supplies each initializer's
-    ;; field type before lowering this form to ordinary bindings and a call.
+    ;; `(new Case (field expression) ...)` builds a case by its fields'
+    ;; labels, a record or any other. Resolve names once into slots. The
+    ;; checker supplies each initializer's field type before lowering this
+    ;; form to ordinary bindings and a call.
     (define (expand-new (cx Context) (env Env) (items (List Syntax)) (loc Loc))
       (→ (Pair Expr Context))
       (match items
@@ -2412,17 +2381,13 @@
                       (new Pair
                         (first (expr (New (expr (Var (● case name) (Nil) (Nil)) loc) fields) loc))
                         (second cx)))))
-        (_ (compile-error loc "expected (new Record (field expression) ...)"))))
+        (_ (compile-error loc "expected (new Constructor (field expression) ...)"))))
 
     (define (new-case (cx Context) (env Env) (name Syntax)) (→ Case)
-      (let ((id (constructor-name cx env (expect-ident name "a record constructor"))))
-        (match (program-value (● cx program) id)
-          ((Some (Constructor case _))
-           (if (● (program-type (● cx program) (● case type)) enum?)
-               (compile-error (syntax-loc name)
-                              "new requires a record; apply enum constructors directly")
-               case))
-          (_ (compile-error (syntax-loc name) "new requires a record constructor")))))
+      (match (program-value (● cx program)
+                            (constructor-name cx env (expect-ident name "a constructor")))
+        ((Some (Constructor case _)) case)
+        (_ (compile-error (syntax-loc name) "new requires a constructor"))))
 
     (define (expand-initializer (cx Context) (env Env) (labels (List String)) (entry Syntax))
       (→ (Pair Initializer Context))
@@ -2436,7 +2401,7 @@
                          (new Pair
                            (first (new Initializer (slot slot) (name name) (value value)))
                            (second cx))))
-             (_ (compile-error loc (string-append "unknown record field: " label))))))
+             (_ (compile-error loc (string-append "unknown field: " label))))))
         (_ (compile-error (syntax-loc entry) "expected (field expression)"))))
 
     (define (check-initializers (fields (List Initializer)) (labels (List String)) (loc Loc))
@@ -2446,14 +2411,14 @@
           ((Cons field rest)
            (when (member? (● field slot) seen)
              (compile-error (● (● field value) loc)
-                            (string-append "duplicate record field: "
+                            (string-append "duplicate field: "
                                            (list-ref labels (● field slot)))))
            (loop rest (Cons (● field slot) seen)))
           ((Nil)
            (for-each (lambda (slot)
                        (unless (member? slot seen)
                          (compile-error loc
-                                        (string-append "missing record field: "
+                                        (string-append "missing field: "
                                                        (list-ref labels slot)))))
                      (iota (length labels)))))))
 
@@ -2743,16 +2708,16 @@
     ;; `derive-repr`: the class's name in lower case after `derive-`,
     ;; resolved where the class's name is written. So a library that
     ;; derives a class imports the macro with it, and any library may offer
-    ;; one for its class. A use is the declaration's own keyword, `record`
-    ;; or `enum`, its head with its parameters, then each case:
+    ;; one for its class. A use is the declaration's head with its
+    ;; parameters, then each case:
     ;;
-    ;;   (derive-repr enum (Option T) (None "None") (Some "Some" (field0 value "value" T)))
+    ;;   (derive-repr (Option T) (None "None") (Some "Some" (field0 value "value" T)))
     ;;
     ;; A case is its name, the name as text and, for each field, a fresh
     ;; variable, the label, the label as text and the field's type. A macro binds the
     ;; variable, since a case may repeat a label and `_` binds nothing.
 
-    (define (derived-instances (cx Context) (env Env) (form Syntax) (enum? Bool))
+    (define (derived-instances (cx Context) (env Env) (form Syntax))
       (→ (Pair (List Syntax) Context))
       (match (derived-classes form)
         ((Nil) (new Pair (first (Nil)) (second cx)))
@@ -2760,7 +2725,7 @@
          (let ((loc (syntax-loc form)))
            (threading cx ((scope (register-scope env)))
                       (let* ((d (new Deriver (scope scope) (loc loc)))
-                             (arguments (deriving-arguments d form enum?)))
+                             (arguments (deriving-arguments d form)))
                         (new Pair
                           (first (map (lambda (class)
                                         (Form (Cons (deriving-macro cx env class) arguments) loc))
@@ -2826,15 +2791,9 @@
         ((Form items loc) (Form items loc))
         (name (Form (list name) (syntax-loc name)))))
 
-    (define (deriving-arguments (d Deriver) (form Syntax) (enum? Bool)) (→ (List Syntax))
-      (Cons (form-keyword form)
-            (Cons (derived-head form)
-                  (map (lambda (case) (derived-case d case)) (data-cases form enum?)))))
-
-    (define (form-keyword (form Syntax)) (→ Syntax)
-      (match form
-        ((Form (Cons keyword _) _) keyword)
-        (_ (panic "internal error: a declaration is a form"))))
+    (define (deriving-arguments (d Deriver) (form Syntax)) (→ (List Syntax))
+      (Cons (derived-head form)
+            (map (lambda (case) (derived-case d case)) (data-cases form))))
 
     (define (derived-case (d Deriver) (case Case-Syntax)) (→ Syntax)
       (Form (Cons (● case name)

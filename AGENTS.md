@@ -44,6 +44,12 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   command line (`tests/run.scm`, itself a `snail-scheme` program), and only the compiler's unit tests run on
   Chez (`tests/unit.scm`).
 
+- The one data declaration is `enum`. `record` is a macro of
+  `(snail core base)` for an enum of one case named after it, which is what
+  makes a type a record: its constructor has its name, and its fields are
+  selected by label. A constructor is a function, applied by position or
+  by label with `new`. Prefer a macro over a core form where `syntax-rules`
+  can say it.
 - Every record is a heap object and every field is mutable. Primitive
   numbers and booleans remain unboxed. Keep ordinary compiler passes pure
   by convention: nothing checks it. Every value may be shared,
