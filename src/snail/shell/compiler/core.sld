@@ -82,6 +82,7 @@
    lambda-expr?
    expr-references
    expr-children
+   holds-yield-point?
    Data-Type
    Case
    Field
@@ -566,6 +567,15 @@
         ((Seq first rest) (list first rest))
         ((Match scrutinee clauses)
          (Cons scrutinee (map (lambda (record) (● record body)) clauses)))))
+
+    ;; Whether a yield inside `expr` can leave it: it holds a binding that
+    ;; preparation marked. A lambda's body runs as a function of its own.
+
+    (define (holds-yield-point? (expr Expr)) (→ Bool)
+      (match (● expr term)
+        ((Lambda _ _) #f)
+        ((Yield-Let _ _ _) #t)
+        (_ (any? holds-yield-point? (expr-children expr)))))
 
     ;; Every name an expression refers to, once each, in order of first
     ;; occurrence. Locals are included, since names are unique.
