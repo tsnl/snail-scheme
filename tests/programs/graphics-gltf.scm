@@ -35,10 +35,10 @@
     ((File-Source path) path)
     ((Data-Source bytes) (string-append "data " (bytes-text bytes)))
     ((View-Source buffer offset length)
-     (string-join (map show (list buffer offset length)) " "))))
+     (string-join (map repr (list buffer offset length)) " "))))
 
 (define (bytes-text (bytes Bytes)) (→ String)
-  (string-join (map (lambda (byte) (show (u8->i32 byte))) (array->list bytes)) " "))
+  (string-join (map (lambda (byte) (repr (u8->i32 byte))) (array->list bytes)) " "))
 
 (define (sources (gltf-sources (List Source))) (→ String)
   (string-join (map source-text gltf-sources) ", "))
@@ -69,7 +69,7 @@
 (define (expt (base I64) (power I64)) (→ I64) (if (= power 0) 1 (* base (expt base (- power 1)))))
 
 (define (attribute-text (attribute Attribute)) (→ String)
-  (string-join (map show
+  (string-join (map repr
                     (list (● attribute offset)
                           (● attribute stride)
                           (● attribute component)
@@ -77,7 +77,7 @@
                " "))
 
 (define (numbers (values (List F64))) (→ String)
-  (string-join (map (lambda (value) (show (/ (round (* value 1000.0)) 1000.0))) values) " "))
+  (string-join (map (lambda (value) (repr (/ (round (* value 1000.0)) 1000.0))) values) " "))
 
 (define (read (file Bytes)) (→ (Result Gltf String))
   (attempt-reading (lambda () (read-gltf file "models/x/"))))
@@ -86,9 +86,9 @@
   (string-join (map (lambda (buffer)
                       (string-append (source-text (● buffer source))
                                      " at "
-                                     (show (● buffer start))
+                                     (repr (● buffer start))
                                      " for "
-                                     (show (● buffer length))))
+                                     (repr (● buffer length))))
                     (● gltf buffers))
                ", "))
 
@@ -103,7 +103,7 @@
                                                    (string-append "buffers: "
                                                                   (buffers gltf)
                                                                   " size "
-                                                                  (show (● gltf size)))))
+                                                                  (repr (● gltf size)))))
                                     (_ (write-line out
                                                    (string-append "images: "
                                                                   (sources (● gltf images)))))
@@ -151,20 +151,20 @@
                                                                                       (● material
                                                                                          base-color))
                                                                                      " texture "
-                                                                                     (show
+                                                                                     (repr
                                                                                       (● material
                                                                                          base-texture))
                                                                                      " metallic "
-                                                                                     (show
+                                                                                     (repr
                                                                                       (● material
                                                                                          metallic))
                                                                                      " alpha "
-                                                                                     (show
+                                                                                     (repr
                                                                                       (alpha-code
                                                                                        (● material
                                                                                           alpha)))
                                                                                      " cutoff "
-                                                                                     (show
+                                                                                     (repr
                                                                                       (● material
                                                                                          alpha-cutoff))
                                                                                      " emissive "

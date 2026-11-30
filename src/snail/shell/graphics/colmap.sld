@@ -114,7 +114,7 @@
                             (list (list-ref p 0) (list-ref p 0) (list-ref p 1) (list-ref p 2)))))
               (1 (pinhole bytes at 4 (lambda (p) p)))
               (_ (Err (string-append "cameras.bin: camera model "
-                                     (show model)
+                                     (repr model)
                                      " is not a pinhole; undistort the images first")))))))
 
     ;; A pinhole's `count` parameters, as fx fy cx cy.

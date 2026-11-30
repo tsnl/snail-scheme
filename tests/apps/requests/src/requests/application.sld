@@ -78,7 +78,7 @@
                               (list (Text (display-text (● model display)))))
                      (Element "p"
                               (list (Attr "id" "clicks"))
-                              (list (Text (show (● model clicks)))))
+                              (list (Text (repr (● model clicks)))))
                      (button "load" "Load" (Load))
                      (button "cancel" "Cancel" (Cancel))
                      (button "click" "Count" (Click)))))

@@ -196,12 +196,12 @@
                            (iota (array-length want)))))
            (match bad
              ((Some i)
-              (string-append "sink " (show k) " element " (show i) ": "
+              (string-append "sink " (repr k) " element " (repr i) ": "
                              (f64->string (array-ref got i))
                              " not "
                              (f64->string (array-ref want i))))
              ((None) (disagreement gpu program more rest (+ k 1))))))
-        (_ (string-append (show k) " sinks agree"))))
+        (_ (string-append (repr k) " sinks agree"))))
 
     ;; ---- Profiling ----
 
@@ -214,7 +214,7 @@
              (steps (length (● program steps))))
         (release-program gpu program)
         (cond ((not (= (length times) steps))
-               (string-append (show (length times)) " times for " (show steps) " steps"))
+               (string-append (repr (length times)) " times for " (repr steps) " steps"))
               ((every? (lambda (t) (and (>= t 0.0) (< t 1.0))) times)
                "a time for each step, between 0 and 1 seconds")
               (else (string-join (map f64->string times) " ")))))
@@ -222,7 +222,7 @@
     ;; ---- Parameter updates ----
 
     (define (signed-words (bytes Bytes)) (→ String)
-      (string-join (map (lambda (x) (show (f64->i64 x)))
+      (string-join (map (lambda (x) (repr (f64->i64 x)))
                         (array->list (bytes->values bytes (Signed))))
                    " "))
 

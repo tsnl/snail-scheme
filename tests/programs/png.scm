@@ -9,6 +9,6 @@
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out
                                (string-join
-                                (map (lambda (byte) (show (u8->i32 byte))) (array->list png))
+                                (map (lambda (byte) (repr (u8->i32 byte))) (array->list png))
                                 " "))))
     (write-line out (png-data-url png))))

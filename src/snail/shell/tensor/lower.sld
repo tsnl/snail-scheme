@@ -346,9 +346,9 @@
 
     ;; A buffer of `size` bytes: a free one from the pool, or a new one.
     (define (taken (gpu Gpu) (b Build) (label String) (size I64)) (→ (Pair Build Gpu-Buffer))
-      (match (table-ref (● b pool) (show size))
+      (match (table-ref (● b pool) (repr size))
         ((Some (Cons buffer rest))
-         (Pair (Build-pool-set b (table-set (● b pool) (show size) rest)) buffer))
+         (Pair (Build-pool-set b (table-set (● b pool) (repr size) rest)) buffer))
         (_
          (let ((buffer (new-buffer gpu (string-append (● b label) "/" label) size)))
            (Pair (made-buffer b "scratch" buffer size) buffer)))))
@@ -363,10 +363,10 @@
                       (Cons (new Made (use use) (size size) (buffer buffer)) (● b made))))
 
     (define (given-back (b Build) (size I64) (buffer Gpu-Buffer)) (→ Build)
-      (let ((free (match (table-ref (● b pool) (show size))
+      (let ((free (match (table-ref (● b pool) (repr size))
                     ((Some free) free)
                     ((None) (Nil)))))
-        (Build-pool-set b (table-set (● b pool) (show size) (Cons buffer free)))))
+        (Build-pool-set b (table-set (● b pool) (repr size) (Cons buffer free)))))
 
     (define (released-node (b Build) (n Node)) (→ Build)
       (fold-left (lambda (b port) (given-back b (bytes-of port) (buffer-of b n (● port name))))
@@ -1063,7 +1063,7 @@
       (let ((totals (fold-left (lambda (t made)
                                  (let ((key (string-append (● made use)
                                                            " of "
-                                                           (show (● made size)))))
+                                                           (repr (● made size)))))
                                    (table-set t
                                               key
                                               (+ (● made size)
@@ -1082,7 +1082,7 @@
     (define (step-name (step Step)) (→ String)
       (match step
         ((Dispatch _ _ x y code entry)
-         (string-append entry " over " (show (* x y)) " workgroups\n" code))
+         (string-append entry " over " (repr (* x y)) " workgroups\n" code))
         ((Sorting _) "a sort")
         ((Scanning _) "a scan")))
 
@@ -1091,11 +1091,11 @@
     ;; WGSL for each generated kernel, every size a literal. A thread
     ;; kernel finds its element `i` across rows of workgroups.
 
-    (define (u (value I64)) (→ String) (string-append (show value) "u"))
+    (define (u (value I64)) (→ String) (string-append (repr value) "u"))
 
     (define (storage (binding I64) (name String) (access String) (type String)) (→ String)
       (string-append "@group(0) @binding("
-                     (show binding)
+                     (repr binding)
                      ") var<storage, "
                      access
                      "> "
@@ -1127,7 +1127,7 @@
       (string-append
        (string-join (map (lambda (pair)
                            (storage (● pair first)
-                                    (string-append "a" (show (● pair first)))
+                                    (string-append "a" (repr (● pair first)))
                                     "read"
                                     (etype-wgsl (etype-of (● pair second)))))
                          (bound-args n))
@@ -1181,13 +1181,13 @@
           ((Fill value) (literal (etype-of a) value))
           (_ (if (own-port? n a)
                  (string-append (● a port) "[" at "]")
-                 (string-append "a" (show (arg-binding n k)) "[" at "]"))))))
+                 (string-append "a" (repr (arg-binding n k)) "[" at "]"))))))
 
     (define (literal (etype Etype) (value F64)) (→ String)
       (match etype
         ((Float) (string-append "f32(" (f64->string value) ")"))
         ((Unsigned) (u (modulo (f64->i64 value) 4294967296)))
-        ((Signed) (string-append "i32(" (show (f64->i64 value)) ")"))))
+        ((Signed) (string-append "i32(" (repr (f64->i64 value)) ")"))))
 
     ;; A copy of a view, dense, from binding 0 to binding 1.
     (define (copy-code (view View)) (→ String)
@@ -1394,7 +1394,7 @@
                              (names (● outer names))
                              (count (● outer count))
                              (choices (● outer choices)))))
-             (results (map (lambda (j) (string-append "v" (show (+ (● inner first count) j))))
+             (results (map (lambda (j) (string-append "v" (repr (+ (● inner first count) j))))
                            (iota (length (● inner second)))))
              (type (etype-wgsl etype)))
         (Pair (new Lets
@@ -1490,7 +1490,7 @@
       (match (table-ref (● lets names) text)
         ((Some name) (Pair lets name))
         ((None)
-         (let ((name (string-append "v" (show (● lets count)))))
+         (let ((name (string-append "v" (repr (● lets count)))))
            (Pair (new Lets
                    (statements (Cons (string-append "  let " name " = " text ";\n")
                                      (● lets statements)))

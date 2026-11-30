@@ -256,11 +256,10 @@ as non-terminating; a requirement at a smaller type, as `(Describe T)` for
 `(Describe (List T))`, is ordinary.
 
 Arithmetic and comparison are the classes `Num`, `Ord`, `Integral` and
-`Fractional`; `Show` converts values to text. Each takes one type, as in
-`(Num T)`.
+`Fractional`. Each takes one type, as in `(Num T)`.
 
-`Repr` is a class with one type parameter: `(Repr T)` supplies
-`(repr value) → String`. `(snail core io)`'s `write` prints that
+`Repr` is the class of values with a notation: `(Repr T)` supplies
+`(repr value) → String`, a number's digits and a string's text in quotes. `(snail core io)`'s `write` prints that
 representation to a port. Records and enums can generate instances
 with `(deriving Repr)`; see [ports](../libraries/core.md#ports).
 

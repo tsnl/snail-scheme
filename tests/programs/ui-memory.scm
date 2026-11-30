@@ -70,14 +70,14 @@
                                 (On "click" (Nil) (Allow) (lambda (event) (Reverse))))
                           (list (Text "Reverse")))
                  (Element "ul" (Nil) (map item-view (● model items)))
-                 (Text (string-append "saved " (show (● model saved)))))))
+                 (Text (string-append "saved " (repr (● model saved)))))))
 
 (define (item-view (item Item)) (→ (Html Msg))
   (Element "li"
-           (list (Keyed (show (● item id))))
+           (list (Keyed (repr (● item id))))
            (list (Text (● item text))
                  (Element "button"
-                          (list (Attr "id" (string-append "remove-" (show (● item id))))
+                          (list (Attr "id" (string-append "remove-" (repr (● item id))))
                                 (On "click" (Nil) (Allow) (lambda (event) (Remove (● item id)))))
                           (list (Text "x"))))))
 
@@ -87,7 +87,7 @@
                                   (map (lambda (record) (● record text)) (● model items))
                                   ", ")
                                  "; saved "
-                                 (show (● model saved)))))
+                                 (repr (● model saved)))))
 
 (define (typed (text String)) (→ Cue)
   (Fire "draft" "input" (Event-value-set no-event text)))
@@ -121,7 +121,7 @@
                                 (lambda (model) (Nil))
                                 (lambda (model) (unit))
                                 (lambda (model) (ok-or-panic (checkpoint out model))))))))
-       (ok-or-panic (write-line out (string-append "saved " (show (● (● result first) saved)))))
+       (ok-or-panic (write-line out (string-append "saved " (repr (● (● result first) saved)))))
        (ok-or-panic (write-line out (document->html (● result second))))
        (for-each (lambda (text) (ok-or-panic (write-line out text)))
                  (document-trace (● result second))))))

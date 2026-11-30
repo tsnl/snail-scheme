@@ -14,6 +14,6 @@
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (let* ((function (● (new Callback (run identity)) run))
                           (both (duplicate function)))
-                     (write-line out (show ((● both first) ((● both second) 42)))))))
+                     (write-line out (repr ((● both first) ((● both second) 42)))))))
     (invoke (lambda () (ok-or-panic (write-line out "ordinary procedures"))))
     (Ok (unit))))

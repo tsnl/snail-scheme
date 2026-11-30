@@ -5,11 +5,11 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (define table
-    (fold-left (lambda (table i) (table-set table (string-append "key" (show i)) (* i i)))
+    (fold-left (lambda (table i) (table-set table (string-append "key" (repr i)) (* i i)))
                (empty-table)
                (iota 1000)))
   (define updated (table-set table "key7" -1))
-  (result-let* ((_ (display out (table-count updated)))
+  (result-let* ((_ (write out (table-count updated)))
                 (_ (newline out))
                 (_ (write out (table-ref updated "key7")))
                 (_ (newline out))
@@ -20,7 +20,7 @@
                 (_ (newline out))
                 (_ (write out (table-ref updated "missing")))
                 (_ (newline out))
-                (_ (display out (fold-left + 0 (table-values updated))))
+                (_ (write out (fold-left + 0 (table-values updated))))
                 (_ (newline out))
                 (_ (write out (delete-duplicates string=? (list "a" "b" "a" "c" "b"))))
                 (_ (newline out))

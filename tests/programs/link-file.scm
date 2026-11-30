@@ -17,12 +17,12 @@
    (lambda ()
      (ok-or-panic (write-line out (greeting-text resources)))
      (let ((bytes (read-resource resources (image))))
-       (ok-or-panic (display out (array-length bytes)))
+       (ok-or-panic (write out (array-length bytes)))
        (ok-or-panic (newline out))
-       (ok-or-panic (display out
-                             (string-join
-                              (map (lambda (index) (show (u8->i32 (array-ref bytes index))))
-                                   (iota 8))
-                              " ")))
+       (ok-or-panic (write-string out (string-join
+                                       (map
+                                        (lambda (index) (repr (u8->i32 (array-ref bytes index))))
+                                        (iota 8))
+                                       " ")))
        (ok-or-panic (newline out)))))
   (Ok (unit)))

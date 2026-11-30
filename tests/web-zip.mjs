@@ -102,7 +102,7 @@ const program = `(import
 (define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-for-each (lambda (note)
               (write-line out (string-append (● note first) " "
-                                             (show (array-length (read-resource resources (● note second)))))))
+                                             (repr (array-length (read-resource resources (● note second)))))))
             notes))
 `;
 const run = () => execute(join(root, 'snail-scheme'), ['run', '--target', 'node', 'main.scm'],

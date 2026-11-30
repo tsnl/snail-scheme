@@ -10,4 +10,4 @@
   (● point x))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show (Point-x (new Point (x 1))))))
+  (write-line out (repr (Point-x (new Point (x 1))))))

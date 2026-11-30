@@ -100,14 +100,14 @@
   (string-join (map (lambda (key)
                       (match (atlas-slot atlas key)
                         ((Some slot)
-                         (string-append (show key)
+                         (string-append (repr key)
                                         ": page "
-                                        (show (● slot page))
+                                        (repr (● slot page))
                                         " at "
-                                        (show (● slot x))
+                                        (repr (● slot x))
                                         ","
-                                        (show (● slot y))))
-                        ((None) (string-append (show key) ": none"))))
+                                        (repr (● slot y))))
+                        ((None) (string-append (repr key) ": none"))))
                     keys)
                "; "))
 

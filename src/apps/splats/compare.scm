@@ -364,7 +364,7 @@
                                                 " + " (milliseconds (● t draw))
                                                 " ms; PSNR between " (decibels (● row between))
                                                 (photographed-means (list row))
-                                                "; entries " (show (view-entries gpu view)))))
+                                                "; entries " (repr (view-entries gpu view)))))
     row))
 
 ;; The training renderer's steps timed one pass each, as `profile-program`
@@ -373,7 +373,7 @@
   (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                           (profile-program gpu (● view program)))))
     (ok-or-panic (write-line out (string-append "tiles profiled: "
-                                                (show (length times))
+                                                (repr (length times))
                                                 " steps, "
                                                 (milliseconds
                                                  (fold-left +
@@ -431,11 +431,11 @@
            (poses (poses-of arguments resources gpu target))
            (splats (make-splats gpu "compare" (Rgba8-Unorm) (● cloud count) 1)))
       (write-cloud gpu splats 0 cloud)
-      (ok-or-panic (write-line out (string-append (show (● cloud count))
+      (ok-or-panic (write-line out (string-append (repr (● cloud count))
                                                   " gaussians, "
-                                                  (show (● target width))
+                                                  (repr (● target width))
                                                   "x"
-                                                  (show (● target height)))))
+                                                  (repr (● target height)))))
       (let ((view (make-splat-view gpu splats
                                    (Rgba8-Unorm)
                                    (● target width)

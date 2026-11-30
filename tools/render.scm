@@ -28,11 +28,11 @@
       ((Some arg) (substring arg n (string-length arg)))
       (_ fallback))))
 (define (number (args Arguments) (key String) (default I64) (lo I64) (hi I64)) (→ I64)
-  (match (string->i64 (setting args key (show default)))
+  (match (string->i64 (setting args key (repr default)))
     ((Some n)
      (if (and (>= n lo) (<= n hi))
          n
-         (panic (string-append key " outside " (show lo) ".." (show hi)))))
+         (panic (string-append key " outside " (repr lo) ".." (repr hi)))))
     (_ (panic (string-append key " must be an integer")))))
 (define (coordinate (x Json)) (→ F32)
   (match x ((Json-Integer n) (f64->f32 (i64->f64 n))) ((Json-Number n) (f64->f32 n))
@@ -76,7 +76,7 @@
     ((Panorama _) (Nil))))
 
 (define (real-setting (args Arguments) (key String) (default F64)) (→ F32)
-  (match (string->json (setting args key (show default))) ((Some n) (coordinate n))
+  (match (string->json (setting args key (repr default))) ((Some n) (coordinate n))
          (_ (panic (string-append key " must be a finite number")))))
 
 ;; Each duration ends when the last submitted draw finishes. Readback and
@@ -90,12 +90,12 @@
                                               (/ (i64->f64 (- (now) start)) 1e9)))))
                      ((● gpu work-done))
                      (let* ((setup (/ (i64->f64 (- (now) started)) 1e9))
-                            (warmup (frame)) (times (map (lambda (_) (show (frame))) (iota 5))))
+                            (warmup (frame)) (times (map (lambda (_) (repr (frame))) (iota 5))))
                        (write-file fs (string-append path ".json")
                                    (string-append "{\"setupSeconds\":"
-                                                  (show setup)
+                                                  (repr setup)
                                                   ",\"warmupSeconds\":"
-                                                  (show warmup)
+                                                  (repr warmup)
                                                   ",\"renderSeconds\":["
                                                   (string-join times ",")
                                                   "]}")))))
@@ -198,7 +198,7 @@
                         (string-append (if (string=? timing "")
                                            path
                                            (string-append timing ".json"))
-                                       " · " (show w) "×" (show h))))))
+                                       " · " (repr w) "×" (repr h))))))
 
 (define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Clock))
   (→ (Result Unit Io-Error))

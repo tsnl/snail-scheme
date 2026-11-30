@@ -151,7 +151,7 @@
 
     (define (paint-key (p Paint))
       (→ String)
-      (string-append (show (● p color)) " " (show (● p glow))))
+      (string-append (repr (● p color)) " " (repr (● p glow))))
     ;; The paint's index, a new one appended when it was not seen before.
     (define (paint! (d Drawing) (p Paint)) (→ I64)
       (match (table-ref (● d paints) (paint-key p))
@@ -252,7 +252,7 @@
       (→ (List Material))
       (list (matte (Opaque-Material) #t) (matte (Blended-Material) #f)))
     (define (shape-name (shape I64) (translucent Bool)) (→ String)
-      (string-append (show shape) (if translucent "/translucent" "/solid")))
+      (string-append (repr shape) (if translucent "/translucent" "/solid")))
     ;; Every shape's two meshes with a palette of the paints seen.
     (define (make-shapes (r api:Renderer) (paints (List Paint))) (→ Shapes)
       (let* ((table (looks paints))

@@ -133,7 +133,7 @@
                        (empty-table)))
 
     (define (atlas-slot (atlas Atlas) (key I32)) (→ (Option Slot))
-      (table-ref (● atlas slots) (show key)))
+      (table-ref (● atlas slots) (repr key)))
 
     ;; The next slot for a picture, a texel in from its padded corner, or
     ;; None when the pages are full.
@@ -167,7 +167,7 @@
     (define (advanced (atlas Atlas) (picture Picture) (width I32) (height I32)) (→ Atlas)
       (Atlas-slots-set
        (Atlas-row-set (Atlas-x-set atlas (+ (● atlas x) width)) (max (● atlas row) height))
-       (table-set (● atlas slots) (show (● picture key)) (slot-at atlas picture))))
+       (table-set (● atlas slots) (repr (● picture key)) (slot-at atlas picture))))
 
     ;; ---- Composing ----
 
@@ -261,7 +261,7 @@
 
     (define (decoded (gpu Gpu) (atlas Atlas) (layers (List Placed))) (→ Atlas)
       (fold-left (lambda (atlas layer)
-                   (let ((key (show (● layer source key))))
+                   (let ((key (repr (● layer source key))))
                      (if (table-contains? (● atlas sources) key)
                          atlas
                          (Atlas-sources-set atlas
@@ -379,7 +379,7 @@
         ((● gpu destroy) (Bind-Group-Object group))))
 
     (define (source-view (atlas Atlas) (source Source)) (→ Gpu-Texture-View)
-      (match (table-ref (● atlas sources) (show (● source key)))
+      (match (table-ref (● atlas sources) (repr (● source key)))
         ((Some view) (● view second))
         ((None) (panic "atlas: a source was not decoded"))))
 

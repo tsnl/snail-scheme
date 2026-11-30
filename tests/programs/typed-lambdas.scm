@@ -11,7 +11,7 @@
 
 (define report
   (lambda ((out Standard-Output) (label String) (n I64)) (→ Unit)
-    (ok-or-panic (write-line out (string-append label " " (show n))))))
+    (ok-or-panic (write-line out (string-append label " " (repr n))))))
 
 (define (apply-twice (f (Fn I64 → I64)) (n I64)) (→ I64)
   (f (f n)))

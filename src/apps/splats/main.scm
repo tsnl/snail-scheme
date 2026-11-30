@@ -194,7 +194,7 @@
                   (info Device-Info))
   (→ Unit)
   (let ((line
-         (string-append "frames: " (show (● timing first)) " in " (show (● timing second)) " ms")))
+         (string-append "frames: " (repr (● timing first)) " in " (repr (● timing second)) " ms")))
     (if (member? "timestamp-query" (● info features))
         (let* ((queries
                 ((● gpu create-query-set) (new Query-Set-Descriptor (label "frame") (count 4))))
@@ -250,7 +250,7 @@
        ((Some view) (release-splat-view gpu view))
        ((None) (unit)))
      (release-splats gpu (● shown splats))
-     (say dom out (string-append (show (● (● scene cloud) count)) " gaussians"))
+     (say dom out (string-append (repr (● (● scene cloud) count)) " gaussians"))
      (let ((turn (upright (poses-up (● scene poses))))
            (splats (standing gpu (● scene cloud) 1 (● info format))))
        (write-transforms gpu splats (list (pose turn 0.0 0.0 0.0)))
@@ -282,7 +282,7 @@
                       (told (● poses path) (read-images (list-ref bytes 1))))))
          ((None)
           (scene-of (● cloud path) (list-ref (fetched fetch (list (● cloud address))) 0) (Nil)))))
-      ((None) (unreadable (string-append "no .ply among " (show (length files)) " files"))))))
+      ((None) (unreadable (string-append "no .ply among " (repr (length files)) " files"))))))
 
 (define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image))) (→ Scene)
   (let ((cloud (told path (read-ply bytes 0))))

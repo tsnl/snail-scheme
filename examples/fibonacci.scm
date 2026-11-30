@@ -7,5 +7,5 @@
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (display out (fibonacci 30))))
+  (result-let* ((_ (write out (fibonacci 30))))
     (newline out)))

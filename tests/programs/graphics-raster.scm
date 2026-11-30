@@ -48,10 +48,10 @@
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out
                                (string-append "20 km horizon in range: "
-                                              (show (horizon-in-range?)))))
+                                              (repr (horizon-in-range?)))))
                 (_ (write-line out (string-append "pinhole inverse within 1e-4: "
-                                                  (show
+                                                  (repr
                                                    (< (error-of (camera (Pinhole 0.8))) 0.0001))))))
     (write-line out (string-append "parallel inverse within 1e-4: "
-                                   (show (< (error-of (camera (Parallel 20.0)))
+                                   (repr (< (error-of (camera (Parallel 20.0)))
                                             0.0001))))))

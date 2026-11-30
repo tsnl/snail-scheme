@@ -21,9 +21,9 @@
 (define (describe (segment Segment)) (→ String)
   (string-append (● segment label)
                  ": "
-                 (show (● segment from x))
+                 (repr (● segment from x))
                  " to "
-                 (show (● segment to x))))
+                 (repr (● segment to x))))
 
 ;; A generic nominal record still identifies the slot being read.
 (define (labelled (record (Pair T String))) (→ String) (∀ (T))
@@ -43,12 +43,12 @@
                                                (to (new Point (x 3) (y 4)))
                                                (label "diagonal")))))
                 (_ (write-line out (● (new Tag (label "heavy") (weight 9)) label)))
-                (_ (write-line out (show (● (new Tag (label "heavy") (weight 9)) weight))))
+                (_ (write-line out (repr (● (new Tag (label "heavy") (weight 9)) weight))))
                 (_ (write-line out (labelled (Pair 1 "t"))))
                 (_ (write-line out (labelled (Pair #t "s"))))
                 ;; A lambda can use a projection as a higher-order selector.
                 (_ (write-line out
-                               (string-join (map show
+                               (string-join (map repr
                                                  (map (lambda (record) (● record x))
                                                       (list (new Point (x 5) (y 0))
                                                             (new Point (x 6) (y 0)))))
@@ -68,11 +68,11 @@
                                                                                              2))))
                                                                                " ")))
                                             (_ (write-line out
-                                                           (show
+                                                           (repr
                                                             (diameter (new Circle (radius 21))))))
                                             ;; Instantiating a nominal record substitutes its field types.
                                             (_ (write-line out
-                                                           (show
+                                                           (repr
                                                             (● (Pair 7 "seven")
                                                                first)))))
     (write-line out (● (Pair 7 "seven") second))))

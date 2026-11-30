@@ -21,7 +21,6 @@
 #("a" "b\tc")
 #()
 (Rock)
-rock
 (Node (Leaf) "root" (Node (Leaf) "child" (Leaf)))
 (new Envelope (name "parcel") (contents ("a" "b")))
 (new Batch (items #("one" "two")))

@@ -182,7 +182,7 @@
         ((None) (panic "the two texels did not decode"))))
 
     (define (texels (bytes Bytes)) (→ String)
-      (string-join (map (lambda (byte) (show (u8->i32 byte))) (array->list bytes)) " "))
+      (string-join (map (lambda (byte) (repr (u8->i32 byte))) (array->list bytes)) " "))
 
     ;; ---- Scenes ----
 
@@ -267,7 +267,7 @@
 
     (define (words (bytes Bytes)) (→ String)
       (string-join (map (lambda (index)
-                          (show (fold-left (lambda (value byte)
+                          (repr (fold-left (lambda (value byte)
                                              (+ (* value 256)
                                                 (u8->i32
                                                  (array-ref bytes (+ (* 4 index) (- 3 byte))))))
@@ -325,7 +325,7 @@
         ((● gpu end-compute-pass) pass)
         ((● gpu submit) (list ((● gpu finish) encoder)))
         (let ((bytes (read-numbers gpu numbers count)))
-          (string-append (string-join (map (lambda (index) (show (number-at bytes index)))
+          (string-append (string-join (map (lambda (index) (repr (number-at bytes index)))
                                            (list 0 1 2 3 511 512 513 262144 299999))
                                       " ")
                          (if (every?

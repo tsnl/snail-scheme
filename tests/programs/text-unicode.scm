@@ -12,7 +12,7 @@
 
 (define (digit (char Char)) (→ String)
   (match (char-digit-value char)
-    ((Some value) (show value))
+    ((Some value) (repr value))
     ((None) "none")))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -39,13 +39,13 @@
                 (_ (write-line out
                                (string-join
                                 (map (lambda (char)
-                                       (show
+                                       (repr
                                         (array-length (string->utf32-array
                                                        (string-foldcase (make-string 1 char))))))
                                      (string->list "ßΐİﬃᎠ"))
                                 " ")))
                 (_ (write-line out
-                               (show (string-length
+                               (repr (string-length
                                       (string-foldcase (make-string 1 (integer->char 0)))))))
                 ;; Grapheme clusters as Intl.Segmenter finds them: e with a combining
                 ;; acute, a flag, a family joined by zero-width joiners, and a letter.
@@ -59,6 +59,6 @@
                      (result-let* ((_ (write-line out (string-join clusters "|"))))
                        (write-line out
                                    (string-join
-                                    (map (lambda (cluster) (show (string-length cluster))) clusters)
+                                    (map (lambda (cluster) (repr (string-length cluster))) clusters)
                                     " "))))))
-    (write-line out (show (array-length (string->grapheme-cluster-array ""))))))
+    (write-line out (repr (array-length (string->grapheme-cluster-array ""))))))

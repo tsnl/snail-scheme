@@ -7,4 +7,4 @@
  (sample knot))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (display out knot))
+  (write out knot))

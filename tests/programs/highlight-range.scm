@@ -13,7 +13,7 @@
                                                           (● range first)
                                                           (● range second)))
                            marked))
-      (panic (string-append "unexpected display range at " (show point) " in " text)))))
+      (panic (string-append "unexpected display range at " (repr point) " in " text)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; Whole tokens, including a point inside an astral character or a string.

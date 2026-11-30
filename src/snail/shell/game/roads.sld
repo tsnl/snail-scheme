@@ -155,7 +155,7 @@
                                                                    "Continue on "))
                                                            name
                                                            " in "
-                                                           (show (f64->i64 d))
+                                                           (repr (f64->i64 d))
                                                            " m"))
                                           (if (> d 240.0)
                                               (string-append "Follow " street)

@@ -16,10 +16,9 @@
            (lambda (n resume) (+ 100 (resume (* n 10))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (display out
-                            (with-prompt telling
-                                         (lambda () (run with-prompt))
-                                         (lambda (line resume)
-                                           (ok-or-panic (write-line out line))
-                                           (resume (unit)))))))
+  (result-let* ((_ (write out (with-prompt telling
+                                           (lambda () (run with-prompt))
+                                           (lambda (line resume)
+                                             (ok-or-panic (write-line out line))
+                                             (resume (unit)))))))
     (newline out)))

@@ -470,7 +470,7 @@
                     (list (ui:Attr "class" (string-append "corner " corner)))
                     (map (lambda (column)
                            (ui:Element "div"
-                                       (list (ui:Keyed (show column)) (ui:Attr "class" "column"))
+                                       (list (ui:Keyed (repr column)) (ui:Attr "class" "column"))
                                        (map (lambda (panel) (panel-html panel url))
                                             (filter (lambda (panel) (= (panel-column panel) column))
                                                     here))))
@@ -595,9 +595,9 @@
       (let ((tenths (f32->i32 (round (* 1000.0 (max 0.0 (min 1.0 fraction)))))))
         (ui:Attr "style"
                  (string-append "--fraction: "
-                                (show (quotient tenths 10))
+                                (repr (quotient tenths 10))
                                 "."
-                                (show (remainder tenths 10))
+                                (repr (remainder tenths 10))
                                 "%"))))
 
     ;; An image's texels stay crisp at its scale. Until it has a URL, its
@@ -622,7 +622,7 @@
                                         (Nil))))))
 
     (define (box-style (width I32) (height I32)) (→ String)
-      (string-append "width: " (show width) "px; height: " (show height) "px"))
+      (string-append "width: " (repr width) "px; height: " (repr height) "px"))
 
     ;; ---- Cameras and picking ----
 
@@ -841,7 +841,7 @@
            (match (scene-input dom scene state drawing hud input)
              ((Pair state hud) (loop state drawing hud 0))))
           ((Hud-Event listener)
-           (match (table-ref (ui:listener-table (● hud shown)) (show listener))
+           (match (table-ref (ui:listener-table (● hud shown)) (repr listener))
              ((Some message)
               (let ((input (message no-event)))
                 (match (scene-input dom scene state drawing (hovering hud listener input) input)
@@ -892,7 +892,7 @@
                                                 (lambda (image)
                                                   ((● scene image-url) drawing image))))))
         (if (match (● hud hovered)
-              ((Some listener) (not (table-contains? (ui:listener-table shown) (show listener))))
+              ((Some listener) (not (table-contains? (ui:listener-table shown) (repr listener))))
               ((None) #f))
             (show-hud dom scene
                       ((● scene update) state (Hover 0 0))

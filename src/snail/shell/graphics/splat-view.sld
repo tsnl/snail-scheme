@@ -252,7 +252,7 @@
        (new Shader-Module-Descriptor
          (label "splat/present")
          (code (string-append "const WIDTH = "
-                              (show width)
+                              (repr width)
                               "u;\n"
                               splat-present-shader)))))
 

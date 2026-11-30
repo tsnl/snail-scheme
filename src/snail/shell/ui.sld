@@ -117,7 +117,7 @@
     (define (render! (root (Root M)) (children (List (Html M)))) (→ Unit) (∀ (M))
       (set! (● root shown) (patch-children (● root dom) (● root parent) (● root shown) children)))
     (define (root-message (root (Root M)) (id I32) (event Event)) (→ (Option M)) (∀ (M))
-      (match (table-ref (listener-table (● root shown)) (show id))
+      (match (table-ref (listener-table (● root shown)) (repr id))
         ((Some message) (Some (message event)))
         (_ (None))))
 
@@ -129,7 +129,7 @@
     ;; A shown node's handle as a table's key.
 
     (define (node-name (shown (Shown M))) (→ String) (∀ (M))
-      (show (node-handle (shown-node shown))))
+      (repr (node-handle (shown-node shown))))
 
     (define (key-of (attributes (List (Attribute M)))) (→ String) (∀ (M))
       (match attributes
@@ -493,7 +493,7 @@
 
     (define (listener-table (trees (List (Shown M)))) (→ (Table (Fn Event → M))) (∀ (M))
       (fold-left (lambda (table pair)
-                   (table-set table (show (listener-id (● pair second))) (● pair first)))
+                   (table-set table (repr (listener-id (● pair second))) (● pair first)))
                  (empty-table)
                  (concatenate (map listener-functions trees))))
 
@@ -578,7 +578,7 @@
                 view
                 window
                 commit checkpoint
-                (match (table-ref (● running listeners) (show (listener-id listener)))
+                (match (table-ref (● running listeners) (repr (listener-id listener)))
                   ((Some message) (updated dom box update view window running (message event)))
                   ((None) running))))
         ((Woken)

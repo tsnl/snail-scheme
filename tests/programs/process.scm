@@ -22,7 +22,7 @@
 
 (define (exit-text (exit Exit)) (→ String)
   (match exit
-    ((Exited code) (string-append "exited " (show code)))
+    ((Exited code) (string-append "exited " (repr code)))
     ((Signaled name) (string-append "signaled " name))))
 
 (define (report-error (out Standard-Output) (result (Result T Io-Error)))

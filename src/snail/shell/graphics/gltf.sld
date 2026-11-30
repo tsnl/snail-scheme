@@ -239,7 +239,7 @@
     (define (gltf-ref (items (Array T)) (index I64) (kind String)) (→ T) (∀ (T))
       (if (and (>= index 0) (< index (array-length items)))
           (array-ref items index)
-          (unreadable (string-append "the scene has no " kind " " (show index)))))
+          (unreadable (string-append "the scene has no " kind " " (repr index)))))
 
     ;; ---- Buffers and images ----
 

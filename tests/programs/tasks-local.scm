@@ -12,6 +12,6 @@
      (lambda ()
        (set! (● cell value) 42)
        (yield)
-       (ok-or-panic (display out (● cell value)))
+       (ok-or-panic (write out (● cell value)))
        (ok-or-panic (newline out)))))
   (Ok (unit)))

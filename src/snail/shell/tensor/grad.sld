@@ -165,11 +165,11 @@
         ((None) (panic "grad: a group with no part"))))
 
     (define (addresses-key (a Accessor)) (→ String)
-      (string-append (show (● a offset))
+      (string-append (repr (● a offset))
                      " "
-                     (string-join (map show (● a shape)) ",")
+                     (string-join (map repr (● a shape)) ",")
                      " "
-                     (string-join (map show (● a pitch)) ",")))
+                     (string-join (map repr (● a pitch)) ",")))
 
     (define (same-addresses? (a Accessor) (b Accessor)) (→ Bool)
       (and (= (● a offset) (● b offset))
@@ -447,7 +447,7 @@
     (define (map-adjoints (body Expr) (args (List View)) (y View) (g View)) (→ (List (Option View)))
       (let* ((lead (take (shape-of y) (- (rank y) (length (expr-tile body)))))
              (shares (expr-adjoints body y g args lead (empty-table))))
-        (map (lambda (k) (table-ref shares (show k))) (iota (length args)))))
+        (map (lambda (k) (table-ref shares (repr k))) (iota (length args)))))
 
     (define (expr-adjoints (e Expr)
                            (value View)
@@ -459,8 +459,8 @@
       (match e
         ((Load k _ _)
          (table-set shares
-                    (show k)
-                    (match (table-ref shares (show k))
+                    (repr k)
+                    (match (table-ref shares (repr k))
                       ((Some share) (+ share g))
                       ((None) g))))
         ((Literal _ _) shares)
@@ -603,7 +603,7 @@
     ;; `shares` with those of the loads in `e`, whose gradient is `g`.
     (define (carried (e Expr) (g Expr) (shares (Table Expr))) (→ (Table Expr))
       (match e
-        ((Load k _ _) (share-added shares (show k) g))
+        ((Load k _ _) (share-added shares (repr k) g))
         ((Literal _ _) shares)
         ((Apply (Pick indices) (Cons (Load k _ _) (Nil)) _ _)
          (fold-left (lambda (shares pair)
@@ -628,7 +628,7 @@
                    ((None) g))))
 
     (define (element-key (k I64) (place I64)) (→ String)
-      (string-append (show k) "." (show place)))
+      (string-append (repr k) "." (repr place)))
 
     ;; Element i of a tile, or a value itself.
     (define (element-of (e Expr) (i I64)) (→ Expr)
@@ -641,7 +641,7 @@
     (define (load-share (shares (Table Expr)) (k I64) (tile (List I64)) (etype Etype))
       (→ (Option Expr))
       (let ((picked (map (lambda (p) (table-ref shares (element-key k p))) (iota (product tile))))
-            (whole (table-ref shares (show k))))
+            (whole (table-ref shares (repr k))))
         (if (every? none-share? picked)
             whole
             (let ((elements (Apply (Pack)
@@ -664,13 +664,13 @@
     ;; The tile each argument is loaded at, by its number.
     (define (load-tiles (e Expr) (tiles (Table (List I64)))) (→ (Table (List I64)))
       (match e
-        ((Load k _ tile) (table-set tiles (show k) tile))
+        ((Load k _ tile) (table-set tiles (repr k) tile))
         ((Literal _ _) tiles)
         ((Apply _ operands _ _)
          (fold-left (lambda (tiles o) (load-tiles o tiles)) tiles operands))))
 
     (define (tile-of (tiles (Table (List I64))) (k I64)) (→ (List I64))
-      (match (table-ref tiles (show k))
+      (match (table-ref tiles (repr k))
         ((Some tile) tile)
         ((None) (Nil))))
 

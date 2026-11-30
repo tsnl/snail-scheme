@@ -67,7 +67,7 @@
                                               (lambda (step) (Nil))
                                               (lambda (step) (unit))
                                               (lambda (step) (unit)))))))
-       (ok-or-panic (write-line out (string-append "step " (show (● result first)))))
+       (ok-or-panic (write-line out (string-append "step " (repr (● result first)))))
        (ok-or-panic (write-line out (document->html (● result second))))
        (for-each (lambda (text) (ok-or-panic (write-line out text)))
                  (document-trace (● result second))))))

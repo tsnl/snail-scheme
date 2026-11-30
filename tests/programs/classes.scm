@@ -7,7 +7,7 @@
 
 (instance (Describe I64)
   (define (describe (n I64)) (→ String)
-    (string-append "int " (show n))))
+    (string-append "int " (repr n))))
 
 (instance (Describe Bool)
   (define (describe (b Bool)) (→ String)
@@ -36,10 +36,10 @@
   (result-let* ((_ (write-line out (describe (list 1 2 3))))
                 (_ (write-line out (describe (list (Some #t) (None)))))
                 (_ (write-line out (describe-twice (list (list 1) (list)))))
-                (_ (display out (sum (list 1 2 3) 0)))
+                (_ (write out (sum (list 1 2 3) 0)))
                 (_ (newline out))
-                (_ (display out (sum (list 1.5 2.5) 0.0)))
+                (_ (write out (sum (list 1.5 2.5) 0.0)))
                 (_ (newline out))
-                (_ (display out (max 3 9)))
+                (_ (write out (max 3 9)))
                 (_ (newline out)))
-    (write-line out (show (< "apple" "banana")))))
+    (write-line out (repr (< "apple" "banana")))))

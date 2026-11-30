@@ -7,10 +7,10 @@
 
 (define (gesture-text (gesture Gesture)) (→ String)
   (match gesture
-    ((Point x y) (string-append "point " (show x) "," (show y)))
-    ((Tap x y button) (string-append "tap " (show x) "," (show y) " button " (show button)))
-    ((Drag dx dy) (string-append "drag " (show dx) "," (show dy)))
-    ((Pinch ratio) (string-append "pinch " (show ratio)))))
+    ((Point x y) (string-append "point " (repr x) "," (repr y)))
+    ((Tap x y button) (string-append "tap " (repr x) "," (repr y) " button " (repr button)))
+    ((Drag dx dy) (string-append "drag " (repr dx) "," (repr dy)))
+    ((Pinch ratio) (string-append "pinch " (repr ratio)))))
 
 ;; Feeds the inputs in order and prints what each one meant.
 (define (play (out Standard-Output) (name String) (inputs (List Input))) (→ (Result Unit Io-Error))

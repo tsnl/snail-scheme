@@ -18,9 +18,9 @@
   (→ (Result Unit Io-Error))
   (write-line out (string-append title
                                  ": "
-                                 (show (length paths))
+                                 (repr (length paths))
                                  " sheets, missing "
-                                 (show (length (missing fs paths))))))
+                                 (repr (length (missing fs paths))))))
 
 (define (olive) (→ Skin) (new Skin (name "olive")))
 
@@ -36,7 +36,7 @@
 (define (describe (who (Option Character))) (→ String)
   (match who
     ((Some character)
-     (string-append "dressed in " (show (length (● character sheets))) " layers"))
+     (string-append "dressed in " (repr (length (● character sheets))) " layers"))
     ((None) "refused")))
 
 (define (same-fingerprint? (a (Option Character)) (b (Option Character))) (→ Bool)
@@ -45,7 +45,7 @@
     (_ #f)))
 
 (define (cell-text (cell Rect)) (→ String)
-  (string-append "cell at " (show (● cell x)) "," (show (● cell y))))
+  (string-append "cell at " (repr (● cell x)) "," (repr (● cell y))))
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (report fs out "bodies"
@@ -176,7 +176,7 @@
                                                                                            sheet
                                                                                            path)))
                                                                                         " swaps "
-                                                                                        (show
+                                                                                        (repr
                                                                                          (length
                                                                                           (●
                                                                                            sheet
@@ -218,7 +218,7 @@
                                                                             "headings: "
                                                                             (string-join
                                                                              (map (lambda (facing)
-                                                                                    (show
+                                                                                    (repr
                                                                                      (heading 4
                                                                                               (●
                                                                                                facing

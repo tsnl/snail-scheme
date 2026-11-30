@@ -28,7 +28,7 @@
               (string-append label ": " (string-join (map rounded-text (array->list values)) " "))))
 
 (define (show-shape (out Standard-Output) (label String) (view View)) (→ (Result Unit Io-Error))
-  (write-line out (string-append label ": " (string-join (map show (shape-of view)) "x"))))
+  (write-line out (string-append label ": " (string-join (map repr (shape-of view)) "x"))))
 
 ;; ---- Inputs ----
 
@@ -256,9 +256,9 @@
                                   (only-value (grad beside (list x)) inputs))))
       (write-line out
                   (string-append "empty port dx: "
-                                 (string-join (map show (shape-of de)) "x")
+                                 (string-join (map repr (shape-of de)) "x")
                                  ", "
-                                 (show (array-length (only-value (list de) inputs)))
+                                 (repr (array-length (only-value (list de) inputs)))
                                  " values")))))
 
 ;; A body of several operations differentiated as one expression: a
@@ -298,9 +298,9 @@
                             inputs)))
       (write-line out
                   (string-append "one map dx: "
-                                 (show (length (toposort (grad loss (list x)))))
+                                 (repr (length (toposort (grad loss (list x)))))
                                  " nodes, "
-                                 (show (length (toposort (list loss))))
+                                 (repr (length (toposort (list loss))))
                                  " in the loss")))))
 
 ;; ---- Fusion ----
@@ -316,9 +316,9 @@
                             (array->list (only-value (list fused) inputs))))))
     (write-line out (string-append label
                                    ": "
-                                   (show (length (toposort (list root))))
+                                   (repr (length (toposort (list root))))
                                    " nodes, fused "
-                                   (show (length (toposort (list fused))))
+                                   (repr (length (toposort (list fused))))
                                    (if same ", the same values" ", other values")))))
 
 (define (fusion (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -399,7 +399,7 @@
 ;; expressions, but its distinct expressions, which lowering emits, are
 ;; two a step, so it is one kernel.
 (define (fusion-limits (out Standard-Output)) (→ (Result Unit Io-Error))
-  (let* ((names (map (lambda (k) (string-append "p" (show k))) (iota 8)))
+  (let* ((names (map (lambda (k) (string-append "p" (repr k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
          (inputs (inputs-of (map-indexed (lambda (k name)
                                            (Pair name (ramp 4 1.0 (i64->f64 k))))
@@ -461,11 +461,11 @@
                                  (zip (array->list (● pair first)) (array->list (● pair second)))))
                        (zip (evaluate roots inputs) (evaluate fused inputs)))))
     (write-line out (string-append "read later: "
-                                   (show (length (toposort roots)))
+                                   (repr (length (toposort roots)))
                                    " nodes, fused "
-                                   (show (length (toposort fused)))
+                                   (repr (length (toposort fused)))
                                    ", the map of "
-                                   (show (length (● (list-ref fused 0) node ports)))
+                                   (repr (length (● (list-ref fused 0) node ports)))
                                    " ports"
                                    (if same ", the same values" ", other values")))))
 
@@ -485,11 +485,11 @@
          (last (list-ref (values fused) (- (length fused) 1))))
     (write-line out (string-append label
                                    ": "
-                                   (show (length (toposort (values updates))))
+                                   (repr (length (toposort (values updates))))
                                    " nodes, fused "
-                                   (show (length (toposort (values fused))))
+                                   (repr (length (toposort (values fused))))
                                    ", the last of "
-                                   (show (length (● last node ports)))
+                                   (repr (length (● last node ports)))
                                    " ports"
                                    (if same ", the same values" ", other values")))))
 

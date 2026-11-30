@@ -13,7 +13,7 @@
 (define source
   (→ String)
   (string-append "(import (snail core base) (snail core io) (greeting))\n"
-                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (display out (greeting)))\n"))
+                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-string out (greeting)))\n"))
 
 (record Project
   ((c Context)
@@ -38,7 +38,7 @@
 (define (modes (p Project)) (→ Unit)
   (put! (● p c) (in p "mode.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell build-mode))\n"
-                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (show debug-build?)))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (repr debug-build?)))"))
   (for-each (lambda (mode)
               (let ((ran (snail (● p c)
                                 (append (Cons "run" (● mode first))
@@ -92,9 +92,9 @@
         (expect (string-member? manifest "display" "standalone") "and stands alone"))
       (for-each (lambda (size)
                   (let ((png (read-bytes (● c fs)
-                                         (string-append first "/snail-icon-" (show size) ".png"))))
+                                         (string-append first "/snail-icon-" (repr size) ".png"))))
                     (expect (and (= (big-endian png 16) size) (= (big-endian png 20) size))
-                            (string-append "the icon is " (show size) " pixels square"))))
+                            (string-append "the icon is " (repr size) " pixels square"))))
                 (list 192 512))
       (expect
        (equal-bytes? (read-bytes (● c fs) (string-append first "/nested/data.bin")) #u8(0 255 127))

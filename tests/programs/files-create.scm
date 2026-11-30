@@ -25,7 +25,7 @@
                                                 (string-append (root) "/link.txt")
                                                 ""
                                                 (Create-New))))
-                    (_ (write-line out (show (file-exists? fs (string-append (root) "/missing")))))
+                    (_ (write-line out (repr (file-exists? fs (string-append (root) "/missing")))))
                     (_ (write-line out
                                    (match (write-text-file fs
                                                            (string-append (root) "/absent.txt")
@@ -33,7 +33,7 @@
                                                            (Replace-Existing))
                                      ((Err (Not-Found)) "missing") (_ "wrong"))))
                     (_ (write-line out
-                                   (show (file-exists? fs (string-append (root) "/absent.txt"))))))
+                                   (repr (file-exists? fs (string-append (root) "/absent.txt"))))))
         (ignore
          (write-text-file fs (string-append (root) "/either.txt") "first" (Create-Or-Replace)))
         (ignore

@@ -11,5 +11,5 @@
   (● b value))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (show (contents (new Box (value 1)))))))
+  (result-let* ((_ (write-line out (repr (contents (new Box (value 1)))))))
     (write-line out (contents (new Box (value "two"))))))

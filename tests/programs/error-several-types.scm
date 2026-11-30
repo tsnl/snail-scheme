@@ -18,5 +18,5 @@
   (string-append text #\!))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (write-line out (show (uses-helper)))))
+  (result-let* ((_ (write-line out (repr (uses-helper)))))
     (write-line out (shout (label 2)))))

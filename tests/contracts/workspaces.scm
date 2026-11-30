@@ -38,7 +38,7 @@
   (put! c (string-append (● a app) "/src/demo/local.sld")
         (string-append "(define-library (demo local)\n  (export message)\n"
                        "  (import (snail core base) (demo shared))\n"
-                       "  (begin (define (message) (→ String) (show (answer)))))\n"))
+                       "  (begin (define (message) (→ String) (repr (answer)))))\n"))
   (put! c (string-append (● a nested) "/main.scm")
         (string-append "(import (snail core base) (snail core io) (demo local))\n"
                        "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (message)))\n")))

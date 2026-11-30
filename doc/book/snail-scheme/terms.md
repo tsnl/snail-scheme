@@ -21,7 +21,7 @@ Import sets may use `only`, `except`, `prefix` and `rename`.
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (write-line out (show (fibonacci 30))))
+  (write-line out (repr (fibonacci 30))))
 ```
 
 A script's imports resolve in the `src/` trees of its workspace and its bases.

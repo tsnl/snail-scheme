@@ -137,11 +137,11 @@
                 ;; Nothing converts implicitly: an I64 becomes an F64 only when asked.
                 (_ (write-line out (f64->string (/ (i64->f64 (answer)) 8.0))))
                 (_ (write-line out (sign -3)))
-                (_ (display out (sum-to 100)))
+                (_ (write out (sum-to 100)))
                 (_ (newline out))
                 (_ (write out (map square (filter (lambda (n) (= (remainder n 2) 1)) (numbers)))))
                 (_ (newline out))
-                (_ (display out (fold-left + 0 (numbers))))
+                (_ (write out (fold-left + 0 (numbers))))
                 (_ (newline out))
                 (_ (write out
                           (map area
@@ -160,7 +160,7 @@
                 (_ (let ((clicks (new Counter (count 0))))
                      (bump! clicks)
                      (bump! clicks)
-                     (result-let* ((_ (display out (● clicks count))))
+                     (result-let* ((_ (write out (● clicks count))))
                        (newline out))))
                 (_ (write-line out (greet (lambda () "world"))))
                 (_ (write out

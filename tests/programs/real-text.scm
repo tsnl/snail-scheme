@@ -8,7 +8,7 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (value)
-                                      (write-line out (show value))) (list 0.0
+                                      (write-line out (repr value))) (list 0.0
                                                                            (negate 0.0)
                                                                            1.0
                                                                            -1.5
@@ -37,4 +37,4 @@
                                                                            (/ 0.0 0.0)
                                                                            (/ 1.0 0.0)
                                                                            (/ -1.0 0.0)))))
-    (write-line out (show (f64->f32 0.1)))))
+    (write-line out (repr (f64->f32 0.1)))))

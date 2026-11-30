@@ -20,9 +20,9 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (stop)
-                                      (result-let* ((_ (display out (● stop label)))
-                                                    (_ (display out " "))
-                                                    (_ (display out (shape-area (● stop shape)))))
+                                      (result-let* ((_ (write-string out (● stop label)))
+                                                    (_ (write-string out " "))
+                                                    (_ (write out (shape-area (● stop shape)))))
                                         (newline out))) (● (copy) stops)))
-                (_ (display out (● (copy) length))))
+                (_ (write out (● (copy) length))))
     (newline out)))

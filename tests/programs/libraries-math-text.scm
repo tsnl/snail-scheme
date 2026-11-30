@@ -5,8 +5,8 @@
  (snail shell text))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (display out (round (* 1000.0 (sin (/ pi 2.0))))))
+  (result-let* ((_ (write out (round (* 1000.0 (sin (/ pi 2.0))))))
                 (_ (newline out))
                 (_ (write-line out (string-upcase "Hello λ")))
-                (_ (display out (char-unicode-alphabetic? #\λ))))
+                (_ (write out (char-unicode-alphabetic? #\λ))))
     (newline out)))

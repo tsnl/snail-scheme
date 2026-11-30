@@ -25,7 +25,7 @@
      (string-join
       (Cons "ok" (map (lambda (char) (hex-digits (char->i32 char) 6)) (string->list text)))
       " "))
-    ((Err error) (string-append "error at " (show (● error offset))))))
+    ((Err error) (string-append "error at " (repr (● error offset))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; Each width's first and last scalar, the surrogates around them, the
@@ -103,7 +103,7 @@
                                               "€ 1 000, "
                                               "😀🐌"
                                               (string (i32->char 0) (i32->char 1114111)))))
-                     (write-line out (show (match (utf8->string (string->utf8 text))
+                     (write-line out (repr (match (utf8->string (string->utf8 text))
                                              ((Ok decoded) (string=? decoded text))
                                              ((Err _) #f)))))))
     (Ok (unit))))

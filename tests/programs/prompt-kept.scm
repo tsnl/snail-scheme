@@ -25,9 +25,9 @@
 (define (read-fragile (out Standard-Output)) (→ (Result Unit Io-Error))
   (write-line out
               (with-prompt failing
-                           (lambda () (show fragile))
+                           (lambda () (repr fragile))
                            (lambda (why resume) (string-append "failed: " why)))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (read-fragile out)) (_ (read-fragile out)) (_ (read-fragile out)))
-    (write-line out (string-append "attempts: " (show (● attempts value))))))
+    (write-line out (string-append "attempts: " (repr (● attempts value))))))

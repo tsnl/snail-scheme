@@ -33,7 +33,7 @@
           (palette palette)
           (sectors (empty-table))
           (lights (Nil)))))
-    (define (sector-name (id I64)) (→ String) (string-append "sector-" (show id)))
+    (define (sector-name (id I64)) (→ String) (string-append "sector-" (repr id)))
     (define (paint (r F64) (g F64) (b F64) (tex I64) (glow F64)) (→ Material)
       (new Material (base-color (list r g b 1.0)) (base-texture tex) (metallic 0.0) (roughness 0.86)
            (metal-rough-texture -1) (normal-texture -1) (normal-scale 1.0)

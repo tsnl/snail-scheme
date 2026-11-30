@@ -39,7 +39,7 @@
                                  (string-append "drew "
                                                 (api:handle-name box)
                                                 " "
-                                                (show (api:handle-id box))))))
+                                                (repr (api:handle-id box))))))
       (api:dispose! r box)
       (result-let* ((_ (let ((tile (shape r "shape" (Tile))))
                          (drawn r)
@@ -47,7 +47,7 @@
                                      (string-append "drew "
                                                     (api:handle-name tile)
                                                     " "
-                                                    (show (api:handle-id tile))
+                                                    (repr (api:handle-id tile))
                                                     ", made after the box was disposed")))))
         (api:release-renderer! r)
         (write-line out "the renderer's release disposed of the tile and the sky")))))

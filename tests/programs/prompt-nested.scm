@@ -16,7 +16,7 @@
   (with-prompt inner
                body
                (lambda (n resume)
-                 (suspend outer (string-append "doubling " (show n)))
+                 (suspend outer (string-append "doubling " (repr n)))
                  (resume (* n 2)))))
 
 ;; Every line the body tells `outer`, then its value.
@@ -44,13 +44,12 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; ANCHOR: run-nested
-  (result-let* ((_ (display out
-                            (told out
-                                  (lambda ()
-                                    (doubling (lambda ()
-                                                (suspend outer "asking")
-                                                (+ (suspend inner 1) (suspend inner 20))))))))
+  (result-let* ((_ (write out (told out
+                                    (lambda ()
+                                      (doubling (lambda ()
+                                                  (suspend outer "asking")
+                                                  (+ (suspend inner 1) (suspend inner 20))))))))
                 (_ (newline out))
                 ;; ANCHOR_END: run-nested
-                (_ (display out (twice-told out))))
+                (_ (write out (twice-told out))))
     (newline out)))

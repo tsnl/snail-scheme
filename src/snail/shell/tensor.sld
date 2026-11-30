@@ -222,11 +222,11 @@
       (new Accessor (offset 0) (shape shape) (pitch (contiguous-pitch shape))))
 
     (define (accessor-text (accessor Accessor)) (→ String)
-      (string-append (show (● accessor offset))
+      (string-append (repr (● accessor offset))
                      ":"
-                     (string-join (map show (● accessor shape)) ",")
+                     (string-join (map repr (● accessor shape)) ",")
                      ":"
-                     (string-join (map show (● accessor pitch)) ",")))
+                     (string-join (map repr (● accessor pitch)) ",")))
 
     ;; ---- Operations ----
 
@@ -321,7 +321,7 @@
         ((Convert to) (string-append "convert " (etype-wgsl to)))
         ((Bitcast to) (string-append "bitcast " (etype-wgsl to)))
         ((Pack) "pack")
-        ((Pick indices) (string-append "pick " (string-join (map show indices) ",")))
+        ((Pick indices) (string-append "pick " (string-join (map repr indices) ",")))
         ((Halves) "halves")
         ((Product) "product")
         ((Fold op) (string-append "fold " (reduction-text op)))))
@@ -364,11 +364,11 @@
                            (iota size))))))
 
     (define (tile-text (tile (List I64))) (→ String)
-      (if (null? tile) "" (string-append ":" (string-join (map show tile) "x"))))
+      (if (null? tile) "" (string-append ":" (string-join (map repr tile) "x"))))
 
     (define (expr-text (e Expr)) (→ String)
       (match e
-        ((Load k _ tile) (string-append "$" (show k) (tile-text tile)))
+        ((Load k _ tile) (string-append "$" (repr k) (tile-text tile)))
         ((Literal value etype) (string-append (f64->string value) (etype-wgsl etype)))
         ((Apply op operands _ tile)
          (string-append "("
@@ -470,14 +470,14 @@
         ((Reduce op span body)
          (string-append (reduction-text op)
                         " "
-                        (string-join (map show span) ",")
+                        (string-join (map repr span) ",")
                         " "
                         (expr-text body)))
         ((Place accessor) (string-append "place " (accessor-text accessor)))
         ((Gather) "gather")
-        ((Scatter-Add rows) (string-append "scatter-add " (show rows)))
-        ((Concat axis) (string-append "concat " (show axis)))
-        ((Sort bits) (string-append "sort " (show bits)))
+        ((Scatter-Add rows) (string-append "scatter-add " (repr rows)))
+        ((Concat axis) (string-append "concat " (repr axis)))
+        ((Sort bits) (string-append "sort " (repr bits)))
         ((Prefix-Sum) "scan")
         ((Compact) "compact")
         ((Custom-Kind c) (string-append "custom " (● c name)))))
@@ -512,7 +512,7 @@
                      ":"
                      (etype-wgsl (● port etype))
                      ":"
-                     (string-join (map show (● port shape)) ",")))
+                     (string-join (map repr (● port shape)) ",")))
 
     ;; Constants also hash the bytes they supply to the CPU and GPU.
     (define (node-key (kind Kind) (args (List View)) (ports (List Port))) (→ String)
@@ -520,7 +520,7 @@
              (hash (fold-left (lambda (h c) (hash-step h (char->integer c)))
                               -3750763034362895579
                               (string->list (string-join parts "|")))))
-        (show (match kind
+        (repr (match kind
                 ((Constant _ data)
                  (array-fold (lambda (h byte) (hash-step h (i32->i64 (u8->i32 byte)))) hash data))
                 (_ hash)))))
@@ -611,9 +611,9 @@
                        ((= x 1) y)
                        ((= y 1) x)
                        (else (panic (string-append "tensor: shapes "
-                                                   (string-join (map show a) "x")
+                                                   (string-join (map repr a) "x")
                                                    " and "
-                                                   (string-join (map show b) "x")
+                                                   (string-join (map repr b) "x")
                                                    " do not broadcast"))))))
              (zip (padded a n) (padded b n)))))
 
@@ -667,7 +667,7 @@
 
     ;; A map's port k: `out`, then `out1`, `out2` and on.
     (define (map-port-name (k I64)) (→ String)
-      (if (= k 0) default-port (string-append default-port (show k))))
+      (if (= k 0) default-port (string-append default-port (repr k))))
 
     ;; A node of `kind` computing `body` at each element of `lead` over
     ;; `args`, into a port of `shape`. A `Fill` argument becomes literals
@@ -698,18 +698,18 @@
       (let ((a (list-ref args k)))
         (unless (same-etype? (etype-of a) etype)
           (panic (string-append "tensor: a body loads argument "
-                                (show k)
+                                (repr k)
                                 " as "
                                 (etype-wgsl etype)
                                 ", which holds "
                                 (etype-wgsl (etype-of a)))))
         (unless (or (fill-view? a) (equal-lists? (shape-of a) (append lead tile)))
           (panic (string-append "tensor: a body loads argument "
-                                (show k)
+                                (repr k)
                                 " at "
-                                (string-join (map show (append lead tile)) "x")
+                                (string-join (map repr (append lead tile)) "x")
                                 ", which is "
-                                (string-join (map show (shape-of a)) "x"))))
+                                (string-join (map repr (shape-of a)) "x"))))
         (match (● a node kind)
           ((Fill value) (filled value etype tile))
           (_ (Load (length (filter (lambda (b) (not (fill-view? b))) (take args k))) etype tile)))))

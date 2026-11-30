@@ -102,16 +102,16 @@
       (reverse (● document lines)))
 
     (define (entry (document Document) (handle I32)) (→ Entry)
-      (match (table-ref (● document entries) (show handle))
+      (match (table-ref (● document entries) (repr handle))
         ((Some found)
          (if (● found live)
              found
-             (panic (string-append "the node " (show handle) " was removed"))))
-        ((None) (panic (string-append "no node has the handle " (show handle))))))
+             (panic (string-append "the node " (repr handle) " was removed"))))
+        ((None) (panic (string-append "no node has the handle " (repr handle))))))
 
     (define (put (document Document) (handle I32) (changed Entry)) (→ Document)
       (Document-entries-set document
-                            (table-set (● document entries) (show handle) changed)))
+                            (table-set (● document entries) (repr handle) changed)))
 
     (define (traced (document Document) (words (List String))) (→ Document)
       (Document-lines-set document (Cons (string-join words " ") (● document lines))))
@@ -126,10 +126,10 @@
         (Pair (● made first) (traced (● made second)
                                      (if (string=? tag "#text")
                                          (list "create-text"
-                                               (show (node-handle (● made first)))
+                                               (repr (node-handle (● made first)))
                                                (quoted text))
                                          (list "create-element"
-                                               (show (node-handle (● made first)))
+                                               (repr (node-handle (● made first)))
                                                tag))))))
 
     (define (made (document Document) (tag String) (text String)) (→ (Pair Node Document))
@@ -146,7 +146,7 @@
                                            (assigned (● changed attributes)
                                                      name
                                                      (if (string=? value "") (None) (Some value)))))
-                (list "set-attribute" (show handle) name (quoted value)))))
+                (list "set-attribute" (repr handle) name (quoted value)))))
 
     ;; `pairs` with `name` given `value`, in place when it is there and last
     ;; when it is new, or without it.
@@ -174,7 +174,7 @@
         (traced (if (string=? (● (entry document handle) tag) "#text")
                     (put document handle (Entry-text-set (entry document handle) text))
                     (element-text-set document handle text))
-                (list "set-text" (show handle) (quoted text)))))
+                (list "set-text" (repr handle) (quoted text)))))
 
     (define (element-text-set (document Document) (handle I32) (text String)) (→ Document)
       (let* ((cleared (fold-left freed document (● (entry document handle) children)))
@@ -189,7 +189,7 @@
       (→ Document)
       (commanded document
                  node
-                 (list "set-property" (show (node-handle node)) name (property->string value))
+                 (list "set-property" (repr (node-handle node)) name (property->string value))
                  (lambda (changed)
                    (Entry-properties-set changed
                                          (assigned (● changed properties) name (Some value))))))
@@ -197,7 +197,7 @@
     (define (property->string (property Property)) (→ String)
       (match property
         ((Text value) (quoted value))
-        ((Number value) (show value))
+        ((Number value) (repr value))
         ((Flag value) (if value "true" "false"))))
 
     (define (property-of (document Document) (node Node) (name String)) (→ (Option Property))
@@ -215,7 +215,7 @@
       (→ Document)
       (let ((into (node-handle parent)) (moved (node-handle child)))
         (when (or (= into moved) (under? document into moved))
-          (panic (string-append "the node " (show moved) " cannot go inside itself")))
+          (panic (string-append "the node " (repr moved) " cannot go inside itself")))
         (let* ((detached (detached document moved))
                (siblings (filter (lambda (sibling) (not (= sibling moved)))
                                  (● (entry detached into) children)))
@@ -225,9 +225,9 @@
           (traced (put (put detached into (Entry-children-set (entry detached into) placed))
                        moved
                        (Entry-parent-set (entry detached moved) into))
-                  (append (list "insert" (show moved) "into" (show into))
+                  (append (list "insert" (repr moved) "into" (repr into))
                           (match before
-                            ((Some node) (list "before" (show (node-handle node))))
+                            ((Some node) (list "before" (repr (node-handle node))))
                             ((None) (Nil))))))))
 
     (define (insert-before (siblings (List I32)) (before I32) (moved I32)) (→ (List I32))
@@ -236,7 +236,7 @@
          (if (= first before)
              (Cons moved siblings)
              (Cons first (insert-before rest before moved))))
-        ((Nil) (panic (string-append "the node " (show before) " is not a child there")))))
+        ((Nil) (panic (string-append "the node " (repr before) " is not a child there")))))
 
     ;; Whether `handle` lies under `ancestor`.
 
@@ -261,7 +261,7 @@
 
     (define (removed (document Document) (node Node)) (→ Document)
       (let ((handle (node-handle node)))
-        (traced (freed (detached document handle) handle) (list "remove" (show handle)))))
+        (traced (freed (detached document handle) handle) (list "remove" (repr handle)))))
 
     (define (freed (document Document) (handle I32)) (→ Document)
       (let ((gone (entry document handle)))
@@ -291,12 +291,12 @@
                                                                                        (prevent
                                                                                         prevent))))))
                                              (+ id 1))
-                                            (table-set (● document owners) (show id) handle))
+                                            (table-set (● document owners) (repr id) handle))
                                            (list "listen"
-                                                 (show handle)
+                                                 (repr handle)
                                                  event
-                                                 (string-append "#" (show id))
-                                                 (show (capture-bits captures))
+                                                 (string-append "#" (repr id))
+                                                 (repr (capture-bits captures))
                                                  (prevent->string prevent))))))
 
     (define (prevent->string (prevent Prevent)) (→ String)
@@ -308,7 +308,7 @@
                         (string-concatenate
                          (map (lambda (chord)
                                 (string-append " "
-                                               (show (● chord modifiers))
+                                               (repr (● chord modifiers))
                                                "+"
                                                (quoted (● chord key))))
                               chords))))))
@@ -317,9 +317,9 @@
 
     (define (unlistened (document Document) (listener Listener)) (→ Document)
       (let* ((id (listener-id listener))
-             (handle (match (table-ref (● document owners) (show id))
+             (handle (match (table-ref (● document owners) (repr id))
                        ((Some handle) handle)
-                       ((None) (panic (string-append "no listener has the id " (show id))))))
+                       ((None) (panic (string-append "no listener has the id " (repr id))))))
              (on (entry document handle)))
         (traced (put document
                      handle
@@ -327,7 +327,7 @@
                                           (filter
                                            (lambda (hearing) (not (= (● hearing id) id)))
                                            (● on listeners))))
-                (list "unlisten" (string-append "#" (show id))))))
+                (list "unlisten" (string-append "#" (repr id))))))
 
     ;; ---- Events ----
 
@@ -365,7 +365,7 @@
                                                                            target
                                                                            event
                                                                            (string-append "#"
-                                                                                          (show
+                                                                                          (repr
                                                                                            (●
                                                                                             hearing
                                                                                             id)))))))
@@ -390,9 +390,9 @@
     ;; A node, unless it was removed.
 
     (define (live (document Document) (handle I32)) (→ (Option Entry))
-      (match (table-ref (● document entries) (show handle))
+      (match (table-ref (● document entries) (repr handle))
         ((Some found) (if (● found live) (Some found) (None)))
-        ((None) (panic (string-append "no node has the handle " (show handle))))))
+        ((None) (panic (string-append "no node has the handle " (repr handle))))))
 
     ;; A command's change to a node, traced by `words`, or the trace alone
     ;; when the node was removed.
@@ -424,7 +424,7 @@
     (define (selected (document Document) (node Node) (start I32) (end I32)) (→ Document)
       (commanded document
                  node
-                 (list "select" (show (node-handle node)) (show start) (show end))
+                 (list "select" (repr (node-handle node)) (repr start) (repr end))
                  (lambda (found) (selection-set found start end))))
 
     (define (selection-set (found Entry) (start I32) (end I32)) (→ Entry)
@@ -448,9 +448,9 @@
       (commanded document
                  node
                  (list "insert-text"
-                       (show (node-handle node))
-                       (show start)
-                       (show end)
+                       (repr (node-handle node))
+                       (repr start)
+                       (repr end)
                        (quoted text))
                  (lambda (found)
                    (let* ((value (match (find (lambda (pair) (string=? (● pair first) "value"))
@@ -499,7 +499,7 @@
               (client-height 0.0)
               (line-height 0.0)) (commanded document
                                             node
-                                            (list "measure" (show (node-handle node)))
+                                            (list "measure" (repr (node-handle node)))
                                             (lambda (found) found))))
 
     ;; ---- Handling ----
@@ -591,7 +591,7 @@
                                   (lambda (document)
                                     (commanded document
                                                node
-                                               (list "focus" (show (node-handle node)))
+                                               (list "focus" (repr (node-handle node)))
                                                (lambda (found) found))))))
                        (element-by-id
                         (lambda (id)

@@ -26,7 +26,7 @@
 
     (define (splat-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (string-append "splat forward: " (splat-forward-check gpu))))
-                    (_ (write-line out (string-append "shared fill: " (show (shared-fill gpu)))))
+                    (_ (write-line out (string-append "shared fill: " (repr (shared-fill gpu)))))
                     (_
                      (write-line out (string-append "splat tile ranges: " (splat-tile-ranges gpu))))
                     (_ (write-line out (string-append "ssim: " (splat-ssim-check gpu))))
@@ -187,7 +187,7 @@
         (run-program gpu program)
         (let ((words (bytes->values (read-sink gpu program 0) (Unsigned))))
           (release-program gpu program)
-          (string-join (map (lambda (word) (show (f64->i64 word))) (array->list words)) " "))))
+          (string-join (map (lambda (word) (repr (f64->i64 word))) (array->list words)) " "))))
 
     ;; ---- Gradients ----
 
@@ -238,7 +238,7 @@
                         (iota (array-length base)))))
         (match bad
           ((Some i)
-           (string-append name " " (show i) ": " (f64->string (array-ref analytic i)) " not "
+           (string-append name " " (repr i) ": " (f64->string (array-ref analytic i)) " not "
                           (f64->string (difference gpu losses name base i))))
           ((None) (string-append name " agree")))))
 
