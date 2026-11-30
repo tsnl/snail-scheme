@@ -187,7 +187,10 @@
   (chase-camera)
   ;; A single 512 metre atlas sector covers the ring. Its contact mesh has
   ;; two level triangles, a wall at x=12 and no render geometry.
-  (let* ((atlas (read-atlas (list (read-bytes fs "tests/programs/data/flat-sector.bin"))))
+  (let* ((atlas (read-atlas (list (expect-file (read-binary-file fs
+                                                                 "tests/programs/data/flat-sector.bin"
+                                                                 any-length)
+                                               "tests/programs/data/flat-sector.bin"))))
          (g (open-area atlas (xz 0.0 0.0))) (r (ring-road)))
     (check (< (area-trace-distance g (xz 0.0 0.0) (xz 1.0 0.0) 30.0) 16.0) "lost the wall")
     (check-area-rays g)

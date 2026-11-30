@@ -55,7 +55,9 @@
          "    (library-syntax (list \"generated\" \"flag\") (list \"value\") (list (list \"snail\" \"core\" \"base\"))\n"
          "      (list (form \"define\" (list (form \"value\" (Nil))\n"
          "        (form \"→\" (list (Symbol-Syntax \"String\")))\n"
-         "          (if (= (read-file fs \"" project "/flag.txt\") \"valid\")\n"
+         "          (if (= (expect-file (read-text-file fs \""
+         project
+         "/flag.txt\" any-length) \"flag\") \"valid\")\n"
          "            (String-Syntax \"ok\") (Symbol-Syntax \"unknown-generated-name\"))))))))"))
   (succeeded (build c project) "the producer's build")
   (let ((published (link-target c (string-append project "/build/main"))))

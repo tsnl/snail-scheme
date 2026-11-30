@@ -18,7 +18,9 @@
                                               (string-append (root) "/new.txt")
                                               ""
                                               (Create-New))))
-                  (_ (write-line out (read-file fs (string-append (root) "/new.txt")))))
+                  (_ (write-line out
+                                 (let ((file (string-append (root) "/new.txt")))
+                                   (expect-file (read-text-file fs file any-length) file)))))
       (ignore (make-symbolic-link fs "missing" (string-append (root) "/link.txt")))
       (result-let* ((_ (report out
                                (write-text-file fs
@@ -38,6 +40,8 @@
          (write-text-file fs (string-append (root) "/either.txt") "first" (Create-Or-Replace)))
         (ignore
          (write-text-file fs (string-append (root) "/either.txt") "second" (Create-Or-Replace)))
-        (result-let* ((_ (write-line out (read-file fs (string-append (root) "/either.txt")))))
+        (result-let* ((_ (write-line out
+                                     (let ((file (string-append (root) "/either.txt")))
+                                       (expect-file (read-text-file fs file any-length) file)))))
           (ignore (remove-tree fs (root)))
           (Ok (unit)))))))

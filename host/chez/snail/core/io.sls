@@ -5,10 +5,14 @@
   (export unsafe-host
           host-fs
           standard-output
-          read-file
-          read-bytes
+          any-length
+          read-text-file
+          read-binary-file
+          write-text-file
+          Write-Mode Create-Or-Replace
+          expect-file
+          file-error-message
           fold-file-chunks
-          write-file
           file-exists?
           followed-status
           File-Status
@@ -17,11 +21,17 @@
           Directory File-Error Not-Found command-line write-string write-line newline)
   (import
    (rename (chezscheme) (file-exists? chez:file-exists?) (newline chez:newline))
-   (only (snail core base) array-generate enum record new Ok Err))
+   (only (snail core base) array-generate enum record new match unit panic Ok Err))
   ;; What is at a path, the link followed, as (snail core io) answers it:
   ;; the compiler reads a linked file's size and modification time.
   (enum File-Kind (Regular-File) (Directory))
   (enum File-Error (Not-Found))
+  (enum Write-Mode (Create-Or-Replace))
+  (define (file-error-message error) "no such file or directory")
+  (define (expect-file result path)
+    (match result
+      ((Ok value) value)
+      ((Err error) (panic (string-append path ": " (file-error-message error))))))
   (record File-Status
     ((kind File-Kind)
      (size I64)
@@ -39,11 +49,19 @@
                           (call-with-port (open-file-input-port path) port-length)))
                 (modified (+ (* (time-second time) 1000000000) (time-nanosecond time))))))
         (Err (Not-Found))))
-  (define (read-file fs path) (call-with-input-file path get-string-all))
-  (define (read-bytes fs path)
-    (let ((bytes (call-with-port (open-file-input-port path) get-bytevector-all)))
-      (array-generate (if (eof-object? bytes) 0 (bytevector-length bytes))
-                      (lambda (index) (bytevector-u8-ref bytes index)))))
+  ;; A file read whole, as (snail core io) answers it; the limit is not
+  ;; enforced here, where the compiler asks for a file of any length.
+  (define any-length 2147483647)
+  (define (read-text-file fs path limit)
+    (if (chez:file-exists? path)
+        (Ok (call-with-input-file path get-string-all))
+        (Err (Not-Found))))
+  (define (read-binary-file fs path limit)
+    (if (chez:file-exists? path)
+        (let ((bytes (call-with-port (open-file-input-port path) get-bytevector-all)))
+          (Ok (array-generate (if (eof-object? bytes) 0 (bytevector-length bytes))
+                              (lambda (index) (bytevector-u8-ref bytes index)))))
+        (Err (Not-Found))))
   (define (fold-file-chunks fs path width initial step)
     (unless (<= 1 width 2147483647) (error 'fold-file-chunks "invalid file chunk width" width))
     (call-with-port (open-file-input-port path)
@@ -54,10 +72,11 @@
                 (loop (step state (array-generate (bytevector-length part)
                                                   (lambda (i) (bytevector-u8-ref part i)))))))))))
 
-  (define (write-file fs path text)
+  (define (write-text-file fs path text mode)
     (call-with-port (open-file-output-port path (file-options no-fail) (buffer-mode block)
                                            (native-transcoder))
-      (lambda (port) (put-string port text))))
+      (lambda (port) (put-string port text)))
+    (Ok (unit)))
   (define (write-string out text) (put-string (current-output-port) text))
   (define (file-exists? fs path) (chez:file-exists? path))
   (define (newline out) (chez:newline (current-output-port)))

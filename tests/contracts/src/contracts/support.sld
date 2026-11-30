@@ -156,10 +156,10 @@
       (match (parent path)
         ((Some directory) (directories! c directory))
         ((None) (unit)))
-      (write-file (● c fs) path text))
+      (expect-file (write-text-file (● c fs) path text (Create-Or-Replace)) path))
 
     (define (text-of (c Context) (path String)) (→ String)
-      (read-file (● c fs) path))
+      (expect-file (read-text-file (● c fs) path any-length) path))
 
     ;; The path with every symbolic link in it followed.
     (define (resolved (c Context) (path String)) (→ String)

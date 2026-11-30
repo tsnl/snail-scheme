@@ -40,9 +40,11 @@
     (put! c (string-append workspace "/snail-scheme-workspace.datum")
           (string-append "(workspace (extends \"" (● c root) "\"))\n"))
     (directories! c (string-append workspace "/client/public/nested"))
-    (write-bytes (● c fs) (string-append workspace "/client/public/nested/data.bin") #u8(65 0 255))
+    (let ((file (string-append workspace "/client/public/nested/data.bin")))
+      (expect-file (write-binary-file (● c fs) file #u8(65 0 255)) file))
     (directories! c (string-append workspace "/client/main.resources"))
-    (write-bytes (● c fs) (string-append workspace "/client/main.resources/tile.bin") #u8(4 5 6))
+    (let ((file (string-append workspace "/client/main.resources/tile.bin")))
+      (expect-file (write-binary-file (● c fs) file #u8(4 5 6)) file))
     (let* ((first (served c workspace))
            (listed (reverse (list-drop (reverse first) 1)))
            (paths (map (lambda (line)
@@ -65,7 +67,8 @@
       (expect
        (contains? (text-of c (string-append workspace "/build/client/main/index.html")) "client")
        "the producer publishes the client build in the workspace"))
-    (write-bytes (● c fs) (string-append workspace "/client/public/nested/data.bin") #u8(90 0 255))
+    (let ((file (string-append workspace "/client/public/nested/data.bin")))
+      (expect-file (write-binary-file (● c fs) file #u8(90 0 255)) file))
     (expect-text (final (served c workspace)) "90,0,255" "the next build embeds the changed file")
     (let ((ran (snail c (list "build" "--target" "node" "own.scm") workspace)))
       (failed-with ran "a script's build embeds itself" "a script that embeds itself")
@@ -84,7 +87,13 @@
     (string-append "(generate-library (" name ")\n"
                    "  (import (snail core base) (snail core io) (snail shell syntax) " imports ")\n"
                    "  (lambda ((fs Fs))\n"
-                   "    (write-file fs \"" workspace "/" marker ".ran\" \"ran\")\n"
+                   "    (expect-file (write-text-file fs \""
+                   workspace
+                   "/"
+                   marker
+                   ".ran\" \"ran\" (Create-Or-Replace)) \""
+                   marker
+                   "\")\n"
                    "    (library-syntax (list \""
                    quoted
                    "\") (list \"value\") (list (list \"snail\" \"core\" \"base\") "

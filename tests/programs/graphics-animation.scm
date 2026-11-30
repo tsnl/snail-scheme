@@ -7,9 +7,10 @@
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (near (a F32) (b F32)) (→ Bool) (< (abs (- a b)) 0.0001))
 (define (model-at (fs Fs) (path String)) (→ Rigged)
-  (read-rigged-gltf (read-bytes fs path)
+  (read-rigged-gltf (expect-file (read-binary-file fs path any-length) path)
                     "./"
-                    (lambda (paths) (map (lambda (p) (read-bytes fs p)) paths))))
+                    (lambda (paths)
+                      (map (lambda (p) (expect-file (read-binary-file fs p any-length) p)) paths))))
 
 ;; The hinge pivots at (1,0,0). Its inverse bind also cancels the stand's
 ;; z translation. The mesh node's separate translation must never reach it.

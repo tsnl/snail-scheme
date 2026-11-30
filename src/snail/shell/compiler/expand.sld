@@ -3091,11 +3091,18 @@
       ;; library and the path.
       (define test-links
         (lambda (root) (create-directory* (string-append root "/sample/data"))
-                (write-file test-fs (string-append root "/sample/data/pixel.bin") "pixel")
-                (write-file test-fs (string-append root "/notes.txt") "notes")
-                (write-file test-fs (string-append root "/copy.txt") "notes")
-                (write-file test-fs (string-append root "/sample/linked.sld")
-                            "(define-library (sample linked) (export pixel) (import (snail core forms)) (begin (define (pixel) (→ I32) (link-handle \"data/./x/../pixel.bin\"))))")
+                (let ((file (string-append root "/sample/data/pixel.bin")))
+                  (expect-file (write-text-file test-fs file "pixel" (Create-Or-Replace)) file))
+                (let ((file (string-append root "/notes.txt")))
+                  (expect-file (write-text-file test-fs file "notes" (Create-Or-Replace)) file))
+                (let ((file (string-append root "/copy.txt")))
+                  (expect-file (write-text-file test-fs file "notes" (Create-Or-Replace)) file))
+                (let ((file (string-append root "/sample/linked.sld")))
+                  (expect-file (write-text-file test-fs
+                                                file
+                                                "(define-library (sample linked) (export pixel) (import (snail core forms)) (begin (define (pixel) (→ I32) (link-handle \"data/./x/../pixel.bin\"))))"
+                                                (Create-Or-Replace))
+                               file))
                 (let ((expansion (link-expansion root
                                                  "(import (snail core forms) (sample linked)) (define (notes) (→ I32) (link-handle \"notes.txt\")) (define (other) (→ I32) (link-handle \"notes.txt\")) (define (copy) (→ I32) (link-handle \"copy.txt\"))")))
                   (expect (map (lambda (record) (● record digest)) (program-links expansion))
@@ -3115,12 +3122,14 @@
                                        "/absent.bin"))))
 
       (define link-expansion
-        (lambda (root body) (write-file test-fs (string-append root "/main.scm") body)
-                (expand-program test-fs (list root)
-                                (lambda (loading forms) (panic "unexpected producer"))
-                                (None)
-                                (Nil)
-                                (string-append root "/main.scm"))))
+        (lambda (root body)
+          (let ((file (string-append root "/main.scm")))
+            (expect-file (write-text-file test-fs file body (Create-Or-Replace)) file))
+          (expand-program test-fs (list root)
+                          (lambda (loading forms) (panic "unexpected producer"))
+                          (None)
+                          (Nil)
+                          (string-append root "/main.scm"))))
 
       (define link-error
         (lambda (root path) (let ((message (compile-failure
@@ -3144,8 +3153,12 @@
       ;; module.
       (define test-primitives
         (lambda (root library) (create-directory* root)
-                (write-file test-fs (string-append root "/main.scm")
-                            "(import (snail core forms) (snail core primitive)) (define (main) (→ Unit) (unit))")
+                (let ((file (string-append root "/main.scm")))
+                  (expect-file (write-text-file test-fs
+                                                file
+                                                "(import (snail core forms) (snail core primitive)) (define (main) (→ Unit) (unit))"
+                                                (Create-Or-Replace))
+                               file))
                 (let ((program (● (expand-program test-fs (list root library)
                                                   (lambda (loading forms)
                                                     (panic "unexpected producer"))
@@ -3170,13 +3183,19 @@
       ;; expansion preserves that order.
       (define test-deriving-runs
         (lambda (root library) (create-directory* (string-append root "/sample"))
-                (write-file test-fs (string-append root "/sample/shape.sld")
-                            (string-append
-                             "(define-library (sample shape) (export Shape)"
-                             " (import (snail core base) (snail shell wire))"
-                             " (begin (record Shape ((side I64)) (deriving Serialize Deserialize))))"))
-                (write-file test-fs (string-append root "/main.scm")
-                            "(import (snail core base) (sample shape)) (define (example) (→ Shape) (new Shape (side 2)))")
+                (let ((file (string-append root "/sample/shape.sld")))
+                  (expect-file (write-text-file test-fs file (string-append
+                                                              "(define-library (sample shape) (export Shape)"
+                                                              " (import (snail core base) (snail shell wire))"
+                                                              " (begin (record Shape ((side I64)) (deriving Serialize Deserialize))))")
+                                                (Create-Or-Replace))
+                               file))
+                (let ((file (string-append root "/main.scm")))
+                  (expect-file (write-text-file test-fs
+                                                file
+                                                "(import (snail core base) (sample shape)) (define (example) (→ Shape) (new Shape (side 2)))"
+                                                (Create-Or-Replace))
+                               file))
                 (let* ((expand (lambda ()
                                  (expand-program test-fs (list root library)
                                                  (lambda (loading forms)

@@ -24,7 +24,7 @@
   (→ (Result Unit Io-Error))
   (report out label (match (read-text-file fs (at name) limit)
                       ((Ok text) (string-append "ok " (describe text)))
-                      ((Err error) (string-append "error: " (text-error-message error))))))
+                      ((Err error) (string-append "error: " (file-error-message error))))))
 
 (define (as-is (text String)) (→ String)
   text)
@@ -53,7 +53,8 @@
                                  "nul.txt"
                                  (string-append "a" (make-string 1 #\null) "b")))
                 (_ (read-report fs out "read a NUL" "nul.txt" 64 characters)))
-    (write-bytes fs (at "latin1.txt") (list->array (list (i32->u8 233))))
+    (let ((file (at "latin1.txt")))
+      (expect-file (write-binary-file fs file (list->array (list (i32->u8 233)))) file))
     (result-let* ((_ (read-report fs out "read Latin-1" "latin1.txt" 64 as-is)))
       (ignore (make-symbolic-link fs "λ.txt" (at "link")))
       (result-let* ((_ (read-report fs out "read a link" "link" 64 as-is))

@@ -26,8 +26,10 @@
        Standard-Output
        Io-Error
        command-line
-       read-bytes
-       write-line)
+       write-line
+       any-length
+       expect-file
+       read-binary-file)
  (only (snail shell resource) Host-Resources read-resource)
  (only (snail shell math) log)
  (snail shell gpu)
@@ -450,7 +452,10 @@
   (→ Unit)
   (let ((gpu (host-gpu host)))
     (request-device gpu)
-    (let* ((cloud (told "cloud" (read-ply (read-bytes fs (required arguments "cloud")) 0)))
+    (let* ((cloud (told "cloud"
+                        (read-ply (let ((file (required arguments "cloud")))
+                                    (expect-file (read-binary-file fs file any-length) file))
+                                  0)))
            (width (number arguments "width" 1237))
            (target (target-of gpu width (height-at resources width)))
            (poses (poses-of arguments resources gpu target))

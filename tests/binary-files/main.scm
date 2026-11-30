@@ -13,12 +13,12 @@
                                   (panic label)
                                   (Ok (unit)))))
 
-(define (failed? (result (Result Bytes Io-Error)) (code String)) (→ Bool)
+(define (failed? (result (Result Bytes File-Error)) (kind String)) (→ Bool)
   (match result
-    ((Err error) (= (● error code) code))
+    ((Err error) (= (repr error) kind))
     ((Ok _) #f)))
 
-(define (sized? (result (Result Bytes Io-Error)) (size I64)) (→ Bool)
+(define (sized? (result (Result Bytes File-Error)) (size I64)) (→ Bool)
   (match result
     ((Ok bytes) (= (array-length bytes) size))
     ((Err _) #f)))
@@ -35,13 +35,15 @@
                                                (= (array-ref bytes 3) (i32->u8 255))))
                               (_ #f))
                             "exact limit"))
-                  (_ (check out (failed? (read-binary-file fs path 3) "EFBIG") "size bound"))
+                  (_ (check out (failed? (read-binary-file fs path 3) "(Too-Long)") "size bound"))
                   (_ (check out
                             (failed? (read-binary-file fs (string-append directory "/missing") 4)
-                                     "ENOENT")
+                                     "(Not-Found)")
                             "missing file"))
-                  (_ (check out (failed? (read-binary-file fs path -1) "EINVAL") "invalid bound"))
-                  (_ (let ((results (ann (make-mailbox) (Mailbox (Result Bytes Io-Error)))))
+                  (_ (check out
+                            (failed? (read-binary-file fs path -1) "(Other-Error)")
+                            "invalid bound"))
+                  (_ (let ((results (ann (make-mailbox) (Mailbox (Result Bytes File-Error)))))
                        (dispatch (lambda () (mailbox-post results (read-binary-file fs path 4))))
                        (match (mailbox-try-receive results)
                          ((None) (result-let* ((_ (write-line out "dispatch returns before work")))
@@ -55,9 +57,14 @@
 (define (main (arguments Arguments) (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((directory (list-ref (command-line arguments) 1)))
     (ignore (make-directories fs directory))
-    (write-file fs (string-append directory "/empty") "")
-    (write-bytes fs (string-append directory "/bytes")
-                 (list->array (list (i32->u8 97) (i32->u8 0) (i32->u8 98) (i32->u8 255))))
+    (let ((file (string-append directory "/empty")))
+      (expect-file (write-text-file fs file "" (Create-Or-Replace)) file))
+    (let ((file (string-append directory "/bytes")))
+      (expect-file (write-binary-file fs
+                                      file
+                                      (list->array
+                                       (list (i32->u8 97) (i32->u8 0) (i32->u8 98) (i32->u8 255))))
+                   file))
     (result-let* ((_ (cases fs out directory)))
       (ignore (remove-tree fs directory))
       (Ok (unit)))))
