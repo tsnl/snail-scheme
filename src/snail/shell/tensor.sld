@@ -193,6 +193,7 @@
    node-view
    with-args
    toposort
+   one-param-a-name
    grad
    Adam
    adam
@@ -1526,6 +1527,25 @@
     (define (toposort (roots (List View))) (→ (List Node))
       (reverse (● (fold-left visit (Pair (Nil) (empty-table)) roots) first)))
 
+    ;; `order`, refused where two params share a name in other shapes or
+    ;; types: a host writes a param by its name, so one name is one buffer,
+    ;; and lowering the two apart would leave one of them zeros.
+    (define (one-param-a-name (order (List Node))) (→ (List Node))
+      (fold-left (lambda (seen n)
+                   (match (● n kind)
+                     ((Param name)
+                      (match (table-ref seen name)
+                        ((Some key)
+                         (if (= key (● n key))
+                             seen
+                             (panic
+                              (string-append "tensor: param " name " in two shapes or types"))))
+                        ((None) (table-set seen name (● n key)))))
+                     (_ seen)))
+                 (empty-table)
+                 order)
+      order)
+
     (define (visit (seen (Pair (List Node) (Table Bool))) (view View))
       (→ (Pair (List Node) (Table Bool)))
       (let ((n (● view node)))
@@ -2684,7 +2704,7 @@
     (define (evaluate (roots (List View)) (inputs (Table (Array F64)))) (→ (List (Array F64)))
       (let ((ports (fold-left (lambda (ports n) (evaluated n ports inputs))
                               (empty-table)
-                              (toposort roots))))
+                              (one-param-a-name (toposort roots)))))
         (map (lambda (root)
                (array-generate (element-count root)
                                (lambda (i) (element ports root (unflatten i (shape-of root))))))

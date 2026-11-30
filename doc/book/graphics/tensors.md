@@ -339,7 +339,11 @@ holds nothing between runs. An update is copied into its param after
 every node, unless a map computes the whole of it and nothing could tell
 the map wrote it in place: the map reads the param only at the elements
 each of its threads writes, and no later node, sink or other update reads
-the param. Then the map's port is the param's buffer, which its kernel
+the param. The map is moved past every node reading the param, where
+nothing it passes reads the map, since the order nodes were met in can
+put it first: a step's scales were read again through the covariance's
+forward map, for the rotations' gradient, after their update, and were
+copied in, 50 MB a step at 4,194,304 gaussians. Then the map's port is the param's buffer, which its kernel
 binds once and reads the param from, since WebGPU lets a dispatch bind a
 buffer it writes no other way. Adam's updates are such maps, so a step
 holds no second copy of the cloud's params and moments. A map of several

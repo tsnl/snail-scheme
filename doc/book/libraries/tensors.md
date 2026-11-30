@@ -72,12 +72,14 @@ used, and Adam updates the f32 one (`adam-updates` refuses any other).
 
 - **Leaves**: `param` (a buffer the host writes, by name), `constant`,
   `fill`, `scalar`, `zeros-like`, `ones-like`. A float fill is finite in
-  its precision, since WGSL has no literal for an infinity.
+  its precision, since WGSL has no literal for an infinity. A name is
+  one param: two of one name in other shapes or types are refused.
 - **Maps and reductions**: the elementwise operations (`exp`, `log`,
   `sigmoid`, `tanh`, `erf`, `where`, `maximum`, comparisons, `convert`,
   `bitcast` between types of one width, …; `halves` reads each u32 of a
-  row as the two f16s it holds, as floats), `sum`, `sum-all`, `mean`,
-  `amax`, `amin` and `matmul`; `mapped` and
+  row as the two f16s it holds, as floats; `sin` and `cos` are as WGSL's,
+  to 2^-11 within [-π, π] and less beyond it, where the evaluator is
+  exact), `sum`, `sum-all`, `mean`, `amax`, `amin` and `matmul`; `mapped` and
   `reduced` take an `Expr` body directly, and `mapped-ports` a map of
   several bodies, one kernel writing a port for each, as fusing also
   makes them. A body is refused where an operation's operands, tile or
@@ -226,7 +228,8 @@ the caller's, as often as it likes; `write-param`, `read-param` and
 - **Buffers** return to a pool once the last node reading them has run;
   params, constants, sinks and updates keep theirs. An update that a map
   computes whole is written in place, into its param's buffer, each port
-  of a map of several into its own param.
+  of a map of several into its own param; the map runs after every node
+  reading its param, so that it can.
 - **Counts the device computes** size the work of sorts and of custom
   kernels that take them: a fixed number of workgroups loop over the work
   below the count ([lowering and running](../graphics/tensors.md#lowering-and-running)).
