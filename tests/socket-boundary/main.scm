@@ -1,6 +1,6 @@
 (import
  (snail core base)
- (only (snail shell task) Scheduler dispatch-in)
+ (only (snail core task) Scheduler dispatch-in)
  (snail shell socket))
 
 ;; A mismatch here is a broken test-host invariant.

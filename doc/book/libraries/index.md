@@ -54,6 +54,7 @@ Three conventions run through the shell:
 | [`(snail core forms)`](core.md#snail-core-forms) | The core forms and builtin types, served by the compiler |
 | [`(snail core primitive)`](core.md#snail-core-primitive) | The operations the backend implements, with their types |
 | [`(snail core base)`](core.md#snail-core-base) | The prelude: forms, numbers, `Option`, `Result`, lists, arrays, strings, prompts |
+| [`(snail core task)`](core.md#snail-core-task) | Cooperative tasks, their scheduler, waits and mailboxes |
 | [`(snail core io)`](core.md#snail-core-io) | Ports, files and directories, the clock, arguments and environment |
 | [`(snail core table)`](core.md#snail-core-table) | Immutable tables from strings to values |
 
@@ -75,7 +76,6 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell task)`](system.md#snail-shell-task) | Cooperative tasks, their scheduler, waits and mailboxes |
 | [`(snail shell async-files)`](system.md#snail-shell-async-files) | Whole-file reads that wait as a task |
 | [`(snail shell resource)`](system.md#snail-shell-resource) | Files a library links instead of embedding |
 | [`(snail shell process)`](system.md#snail-shell-process) | Child processes, commands run to their end, and signals |

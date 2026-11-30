@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task)
+ (snail core task)
  (prefix (snail shell async-files) file-))
 
 (define (check (out Standard-Output) (ok Bool) (label String)) (→ (Result Unit Io-Error))

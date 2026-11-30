@@ -33,7 +33,7 @@
   (import
    (snail core base)
    (snail core table)
-   (only (snail shell task) yield)
+   (only (snail core task) yield)
    (snail shell dom))
   (begin
 

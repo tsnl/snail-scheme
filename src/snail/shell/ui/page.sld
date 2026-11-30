@@ -9,7 +9,7 @@
    run-interface)
   (import
    (snail core base)
-   (snail shell task)
+   (snail core task)
    (snail shell page)
    (snail shell dom)
    (snail shell fetch)

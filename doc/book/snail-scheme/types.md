@@ -320,7 +320,7 @@ package's data, and the library reads it when it needs it:
 ```scheme
 (import
  (snail core base)
- (only (snail shell task) tasks)
+ (only (snail core task) tasks)
  (snail shell resource))
 
 
@@ -362,7 +362,7 @@ package's data, and the library reads it when it needs it:
 
 **A file is read when the program asks for it.** A host reads nothing a
 module links when it instantiates the module. `read-resource` waits for the
-host as a task does (`through-host` in `(snail shell task)`), so it runs
+host as a task does (`through-host` in `(snail core task)`), so it runs
 in a task. The first read of a file reads it, Node from
 the payload's directory and the browser by fetching beside the
 page's module, and later reads of it from the same module return the same

@@ -14,7 +14,7 @@
   (import
    (snail core base)
    (only (snail core io) Host)
-   (snail shell task)
+   (snail core task)
    (prefix (snail runtime native async-files) host-))
   (begin
 

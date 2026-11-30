@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task)
+ (snail core task)
  (snail shell dom)
  (snail shell dom memory)
  (snail shell ui))

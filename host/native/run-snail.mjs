@@ -10,6 +10,8 @@ import {socketImports} from './socket-imports.mjs';
 import {createProcesses, createTermination} from './process.mjs';
 import {processImports} from './process-imports.mjs';
 import {createAsyncFiles} from './async-files.mjs';
+import {createStreams} from './streams.mjs';
+import {streamImports} from '../browser/streams.mjs';
 import {webImports} from './web-imports.mjs';
 import {nodeGpu} from './gpu.mjs';
 import {startTrace, traceFile} from '../browser/trace.mjs';
@@ -20,12 +22,11 @@ import {startTrace, traceFile} from '../browser/trace.mjs';
 // program links are objects of store/ beside it, read when a task first
 // reads each.
 
-// The status: 0 when every task finishes. A WASI exit is its own status,
-// and one in the first turn ends the program before its other tasks run.
-// A task that traps or exits after the first turn fails the run, status
-// 1. A trap in the first turn, or a failure of the host, is status 2,
-// told as `snail: MESSAGE`. The compiled compiler is run by this too: a
-// compile that fails, or needs an input, exits with status 1.
+// The status: 0 when every task finishes. A WASI exit, as a panic's, is
+// its own status, and ends the program before its other tasks run. A
+// trap, or a failure of the host, is status 2, told as `snail: MESSAGE`.
+// The compiled compiler is run by this too: a compile that fails, or
+// needs an input, exits with status 1.
 
 // Node's WASI keeps an exit's status where only `start` reads it, and a
 // program is a reactor, so its `proc_exit` throws an Exit instead.
@@ -49,14 +50,19 @@ async function run(filename, arguments_) {
   const freshWasi = () => exiting(new WASI({version: 'preview1', args: [filename, ...arguments_],
     env: {...process.env, SNAIL_CWD: process.cwd()}, preopens: {'/': '/'}}));
   const wasi = freshWasi();
-  let program, failed = false, status = 0;
+  let program, status = 0;
   const tcp = createTcp(), udp = createUdp(), processes = createProcesses();
   const termination = createTermination();
-  // A task's exit has told its message already.
-  const report = error => { failed = true; if (error instanceof Error) console.error(`snail: ${error.message}`); };
+  // An exit has told its message already.
+  const report = error => {
+    if (error instanceof Exit) { status = error.code; return; }
+    status = 2;
+    console.error(`snail: ${error instanceof Error ? error.message : String(error)}`);
+  };
   const tasks = createTasks(() => program && taskExports(program), {reportError: report});
-  const asyncFiles = createAsyncFiles(tasks);
-  const host = {'snail.runtime.native.async-files': asyncFiles.imports,
+  const asyncFiles = createAsyncFiles(tasks), streams = createStreams(() => tasks.live() === 0);
+  const host = {'snail.core.streams': streamImports(() => program, () => tasks, streams),
+                'snail.runtime.native.async-files': asyncFiles.imports,
                 'snail.runtime.native.socket': socketImports(() => program, tasks, tcp, udp),
                 'snail.runtime.native.process': processImports(() => program, tasks, processes, termination),
                 'snail.runtime.native.web': webImports(tasks),
@@ -72,19 +78,15 @@ async function run(filename, arguments_) {
     // the start.
     tasks.call('tasks:turn', BigInt(Date.now()));
     await tasks.drive().catch(report);
-    if (failed) status = 1;
   } catch (error) {
     if (!(error instanceof Exit)) throw error;
     status = error.code;
   } finally {
     try {
       tasks.close(); termination.close();
-      await Promise.all([tcp.shutdown(), udp.shutdown(), processes.shutdown(), asyncFiles.close()]);
+      await Promise.all([tcp.shutdown(), udp.shutdown(), processes.shutdown(), asyncFiles.close(), streams.shutdown()]);
     }
-    finally {
-      clearInterval(keepAlive);
-      if (program && program.exports['close-resources']() !== 0 && status === 0) status = 1;
-    }
+    finally { clearInterval(keepAlive); }
   }
   return status;
 }

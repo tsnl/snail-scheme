@@ -90,11 +90,10 @@ and drives the program's tasks until none is live
 links is an object of `store/` beside it, at `sha256/AB/DIGEST`, read when a
 task first asks for it.
 
-The status is 0, or 1 when a task trapped or exited after the first turn;
-a WASI exit in the first turn is its own status, and ends the program
-before its other tasks run. A trap in the first turn or a failure of the
-host is status 2, with the message after `snail: `, and so is a run whose
-tasks all wait on tickets nothing will complete.
+The status is 0 when every task finishes. A WASI exit, as a panic's, is
+its own status, and ends the program before its other tasks run. A trap
+or a failure of the host is status 2, with the message after `snail: `,
+and so is a run whose tasks all wait on tickets nothing will complete.
 
 A compile is the command line's `compile` action,
 `compile TARGET SOURCE OUTPUT DIRECTORY ...`, which stage 0 runs for the

@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 ;; `resume` is a value: a generator started by one task is finished by
 ;; another, which is handed the rest of it through a mailbox.

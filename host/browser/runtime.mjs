@@ -1,7 +1,7 @@
 // A page's program is a script: the host calls its start with a scheduler,
 // whose first task runs the script's main with what (snail target browser)
 // provides, and drives the scheduler. This file holds the page's event
-// queue and its one save; (snail shell task) owns the tasks.
+// queue and its one save; (snail core task) owns the tasks.
 import {programEntry} from './entry.mjs';
 import {byteSnapshot, byteView} from './load.mjs';
 import {createTasks, taskExports} from './tasks.mjs';
@@ -70,7 +70,7 @@ export function createEventQueue(frames = null) {
 }
 
 // Both packaging modes describe the same entry: the program's main and
-// memory, and the exports of (snail shell task), which drive its tasks.
+// memory, and the exports of (snail core task), which drive its tasks.
 export function applicationEntry(program) {
   return {...programEntry(program), tasks: taskExports(program)};
 }

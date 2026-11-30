@@ -77,7 +77,8 @@
    Process-Environment
    host-environment)
   (import
-   (snail core base))
+   (snail core base)
+   (only (snail core task) through-host))
   (begin
 
     ;; ---- The host ----
@@ -120,32 +121,81 @@
     (typeclass (Read-Port P)
       (declare (read-some (port P) (maximum I64)) (→ (Result (Option Bytes) Io-Error))))
 
-    ;; ---- The runtime's streams ----
+    ;; ---- The host's streams ----
 
-    ;; Each port the runtime holds is a number: a file it opened, or one of
-    ;; the standard streams, which it reserves -2, -3 and -4 for. A read
-    ;; leaves its bytes as the reply and answers their count, 0 at the end;
-    ;; a write answers 0. A failure answers -1 - n, its message the reply's
-    ;; n bytes.
+    ;; Each stream the host holds is a number: a file it opened, or one of
+    ;; the standard streams, input 0, output 1 and error 2. Every operation
+    ;; waits for the host as a task does, by ticket ((snail core task)'s
+    ;; `through-host`), so no read or write holds up another task. An open
+    ;; answers the stream, a read the count of bytes it holds, 0 at the
+    ;; end, and a write or a close 0. A failure answers -1 and holds its
+    ;; message. What the host holds is read before anything else asks it:
+    ;; the host copies it into the runtime's reply, and the bytes are read
+    ;; from there.
 
-    (extern support-read-some "snail.core.support" "snail:io/read-some" (Fn I32 I32 → I32))
-    (extern support-write-bytes "snail.core.support" "snail:io/write-bytes" (Fn I32 Bytes → I32))
+    (extern host-start-open "snail.core.streams" "start-open" (Fn I64 I32 Bytes → Unit))
+    (extern host-start-read "snail.core.streams" "start-read" (Fn I64 I32 I32 → Unit))
+    (extern host-start-write "snail.core.streams" "start-write" (Fn I64 I32 Bytes → Unit))
+    (extern host-start-close "snail.core.streams" "start-close" (Fn I64 I32 → Unit))
+    (extern host-start-read-file "snail.core.streams" "start-read-file" (Fn I64 Bytes → Unit))
+    (extern host-start-write-file "snail.core.streams" "start-write-file" (Fn I64 Bytes → Unit))
+    (extern host-finish "snail.core.streams" "finish" (Fn I64 → I32))
+    (extern host-held-length "snail.core.streams" "held-length" (Fn → I32))
+    (extern host-held-copy "snail.core.streams" "held-copy" (Fn I32 → Unit))
+    (extern support-reply-reserve "snail.core.support" "snail:io/reply-reserve" (Fn I32 → I32))
 
-    (define (runtime-read (handle I32) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
-      (let ((count (support-read-some handle (i64->i32 (min maximum 1048576)))))
-        (cond ((< count 0) (Err (runtime-error count)))
-              ((= count 0) (Ok (None)))
-              (else (Ok (Some (array-generate (i32->i64 count) reply-byte-at)))))))
+    (define (stream-answer (start (Fn I64 → Unit))) (→ (Result I32 Io-Error))
+      (let ((answer (through-host start host-finish)))
+        (if (< answer 0)
+            (Err (new Io-Error (message (host-text (held-reply) reply-byte-at))))
+            (Ok answer))))
 
-    (define (runtime-write (handle I32) (bytes Bytes)) (→ (Result Unit Io-Error))
-      (let ((answer (support-write-bytes handle bytes)))
-        (if (= answer 0) (Ok (unit)) (Err (runtime-error answer)))))
-
-    (define (runtime-error (answer I32)) (→ Io-Error)
-      (new Io-Error (message (host-text (- -1 answer) reply-byte-at))))
+    (define (held-reply) (→ I32)
+      (let ((count (host-held-length)))
+        (host-held-copy (support-reply-reserve count))
+        count))
 
     (define (reply-byte-at (index I64)) (→ U8)
       (support-reply-byte (i64->i32 index)))
+
+    (define (held-bytes) (→ Bytes)
+      (array-generate (i32->i64 (held-reply)) reply-byte-at))
+
+    ;; A read asks for at most a mebibyte, which the host holds at once.
+    (define (stream-read (stream I32) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+      (let ((count (i64->i32 (min (max maximum 1) 1048576))))
+        (match (stream-answer (lambda (ticket) (host-start-read ticket stream count)))
+          ((Ok 0) (Ok (None)))
+          ((Ok _) (Ok (Some (held-bytes))))
+          ((Err error) (Err error)))))
+
+    (define (stream-write (stream I32) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (stream-done (stream-answer (lambda (ticket) (host-start-write ticket stream bytes)))))
+
+    (define (stream-done (answer (Result I32 Io-Error))) (→ (Result Unit Io-Error))
+      (match answer
+        ((Ok _) (Ok (unit)))
+        ((Err error) (Err error))))
+
+    ;; A mode of 0 opens a file to read, and 1 makes it empty to write.
+    (define (stream-open (mode I32) (path String)) (→ (Result I32 Io-Error))
+      (stream-answer (lambda (ticket) (host-start-open ticket mode (string->utf8 path)))))
+
+    (define (stream-close (stream I32)) (→ (Result Unit Io-Error))
+      (stream-done (stream-answer (lambda (ticket) (host-start-close ticket stream)))))
+
+    ;; A whole file is one operation: the host opens, reads or writes, and
+    ;; closes it. A write takes its path and bytes as one, the path's
+    ;; UTF-8 and a NUL, which no path holds, before the bytes.
+
+    (define (stream-read-file (path String)) (→ (Result Bytes Io-Error))
+      (match (stream-answer (lambda (ticket) (host-start-read-file ticket (string->utf8 path))))
+        ((Ok _) (Ok (held-bytes)))
+        ((Err error) (Err error))))
+
+    (define (stream-write-file (path String) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (let ((request (array-append (array-append (string->utf8 path) #u8(0)) bytes)))
+        (stream-done (stream-answer (lambda (ticket) (host-start-write-file ticket request))))))
 
     ;; ---- Standard streams ----
 
@@ -174,16 +224,15 @@
 
     (instance (Write-Port Stdout-Stream)
       (define (write-all (port Stdout-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
-        (runtime-write -2 bytes)))
+        (stream-write 1 bytes)))
 
     (instance (Write-Port Stderr-Stream)
       (define (write-all (port Stderr-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
-        (runtime-write -4 bytes)))
+        (stream-write 2 bytes)))
 
-    ;; Reading standard input first writes what standard output holds.
     (instance (Read-Port Stdin-Stream)
       (define (read-some (port Stdin-Stream) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
-        (runtime-read -3 maximum)))
+        (stream-read 0 maximum)))
 
     ;; ---- Ports in memory ----
 
@@ -331,28 +380,18 @@
     (define (host-fs (host Host)) (→ Fs)
       (Host-Fs))
 
-    ;; Each of the runtime's operations receives its complete path. Ports
-    ;; are runtime handles; a closed port must not be used again. The path
-    ;; operations after them answer a nonnegative result or the negative
-    ;; code of a File-Error (path-result). What one finds besides, a
-    ;; directory's names, a link's target or a status's numbers, waits for
-    ;; the reads that follow it (reply-byte, status-size and
-    ;; status-modified) until the next. One that takes two paths takes them
-    ;; as one text, joined by a NUL, which no path can hold (path-pair).
+    ;; Each of the runtime's path operations receives its complete path,
+    ;; and answers a nonnegative result or the negative code of a
+    ;; File-Error (path-result). What one finds besides, a directory's
+    ;; names, a link's target or a status's numbers, waits for the reads
+    ;; that follow it (reply-byte, status-size and status-modified) until
+    ;; the next. One that takes two paths takes them as one text, joined by
+    ;; a NUL, which no path can hold (path-pair).
 
     (extern support-path-exists
             "snail.core.support"
             "snail:io/file-exists"
             (Fn String → I32))
-    (extern support-open-input
-            "snail.core.support"
-            "snail:io/open-input-file"
-            (Fn String → I32))
-    (extern support-open-output
-            "snail.core.support"
-            "snail:io/open-output-file"
-            (Fn String → I32))
-    (extern support-port-close "snail.core.support" "snail:io/close" (Fn I32 → Unit))
     (extern support-path-make-directory
             "snail.core.support"
             "snail:io/make-directory"
@@ -408,9 +447,8 @@
     (define (file-exists? (fs Fs) (path String)) (→ Bool)
       (= (support-path-exists path) 1))
 
-    ;; The callback borrows a text port for one sequential pass through a file.
     ;; A file open to read or write, for the length of one call. The
-    ;; runtime fails the program if it cannot open the file.
+    ;; program fails if the file cannot be opened, or closed.
     (record File-Input
       ((handle I32)))
 
@@ -419,20 +457,22 @@
 
     (instance (Read-Port File-Input)
       (define (read-some (port File-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
-        (runtime-read (● port handle) maximum)))
+        (stream-read (● port handle) maximum)))
 
     (instance (Write-Port File-Output)
       (define (write-all (port File-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
-        (runtime-write (● port handle) bytes)))
+        (stream-write (● port handle) bytes)))
 
     (define (call-with-input-file (fs Fs) (path String) (body (Fn File-Input → A))) (→ A) (∀ (A))
-      (let* ((handle (support-open-input path)) (result (body (new File-Input (handle handle)))))
-        (support-port-close handle)
+      (let* ((handle (or-fail (stream-open 0 path) path))
+             (result (body (new File-Input (handle handle)))))
+        (or-fail (stream-close handle) path)
         result))
 
     (define (call-with-output-file (fs Fs) (path String) (body (Fn File-Output → A))) (→ A) (∀ (A))
-      (let* ((handle (support-open-output path)) (result (body (new File-Output (handle handle)))))
-        (support-port-close handle)
+      (let* ((handle (or-fail (stream-open 1 path) path))
+             (result (body (new File-Output (handle handle)))))
+        (or-fail (stream-close handle) path)
         result))
 
     ;; Whole files, which fail the program if they cannot be read or
@@ -446,13 +486,13 @@
         ((Err _) (panic (string-append path " is not UTF-8")))))
 
     (define (read-bytes (fs Fs) (path String)) (→ Bytes)
-      (call-with-input-file fs path (lambda (in) (or-fail (read-all in) path))))
+      (or-fail (stream-read-file path) path))
 
     (define (write-file (fs Fs) (path String) (text String)) (→ Unit)
       (write-bytes fs path (string->utf8 text)))
 
     (define (write-bytes (fs Fs) (path String) (bytes Bytes)) (→ Unit)
-      (call-with-output-file fs path (lambda (out) (or-fail (write-all out bytes) path))))
+      (or-fail (stream-write-file path bytes) path))
 
     (define (or-fail (result (Result T Io-Error)) (path String)) (→ T) (∀ (T))
       (match result

@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 ;; A post wakes every waiting receiver, and the message goes to whichever
 ;; task asks first. `first` and `second` park; the producer's post wakes

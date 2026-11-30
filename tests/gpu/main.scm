@@ -13,7 +13,7 @@
  (snail core base)
  (snail core io)
  (snail shell resource)
- (snail shell task)
+ (snail core task)
  (snail shell page)
  (snail shell gpu)
  (snail shell graphics pod)

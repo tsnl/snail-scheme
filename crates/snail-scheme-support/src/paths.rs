@@ -364,16 +364,20 @@ pub(crate) fn set_reply(text: &str) -> Option<i32> {
     Some(count)
 }
 
-/// Leave `bytes` as the reply and answer their count, or `None` when there
-/// are more than an `i32` counts.
-pub(crate) fn set_bytes_reply(bytes: Vec<u8>) -> Option<i32> {
-    let count = i32::try_from(bytes.len()).ok()?;
-    REPLY.set(bytes);
-    Some(count)
-}
-
 fn reply(text: &str) -> Result<i32, PathError> {
     set_reply(text).ok_or(PathError::Other)
+}
+
+/// Make the reply `count` bytes for a host to fill, and answer where they
+/// are, as the host's streams do with what a read read
+/// (host/browser/streams.mjs). The next call into the runtime may move them.
+#[unsafe(export_name = "snail:io/reply-reserve")]
+pub extern "C" fn reply_reserve(count: u32) -> u32 {
+    REPLY.with_borrow_mut(|reply| {
+        reply.clear();
+        reply.resize(count as usize, 0);
+        reply.as_mut_ptr() as u32
+    })
 }
 
 #[unsafe(export_name = "snail:io/reply-byte")]

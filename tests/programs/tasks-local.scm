@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 (record Task-Value
   ((value I64)))

@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (except (snail core io) write)
- (snail shell task)
+ (snail core task)
  (snail shell socket)
  (snail shell http)
  (snail shell http exchange))

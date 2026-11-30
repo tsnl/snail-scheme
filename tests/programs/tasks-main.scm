@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program's statements run as its first task, so they may yield, sleep

@@ -6,7 +6,7 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell task) dispatch)
+ (only (snail core task) dispatch)
  (snail shell resource)
  (sample linked))
 

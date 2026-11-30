@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 ;; Receiving without waiting: an empty mailbox answers none at once, and
 ;; one with messages gives the oldest, leaving the rest for a receiver

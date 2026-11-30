@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (rename (snail core io) (write write-value))
- (only (snail shell task) dispatch)
+ (only (snail core task) dispatch)
  (snail shell socket))
 
 (define (require (result (Result T Socket-Error))) (→ T) (∀ (T))

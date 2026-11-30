@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task)
+ (snail core task)
  (snail shell process))
 
 ;; Run with `wait`, a task waits for termination. Tasks run in the order

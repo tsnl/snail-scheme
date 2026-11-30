@@ -11,7 +11,7 @@
    (snail core base)
    (snail core io)
    (snail shell resource)
-   (snail shell task)
+   (snail core task)
    (snail shell gpu)
    (snail shell graphics pod)
    (only (snail shell graphics mesh) Tile shape-gltf)

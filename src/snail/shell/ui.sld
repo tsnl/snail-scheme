@@ -43,7 +43,7 @@
   (import
    (snail core base)
    (snail core table)
-   (snail shell task)
+   (snail core task)
    (snail shell dom))
   (begin
 

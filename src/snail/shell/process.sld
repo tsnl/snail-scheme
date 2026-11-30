@@ -20,7 +20,7 @@
    (snail core base)
    (only (snail core io) Host Process-Environment host-environment)
    (prefix (snail runtime native process) host-)
-   (only (snail shell task) through-host))
+   (only (snail core task) through-host))
   (begin
 
     ;; ---- Public values ----
