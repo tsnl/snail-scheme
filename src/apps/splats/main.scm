@@ -13,10 +13,8 @@
 ;; -y, and the view starts back from the middle of the cloud. Files that
 ;; cannot be shown leave the view as it was, and the page says why.
 ;;
-;; T draws the splats tile by tile, by the renderer training descends
-;; through ((snail shell graphics splat-train)), and again as quads. Every
-;; two seconds the console has the frame rate and, where the device has
-;; timestamps, one frame's compute and render passes timed on it.
+;; Every two seconds the console reports the frame rate and, where the
+;; device has timestamps, the time of the compute and presentation passes.
 (import
  (snail core base)
  (only (snail shell dom page) Page-Dom)
@@ -47,11 +45,9 @@
        Cloud
        Splats
        cloud-center
-       draw-splats
        make-splats
        read-ply
        release-splats
-       sort-splats
        splat-camera
        write-cloud
        write-transforms)
@@ -60,15 +56,11 @@
 
 ;; ---- The view ----
 
-;; What is drawn: the one splats on the device; the seconds the rings
-;; have turned, which pose them each frame, or none for a file's cloud,
-;; which is posed once; whether they are drawn tile by tile, by the
-;; renderer training descends through, rather than as quads, which T
-;; toggles; and that renderer's view of them, made for the canvas's size.
+;; The splats on the device and their view at the canvas's size. The rings
+;; turn each frame, while a file's cloud keeps its initial pose.
 (record Shown
   ((splats Splats)
    (turned (Option F64))
-   (tiled Bool)
    (view (Option Splat-View))))
 
 ;; The page's events, each answered with the next view. The view, the fly
@@ -88,24 +80,23 @@
     (match (next-event events)
       ((Frame-Event elapsed)
        (let* ((canvas (current-texture gpu))
-              (shown (fitted gpu (turning gpu shown elapsed) canvas (● info format)))
+              (shown (turning gpu shown elapsed))
+              (view (fitted gpu shown canvas (● info format)))
               (fly (flown fly elapsed))
               (timing (counted timing elapsed))
               (due (>= (● timing second) 2000)))
          (if due
-             (reported out gpu shown canvas fly timing info)
-             (submit-frame gpu shown canvas fly))
+             (reported out gpu view canvas fly timing info)
+             (submit-frame gpu view canvas fly))
          (work-done gpu)
          (report-ready events)
-         (loop shown fly (if due (Pair 0 0) timing))))
+         (loop (Shown-view-set shown (Some view)) fly (if due (Pair 0 0) timing))))
       ((Input-Event (Key-Down 111 _))
        (open-picker picker (Some-Files))
        (loop shown fly timing))
-      ((Input-Event (Key-Down 116 _))
-       (loop (Shown-tiled-set shown (not (● shown tiled))) fly timing))
       ((Input-Event input) (loop shown (steered fly input) timing))
       ((Files-Event _)
-       (match (opened dom fetch out gpu info shown fly (chosen-files picker))
+       (match (opened dom fetch out gpu shown fly (chosen-files picker))
          ((Pair shown fly) (loop shown fly timing))))
       (_ (loop shown fly timing)))))
 
@@ -118,34 +109,28 @@
        (Shown-turned-set shown (Some now))))
     ((None) shown)))
 
-;; The splats with a view made for the canvas's size while they are drawn
-;; tile by tile, made again when the canvas changes size, and with none
-;; while they are drawn as quads.
-(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format)) (→ Shown)
-  (match (● shown view)
-    ((Some view)
-     (if (and (● shown tiled)
-              (= (● view width) (i32->i64 (● canvas width)))
-              (= (● view height) (i32->i64 (● canvas height))))
-         shown
-         (begin
-           (release-splat-view gpu view)
-           (fitted gpu (Shown-view-set shown (None)) canvas format))))
-    ((None)
-     (if (● shown tiled)
-         (Shown-view-set shown
-                         (Some (make-splat-view gpu (● shown splats)
-                                                format
-                                                (i32->i64 (● canvas width))
-                                                (i32->i64 (● canvas height))
-                                                (* 4 (● shown splats capacity)))))
-         shown))))
+;; Reuse the view until the canvas changes size.
+(define (fitted (gpu Host-Gpu) (shown Shown) (canvas Image) (format Texture-Format))
+  (→ Splat-View)
+  (let ((width (i32->i64 (● canvas width))) (height (i32->i64 (● canvas height))))
+    (match (● shown view)
+      ((Some view)
+       (if (and (= (● view width) width) (= (● view height) height))
+           view
+           (begin
+             (release-splat-view gpu view)
+             (fitted gpu (Shown-view-set shown (None)) canvas format))))
+      ((None)
+       (make-splat-view gpu
+                        (● shown splats)
+                        format
+                        width
+                        height
+                        (* 4 (● shown splats capacity)))))))
 
-;; The splats drawn into the canvas from where the fly is, as quads or tile
-;; by tile, each pass timed into the queries when there are some: the
-;; compute pass into 0 and 1, the canvas's into 2 and 3.
+;; Draw the view, timing the compute and presentation passes if requested.
 (define (frame (gpu Host-Gpu)
-               (shown Shown)
+               (view Splat-View)
                (canvas Image)
                (fly Fly)
                (queries (Option Gpu-Query-Set)))
@@ -158,19 +143,16 @@
                                (● canvas height)))
          (encoder (create-command-encoder gpu))
          (compute (compute-pass gpu encoder queries)))
-    (match (● shown view)
-      ((Some view) (write-view-camera gpu view camera) (encode-splat-view gpu compute view))
-      ((None) (sort-splats gpu compute (● shown splats) camera)))
+    (write-view-camera gpu view camera)
+    (encode-splat-view gpu compute view)
     (end-compute-pass gpu compute)
     (let ((pass (canvas-pass gpu encoder canvas queries)))
-      (match (● shown view)
-        ((Some view) (present-splat-view gpu pass view))
-        ((None) (draw-splats gpu pass (● shown splats))))
+      (present-splat-view gpu pass view)
       (end-pass gpu pass))
     encoder))
 
-(define (submit-frame (gpu Host-Gpu) (shown Shown) (canvas Image) (fly Fly)) (→ Unit)
-  (submit gpu (list (finish gpu (frame gpu shown canvas fly (None))))))
+(define (submit-frame (gpu Host-Gpu) (view Splat-View) (canvas Image) (fly Fly)) (→ Unit)
+  (submit gpu (list (finish gpu (frame gpu view canvas fly (None))))))
 
 (define (compute-pass (gpu Host-Gpu) (encoder Gpu-Command-Encoder) (queries (Option Gpu-Query-Set)))
   (→ Gpu-Compute-Pass)
@@ -214,7 +196,7 @@
 ;; on it. A page's times are rounded to 100 μs.
 (define (reported (out Standard-Output)
                   (gpu Host-Gpu)
-                  (shown Shown)
+                  (view Splat-View)
                   (canvas Image)
                   (fly Fly)
                   (timing (Pair I32 I32))
@@ -225,27 +207,24 @@
     (if (member? "timestamp-query" (● info features))
         (let* ((queries
                 (create-query-set gpu (new Query-Set-Descriptor (label "frame") (count 4))))
-               (times (submit-timed gpu (frame gpu shown canvas fly (Some queries)) queries 4)))
+               (times (submit-timed gpu (frame gpu view canvas fly (Some queries)) queries 4)))
           (destroy gpu (Query-Set-Object queries))
           (ok-or-panic (write-line out (string-append line
                                                       "; on the device "
                                                       (milliseconds (elapsed-seconds times 0 1))
                                                       " + "
                                                       (milliseconds (elapsed-seconds times 2 3))
-                                                      " ms "
-                                                      (if (● shown tiled)
-                                                          "tile by tile"
-                                                          "as quads")))))
+                                                      " ms"))))
         (begin
-          (submit-frame gpu shown canvas fly)
+          (submit-frame gpu view canvas fly)
           (ok-or-panic (write-line out line))))))
 
 (define (milliseconds (seconds F64)) (→ String)
   (f64->string (/ (round (* seconds 100000.0)) 100.0)))
 
 ;; A cloud on the device, with `rows` rows of transforms to pose it by.
-(define (standing (gpu Host-Gpu) (cloud Cloud) (rows I64) (format Texture-Format)) (→ Splats)
-  (let ((splats (make-splats gpu "cloud" format (● cloud count) rows)))
+(define (standing (gpu Host-Gpu) (cloud Cloud) (rows I64)) (→ Splats)
+  (let ((splats (make-splats gpu "cloud" (● cloud count) rows)))
     (write-cloud gpu splats 0 cloud)
     splats))
 
@@ -265,7 +244,6 @@
                 (fetch Page-Fetch)
                 (out Standard-Output)
                 (gpu Host-Gpu)
-                (info Device-Info)
                 (shown Shown)
                 (fly Fly)
                 (files (List Chosen)))
@@ -279,12 +257,11 @@
      (release-splats gpu (● shown splats))
      (say dom out (string-append (repr (● (● scene cloud) count)) " gaussians"))
      (let ((turn (upright (poses-up (● scene poses))))
-           (splats (standing gpu (● scene cloud) 1 (● info format))))
+           (splats (standing gpu (● scene cloud) 1)))
        (write-transforms gpu splats (list (pose turn 0.0 0.0 0.0)))
        (Pair (new Shown
                (splats splats)
                (turned (None))
-               (tiled (● shown tiled))
                (view (None))) (start-of scene turn))))
     ((Err why)
      (say dom out why)
@@ -404,13 +381,12 @@
   (→ Unit)
   (let* ((info (request-device gpu))
          (rings (new Shown
-                  (splats (standing gpu (rings) 3 (● info format)))
+                  (splats (standing gpu (rings) 3))
                   (turned (Some 0.0))
-                  (tiled #f)
                   (view (None))))
          (over-rings (fly-over (list -2.5 -1.0 -2.5) (list 2.5 1.0 2.5))))
     (match (match (query-files (page-address fetch))
              ((Nil) (Pair rings over-rings))
-             (files (opened dom fetch out gpu info rings over-rings files)))
+             (files (opened dom fetch out gpu rings over-rings files)))
       ((Pair shown fly) (view-loop events dom picker fetch out gpu info shown fly))))
   (unit))

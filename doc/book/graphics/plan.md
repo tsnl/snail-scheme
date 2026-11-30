@@ -205,8 +205,8 @@ spare pair of its own so that the last pass writes the second pair, so it
 sorts a pair in place only when the passes are even: 16 or 32 bits. Both
 libraries are building blocks with no knowledge of what they order.
 
-`(snail shell graphics splat)` renders 3D Gaussian Splatting (Kerbl et
-al., 2023) with them. A `Gaussian` is a `Pod` record: its center, the row
+`(snail shell graphics splat)` manages clouds for 3D Gaussian Splatting
+(Kerbl et al., 2023). A `Gaussian` is a `Pod` record with its center, the row
 of the transforms table that places it, a unit quaternion, its standard
 deviations and its opacity, already activated. Its quaternion and its
 deviations with its opacity are f16s (`Vec4h`), so a record is 32 bytes
@@ -222,94 +222,19 @@ NVIDIA's Vulkan driver and from SwiftShader. A
 program makes its `Splats` once with room for its gaussians and its
 transforms, writes `Cloud`s of packed gaussians where it likes, and writes
 the transforms table whenever things move, so clouds are posed and
-composed without touching their gaussians. A frame is a compute pass and a
-draw, each in a pass the caller begins:
+composed without touching their gaussians. The library reads binary PLY into
+a `Cloud`, activating log scales and opacity logits, and writes training
+clouds back to PLY.
 
-- `sort-splats` projects every gaussian, an invocation each
-  (`splat-project.wgsl.scm`): its transform carries its center and its
-  covariance R S Sᵀ Rᵀ into the world, the view and the pinhole's Jacobian
-  at its center carry the covariance to the screen (EWA splatting), 0.3
-  pixels² of blur keeps it at least a pixel wide, and its inverse is the
-  conic the fragment stage evaluates. Its color is its harmonics seen from
-  the eye in its own frame, through the inverse of its transform. Its key
-  is its depth's bits inverted, so a radix sort of the keys puts far before
-  near; a culled gaussian keeps radius 0 and the largest key.
-- `draw-splats` draws a square of each gaussian's radius per instance, in
-  sorted order (`splat-draw.wgsl.scm`), whose fragments blend
-  `exp(-dᵀ conic d / 2)` times its opacity over what is drawn.
+The viewer uses the same tiled renderer as training. It lowers the graph
+for viewing and passes the cloud's existing Gaussian, coefficient, and
+transform buffers. Projection and binning feed the shared forward shader,
+which blends front to back in floats. A presentation triangle puts the
+image onto the canvas. [Differentiable splatting](tensors.md#differentiable-splatting)
 
-This is the reference's math with a global sort and blended quads in place
-of its tiled rasterizer, so it needs no per-tile lists. `(snail shell
-graphics ply)` reads the binary PLY files 3DGS trains into a `Cloud`, its
-header parsed into where each property sits, every gaussian activated and
-given the same transform row. Its `write-ply` writes such a file from a
-cloud as training keeps it, a `Trained`: the properties in the reference's
-order, nothing activated, the rows that are no gaussian left out. `write-cloud` sends a cloud to the device
-65,536 gaussians at a time, since a write's bytes are copied whole into the
-runtime's memory on their way and a trained scene's run to a gigabyte.
-
-`(snail shell graphics splat-train)` draws the same splats tile by tile, as
-training renders them ([differentiable
-splatting](tensors.md#differentiable-splatting)): `splat-train`'s graph,
-rendered for viewing, lowered to a program that is given the splats' own
-gaussians, coefficients and transforms with `bound`. Its params view each
-`Gaussian` record as a row of floats, narrowed at the offsets its `Pod`
-layout gives. Each activated scale and opacity goes back to the logarithm
-and logit the renderer activates. Each transform row becomes a
-`Placement`, gathered per gaussian. The program's steps go into the
-caller's compute pass, and a triangle in the caller's render pass presents
-the image. It blends front to back in floats, over black, and stops where a
-pixel's transmittance would fall under 1e-4. The quads blend back to front
-in the target's eight bits and never stop early. Both clamp alpha to 0.99,
-skip what is under 1/255, and cull a gaussian under 1/255 opacity. Where
-two gaussians stand at one depth, the quads draw the later one over the
-earlier, and the tiles put the earlier in front.
-
-`src/apps/splats/compare.scm` measures the two on Node, at the views a
-scene was photographed from, each frame's passes timed on the device. On
-bicycle as `src/apps/train` trains it (4,194,304 gaussians), at
-1237x822, on an RTX 5090, over eight photographs' views:
-
-| | Compute pass | Render pass | PSNR against the photograph |
-| --- | --- | --- | --- |
-| Quads | 1.37 ms | 2.98 ms | 25.23 dB |
-| Tile by tile | 16.10 ms | 0.01 ms | 25.55 dB |
-
-The tiles' image is closer to the photographs at every view, since
-training fitted the cloud to this renderer. The PSNR between the two
-renderers' images is 38.3 dB on average, and 31.4 at the least. The
-tiles take 3.7 times as long. Their blend alone took 1.72 ms, less than
-the quads' draw. Their two sorts took 1.92 and 0.85 ms. When this was
-measured, before tensor graphs were fused
-([#875](https://github.com/tsnl/snail-scheme/issues/875)), most of the rest
-of their 273 steps were the projection's tensor kernels, a buffer each.
-
-`src/apps/splats` opens on one procedural ring written three times on three
-transform rows, which it turns each frame, and shows a trained scene in
-their place: a `.ply` dropped on the page, picked, or named by
-`?cloud=ADDRESS`. A reconstruction's frame has no up of its own, so the
-viewer takes it from the cameras that photographed the scene, COLMAP's
-`images.bin`, read by `(snail shell graphics splat-train)`, whose `poses-up` is
-the mean of their ups. It turns the cloud upright by its transform row,
-where the harmonics turn with it, and starts at the first camera. `(snail
-shell graphics fly)` flies the view, as it does the path tracer's, and its
-`upright` is the turn. Mip-NeRF 360's bicycle as
-`src/apps/train` trains it, a 1 GB file of 4,194,304 gaussians, took 22
-seconds to read in Chrome and flew at the display's 60 frames a second on
-an RTX 5090. T toggles drawing tile by tile. Every two seconds the console
-has the frame rate and one frame's compute and render passes, timed on the
-device where it has timestamps.
-
-`tests/programs/graphics-splat.scm` reads and writes PLY clouds. On a
-device, the integration tests check all 300,000 outputs of a three-level
-scan and the stable order of 5,000 sorted keys. They also draw three
-gaussians spanning two workgroups before and after changing a transform.
-The quad and tile renderers produce matching colors within the readback
-tolerance. On an RTX 5090, through headless Chromium on Vulkan, the
-viewer keeps 60 frames a second with room for 60,000, 1,000,000 and
-4,000,000 gaussians, the gaussians it does not write culled but sorted and
-drawn; from submit to the queue's completion takes 3.9, 3.8 and 5.8 ms at
-the median.
+`src/apps/splats` starts with procedural rings and can open a trained PLY
+from a file or URL. It can also read COLMAP camera poses to orient the
+scene and choose a starting view.
 
 ## Middleware, not a renderer
 

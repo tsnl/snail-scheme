@@ -1065,13 +1065,10 @@
 
     ;; ---- Viewing as training draws ----
 
-    ;; Splats drawn by the renderer training descends through, instead of as
-    ;; quads: (snail shell graphics splat-train)'s graph rendered for viewing,
-    ;; lowered to a program that reads a `Splats`'s own buffers, so writing a
-    ;; cloud or transforms to the splats changes what both draw. A frame, in
-    ;; the caller's passes:
+    ;; The training graph in viewing mode reads a Splats' own buffers.
+    ;; Updating the cloud or its transforms affects the next frame.
     ;;
-    ;;   (write-view-camera gpu view camera)          ; the quad path's camera
+    ;;   (write-view-camera gpu view camera)
     ;;   (let ((pass (begin-compute-pass gpu encoder)))
     ;;     (encode-splat-view gpu pass view)          ; project, bin, blend
     ;;     (end-compute-pass gpu pass))
@@ -1079,20 +1076,11 @@
     ;;     (present-splat-view gpu pass view)         ; the image onto the target
     ;;     (end-pass gpu pass))
     ;;
-    ;; The blend is training's: front to back in 16x16 tiles, in floats,
-    ;; stopping where a pixel's transmittance would fall under 1e-4, over
-    ;; black. The quads blend back to front in the target's precision, over
-    ;; what the pass cleared to. Both clamp alpha to 0.99 and skip what is
-    ;; under 1/255, and both cull a gaussian under 1/255 opacity whole. The
-    ;; target's size and the tile entries binning holds are fixed when the
-    ;; view is made: entries past them are dropped.
+    ;; The renderer blends front to back in 16x16 tiles, in floats, over
+    ;; black. It stops where a pixel's transmittance would fall below 1e-4.
+    ;; The view fixes the target size and tile entry capacity. Binning
+    ;; drops entries beyond that capacity.
 
-    ;; ---- The splats as params ----
-
-    ;; A `Splats`'s buffers as params: each gaussian's record, `Gaussian`,
-    ;; a row of 32-bit words; its coefficients' words, f16s two to a word
-    ;; (`harmonic-words`); and the transforms table, a column-major 4x4
-    ;; matrix a row.
     (record Viewed-Params
       ((gaussians View)
        (harmonics View)
@@ -1119,8 +1107,7 @@
     ;; their words, its f16s unpacked. Its activated scale and opacity are
     ;; taken back to the logarithm and the logit the renderer activates,
     ;; kept off 0 and 1, where those are infinite. A gaussian under 1/255
-    ;; opacity is not live, as the quads cull it, and every degree shades:
-    ;; a cloud of a lower degree has zeros above it.
+    ;; opacity is culled. A cloud of a lower degree has zeros above it.
     (define (viewed-cloud (p Viewed-Params)) (→ Cloud)
       (let* ((g (● p gaussians))
              (h (● p harmonics))
@@ -1160,8 +1147,7 @@
     ;; columns' first three floats, transposed to rows, and its offset is
     ;; the fourth column's. The unmapping's rows are the cross products of
     ;; the linear part's columns, its cofactors, signed by its determinant,
-    ;; as the quads' projection carries a direction back. The table's rows
-    ;; are worked out first, then each gaussian gathers its own.
+    ;; to carry a direction back. Each gaussian gathers its own row.
     (define (placement-of (transforms View) (rows View)) (→ Placement)
       (let* ((n (list-ref (shape-of transforms) 0))
              (m (reshape transforms (list n 4 4)))
@@ -1188,8 +1174,8 @@
 
     ;; ---- View cameras ----
 
-    ;; The quad path's camera in COLMAP's convention, as the training
-    ;; renderer takes it: the view's rows are right, up and backward, so
+    ;; Convert the viewer's camera to COLMAP's convention. The view's rows
+    ;; are right, up and backward, so
     ;; COLMAP's, right, down and forward, are the first and the other two
     ;; negated, and so are the translation's; the focal lengths are the
     ;; same, and the principal point is the target's center.

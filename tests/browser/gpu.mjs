@@ -6,9 +6,8 @@
 // with a color swapped, draws it as quads, and reads both the quads' texels
 // and the picture as a PNG data URL. It rasterizes two tiles lit by the
 // sun, one glowing red and one white under ambient light. It squares numbers in a compute pass, scans and sorts on the GPU,
-// splats gaussians under a transforms table it then changes, as quads
-// and tile by tile, times a
-// render pass, and runs lowered tensor programs, checked against their CPU
+// draws Gaussian splats tile by tile under a transforms table it then
+// changes, times a render pass, and runs lowered tensor programs against their CPU
 // evaluation and profiled, among them fused SSIM's gradient and
 // densification. WebGPU reports no error.
 // tests/gpu.mjs runs the checks that need no screen on Node, with the
@@ -53,7 +52,7 @@ try {
     return [...context.getImageData(0, 0, 2, 1).data];
   })()`), [0, 0, 255, 255, 0, 255, 0, 255]);
   if (screenshot) await browser.screenshot(screenshot);
-  console.log('gpu: drawing, readback, decoding, objects kept across frames, atlas composition, lit and tone-mapped tiles, a compute pass, a scan, a sort, splats as quads and tile by tile, a timed pass, tensor programs and their profile, fused SSIM, densification, a wait and a file read as bytes on a real device passed');
+  console.log('gpu: drawing, readback, decoding, objects kept across frames, atlas composition, lit and tone-mapped tiles, a compute pass, a scan, a sort, tiled splats, a timed pass, tensor programs and their profile, fused SSIM, densification, a wait and a file read as bytes on a real device passed');
 } finally {
   browser.close();
   server.close();

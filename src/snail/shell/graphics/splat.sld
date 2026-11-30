@@ -1,10 +1,9 @@
-;; Gaussian splats drawn as sorted, blended quads, and 3D Gaussian
-;; Splatting's PLY files, read into a cloud and written from one.
+;; Gaussian splat clouds, their GPU buffers and transforms, and 3D Gaussian
+;; Splatting's PLY files.
 (define-library (snail shell graphics splat)
   (export
    Gaussian
    Splat-Camera
-   Projected
    gaussian-shape
    gaussian-word
    harmonic-words
@@ -20,8 +19,6 @@
    make-splats
    write-cloud
    write-transforms
-   sort-splats
-   draw-splats
    release-splats
    read-ply
    Trained
@@ -30,9 +27,7 @@
    (snail core base)
    (only (snail shell math) tan half-bits half-value exp)
    (snail shell gpu)
-   (snail shell graphics pod)
-   (snail shell graphics kernel)
-   (snail shell graphics shaders))
+   (snail shell graphics pod))
   (begin
 
     ;; ---- Interfaces ----
@@ -54,31 +49,13 @@
        (scale-opacity Vec4h))
       (deriving Pod))
 
-    ;; The camera: the view matrix, looking down -z; the eye; the focal
-    ;; lengths in pixels across and up; and the target's size in pixels.
+    ;; The view matrix looks down -z. Focal lengths and target size are in pixels.
     (record Splat-Camera
       ((view Mat4x4f)
-       (eye Vec4f)
        (focal Vec2f)
-       (viewport Vec2f))
-      (deriving Pod))
-
-    ;; A gaussian on the screen, as the projection writes it for the draw:
-    ;; its conic (the inverse 2D covariance's xx, xy and yy), its color and
-    ;; opacity, its center in pixels from the target's center, and the
-    ;; radius in pixels its square covers, 0 when it is culled.
-    (record Projected
-      ((conic Vec4f)
-       (color Vec4f)
-       (center Vec2f)
-       (radius F32))
-      (deriving Pod))
+       (viewport Vec2f)))
 
     (define gaussian-shape (→ (Shape Gaussian)) (shape))
-
-    (define camera-shape (→ (Shape Splat-Camera)) (shape))
-
-    (define projected-shape (→ (Shape Projected)) (shape))
 
     ;; Where a field of `Gaussian` starts in its record, in 32-bit words.
     (define (gaussian-word (name String)) (→ I64)
@@ -149,17 +126,6 @@
                                      (* 8 j))))
              (word (i64-or (i64-or (byte 0) (byte 1)) (i64-or (byte 2) (byte 3)))))
         (half-value (i64-and (i64-shift-right/logical word (* 16 (remainder h 2))) 65535))))
-
-    (define project-code
-      (→ String)
-      (string-append (declarations gaussian-shape)
-                     (declarations camera-shape)
-                     (declarations projected-shape)
-                     splat-project-shader))
-
-    (define draw-code
-      (→ String)
-      (string-append (declarations camera-shape) (declarations projected-shape) splat-draw-shader))
 
     ;; ---- Clouds ----
 
@@ -239,7 +205,6 @@
       (let ((focal (/ (* 0.5 (i32->f64 height)) (tan (/ fov 2.0)))))
         (new Splat-Camera
           (view (look-at (vec eye) (vec target) (vec up)))
-          (eye (new Vec4f (x (● eye x)) (y (● eye y)) (z (● eye z)) (w 1.0)))
           (focal (new Vec2f (x (f64->f32 focal)) (y (f64->f32 focal))))
           (viewport (new Vec2f (x (i32->f32 width)) (y (i32->f32 height)))))))
 
@@ -292,53 +257,21 @@
 
     ;; ---- Splats ----
 
-    ;; What a program keeps: its capacities; the gaussians, their
-    ;; coefficients and the transforms; the camera's uniform; what the
-    ;; projection writes for the draw, and the keys and values it sorts;
-    ;; the sorter; and the projection's and the draw's shaders, pipelines
-    ;; and bind groups.
+    ;; The cloud's buffers and the transforms that place its gaussians.
     (record Splats
       ((capacity I64)
        (transform-capacity I64)
        (gaussians Gpu-Buffer)
        (harmonics Gpu-Buffer)
-       (transforms Gpu-Buffer)
-       (camera Gpu-Buffer)
-       (projected Gpu-Buffer)
-       (keys Gpu-Buffer)
-       (values Gpu-Buffer)
-       (sorter Sorter)
-       (project-module Gpu-Shader-Module)
-       (project-pipeline Gpu-Compute-Pipeline)
-       (project-group Gpu-Bind-Group)
-       (draw-module Gpu-Shader-Module)
-       (draw-pipeline Gpu-Render-Pipeline)
-       (draw-group Gpu-Bind-Group)))
+       (transforms Gpu-Buffer)))
 
-    ;; Room for `capacity` gaussians and `transform-capacity` transforms,
-    ;; drawn onto a target of `format`. Every transform starts as the
-    ;; identity. The projection reads the camera, gaussians, coefficients
-    ;; and transforms, and writes the projected gaussians, keys and values;
-    ;; the draw reads the camera, the projected gaussians, and the values
-    ;; in sorted order.
-
-    (define (make-splats (gpu G) (label String)
-                         (format Texture-Format)
-                         (capacity I64)
-                         (transform-capacity I64))
+    ;; Every transform starts as the identity.
+    (define (make-splats (gpu G) (label String) (capacity I64) (transform-capacity I64))
       (→ Splats) (∀ (G)) (⊨ (Gpu G))
       (let* ((buffer (lambda (name size) (splat-buffer gpu (string-append label "/" name) size)))
-             (camera (camera-buffer gpu label))
              (gaussians (buffer "gaussians" (* capacity (stride gaussian-shape))))
              (harmonics (buffer "harmonics" (* capacity (* 4 harmonic-words))))
-             (transforms (buffer "transforms" (* transform-capacity 64)))
-             (projected (buffer "projected" (* capacity (stride projected-shape))))
-             (keys (buffer "keys" (* capacity 4)))
-             (values (buffer "values" (* capacity 4)))
-             (project-module (module-of gpu "splat/project" project-code))
-             (project-pipeline (project-pipeline-of gpu project-module))
-             (draw-module (module-of gpu "splat/draw" draw-code))
-             (draw-pipeline (draw-pipeline-of gpu draw-module format)))
+             (transforms (buffer "transforms" (* transform-capacity 64))))
         (write-buffer gpu transforms
                       0
                       (pack transform-shape
@@ -348,26 +281,7 @@
           (transform-capacity transform-capacity)
           (gaussians gaussians)
           (harmonics harmonics)
-          (transforms transforms)
-          (camera camera)
-          (projected projected)
-          (keys keys)
-          (values values)
-          (sorter (let ((lane (new Sort-Lane (keys keys) (values values))))
-                    (make-sorter gpu (string-append label "/order") lane lane capacity 32 (None))))
-          (project-module project-module)
-          (project-pipeline project-pipeline)
-          (project-group
-           (splat-group gpu label
-                        (Compute-Pipeline project-pipeline)
-                        (list camera gaussians harmonics transforms projected keys values)))
-          (draw-module draw-module)
-          (draw-pipeline draw-pipeline)
-          (draw-group
-           (splat-group gpu
-                        label
-                        (Render-Pipeline draw-pipeline)
-                        (list camera projected values))))))
+          (transforms transforms))))
 
     (define (splat-buffer (gpu G) (label String) (size I64)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
       (create-buffer gpu (new Buffer-Descriptor
@@ -375,69 +289,9 @@
                            (size (i64->i32 size))
                            (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    (define (camera-buffer (gpu G) (label String)) (→ Gpu-Buffer) (∀ (G)) (⊨ (Gpu G))
-      (create-buffer gpu (new Buffer-Descriptor
-                           (label (string-append label "/camera"))
-                           (size (i64->i32 (stride camera-shape)))
-                           (usage (list (Uniform) (Copy-Dst))))))
-
     (define identity
       (→ Mat4x4f)
       (columns (list (list 1.0 0.0 0.0) (list 0.0 1.0 0.0) (list 0.0 0.0 1.0)) (list 0.0 0.0 0.0)))
-
-    ;; A group binding each buffer whole, at bindings 0, 1, and so on.
-
-    (define (splat-group (gpu G)
-                         (label String)
-                         (pipeline Gpu-Pipeline)
-                         (buffers (List Gpu-Buffer)))
-      (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
-      (create-bind-group gpu (new Bind-Group-Descriptor
-                               (label (string-append "splat/" label))
-                               (pipeline pipeline)
-                               (group 0)
-                               (entries (map-indexed (lambda (binding buffer)
-                                                       (Buffer-Entry (i64->i32 binding)
-                                                                     buffer
-                                                                     0
-                                                                     0))
-                                                     buffers)))))
-
-    (define (module-of (gpu G) (label String) (code String))
-      (→ Gpu-Shader-Module)
-      (∀ (G))
-      (⊨ (Gpu G))
-      (create-shader-module gpu (new Shader-Module-Descriptor (label label) (code code))))
-
-    (define (project-pipeline-of (gpu G) (module Gpu-Shader-Module))
-      (→ Gpu-Compute-Pipeline)
-      (∀ (G))
-      (⊨ (Gpu G))
-      (create-compute-pipeline gpu
-                               (new Compute-Pipeline-Descriptor
-                                 (label "splat/project")
-                                 (module module)
-                                 (entry "project"))))
-
-    ;; Squares blended over what is drawn, untested by depth.
-
-    (define (draw-pipeline-of (gpu G) (module Gpu-Shader-Module) (format Texture-Format))
-      (→ Gpu-Render-Pipeline) (∀ (G)) (⊨ (Gpu G))
-      (create-render-pipeline gpu
-                              (new Render-Pipeline-Descriptor
-                                (label "splat/draw")
-                                (module module)
-                                (vertex-entry "splat_vertex")
-                                (buffers (Nil))
-                                (fragment (Some (new Fragment-State
-                                                  (entry "splat_fragment")
-                                                  (targets
-                                                   (list (Some (new Color-Target
-                                                                 (format format)
-                                                                 (blend (Some over)))))))))
-                                (topology (Triangle-Strip))
-                                (cull (Cull-None))
-                                (depth (None)))))
 
     ;; ---- Writing splats ----
 
@@ -490,48 +344,11 @@
         (panic "splat: more transforms than the splats have room for"))
       (write-buffer gpu (● splats transforms) 0 (pack transform-shape transforms)))
 
-    ;; ---- Drawing ----
-
-    ;; Every gaussian projected under the camera and sorted far to near,
-    ;; in the caller's compute pass.
-
-    (define (sort-splats (gpu G) (pass Gpu-Compute-Pass) (splats Splats) (camera Splat-Camera))
-      (→ Unit) (∀ (G)) (⊨ (Gpu G))
-      (write-buffer gpu (● splats camera) 0 (pod-bytes camera-shape camera))
-      (set-compute-pipeline gpu pass (● splats project-pipeline))
-      (set-compute-bind-group gpu pass 0 (● splats project-group))
-      (dispatch-workgroups gpu pass (i64->i32 (quotient (+ (● splats capacity) 255) 256)) 1 1)
-      (dispatch-sort gpu pass (● splats sorter)))
-
-    ;; Every gaussian, in the order the last `sort-splats` found, onto a
-    ;; target whose size the camera gave.
-
-    (define (draw-splats (gpu G) (pass Gpu-Render-Pass) (splats Splats))
-      (→ Unit)
-      (∀ (G))
-      (⊨ (Gpu G))
-      (set-pipeline gpu pass (● splats draw-pipeline))
-      (set-bind-group gpu pass 0 (● splats draw-group))
-      (draw gpu pass 4 (i64->i32 (● splats capacity)) 0 0))
-
-    ;; Everything the splats made goes at the next submit.
+    ;; Release views that use these buffers before releasing the cloud.
     (define (release-splats (gpu G) (s Splats)) (→ Unit) (∀ (G)) (⊨ (Gpu G))
-      (release-sorter gpu (● s sorter))
-      (for-each (lambda (object) (destroy gpu object))
-                (append (map Buffer-Object
-                             (list (● s gaussians)
-                                   (● s harmonics)
-                                   (● s transforms)
-                                   (● s camera)
-                                   (● s projected)
-                                   (● s keys)
-                                   (● s values)))
-                        (list (Bind-Group-Object (● s project-group))
-                              (Compute-Pipeline-Object (● s project-pipeline))
-                              (Module-Object (● s project-module))
-                              (Bind-Group-Object (● s draw-group))
-                              (Pipeline-Object (● s draw-pipeline))
-                              (Module-Object (● s draw-module))))))
+      (destroy gpu (Buffer-Object (● s gaussians)))
+      (destroy gpu (Buffer-Object (● s harmonics)))
+      (destroy gpu (Buffer-Object (● s transforms))))
 
     ;; ---- PLY files ----
 
