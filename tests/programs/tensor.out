@@ -45,6 +45,9 @@ f16 erf: -1.0 -0.843 0.0 0.0 0.521 0.843 1.0
 tanh erf dw: agrees
 tanh erf db: agrees
 f16 product dw, f32: 3.0 3.0 3.0 3.0 3.0 3.0
+tiny gradient, unscaled then scaled: 0.0 0.0 1.0011717677116394e-8 1.0011717677116394e-8
+overflowed: skipped, step, m, v, w, exponent, good: 1.0 0.0 0.0 0.0 0.0 0.0 300.0 1.0 -1.0 0.0
+third good: skipped, step, m, v, w, exponent, good: 0.0 1.0 0.10000000149011612 -0.05000000074505806 0.0010000000474974513 0.0002500000118743628 0.400000661611557 -0.150000661611557 1.0 0.0
 large f32 product: a matrix product node, the same values
 large f16 product: a matrix product node, the same values
 f32 input, sum, scatter: 16777216.0 0.0 0.0

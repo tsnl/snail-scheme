@@ -56,7 +56,7 @@ a `convert` in the graph, so a program in halves says where it widens: no
 operation casts its operands on its own. Converting a float to a half
 rounds to the nearest, a tie to the even one, and a value past 65504 is an
 infinity of its sign, as the device's conversion makes it, so a gradient too
-large for halves shows up as one. Halves compute in halves, and the library's
+large for halves shows up as one ([loss scaling](#loss-scaling)). Halves compute in halves, and the library's
 own sums of them widen explicitly: `sum`, `mean`, `scatter-add` and a small
 `matmul` convert each half to a float and the total back once, so a sum of
 4,096 ones is 4,096, not the 2,048 a half accumulator stops at. A half
@@ -154,6 +154,38 @@ f32, as the moments are. At step `t`,
 the update divides the first moment by `1 - beta1^t` and the second by
 `1 - beta2^t`. Epsilon is added to the square root of the corrected
 second moment.
+
+### Loss scaling
+
+Dynamic loss scaling (Micikevicius et al., 2018) as more graph, for a
+program whose gradients pass through halves. A half flushes anything under
+2^-24 to zero, and gradients such as cross-entropy's are often that small.
+`scaled-loss` multiplies the loss, in floats, by a scale `S`, so every
+gradient `grad` builds from it is `S` times the true one and fits a half's
+range. `scaled-adam-updates` divides each gradient by `S` in floats before
+Adam's update, and gates every update, Adam's step count's too, on
+`overflowed`: when any gradient holds an infinity or NaN, the step is
+skipped and every param, moment and count keeps its value. The test reads
+each float's exponent bits, since a device may assume no float is infinite.
+A skipped step halves `S`; the `interval`th good step in a row doubles it.
+Doubling and halving are exact, so `S` never rounds a gradient.
+
+`S` is `initial` times 2^e, for a param `e` that starts at zero as every
+buffer does, so a program needs no first write. `e` and the count of good
+steps are f32 scalars named `PREFIX/exponent` and `PREFIX/good` after the
+`Loss-Scaling`'s prefix; a host may read them, or write them to start
+again. The `Scaled-Updates` a step builds holds its updates, `skipped` (a
+`u32` scalar, 1 when this step was skipped, for a sink) and `scale`.
+
+```scheme
+(let* ((scaling (new Loss-Scaling (prefix "scale") (initial 65536.0) (interval 2000)))
+       (grads (grad (scaled-loss scaling loss) params))
+       (step (scaled-adam-updates "adam" (adam 0.9 0.999 1e-8) scaling trained)))
+  (lower gpu "step" (list loss (● step skipped)) (● step updates)))
+```
+
+The check reads every gradient once more, a reduction a param, which fusing
+cannot take into Adam's maps: a pass over the gradients each step.
 
 ### Evaluation on the CPU
 

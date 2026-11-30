@@ -200,6 +200,12 @@
    Trained
    adam-updates
    moment-names
+   Loss-Scaling
+   Scaled-Updates
+   loss-scale
+   scaled-loss
+   overflowed
+   scaled-adam-updates
    evaluate
    bytes->values
    values->bytes)
@@ -338,7 +344,7 @@
     ;; conversion between floats rounds to the nearest, and one past 65504,
     ;; the largest half, is an infinity of its sign, as the device's
     ;; conversion makes it, so that a gradient too large for halves shows up
-    ;; as one. A comparison answers 1 or 0 in its operands' type; `Select`
+    ;; as one (Loss scaling). A comparison answers 1 or 0 in its operands' type; `Select`
     ;; takes a condition, then the value where it is not 0, then the value
     ;; where it is. The last five are of tiles: `Pack` joins its operands'
     ;; elements, in order, into one tile; `Pick` takes its operand's
@@ -2581,6 +2587,103 @@
                      (Nil))
               (list moment (broadcast-to t (shape-of moment)))
               (shape-of moment)))
+
+    ;; ---- Loss scaling ----
+
+    ;; Dynamic loss scaling (Micikevicius et al., 2018) as more graph, for a
+    ;; program whose gradients pass through halves. A half flushes a
+    ;; gradient under 2^-24 to zero, and cross-entropy's are often that
+    ;; small; scaling the loss by S scales every gradient by S, into a half's
+    ;; range, and the updates divide S back out in floats. A gradient too
+    ;; large for a half converts to an infinity (Halves), so a step whose
+    ;; gradients hold an infinity or NaN is skipped, every param, moment and
+    ;; count left as it was, and S halves; after `interval` steps without
+    ;; one, S doubles. Doubling and halving are exact, so S never rounds a
+    ;; gradient.
+    ;;
+    ;; S is `initial` times 2^e, for a param e that starts at 0 as every
+    ;; buffer does, so a program needs no first write; another param counts
+    ;; the steps since S last changed. Both are f32 scalars named under the
+    ;; scaling's prefix, `PREFIX/exponent` and `PREFIX/good`, which a host may
+    ;; read, or write to start again.
+    ;;
+    ;;   (let* ((scaling (new Loss-Scaling (prefix "scale") (initial 65536.0) (interval 2000)))
+    ;;          (grads (grad (scaled-loss scaling loss) params))
+    ;;          (step (scaled-adam-updates "adam" settings scaling trained)))
+    ;;     (lower gpu "step" (list loss (● step skipped)) (● step updates)))
+
+    (record Loss-Scaling
+      ((prefix String)
+       (initial F64)
+       (interval I64)))
+
+    ;; A step's updates, gated; whether it was skipped, a u32 scalar, 1 when
+    ;; its gradients overflowed; and the scale it used, an f32 scalar.
+    (record Scaled-Updates
+      ((updates (List (Pair View View)))
+       (skipped View)
+       (scale View)))
+
+    (define (scale-exponent (scaling Loss-Scaling)) (→ View)
+      (param (string-append (● scaling prefix) "/exponent") (Nil) (Float)))
+
+    (define (good-steps (scaling Loss-Scaling)) (→ View)
+      (param (string-append (● scaling prefix) "/good") (Nil) (Float)))
+
+    ;; S, `initial` times 2^e.
+    (define (loss-scale (scaling Loss-Scaling)) (→ View)
+      (* (scalar (● scaling initial)) (power (scalar 2.0) (scale-exponent scaling))))
+
+    ;; The loss in floats times S, whose gradient is S times the loss's.
+    (define (scaled-loss (scaling Loss-Scaling) (loss View)) (→ View)
+      (* (if (same-etype? (etype-of loss) (Float)) loss (convert loss (Float)))
+         (loss-scale scaling)))
+
+    ;; 1 when an element of `g`, floats, is an infinity or NaN, whose
+    ;; exponent's bits are all ones; 0 otherwise, and for no elements. A
+    ;; device may assume no float is either, so the test reads the bits.
+    (define (overflowed (g View)) (→ View)
+      (let ((exponent (fill 2139095040.0 (Nil) (Unsigned))) (n (element-count g)))
+        (if (= n 0)
+            (fill 0.0 (Nil) (Unsigned))
+            (reshape
+             (amax (reshape (equal (binary (Bit-And) (bitcast g (Unsigned)) exponent) exponent)
+                            (list n))
+                   (list 0))
+             (Nil)))))
+
+    ;; Adam's updates of `trained`, whose gradients are of a scaled loss:
+    ;; each divided by S, and every update, Adam's step count's too, kept
+    ;; from taking effect when any gradient overflowed; then the scale's.
+    (define (scaled-adam-updates (prefix String)
+                                 (settings Adam)
+                                 (scaling Loss-Scaling)
+                                 (trained (List Trained)))
+      (→ Scaled-Updates)
+      (let* ((scale (loss-scale scaling))
+             (inverse (/ (scalar 1.0) scale))
+             (skipped (fold-left maximum
+                                 (fill 0.0 (Nil) (Unsigned))
+                                 (map (lambda (each) (overflowed (● each grad))) trained)))
+             (unscaled
+              (map (lambda (each) (Trained-grad-set each (* (● each grad) inverse))) trained))
+             (kept (lambda (u) (Pair (● u first) (where skipped (● u first) (● u second))))))
+        (new Scaled-Updates
+          (updates (append (map kept (adam-updates prefix settings unscaled))
+                           (scale-updates scaling skipped)))
+          (skipped skipped)
+          (scale scale))))
+
+    ;; The exponent and the count of good steps after this one: on an
+    ;; overflow, one less and none; on the `interval`th good step, one more
+    ;; and none; otherwise the same, and one more.
+    (define (scale-updates (scaling Loss-Scaling) (skipped View)) (→ (List (Pair View View)))
+      (let* ((e (scale-exponent scaling))
+             (good (good-steps scaling))
+             (counted (+ good (scalar 1.0)))
+             (grown (greater-equal counted (scalar (i64->f64 (● scaling interval))))))
+        (list (Pair e (where skipped (- e (scalar 1.0)) (+ e grown)))
+              (Pair good (where skipped (scalar 0.0) (where grown (scalar 0.0) counted))))))
 
     ;; ---- Evaluation on the CPU ----
 

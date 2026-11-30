@@ -279,6 +279,56 @@
                    (string-append "f16 product dw, " (etype-wgsl (etype-of dw)))
                    (only-value (list dw) inputs)))))
 
+;; Loss scaling: a gradient through halves that a half flushes to zero
+;; unscaled, kept by a scaled loss; a step whose gradient overflows
+;; halves, skipped, every update keeping its param and the scale
+;; halving; and a good step ending the interval, which doubles it.
+(define (loss-scaling (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((w (param "w" (list 2) (Float)))
+         (scaling (new Loss-Scaling (prefix "scale") (initial 1024.0) (interval 3)))
+         (h (convert w (Half)))
+         (tiny (* (scalar 1e-8) (sum-all (convert h (Float)))))
+         (loss (sum-all (convert (* h h) (Float))))
+         (step (scaled-adam-updates "adam"
+                                    (adam 0.9 0.999 1e-8)
+                                    scaling
+                                    (list (new Trained
+                                            (param w)
+                                            (grad
+                                             (list-ref (grad (scaled-loss scaling loss) (list w))
+                                                       0))
+                                            (rate (scalar 0.1))))))
+         (start (lambda (values good)
+                  (inputs-of (list (Pair "w" (list->array values))
+                                   (Pair "scale/exponent" (list->array (list 0.0)))
+                                   (Pair "scale/good" (list->array (list good)))
+                                   (Pair "adam/step" (list->array (list 0.0)))
+                                   (Pair "adam/m/w" (list->array (list 0.0 0.0)))
+                                   (Pair "adam/v/w" (list->array (list 0.0 0.0)))))))
+         (after (lambda (inputs)
+                  (evaluate (Cons (convert (● step skipped) (Float))
+                                  (map (lambda (u) (● u second)) (● step updates)))
+                            inputs)))
+         (shown (lambda (label inputs)
+                  (exact-values out
+                                (string-append label ": skipped, step, m, v, w, exponent, good")
+                                (list->array (concatenate (map array->list (after inputs))))))))
+    (result-let* ((_ (exact-values out
+                                   "tiny gradient, unscaled then scaled"
+                                   (list->array
+                                    (append (array->list (only-value (grad tiny (list w))
+                                                                     (start (list 1.0 2.0) 0.0)))
+                                            (array->list
+                                             (only-value
+                                              (list (/ (list-ref (grad (scaled-loss scaling
+                                                                                    tiny)
+                                                                       (list w))
+                                                                 0)
+                                                       (loss-scale scaling)))
+                                              (start (list 1.0 2.0) 0.0)))))))
+                  (_ (shown "overflowed" (start (list 300.0 1.0) 0.0))))
+      (shown "third good" (start (list 0.5 -0.25) 2.0)))))
+
 (define (exact-values (out Standard-Output) (label String) (values (Array F64)))
   (→ (Result Unit Io-Error))
   (write-line out
@@ -743,6 +793,7 @@
                 (_ (filtered-rows out))
                 (_ (half-values out))
                 (_ (tanh-erf out))
+                (_ (loss-scaling out))
                 (_ (large-product out (Float)))
                 (_ (large-product out (Half)))
                 (_ (precision out))
