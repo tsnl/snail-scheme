@@ -130,15 +130,13 @@
       (→ Unit)
       (set! (● w clock-offset) (modulo (+ (● w clock-offset) 360) 1440)))
     (define (fare-cents (w Cab-Game)) (→ I64) (+ 400 (* 50 (quotient (f64->i64 (● w metres)) 160))))
-    (define (snapshot-game (w Cab-Game)) (→ Cab-Game)
-      (Cab-Game-residents-set w (map (lambda (p) (new Pedestrian (body (● p body)) (gait (● p gait))
-                                                      (intent (● p intent))
-                                                      (next (● p next))
-                                                      (after (● p after))))
-                                     (● w residents))))
+    ;; Walking and collisions replace pedestrians. Their old list is the
+    ;; drawing's snapshot. The car solver still updates its bodies in place.
     (define (snapshot (s Driving-Shift)) (→ Driving-Shift)
-      (Driving-Shift-cars-set (Driving-Shift-game-set s (snapshot-game (● s game)))
-                              (map copy-rigid (● s cars))))
+      (let ((w (● s game)))
+        (Driving-Shift-cars-set
+         (Driving-Shift-game-set s (Cab-Game-residents-set w (● w residents)))
+         (map copy-rigid (● s cars)))))
     (define (driver-body (w Cab-Game))
       (→ Body)
       (rider-body (● w driver) (● w cab) sedan (Driver-Door)))
@@ -411,42 +409,32 @@
           (set! (● s falls) (map-indexed (lambda (i p) (after-impact p (fall-at s i) fleet)) all))
           (set! (● w driver) (fallen-rider (● w driver) driver))
           (set! (● w passenger) (fallen-rider (● w passenger) rider))
-          (for-each (lambda (pair) (let ((p (● pair first)))
-                                     (set! (● p body) (fallen-body (● pair second) (● p body)))))
-                    (zip (● w residents) residents)))
+          (set! (● w residents)
+                (map (lambda (pair)
+                       (let ((p (● pair first)))
+                         (match (● pair second)
+                           ((Some proxy) (if (● proxy active)
+                                             (Pedestrian-body-set p
+                                                                  (fallen-body (Some proxy)
+                                                                               (● p body)))
+                                             p))
+                           (_ p))))
+                     (zip (● w residents) residents))))
         (set! (● w traffic) (map (lambda (p) (● p first)) traffic))
         (set! (● s cars) (Cons cab (map (lambda (p) (● p second)) traffic)))
         (set! (● w cab) (chassis-body cab))))
     (define (street-life! (g Area) (roads Roads) (s Driving-Shift)) (→ Unit)
       (let* ((w (● s game)) (b (● w cab)) (at (● b position)))
-        (set! (● w residents) (map-indexed (lambda (i r)
-                                             (let ((p (● r body position)))
-                                               (if (> (distance at p) 160.0)
-                                                   (sidewalk-walker g
-                                                                    roads
-                                                                    at
-                                                                    (+ i (modulo (● w tick) 19)))
-                                                   (begin
-                                                     (unless (match (fall-at s (+ i 2))
-                                                               ((Some _) #t)
-                                                               (_ #f))
-                                                       (advance-pedestrian! r
-                                                                            (if (and
-                                                                                 (>
-                                                                                  (abs (signed-speed
-                                                                                        b))
-                                                                                  2.0)
-                                                                                 (< (distance at p)
-                                                                                    5.0))
-                                                                                (Some at)
-                                                                                (None))
-                                                                            (on-foot-walls g
-                                                                                           w
-                                                                                           p
-                                                                                           3.0)
-                                                                            dt))
-                                                     r))))
-                                           (● w residents)))))
+        (define (step (i I64) (r Pedestrian)) (→ Pedestrian)
+          (let* ((p (● r body position)) (d (distance at p)))
+            (cond ((> d 160.0) (sidewalk-walker g roads at (+ i (modulo (● w tick) 19))))
+                  ((match (fall-at s (+ i 2)) ((Some _) #t) (_ #f)) r)
+                  (else (advance-pedestrian r
+                                            (if (and (> (abs (signed-speed b)) 2.0) (< d 5.0))
+                                                (Some at)
+                                                (None))
+                                            (on-foot-walls g w p 3.0) dt)))))
+        (set! (● w residents) (map-indexed step (● w residents)))))
     ;; Search directed lanes, including the middle of a long one-way block.
     ;; The slightly inset ends keep a recovered cab clear of the intersection.
     (define (recovery-lane (r Roads) (at XZ) (i I64) (j I64) (limit F64)) (→ (Option Body))

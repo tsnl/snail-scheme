@@ -97,7 +97,8 @@
    humanoid-pose
    Pedestrian
    pedestrian
-   advance-pedestrian!
+   Pedestrian-body-set
+   advance-pedestrian
    Door
    Driver-Door
    Passenger-Door
@@ -1177,19 +1178,19 @@
              ((Flee t angle) (if (> t dt) (Flee (- t dt) angle) (Patrol)))
              (_ (Patrol))))))
 
-    (define (advance-pedestrian! (r Pedestrian)
-                                 (noise (Option XZ))
-                                 (walls (List Footprint))
-                                 (dt F64))
-      (→ Unit)
+    (define (advance-pedestrian (r Pedestrian)
+                                (noise (Option XZ))
+                                (walls (List Footprint))
+                                (dt F64))
+      (→ Pedestrian)
       (let* ((b (● r body)) (at (● b position)) (goal (● r next))
              (plan (intent (● r intent) at noise dt))
              (moved (match plan ((Flee _ angle) (walk b angle 3.7 walls dt))
-                           ((Patrol) (walk b (heading-to at goal) 1.15 walls dt)))))
-        (set! (● r body) moved) (set! (● r intent) plan)
-        (set! (● r gait) (animate (● r gait) (Striding) (distance at (● moved position)) dt))
-        (when (< (distance (● moved position) goal) 0.35)
-          (set! (● r next) (● r after)) (set! (● r after) goal))))
+                           ((Patrol) (walk b (heading-to at goal) 1.15 walls dt))))
+             (arrived (< (distance (● moved position) goal) 0.35)))
+        (new Pedestrian (body moved) (intent plan)
+             (gait (animate (● r gait) (Striding) (distance at (● moved position)) dt))
+             (next (if arrived (● r after) goal)) (after (if arrived goal (● r after))))))
 
     ;; ---- Boarding ----
 

@@ -11,23 +11,25 @@
    (cents I64)))
 
 (define (settlements (count I64)) (→ I64)
-  (let ((m (new Meter (distance 0) (trips 0) (cents 0))))
-    (let loop ((i 0))
-      (if (= i count) (+ (● m distance) (+ (● m trips) (● m cents)))
-          (let ((d (i64-and i 255)))
-            (set! (● m distance) (+ (● m distance) d))
-            (set! (● m trips) (+ (● m trips) 1))
-            (set! (● m cents) (+ (● m cents) (+ 400 (* 50 (quotient d 16)))))
-            (loop (+ i 1)))))))
+  (let loop ((i 0) (m (new Meter (distance 0) (trips 0) (cents 0))))
+    (if (= i count) (+ (● m distance) (+ (● m trips) (● m cents)))
+        (let ((d (i64-and i 255)))
+          (loop (+ i 1)
+                (new Meter (distance (+ (● m distance) d)) (trips (+ (● m trips) 1))
+                     (cents (+ (● m cents) (+ 400 (* 50 (quotient d 16)))))))))))
 
-;; This dense, fixed key domain has a direct-address representation.
+;; Compare the same dense workload on a flat persistent array and a trie.
 (define (histogram (count I64)) (→ I64)
-  (let ((bins (make-array 1024 0)))
-    (let loop ((i 0) (sum 0))
-      (if (= i count) (+ sum (array-ref bins 17))
-          (let* ((slot (i64-and (* 257 i) 1023)) (n (+ (array-ref bins slot) 1)))
-            (array-set! bins slot n)
-            (loop (+ i 1) (+ sum n)))))))
+  (let loop ((i 0) (bins (make-array 1024 0)) (sum 0))
+    (if (= i count) (+ sum (array-ref bins 17))
+        (let* ((slot (i64-and (* 257 i) 1023)) (n (+ (array-ref bins slot) 1)))
+          (loop (+ i 1) (array-set bins slot n) (+ sum n))))))
+
+(define (trie-histogram (count I64)) (→ I64)
+  (let loop ((i 0) (bins (empty-int-table)) (sum 0))
+    (if (= i count) (+ sum (get-count bins 17))
+        (let* ((slot (i64-and (* 257 i) 1023)) (n (+ (get-count bins slot) 1)))
+          (loop (+ i 1) (int-table-set bins slot n) (+ sum n))))))
 
 ;; Both versions of the compiler already use a persistent integer trie.
 ;; Retaining an old root makes an unsound reuse visible in the checksum.
@@ -56,5 +58,6 @@
 
 (define (main (clock Host-Clock) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (sample clock out "settlements" settlements 2000000))
-                (_ (sample clock out "histogram" histogram 65536)))
+                (_ (sample clock out "histogram" histogram 65536))
+                (_ (sample clock out "trie-histogram" trie-histogram 65536)))
     (sample clock out "versions" versions 65536)))
