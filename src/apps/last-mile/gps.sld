@@ -12,7 +12,6 @@
   (import
    (snail core base)
    (snail shell base64)
-   (only (snail shell utf8) string->utf8)
    (snail shell game physics)
    (snail shell game roads)
    (apps last-mile district)

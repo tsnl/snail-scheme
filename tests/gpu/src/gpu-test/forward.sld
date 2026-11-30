@@ -173,12 +173,12 @@
       ((chunks (List String))
        (at I64)))
     (define (trace-source (t Trace-Text)) (→ Input-Port)
-      (let ((text (string-concatenate (reverse (● t chunks)))))
+      (let ((text (string->utf32-array (string-concatenate (reverse (● t chunks))))))
         (new Input-Port (read-char (lambda () (let ((i (● t at)))
-                                                (if (= i (string-length text)) (None)
+                                                (if (= i (array-length text)) (None)
                                                     (begin
                                                       (set! (● t at) (+ i 1))
-                                                      (Some (string-ref text i))))))))))
+                                                      (Some (array-ref text i))))))))))
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
     (define (parts-renderer (gpu Gpu) (recording (Option Output-Port)) (g Gltf)) (→ api:Renderer)

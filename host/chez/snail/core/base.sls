@@ -50,10 +50,18 @@
    list-index
    assoc-ref
    zip
-   char->integer integer->char char=? char<? char-whitespace? char-numeric? char-alphabetic?
-   string string-length string-ref string-append substring string=? string<? make-string
+   char->integer
+   integer->char
+   i32->char
+   char=?
+   char<?
+   char-whitespace?
+   char-numeric?
+   char-alphabetic?
+   string string-length string-append substring string=? string<? make-string
    string->list list->string string-join string-concatenate string-generate string-index
-   string->array array->string
+   string-index-right string-prefix? string-suffix?
+   string->utf8 utf8->string Utf8-Error string->utf32-array utf32-array->string
    array-length
    array-ref
    make-array
@@ -68,8 +76,14 @@
    set!
    )
   (import
-   (except (chezscheme) define lambda set! case map fold-left fold-right find
-           char-whitespace? char-numeric? char-alphabetic?)
+   (rename (except (chezscheme) define lambda set! case map fold-left fold-right find
+                   char-whitespace? char-numeric? char-alphabetic?
+                   string->utf8 utf8->string)
+           (string-length string-scalar-count)
+           (substring scalar-substring))
+   (rename (only (chezscheme) string->utf8 utf8->string)
+           (string->utf8 chez-string->utf8)
+           (utf8->string chez-utf8->string))
    (snail stage0 forms))
 
 
@@ -107,6 +121,7 @@
   ;; wrap where `snail-scheme`'s would: into a byte, or into 32 bits.
   (define (u8->i32 n) n)
   (define (i32->u8 n) (modulo n 256))
+  (define (i32->char n) (integer->char n))
   (define (i32->i64 n) n)
   (define (i64->i32 n)
     (let ((low (modulo n 4294967296))) (if (>= low 2147483648) (- low 4294967296) low)))
@@ -122,7 +137,7 @@
   ;; Bound the magnitude as it grows: Chez must not accept bignums or its
   ;; wider Scheme number grammar at the compiler's input boundary.
   (define (string->i64 text)
-    (if (= (string-length text) 0) (None)
+    (if (= (string-scalar-count text) 0) (None)
         (let* ((first (string-ref text 0)) (negative? (char=? first #\-))
                (start (if (or negative? (char=? first #\+)) 1 0)))
           (decimal-i64 text start negative?))))
@@ -130,7 +145,7 @@
   (define (decimal-i64 text start negative?)
     (let ((limit (if negative? 9223372036854775808 9223372036854775807)))
       (let loop ((index start) (value 0))
-        (if (= index (string-length text))
+        (if (= index (string-scalar-count text))
             (if (= index start) (None) (Some (if negative? (- value) value)))
             (let ((digit (digit-value (string-ref text index))))
               (if (not digit) (None)
@@ -266,11 +281,92 @@
       (do ((index 0 (+ index 1))) ((= index count) text)
         (string-set! text index (f index)))))
 
+  ;; A Chez string holds scalars, but `snail-scheme`'s lengths and offsets
+  ;; count the bytes of its UTF-8, so this host measures the UTF-8 to find
+  ;; them. The compiler takes offsets only into short texts, so measuring
+  ;; again each time costs little.
+  (define (scalar-width char)
+    (let ((code (char->integer char)))
+      (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (else 4))))
+
+  (define (string-length text)
+    (let loop ((index 0) (bytes 0))
+      (if (= index (string-scalar-count text))
+          bytes
+          (loop (+ index 1) (+ bytes (scalar-width (string-ref text index)))))))
+
+  ;; The index of the scalar that begins at byte `offset`, or the end's.
+  (define (scalar-at text offset)
+    (let loop ((index 0) (bytes 0))
+      (cond ((= bytes offset) index)
+            ((or (> bytes offset) (= index (string-scalar-count text)))
+             (panic "substring: an offset is not a scalar boundary"))
+            (else (loop (+ index 1) (+ bytes (scalar-width (string-ref text index))))))))
+
+  (define (substring text start end)
+    (unless (<= 0 start end) (panic "substring: index out of range"))
+    (scalar-substring text (scalar-at text start) (scalar-at text end)))
+
   (define (string-index text char)
-    (let loop ((index 0))
-      (cond ((= index (string-length text)) (None))
-            ((char=? (string-ref text index) char) (Some index))
-            (else (loop (+ index 1))))))
+    (let loop ((index 0) (bytes 0))
+      (cond ((= index (string-scalar-count text)) (None))
+            ((char=? (string-ref text index) char) (Some bytes))
+            (else (loop (+ index 1) (+ bytes (scalar-width (string-ref text index))))))))
+
+  (define (string-index-right text char)
+    (let loop ((index (- (string-scalar-count text) 1)))
+      (cond ((< index 0) (None))
+            ((char=? (string-ref text index) char)
+             (Some (string-length (scalar-substring text 0 index))))
+            (else (loop (- index 1))))))
+
+  (define (string-prefix? prefix text)
+    (and (<= (string-scalar-count prefix) (string-scalar-count text))
+         (string=? prefix (scalar-substring text 0 (string-scalar-count prefix)))))
+
+  (define (string-suffix? suffix text)
+    (let ((n (string-scalar-count text)) (k (string-scalar-count suffix)))
+      (and (<= k n) (string=? suffix (scalar-substring text (- n k) n)))))
+
+  ;; Bytes are vectors here, as every array is.
+  (define (string->utf8 text) (list->vector (bytevector->u8-list (chez-string->utf8 text))))
+
+  ;; Strict decoding, as (snail core base)'s: Chez's own replaces what is
+  ;; ill-formed, so each sequence is checked first against the Unicode
+  ;; Standard's table of well-formed ones: its width, and the range its
+  ;; second byte falls in.
+  (record Utf8-Error
+    ((offset I64)))
+
+  (define (lead-shape byte)
+    (cond ((< byte #x80) '(1 0 0)) ((< byte #xC2) #f) ((< byte #xE0) '(2 #x80 #xBF))
+          ((= byte #xE0) '(3 #xA0 #xBF))
+          ((= byte #xED) '(3 #x80 #x9F))
+          ((< byte #xF0) '(3 #x80 #xBF))
+          ((= byte #xF0) '(4 #x90 #xBF))
+          ((< byte #xF4) '(4 #x80 #xBF))
+          ((= byte #xF4) '(4 #x80 #x8F))
+          (else #f)))
+
+  (define (ill-formed-at bytes)
+    (let loop ((at 0))
+      (if (= at (vector-length bytes)) #f
+          (let ((shape (lead-shape (vector-ref bytes at))))
+            (let check ((k 1))
+              (cond ((not shape) at)
+                    ((= k (car shape)) (loop (+ at k)))
+                    ((>= (+ at k) (vector-length bytes)) at)
+                    ((let ((byte (vector-ref bytes (+ at k))))
+                       (and (<= (if (= k 1) (cadr shape) #x80) byte)
+                            (<= byte (if (= k 1) (caddr shape) #xBF))))
+                     (check (+ k 1)))
+                    (else at)))))))
+
+  (define (utf8->string bytes)
+    (let ((at (ill-formed-at bytes)))
+      (if at
+          (Err (new Utf8-Error (offset at)))
+          (Ok (chez-utf8->string (u8-list->bytevector (vector->list bytes)))))))
 
   ;; ---- Arrays ----
 
@@ -356,8 +452,8 @@
   (define (constant-array-ref items index) (array-ref items index))
   (define (constant-array->array items) (array-copy items))
 
-  (define (string->array text) (list->array (string->list text)))
-  (define (array->string chars) (list->string (array->list chars)))
+  (define (string->utf32-array text) (list->array (string->list text)))
+  (define (utf32-array->string chars) (list->string (array->list chars)))
   (define (take items count)
     (if (or (= count 0) (null? items)) '() (cons (car items) (take (cdr items) (- count 1)))))
   (define (list-drop items count)

@@ -41,7 +41,6 @@
    shader-library)
   (import
    (snail core base)
-   (only (snail shell utf8) utf8->string)
    (snail shell resource)
    (snail shell syntax)
    (rename (only (snail shell compiler read)
@@ -162,7 +161,7 @@
       (→ (Pair String (List Source-syntax)))
       (match items
         ((Cons (Form (Cons (Ident name _ _) arguments) _) rest)
-         (if (and (> (string-length name) 1) (char=? (string-ref name 0) #\@))
+         (if (and (> (string-length name) 1) (string-prefix? "@" name))
              (let ((more (attributes rest)))
                (new Pair (first (string-append (attribute name arguments) " " (● more first)))
                     (second (● more second))))

@@ -125,10 +125,6 @@
 (define (began) (→ Msg)
   (Done "began"))
 
-(define (starts-with? (prefix String) (line String)) (→ Bool)
-  (and (>= (string-length line) (string-length prefix))
-       (string=? (substring line 0 (string-length prefix)) prefix)))
-
 (define (clicked (target String)) (→ Cue)
   (Fire target "click" no-event))
 
@@ -158,9 +154,9 @@
        (write-line out (document->html (● result second)))
        (for-each (lambda (text) (write-line out text))
                  (filter (lambda (line)
-                           (not (or (starts-with? "create" line)
-                                    (starts-with? "insert " line)
-                                    (starts-with? "listen" line)
-                                    (starts-with? "set-attribute" line))))
+                           (not (or (string-prefix? "create" line)
+                                    (string-prefix? "insert " line)
+                                    (string-prefix? "listen" line)
+                                    (string-prefix? "set-attribute" line))))
                          (document-trace (● result second)))))))
   (unit))

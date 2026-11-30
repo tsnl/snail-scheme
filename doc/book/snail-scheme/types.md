@@ -5,7 +5,14 @@
 Scalars are `U8`, `I32`, `I64`, `F32`, `F64`, `Bool`, `Char` and `Unit`.
 `Any` explicitly packages an eligible value; `downcast` attempts to recover its
 exact type ([explicit Any](#explicit-any)).
-`String` is a sequence of Unicode scalars. `(Array T)` has a fixed runtime
+`String` is the UTF-8 encoding of a sequence of Unicode scalars, always
+well formed, and nothing writes one. Its length and offsets count bytes:
+`string-length`, `substring`, `string-index` and `string-search` use them,
+and `substring` traps unless both its offsets begin scalars. A program
+that reads a text's scalars converts it explicitly, with
+`string->utf32-array`, an `(Array Char)`, or `string->list`;
+`utf32-array->string` and `list->string` go back. Bytes become text only
+through `utf8->string`, which checks them. `(Array T)` has a fixed runtime
 length and mutable elements. Besides it there is only `(Constant-Array T)`, a
 table of scalars nothing can write ([below](#constant-arrays)); there is no
 `MutArray`, type-level lengths or dependent types.
@@ -272,7 +279,7 @@ unsafe assumption.
 
 A foreign call may take a final `String` or `Bytes` argument. The compiler
 copies it into the runtime's staging buffer just before the call. A String
-arrives as its Unicode scalar count, with four bytes per scalar in staging.
+arrives as its count of bytes, its UTF-8 packed in staging.
 Bytes arrive as an `i32` address: a little-endian `u32` length followed by
 that many packed bytes. The host reads the current memory buffer and copies
 any bytes it retains before returning or awaiting; later calls reuse staging.

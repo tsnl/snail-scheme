@@ -83,12 +83,18 @@ export function createDom(container, runtime) {
 
   // ---- Offsets ----
 
-  // An offset crosses counting scalars, as a `snail-scheme` String's indices do;
-  // a field counts UTF-16 code units.
-  const scalars = (text, units) => [...text.slice(0, units)].length;
-  function units(text, scalars) {
+  // An offset crosses counting UTF-8 bytes, as a `snail-scheme` String's
+  // offsets do; a field counts UTF-16 code units.
+  const encoder = new TextEncoder();
+  const utf8Width = code => code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  const bytes = (text, units) => encoder.encode(text.slice(0, units)).length;
+  function units(text, bytes) {
     let offset = 0;
-    for (let count = 0; count < scalars && offset < text.length; count++) offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+    for (let count = 0; count < bytes && offset < text.length;) {
+      const code = text.codePointAt(offset);
+      count += utf8Width(code);
+      offset += code > 0xffff ? 2 : 1;
+    }
     return offset;
   }
   // A field given a new value keeps its selection and scroll, as far as
@@ -111,7 +117,7 @@ export function createDom(container, runtime) {
     const target = event.target, has = bit => (bits & bit) !== 0;
     const value = has(VALUE) || has(SELECTION) ? String(target.value ?? '') : '';
     return [FIRED, id, has(KEY) || has(POINTER) ? modifiers(event) : 0, has(POINTER) ? event.buttons : 0,
-      has(SELECTION) ? scalars(value, target.selectionStart ?? 0) : 0, has(SELECTION) ? scalars(value, target.selectionEnd ?? 0) : 0,
+      has(SELECTION) ? bytes(value, target.selectionStart ?? 0) : 0, has(SELECTION) ? bytes(value, target.selectionEnd ?? 0) : 0,
       has(CHECKED) && target.checked ? 1 : 0,
       has(POINTER) ? event.clientX : 0, has(POINTER) ? event.clientY : 0,
       has(SCROLL) ? target.scrollTop : 0, has(SCROLL) ? target.scrollLeft : 0,
@@ -219,8 +225,8 @@ export function createDom(container, runtime) {
       if (typeof target.selectionStart !== 'number') return;
       target.setSelectionRange(units(target.value, start), units(target.value, end));
     },
-    'selection-start': handle => scalars(String(node(handle).value ?? ''), node(handle).selectionStart ?? 0),
-    'selection-end': handle => scalars(String(node(handle).value ?? ''), node(handle).selectionEnd ?? 0),
+    'selection-start': handle => bytes(String(node(handle).value ?? ''), node(handle).selectionStart ?? 0),
+    'selection-end': handle => bytes(String(node(handle).value ?? ''), node(handle).selectionEnd ?? 0),
     // As typing would, so the page can undo it; a field that cannot take
     // the command has its range replaced and hears the input it missed.
     // A command that fails leaves the field as it was.

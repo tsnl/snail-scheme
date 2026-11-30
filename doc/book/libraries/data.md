@@ -50,15 +50,6 @@ and a program that imports the library is linked with the runtime's
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/text.sld)
 
-## `(snail shell utf8)`
-
-`string->utf8`, and `utf8->string`, which answers a `Utf8-Error` with the
-offset of the first ill-formed sequence rather than replacing it, as a
-fatal `TextDecoder` does; a byte order mark stays text. Bytes become text
-only when they are UTF-8, so a `String` is always well formed.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/utf8.sld)
-
 ## `(snail shell json)`
 
 The `Json` value, with integer numbers apart from others and objects as

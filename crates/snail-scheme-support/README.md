@@ -12,7 +12,7 @@ roots.
 
 Core runtime services are written in Rust, using crates.io's libraries,
 and reached from `snail-scheme` through `extern`s: a string crosses as
-staged scalars, and text comes back as a reply read a scalar at a time.
+its staged UTF-8, and text comes back as a reply read a byte at a time.
 Results such as a reply or real-number text are scratch owned by the
 runtime instance, with no handle and no part in cleanup, because the
 private `snail-scheme` wrappers read them before returning and no user code

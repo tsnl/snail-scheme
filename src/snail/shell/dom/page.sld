@@ -14,7 +14,6 @@
    (snail core base)
    (only (snail core io) Host)
    (prefix (snail runtime browser dom) host-)
-   (snail shell utf8)
    (snail shell task)
    (snail shell page)
    (snail shell dom))

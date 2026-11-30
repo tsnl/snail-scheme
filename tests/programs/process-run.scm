@@ -1,7 +1,6 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell utf8)
  (snail shell process))
 
 ;; `run` takes a command to its end, with no task to wait in: the input goes

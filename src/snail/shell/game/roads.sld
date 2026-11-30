@@ -7,7 +7,6 @@
    (snail core base)
    (only (snail shell math) sin)
    (snail shell little-endian)
-   (only (snail shell utf8) utf8->string)
    (snail shell game physics))
   (begin
     (record Roads

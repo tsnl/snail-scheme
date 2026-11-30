@@ -30,7 +30,7 @@
     (extern upcase "snail.core.support" "snail:text/upcase" (Fn String → I32))
     (extern downcase "snail.core.support" "snail:text/downcase" (Fn String → I32))
     (extern foldcase "snail.core.support" "snail:text/foldcase" (Fn String → I32))
-    (extern reply-character "snail.core.support" "snail:io/reply-character" (Fn I32 → Char))
+    (extern reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8))
 
     ;; ---- Properties ----
 
@@ -67,7 +67,7 @@
 
     ;; Full case mapping, which may expand one scalar into several, as "ß"
     ;; into "SS"; folded strings compare equal ignoring case. The runtime
-    ;; answers a mapping's length and holds its scalars until the next.
+    ;; answers a mapping's length and holds its UTF-8 until the next.
 
     (define (string-upcase (text String)) (→ String)
       (reply (upcase text)))
@@ -79,6 +79,9 @@
       (reply (foldcase text)))
 
     (define (reply (count I32)) (→ String)
-      (string-generate (i32->i64 count) (lambda (index) (reply-character (i64->i32 index)))))
+      (match (utf8->string (array-generate (i32->i64 count)
+                                           (lambda (index) (reply-byte (i64->i32 index)))))
+        ((Ok text) text)
+        ((Err _) (panic "the runtime's text is not UTF-8"))))
 
     ))

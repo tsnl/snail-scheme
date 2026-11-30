@@ -41,9 +41,10 @@
       (In-Datum ((depth I64) (mode Mode))))
 
     ;; A line, the mode it starts in, its tokens, and the offset just past
-    ;; its last token, where its code ends before any comment.
+    ;; its last token, where its code ends before any comment. A line is
+    ;; lexed as its scalars, so its offsets and columns count them.
     (record Line
-      ((text String)
+      ((text (Array Char))
        (mode Mode)
        (tokens (List Token))
        (end I64)))
@@ -60,12 +61,13 @@
 
     ;; A final newline leaves a final empty line.
 
-    (define (split-lines (text String)) (→ (List String))
-      (let loop ((index (- (string-length text) 1)) (end (string-length text)) (out (Nil)))
-        (cond ((< index 0) (Cons (substring text 0 end) out))
-              ((= (string-ref text index) #\newline)
-               (loop (- index 1) index (Cons (substring text (+ index 1) end) out)))
-              (else (loop (- index 1) end out)))))
+    (define (split-lines (text String)) (→ (List (Array Char)))
+      (let* ((chars (string->utf32-array text)) (length (array-length chars)))
+        (let loop ((index (- length 1)) (end length) (out (Nil)))
+          (cond ((< index 0) (Cons (subarray chars 0 end) out))
+                ((= (array-ref chars index) #\newline)
+                 (loop (- index 1) index (Cons (subarray chars (+ index 1) end) out)))
+                (else (loop (- index 1) end out))))))
 
     ;; One step of lexing: the offset after what it read, the mode after
     ;; it, and the token it made, if any.
@@ -76,9 +78,9 @@
 
     ;; A line that starts in `mode`, and the mode the next line starts in.
 
-    (define (lex-line (line String) (mode Mode)) (→ (Pair Line Mode))
+    (define (lex-line (line (Array Char)) (mode Mode)) (→ (Pair Line Mode))
       (let loop ((offset 0) (state mode) (tokens (Nil)) (end 0))
-        (if (>= offset (string-length line))
+        (if (>= offset (array-length line))
             (new Pair
               (first (new Line (text line) (mode mode) (tokens (reverse tokens)) (end end)))
               (second state))
@@ -92,17 +94,17 @@
                 ((None)
                  (loop (● step next) (● step mode) tokens end)))))))
 
-    (define (lex-step (line String) (offset I64) (mode Mode)) (→ Step)
+    (define (lex-step (line (Array Char)) (offset I64) (mode Mode)) (→ Step)
       (match mode
         ((Code) (lex-code line offset))
         ((In-Quoted delimiter) (lex-quoted line offset delimiter))
         ((In-Comment depth) (lex-comment line offset depth))
         ((In-Datum depth mode) (lex-datum line offset depth mode))))
 
-    (define (lex-code (line String) (offset I64)) (→ Step)
-      (let ((c (string-ref line offset)) (after (+ offset 1)))
+    (define (lex-code (line (Array Char)) (offset I64)) (→ Step)
+      (let ((c (array-ref line offset)) (after (+ offset 1)))
         (cond ((char-whitespace? c) (new Step (next after) (mode (Code)) (token (None))))
-              ((= c #\;) (new Step (next (string-length line)) (mode (Code)) (token (None))))
+              ((= c #\;) (new Step (next (array-length line)) (mode (Code)) (token (None))))
               ((or (= c #\() (= c #\[)) (code-token after (Open offset (spaced? line after))))
               ((or (= c #\)) (= c #\])) (code-token after (Close offset)))
               ((or (= c #\") (= c #\|))
@@ -119,22 +121,22 @@
     ;; next datum; `#\` starts a character,
     ;; whatever character follows it.
 
-    (define (lex-hash (line String) (offset I64)) (→ Step)
+    (define (lex-hash (line (Array Char)) (offset I64)) (→ Step)
       (let ((after (+ offset 1)))
         (cond ((at? line after "(") (code-token after (Prefix offset)))
               ((at? line after "u8(") (code-token (+ after 2) (Prefix offset)))
               ((at? line after "|") (lex-comment line (+ after 1) 1))
               ((at? line after ";")
                (new Step (next (+ after 1)) (mode (In-Datum 0 (Code))) (token (None))))
-              ((at? line after "\\") (lex-atom line offset (min (+ after 2) (string-length line))))
+              ((at? line after "\\") (lex-atom line offset (min (+ after 2) (array-length line))))
               (else (lex-atom line offset after)))))
 
-    (define (lex-atom (line String) (start I64) (from I64)) (→ Step)
+    (define (lex-atom (line (Array Char)) (start I64) (from I64)) (→ Step)
       (let ((end (atom-end line from)))
-        (code-token end (Atom start (substring line start end)))))
+        (code-token end (Atom start (utf32-array->string (subarray line start end))))))
 
-    (define (atom-end (line String) (offset I64)) (→ I64)
-      (if (or (>= offset (string-length line)) (delimiter? (string-ref line offset)))
+    (define (atom-end (line (Array Char)) (offset I64)) (→ I64)
+      (if (or (>= offset (array-length line)) (delimiter? (array-ref line offset)))
           offset
           (atom-end line (+ offset 1))))
 
@@ -144,12 +146,12 @@
     ;; Strings and |quoted identifiers| preserve their contents, including
     ;; escapes and newlines. Only their opening delimiter makes a token.
 
-    (define (lex-quoted (line String) (offset I64) (delimiter Char)) (→ Step)
-      (cond ((>= offset (string-length line))
+    (define (lex-quoted (line (Array Char)) (offset I64) (delimiter Char)) (→ Step)
+      (cond ((>= offset (array-length line))
              (new Step (next offset) (mode (In-Quoted delimiter)) (token (None))))
-            ((= (string-ref line offset) #\\)
-             (lex-quoted line (min (+ offset 2) (string-length line)) delimiter))
-            ((= (string-ref line offset) delimiter)
+            ((= (array-ref line offset) #\\)
+             (lex-quoted line (min (+ offset 2) (array-length line)) delimiter))
+            ((= (array-ref line offset) delimiter)
              (new Step (next (+ offset 1)) (mode (Code)) (token (None))))
             (else (lex-quoted line (+ offset 1) delimiter))))
 
@@ -157,7 +159,7 @@
     ;; waits only for quoted text to close. Positive depths count open lists.
     ;; Prefixes wait for their datum, while nested comments stay in `mode`.
 
-    (define (lex-datum (line String) (offset I64) (depth I64) (mode Mode)) (→ Step)
+    (define (lex-datum (line (Array Char)) (offset I64) (depth I64) (mode Mode)) (→ Step)
       (let* ((step (lex-step line offset mode))
              (next-depth (match (● step token)
                            ((Some (Open _ _)) (+ depth 1))
@@ -174,8 +176,8 @@
 
     ;; Inside a block comment, which nests.
 
-    (define (lex-comment (line String) (offset I64) (depth I64)) (→ Step)
-      (cond ((>= offset (string-length line))
+    (define (lex-comment (line (Array Char)) (offset I64) (depth I64)) (→ Step)
+      (cond ((>= offset (array-length line))
              (new Step (next offset) (mode (In-Comment depth)) (token (None))))
             ((at? line offset "|#")
              (if (= depth 1)
@@ -184,12 +186,14 @@
             ((at? line offset "#|") (lex-comment line (+ offset 2) (+ depth 1)))
             (else (lex-comment line (+ offset 1) depth))))
 
-    (define (spaced? (line String) (offset I64)) (→ Bool)
-      (and (< offset (string-length line)) (member? (string-ref line offset) (list #\space #\tab))))
+    (define (spaced? (line (Array Char)) (offset I64)) (→ Bool)
+      (and (< offset (array-length line)) (member? (array-ref line offset) (list #\space #\tab))))
 
-    (define (at? (line String) (offset I64) (text String)) (→ Bool)
-      (and (<= (+ offset (string-length text)) (string-length line))
-           (string=? (substring line offset (+ offset (string-length text))) text)))
+    (define (at? (line (Array Char)) (offset I64) (text String)) (→ Bool)
+      (let ((chars (string->utf32-array text)))
+        (and (<= (+ offset (array-length chars)) (array-length line))
+             (every? (lambda (i) (= (array-ref line (+ offset i)) (array-ref chars i)))
+                     (iota (array-length chars))))))
 
     ;; ---- Open lists ----
 
@@ -336,19 +340,18 @@
              (match (known-rule name)
                ((Some rule) rule)
                ((None)
-                (if (and (> (string-length name) 3) (def-prefix? name)) (Definition) (Call)))))))
+                (if (def-prefix? name) (Definition) (Call)))))))
 
     (define (binding-name? (name String) (base String)) (→ Bool)
-      (let* ((suffix (string-append "-" base))
-             (start (- (string-length name) (string-length suffix))))
-        (or (string=? name base)
-            (and (>= start 0) (string=? (substring name start (string-length name)) suffix)))))
+      (or (string=? name base) (string-suffix? (string-append "-" base) name)))
+
+    ;; A name of more than three scalars that begins with "def" in any case.
 
     (define (def-prefix? (name String)) (→ Bool)
-      (every? (lambda (pair) (member? (string-ref name (● pair first)) (● pair second)))
-              (list (new Pair (first 0) (second (list #\d #\D)))
-                    (new Pair (first 1) (second (list #\e #\E)))
-                    (new Pair (first 2) (second (list #\f #\F))))))
+      (match (string->list name)
+        ((Cons d (Cons e (Cons f (Cons _ _))))
+         (and (member? d (list #\d #\D)) (member? e (list #\e #\E)) (member? f (list #\f #\F))))
+        (_ #f)))
 
     ;; ---- Indentation ----
 
@@ -411,7 +414,10 @@
     (define (names-loop? (elements Elements)) (→ Bool)
       (match elements
         ((Elements head (Some (Element (Named name) _ line _)) _ _)
-         (and (= line (● head line)) (member? (string-ref name 0) loop-name-starts)))
+         (and (= line (● head line))
+              (match (string->list name)
+                ((Cons first _) (member? first loop-name-starts))
+                ((Nil) #f))))
         (_ #f)))
 
     (define loop-name-starts (→ (List Char))
@@ -429,7 +435,7 @@
           ((Cons line rest)
            (match (if (and (<= first index) (<= index last))
                       (reindent line frames)
-                      (new Pair (first (● line text)) (second 0)))
+                      (new Pair (first (utf32-array->string (● line text))) (second 0)))
              ((Pair indented shift)
               (loop rest
                     (+ index 1)
@@ -442,21 +448,22 @@
     ;; starts with three semicolons, stays as it is.
 
     (define (reindent (line Line) (frames (List Frame))) (→ (Pair String I64))
-      (let* ((text (● line text))
-             (start (indentation text))
-             (rest (substring text start (string-length text))))
+      (let* ((chars (● line text))
+             (text (utf32-array->string chars))
+             (start (indentation chars))
+             (rest (utf32-array->string (subarray chars start (array-length chars)))))
         (cond ((not (code-mode? (● line mode))) (new Pair (first text) (second 0)))
               ((string=? rest "") (new Pair (first "") (second 0)))
-              ((at? rest 0 ";;;") (new Pair (first text) (second 0)))
+              ((string-prefix? ";;;" rest) (new Pair (first text) (second 0)))
               (else (let ((column (stack-indent frames)))
                       (new Pair
                         (first (string-append (make-string column #\space) rest))
                         (second (- column start))))))))
 
-    (define (indentation (text String)) (→ I64)
+    (define (indentation (text (Array Char))) (→ I64)
       (let loop ((index 0))
         (if
-         (and (< index (string-length text)) (member? (string-ref text index) (list #\space #\tab)))
+         (and (< index (array-length text)) (member? (array-ref text index) (list #\space #\tab)))
          (loop (+ index 1))
          index)))
 
@@ -528,7 +535,7 @@
     ;; A character is not a name.
 
     (define (atom-head (text String)) (→ Head)
-      (if (at? text 0 "#\\") (Other) (Named text)))
+      (if (string-prefix? "#\\" text) (Other) (Named text)))
 
     ;; An expression starts at `column`, or at the prefix before it, as an
     ;; element of the innermost list.
@@ -729,18 +736,19 @@
              (Nil)))
         ((Nil) (Nil))))
 
-    (define (split-line (text String) (offsets (List I64))) (→ (List String))
+    (define (split-line (text (Array Char)) (offsets (List I64))) (→ (List String))
       (let loop ((start 0) (offsets offsets) (out (Nil)))
         (match offsets
           ((Cons offset rest)
-           (loop offset rest (Cons (trim-right (substring text start offset)) out)))
-          ((Nil) (reverse (Cons (substring text start (string-length text)) out))))))
+           (loop offset rest (Cons (trim-right (subarray text start offset)) out)))
+          ((Nil)
+           (reverse (Cons (utf32-array->string (subarray text start (array-length text))) out))))))
 
-    (define (trim-right (text String)) (→ String)
-      (let loop ((end (string-length text)))
-        (if (and (> end 0) (member? (string-ref text (- end 1)) (list #\space #\tab)))
+    (define (trim-right (text (Array Char))) (→ String)
+      (let loop ((end (array-length text)))
+        (if (and (> end 0) (member? (array-ref text (- end 1)) (list #\space #\tab)))
             (loop (- end 1))
-            (substring text 0 end))))
+            (utf32-array->string (subarray text 0 end)))))
 
     ;; ---- Long lines ----
 
@@ -827,7 +835,7 @@
 
     ;; The line being broken, where its code starts and ends, and the width.
     (record Extent
-      ((text String)
+      ((text (Array Char))
        (first I64)
        (end I64)
        (width I64)))
@@ -837,7 +845,7 @@
 
     (define (breakable? (extent Extent) (start I64)) (→ Bool)
       (and (not (= start (● extent first)))
-           (member? (string-ref (● extent text) (- start 1))
+           (member? (array-ref (● extent text) (- start 1))
                     (list #\space #\tab))))
 
     ;; The scan of a line for breaks: the lists open, as indentation and as
@@ -1134,7 +1142,7 @@
       (→ (List I64))
       (match (● line tokens)
         ((Cons token _)
-         (let ((extent (new Extent (text text)
+         (let ((extent (new Extent (text (string->utf32-array text))
                             (first (+ (token-offset token) shift))
                             (end (+ (● line end) shift))
                             (width width))))
@@ -1161,14 +1169,15 @@
                           (scan-line frames (● line tokens) shift index)
                           (Cons indented out))
                     (loop
-                     (append (map code-line (split-line indented breaks)) rest)
+                     (append (map code-line (split-line (string->utf32-array indented) breaks))
+                             rest)
                      index
                      frames
                      out))))))
           ((Nil) (string-join (reverse out) "\n")))))
 
     (define (code-line (text String)) (→ Line)
-      (● (lex-line text (Code)) first))
+      (● (lex-line (string->utf32-array text) (Code)) first))
 
     ;; ---- Formatting ----
 

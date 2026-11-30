@@ -40,22 +40,22 @@
     (define (hex4 (code I32)) (→ String)
       (string-generate 4
                        (lambda (index)
-                         (string-ref "0123456789abcdef"
-                                     (i32->i64 (i32-and (i32-shift-right/logical code
-                                                                                 (i64->i32 (* 4
-                                                                                              (- 3
-                                                                                                 index))))
-                                                        15))))))
+                         (hex-digit (i32->i64 (i32-and (i32-shift-right/logical
+                                                        code
+                                                        (i64->i32 (* 4 (- 3 index))))
+                                                       15))))))
+
+    (define (hex-digit (value I64)) (→ Char)
+      (integer->char (if (< value 10) (+ value 48) (+ value 87))))
 
     ;; `JSON.stringify`'s escapes: the quote and the backslash, the five
     ;; controls with short forms, and every other control as \u and four
-    ;; lowercase hex digits. A surrogate escapes the same way: a `snail-scheme`
-    ;; String holds scalars, so a surrogate Char, which only `i32->char`
-    ;; makes, is always alone, and JavaScript escapes a lone surrogate.
-    ;; Everything else, DEL, U+2028 and U+2029 among it, is written as it is.
+    ;; lowercase hex digits. A String is UTF-8, which encodes no surrogate,
+    ;; so every escape is of an ASCII byte. Everything else, DEL, U+2028
+    ;; and U+2029 among it, is written as it is.
 
-    (define (escape (char Char)) (→ (Option String))
-      (let ((code (char->i32 char)))
+    (define (escape (byte U8)) (→ (Option String))
+      (let ((code (u8->i32 byte)))
         (cond ((= code 34) (Some "\\\""))
               ((= code 92) (Some "\\\\"))
               ((= code 8) (Some "\\b"))
@@ -63,23 +63,24 @@
               ((= code 10) (Some "\\n"))
               ((= code 12) (Some "\\f"))
               ((= code 13) (Some "\\r"))
-              ((or (< code 32) (and (>= code 55296) (<= code 57343)))
-               (Some (string-append "\\u" (hex4 code))))
+              ((< code 32) (Some (string-append "\\u" (hex4 code))))
               (else (None)))))
 
-    ;; Each run of characters between escapes is copied as one substring,
-    ;; so a long text with few escapes, a file's contents, is a few pieces.
+    ;; Each run of bytes between escapes is copied as one substring, so a
+    ;; long text with few escapes, a file's contents, is a few pieces. An
+    ;; escaped byte is ASCII, so the runs begin and end on scalars.
 
     (define (string-pieces (text String) (pieces (List String))) (→ (List String))
-      (let loop ((start 0) (index 0) (pieces (Cons "\"" pieces)))
-        (if (= index (string-length text))
-            (Cons "\"" (Cons (substring text start index) pieces))
-            (match (escape (string-ref text index))
-              ((None) (loop start (+ index 1) pieces))
-              ((Some escaped)
-               (loop (+ index 1)
-                     (+ index 1)
-                     (Cons escaped (Cons (substring text start index) pieces))))))))
+      (let ((bytes (string->utf8 text)))
+        (let loop ((start 0) (index 0) (pieces (Cons "\"" pieces)))
+          (if (= index (array-length bytes))
+              (Cons "\"" (Cons (substring text start index) pieces))
+              (match (escape (array-ref bytes index))
+                ((None) (loop start (+ index 1) pieces))
+                ((Some escaped)
+                 (loop (+ index 1)
+                       (+ index 1)
+                       (Cons escaped (Cons (substring text start index) pieces)))))))))
 
     ;; ---- Writing ----
 

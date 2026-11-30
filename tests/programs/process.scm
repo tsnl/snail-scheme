@@ -2,7 +2,6 @@
  (snail core base)
  (snail core io)
  (only (snail shell task) dispatch)
- (snail shell utf8)
  (snail shell process))
 
 (define (require (result (Result T Process-Error))) (→ T) (∀ (T))

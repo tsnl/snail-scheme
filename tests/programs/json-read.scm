@@ -1,8 +1,9 @@
 ;; JSON text read back. What the writer writes reads back as it was, so
 ;; each value is written again unchanged; whitespace and every escape read
 ;; as JavaScript's JSON.parse reads them, and the expected output of the
-;; valid texts was checked against JSON.stringify(JSON.parse(text)). Text
-;; that is not one JSON value reads as nothing.
+;; valid texts was checked against JSON.stringify(JSON.parse(text)), but
+;; for a lone surrogate, which a String, being UTF-8, holds as U+FFFD.
+;; Text that is not one JSON value reads as nothing.
 (import
  (snail core base)
  (snail core io)

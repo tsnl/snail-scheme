@@ -21,8 +21,8 @@
   (declare (to-hex (value T)) (→ String)))
 
 (define (channel-hex (value I64)) (→ String)
-  (let ((digits "0123456789abcdef"))
-    (string (string-ref digits (quotient value 16)) (string-ref digits (remainder value 16)))))
+  (let ((digits (string->utf32-array "0123456789abcdef")))
+    (string (array-ref digits (quotient value 16)) (array-ref digits (remainder value 16)))))
 
 (instance (To-Hex Primary-Color)
   (define (to-hex (color Primary-Color)) (→ String)

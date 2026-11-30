@@ -17,8 +17,7 @@
    encode-stream-head
    header-values)
   (import
-   (snail core base)
-   (snail shell utf8))
+   (snail core base))
   (begin
 
     ;; ---- Public values ----
@@ -78,10 +77,10 @@
                    (string->list text))))
 
     (define (lower-ascii (text String)) (→ String)
-      (string-generate (string-length text)
-                       (lambda (index)
-                         (let ((code (char->integer (string-ref text index))))
-                           (integer->char (if (and (>= code 65) (<= code 90)) (+ code 32) code))))))
+      (list->string (map (lambda (char)
+                           (let ((code (char->integer char)))
+                             (integer->char (if (and (>= code 65) (<= code 90)) (+ code 32) code))))
+                         (string->list text))))
 
     (define (field-value? (text String)) (→ Bool)
       (every? (lambda (char)
@@ -92,13 +91,12 @@
     (define (ows? (char Char)) (→ Bool) (or (= char #\space) (= char #\tab)))
 
     (define (trim-ows (text String)) (→ String)
-      (let start ((first 0))
-        (if (and (< first (string-length text)) (ows? (string-ref text first)))
-            (start (+ first 1))
-            (let end ((last (string-length text)))
-              (if (and (> last first) (ows? (string-ref text (- last 1))))
-                  (end (- last 1))
-                  (substring text first last))))))
+      (list->string (reverse (drop-ows (reverse (drop-ows (string->list text)))))))
+
+    (define (drop-ows (chars (List Char))) (→ (List Char))
+      (match chars
+        ((Cons char rest) (if (ows? char) (drop-ows rest) chars))
+        ((Nil) chars)))
 
     ;; Inspect only the bounded head prefix. Binary body bytes after the empty
     ;; line are not syntax, and even a large supplied body cannot enlarge it.
@@ -144,15 +142,17 @@
       (or (letter? char) (digit? char) (contains-char? "-._~!$&'()*+,;=:@/?" char)))
 
     (define (target? (text String)) (→ Bool)
-      (let loop ((index 0))
-        (if (= index (string-length text))
-            #t
-            (let ((char (string-ref text index)))
-              (cond ((= char #\%)
-                     (and (< (+ index 2) (string-length text)) (hex? (string-ref text (+ index 1)))
-                          (hex? (string-ref text (+ index 2))) (loop (+ index 3))))
-                    ((uri-char? char) (loop (+ index 1)))
-                    (else #f))))))
+      (let ((chars (string->utf32-array text)))
+        (let loop ((index 0))
+          (if (= index (array-length chars))
+              #t
+              (let ((char (array-ref chars index)))
+                (cond ((= char #\%)
+                       (and (< (+ index 2) (array-length chars))
+                            (hex? (array-ref chars (+ index 1)))
+                            (hex? (array-ref chars (+ index 2))) (loop (+ index 3))))
+                      ((uri-char? char) (loop (+ index 1)))
+                      (else #f)))))))
 
     (define (request-line (line String)) (→ (Result (Pair String String) Http-Error))
       (match (string-index line #\space)
@@ -171,13 +171,14 @@
       (→ (Result (Pair String String) Http-Error))
       (cond ((or (not (token? method)) (= (string-length target) 0))
              (Err (Malformed "method or target")))
-            ((not (and (= (string-length version) 8) (string=? (substring version 0 5) "HTTP/")
-                       (digit? (string-ref version 5))
-                       (= (string-ref version 6) #\.)
-                       (digit? (string-ref version 7))))
+            ((not (let ((chars (string->utf32-array version)))
+                    (and (= (array-length chars) 8) (string-prefix? "HTTP/" version)
+                         (digit? (array-ref chars 5))
+                         (= (array-ref chars 6) #\.)
+                         (digit? (array-ref chars 7)))))
              (Err (Malformed "HTTP version")))
             ((not (string=? version "HTTP/1.1")) (Err (Unsupported "HTTP version")))
-            ((or (string=? method "CONNECT") (not (= (string-ref target 0) #\/)))
+            ((or (string=? method "CONNECT") (not (string-prefix? "/" target)))
              (Err (Unsupported "request target form")))
             ((not (target? target)) (Err (Malformed "request target")))
             (else (Ok (new Pair (first method) (second target))))))
@@ -210,13 +211,13 @@
     (define (decimal (text String) (maximum I64) (excessive Http-Error)) (→ (Result I64 Http-Error))
       (if (= (string-length text) 0)
           (Err (Malformed "empty decimal"))
-          (let loop ((index 0) (value 0))
-            (cond ((= index (string-length text)) (Ok value))
-                  ((not (digit? (string-ref text index))) (Err (Malformed "invalid decimal")))
-                  ((> value (quotient (- maximum (digit-value (string-ref text index))) 10))
-                   (Err excessive))
-                  (else
-                   (loop (+ index 1) (+ (* value 10) (digit-value (string-ref text index)))))))))
+          (let loop ((digits (string->list text)) (value 0))
+            (match digits
+              ((Nil) (Ok value))
+              ((Cons digit rest)
+               (cond ((not (digit? digit)) (Err (Malformed "invalid decimal")))
+                     ((> value (quotient (- maximum (digit-value digit)) 10)) (Err excessive))
+                     (else (loop rest (+ (* value 10) (digit-value digit))))))))))
 
     (define (host-name? (name String)) (→ Bool)
       (and (> (string-length name) 0)
@@ -224,7 +225,7 @@
                    (string->list name))))
 
     (define (host-value (text String)) (→ (Result Unit Http-Error))
-      (if (and (> (string-length text) 0) (= (string-ref text 0) #\[))
+      (if (string-prefix? "[" text)
           (Err (Unsupported "IPv6 Host literal"))
           (match (string-index text #\:)
             ((None) (if (host-name? text) (Ok (unit)) (Err (Malformed "Host name"))))
@@ -294,11 +295,10 @@
     ;; Every piece between separators, empty ones included.
 
     (define (split-on (text String) (separator Char)) (→ (List String))
-      (let loop ((start 0) (index 0) (pieces (Nil)))
-        (cond ((= index (string-length text)) (reverse (Cons (substring text start index) pieces)))
-              ((= (string-ref text index) separator)
-               (loop (+ index 1) (+ index 1) (Cons (substring text start index) pieces)))
-              (else (loop start (+ index 1) pieces)))))
+      (match (string-index text separator)
+        ((Some at) (Cons (substring text 0 at)
+                         (split-on (substring text (+ at 1) (string-length text)) separator)))
+        ((None) (list text))))
 
     (define (hex-value (char Char)) (→ I32)
       (let ((code (char->i32 char)))
@@ -308,12 +308,12 @@
 
     ;; The byte that the `%` at `index` escapes, if two hex digits follow it.
 
-    (define (escaped-byte (text String) (index I64)) (→ (Option U8))
-      (if (and (< (+ index 2) (string-length text))
-               (hex? (string-ref text (+ index 1)))
-               (hex? (string-ref text (+ index 2))))
-          (Some (i32->u8 (+ (* 16 (hex-value (string-ref text (+ index 1))))
-                            (hex-value (string-ref text (+ index 2))))))
+    (define (escaped-byte (chars (Array Char)) (index I64)) (→ (Option U8))
+      (if (and (< (+ index 2) (array-length chars))
+               (hex? (array-ref chars (+ index 1)))
+               (hex? (array-ref chars (+ index 2))))
+          (Some (i32->u8 (+ (* 16 (hex-value (array-ref chars (+ index 1))))
+                            (hex-value (array-ref chars (+ index 2))))))
           (None)))
 
     ;; Strict percent-decoding: each `%` begins two hex digits, every other
@@ -322,18 +322,19 @@
     ;; still a plus.
 
     (define (percent-decode (text String) (form Bool)) (→ (Result String Http-Error))
-      (let loop ((index 0) (bytes (Nil)))
-        (if (= index (string-length text))
-            (match (utf8->string (list->array (reverse bytes)))
-              ((Ok decoded) (Ok decoded))
-              ((Err _) (Err (Malformed "request target is not UTF-8"))))
-            (let ((char (string-ref text index)))
-              (cond ((= char #\%) (match (escaped-byte text index)
-                                    ((Some byte) (loop (+ index 3) (Cons byte bytes)))
-                                    ((None) (Err (Malformed "percent escape")))))
-                    ((not (uri-char? char)) (Err (Malformed "request target")))
-                    ((and form (= char #\+)) (loop (+ index 1) (Cons (i32->u8 32) bytes)))
-                    (else (loop (+ index 1) (Cons (i32->u8 (char->i32 char)) bytes))))))))
+      (let ((chars (string->utf32-array text)))
+        (let loop ((index 0) (bytes (Nil)))
+          (if (= index (array-length chars))
+              (match (utf8->string (list->array (reverse bytes)))
+                ((Ok decoded) (Ok decoded))
+                ((Err _) (Err (Malformed "request target is not UTF-8"))))
+              (let ((char (array-ref chars index)))
+                (cond ((= char #\%) (match (escaped-byte chars index)
+                                      ((Some byte) (loop (+ index 3) (Cons byte bytes)))
+                                      ((None) (Err (Malformed "percent escape")))))
+                      ((not (uri-char? char)) (Err (Malformed "request target")))
+                      ((and form (= char #\+)) (loop (+ index 1) (Cons (i32->u8 32) bytes)))
+                      (else (loop (+ index 1) (Cons (i32->u8 (char->i32 char)) bytes)))))))))
 
     ;; The URL standard's path rules, which `new URL` applies: after
     ;; decoding, so that `%2e%2e` is one too, `..` removes the segment before
@@ -384,7 +385,7 @@
     ;; with no `/` first is not origin-form, as the head parser decides too.
 
     (define (parse-target (text String)) (→ (Result Target Http-Error))
-      (if (or (= (string-length text) 0) (not (= (string-ref text 0) #\/)))
+      (if (not (string-prefix? "/" text))
           (Err (Unsupported "request target form"))
           (let* ((length (string-length text))
                  (end (match (string-index text #\?) ((Some index) index) ((None) length))))
@@ -443,8 +444,7 @@
         ((Err error) (Err error))
         ((Ok fields)
          (let ((head (string-concatenate (Cons prefix (append fields (list "\r\n"))))))
-           (Ok (array-generate (string-length head)
-                               (lambda (index) (i32->u8 (char->i32 (string-ref head index))))))))))
+           (Ok (string->utf8 head))))))
 
     (define (encode-response (method String) (status I32) (headers (List Header)) (bytes Bytes))
       (→ (Result Response-Parts Http-Error))

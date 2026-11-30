@@ -446,13 +446,11 @@
     ;; `path` in the directory holding `file`, unless it is absolute.
 
     (define (beside (file String) (path String)) (→ String)
-      (if (and (> (string-length path) 0) (char=? (string-ref path 0) #\/))
+      (if (string-prefix? "/" path)
           path
-          (let loop ((end (string-length file)))
-            (cond ((= end 0) path)
-                  ((char=? (string-ref file (- end 1)) #\/)
-                   (string-append (substring file 0 end) path))
-                  (else (loop (- end 1)))))))
+          (match (string-index-right file #\/)
+            ((Some at) (string-append (substring file 0 (+ at 1)) path))
+            ((None) path))))
 
     ;; ---- Linked files ----
 
@@ -513,7 +511,7 @@
     ;; name, or that names nothing, is refused.
 
     (define (linked-path (path String) (loc Loc)) (→ String)
-      (let* ((absolute? (and (> (string-length path) 0) (char=? (string-ref path 0) #\/)))
+      (let* ((absolute? (string-prefix? "/" path))
              (names (canonical-names (path-names (if absolute?
                                                      (substring path 1 (string-length path))
                                                      path))

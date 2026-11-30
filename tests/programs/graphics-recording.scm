@@ -21,12 +21,13 @@
     (string-concatenate (reverse (● w lines)))))
 
 (define (source (text String) (cursor Cursor)) (→ Input-Port)
-  (new Input-Port (read-char (lambda ()
-                               (let ((i (● cursor at)))
-                                 (if (= i (string-length text)) (None)
-                                     (begin
-                                       (set! (● cursor at) (+ i 1))
-                                       (Some (string-ref text i)))))))))
+  (let ((chars (string->utf32-array text)))
+    (new Input-Port (read-char (lambda ()
+                                 (let ((i (● cursor at)))
+                                   (if (= i (array-length chars)) (None)
+                                       (begin
+                                         (set! (● cursor at) (+ i 1))
+                                         (Some (array-ref chars i))))))))))
 
 (define (main (out Output-Port)) (→ Unit)
   (let* ((text (recorded)) (cursor (new Cursor (at 0))) (in (source text cursor))

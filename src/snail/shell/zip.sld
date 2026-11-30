@@ -27,7 +27,6 @@
    crc32)
   (import
    (snail core base)
-   (only (snail shell utf8) utf8->string)
    (snail shell inflate))
   (begin
 

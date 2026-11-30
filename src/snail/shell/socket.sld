@@ -50,15 +50,16 @@
     ;; zero, as Node's isIPv4 reads an address.
 
     (define (ipv4-address (text String)) (→ (Option I64))
-      (let loop ((index 0) (dots 0) (digits 0) (octet 0) (address 0))
-        (if (= index (string-length text))
-            (if (and (= dots 3) (> digits 0)) (Some (+ (* address 256) octet)) (None))
-            (let* ((char (string-ref text index)) (next (+ (* octet 10) (digit-value char))))
-              (cond ((and (char=? char #\.) (> digits 0) (< dots 3))
-                     (loop (+ index 1) (+ dots 1) 0 0 (+ (* address 256) octet)))
-                    ((and (char-numeric? char) (not (and (= digits 1) (= octet 0))) (<= next 255))
-                     (loop (+ index 1) dots (+ digits 1) next address))
-                    (else (None)))))))
+      (let loop ((chars (string->list text)) (dots 0) (digits 0) (octet 0) (address 0))
+        (match chars
+          ((Nil) (if (and (= dots 3) (> digits 0)) (Some (+ (* address 256) octet)) (None)))
+          ((Cons char rest)
+           (let ((next (+ (* octet 10) (digit-value char))))
+             (cond ((and (char=? char #\.) (> digits 0) (< dots 3))
+                    (loop rest (+ dots 1) 0 0 (+ (* address 256) octet)))
+                   ((and (char-numeric? char) (not (and (= digits 1) (= octet 0))) (<= next 255))
+                    (loop rest dots (+ digits 1) next address))
+                   (else (None))))))))
 
     ;; The address as dotted text.
 

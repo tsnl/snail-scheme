@@ -51,7 +51,7 @@
   (expect-text (first-line (● (in c a "build") stdout))
                (string-append (● a app) "/build/tools/main")
                "the output lies under the declaring workspace")
-  (expect (starts-with? (● (in c a "wat") stdout) "(module") "wat prints the module")
+  (expect (string-prefix? "(module" (● (in c a "wat") stdout)) "wat prints the module")
   ;; A nearer declaration selects its own root. It may contain only scripts.
   (removed! c (string-append (● a nested) "/src"))
   (put! c (string-append (● a nested) "/" manifest) (extends-path ".."))

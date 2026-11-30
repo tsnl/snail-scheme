@@ -7,7 +7,6 @@
   (import
    (snail core base)
    (only (snail core io) Host Output-Port)
-   (snail shell utf8)
    (prefix (snail runtime browser files) host-)
    (snail shell files))
   (begin

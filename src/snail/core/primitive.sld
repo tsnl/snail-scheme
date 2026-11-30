@@ -35,14 +35,13 @@
    f64->f32
    f32->bits bits->f32 f64->bits bits->f64 bool->i32 i32->bool u8->i32 i32->u8 char->i32 i32->char
    string-length
-   string-ref
+   string-byte
    string-append
    substring
    string=?
    string-compare
-   make-string
-   string-generate
-   string->array array->string
+   string->utf8
+   trusted-utf8->string
    array-length array-ref array-append subarray make-array array-set array-generate
    constant-array-length constant-array-ref constant-array->array
    array array-set! array-copy array-copy!)
@@ -193,16 +192,22 @@
 
     ;; ---- Text ----
 
+    ;; A String is the UTF-8 encoding of its scalars, and every construction
+    ;; keeps it well formed. Its length and offsets count bytes; `substring`
+    ;; traps unless both its offsets begin scalars. Comparing bytes compares
+    ;; scalars, since UTF-8 keeps their order. `string-byte` reads one byte
+    ;; of the encoding, not a scalar. The conversions copy.
+    ;; `trusted-utf8->string` is the one that does not check: its caller
+    ;; proves the bytes are UTF-8, as (snail core base) does when it decodes
+    ;; or encodes them.
     (primitive string-length (Fn String → I64))
-    (primitive string-ref (Fn String I64 → Char))
+    (primitive string-byte (Fn String I64 → U8))
     (primitive string-append (Fn String String → String))
     (primitive substring (Fn String I64 I64 → String))
     (primitive string=? (Fn String String → Bool))
     (primitive string-compare (Fn String String → I32))
-    (primitive make-string (Fn I64 Char → String))
-    (primitive string-generate (Fn I64 (Fn I64 → Char) → String))
-    (primitive string->array (Fn String → (Array Char)))
-    (primitive array->string (Fn (Array Char) → String))
+    (primitive string->utf8 (Fn String → (Array U8)))
+    (primitive trusted-utf8->string (Fn (Array U8) → String))
 
     ;; ---- Arrays ----
 

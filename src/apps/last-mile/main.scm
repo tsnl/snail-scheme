@@ -232,7 +232,7 @@
       ((Ok catalog) (acquire-files store url catalog (lambda (s) (show-download! loading s)))))))
 
 (define (city-file (files (Table Bytes)) (path String)) (→ Bytes)
-  (let ((name (if (and (>= (string-length path) 2) (string=? (substring path 0 2) "./"))
+  (let ((name (if (string-prefix? "./" path)
                   (substring path 2 (string-length path)) path)))
     (match (table-ref files name)
       ((Some bytes) bytes)

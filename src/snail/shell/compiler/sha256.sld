@@ -27,12 +27,13 @@
     ;; digits each, one space after every word.
 
     (define (hex-words (text String)) (→ (Array I64))
-      (array-generate (quotient (string-length text) 9)
-                      (lambda (word)
-                        (fold-left (lambda (value digit)
-                                     (+ (* value 16)
-                                        (hex-value (string-ref text (+ (* word 9) digit)))))
-                                   0 (iota 8)))))
+      (let ((chars (string->utf32-array text)))
+        (array-generate (quotient (array-length chars) 9)
+                        (lambda (word)
+                          (fold-left (lambda (value digit)
+                                       (+ (* value 16)
+                                          (hex-value (array-ref chars (+ (* word 9) digit)))))
+                                     0 (iota 8))))))
 
     (define (hex-value (char Char)) (→ I64)
       (let ((code (char->integer char)))
@@ -214,10 +215,12 @@
       (string-generate (* 2 (array-length bytes))
                        (lambda (index)
                          (let ((byte (i32->i64 (u8->i32 (array-ref bytes (quotient index 2))))))
-                           (string-ref "0123456789abcdef"
-                                       (if (= (remainder index 2) 0)
-                                           (quotient byte 16)
-                                           (remainder byte 16)))))))
+                           (hex-digit (if (= (remainder index 2) 0)
+                                          (quotient byte 16)
+                                          (remainder byte 16)))))))
+
+    (define (hex-digit (value I64)) (→ Char)
+      (integer->char (if (< value 10) (+ value 48) (+ value 87))))
 
     )
 
@@ -257,7 +260,4 @@
                         "7ce100971f64e7001e8fe5a51973ecdfe1ced42befe7ee8d5fd6219506b5393c")))
 
       (define hex
-        (lambda (text) (bytes->hex
-                        (sha256 (list->array
-                                 (map (lambda (char) (i32->u8 (i64->i32 (char->integer char))))
-                                      (string->list text)))))))))))
+        (lambda (text) (bytes->hex (sha256 (string->utf8 text)))))))))

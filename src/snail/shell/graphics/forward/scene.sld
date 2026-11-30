@@ -294,11 +294,9 @@
 
     ;; Up to and with its last slash.
     (define (directory-of (url String)) (→ String)
-      (let ((chars (string->array url)))
-        (substring url 0 (fold-left (lambda (end index)
-                                      (if (char=? (array-ref chars index) #\/) (+ index 1) end))
-                                    0
-                                    (iota (array-length chars))))))
+      (match (string-index-right url #\/)
+        ((Some index) (substring url 0 (+ index 1)))
+        ((None) "")))
 
 
 

@@ -46,7 +46,7 @@ assert.equal(api.value(api.state(checkpoint)), 42n, 'a trap preserves the opaque
 assert.equal(api.binary(), 4);
 assert.equal(api.empty(), 0);
 assert.equal(api.updated(), 2);
-assert.deepEqual(seen, [['text', 1], ['bytes', 7, [0, 255, 128, 1]], ['bytes', 0, []], ['bytes', 9, [1, 2]]]);
+assert.deepEqual(seen, [['text', 2], ['bytes', 7, [0, 255, 128, 1]], ['bytes', 0, []], ['bytes', 9, [1, 2]]]);
 const result = api.managed();
 assert.equal(api['result-number'](result), 42);
 assert.equal(api['inspect-bytes'](api['result-bytes'](result)), 128);

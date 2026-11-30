@@ -352,18 +352,13 @@
 ;; The value the query gives `name`, from after `name=` up to the next
 ;; `&`, unescaped.
 (define (parameter (address String) (name String)) (→ (Option String))
-  (match (found address (string-append name "=") 0)
+  (match (string-search address (string-append name "=") 0)
     ((Some at)
      (let ((rest (substring address (+ at (+ 1 (string-length name))) (string-length address))))
        (Some (uri-path (match (string-index rest #\&)
                          ((Some end) (substring rest 0 end))
                          ((None) rest))))))
     ((None) (None))))
-
-(define (found (text String) (part String) (from I64)) (→ (Option I64))
-  (cond ((> (+ from (string-length part)) (string-length text)) (None))
-        ((string=? (substring text from (+ from (string-length part))) part) (Some from))
-        (else (found text part (+ from 1)))))
 
 ;; The files the query names, each at its address: `cloud` and `poses`.
 (define (query-files (address String)) (→ (List Chosen))

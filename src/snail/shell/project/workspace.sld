@@ -35,10 +35,9 @@
               (if (string=? root "") nearest (loop (directory-of root) nearest))))))
 
     (define (directory-of (path String)) (→ String)
-      (let loop ((index (- (string-length path) 1)))
-        (cond ((< index 0) "")
-              ((char=? (string-ref path index) #\/) (substring path 0 index))
-              (else (loop (- index 1))))))
+      (match (string-index-right path #\/)
+        ((Some index) (substring path 0 index))
+        ((None) "")))
 
     (define (split-path (path String)) (→ (List String))
       (match (string-index path #\/)
@@ -105,7 +104,7 @@
                    (cond ((or (string=? name "") (string=? name ".")) directory)
                          ((string=? name "..") (directory-of directory))
                          (else (physical-child fs directory name links loc))))
-                 (if (and (> (string-length path) 0) (char=? (string-ref path 0) #\/)) "" parent)
+                 (if (string-prefix? "/" path) "" parent)
                  (split-path path)))
 
     (define (physical-child (fs Fs)

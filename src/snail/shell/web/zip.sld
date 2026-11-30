@@ -36,7 +36,6 @@
    (snail shell web)
    (snail shell zip)
    (only (snail shell blob-store) blob-part-size put-blob! read-blob)
-   (only (snail shell utf8) string->utf8)
    (only (snail shell compiler sha256) sha256 bytes->hex))
   (begin
 
@@ -92,10 +91,9 @@
         ((Err error) (panic (string-append why ": " (show error))))))
 
     (define (parent (path String)) (→ String)
-      (let loop ((index (- (string-length path) 1)))
-        (cond ((<= index 0) "/")
-              ((char=? (string-ref path index) #\/) (substring path 0 index))
-              (else (loop (- index 1))))))
+      (match (string-index-right path #\/)
+        ((Some index) (if (= index 0) "/" (substring path 0 index)))
+        ((None) "/")))
 
     ;; ---- The end ----
 
@@ -187,7 +185,7 @@
 
     (define (folder? (entry Zip-Entry)) (→ Bool)
       (let ((name (● entry name)))
-        (and (> (string-length name) 0) (char=? (string-ref name (- (string-length name) 1)) #\/))))
+        (string-suffix? "/" name)))
 
     ;; A member's file is at its name under the archive's folder, so its
     ;; name must stay there: no empty part, no `.` or `..`, and not

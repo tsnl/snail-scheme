@@ -23,13 +23,11 @@
    succeeded
    failed-with
    contains?
-   starts-with?
    first-line
    lines)
   (import
    (snail core base)
    (snail core io)
-   (snail shell utf8)
    (snail shell process))
   (begin
 
@@ -163,10 +161,9 @@
         (_ (unit))))
 
     (define (parent (path String)) (→ (Option String))
-      (let loop ((at (- (string-length path) 1)))
-        (cond ((<= at 0) (None))
-              ((char=? (string-ref path at) #\/) (Some (substring path 0 at)))
-              (else (loop (- at 1))))))
+      (match (string-index-right path #\/)
+        ((Some at) (if (= at 0) (None) (Some (substring path 0 at))))
+        ((None) (None))))
 
     ;; ---- Expectations ----
 
@@ -191,15 +188,9 @@
     ;; ---- Text ----
 
     (define (contains? (text String) (part String)) (→ Bool)
-      (let ((last (- (string-length text) (string-length part))))
-        (let loop ((at 0))
-          (cond ((> at last) #f)
-                ((string=? (substring text at (+ at (string-length part))) part) #t)
-                (else (loop (+ at 1)))))))
-
-    (define (starts-with? (text String) (prefix String)) (→ Bool)
-      (and (>= (string-length text) (string-length prefix))
-           (string=? (substring text 0 (string-length prefix)) prefix)))
+      (match (string-search text part 0)
+        ((Some _) #t)
+        ((None) #f)))
 
     (define (first-line (text String)) (→ String)
       (match (string-index text #\newline)
@@ -213,9 +204,11 @@
         ((None) (list text))))
 
     (define (trimmed (text String)) (→ String)
-      (let loop ((end (string-length text)))
-        (if (and (> end 0) (char-whitespace? (string-ref text (- end 1))))
-            (loop (- end 1))
-            (substring text 0 end))))
+      (list->string (reverse (drop-whitespace (reverse (string->list text))))))
+
+    (define (drop-whitespace (chars (List Char))) (→ (List Char))
+      (match chars
+        ((Cons char rest) (if (char-whitespace? char) (drop-whitespace rest) chars))
+        ((Nil) chars)))
 
     ))

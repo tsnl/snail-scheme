@@ -22,13 +22,14 @@
       ((Scissors) "Scissors"))))
 
 (define (string->action (text String)) (→ (Option Action))
-  (if (= (string-length text) 0)
-      (None)
-      (case (string-ref text 0)
-        ((#\r #\R) (Some (Rock)))
-        ((#\p #\P) (Some (Paper)))
-        ((#\s #\S) (Some (Scissors)))
-        (else (None)))))
+  (match (string->list text)
+    ((Nil) (None))
+    ((Cons first _)
+     (case first
+       ((#\r #\R) (Some (Rock)))
+       ((#\p #\P) (Some (Paper)))
+       ((#\s #\S) (Some (Scissors)))
+       (else (None))))))
 
 (define (random-action (rng Random)) (→ Action)
   (case (modulo (random-value rng) 3)

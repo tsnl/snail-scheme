@@ -184,10 +184,7 @@
                       (Cons path (Cons (● command program) (● command arguments))))))
 
     (define (send-text (text String)) (→ Unit)
-      (let loop ((index 0))
-        (when (< index (string-length text))
-          (host-argument-character (string-ref text index))
-          (loop (+ index 1))))
+      (for-each host-argument-character (string->list text))
       (host-argument-end))
 
     (define (stream-descriptor (stream Stream)) (→ I32)

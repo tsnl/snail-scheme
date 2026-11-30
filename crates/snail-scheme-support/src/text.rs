@@ -3,9 +3,10 @@
 //! library is linked with the runtime built with the `unicode` feature
 //! (`(snail shell project build)`, "Programs").
 //!
-//! A character crosses as its scalar, and a string as the compiler stages it
-//! (`io::staged_text`); a mapped string is the reply (`paths::set_reply`),
-//! which `snail-scheme` reads a scalar at a time. Nothing here holds state.
+//! A character crosses as its scalar, and a string as the compiler stages
+//! its UTF-8 (`io::staged_text`); a mapped string is the reply
+//! (`paths::set_reply`), which `snail-scheme` reads a byte at a time.
+//! Nothing here holds state.
 
 use crate::{fail_message, io::staged_text, paths::set_reply};
 use icu_casemap::{CaseMapper, CaseMapperBorrowed};

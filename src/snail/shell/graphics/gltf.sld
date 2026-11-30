@@ -56,7 +56,6 @@
    (snail core base)
    (only (snail shell little-endian) uint-le u32)
    (snail shell wire)
-   (snail shell utf8)
    (snail shell json)
    (snail shell json read))
   (begin
@@ -266,7 +265,7 @@
     (define (uri-source (holder Json) (base String)) (→ (Option Source))
       (match (json-member holder "uri")
         ((Some (Json-String uri))
-         (Some (if (and (>= (string-length uri) 5) (string=? (substring uri 0 5) "data:"))
+         (Some (if (string-prefix? "data:" uri)
                    (Data-Source (base64-bytes uri))
                    (File-Source (string-append base (uri-path uri))))))
         (_ (None))))
@@ -678,7 +677,7 @@
             (else (None))))
 
     (define (without-dot-segments (path String)) (→ String)
-      (if (and (>= (string-length path) 2) (string=? (substring path 0 2) "./"))
+      (if (string-prefix? "./" path)
           (without-dot-segments (substring path 2 (string-length path)))
           path))
 

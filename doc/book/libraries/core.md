@@ -42,7 +42,14 @@ The prelude. Its exports, by kind:
   their operations, and every conversion between `I32`, `I64`, `F32` and
   `F64`, including their bits.
 - **Text**: characters, strings, `Show` (`show`) and `Repr` (`repr`,
-  `derive-repr`), and `i64->string`, `string->i64` and `f64->string`.
+  `derive-repr`), and `i64->string`, `string->i64` and `f64->string`. A
+  String is UTF-8 and its offsets count bytes
+  ([strings](../snail-scheme/types.md#types)): `string->utf8`, and
+  `utf8->string`, which answers a `Utf8-Error` with the offset of the first
+  ill-formed sequence rather than replacing it, as a fatal `TextDecoder`
+  does; `string->utf32-array` and `utf32-array->string` for its scalars;
+  and `string-index`, `string-index-right`, `string-search`,
+  `string-prefix?` and `string-suffix?`, by byte.
 - **Collections**: lists and their operations, arrays, constant arrays and
   `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
   write the one they are given.

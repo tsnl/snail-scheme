@@ -100,7 +100,7 @@
     ;;
     ;; A count or a code is unsigned, seven bits to a byte with the low bits
     ;; first, and the high bit set on every byte but the last. A text is a
-    ;; count of scalars, then each scalar's code. src/snail/shell/compiler/read.sld
+    ;; count of bytes, then its UTF-8. src/snail/shell/compiler/read.sld
     ;; decodes this.
 
     (define (syntax->bytes (syntax Syntax)) (→ Bytes)
@@ -131,10 +131,8 @@
     ;; A tag and a text.
 
     (define (text-piece (tag I32) (text String)) (→ Bytes)
-      (list->array (Cons (i32->u8 tag) (append (count-bytes (string-length text))
-                                               (concatenate
-                                                (map (lambda (c) (count-bytes (char->integer c)))
-                                                     (string->list text)))))))
+      (array-append (list->array (Cons (i32->u8 tag) (count-bytes (string-length text))))
+                    (string->utf8 text)))
 
     (define (count-bytes (count I64)) (→ (List U8))
       (if (< count 128)

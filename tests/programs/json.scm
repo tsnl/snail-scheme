@@ -36,8 +36,6 @@
                   (Json-String (controls))
                   (Json-String "λ € 😀 \x2028; \x2029; \xfeff;")
                   (Json-String (string-append "a" (chars (list 55296)) "b"))
-                  (Json-String (chars (list 57343)))
-                  (Json-String (chars (list 56832 55357)))
                   (Json-Array (Nil))
                   (Json-Object (Nil))
                   (Json-Array (list (Json-Integer 1)

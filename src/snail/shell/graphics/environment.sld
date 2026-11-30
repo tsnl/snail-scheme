@@ -56,14 +56,14 @@
         ((None) (None))))
 
     (define (after-text (bytes Bytes) (at I64) (text String)) (→ (Option I64))
-      (let ((chars (string->array text)))
+      (let ((wanted (string->utf8 text)))
         (if (fold-left (lambda (same index)
                          (and same
                               (= (byte-at bytes (+ at index))
-                                 (char->integer (array-ref chars index)))))
+                                 (i32->i64 (u8->i32 (array-ref wanted index))))))
                        #t
-                       (iota (array-length chars)))
-            (Some (+ at (array-length chars)))
+                       (iota (array-length wanted)))
+            (Some (+ at (array-length wanted)))
             (None))))
 
     ;; The number written at `at`, and where it ends.

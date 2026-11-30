@@ -5,20 +5,16 @@
 ;; U+10FFFF, so that one encoding was written by hand.
 (import
  (snail core base)
- (snail core io)
- (snail shell utf8))
+ (snail core io))
 
 (define (hex-digits (value I32) (count I64)) (→ String)
   (string-generate count
                    (lambda (index)
-                     (string-ref "0123456789abcdef"
-                                 (i32->i64 (i32-and (i32-shift-right/logical value
-                                                                             (i64->i32 (* 4
-                                                                                          (-
-                                                                                           (- count
-                                                                                              1)
-                                                                                           index))))
-                                                    15))))))
+                     (let ((digit (i32->i64 (i32-and (i32-shift-right/logical
+                                                      value
+                                                      (i64->i32 (* 4 (- (- count 1) index))))
+                                                     15))))
+                       (integer->char (if (< digit 10) (+ digit 48) (+ digit 87)))))))
 
 (define (bytes-text (bytes Bytes)) (→ String)
   (string-join (map (lambda (byte) (hex-digits (u8->i32 byte) 2)) (array->list bytes)) " "))

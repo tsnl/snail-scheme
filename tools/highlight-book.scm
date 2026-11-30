@@ -129,7 +129,9 @@
 
 (define (fence-of (line String)) (→ (Option Fence))
   (let* ((indent (count-while line 0 (lambda (c) (char=? c #\space))))
-         (marker (if (< indent (string-length line)) (string-ref line indent) #\space))
+         (marker (match (string->list (substring line indent (string-length line)))
+                   ((Cons first _) first)
+                   ((Nil) #\space)))
          (end (count-while line indent (lambda (c) (char=? c marker))))
          (info (substring line end (string-length line))))
     (if (and (or (char=? marker #\`) (char=? marker #\~))
@@ -162,9 +164,10 @@
 ;; the text's length.
 
 (define (count-while (text String) (start I64) (keep? (Fn Char → Bool))) (→ I64)
-  (if (and (< start (string-length text)) (keep? (string-ref text start)))
-      (count-while text (+ start 1) keep?)
-      start))
+  (let loop ((chars (string->list (substring text start (string-length text)))) (at start))
+    (match chars
+      ((Cons char rest) (if (keep? char) (loop rest (+ at (string-length (string char)))) at))
+      ((Nil) at))))
 
 (define (contains-char? (text String) (char Char)) (→ Bool)
   (match (string-index text char)
@@ -190,7 +193,7 @@
 ;; class's name, doc/highlight.css colors.
 
 (define (code-html (code String)) (→ String)
-  (let ((chars (string->array code)))
+  (let ((chars (string->utf32-array code)))
     (string-concatenate (map (lambda (token) (token-html chars token)) (highlight-tokens code)))))
 
 (define (token-html (chars (Array Char)) (token Token)) (→ String)

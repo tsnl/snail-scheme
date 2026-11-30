@@ -146,10 +146,12 @@ fn write_character(port: &mut Port, code: u32) -> Result<(), String> {
 // ---- Staged text ----
 
 // Rust cannot read `snail-scheme`'s managed strings, so a call that takes text is
-// preceded by `stage`: `snail-scheme` copies the scalars, four bytes each, to the address
-// it returns, and the call receives their count. The address is valid until
-// the next `stage`, and `snail-scheme` stages just before the call that reads it. The
-// buffer only grows, so zeroing it costs no more than the longest text.
+// preceded by `stage`: `snail-scheme` copies the text's UTF-8 to the address it
+// returns, and the call receives its count of bytes. `stage` reserves four
+// bytes a slot, so Bytes, staged after a length, fit too. The address is
+// valid until the next `stage`, and `snail-scheme` stages just before the call
+// that reads it. The buffer only grows, so zeroing it costs no more than the
+// longest text.
 thread_local! {
     static STAGED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
@@ -166,14 +168,12 @@ pub extern "C" fn stage(count: u32) -> u32 {
 
 pub(crate) fn staged_text(count: u32) -> Result<String, String> {
     STAGED.with_borrow(|staged| {
-        let scalars = staged
-            .get(..count as usize)
+        let slots = staged
+            .get(..(count as usize).div_ceil(4))
             .ok_or("more text than was staged")?;
-        let mut text = String::with_capacity(scalars.len());
-        for &code in scalars {
-            text.push(char::from_u32(code).ok_or("invalid Unicode scalar")?);
-        }
-        Ok(text)
+        let mut bytes: Vec<u8> = slots.iter().flat_map(|slot| slot.to_le_bytes()).collect();
+        bytes.truncate(count as usize);
+        String::from_utf8(bytes).map_err(|_| "staged text is not UTF-8".to_string())
     })
 }
 
@@ -205,18 +205,18 @@ pub extern "C" fn console_read() -> i32 {
 // ---- Command-line arguments ----
 
 // The arguments never change during an invocation, so `snail-scheme` reads them as
-// total functions: a count, then each argument one scalar at a time. The
-// environment's reads below hand their texts over the same way.
-fn scalar_count(text: &str) -> i32 {
-    i32::try_from(text.chars().count()).unwrap_or(i32::MAX)
+// total functions: a count, then each argument's UTF-8 one byte at a time.
+// The environment's reads below hand their texts over the same way.
+fn byte_count(text: &str) -> i32 {
+    i32::try_from(text.len()).unwrap_or(i32::MAX)
 }
 
-fn scalar_at(text: &str, position: i32) -> Result<u32, String> {
+fn byte_at(text: &str, position: i32) -> Result<u32, String> {
     usize::try_from(position)
         .ok()
-        .and_then(|position| text.chars().nth(position))
-        .map(u32::from)
-        .ok_or_else(|| format!("no character {position} in {text:?}"))
+        .and_then(|position| text.as_bytes().get(position))
+        .map(|&byte| u32::from(byte))
+        .ok_or_else(|| format!("no byte {position} in {text:?}"))
 }
 
 fn argument(index: i32) -> Result<String, String> {
@@ -233,19 +233,19 @@ pub extern "C" fn argument_count() -> i32 {
 
 #[unsafe(export_name = "snail:process/argument-length")]
 pub extern "C" fn argument_length(index: i32) -> i32 {
-    checked(argument(index).map(|text| scalar_count(&text)))
+    checked(argument(index).map(|text| byte_count(&text)))
 }
 
-#[unsafe(export_name = "snail:process/argument-character")]
-pub extern "C" fn argument_character(index: i32, position: i32) -> u32 {
-    checked(argument(index).and_then(|text| scalar_at(&text, position)))
+#[unsafe(export_name = "snail:process/argument-byte")]
+pub extern "C" fn argument_byte(index: i32, position: i32) -> u32 {
+    checked(argument(index).and_then(|text| byte_at(&text, position)))
 }
 
 // ---- Environment ----
 
 // The environment never changes during an invocation either, so `snail-scheme`
 // reads a variable as a total function, staging its name for each read: its
-// length, or -1 when it is unset or not Unicode, then each scalar. SNAIL_CWD
+// length, or -1 when it is unset or not Unicode, then each byte. SNAIL_CWD
 // is the host's channel for the working directory, not the program's
 // environment, so it reads as unset; `working-directory` reads it instead.
 fn variable(name: &str) -> Option<String> {
@@ -259,27 +259,27 @@ fn variable(name: &str) -> Option<String> {
 #[unsafe(export_name = "snail:process/variable-length")]
 pub extern "C" fn variable_length(count: u32) -> i32 {
     let name = checked(staged_text(count));
-    variable(&name).map_or(-1, |value| scalar_count(&value))
+    variable(&name).map_or(-1, |value| byte_count(&value))
 }
 
-#[unsafe(export_name = "snail:process/variable-character")]
-pub extern "C" fn variable_character(position: i32, count: u32) -> u32 {
+#[unsafe(export_name = "snail:process/variable-byte")]
+pub extern "C" fn variable_byte(position: i32, count: u32) -> u32 {
     let name = checked(staged_text(count));
     let value = variable(&name).ok_or_else(|| format!("{name} is not set"));
-    checked(value.and_then(|value| scalar_at(&value, position)))
+    checked(value.and_then(|value| byte_at(&value, position)))
 }
 
 // The directory relative paths resolve against, or -1 on a host that
 // passes none, as a page's does.
 #[unsafe(export_name = "snail:process/directory-length")]
 pub extern "C" fn directory_length() -> i32 {
-    std::env::var(WORKING_DIRECTORY).map_or(-1, |directory| scalar_count(&directory))
+    std::env::var(WORKING_DIRECTORY).map_or(-1, |directory| byte_count(&directory))
 }
 
-#[unsafe(export_name = "snail:process/directory-character")]
-pub extern "C" fn directory_character(position: i32) -> u32 {
+#[unsafe(export_name = "snail:process/directory-byte")]
+pub extern "C" fn directory_byte(position: i32) -> u32 {
     let directory = std::env::var(WORKING_DIRECTORY).map_err(|_| "no working directory".into());
-    checked(directory.and_then(|directory| scalar_at(&directory, position)))
+    checked(directory.and_then(|directory| byte_at(&directory, position)))
 }
 
 // ---- Explicit resource release ----
@@ -427,13 +427,16 @@ mod tests {
     }
 
     #[test]
-    fn staged_text_is_copied_and_checks_its_scalar_boundary() {
-        STAGED.with_borrow_mut(|staged| *staged = vec![0x03bb, 0x1f600]);
-        let path = staged_text(2).unwrap();
+    fn staged_text_is_copied_and_checks_its_utf8() {
+        // "λ😀", six bytes, little-endian in two slots.
+        STAGED.with_borrow_mut(|staged| *staged = vec![0x9ff0_bbce, 0x0000_8098]);
+        let path = staged_text(6).unwrap();
         assert_eq!(path, "λ😀");
+        assert!(staged_text(9).is_err());
         assert!(staged_text(3).is_err());
-        STAGED.with_borrow_mut(|staged| *staged = vec![0xd800]);
-        assert!(staged_text(1).is_err());
+        // ED A0 begins a surrogate, which UTF-8 never encodes.
+        STAGED.with_borrow_mut(|staged| *staged = vec![0x0080_a0ed]);
+        assert!(staged_text(3).is_err());
         assert_eq!(staged_text(0).unwrap(), "");
         assert_eq!(path, "λ😀");
     }

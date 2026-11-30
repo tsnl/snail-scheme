@@ -15,7 +15,6 @@
    (snail shell math)
    (snail shell wire)
    (snail shell little-endian)
-   (only (snail shell utf8) utf8->string)
    (snail shell game physics)
    (snail shell game terrain)
    (snail shell game locomotion)

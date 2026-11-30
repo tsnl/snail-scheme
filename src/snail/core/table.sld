@@ -33,14 +33,14 @@
 
     (define (empty-table) (→ (Table V)) (∀ (V)) (Empty))
 
-    ;; FNV-1a over the code points, wrapping in 64 bits.
+    ;; FNV-1a over the key's UTF-8, wrapping in 64 bits.
 
     (define (string-hash (key String)) (→ I64)
       (let loop ((index 0) (hash -3750763034362895579))
         (if (= index (string-length key))
             hash
             (loop (+ index 1)
-                  (* (i64-xor hash (char->integer (string-ref key index))) 1099511628211)))))
+                  (* (i64-xor hash (i32->i64 (u8->i32 (string-byte key index)))) 1099511628211)))))
 
     (define (below (hash I64) (bit I64)) (→ I64)
       (i64-and hash (- bit 1)))

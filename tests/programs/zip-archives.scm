@@ -14,7 +14,6 @@
  (snail shell resource)
  (snail shell zip)
  (snail shell inflate)
- (only (snail shell utf8) utf8->string string->utf8)
  (only (snail shell compiler sha256) sha256 bytes->hex))
 
 (define (archive) (→ Resource) (link-file "data/notes.zip"))

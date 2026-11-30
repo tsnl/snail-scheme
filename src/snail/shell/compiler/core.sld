@@ -215,38 +215,26 @@
             (new Pair (first "Fn") (second 0))))
 
     ;; Unique names look like `snail.core.base:map`; diagnostics show the source
-    ;; name. Text is scanned as an array of characters, which both hosts index
-    ;; in constant time.
+    ;; name.
 
     (define (short-name (name String)) (→ String)
-      (let ((chars (string->array name)))
-        (let loop ((index (- (array-length chars) 1)))
-          (cond ((< index 0) name)
-                ((char=? (array-ref chars index) #\:)
-                 (substring name (+ index 1) (string-length name)))
-                (else (loop (- index 1)))))))
+      (match (string-index-right name #\:)
+        ((Some index) (substring name (+ index 1) (string-length name)))
+        ((None) name)))
 
     ;; A local's source name: its unique name without the `.N` suffix.
 
     (define (local-name (name String)) (→ String)
-      (match (last-dot name)
+      (match (string-index-right name #\.)
         ((Some index) (substring name 0 index))
         ((None) name)))
-
-    (define (last-dot (name String)) (→ (Option I64))
-      (let loop ((index (- (string-length name) 1)))
-        (cond ((< index 0) (None))
-              ((char=? (string-ref name index) #\.) (Some index))
-              (else (loop (- index 1))))))
 
     ;; The library that defines a global: its name up to the first colon.
 
     (define (name-owner (name String)) (→ String)
-      (let ((chars (string->array name)))
-        (let loop ((index 0))
-          (cond ((= index (array-length chars)) "")
-                ((char=? (array-ref chars index) #\:) (substring name 0 index))
-                (else (loop (+ index 1)))))))
+      (match (string-index name #\:)
+        ((Some index) (substring name 0 index))
+        ((None) "")))
 
     ;; The host can hold an opaque Any or null, without constructing a GC
     ;; enum. This is a boundary convention, not Option's internal layout.
@@ -851,20 +839,20 @@
     ;; ---- Wire identities ----
 
     ;; FNV-1a, as an unsigned 32-bit value: starting from `fnv-offset`,
-    ;; `fnv-step` mixes in each code, a code point or a byte, in turn. The
-    ;; product stays below 2^56, so it never overflows I64.
+    ;; `fnv-step` mixes in each byte in turn. The product stays below 2^56,
+    ;; so it never overflows I64.
 
     (define fnv-offset (→ I64) 2166136261)
 
     (define (fnv-step (hash I64) (code I64)) (→ I64)
       (i64-and (* (i64-xor hash code) 16777619) 4294967295))
 
-    ;; FNV-1a over the code points.
+    ;; FNV-1a over the text's UTF-8.
 
     (define (fnv-1a (text String)) (→ I64)
-      (array-fold (lambda (hash c) (fnv-step hash (char->integer c)))
+      (array-fold (lambda (hash byte) (fnv-step hash (i32->i64 (u8->i32 byte))))
                   fnv-offset
-                  (string->array text)))
+                  (string->utf8 text)))
 
     ;; A TypeId is a hash as a signed 32-bit value, which Wasm's i32 holds.
 
