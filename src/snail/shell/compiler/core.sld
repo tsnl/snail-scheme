@@ -189,7 +189,6 @@
             "primitive"
             "expose"
             "case-id"
-            "constant-array"
             "link-handle"))
 
     (define builtin-types (→ (List (Pair String I64)))
@@ -203,7 +202,6 @@
             (Pair "Unit" 0)
             (Pair "String" 0)
             (Pair "Array" 1)
-            (Pair "Constant-Array" 1)
             (Pair "Prompt" 2)
             (Pair "Fn" 0)))
 

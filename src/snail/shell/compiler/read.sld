@@ -16,7 +16,6 @@
    D-String
    D-Char
    D-Bytes
-   D-Constants
    D-Bool
    D-Unit
    Syntax
@@ -89,11 +88,7 @@
       (D-Char ((value Char)))
       (D-Bytes ((value Bytes)))
       (D-Bool ((value Bool)))
-      (D-Unit)
-      ;; A constant array's elements, all literals of the scalar type
-      ;; `element` names. Only the expander makes one, from
-      ;; `(constant-array TYPE (VALUE ...))`; the reader never does.
-      (D-Constants ((element String) (values (List Datum)))))
+      (D-Unit))
 
     ;; An identifier a macro template introduces carries a mark: a key unique
     ;; to the expansion, the template's identifier, and the number of the
@@ -135,10 +130,7 @@
                                      " ")
                         ")"))
         ((D-Bool value) (if value "#t" "#f"))
-        ((D-Unit) "(unit)")
-        ((D-Constants element values)
-         (string-append "(constant-array " element " ("
-                        (string-join (map datum->string values) " ") "))"))))
+        ((D-Unit) "(unit)")))
 
     ;; A string as a literal the reader reads back.
 
@@ -162,15 +154,7 @@
         ((D-Char x) (match b ((D-Char y) (= x y)) (_ #f)))
         ((D-Bytes x) (match b ((D-Bytes y) (bytes=? x y)) (_ #f)))
         ((D-Bool x) (match b ((D-Bool y) (eq-bool? x y)) (_ #f)))
-        ((D-Unit) (match b ((D-Unit) #t) (_ #f)))
-        ((D-Constants element values)
-         (match b
-           ((D-Constants other others)
-            (and (= element other)
-                 (= (length values) (length others))
-                 (every? (lambda (pair) (datum=? (● pair first) (● pair second)))
-                         (zip values others))))
-           (_ #f)))))
+        ((D-Unit) (match b ((D-Unit) #t) (_ #f)))))
 
     (define (bytes=? (a Bytes) (b Bytes)) (→ Bool)
       (and (= (array-length a) (array-length b))

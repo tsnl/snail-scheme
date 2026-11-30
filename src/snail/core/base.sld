@@ -8,10 +8,9 @@
    instance
    match
    ann
-   constant-array
    extern
    expose
-   U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
+   U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
    let* cond case when unless and or result-let* result-for-each
@@ -59,9 +58,6 @@
    string->utf32-array utf32-array->string
    array-length
    array-ref
-   constant-array-length
-   constant-array-ref
-   constant-array->array
    make-array
    array-generate
    array-set
@@ -125,6 +121,13 @@
            otherwise ...))
         ((_ right case (field more ...) (pair ...) otherwise)
          (equal-case right case (more ...) (pair ... (field other)) otherwise))))
+
+    ;; `(array item ...)` is an array of its items, as `(list item ...)` is
+    ;; a list of them, and `(array)` is the empty one.
+    (define-syntax array
+      (syntax-rules ()
+        ((_) (empty-array))
+        ((_ item ...) (list->array (list item ...)))))
 
     (define-syntax let*
       (syntax-rules ()

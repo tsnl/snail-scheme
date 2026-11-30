@@ -2408,7 +2408,6 @@
             (threading cx ((value (expand-expr env value)))
                        (Pair (expr (Ann value (resolve-type cx env type)) loc) cx)))
            (_ (compile-error loc "expected (ann expression type)"))))
-        (("constant-array") (expand-constant-array cx env items loc))
         (("case-id")
          (match items
            ((Cons _ (Cons constructor (Nil)))
@@ -2578,62 +2577,6 @@
       (match (program-value (● cx program) (pattern-constructor cx env constructor))
         ((Some (Constructor case _)) (case-type-id (● cx program) case))
         (_ (compile-error (syntax-loc constructor) "not a constructor"))))
-
-    ;; ---- Constant arrays ----
-
-    ;; `(constant-array TYPE (VALUE ...))`: a table of literals of a scalar
-    ;; type, which the backend builds once, as data, and every use shares.
-    ;; A float table is a table of its bits, an I64 table read through
-    ;; bits->f64: only the assembler knows a float literal's bits.
-    ;; Each value is checked against the type here, so the table is known
-    ;; whole before it is typed.
-
-    (define (expand-constant-array (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
-      (match items
-        ((Cons _ (Cons type (Cons (Form values _) (Nil))))
-         (let ((element (constant-element cx env type)))
-           (Pair (expr (Lit (D-Constants element
-                                         (map (lambda (value) (constant-value element value))
-                                              values)))
-                       loc) cx)))
-        (_ (compile-error loc "expected (constant-array TYPE (VALUE ...))"))))
-
-    (define (constant-element (cx Context) (env Env) (type Syntax)) (→ String)
-      (match (resolve-type cx env type)
-        ((T-Con name (Nil))
-         (if (member? name (list "U8" "I32" "I64" "Bool" "Char"))
-             name
-             (not-a-constant-element type)))
-        (_ (not-a-constant-element type))))
-
-    (define (not-a-constant-element (type Syntax)) (→ A) (∀ (A))
-      (compile-error (syntax-loc type)
-                     "a constant array holds U8, I32, I64, Bool or Char"))
-
-    ;; A value as the table holds it: an integer in its type's range, a
-    ;; Boolean, or a character.
-
-    (define (constant-value (element String) (value Syntax)) (→ Datum)
-      (match value
-        ((Atom (D-Int n) loc)
-         (cond ((= element "U8") (in-range n 0 255 element loc))
-               ((= element "I32") (in-range n -2147483648 2147483647 element loc))
-               ((= element "I64") (D-Int n))
-               (else (not-a-constant-value element loc))))
-        ((Atom (D-Bool b) loc)
-         (if (= element "Bool") (D-Bool b) (not-a-constant-value element loc)))
-        ((Atom (D-Char c) loc)
-         (if (= element "Char") (D-Char c) (not-a-constant-value element loc)))
-        (_ (not-a-constant-value element (syntax-loc value)))))
-
-    (define (in-range (n I64) (low I64) (high I64) (element String) (loc Loc)) (→ Datum)
-      (if (and (<= low n) (<= n high))
-          (D-Int n)
-          (compile-error loc (string-append (i64->string n) " is not a " element))))
-
-    (define (not-a-constant-value (element String) (loc Loc)) (→ A) (∀ (A))
-      (compile-error loc (string-append "expected a literal " element)))
 
     ;; ---- Deriving ----
 

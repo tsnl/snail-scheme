@@ -14,13 +14,13 @@ that reads a text's scalars converts it explicitly, with
 `string->utf32-array`, an `(Array Char)`, or `string->list`;
 `utf32-array->string` and `list->string` go back. Bytes become text only
 through `utf8->string`, which checks them. `(Array T)` has a fixed runtime
-length and mutable elements. Besides it there is only `(Constant-Array T)`, a
-table of scalars nothing can write ([below](#constant-arrays)); there is no
-`MutArray`, type-level lengths or dependent types.
+length and mutable elements. There is no other array type: no constant
+array, `MutArray`, type-level lengths or dependent types.
 Primitives occupy unboxed slots; records, enum cases and nested arrays occupy
 reference slots. `Bytes` is an alias for `(Array U8)`, stored packed.
 
-`(array)` constructs an empty array; `make-array`, `array-generate` and
+`(array item ...)` constructs an array of its items, as `(list item ...)`
+does a list, and `(array)` an empty one; `make-array`, `array-generate` and
 `list->array` construct fixed-length arrays. `array-ref` reads an element
 and `array-set!` replaces it. Every alias observes writes. Indices and copy
 ranges are checked at their full integer width before conversion to Wasm indices.
@@ -92,26 +92,22 @@ it, in its library or an importer's. Inside a body, a local binding or a
 lambda that annotates nothing has its type inferred, and stays monomorphic:
 only a top-level function, which states its quantifiers, is generic.
 
-### Constant arrays
+### Tables
 
-`(constant-array TYPE (VALUE ...))` is a table of literals of a scalar type,
-`U8`, `I32`, `I64`, `Bool` or `Char`, each checked against it
-where it is written. Its type is `(Constant-Array TYPE)`, which has no setter,
-so the table is built once in its module, when a use first reaches it, and
-every use shares it. `constant-array-ref` and `constant-array-length` read
-it as `array-ref` and `array-length` read an array, and
-`constant-array->array` copies it into an array of its own.
+A table of numbers is an array defined at the top level: its initializer
+runs once, on the first read, and every read shares the array
+([top-level values](#top-level-values)). `array` is a macro of
+`(snail core base)`, and each item takes the element type the definition
+states (`tests/programs/array-literals.scm`):
 
 ```scheme
-(define powers (→ (Constant-Array I32)) (constant-array I32 (1 10 100 1000)))
-(constant-array-ref powers 2) ; 100
+{{#include ../../../tests/programs/array-literals.scm:literals}}
 ```
 
-A table is shared as any [top-level value](#top-level-values) is, and
-reading it allocates nothing. A table is a data segment of its elements, so it may be as large as
-its data. A float table is a table of the floats' bits, an `I64` table read
-through `bits->f64`, since only the assembler knows a float literal's bits. The program
-`tests/programs/constant-arrays.scm` exercises each element type.
+Nothing makes such a table constant. It is an array like any other, which
+whoever holds it may write, and a function that only reads it says so by
+its name. A table of floats is written as floats; one large enough to
+matter is a [linked file](#linked-files).
 
 ## Top-level values
 

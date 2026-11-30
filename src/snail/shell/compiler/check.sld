@@ -309,8 +309,6 @@
         ((D-String _) (Pair (T-Con "String" (Nil)) ck))
         ((D-Bytes _) (Pair (T-Con "Array" (list (T-Con "U8" (Nil)))) ck))
         ((D-Unit) (Pair (T-Con "Unit" (Nil)) ck))
-        ((D-Constants element _)
-         (Pair (T-Con "Constant-Array" (list (T-Con element (Nil)))) ck))
         (_ (threading ck ((type (fresh-meta))
                           (then (want (Want-Literal value type loc))))
                       (Pair type ck)))))

@@ -70,7 +70,6 @@
    subarray
    array-map array-for-each array-fold array->list list->array
    array array-set! array-copy array-copy!
-   constant-array constant-array-length constant-array-ref constant-array->array
    set!
    )
   (import
@@ -388,7 +387,7 @@
   ;; ---- Arrays ----
 
   ;; Chez vectors have the same fixed length and shared mutable slots.
-  (define (array) (make-vector 0))
+  (define (array . items) (list->vector items))
   (define (make-array size value) (make-vector size value))
   (define (array-length items) (vector-length items))
 
@@ -460,14 +459,6 @@
 
   (define (list->array items) (list->vector items))
 
-  ;; A constant array is an array nothing writes; the type, erased here,
-  ;; is what forbids writing it. A quoted array is made once, as code
-  ;; loads, so every evaluation shares it, as compiled code does.
-  (define-syntax constant-array
-    (syntax-rules () ((_ type (value ...)) (quote #(value ...)))))
-  (define (constant-array-length items) (array-length items))
-  (define (constant-array-ref items index) (array-ref items index))
-  (define (constant-array->array items) (array-copy items))
 
   (define (string->utf32-array text) (list->array (string->list text)))
   (define (utf32-array->string chars) (list->string (array->list chars)))
