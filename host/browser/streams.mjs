@@ -45,10 +45,11 @@ export function streamImports(program, tasks, streams) {
     'start-close'(ticket, stream) {
       start(ticket, async () => { await streams.close(stream); return {answer: 0}; });
     },
-    'start-read-file'(ticket, pointer) {
+    // A limit of -1 is none.
+    'start-read-file'(ticket, limit, pointer) {
       const path = decoder.decode(byteSnapshot(memory(), pointer));
       start(ticket, async () => {
-        const bytes = await streams.readFile(path);
+        const bytes = await streams.readFile(path, limit);
         return {answer: bytes.length, bytes};
       });
     },

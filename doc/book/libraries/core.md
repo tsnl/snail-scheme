@@ -214,8 +214,8 @@ answers a `Result`, so a failure a program can act on is a value: `(Err
 (Not-Found))` for a missing path, `(Err (Already-Exists))` for a name already
 taken. `read-file`, `write-file`, `read-bytes` and `write-bytes` fail the
 program instead, and wait as a task does, each one operation of the
-host's; `read-text-file` and `write-text-file` are the counterparts for a
-service, which must answer each failure.
+host's; `read-text-file`, `read-binary-file` and `write-text-file` are the
+counterparts for a service, which must answer each failure.
 
 | Operation | Result |
 | --- | --- |
@@ -230,6 +230,7 @@ service, which must answer each failure.
 | `(make-symbolic-link target path)`, `(read-symbolic-link path)` | A link and its target, kept as given. |
 | `(make-hard-link existing path)` | Another name for a file, which is not copied; it fails across file systems. |
 | `(read-text-file path limit)` | The text of the regular file at `path`, if it holds at most `limit` bytes of UTF-8, as one version of the file: its length and modification time stayed the same while it was read. A link is not followed. Else a `Text-Error`: `Read-Failed` with a `File-Error`, `Not-Regular-File`, `Too-Long`, `Not-Text` or `Changed-While-Read`. |
+| `(read-binary-file path limit)` | The bytes of the file at `path`, if it holds at most `limit`, read as a task waits ([whole files](../runtimes/tasks.md#whole-files-a-task-waits-for)). Else an `Io-Error`: `ENOENT`, `EACCES`, `EFBIG` past the limit, `EINVAL` for a negative limit. |
 | `(write-text-file path text mode)` | The whole text, by a `Write-Mode`: `Create-New` refuses an existing leaf, even a dangling link; `Replace-Existing` refuses a missing file; `Create-Or-Replace` takes either. |
 
 A `File-Error` is `Not-Found`, `Already-Exists`, `Not-A-Directory` (a path

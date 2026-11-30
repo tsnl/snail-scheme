@@ -5,22 +5,6 @@ the task that called it, through `(snail core task)`, while the host does
 the work; each capability is a record of its operations, so a test makes
 its own ([runtimes](../runtimes/index.md)).
 
-## `(snail shell async-files)`
-
-`Files`, a capability for whole-file reads that wait as a task while other
-tasks run, made by `host-files` on Node. `((● files read-file) path limit)`
-reads at most `limit` bytes, up to 16 MiB, and fails as a `File-Error`:
-`Unavailable`, `Invalid-Input`, `Too-Large`, `Not-Found`, `Permission-Denied`
-or `Failed`. Neither the read nor its result promises a snapshot of the
-disk. Node does the read with its asynchronous file system
-(`host/native/async-files.mjs`)
-([native asynchronous file reads](../runtimes/tasks.md#native-asynchronous-file-reads)).
-
-Use it rather than `(snail core io)`'s `read-bytes` when the program has
-other work while a large file arrives; `read-bytes` holds the whole program.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/async-files.sld)
-
 ## `(snail shell resource)`
 
 Files a library ships beside the program instead of embedding them, as

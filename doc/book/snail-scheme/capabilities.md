@@ -91,7 +91,6 @@ The standard libraries' capabilities:
 | `Fs` | `(snail core io)` | the host's file system |
 | `Clock` | `(snail core io)` | the monotonic clock |
 | `Resources` | `(snail shell resource)` | reading the files a program links |
-| `Files` | `(snail shell async-files)` | whole-file reads that wait as a task |
 | `Processes`, `Signals` | `(snail shell process)` | child processes; termination signals |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
 | `Web` | `(snail shell web)` | the files at URLs, a part at a time |
@@ -156,7 +155,7 @@ A `main` answers `Unit`, or a `(Result Unit E)`, whose `Err` the target's
 | Target | Provides |
 | --- | --- |
 | both | `Host`, `Arguments`, `Process-Environment`, `Standard-Output`, `Standard-Error`, `Clock`, `Resources` |
-| `node` | `Standard-Input`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
+| `node` | `Standard-Input`, `Fs`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
 | `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose

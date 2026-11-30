@@ -76,7 +76,6 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell async-files)`](system.md#snail-shell-async-files) | Whole-file reads that wait as a task |
 | [`(snail shell resource)`](system.md#snail-shell-resource) | Files a library links instead of embedding |
 | [`(snail shell process)`](system.md#snail-shell-process) | Child processes, commands run to their end, and signals |
 | [`(snail shell socket)`](system.md#snail-shell-socket) | TCP and UDP |

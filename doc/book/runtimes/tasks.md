@@ -149,55 +149,36 @@ Local dispatch may capture shared mutable objects, because the work stays
 in this single-threaded instance. Work for another instance travels
 as bytes through a queue, never as a closure ([#553](https://github.com/tsnl/snail-scheme/issues/553), proposed).
 
-Only `yield`, `sleep` and `await` let other tasks run. Console and
-the core `Fs` services remain synchronous; using a capability does not by
-itself wait, and the scheduler does not preempt a CPU loop.
-Dispatching a filesystem operation from `(snail core io)` defers it but
-does not make the kernel operation asynchronous;
-[the native capability below](#native-asynchronous-file-reads) supplies
-asynchronous reads.
+Only `yield`, `sleep` and `await` let other tasks run, and the host
+operations built on them: the standard streams, file ports and whole-file
+reads and writes wait on the host ([waiting on the host](#waiting-on-the-host)),
+while `Fs`'s path operations, such as `list-directory`, are done at once.
+The scheduler does not preempt a CPU loop.
 
-## Native asynchronous file reads
+## Whole files a task waits for
 
-`(snail shell async-files)` exports the capability `Files`. Its
-`read-file : Files String I32 -> Result<Bytes, File-Error>` reads
-an entire file up to the supplied byte limit. It suspends the calling task
-while other tasks run. A task that has other work meanwhile dispatches the
-read and receives its result through a [mailbox](#mailboxes):
+`(snail core io)`'s `read-binary-file` reads an entire file up to a byte
+limit and answers each failure as an `Io-Error`: `ENOENT`, `EACCES`,
+`EFBIG` for a file past the limit, `EINVAL` for a negative limit. It
+suspends the calling task while the host reads, so other tasks run. A
+task that has other work meanwhile dispatches the read and receives its
+result through a [mailbox](#mailboxes):
 
 ```scheme
 (let ((results (make-mailbox)))
   (dispatch (lambda ()
-              (mailbox-post results (file-read-file files "notes.txt" 1048576))))
+              (mailbox-post results (read-binary-file fs "notes.txt" 1048576))))
   ;; Other work can happen here; dispatch did not wait.
   (consume-result (mailbox-receive results)))
 ```
 
-Here `file-read-file` is imported with a `file-` prefix, and the dispatched
-task closes over the `Files` it was handed (`tests/async-files/main.scm`).
-
-Limits range from zero through 16 MiB. The host reads at most limit plus
-one bytes, distinguishing an exact fit from `Too-Large`; metadata is not
-proof that the subsequent read fits. Other error values are `Unavailable`,
-`Invalid-Input`, `Not-Found`, `Permission-Denied`, and `Failed`. Reads of a
-changing file are not snapshots. This first capability does not change
-core filesystem operations.
-
-Node does each read with its asynchronous file system
-(`host/native/async-files.mjs`): it opens the file, reads at most the limit
-plus one bytes, and closes it, while the program's other tasks run. There
-is no periodic polling and no worker pool of the language's own; Node's
-event loop wakes the read's ticket when it completes. A page has no
-`Files`, since it has no file system to read.
-
-A suspended read holds only its request's id. The host keeps the path,
-the buffer and the file handle until the read completes, then closes the
-file before letting the operation go. A completed result whose ticket wakes
-no task, because the task trapped or the run closed, is discarded.
-
-Only scalar operation IDs, tickets, path characters and bytes cross the
-host boundary. The runtime makes the managed `Bytes` after the read
-completes, so no managed object is shared with the host while it reads.
+The dispatched task closes over the `Fs` it was handed
+(`tests/binary-files/main.scm`). Node reads with its asynchronous file
+system (`host/native/streams.mjs`): it opens the file, asks its size beside
+the first read, reads to the end or past the limit, and closes it, while
+the program's other tasks run. A read asked while no other task is live
+holds up none, and is done at once. Reads of a changing file are not
+snapshots. A page has no files to read.
 
 ## Mailboxes
 

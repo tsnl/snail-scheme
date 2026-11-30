@@ -260,18 +260,17 @@
             (or (= (● trapped status) 2)
                 (fail suite "command line" "a trap must be status 2" (● trapped stderr))))))))
 
-;; The native async file provider, where io_uring is available.
-(define (async-files (suite Suite)) (→ Bool)
-  (match (build suite "tests/async-files/main.scm" "node")
-    ((Err failure) (fail suite "async files" "compile failed" failure))
+;; Whole binary files, read as a task waits: each failure a value, and
+;; other tasks running meanwhile.
+(define (binary-files (suite Suite)) (→ Bool)
+  (match (build suite "tests/binary-files/main.scm" "node")
+    ((Err failure) (fail suite "binary files" "compile failed" failure))
     ((Ok module)
      (let ((output
-            (printed (run-module suite module (list (path suite "build/tests/async-data")) #u8()))))
-       (cond ((string=? output "SKIP: native async file provider unavailable\n")
-              (report! suite "async files: io_uring unavailable; native integration skipped")
-              #t)
-             ((string=? output (read-text suite "tests/async-files/main.out")) #t)
-             (else (fail suite "async files" "wrong output" output)))))))
+            (printed
+             (run-module suite module (list (path suite "build/tests/binary-files")) #u8()))))
+       (or (string=? output (read-text suite "tests/binary-files/main.out"))
+           (fail suite "binary files" "wrong output" output))))))
 
 ;; The toolchain's runtime assembles in-process: a tool linked with it
 ;; turns a program's text into a module and links it, which must print what
@@ -333,7 +332,7 @@
   (concatenate
    (list
     (list (lambda () (exit-statuses suite))
-          (lambda () (async-files suite))
+          (lambda () (binary-files suite))
           (lambda () (toolchain-assembler suite))
           (lambda () (book-highlighter suite))
           (fixture suite
