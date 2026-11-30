@@ -188,6 +188,12 @@ record's fields are any holder's to read and write, so a capability type
 that holds authority is an enum whose cases its library does not export,
 as `Host` is: a standard stream holds no `Host` to take, and a file's
 stream is no number to forge (`tests/programs/error-port-fields.scm`).
+The host's handles are the same: a socket, a child process, a GPU object,
+a DOM node or listener and a fetch stream each keep their id in such a
+case, so one handed a buffer reaches that buffer and no other. A library
+that makes them for its capability, as the recording `Gpu` does, does so
+by an `unsafe-` function, which says it trusts the id it is given, as
+`unsafe-host` says it trusts its caller.
 
 A `main` may ask for the `Host` itself, to make a capability later or not
 at all. A program on Node makes its `Gpu` this way, so one that draws

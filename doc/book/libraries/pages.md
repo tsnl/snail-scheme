@@ -78,7 +78,10 @@ and hands them to each `Command`.
 
 A document as the capability `Dom`: the primitives an interface needs to
 build and change it. A `Node` is a handle the host keeps in a table, so no
-host object crosses into `snail-scheme` and no closure crosses out. A
+host object crosses into `snail-scheme` and no closure crosses out. A node's
+handle and a `Listener`'s id are in cases the library does not export, so
+no program forges one; a `Dom`'s maker uses `unsafe-node`, `node-handle`,
+`unsafe-listener` and `listener-id`. A
 listener says when it is made what its events carry (`Capture`) and when the
 host prevents their default action (`Prevent`), since the host decides both
 synchronously, while the event is dispatched; a listener with `Chords`
@@ -123,7 +126,8 @@ Requests to a server and the events it streams, as the capability `Fetch`,
 so an interface's commands can ask and a test can answer for the server:
 `request` answers a `Reply` or why there was none, `fetch-bytes` a GET's
 body, and a stream of server-sent events is opened, read event by event as
-`Stream-Event`s, and closed.
+`Stream-Event`s, and closed. A `Stream`'s id is opaque as a DOM node's
+handle is (`unsafe-stream`, `stream-id`).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/fetch.sld)
 

@@ -7,6 +7,8 @@
    Header
    Reply
    Stream
+   unsafe-stream
+   stream-id
    Stream-Event
    Fetch
    fetch-bytes)
@@ -25,9 +27,20 @@
       ((status I32)
        (body String)))
 
-    ;; The events a server sends at one URL, as the host receives them.
-    (record Stream
-      ((id I32)))
+    ;; The events a server sends at one URL, as the host receives them. Its
+    ;; id is in a case this library does not export, as a DOM node's
+    ;; handle is: the `Fetch`'s maker makes one with `unsafe-stream` and
+    ;; reads it with `stream-id`.
+    (enum Stream
+      (Stream-Of
+       ((id I32))))
+
+    (define (unsafe-stream (id I32)) (→ Stream)
+      (Stream-Of id))
+
+    (define (stream-id (stream Stream)) (→ I32)
+      (match stream
+        ((Stream-Of id) id)))
 
     ;; An event a stream heard: its kind, the name the server gave it, or
     ;; "message" when it gave none, and its data.

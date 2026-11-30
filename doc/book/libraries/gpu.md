@@ -37,7 +37,10 @@ device:
 It is WebGPU itself, without bookkeeping, and three rules follow:
 
 - **The program keeps its objects.** A handle is the id of an object the
-  host holds, kept for as long as the program uses it, across frames.
+  host holds, kept for as long as the program uses it, across frames. Its
+  id is in a case the library does not export, so holding a buffer reaches
+  that buffer and no other; a `Gpu`'s maker makes and reads them with
+  `unsafe-gpu-handle` and `gpu-handle-id`.
   `destroy` lets an object go at the next `submit`, after the commands that
   use it. An encoder, a pass and a command buffer go once used, and the
   canvas's texture at the next `current-texture`.
