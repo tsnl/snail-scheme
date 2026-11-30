@@ -158,48 +158,32 @@
         ((Ev-Hole _) (panic "internal error: unsolved evidence"))))
 
     (define (copy-expr (state State) (inst Instantiation) (expr Expr)) (→ (Pair Expr State))
-      (threading state ((copied (copy-term inst (● expr term))))
+      (threading state ((copied (copy-term inst expr)))
                  (Pair
                   (new Expr (term copied) (type (ground inst (● expr type))) (loc (● expr loc)))
                   state)))
 
     ;; A copy requests the specializations it references, so the copies of
-    ;; sibling terms are steps in the order they are written.
+    ;; sibling terms are steps in the order they are written. A reference
+    ;; and a match's patterns hold types; every other term is its children.
 
-    (define (copy-term (state State) (inst Instantiation) (term Term)) (→ (Pair Term State))
-      (match term
-        ((Lit value) (Pair (Lit value) state))
+    (define (copy-term (state State) (inst Instantiation) (expr Expr)) (→ (Pair Term State))
+      (match (● expr term)
         ((Var name types evidence)
          (reference state
                     name
                     (map (lambda (type) (ground inst type)) types)
                     (map (lambda (evidence) (ground-evidence inst evidence)) evidence)))
-        ((Lambda params body)
-         (threading state
-                    ((body (copy-expr inst body)))
-                    (Pair (Lambda params body) state)))
-        ((App callee args)
-         (threading state
-                    ((callee (copy-expr inst callee))
-                     (args (each (lambda (state arg) (copy-expr state inst arg)) args)))
-                    (Pair (App callee args) state)))
-        ((If test consequent alternative)
-         (threading state ((test (copy-expr inst test))
-                           (consequent (copy-expr inst consequent))
-                           (alternative (copy-expr inst alternative)))
-                    (Pair (If test consequent alternative) state)))
-        ((Yield-Let _ _ _) (panic "internal error: yield point before preparation"))
-        ((Let name value body)
-         (threading state ((value (copy-expr inst value)) (body (copy-expr inst body)))
-                    (Pair (Let name value body) state)))
-        ((Seq first rest)
-         (threading state ((first (copy-expr inst first)) (rest (copy-expr inst rest)))
-                    (Pair (Seq first rest) state)))
         ((Match scrutinee clauses)
          (threading state ((scrutinee (copy-expr inst scrutinee))
                            (clauses (each (lambda (state clause) (copy-clause state inst clause))
                                           clauses)))
-                    (Pair (Match scrutinee clauses) state)))))
+                    (Pair (Match scrutinee clauses) state)))
+        (term
+         (threading state
+                    ((children (each (lambda (state child) (copy-expr state inst child))
+                                     (expr-children expr))))
+                    (Pair (with-children term children) state)))))
 
     (define (copy-clause (state State) (inst Instantiation) (clause Clause)) (→ (Pair Clause State))
       (threading state ((body (copy-expr inst (● clause body))))

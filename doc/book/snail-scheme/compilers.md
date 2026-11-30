@@ -66,8 +66,11 @@ and writes by label. The checker answers `Expr`, a `Term` with its type,
 which has none of those cases, so no later pass handles a form the checker
 has already decided. A program's items are generic in which they hold:
 `(Item Resolved)` before checking, `(Item Expr)` after. `expr-children`
-is the common structural inventory of checked terms; each analysis still
-decides which children execute, bind names or start a new scope. Data fields contain a
+is the common structural inventory of checked terms, and `with-children`
+its inverse, the same term over other children: a pass that rebuilds
+every term, as the checker's last step and specialization do, writes only
+the cases that hold types. Each analysis still decides which children
+execute, bind names or start a new scope. Data fields contain a
 name and type, with no mutable/immutable flag. Every source field has one
 runtime slot.
 
