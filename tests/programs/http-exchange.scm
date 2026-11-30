@@ -6,14 +6,6 @@
  (snail shell http)
  (snail shell http exchange))
 
-;; A mismatch here is a broken test-host invariant.
-(define-syntax fixture-convert
-  (syntax-rules ()
-    ((_ value target)
-     (match (downcast target value)
-       ((Some checked) checked)
-       ((None) (panic "fixture payload has the wrong type"))))))
-
 (define (assert (condition Bool))
   (→ Unit)
   (unless condition (panic "HTTP exchange assertion failed")))
@@ -25,11 +17,13 @@
   (string-generate (array-length bytes)
                    (lambda (index) (i32->char (u8->i32 (array-ref bytes index))))))
 
+;; A test's own connection: input it answers reads from, at most
+;; `read-size` bytes a read, and output it keeps, `write-size` bytes at a
+;; time, failing as `fault` says.
 (record Stream
   ((input Bytes)
    (cursor I64)
    (output (List Bytes))
-   (offered I64)
    (ended I32)
    (read-size I64)
    (write-size I64)
@@ -40,53 +34,51 @@
     (input input)
     (cursor 0)
     (output (Nil))
-    (offered 0)
     (ended 0)
     (read-size read-size)
     (write-size write-size)
     (fault fault)))
 
-(define (token (connection Connection)) (→ Stream) (fixture-convert (● connection token) Stream))
+(define (failure (code String)) (→ Io-Error)
+  (new Io-Error (code code) (message code)))
 
-(define (read-stream (connection Connection) (maximum I32))
-  (→ (Result (Option Bytes) Socket-Error))
-  (let* ((state (token connection)) (start (● state cursor))
-         (end (min (array-length (● state input))
-                   (+ start (min (i32->i64 maximum) (● state read-size))))))
-    (cond ((string=? (● state fault) "read") (Err (new Socket-Error (code "TEST_READ"))))
-          ((string=? (● state fault) "oversize-read")
-           (Ok (Some (make-array (+ (i32->i64 maximum) 1) (i32->u8 0)))))
-          ((= start (array-length (● state input))) (Ok (None)))
-          (else (set! (● state cursor) end)
-                (Ok (Some (subarray (● state input) start end)))))))
+(instance (Read-Port Stream)
+  (define (read-some (state Stream) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+    (let* ((start (● state cursor))
+           (end (min (array-length (● state input)) (+ start (min maximum (● state read-size))))))
+      (cond ((string=? (● state fault) "read") (Err (failure "TEST_READ")))
+            ((string=? (● state fault) "oversize-read")
+             (Ok (Some (make-array (+ maximum 1) (i32->u8 0)))))
+            ((= start (array-length (● state input))) (Ok (None)))
+            (else (set! (● state cursor) end) (Ok (Some (subarray (● state input) start end))))))))
 
-(define (write-stream (connection Connection) (bytes Bytes)) (→ (Result I32 Socket-Error))
-  (let* ((state (token connection)) (count (min (array-length bytes) (● state write-size))))
-    (cond ((string=? (● state fault) "write") (Err (new Socket-Error (code "TEST_WRITE"))))
-          ((string=? (● state fault) "oversize-write")
-           (Ok (i64->i32 (+ (array-length bytes) 1))))
-          ((string=? (● state fault) "negative-write") (Ok -1))
-          (else
-           (set! (● state offered)
-                 (+ (● state offered) (array-length bytes)))
-           (set! (● state output)
-                 (Cons (subarray bytes 0 count) (● state output)))
-           (Ok (i64->i32 count))))))
+;; Each write takes at most `write-size` bytes, and one that takes none
+;; makes no progress.
+(instance (Write-Port Stream)
+  (define (write-all (state Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (let loop ((rest bytes))
+      (let ((count (min (array-length rest) (● state write-size))))
+        (cond ((string=? (● state fault) "write") (Err (failure "TEST_WRITE")))
+              ((= (array-length rest) 0) (Ok (unit)))
+              ((= count 0) (Err (failure "EIO")))
+              (else (set! (● state output) (Cons (subarray rest 0 count) (● state output)))
+                    (loop (subarray rest count (array-length rest)))))))))
 
-(define (finish-stream (connection Connection) (grace I32)) (→ (Result Unit Socket-Error))
-  (let ((state (token connection)))
-    (assert (= grace 250))
-    (if (string=? (● state fault) "finish")
-        (Err (new Socket-Error (code "TEST_FINISH")))
-        (begin (set! (● state ended) 1) (Ok (unit))))))
+(define (finish-stream (state Stream) (grace I32)) (→ (Result Unit Io-Error))
+  (assert (= grace 250))
+  (if (string=? (● state fault) "finish")
+      (Err (failure "TEST_FINISH"))
+      (begin (set! (● state ended) 1) (Ok (unit)))))
 
-(define (close-stream (connection Connection)) (→ (Result Unit Socket-Error))
-  (set! (● (token connection) ended) 2)
-  (Err (new Socket-Error (code "TEST_CLOSE"))))
+(define (close-stream (state Stream)) (→ (Result Unit Io-Error))
+  (set! (● state ended) 2)
+  (Err (failure "TEST_CLOSE")))
 
-(define (run (tcp Tcp) (state Stream) (handler (Fn Request → (Result Response String))))
+(define (run (tcp (Tcp Unit Stream))
+             (state Stream)
+             (handler (Fn Request → (Result Response String))))
   (→ (Result Unit (Exchange-Error String)))
-  (serve-one tcp (new Connection (token (Any state))) 250 handler))
+  (serve-one tcp state 250 handler))
 
 (define (echo (request Request)) (→ (Result Response String))
   (sleep 1)
@@ -108,16 +100,15 @@
   ;; main returns.
   (dispatch
    (lambda ()
-     (let ((tcp (new Tcp
-                  (listen (lambda (_) (panic "unexpected listen")))
-                  (connect (lambda (_) (panic "unexpected connect")))
-                  (accept (lambda (_) (panic "unexpected accept")))
-                  (read (lambda (connection maximum) (read-stream connection maximum)))
-                  (write (lambda (connection bytes) (write-stream connection bytes)))
-                  (finish-connection
-                   (lambda (connection grace) (finish-stream connection grace)))
-                  (close-listener (lambda (_) (panic "unexpected listener close")))
-                  (close-connection (lambda (connection) (close-stream connection))))))
+     (let ((tcp (ann (new Tcp
+                       (listen (lambda (_) (panic "unexpected listen")))
+                       (listener-port (lambda (_) 0))
+                       (connect (lambda (_) (panic "unexpected connect")))
+                       (accept (lambda (_) (panic "unexpected accept")))
+                       (finish-connection finish-stream)
+                       (close-listener (lambda (_) (panic "unexpected listener close")))
+                       (close-connection close-stream))
+                     (Tcp Unit Stream))))
        (let loop ((size 1))
          (when (<= size (array-length (request)))
            (let ((state (stream (request) size 3 "")))
@@ -130,8 +121,8 @@
        ;; serve-one's halves, with a decision between them: the request is read
        ;; before the server chooses how to answer it.
        (let* ((state (stream (request) 7 5 ""))
-              (connection (new Connection (token (Any state)))))
-         (match (ann (read-request tcp connection) (Result Request (Exchange-Error String)))
+              (connection state))
+         (match (ann (read-request connection) (Result Request (Exchange-Error String)))
            ((Err _) (panic "read-request failed"))
            ((Ok received)
             (assert (string=? (● (● received head) target) "/echo"))
@@ -148,14 +139,14 @@
                               "HTTP/1.1 201 \r\nConnection: close\r\nContent-Length: 4\r\nx-body: 4\r\n\r\nbody")))))
        ;; A failure from either half leaves the connection to the caller.
        (let ((state (stream (ascii "GET / HTTP/1.1\r\n") 100 100 "")))
-         (assert (match (ann (read-request tcp (new Connection (token (Any state))))
+         (assert (match (ann (read-request state)
                              (Result Request (Exchange-Error String)))
                    ((Err (Truncated-Head)) #t)
                    (_ #f)))
          (assert (= (● state ended) 0)))
        (let* ((state (stream (request) 100 100 ""))
-              (connection (new Connection (token (Any state)))))
-         (match (ann (read-request tcp connection) (Result Request (Exchange-Error String)))
+              (connection state))
+         (match (ann (read-request connection) (Result Request (Exchange-Error String)))
            ((Err _) (panic "read-request failed"))
            ((Ok received)
             (assert (match (ann (respond tcp connection
@@ -172,9 +163,9 @@
             (assert (string=? (output state) "")))))
        ;; A request that could not be read can still be answered.
        (let* ((state (stream (ascii "GET / HTTP/1.1\r\nHost: test\r\r\n\r\n") 100 100 ""))
-              (connection (new Connection (token (Any state)))))
+              (connection state))
          (assert
-          (match (ann (read-request tcp connection) (Result Request (Exchange-Error String)))
+          (match (ann (read-request connection) (Result Request (Exchange-Error String)))
             ((Err (Protocol-Failure _)) #t)
             (_ #f)))
          (assert
@@ -237,17 +228,6 @@
                (assert (= (array-ref bytes (+ offset index)) (array-ref body index)))
                (loop (+ index 1))))))
        (ok-or-panic (write-line out "binary body across transfer bounds"))
-       (let ((state (stream (ascii "GET / HTTP/1.1\r\nHost: test\r\n\r\n") 100 1 "")))
-         (assert
-          (success?
-           (run tcp state
-                (lambda (_)
-                  (Ok (new Response
-                        (status 200)
-                        (headers (Nil))
-                        (body (make-array 10000 (i32->u8 7)))))))))
-         (assert (<= (● state offered) (+ 131072 (* 2 10100)))))
-       (ok-or-panic (write-line out "tiny writes keep copying linear"))
        (let ((state (stream (ascii "GET / HTTP/1.1\r\n") 100 100 "")))
          (assert (match (run tcp state echo) ((Err (Truncated-Head)) #t) (_ #f)))
          (assert (= (● state ended) 2)))
@@ -286,7 +266,7 @@
           (let ((state (stream (request) 100 100 fault)))
             (assert (match (run tcp state echo) ((Err (Transport-Failure _)) #t) (_ #f)))
             (assert (= (● state ended) 2))))
-        (list "read" "write" "finish" "oversize-read" "oversize-write" "negative-write"))
+        (list "read" "write" "finish" "oversize-read"))
        (for-each
         (lambda (sizes)
           (let ((state (stream (request) (● sizes first) (● sizes second) "")))

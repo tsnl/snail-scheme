@@ -46,8 +46,9 @@
     ((Ok _) (unit))
     ((Err error) (panic (string-append "cannot make a test directory: " (show error))))))
 
-;; `program` run in the root with `arguments`, given `input`. The host
-;; keeps what a child writes, so its streams are read once it has exited.
+;; `program` run in the root with `arguments`, given `input`. A child
+;; that fills a pipe waits until it is read, so its streams are read
+;; while it runs, before its exit is waited for.
 (define (command (suite Suite) (program String) (arguments (List String)) (input Bytes)) (→ Ran)
   (let ((processes (● suite processes)))
     (match ((● processes spawn)
@@ -58,11 +59,22 @@
        ;; can fail; its status and output say what happened.
        (write-all processes child input)
        (let* ((_ ((● processes close-input) child))
+              (output (outputs processes child))
               (exit ((● processes wait-exit) child))
-              (stdout (read-all processes child (Stdout)))
-              (stderr (read-all processes child (Stderr)))
               (_ ((● processes close-process) child)))
-         (new Ran (stdout stdout) (stderr stderr) (status (exit-status exit))))))))
+         (new Ran
+           (stdout (● output first))
+           (stderr (● output second))
+           (status (exit-status exit))))))))
+
+;; A child's standard output and error, each to its end: the error by a
+;; task of its own, so a child that fills either pipe is never left
+;; waiting on the other.
+(define (outputs (processes Processes) (child Process)) (→ (Pair String String))
+  (let ((errors (ann (make-mailbox) (Mailbox String))))
+    (dispatch (lambda () (mailbox-post errors (read-all processes child (Stderr)))))
+    (let ((stdout (read-all processes child (Stdout))))
+      (new Pair (first stdout) (second (mailbox-receive errors))))))
 
 (define (write-all (processes Processes) (child Process) (bytes Bytes)) (→ Unit)
   (unless (= (array-length bytes) 0)

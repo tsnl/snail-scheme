@@ -102,11 +102,14 @@
     ;; A port is a value of a type that writes bytes, or reads them, as
     ;; the classes say: text is bytes that are UTF-8, which the functions
     ;; after them encode and decode. Every operation answers what went
-    ;; wrong as an Io-Error, which a body may not drop. A program makes a
-    ;; port of its own by giving its type an instance, as Byte-Writer is,
-    ;; to keep what is written.
+    ;; wrong as an Io-Error, which a body may not drop: its code names the
+    ;; failure as the host does, such as ENOENT or ECONNRESET, for a
+    ;; program to act on, and its message says it for a person. A program
+    ;; makes a port of its own by giving its type an instance, as
+    ;; Byte-Writer is, to keep what is written.
     (record Io-Error
-      ((message String)))
+      ((code String)
+       (message String)))
 
     (instance (Show Io-Error)
       (define (show (error Io-Error)) (→ String)
@@ -129,9 +132,9 @@
     ;; `through-host`), so no read or write holds up another task. An open
     ;; answers the stream, a read the count of bytes it holds, 0 at the
     ;; end, and a write or a close 0. A failure answers -1 and holds its
-    ;; message. What the host holds is read before anything else asks it:
-    ;; the host copies it into the runtime's reply, and the bytes are read
-    ;; from there.
+    ;; code and message, joined by a NUL. What the host holds is read
+    ;; before anything else asks it: the host copies it into the runtime's
+    ;; reply, and the bytes are read from there.
 
     (extern host-start-open "snail.core.streams" "start-open" (Fn I64 I32 Bytes → Unit))
     (extern host-start-read "snail.core.streams" "start-read" (Fn I64 I32 I32 → Unit))
@@ -147,8 +150,15 @@
     (define (stream-answer (start (Fn I64 → Unit))) (→ (Result I32 Io-Error))
       (let ((answer (through-host start host-finish)))
         (if (< answer 0)
-            (Err (new Io-Error (message (host-text (held-reply) reply-byte-at))))
+            (Err (held-error))
             (Ok answer))))
+
+    (define (held-error) (→ Io-Error)
+      (let* ((text (host-text (held-reply) reply-byte-at))
+             (end (match (string-index text #\null) ((Some at) at) ((None) 0))))
+        (new Io-Error
+          (code (substring text 0 end))
+          (message (substring text (min (+ end 1) (string-length text)) (string-length text))))))
 
     (define (held-reply) (→ I32)
       (let ((count (host-held-length)))
@@ -340,7 +350,7 @@
     (define (line-text (bytes Bytes)) (→ (Result (Option String) Io-Error))
       (match (utf8->string bytes)
         ((Ok text) (Ok (Some text)))
-        ((Err _) (Err (new Io-Error (message "a line is not UTF-8"))))))
+        ((Err _) (Err (new Io-Error (code "EILSEQ") (message "a line is not UTF-8"))))))
 
     ;; The next `count` bytes, or fewer at the end of the input.
     (define (read-exactly (reader (Buffered-Reader P)) (count I64)) (→ (Result Bytes Io-Error))

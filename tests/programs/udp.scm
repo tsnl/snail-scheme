@@ -4,25 +4,19 @@
  (only (snail core task) dispatch)
  (snail shell socket))
 
-(define (require (result (Result T Socket-Error))) (→ T) (∀ (T))
+(define (require (result (Result T Io-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (main (tcp Tcp) (udp Udp) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (udp (Udp Udp-Socket)) (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
    (lambda ()
      (let* ((first (require ((● udp bind) (require (endpoint "127.0.0.1" 0)))))
             (second (require ((● udp bind) (require (endpoint "127.0.0.1" 0)))))
-            (peer (require (endpoint "127.0.0.1" (● second port))))
-            (listener (require ((● tcp listen) (require (endpoint "127.0.0.1" 0))))))
-       ;; Owner-local handle numbers can coincide. Their token types cannot.
-       (ok-or-panic (match ((● udp close-udp) (new Udp-Socket (token (● listener token)) (port 0)))
-                      ((Err error) (write-line out (● error code)))
-                      ((Ok _) (panic "TCP token used as UDP"))))
-       (require ((● tcp close-listener) listener))
+            (peer (require (endpoint "127.0.0.1" ((● udp socket-port) second)))))
        (ok-or-panic (display out (require ((● udp send) first peer #u8()))))
        (ok-or-panic (newline out))
        (ok-or-panic (display out (array-length (● (require ((● udp receive) second 0)) bytes))))
@@ -34,7 +28,8 @@
                       (ok-or-panic (newline out))
                       (ok-or-panic
                        (display out (and (string=? (Endpoint-address (● packet peer)) "127.0.0.1")
-                                         (= (Endpoint-port (● packet peer)) (● first port)))))
+                                         (= (Endpoint-port (● packet peer))
+                                            ((● udp socket-port) first)))))
                       (newline out)))
        (require ((● udp send) first peer #u8(1 2)))
        (ok-or-panic (match ((● udp receive) second 1)
