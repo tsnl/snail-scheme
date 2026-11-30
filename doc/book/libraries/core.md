@@ -45,7 +45,7 @@ The prelude. Its exports, by kind:
   `ignore` (a body may not drop a `Result`,
   [terms](../snail-scheme/terms.md)), `Pair`, `List`, and `Never` with
   `absurd`.
-- **Numbers**: the classes `Num`, `Ord`, `Integral` and `Fractional`, with
+- **Numbers**: the classes `Num`, `Eq`, `Ord`, `Integral` and `Fractional`, with
   their operations, and every conversion between `I32`, `I64`, `F32` and
   `F64`, including their bits.
 - **Text**: characters, strings, `Repr` (`repr`,

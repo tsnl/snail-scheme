@@ -255,8 +255,16 @@ that leads back to its own goal, or a chain that keeps growing, is refused
 as non-terminating; a requirement at a smaller type, as `(Describe T)` for
 `(Describe (List T))`, is ordinary.
 
-Arithmetic and comparison are the classes `Num`, `Ord`, `Integral` and
-`Fractional`. Each takes one type, as in `(Num T)`.
+Arithmetic and comparison are the classes `Num`, `Eq`, `Ord`, `Integral`
+and `Fractional`. Each takes one type, as in `(Num T)`. `Eq` is equality,
+`=`, and `Ord` is order, `<` and its kin: a type may have the first
+without the second. A record or an enum derives `Eq` with
+`(deriving Eq)`, by which two values are equal when they are the same case
+and their fields are equal (`tests/programs/deriving-eq.scm`):
+
+```scheme
+{{#include ../../../tests/programs/deriving-eq.scm:eq}}
+```
 
 `Repr` is the class of values with a notation: `(Repr T)` supplies
 `(repr value) → String`, a number's digits and a string's text in quotes. `(snail core io)`'s `write` prints that
