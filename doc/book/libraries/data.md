@@ -75,8 +75,9 @@ does not carry a parser.
 ## `(snail shell wire)`
 
 Values as bytes and back. `(deriving Serialize Deserialize)` at the end of a
-record or enum makes both instances; `serialize` writes a value and
-`deserialize` reads it:
+record or enum makes both instances, with the library's `derive-serialize`
+and `derive-deserialize` ([deriving](../snail-scheme/macros.md#deriving));
+`serialize` writes a value and `deserialize` reads it:
 
 ```scheme
 (record Point

@@ -20,6 +20,7 @@
           Placing placing-shape identity-bone)
   (import
    (snail core base)
+   (only (snail shell wire) derive-serialize derive-deserialize)
    (snail shell gpu)
    (snail shell graphics pod)
    (snail shell graphics gltf)

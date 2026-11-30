@@ -81,10 +81,12 @@ place.
 
 Expansion generates constructors and field operations. A derived instance
 is a use of a `syntax-rules` macro that the class's library defines beside
-the class, `derive-serialize` in `(snail shell wire)` for one; the expander
+the class and exports with it: `(deriving Serialize)` uses
+`derive-serialize`, the class's name in lower case after `derive-`,
+resolved where the declaration is. The expander knows no class by name. It
 writes only that use, from the declaration's head, cases, field labels and
-field types. `derive-pod` alone resolves where the declaration is, which
-imports `(snail shell graphics pod)` to derive it.
+field types, so any library offers deriving for its class by defining the
+macro ([deriving](macros.md#deriving)).
 Every body and its evidence then go through ordinary checking.
 A program's entry is its `main`: a top level holds definitions alone, and
 a producer recipe gets an explicit entry function. The expander writes the

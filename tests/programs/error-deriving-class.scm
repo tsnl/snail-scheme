@@ -1,6 +1,9 @@
 (import
  (snail core base))
-;; Only the classes whose libraries define a deriving macro can be derived.
+;; A class is derived by the macro its library defines beside it, and this
+;; one has none.
+(typeclass (Named T)
+  (declare (name-of (value T)) (→ String)))
 (record Point
   ((x I64))
-  (deriving Show))
+  (deriving Named))
