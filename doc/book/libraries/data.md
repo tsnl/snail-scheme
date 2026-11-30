@@ -41,7 +41,10 @@ Unicode character properties and case mapping: `char-upcase`,
 `char-…-case?` tests, `char-digit-value`, and `string-upcase`,
 `string-downcase` and `string-foldcase`. A character maps to one
 character; a string's mapping is the full one, so `(string-upcase "ß")` is
-`"SS"`. The runtime computes them with
+`"SS"`. `string->grapheme-cluster-array` divides a text into its extended
+grapheme clusters, what a reader takes for its characters: a letter with
+its combining marks, a flag, an emoji joined by zero-width joiners. The
+runtime computes them all with
 [ICU4X](https://icu4x.unicode.org)'s compiled Unicode data
 (`crates/snail-scheme-support/src/text.rs`, under the
 [Unicode License](https://github.com/tsnl/snail-scheme/blob/main/doc/unicode-license.txt)),

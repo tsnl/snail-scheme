@@ -1,12 +1,14 @@
-//! Unicode properties and case mapping for `(snail shell text)`, as ICU4X
-//! computes them from its compiled Unicode data. A program that imports the
+//! Unicode properties, case mapping and grapheme clusters for
+//! `(snail shell text)`, as ICU4X computes them from its compiled Unicode
+//! data. A program that imports the
 //! library is linked with the runtime built with the `unicode` feature
 //! (`(snail shell project build)`, "Programs").
 //!
 //! A character crosses as its scalar, and a string as the compiler stages
 //! its UTF-8 (`io::staged_text`); a mapped string is the reply
-//! (`paths::set_reply`), which `snail-scheme` reads a byte at a time.
-//! Nothing here holds state.
+//! (`paths::set_reply`), which `snail-scheme` reads a byte at a time. A
+//! segmentation's boundaries are scratch like the reply, read one at a time
+//! before the next.
 
 use crate::{fail_message, io::staged_text, paths::set_reply};
 use icu_casemap::{CaseMapper, CaseMapperBorrowed};
@@ -15,6 +17,8 @@ use icu_properties::{
     CodePointMapData, CodePointSetData,
     props::{Alphabetic, GeneralCategory, Lowercase, Uppercase, WhiteSpace},
 };
+use icu_segmenter::GraphemeClusterSegmenter;
+use std::cell::RefCell;
 
 // ---- Characters ----
 
@@ -107,6 +111,39 @@ pub extern "C" fn foldcase(count: u32) -> i32 {
     mapped(count, |mapper, text| mapper.fold_string(text).into_owned())
 }
 
+// ---- Grapheme clusters ----
+
+// Where each of the staged text's extended grapheme clusters ends, in
+// bytes, in order. The first boundary ICU4X reports, the start, is no
+// cluster's end, so it is left out.
+thread_local! {
+    static CLUSTER_ENDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+fn cluster_ends(text: &str) -> Vec<u32> {
+    let segmenter = GraphemeClusterSegmenter::new();
+    let breaks = segmenter.segment_str(text);
+    breaks.skip(1).map(|end| end as u32).collect()
+}
+
+/// Segments the staged text and answers its count of clusters.
+#[unsafe(export_name = "snail:text/grapheme-clusters")]
+pub extern "C" fn grapheme_clusters(count: u32) -> i32 {
+    let text = staged_text(count).unwrap_or_else(|error| fail_message(&error));
+    let ends = cluster_ends(&text);
+    let clusters = i32::try_from(ends.len()).unwrap_or_else(|_| fail_message("too many clusters"));
+    CLUSTER_ENDS.set(ends);
+    clusters
+}
+
+/// Where cluster `index` of the last segmentation ends.
+#[unsafe(export_name = "snail:text/grapheme-end")]
+pub extern "C" fn grapheme_end(index: u32) -> u32 {
+    CLUSTER_ENDS
+        .with_borrow(|ends| ends.get(index as usize).copied())
+        .unwrap_or_else(|| fail_message("no grapheme cluster at that index"))
+}
+
 // ---- Tests ----
 
 #[cfg(test)]
@@ -131,5 +168,16 @@ mod tests {
         assert_eq!(digit_value(0x1D7D8), 0);
         assert_eq!(digit_value(u32::from('Ⅷ')), -1);
         assert_eq!(digit_value(u32::from('²')), -1);
+    }
+
+    #[test]
+    fn clusters_join_marks_flags_and_families() {
+        // e and a combining acute, a flag of two regional indicators, and a
+        // family joined by zero-width joiners, then a plain letter.
+        assert_eq!(
+            cluster_ends("e\u{301}🇫🇷👨\u{200d}👩\u{200d}👧x"),
+            vec![3, 11, 29, 30]
+        );
+        assert_eq!(cluster_ends(""), Vec::<u32>::new());
     }
 }

@@ -1,4 +1,4 @@
-;; Unicode character properties and case mapping, as ICU4X computes them in
+;; Unicode character properties, case mapping and grapheme clusters, as ICU4X computes them in
 ;; the runtime (crates/snail-scheme-support/src/text.rs). A program that
 ;; imports this library is linked with the runtime's `unicode` feature
 ;; ((snail shell project build), "Programs").
@@ -15,7 +15,8 @@
    char-digit-value
    string-upcase
    string-downcase
-   string-foldcase)
+   string-foldcase
+   string->grapheme-cluster-array)
   (import
    (snail core base))
   (begin
@@ -31,6 +32,8 @@
     (extern downcase "snail.core.support" "snail:text/downcase" (Fn String → I32))
     (extern foldcase "snail.core.support" "snail:text/foldcase" (Fn String → I32))
     (extern reply-byte "snail.core.support" "snail:io/reply-byte" (Fn I32 → U8))
+    (extern grapheme-clusters "snail.core.support" "snail:text/grapheme-clusters" (Fn String → I32))
+    (extern grapheme-end "snail.core.support" "snail:text/grapheme-end" (Fn I32 → I32))
 
     ;; ---- Properties ----
 
@@ -77,6 +80,21 @@
 
     (define (string-foldcase (text String)) (→ String)
       (reply (foldcase text)))
+
+    ;; ---- Grapheme clusters ----
+
+    ;; The text's extended grapheme clusters, what a reader takes for its
+    ;; characters: a letter with its combining marks, a flag, an emoji
+    ;; sequence. The runtime answers where each ends, and they hold their
+    ;; text's bytes between.
+
+    (define (string->grapheme-cluster-array (text String)) (→ (Array String))
+      (let ((count (grapheme-clusters text)))
+        (let loop ((index 0) (start 0) (clusters (Nil)))
+          (if (= index count)
+              (list->array (reverse clusters))
+              (let ((end (i32->i64 (grapheme-end index))))
+                (loop (+ index 1) end (Cons (substring text start end) clusters)))))))
 
     (define (reply (count I32)) (→ String)
       (match (utf8->string (array-generate (i32->i64 count)
