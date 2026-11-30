@@ -4,8 +4,7 @@
  (snail core base)
  (snail core io)
  (snail shell graphics pod)
- (snail shell graphics splat)
- (snail shell graphics ply))
+ (snail shell graphics splat))
 
 ;; ---- Files ----
 

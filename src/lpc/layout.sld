@@ -22,8 +22,7 @@
    face-region)
   (import
    (snail core base)
-   (only (snail shell graphics atlas) Rect)
-   (snail shell sprite))
+   (snail shell graphics atlas))
   (begin
 
     ;; ---- Cells ----

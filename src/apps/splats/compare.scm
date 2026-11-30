@@ -1,7 +1,7 @@
 ;; The splats viewer's two renderers, compared at the views a scene was
 ;; photographed from: the quads of (snail shell graphics splat), and the
 ;; renderer training descends through, rendered for viewing by
-;; (snail shell graphics splat-view). Each frame's compute pass and render
+;; (snail shell graphics splat-train). Each frame's compute pass and render
 ;; pass are timed on the device, and each view's two images are compared
 ;; by PSNR. On Node, whose device times are not rounded:
 ;;
@@ -32,10 +32,31 @@
  (only (snail shell math) log)
  (snail shell gpu)
  (snail shell graphics pod)
- (snail shell graphics colmap)
- (only (snail shell graphics ply) read-ply)
- (snail shell graphics splat)
- (snail shell graphics splat-view)
+ (only (snail shell graphics splat-train)
+       Colmap-Camera
+       Colmap-Image
+       Splat-View
+       camera-sized
+       encode-splat-view
+       image-center
+       image-rotation
+       make-splat-view
+       present-splat-view
+       read-cameras
+       read-images
+       release-splat-view
+       render
+       view-entries
+       write-view-camera)
+ (only (snail shell graphics splat)
+       Splat-Camera
+       Splats
+       draw-splats
+       make-splats
+       read-ply
+       release-splats
+       sort-splats
+       write-cloud)
  (only (snail shell tensor lower) profile-program)
  (only (datasets mipnerf360 bicycle) files photographs))
 

@@ -3,8 +3,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell graphics gltf)
- (snail shell graphics mesh))
+ (snail shell graphics gltf))
 
 (define (described (mesh Mesh)) (→ String)
   (let* ((d (shape-data mesh 64 0)) (p (● d primitive)))

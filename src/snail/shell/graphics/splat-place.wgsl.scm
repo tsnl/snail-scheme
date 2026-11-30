@@ -4,7 +4,7 @@
 ;; second, leaving 0 at slots no row fills. Kept rows go first, at the
 ;; prefix sum of the rows kept before; new ones after all kept, at the
 ;; prefix sum of the new rows before. Slots past CAPACITY are dropped.
-;; CAPACITY comes first, from (snail shell graphics splat-fit).
+;; CAPACITY comes first, from (snail shell graphics splat-train).
 ((var storage read) (@group 0) (@binding 0) (keep (array u32)))
 
 ((var storage read) (@group 0) (@binding 1) (fresh (array u32)))

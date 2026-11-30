@@ -170,7 +170,9 @@ search, and the images written are small.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/png.sld)
 
-## `(snail shell sprite)`
+## Sprites
+
+A section of `(snail shell graphics atlas)`.
 
 Spritebooks: animations on a picture of equal cells, by motion and heading.
 `heading` picks the heading a viewer should see, and `cell-at` the cell a
@@ -178,4 +180,4 @@ Spritebooks: animations on a picture of equal cells, by motion and heading.
 particular sheet: a sheet's own library, such as `(lpc layout)`, says which
 cells each motion uses and in which order the sheet draws its headings.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/sprite.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/atlas.sld)

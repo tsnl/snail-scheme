@@ -29,52 +29,56 @@
 ;;
 ;; A renderer made with an output port records each resource it makes, as
 ;; what it was made from, each disposal, and each frame it draws
-;; (`(snail shell graphics recording)`); `replay!` makes and draws them again
+;; (`(snail shell graphics renderer)`); `replay!` makes and draws them again
 ;; on any device.
 (define-library (snail shell graphics renderer)
-  (export Renderer
-          Recording
-          recording-to
-          make-renderer
-          release-renderer!
-          Handle
-          handle-id
-          handle-name
-          handle-value
-          dispose!
-          Palette-Resource
-          Palette-Source
-          create-palette!
-          create-gltf-palette!
-          Mesh-Resource
-          create-mesh!
-          create-gltf-mesh!
-          create-scene-mesh!
-          mesh-bounds
-          mesh-counts
-          Light-Set
-          Fixtures
-          Moving
-          create-light-set!
-          Directional-Light
-          create-directional-light!
-          Sky
-          create-sky!
-          Renderer-Frame
-          Renderer-Frame-shining-set
-          Renderer-Frame-lights-set
-          Renderer-Frame-shading-set
-          Renderer-Frame-cascade-set
-          renderer-frame
-          Draw
-          Placed-Lights
-          Shining
-          render!
-          present-render!
-          renderer-output
-          renderer-size
-          renderer-forward
-          replay!)
+  (export
+   Renderer
+   Recording
+   recording-to
+   make-renderer
+   release-renderer!
+   Handle
+   handle-id
+   handle-name
+   handle-value
+   dispose!
+   Palette-Resource
+   Palette-Source
+   create-palette!
+   create-gltf-palette!
+   Mesh-Resource
+   create-mesh!
+   create-gltf-mesh!
+   create-scene-mesh!
+   mesh-bounds
+   mesh-counts
+   Light-Set
+   Fixtures
+   Moving
+   create-light-set!
+   Directional-Light
+   create-directional-light!
+   Sky
+   create-sky!
+   Renderer-Frame
+   Renderer-Frame-shining-set
+   Renderer-Frame-lights-set
+   Renderer-Frame-shading-set
+   Renderer-Frame-cascade-set
+   renderer-frame
+   Draw
+   Placed-Lights
+   Shining
+   render!
+   present-render!
+   renderer-output
+   renderer-size
+   renderer-forward
+   replay!
+   Entry
+   write-entry!
+   read-entries!)
   (import
    (snail core base)
    (snail core io)
@@ -83,17 +87,10 @@
    (snail shell gpu)
    (snail shell graphics pod)
    (snail shell graphics gltf)
-   (snail shell graphics recording)
-   (only (snail shell graphics animation) product-column v4)
    (only (snail shell game rigid-body) V3 v3)
-   (only (snail shell graphics raster) Camera-3D Plane release-plane)
-   (only (snail shell graphics passes) Tone Neutral Photographic Filmic)
-   (snail shell graphics forward scene)
-   (only (snail shell graphics forward lights) Punctual Light-Grid light-grid update-moving-lights!)
-   (only (snail shell graphics forward environment) Sky make-sky release-sky)
-   (snail shell graphics forward render)
-   (snail shell graphics compositor)
-   (only (snail shell graphics scene) Scene-Node scene-geometry))
+   (snail shell graphics forward)
+   (snail shell base64)
+   (snail shell json))
   (begin
 
     ;; ---- Handles and tombstones ----
@@ -872,4 +869,124 @@
                            (render! r (deserialize (● e bytes)))
                            (unit))
                           (else
-                           (panic (string-append "unknown recording entry: " (● e kind)))))))))))
+                           (panic (string-append "unknown recording entry: " (● e kind)))))))))
+
+    ;; ---- Recordings ----
+
+    ;; A renderer's recording: a sequence of entries, each a kind and its
+    ;; bytes: what a resource was made from, its disposal, or a frame. An
+    ;; entry is a JSON header line naming its kind and size, then its bytes as
+    ;; base64 lines of at most 24 KiB each, so a large mesh never becomes one
+    ;; JSON string. A reader
+    ;; stops right after the last entry it was asked for.
+
+    (record Entry
+      ((kind String)
+       (bytes Bytes)))
+
+    ;; Where a renderer records: any port, which a renderer keeps without
+    ;; naming its type, as a function that writes to it.
+    (record Recording
+      ((write (Fn Bytes → (Result Unit Io-Error)))))
+
+    (define (recording-to (port P)) (→ Recording)
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (new Recording (write (lambda (bytes) (write-all port bytes)))))
+
+    (instance (Write-Port Recording)
+      (define (write-all (port Recording) (bytes Bytes)) (→ (Result Unit Io-Error))
+        ((● port write) bytes)))
+
+    ;; Binary lines are bounded so a large mesh never becomes one JSON string.
+    (define part-size (→ I64) 24576)
+    (define (write-block! (out P) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (let loop ((at 0))
+        (if (< at (array-length bytes))
+            (let ((end (min (array-length bytes) (+ at part-size))))
+              (result-let* ((_ (write-line out
+                                           (string-append "\""
+                                                          (base64-text (subarray bytes at end))
+                                                          "\""))))
+                (loop end)))
+            (Ok (unit)))))
+    (define (write-entry! (out P) (kind String) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (result-let* ((_ (write-line out
+                                   (json->string
+                                    (Json-Object
+                                     (list (Pair "v" (Json-Integer 2))
+                                           (Pair "entry" (Json-String kind))
+                                           (Pair "bytes" (Json-Integer (array-length bytes)))))))))
+        (write-block! out bytes)))
+
+    ;; A recording that cannot be read, or is not one, fails the program.
+    (define (next-line (in (Buffered-Reader P))) (→ (Option String))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (match (read-line in)
+        ((Ok line) line)
+        ((Err error) (panic (string-append "reading a recording: " (● error message))))))
+
+    (define (read-part (in (Buffered-Reader P)) (n I64)) (→ Bytes)
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (match (next-line in)
+        ((None) (panic "truncated recording block"))
+        ((Some line)
+         (let ((len (string-length line)))
+           (unless (and (= len (+ 2 (* 4 (quotient (+ n 2) 3))))
+                        (string-prefix? "\"" line) (string-suffix? "\"" line))
+             (panic "invalid recording block line"))
+           (let ((part (decode-base64 (substring line 1 (- len 1)))))
+             (unless (= n (array-length part)) (panic "recording block size mismatch"))
+             part)))))
+    ;; Allocate the joined block only after every promised chunk has arrived.
+    (define (read-block (in (Buffered-Reader P)) (size I64)) (→ Bytes)
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (unless (and (>= size 0) (<= size 2147483647)) (panic "invalid recording block size"))
+      (if (<= size part-size) (if (= size 0) (array) (read-part in size))
+          (let loop ((left size) (parts (ann (Nil) (List Bytes))))
+            (if (= left 0)
+                (let ((bytes (make-array size (i32->u8 0))))
+                  (fold-left (lambda (end part) (let ((n (array-length part)))
+                                                  (array-copy! bytes (- end n) part 0 n) (- end n)))
+                             size
+                             parts)
+                  bytes)
+                (let* ((n (min left part-size)) (part (read-part in n)))
+                  (loop (- left n) (Cons part parts)))))))
+    (define (member (json Json) (key String)) (→ Json)
+      (match (json-member json key)
+        ((Some v) v)
+        ((None) (panic (string-append "a recording entry lacks " key)))))
+    (define (read-entry (in (Buffered-Reader P)) (header String)) (→ Entry)
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (match (string->json header)
+        ((Some object)
+         (unless (match (member object "v") ((Json-Integer 2) #t) (_ #f))
+           (panic "unsupported recording version"))
+         (match (Pair (member object "entry") (member object "bytes"))
+           ((Pair (Json-String kind) (Json-Integer size))
+            (new Entry (kind kind) (bytes (read-block in size))))
+           (_ (panic "invalid recording entry header"))))
+        ((None) (panic "invalid recording entry header"))))
+    ;; Each entry in turn, up to `limit` of them; how many were read.
+    (define (read-entries! (in (Buffered-Reader P)) (limit (Option I64)) (each (Fn Entry → Unit)))
+      (→ I64)
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (match limit ((Some n) (when (< n 0) (panic "negative recording limit"))) (_ (unit)))
+      (let loop ((count 0))
+        (if (match limit ((Some n) (= count n)) (_ #f))
+            count
+            (match (next-line in)
+              ((None) count)
+              ((Some header) (each (read-entry in header)) (loop (+ count 1)))))))
+
+    ))

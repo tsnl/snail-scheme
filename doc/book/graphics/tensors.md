@@ -495,7 +495,7 @@ the reference's gradient, like this one, ignores the step.
 
 ## Training on photographs
 
-`(snail shell graphics colmap)` reads the sparse reconstruction COLMAP's
+`(snail shell graphics splat-train)` reads the sparse reconstruction COLMAP's
 structure from motion leaves: `cameras.bin`, each camera's pinhole;
 `images.bin`, each photograph's pose and file name; and `points3D.bin`,
 each point's position and color. A reader answers `(Ok records)` or why
@@ -506,7 +506,7 @@ copies are, scaled across as their width is and down as their height
 is, since the two round apart. `camera-values` turns a camera and a pose
 into the 16 numbers of `camera-param`.
 
-`(snail shell graphics splat-fit)` is the reference's training as three
+`(snail shell graphics splat-train)` is the reference's training as three
 tensor graphs a host lowers for a capacity of gaussians, on one set of
 params:
 

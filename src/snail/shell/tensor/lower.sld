@@ -21,8 +21,8 @@
 ;; `Fill` argument of a generated kernel is a literal too and has no
 ;; buffer. A port's buffer returns to a pool once the last node reading it
 ;; ran, for a later port of its size; params, constants, sinks and updates
-;; keep theirs. Sorts and scans run on (snail shell graphics radix-sort)
-;; and (snail shell graphics scan), and a custom node's kernels run as
+;; keep theirs. Sorts and scans run on (snail shell graphics kernel)
+;; and (snail shell graphics kernel), and a custom node's kernels run as
 ;; written, on zeroed ports.
 ;;
 ;; A caller may give buffers of its own (`lower-with`): a param's, which
@@ -92,8 +92,7 @@
          Compute-Pipeline-Descriptor
          Buffer-Entry
          Bind-Group-Descriptor)
-   (snail shell graphics scan)
-   (snail shell graphics radix-sort)
+   (snail shell graphics kernel)
    (snail shell tensor))
   (begin
 

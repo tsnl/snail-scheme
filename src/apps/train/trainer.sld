@@ -8,7 +8,7 @@
 ;; what it trained are data, and whoever calls it reads and keeps them.
 ;;
 ;; - A `Scene` is what is trained on: the camera, the views and the
-;;   sparse points, in COLMAP's records as (snail shell graphics colmap)
+;;   sparse points, in COLMAP's records as (snail shell graphics splat-train)
 ;;   reads them, though any views posed that way will do.
 ;; - `photographs` is the trainer's one need of its caller: a view's
 ;;   photograph, on the device. One is there only around the step that
@@ -16,7 +16,7 @@
 ;; - `train` is given how a step's image is shown: on the page's canvas,
 ;;   each 50th step, or nowhere.
 ;; - `trained-cloud` is what was trained, read back from the device: the
-;;   arrays (snail shell graphics ply) writes as a .ply file.
+;;   arrays (snail shell graphics splat) writes as a .ply file.
 ;;
 ;; (apps train dataset) is the scene in a COLMAP dataset's files, which
 ;; the app's two entry points train on: a page (main.scm) and a program
@@ -43,10 +43,8 @@
    (snail shell tensor fuse)
    (snail shell tensor lower)
    (snail shell graphics pod)
-   (snail shell graphics colmap)
-   (only (snail shell graphics ply) Trained)
    (snail shell graphics splat-train)
-   (snail shell graphics splat-fit)
+   (only (snail shell graphics splat) Trained)
    (apps train shaders))
   (begin
 

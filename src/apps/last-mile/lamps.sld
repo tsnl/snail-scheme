@@ -4,12 +4,9 @@
   (export lit-car parked-car brake-model brake-mount car-lights)
   (import
    (snail core base)
-   (only (snail shell graphics mesh) Box)
-   (snail shell game scenery)
+   (snail shell graphics forward)
    (snail shell graphics pod)
-   (snail shell graphics gltf)
-   (only (snail shell graphics animation) product-column v4)
-   (snail shell graphics forward lights))
+   (snail shell graphics gltf))
   (begin
     (record Sockets
       ((front F32)

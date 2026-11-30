@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell graphics forward convex))
+ (snail shell graphics forward))
 
 ;; Splitting the six octahedron vertices into 24 seam vertices is normal in
 ;; a glTF with hard shading normals. Reversing the complete shell is convex too.

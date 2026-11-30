@@ -1,7 +1,7 @@
 # Libraries
 
 Every library that ships lives under `src/`, at the path its name gives:
-`(snail shell graphics scan)` is `src/snail/shell/graphics/scan.sld`. They
+`(snail shell graphics kernel)` is `src/snail/shell/graphics/kernel.sld`. They
 come in layers, each importing only from the layers before it:
 
 - **Core**, `(snail core …)`, imports nothing outside itself. The compiler
@@ -94,7 +94,6 @@ Three conventions run through the shell:
 | [`(snail shell files)`](pages.md#snail-shell-files), [`(snail shell files page)`](pages.md#snail-shell-files-page) | Files the user drops on the page or picks |
 | [`(snail shell base64)`](pages.md#snail-shell-base64) | Encode bytes as a data URL |
 | [`(snail shell png)`](pages.md#snail-shell-png) | PNG files and data URLs of RGBA pixels |
-| [`(snail shell sprite)`](pages.md#snail-shell-sprite) | Animations on sheets of equal cells |
 
 ### The GPU
 
@@ -103,43 +102,25 @@ Three conventions run through the shell:
 | [`(snail shell gpu)`](gpu.md#snail-shell-gpu) | WebGPU as a capability, and one that records instead of running |
 | [`(snail shell graphics pod)`](gpu.md#snail-shell-graphics-pod) | Records laid out as WGSL lays out its structs |
 | [`(snail shell graphics wgsl)`](gpu.md#snail-shell-graphics-wgsl) | Shaders as S-expressions, printed to WGSL at build time |
-| [`(snail shell graphics kernel)`](gpu.md#snail-shell-graphics-kernel) | What every library of compute kernels needs |
-| [`(snail shell graphics scan)`](gpu.md#snail-shell-graphics-scan) | An exclusive prefix sum on the GPU |
-| [`(snail shell graphics radix-sort)`](gpu.md#snail-shell-graphics-radix-sort) | A stable radix sort of keys and values on the GPU |
+| [`(snail shell graphics kernel)`](gpu.md#snail-shell-graphics-kernel) | What every library of compute kernels needs, an exclusive prefix sum, and a stable radix sort of keys and values |
 
 ### Rasterized graphics
 
 | Library | For |
 | --- | --- |
-| [`(snail shell graphics atlas)`](rendering.md#snail-shell-graphics-atlas) | Pictures composed into texture-array pages |
-| [`(snail shell graphics mesh)`](rendering.md#snail-shell-graphics-mesh) | Unit shapes, as glTF meshes |
-| [`(snail shell graphics renderer)`](rendering.md#snail-shell-graphics-renderer) | The forward renderer: the resources it makes and disposes of, and its frames |
-| [`(snail shell graphics recording)`](rendering.md#snail-shell-graphics-recording) | A renderer's recording of resources and frames |
-| [`(snail shell graphics raster)`](rendering.md#snail-shell-graphics-raster) | Cameras and planes |
-| [`(snail shell graphics passes)`](rendering.md#snail-shell-graphics-passes) | The sun, tone mapping and FXAA |
+| [`(snail shell graphics gltf)`](tracing.md#snail-shell-graphics-gltf) | glTF scenes read, their skins, clips and poses, unit shapes as glTF meshes, and scene graphs flattened into one |
+| [`(snail shell graphics renderer)`](rendering.md#snail-shell-graphics-renderer) | The forward renderer: the resources it makes and disposes of, its frames, and its recording of both |
+| [`(snail shell graphics forward)`](rendering.md#snail-shell-graphics-forward) | The renderer's passes: cameras and planes, scenes on the device, lights and environment, shadow, opaque, translucent and full-screen passes, and frames read back |
+| `(snail shell graphics forward bake)` | Split-sum environment lighting, filtered when a sky is built and when the viewer imports one |
+| [`(snail shell graphics atlas)`](rendering.md#snail-shell-graphics-atlas) | Pictures composed into texture-array pages, and [animations on sheets of equal cells](pages.md#sprites) |
 | [`(snail shell graphics fly)`](rendering.md#snail-shell-graphics-fly) | A camera that flies |
 
 ### Gaussian splats
 
 | Library | For |
 | --- | --- |
-| [`(snail shell graphics splat)`](splats.md#snail-shell-graphics-splat) | Gaussians drawn as sorted, blended quads |
-| [`(snail shell graphics ply)`](splats.md#snail-shell-graphics-ply) | 3D Gaussian Splatting's PLY files, read and written |
-| [`(snail shell graphics colmap)`](splats.md#snail-shell-graphics-colmap) | COLMAP's sparse reconstructions |
-| [`(snail shell graphics splat-view)`](splats.md#snail-shell-graphics-splat-view) | Gaussians drawn tile by tile, as training draws them |
-| [`(snail shell graphics splat-train)`](splats.md#snail-shell-graphics-splat-train) | The differentiable splat renderer, as a tensor graph |
-| [`(snail shell graphics splat-fit)`](splats.md#snail-shell-graphics-splat-fit) | Training: a step, densification and the opacity reset |
-
-### Forward rendering
-
-| Library | Responsibility |
-| --- | --- |
-| `(snail shell graphics gltf)`, `(snail shell graphics gltf animation)` | Parse authored materials, geometry, rigs and clips |
-| `(snail shell graphics scene)` | Scene graphs of glTF models, flattened into one |
-| `(snail shell graphics forward scene)` | Upload meshes, palettes and skins; material frames and instance records |
-| `(snail shell graphics forward render)` | Draw shadow cascades, opaque and translucent instances into an owned texture |
-| `(snail shell graphics forward environment)` | Prefiltered sky and directional lighting |
-| `(snail shell graphics forward frame)`, `(snail shell graphics compositor)` | Open a color pass and present its output |
+| [`(snail shell graphics splat)`](splats.md#snail-shell-graphics-splat) | Gaussians drawn as sorted, blended quads, and 3D Gaussian Splatting's PLY files |
+| [`(snail shell graphics splat-train)`](splats.md#snail-shell-graphics-splat-train) | The differentiable splat renderer as a tensor graph, training with densification and the opacity reset, a view drawn tile by tile, and COLMAP's sparse reconstructions |
 
 ### Game simulation
 
@@ -147,7 +128,6 @@ Three conventions run through the shell:
 | --- | --- |
 | [`(snail shell game)`](games.md) | CPU movement over terrain, the road graph and its traffic, vehicles, riders, walkers and their poses, and a chase camera |
 | [`(snail shell game rigid-body)`, `chassis`](games.md#movement-and-boarding) | Rigid bodies and their contacts; cars on Rapier's wheels |
-| [`(snail shell game scenery)`](games.md#actors-and-scenery) | Mesh shapes placed in a glTF scene |
 
 ### Tensors
 

@@ -5,10 +5,32 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell graphics atlas) Rect)
- (snail shell sprite)
+ (only (snail shell graphics atlas) Rect cell-at heading)
  (lpc layout)
- (lpc catalog)
+ (only (lpc catalog)
+       Dye
+       Female
+       Hair-Color
+       Hair-Style
+       Human-Female
+       Human-Male
+       Longsleeve
+       Male
+       Pants
+       Shoes
+       Skin
+       body-sheet
+       builds
+       garment-builds
+       garment-dyes
+       garment-sheet
+       garments
+       hair-colors
+       hair-sheet
+       hair-styles
+       head-sheet
+       heads
+       skins)
  (lpc wardrobe))
 
 (define (missing (fs Fs) (paths (List String))) (→ (List String))

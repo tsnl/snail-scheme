@@ -16,7 +16,7 @@
    (snail core base)
    (snail shell app)
    (apps siegework draw)
-   (snail shell graphics mesh)
+   (snail shell graphics gltf)
    (snail shell math)
    (apps siegework grid)
    (apps siegework terrain)

@@ -14,21 +14,31 @@
    (snail core task)
    (snail shell gpu)
    (snail shell graphics pod)
-   (only (snail shell graphics mesh) Tile shape-gltf)
-   (snail shell graphics raster)
-   (only (snail shell graphics gltf) default-material)
-   (only (snail shell graphics forward scene) Material-Frame)
-   (only (snail shell graphics forward environment) furnace-bytes)
-   (only (snail shell graphics still) read-rgba)
+   (only (snail shell graphics gltf) Tile shape-gltf default-material)
+   (snail shell graphics forward)
    (only (snail shell game rigid-body) v3)
    (prefix (snail shell graphics renderer) api:)
-   (snail shell graphics passes)
-   (snail shell graphics scan)
-   (snail shell graphics radix-sort)
-   (snail shell graphics splat)
-   (snail shell graphics splat-view)
+   (snail shell graphics kernel)
+   (only (snail shell graphics splat)
+         Gaussian
+         Splat-Camera
+         Splats
+         draw-splats
+         make-splats
+         pack-cloud
+         sort-splats
+         splat-camera
+         write-cloud
+         write-transforms)
+   (only (snail shell graphics splat-train)
+         Splat-View
+         encode-splat-view
+         make-splat-view
+         present-splat-view
+         release-splat-view
+         render
+         write-view-camera)
    (only (snail shell graphics forward shaders) water-shader)
-   (only (snail shell graphics kernel) compute-kernel kernel-group)
    (gpu-test forward)
    (gpu-test shaders))
   (begin

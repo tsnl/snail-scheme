@@ -7,7 +7,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell graphics colmap))
+ (snail shell graphics splat-train))
 
 ;; ---- Bytes ----
 

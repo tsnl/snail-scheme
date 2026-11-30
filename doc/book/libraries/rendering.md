@@ -23,16 +23,18 @@ textures, with mips, which the atlas does not have.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/atlas.sld)
 
-## `(snail shell graphics mesh)`
+## Unit shapes
+
+A section of `(snail shell graphics gltf)` ([glTF scenes](tracing.md)).
 
 The unit shapes low-poly scenes are built from (`Box`, `Pyramid`, `Prism`,
 `Sphere`, `Tile`, `Tetrahedron` and `Octahedron`), each standing on y = 0
 in the unit cell, with faces of their own vertices so they shade flat.
 `shape-gltf` makes a glTF of one shape drawn with a given material, which
 `create-gltf-mesh!` uploads; `shape-data` places a shape's vertices and indices
-in a larger glTF's buffer, as `(snail shell game scenery)` does.
+in a larger glTF's buffer, as `(snail shell graphics forward)` does.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/mesh.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/gltf.sld)
 
 ## `(snail shell graphics renderer)`
 
@@ -48,24 +50,34 @@ and each frame, and `replay!` does them again on another device.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/renderer.sld)
 
-## `(snail shell graphics recording)`
+### Recordings
 
 A renderer's recording: entries, each a kind and its bytes, a change to
 its resources or a frame, written as a JSON header line and base64 lines of at
 most 24 KiB each. `read-entries!` stops right after the last entry it
 was asked for.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/recording.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/renderer.sld)
 
-## `(snail shell graphics raster)`
+## `(snail shell graphics forward)`
+
+The forward renderer's passes, as sections of one module: the cameras and
+planes every rasterizing pass shares, a scene's buffers and textures on the
+device, its lights and environment, the frame's shadow, opaque, translucent
+and full-screen passes, and reading a frame back. A program draws through
+`(snail shell graphics renderer)`, which calls them.
+
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/forward.sld)
+
+### Cameras and planes
 
 What every rasterizing pass shares: a `Camera-3D`, its view-projection and
 its inverse in closed form for a `Pinhole` or `Parallel` lens, and `Plane`,
 a texture with the view passes draw to and read.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/raster.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/forward.sld)
 
-## `(snail shell graphics passes)`
+### Full-screen passes
 
 Full-screen passes after a frame is lit. A frame draws into a
 `light-format` target, `rgba16float`,
@@ -75,7 +87,7 @@ by a `Tone`, then FXAA. `Neutral` leaves a color whose largest channel is
 under 0.8 as it is, for scenes already in display terms; `Filmic` is John
 Hable's curve, for physical light.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/passes.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/graphics/forward.sld)
 
 ## `(snail shell graphics fly)`
 

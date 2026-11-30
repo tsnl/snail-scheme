@@ -11,17 +11,12 @@
  (snail shell png)
  (only (snail shell math) expt)
  (snail shell graphics pod)
- (snail shell graphics raster)
- (snail shell graphics forward environment)
+ (snail shell graphics forward)
  (snail shell graphics gltf)
- (snail shell graphics forward scene)
- (snail shell graphics scene)
  (prefix (snail shell graphics renderer) api:)
  (snail shell graphics renderer page)
  (only (snail shell fetch) Fetch)
- (only (snail shell files) File-Picker)
- (only (snail shell graphics passes) Photographic)
- (only (snail shell graphics still) read-linear))
+ (only (snail shell files) File-Picker))
 
 ;; ---- The furnace ----
 

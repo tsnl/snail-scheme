@@ -1,31 +1,7 @@
-;; Gaussian splatting as a differentiable tensor graph, the renderer 3DGS
-;; training descends through (Kerbl et al., 2023): `render` draws a cloud
-;; of gaussian params from a camera param into an image, and `grad`
-;; differentiates the loss of that image back to every param.
-;;
-;;   (let* ((cloud (splat-params 100000))
-;;          (drawn (render cloud (camera-param) (new Sensor (width 1237) (height 822) (capacity 4000000)) (Training)))
-;;          (loss (photometric-loss (● drawn image) (param "target" (list 822 1237 3) (Float)) 0.2)))
-;;     (grad loss (cloud-views cloud)))
-;;
-;; Projection is ordinary tensor operations, so `grad` derives its
-;; gradient: each gaussian's rotation and scale make its covariance, the
-;; camera carries it to the screen linearized at its center (EWA), and its
-;; spherical harmonics give its color from the camera's eye. A cloud a
-;; viewer poses is placed first, each gaussian by its own affine map.
-;; Binning gaussians into 16x16-pixel tiles is custom kernels around a
-;; sort by depth and a stable sort by tile (splat-tiles, splat-count,
-;; splat-keys, splat-ranges), and passes no gradient. Rasterizing is a
-;; custom node (splat-forward); rendered for training, it keeps what its
-;; adjoint, another (splat-backward), starts from, and rendered for
-;; viewing, only the image. SSIM is fused into a custom node too
-;; (splat-ssim), whose window's moments never fill a buffer, with an
-;; adjoint of its own.
-;;
-;; The camera is a param of 16 floats: the world-to-camera rotation's rows,
-;; its translation, then fx, fy, cx, cy, in COLMAP's convention, the camera
-;; looking down +z with +y down the image and pixel (x, y) centered at
-;; (x + 0.5, y + 0.5).
+;; Training Gaussian splats: the differentiable renderer as a tensor
+;; graph, a training step with densification and the opacity reset, the
+;; same graph drawing a view tile by tile, and COLMAP's sparse
+;; reconstructions, which training starts from.
 (define-library (snail shell graphics splat-train)
   (export
    Cloud
@@ -45,15 +21,106 @@
    render
    ssim
    photometric-loss
-   rgba8-image)
+   rgba8-image
+   Stats
+   stats-params
+   texel-pitch
+   training-step
+   densification
+   opacity-reset
+   nearest-distances
+   rate-of-means
+   Splat-View
+   make-splat-view
+   write-view-camera
+   encode-splat-view
+   view-entries
+   present-splat-view
+   release-splat-view
+   Colmap-Camera
+   Colmap-Image
+   Colmap-Point
+   read-cameras
+   read-images
+   read-points
+   image-rotation
+   image-center
+   poses-up
+   camera-sized
+   camera-values)
   (import
    (snail core base)
+   (only (snail shell math) exp log)
+   (only (snail shell graphics kernel) tiles)
+   (snail shell graphics shaders)
    (rename (snail shell tensor)
-           (exp tensor-exp))
-   (only (snail shell math) exp)
-   (only (snail shell graphics scan) tiles)
-   (snail shell graphics shaders))
+           (exp tensor-exp)
+           (log tensor-log))
+   (snail shell tensor grad)
+   (snail shell tensor adam)
+   (only (snail shell gpu)
+         Gpu
+         Gpu-Shader-Module
+         Gpu-Render-Pipeline
+         Gpu-Bind-Group
+         Gpu-Compute-Pass
+         Gpu-Render-Pass
+         Texture-Format
+         Shader-Module-Descriptor
+         Render-Pipeline-Descriptor
+         Fragment-State
+         Color-Target
+         Triangle-List
+         Cull-None
+         Bind-Group-Descriptor
+         Render-Pipeline
+         Buffer-Entry
+         Bind-Group-Object
+         Pipeline-Object
+         Module-Object)
+   (snail shell graphics pod)
+   (only (snail shell graphics splat)
+         Splats
+         Splat-Camera
+         gaussian-shape
+         gaussian-word
+         harmonic-words
+         harmonic-half)
+   (snail shell tensor fuse)
+   (snail shell tensor lower)
+   (only (snail shell tensor eval) bytes->values))
   (begin
+
+    ;; ---- The differentiable renderer ----
+
+    ;; Gaussian splatting as a differentiable tensor graph, the renderer 3DGS
+    ;; training descends through (Kerbl et al., 2023): `render` draws a cloud
+    ;; of gaussian params from a camera param into an image, and `grad`
+    ;; differentiates the loss of that image back to every param.
+    ;;
+    ;;   (let* ((cloud (splat-params 100000))
+    ;;          (drawn (render cloud (camera-param) (new Sensor (width 1237) (height 822) (capacity 4000000)) (Training)))
+    ;;          (loss (photometric-loss (● drawn image) (param "target" (list 822 1237 3) (Float)) 0.2)))
+    ;;     (grad loss (cloud-views cloud)))
+    ;;
+    ;; Projection is ordinary tensor operations, so `grad` derives its
+    ;; gradient: each gaussian's rotation and scale make its covariance, the
+    ;; camera carries it to the screen linearized at its center (EWA), and its
+    ;; spherical harmonics give its color from the camera's eye. A cloud a
+    ;; viewer poses is placed first, each gaussian by its own affine map.
+    ;; Binning gaussians into 16x16-pixel tiles is custom kernels around a
+    ;; sort by depth and a stable sort by tile (splat-tiles, splat-count,
+    ;; splat-keys, splat-ranges), and passes no gradient. Rasterizing is a
+    ;; custom node (splat-forward); rendered for training, it keeps what its
+    ;; adjoint, another (splat-backward), starts from, and rendered for
+    ;; viewing, only the image. SSIM is fused into a custom node too
+    ;; (splat-ssim), whose window's moments never fill a buffer, with an
+    ;; adjoint of its own.
+    ;;
+    ;; The camera is a param of 16 floats: the world-to-camera rotation's rows,
+    ;; its translation, then fx, fy, cx, cy, in COLMAP's convention, the camera
+    ;; looking down +z with +y down the image and pixel (x, y) centered at
+    ;; (x + 0.5, y + 0.5).
 
     ;; ---- Params ----
 
@@ -699,5 +766,795 @@
       (binary (Bit-And)
               (binary (Shift-Right) words (fill (i64->f64 shift) (Nil) (Unsigned)))
               (fill 255.0 (Nil) (Unsigned))))
+
+    ;; ---- Fitting ----
+
+    ;; Fitting a cloud of gaussians to photographs, as 3D Gaussian Splatting
+    ;; trains (Kerbl et al., 2023), as three tensor graphs a host lowers once
+    ;; for a capacity of gaussians and runs on one set of params:
+    ;;
+    ;; - `training-step`: render from the camera param, the loss against the
+    ;;   target param's photograph, Adam's step on every param, and the
+    ;;   statistics densification decides by;
+    ;; - `densification`: clone the small gaussians and split the large ones
+    ;;   whose screen-space gradient is large, prune the transparent and the
+    ;;   huge, and lay the cloud out again, kept rows first;
+    ;; - `opacity-reset`: every opacity brought down to 0.01.
+    ;;
+    ;; Every row of every param is a gaussian; `live` says which are drawn, so
+    ;; a cloud grows within its capacity. The schedule, when each runs and the
+    ;; rates, is the host's; `rate-of-means` is the reference's for centers.
+
+    ;; ---- Statistics ----
+
+    ;; What densification decides by, a row a gaussian: the sum of its
+    ;; screen-space gradient's length over the views that drew it, and how
+    ;; many did.
+    (record Stats
+      ((sums View)
+       (seen View)))
+
+    (define (stats-params (count I64)) (→ Stats)
+      (new Stats
+        (sums (param "gradient-sums" (list count 1) (Float)))
+        (seen (param "views-seen" (list count 1) (Float)))))
+
+    (define (rows-of (view View)) (→ I64) (list-ref (shape-of view) 0))
+
+    ;; ---- Training ----
+
+    ;; Texels a row of a photograph copied from a texture takes: its bytes
+    ;; rounded up to 256, as a copy lays rows out.
+    (define (texel-pitch (width I64)) (→ I64) (* 64 (tiles (* 4 width) 256)))
+
+    ;; The loss, the image and the entries binned as sinks; Adam's
+    ;; updates of the cloud, at the reference's rates, the centers' at the
+    ;; param `rate`; and the statistics. The target param holds RGBA8
+    ;; texels in rows of `texel-pitch`. A gaussian's screen-space gradient
+    ;; is taken as the reference takes it, in units of half the image.
+    (define (training-step (cloud Cloud) (sensor Sensor))
+      (→ (Pair (List View) (List (Pair View View))))
+      (let* ((width (● sensor width))
+             (height (● sensor height))
+             (target
+              (rgba8-image (param "target" (list height (texel-pitch width)) (Unsigned)) width))
+             (drawn (render cloud (camera-param) sensor (Training)))
+             (loss (photometric-loss (● drawn image) target 0.2))
+             (p (● drawn projection))
+             (grads (grad loss (append (cloud-views cloud) (list (● p centers)))))
+             (screen (list-ref grads 8))
+             (spread (sqrt (+ (square (* (column screen 0) (scalar (* 0.5 (i64->f64 width)))))
+                              (square (* (column screen 1) (scalar (* 0.5 (i64->f64 height))))))))
+             (visible (greater (● p radii) (scalar 0.0)))
+             (stats (stats-params (rows-of (● cloud means)))))
+        (Pair (list loss (● drawn image) (● drawn entries))
+              (append (adam-updates "adam" (adam 0.9 0.999 1e-15) (trained cloud (take grads 8)))
+                      (list
+                       (Pair (● stats sums) (+ (● stats sums) (* spread visible)))
+                       (Pair (● stats seen) (+ (● stats seen) visible)))))))
+
+    ;; Each trained param with its gradient and rate.
+    (define (trained (cloud Cloud) (grads (List View))) (→ (List Trained))
+      (map (lambda (pair)
+             (new Trained
+               (param (● (● pair first) first))
+               (grad (● pair second))
+               (rate (● (● pair first) second))))
+           (zip (zip (cloud-views cloud)
+                     (list (param "rate" (list 1) (Float))
+                           (scalar 0.005)
+                           (scalar 0.001)
+                           (scalar 0.025)
+                           (scalar 0.0025)
+                           (scalar 0.000125)
+                           (scalar 0.000125)
+                           (scalar 0.000125)))
+                grads)))
+
+    ;; The centers' rate at `step` of `steps`, falling exponentially from
+    ;; 1.6e-4 to 1.6e-6 times the scene's extent.
+    (define (rate-of-means (step I64) (steps I64) (extent F64)) (→ F64)
+      (let ((t (min 1.0 (/ (i64->f64 step) (i64->f64 steps)))))
+        (exp (+ (* (- 1.0 t) (log (* 0.00016 extent))) (* t (log (* 0.0000016 extent)))))))
+
+    ;; ---- Densifying ----
+
+    ;; The reference's decisions, a 0 or 1 a row: a live gaussian whose
+    ;; mean screen-space gradient reaches 2e-4 is cloned when its largest
+    ;; scale is within 1% of the scene's extent and split otherwise;
+    ;; one is pruned when its opacity is under 0.005, and, once the param
+    ;; `prune-big` is 1, when its scale passes a tenth of the extent. A
+    ;; split one leaves its two children in its place. The paper also
+    ;; prunes a gaussian drawn more than 20 pixels across, but its code
+    ;; clears the radii it tests before testing them, so it never does,
+    ;; and neither does gsplat by default; nor does this.
+    ;;
+    ;; The reference's cloud has no capacity; this one's does. Rows clone
+    ;; and split in order while what they add fits in the room the rows
+    ;; that stay leave, and the rest wait for a roomier program, so a full
+    ;; cloud never drops a split gaussian's children.
+    (record Decisions
+      ((keep View)
+       (clone View)
+       (split View)))
+
+    (define (decisions (cloud Cloud) (stats Stats)) (→ Decisions)
+      (let* ((extent (param "extent" (list 1) (Float)))
+             (one (scalar 1.0))
+             (gradient (/ (● stats sums) (maximum (● stats seen) one)))
+             (largest (amax (tensor-exp (● cloud scales)) (list 1)))
+             (dense (* (● cloud live) (greater-equal gradient (scalar 0.0002))))
+             (faint (less (sigmoid (● cloud opacities)) (scalar 0.005)))
+             (huge
+              (* (param "prune-big" (list 1) (Float)) (greater largest (* (scalar 0.1) extent))))
+             (small (less-equal largest (* (scalar 0.01) extent)))
+             (staying (* (* (● cloud live) (- one faint)) (- one huge)))
+             (clone (* (* dense small) (- one faint)))
+             (split (* (* dense (- one small)) (- one faint)))
+             (fits (within-room (+ clone (* split (+ one huge))) staying))
+             (split-fitting (* split fits)))
+        (new Decisions
+          (keep (* staying (- one split-fitting)))
+          (clone (* clone fits))
+          (split split-fitting))))
+
+    ;; 1 for each row whose `adds`, the rows its densifying adds to those
+    ;; `staying`, fit beside the adds of the rows before it. A split one
+    ;; adds one, its two children for itself, or two when it is pruned as
+    ;; huge, since its children are not.
+    (define (within-room (adds View) (staying View)) (→ View)
+      (let* ((count (rows-of adds))
+             (before (reshape (convert (exclusive-scan (words adds)) (Float)) (list count 1)))
+             (room (- (scalar (i64->f64 count)) (sum-all staying))))
+        (less-equal (+ before adds) room)))
+
+    (define (words (mask View)) (→ View) (convert (reshape mask (list (rows-of mask))) (Unsigned)))
+
+    ;; For each slot of the new layout, the row it comes from and how: 1
+    ;; kept, 2 cloned or a split's first child, 3 a split's second, 0 for
+    ;; none (splat-place).
+    (define (placement (d Decisions)) (→ (Pair View View))
+      (let* ((count (rows-of (● d keep)))
+             (keep (words (● d keep)))
+             (fresh (words (+ (● d clone) (* (scalar 2.0) (● d split)))))
+             (c (new Custom
+                  (name (string-append "splat-place " (repr count)))
+                  (kernels (list (new Kernel
+                                   (code (string-append "const CAPACITY = "
+                                                        (repr count)
+                                                        "u;\n"
+                                                        splat-place-shader))
+                                   (entry "place_rows")
+                                   (bindings (list 0 1 2 3 4 5))
+                                   (workgroups (tiles count 256)))))
+                  (adjoint (lambda (args outs) (map (lambda (_) (None)) args)))))
+             (ports (custom c
+                            (list keep fresh (exclusive-scan keep) (exclusive-scan fresh))
+                            (list
+                             (new Port (name "sources") (shape (list count)) (etype (Unsigned)))
+                             (new Port (name "kinds") (shape (list count)) (etype (Unsigned)))))))
+        (Pair (list-ref ports 0) (list-ref ports 1))))
+
+    ;; Six standard normal numbers a row, from the param `seed`.
+    (define (normals (count I64)) (→ View)
+      (list-ref (custom (new Custom
+                          (name (string-append "splat-normals " (repr count)))
+                          (kernels (list (new Kernel
+                                           (code (string-append "const COUNT = "
+                                                                (repr count)
+                                                                "u;\n"
+                                                                splat-normals-shader))
+                                           (entry "sample_normals")
+                                           (bindings (list 0 1))
+                                           (workgroups (tiles (* 3 count) 256)))))
+                          (adjoint (lambda (args outs) (list (None)))))
+                        (list (param "seed" (list 1) (Unsigned)))
+                        (list (new Port (name "normals") (shape (list count 6)) (etype (Float)))))
+                0))
+
+    ;; Every param, moment and mask laid out again, and the statistics
+    ;; cleared; and how many gaussians are live after. A split's children take its center plus a sample of the
+    ;; gaussian itself, R (s n), and its scale over 1.6; the rest of a new
+    ;; gaussian is its parent's and its moments start at zero, as the
+    ;; reference's do.
+    (define (densification (cloud Cloud) (stats Stats)) (→ (Pair (List (Pair View View)) View))
+      (let* ((d (decisions cloud stats))
+             (placed (placement d))
+             (sources (● placed first))
+             (kinds (● placed second))
+             (is (lambda (k)
+                   (reshape (convert (equal kinds (fill (i64->f64 k) (Nil) (Unsigned))) (Float))
+                            (list (rows-of kinds) 1))))
+             (laid (lambda (kept first second)
+                     (let ((zero (zeros-like kept)))
+                       (where (mask-for (is 1) kept)
+                              (gather kept sources)
+                              (where (mask-for (is 2) kept)
+                                     (gather first sources)
+                                     (where (mask-for (is 3) kept)
+                                            (gather second sources)
+                                            zero))))))
+             (children (child-means cloud (normals (rows-of (● cloud means)))))
+             (split (● d split))
+             (parent (lambda (view) (laid view view view)))
+             (moment (lambda (view) (laid view (zeros-like view) (zeros-like view))))
+             (live (maximum (is 1) (maximum (is 2) (is 3)))))
+        (Pair (concatenate
+               (list (list (Pair (● cloud means) (laid (● cloud means)
+                                                       (where split
+                                                              (● children first)
+                                                              (● cloud means))
+                                                       (● children second)))
+                           (Pair (● cloud scales)
+                                 (let ((smaller (- (● cloud scales) (scalar (log 1.6)))))
+                                   (laid (● cloud scales)
+                                         (where split smaller (● cloud scales))
+                                         smaller)))
+                           (Pair (● cloud live) live))
+                     (map (lambda (view) (Pair view (parent view)))
+                          (list-tail (cloud-views cloud) 2))
+                     (concatenate (map (lambda (view)
+                                         (let ((names (moment-names "adam" view)))
+                                           (list (moment-update
+                                                  (param (● names first) (shape-of view) (Float))
+                                                  moment)
+                                                 (moment-update
+                                                  (param (● names second) (shape-of view) (Float))
+                                                  moment))))
+                                       (cloud-views cloud)))
+                     (map (lambda (view) (Pair view (zeros-like view)))
+                          (list (● stats sums) (● stats seen))))) (sum-all live))))
+
+    (define (moment-update (view View) (laid (Fn View → View))) (→ (Pair View View))
+      (Pair view (laid view)))
+
+    ;; A row mask of shape (n, 1) seen in a param's shape.
+    (define (mask-for (mask View) (like View)) (→ View)
+      (broadcast-to
+       (reshape mask (Cons (rows-of mask) (map (lambda (_) 1) (list-tail (shape-of like) 1))))
+       (shape-of like)))
+
+    ;; Each gaussian's two children's centers: its own plus R (s n) for
+    ;; two samples n of the standard normal.
+    (define (child-means (cloud Cloud) (n View)) (→ (Pair View View))
+      (let* ((raw (● cloud rotations))
+             (rotation (rotation-matrices (normalized-rows raw)))
+             (scale (tensor-exp (● cloud scales)))
+             (count (rows-of raw))
+             (child (lambda (k)
+                      (+ (● cloud means)
+                         (reshape (matmul rotation (unsqueeze (* scale (narrow n 1 (* 3 k) 3)) 2))
+                                  (list count 3))))))
+        (Pair (child 0) (child 1))))
+
+    ;; ---- Resetting ----
+
+    ;; Every opacity brought down to 0.01, and its moments cleared, as the
+    ;; reference does every 3,000 steps.
+    (define (opacity-reset (cloud Cloud)) (→ (List (Pair View View)))
+      (let* ((opacities (● cloud opacities))
+             (names (moment-names "adam" opacities)))
+        (list (Pair opacities (minimum opacities (scalar (log (/ 0.01 0.99)))))
+              (Pair (param (● names first) (shape-of opacities) (Float)) (zeros-like opacities))
+              (Pair (param (● names second) (shape-of opacities) (Float)) (zeros-like opacities)))))
+
+    ;; ---- Starting ----
+
+    ;; The mean squared distance from each of `points`, (n, 3), to its
+    ;; three nearest others (splat-knn), which sizes the gaussians a cloud
+    ;; starts with.
+    (define (nearest-distances (points View)) (→ View)
+      (let ((count (rows-of points)))
+        (list-ref (custom (new Custom
+                            (name (string-append "splat-knn " (repr count)))
+                            (kernels (list (new Kernel
+                                             (code (string-append "const COUNT = "
+                                                                  (repr count)
+                                                                  "u;\n"
+                                                                  splat-knn-shader))
+                                             (entry "nearest_three")
+                                             (bindings (list 0 1))
+                                             (workgroups (tiles count 256)))))
+                            (adjoint (lambda (args outs) (list (None)))))
+                          (list points)
+                          (list (new Port (name "distances") (shape (list count)) (etype (Float)))))
+                  0)))
+
+    ;; ---- Viewing as training draws ----
+
+    ;; Splats drawn by the renderer training descends through, instead of as
+    ;; quads: (snail shell graphics splat-train)'s graph rendered for viewing,
+    ;; lowered to a program that reads a `Splats`'s own buffers, so writing a
+    ;; cloud or transforms to the splats changes what both draw. A frame, in
+    ;; the caller's passes:
+    ;;
+    ;;   (write-view-camera gpu view camera)          ; the quad path's camera
+    ;;   (let ((pass (begin-compute-pass gpu encoder)))
+    ;;     (encode-splat-view gpu pass view)          ; project, bin, blend
+    ;;     (end-compute-pass gpu pass))
+    ;;   (let ((pass (begin-render-pass gpu encoder ...)))
+    ;;     (present-splat-view gpu pass view)         ; the image onto the target
+    ;;     (end-pass gpu pass))
+    ;;
+    ;; The blend is training's: front to back in 16x16 tiles, in floats,
+    ;; stopping where a pixel's transmittance would fall under 1e-4, over
+    ;; black. The quads blend back to front in the target's precision, over
+    ;; what the pass cleared to. Both clamp alpha to 0.99 and skip what is
+    ;; under 1/255, and both cull a gaussian under 1/255 opacity whole. The
+    ;; target's size and the tile entries binning holds are fixed when the
+    ;; view is made: entries past them are dropped.
+
+    ;; ---- The splats as params ----
+
+    ;; A `Splats`'s buffers as params: each gaussian's record, `Gaussian`,
+    ;; a row of 32-bit words; its coefficients' words, f16s two to a word
+    ;; (`harmonic-words`); and the transforms table, a column-major 4x4
+    ;; matrix a row.
+    (record Viewed-Params
+      ((gaussians View)
+       (harmonics View)
+       (transforms View)))
+
+    (define (viewed-params (splats Splats)) (→ Viewed-Params)
+      (new Viewed-Params
+        (gaussians (param "gaussians"
+                          (list (● splats capacity) (quotient (stride gaussian-shape) 4))
+                          (Unsigned)))
+        (harmonics (param "harmonics" (list (● splats capacity) harmonic-words) (Unsigned)))
+        (transforms (param "transforms" (list (● splats transform-capacity) 16) (Float)))))
+
+    ;; The params given the splats' own buffers.
+    (define (given-splats (splats Splats) (p Viewed-Params)) (→ Given)
+      (bound (bound (bound nothing-given (● p gaussians) (● splats gaussians))
+                    (● p harmonics)
+                    (● splats harmonics))
+             (● p transforms)
+             (● splats transforms)))
+
+    ;; The params as the training renderer's cloud. Each record is narrowed
+    ;; to its fields where its layout puts them: its center's floats from
+    ;; their words, its f16s unpacked. Its activated scale and opacity are
+    ;; taken back to the logarithm and the logit the renderer activates,
+    ;; kept off 0 and 1, where those are infinite. A gaussian under 1/255
+    ;; opacity is not live, as the quads cull it, and every degree shades:
+    ;; a cloud of a lower degree has zeros above it.
+    (define (viewed-cloud (p Viewed-Params)) (→ Cloud)
+      (let* ((g (● p gaussians))
+             (h (● p harmonics))
+             (field (lambda (name size) (narrow g 1 (gaussian-word name) size)))
+             (size (halves (field "scale-opacity" 2)))
+             (alpha (narrow size 1 3 1))
+             (opacity (minimum (maximum alpha (scalar 1e-7)) (scalar 0.9999999))))
+        (new Cloud
+          (means (bitcast (field "position" 3) (Float)))
+          (scales (tensor-log (maximum (narrow size 1 0 3) (scalar 1e-30))))
+          (rotations (halves (field "rotation" 2)))
+          (opacities (tensor-log (/ opacity (- (scalar 1.0) opacity))))
+          (dc (degree-colors h 0))
+          (degree1 (degree-colors h 1))
+          (degree2 (degree-colors h 2))
+          (degree3 (degree-colors h 3))
+          (live (greater-equal alpha (scalar (/ 1.0 255.0))))
+          (degrees (fill 1.0 (list 3) (Float)))
+          (placement (Some (placement-of (● p transforms)
+                                         (field "transform" 1)))))))
+
+    ;; Degree d's 2d + 1 colors of each gaussian, unpacked from the words
+    ;; they alone hold: those from half `harmonic-half` of its first color,
+    ;; and the padding half with them.
+    (define (degree-colors (h View) (d I64)) (→ View)
+      (let ((colors (+ (* 2 d) 1)) (first (quotient (harmonic-half (* d d)) 2)))
+        (reshape (narrow (halves (narrow h 1 first (quotient (+ (* 3 colors) 1) 2)))
+                         1
+                         0
+                         (* 3 colors))
+                 (list (list-ref (shape-of h) 0) colors 3))))
+
+    ;; ---- View placement ----
+
+    ;; Each gaussian placed by its row of the transforms table. A row's
+    ;; matrix is column-major, so its linear part is the first three
+    ;; columns' first three floats, transposed to rows, and its offset is
+    ;; the fourth column's. The unmapping's rows are the cross products of
+    ;; the linear part's columns, its cofactors, signed by its determinant,
+    ;; as the quads' projection carries a direction back. The table's rows
+    ;; are worked out first, then each gaussian gathers its own.
+    (define (placement-of (transforms View) (rows View)) (→ Placement)
+      (let* ((n (list-ref (shape-of transforms) 0))
+             (m (reshape transforms (list n 4 4)))
+             (column (lambda (c) (reshape (narrow (narrow m 1 c 1) 2 0 3) (list n 3))))
+             (cofactors (concat (list (cross (column 1) (column 2))
+                                      (cross (column 2) (column 0))
+                                      (cross (column 0) (column 1)))
+                                1))
+             (determinant (sum (* (column 0) (narrow cofactors 1 0 3)) (list 1)))
+             (sign (- (scalar 1.0) (* (scalar 2.0) (less determinant (scalar 0.0))))))
+        (new Placement
+          (linear (gather (transpose (narrow (narrow m 1 0 3) 2 0 3)) rows))
+          (offset (gather (column 3) rows))
+          (unmapping (gather (* (reshape sign (list n 1 1)) (reshape cofactors (list n 3 3)))
+                             rows)))))
+
+    ;; Each row's cross product, n x 3 by n x 3.
+    (define (cross (a View) (b View)) (→ View)
+      (let ((at (lambda (v k) (narrow v 1 k 1))))
+        (concat (list (- (* (at a 1) (at b 2)) (* (at a 2) (at b 1)))
+                      (- (* (at a 2) (at b 0)) (* (at a 0) (at b 2)))
+                      (- (* (at a 0) (at b 1)) (* (at a 1) (at b 0))))
+                1)))
+
+    ;; ---- View cameras ----
+
+    ;; The quad path's camera in COLMAP's convention, as the training
+    ;; renderer takes it: the view's rows are right, up and backward, so
+    ;; COLMAP's, right, down and forward, are the first and the other two
+    ;; negated, and so are the translation's; the focal lengths are the
+    ;; same, and the principal point is the target's center.
+    (define (colmap-camera (camera Splat-Camera)) (→ (List F32))
+      (let* ((v (● camera view))
+             (row (lambda (i)
+                    (map (lambda (c) (signed i (component c i))) (list (● v x) (● v y) (● v z))))))
+        (concatenate (list (row 0)
+                           (row 1)
+                           (row 2)
+                           (map (lambda (i) (signed i (component (● v w) i))) (iota 3))
+                           (list (● camera focal x)
+                                 (● camera focal y)
+                                 (/ (● camera viewport x) 2.0)
+                                 (/ (● camera viewport y) 2.0))))))
+
+    (define (component (v Vec4f) (i I64)) (→ F32)
+      (cond ((= i 0) (● v x))
+            ((= i 1) (● v y))
+            (else (● v z))))
+
+    (define (signed (i I64) (x F32)) (→ F32)
+      (if (= i 0) x (- 0.0 x)))
+
+    ;; ---- The view ----
+
+    ;; The lowered render, whose sinks are the image and how many tile
+    ;; entries binning asked for; the target's size; and the triangle that
+    ;; presents the image: its shader, pipeline and bind group.
+    (record Splat-View
+      ((program Program)
+       (width I64)
+       (height I64)
+       (present-module Gpu-Shader-Module)
+       (present-pipeline Gpu-Render-Pipeline)
+       (present-group Gpu-Bind-Group)))
+
+    ;; The splats as the training renderer sees them, onto a target of
+    ;; `format`, `width` by `height` pixels, binning at most `entries`
+    ;; tile entries. The program is given the splats' gaussians,
+    ;; coefficients and transforms, and makes the rest.
+    (define (make-splat-view (gpu Gpu) (splats Splats)
+                             (format Texture-Format)
+                             (width I64)
+                             (height I64)
+                             (entries I64))
+      (→ Splat-View)
+      (let* ((p (viewed-params splats))
+             (sensor (new Sensor (width width) (height height) (capacity entries)))
+             (drawn (render (viewed-cloud p) (camera-param) sensor (Viewing)))
+             (program (lower-with gpu "splat view"
+                                  (fuse (list (● drawn image) (● drawn entries)))
+                                  (Nil)
+                                  (given-splats splats p)))
+             (module (present-module-of gpu width)))
+        (presenting gpu program sensor module (present-pipeline-of gpu module format))))
+
+    (define (presenting (gpu Gpu) (program Program)
+                        (sensor Sensor)
+                        (module Gpu-Shader-Module)
+                        (pipeline Gpu-Render-Pipeline))
+      (→ Splat-View)
+      (new Splat-View
+        (program program)
+        (width (● sensor width))
+        (height (● sensor height))
+        (present-module module)
+        (present-pipeline pipeline)
+        (present-group ((● gpu create-bind-group)
+                        (new Bind-Group-Descriptor
+                          (label "splat/present")
+                          (pipeline (Render-Pipeline pipeline))
+                          (group 0)
+                          (entries (list (Buffer-Entry 0
+                                                       (sink-buffer program 0)
+                                                       0
+                                                       0))))))))
+
+    (define (present-module-of (gpu Gpu) (width I64)) (→ Gpu-Shader-Module)
+      ((● gpu create-shader-module)
+       (new Shader-Module-Descriptor
+         (label "splat/present")
+         (code (string-append "const WIDTH = "
+                              (repr width)
+                              "u;\n"
+                              splat-present-shader)))))
+
+    (define (present-pipeline-of (gpu Gpu) (module Gpu-Shader-Module) (format Texture-Format))
+      (→ Gpu-Render-Pipeline)
+      ((● gpu create-render-pipeline)
+       (new Render-Pipeline-Descriptor
+         (label "splat/present")
+         (module module)
+         (vertex-entry "present_vertex")
+         (buffers (Nil))
+         (fragment (Some (new Fragment-State
+                           (entry "present_fragment")
+                           (targets
+                            (list (Some (new Color-Target
+                                          (format format)
+                                          (blend (None)))))))))
+         (topology (Triangle-List))
+         (cull (Cull-None))
+         (depth (None)))))
+
+    ;; ---- A frame ----
+
+    ;; The camera the next frame is seen from.
+    (define (write-view-camera (gpu Gpu) (view Splat-View) (camera Splat-Camera)) (→ Unit)
+      (write-param gpu (● view program) "camera" (pack (shape) (colmap-camera camera))))
+
+    ;; Projecting, binning and blending, into the caller's compute pass.
+    (define (encode-splat-view (gpu Gpu) (pass Gpu-Compute-Pass) (view Splat-View)) (→ Unit)
+      (encode-steps gpu pass (● view program)))
+
+    ;; How many tile entries the last frame's binning asked for, which past
+    ;; the view's room for them dropped the rest.
+    (define (view-entries (gpu Gpu) (view Splat-View)) (→ I64)
+      (f64->i64 (array-ref (bytes->values (read-sink gpu (● view program) 1) (Float)) 0)))
+
+    ;; The image blended, covering the caller's render pass's target.
+    (define (present-splat-view (gpu Gpu) (pass Gpu-Render-Pass) (view Splat-View)) (→ Unit)
+      ((● gpu set-pipeline) pass (● view present-pipeline))
+      ((● gpu set-bind-group) pass 0 (● view present-group))
+      ((● gpu draw) pass 3 1 0 0))
+
+    ;; What the view made goes at the next submit; the splats' buffers stay.
+    (define (release-splat-view (gpu Gpu) (view Splat-View)) (→ Unit)
+      (release-program gpu (● view program))
+      (for-each (lambda (object) ((● gpu destroy) object))
+                (list (Bind-Group-Object (● view present-group))
+                      (Pipeline-Object (● view present-pipeline))
+                      (Module-Object (● view present-module)))))
+
+    ;; ---- COLMAP reconstructions ----
+
+    ;; COLMAP's sparse reconstructions, the binary files `cameras.bin`,
+    ;; `images.bin` and `points3D.bin` that structure from motion leaves and
+    ;; 3D Gaussian Splatting trains from: each camera's intrinsics, each
+    ;; image's pose and file name, and each point's position and color.
+    ;; Every number is little-endian.
+    ;;
+    ;;   (read-cameras bytes)   ; (Ok (list camera ...)) or why not
+    ;;
+    ;; A pose maps the world into the camera, x_camera = R x_world + t, R
+    ;; from the quaternion w x y z; the camera looks down +z with +y down its
+    ;; image. Only the undistorted models training draws through are read:
+    ;; SIMPLE_PINHOLE and PINHOLE.
+
+    ;; ---- Records ----
+
+    ;; A camera's pixels and its pinhole: focal lengths and principal
+    ;; point in pixels, pixel (x, y) centered at (x + 0.5, y + 0.5).
+    (record Colmap-Camera
+      ((id I64)
+       (width I64)
+       (height I64)
+       (fx F64)
+       (fy F64)
+       (cx F64)
+       (cy F64)))
+
+    ;; An image's pose, its rotation w x y z and translation, the camera
+    ;; it was taken with, and its file's name.
+    (record Colmap-Image
+      ((id I64)
+       (rotation (List F64))
+       (translation (List F64))
+       (camera I64)
+       (name String)))
+
+    (record Colmap-Point
+      ((position (List F64))
+       (color (List F64))))
+
+    ;; ---- Numbers ----
+
+    (define (byte-at (bytes Bytes) (at I64)) (→ I64) (i32->i64 (u8->i32 (array-ref bytes at))))
+
+    ;; `count` bytes from `at`, little-endian, as one integer.
+    (define (integer-at (bytes Bytes) (at I64) (count I64)) (→ I64)
+      (fold-left (lambda (value k) (i64-or (i64-shift-left value 8) (byte-at bytes (+ at k))))
+                 0
+                 (reverse (iota count))))
+
+    (define (i32-at (bytes Bytes) (at I64)) (→ I64)
+      (let ((word (integer-at bytes at 4))) (if (>= word 2147483648) (- word 4294967296) word)))
+
+    (define (f64-at (bytes Bytes) (at I64)) (→ F64) (bits->f64 (integer-at bytes at 8)))
+
+    (define (f64s-at (bytes Bytes) (at I64) (count I64)) (→ (List F64))
+      (map (lambda (k) (f64-at bytes (+ at (* 8 k)))) (iota count)))
+
+    (define (fits? (bytes Bytes) (at I64) (count I64))
+      (→ Bool)
+      (<= (+ at count) (array-length bytes)))
+
+    ;; Records read one after another from `at`: `one` answers a record
+    ;; and where the next starts, or why it cannot.
+    (define (records (bytes Bytes) (file String) (one (Fn I64 → (Result (Pair T I64) String))))
+      (→ (Result (List T) String))
+      (∀ (T))
+      (if (fits? bytes 0 8)
+          (records-from one (integer-at bytes 0 8) 8 (Nil))
+          (Err (string-append file ": too short for its count"))))
+
+    (define (records-from (one (Fn I64 → (Result (Pair T I64) String)))
+                          (left I64)
+                          (at I64)
+                          (read (List T)))
+      (→ (Result (List T) String))
+      (∀ (T))
+      (if (= left 0)
+          (Ok (reverse read))
+          (match (one at)
+            ((Ok pair) (records-from one (- left 1) (● pair second) (Cons (● pair first) read)))
+            ((Err why) (Err why)))))
+
+    ;; ---- COLMAP cameras ----
+
+    ;; id, model, width and height, then the model's parameters.
+    (define (read-cameras (bytes Bytes)) (→ (Result (List Colmap-Camera) String))
+      (records bytes "cameras.bin" (lambda (at) (camera-at bytes at))))
+
+    (define (camera-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Camera I64) String))
+      (if (not (fits? bytes at 24))
+          (Err "cameras.bin: truncated")
+          (let ((model (i32-at bytes (+ at 4))))
+            (match model
+              (0 (pinhole bytes
+                          at
+                          3
+                          (lambda (p)
+                            (list (list-ref p 0) (list-ref p 0) (list-ref p 1) (list-ref p 2)))))
+              (1 (pinhole bytes at 4 (lambda (p) p)))
+              (_ (Err (string-append "cameras.bin: camera model "
+                                     (repr model)
+                                     " is not a pinhole; undistort the images first")))))))
+
+    ;; A pinhole's `count` parameters, as fx fy cx cy.
+    (define (pinhole (bytes Bytes) (at I64) (count I64) (focal (Fn (List F64) → (List F64))))
+      (→ (Result (Pair Colmap-Camera I64) String))
+      (if (not (fits? bytes (+ at 24) (* 8 count)))
+          (Err "cameras.bin: truncated")
+          (let ((p (focal (f64s-at bytes (+ at 24) count))))
+            (Ok (Pair (new Colmap-Camera
+                        (id (i32-at bytes at))
+                        (width (integer-at bytes (+ at 8) 8))
+                        (height (integer-at bytes (+ at 16) 8))
+                        (fx (list-ref p 0))
+                        (fy (list-ref p 1))
+                        (cx (list-ref p 2))
+                        (cy (list-ref p 3))) (+ at (+ 24 (* 8 count))))))))
+
+    ;; ---- Images ----
+
+    ;; id, rotation, translation, camera id, a name ended by a 0 byte, and
+    ;; the image's 2D points, 24 bytes each, which training does not use.
+    (define (read-images (bytes Bytes)) (→ (Result (List Colmap-Image) String))
+      (records bytes "images.bin" (lambda (at) (image-at bytes at))))
+
+    (define (image-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Image I64) String))
+      (match (if (fits? bytes at 64) (name-end bytes (+ at 64)) (None))
+        ((Some end)
+         (if (not (fits? bytes (+ end 1) 8))
+             (Err "images.bin: truncated")
+             (let ((next (+ (+ end 9) (* 24 (integer-at bytes (+ end 1) 8)))))
+               (if (> next (array-length bytes))
+                   (Err "images.bin: truncated")
+                   (Ok (Pair (new Colmap-Image
+                               (id (i32-at bytes at))
+                               (rotation (f64s-at bytes (+ at 4) 4))
+                               (translation (f64s-at bytes (+ at 36) 3))
+                               (camera (i32-at bytes (+ at 60)))
+                               (name (list->string (map (lambda (k)
+                                                          (integer->char
+                                                           (byte-at bytes (+ (+ at 64) k))))
+                                                        (iota (- end (+ at 64))))))) next))))))
+        ((None) (Err "images.bin: truncated"))))
+
+    ;; Where the 0 byte ending a name from `at` is.
+    (define (name-end (bytes Bytes) (at I64)) (→ (Option I64))
+      (cond ((not (fits? bytes at 1)) (None))
+            ((= (byte-at bytes at) 0) (Some at))
+            (else (name-end bytes (+ at 1)))))
+
+    ;; R's rows from a pose's quaternion w x y z, as COLMAP's qvec2rotmat.
+    (define (image-rotation (image Colmap-Image)) (→ (List F64))
+      (let* ((q (● image rotation))
+             (w (list-ref q 0))
+             (x (list-ref q 1))
+             (y (list-ref q 2))
+             (z (list-ref q 3)))
+        (list (- 1.0 (* 2.0 (+ (* y y) (* z z))))
+              (* 2.0 (- (* x y) (* w z)))
+              (* 2.0 (+ (* z x) (* w y)))
+              (* 2.0 (+ (* x y) (* w z)))
+              (- 1.0 (* 2.0 (+ (* x x) (* z z))))
+              (* 2.0 (- (* y z) (* w x)))
+              (* 2.0 (- (* z x) (* w y)))
+              (* 2.0 (+ (* y z) (* w x)))
+              (- 1.0 (* 2.0 (+ (* x x) (* y y)))))))
+
+    ;; Where a pose's camera stands: -R^T t.
+    (define (image-center (image Colmap-Image)) (→ (List F64))
+      (let ((r (image-rotation image)) (t (● image translation)))
+        (map (lambda (j)
+               (negate (fold-left +
+                                  0.0
+                                  (map (lambda (i) (* (list-ref r (+ (* 3 i) j)) (list-ref t i)))
+                                       (iota 3)))))
+             (iota 3))))
+
+    ;; Which way is up among poses, a reconstruction's frame having no up
+    ;; of its own: the mean of what the cameras call up, each the opposite
+    ;; of its rotation's second row, since a camera's y runs down; and the
+    ;; frame's own -y for no poses, or for poses that agree on none.
+    (define (poses-up (images (List Colmap-Image))) (→ (List F64))
+      (let* ((downs (map (lambda (image) (take (list-tail (image-rotation image) 3) 3)) images))
+             (sum (map (lambda (axis)
+                         (fold-left - 0.0 (map (lambda (down) (list-ref down axis)) downs)))
+                       (iota 3)))
+             (norm (sqrt (fold-left + 0.0 (map (lambda (x) (* x x)) sum)))))
+        (if (< norm 1e-9) (list 0.0 -1.0 0.0) (map (lambda (x) (/ x norm)) sum))))
+
+    ;; The camera as it took photographs `width` by `height`: a dataset
+    ;; often keeps its photographs smaller than the camera took them. A
+    ;; smaller copy spans the whole frame, each side rounded to whole pixels
+    ;; on its own, as Mip-NeRF 360's 4946 by 3286 become 1237 by 822, so the
+    ;; pinhole is scaled across as their width is and down as their height
+    ;; is. Scaled down as their width is, the camera would put bicycle's
+    ;; views up to a sixth of a pixel off its photographs.
+    (define (camera-sized (camera Colmap-Camera) (width I64) (height I64)) (→ Colmap-Camera)
+      (let ((across (/ (i64->f64 width) (i64->f64 (● camera width))))
+            (down (/ (i64->f64 height) (i64->f64 (● camera height)))))
+        (new Colmap-Camera
+          (id (● camera id))
+          (width width)
+          (height height)
+          (fx (* across (● camera fx)))
+          (fy (* down (● camera fy)))
+          (cx (* across (● camera cx)))
+          (cy (* down (● camera cy))))))
+
+    ;; The 16 floats of splat training's camera param: R's rows, t, then
+    ;; fx, fy, cx and cy.
+    (define (camera-values (camera Colmap-Camera) (image Colmap-Image)) (→ (List F64))
+      (append (image-rotation image)
+              (append (● image translation)
+                      (list (● camera fx) (● camera fy) (● camera cx) (● camera cy)))))
+
+    ;; ---- Points ----
+
+    ;; id, position, color, error, then a track of 8 bytes an image that
+    ;; sees the point, which training does not use.
+    (define (read-points (bytes Bytes)) (→ (Result (List Colmap-Point) String))
+      (records bytes "points3D.bin" (lambda (at) (point-at bytes at))))
+
+    (define (point-at (bytes Bytes) (at I64)) (→ (Result (Pair Colmap-Point I64) String))
+      (if (not (fits? bytes at 51))
+          (Err "points3D.bin: truncated")
+          (let ((next (+ (+ at 51) (* 8 (integer-at bytes (+ at 43) 8)))))
+            (if (> next (array-length bytes))
+                (Err "points3D.bin: truncated")
+                (Ok (Pair (new Colmap-Point
+                            (position (f64s-at bytes (+ at 8) 3))
+                            (color (map (lambda (k)
+                                          (/ (i64->f64 (byte-at bytes (+ at (+ 32 k)))) 255.0))
+                                        (iota 3)))) next))))))
 
     ))

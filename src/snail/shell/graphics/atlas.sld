@@ -1,25 +1,5 @@
-;; Texture-array pages of pictures in padded slots. A picture is layers
-;; of regions of encoded images, drawn in order over transparency, each
-;; with its colors swapped as listed: art drawn in one palette is
-;; recolored, as LPC skin ramps are. The host decodes the images
-;; (`decode-image`), once each, and the atlas keeps them;
-;; composing a picture is a render pass into its slot (atlas.wgsl.scm).
-;; The Atlas value holds its pages, its pipeline and its decoded sources,
-;; and records what each slot holds; the application keeps it, as it keeps
-;; the rest of its state:
-;;
-;;   (let ((atlas (atlas-pictures atlas encoder pictures)))   ; compose the new ones
-;;     (atlas-slot atlas key)                                  ; where a picture is
-;;     ...)
-;;
-;; A page is an image a material may show, each slot a region its frames
-;; name, as a sprite's cells are.
-;;
-;; A slot keeps a transparent texel around its picture, so nearest
-;; sampling at its edge never reads a neighbour. Slots are placed on
-;; shelves, left to right and down a page; when a picture no longer fits,
-;; every page is cleared and the pictures asked for are placed again. A
-;; call composes one picture, so a frame decodes one picture's sources.
+;; Pictures composed into texture-array pages, and animations on sheets
+;; of equal cells drawn from them.
 (define-library (snail shell graphics atlas)
   (export
    Source
@@ -29,9 +9,16 @@
    Slot
    Atlas
    make-atlas
-   atlas-pictures next-picture compose-picture! release-atlas
+   atlas-pictures
+   next-picture
+   compose-picture!
+   release-atlas
    atlas-slot
-   atlas-url)
+   atlas-url
+   Strip
+   Spritebook
+   heading
+   cell-at)
   (import
    (snail core base)
    (snail core table)
@@ -39,7 +26,8 @@
    (snail shell png)
    (snail shell gpu)
    (snail shell graphics pod)
-   (snail shell graphics shaders))
+   (snail shell graphics shaders)
+   (snail shell math))
   (begin
 
     ;; ---- Pictures ----
@@ -475,5 +463,64 @@
                           (array-ref bytes
                                      (+ (* (quotient index line) (i32->i64 row))
                                         (remainder index line)))))))
+
+    ;; ---- Sprites ----
+
+    ;; Spritebooks: animations drawn on a picture divided into equal cells, by
+    ;; motion and heading. Nothing here knows a particular sheet or how a cell
+    ;; is drawn. A sheet's own library says which cells each motion uses and in
+    ;; which order the sheet draws its headings; this library picks the heading
+    ;; a viewer should see and the cell a strip shows at a moment, which a
+    ;; material frame then shows: its region the cell
+    ;; (`(snail shell graphics forward)`).
+
+    ;; ---- Strips ----
+
+    ;; A row of `frames` cells from (column, row) rightward, each shown for
+    ;; `period` milliseconds. A single frame is a still.
+    (record Strip
+      ((column I32)
+       (row I32)
+       (frames I32)
+       (period I32)))
+
+    ;; ---- Spritebooks ----
+
+    ;; A picture divided into `cell-width` by `cell-height` cells, showing a
+    ;; figure from `headings` evenly spaced directions. `strip` gives the cells
+    ;; for a motion seen from heading h, where heading 0 faces the viewer and
+    ;; each next one turns a step toward the viewer's right. Being a
+    ;; function of every motion, a book cannot lack one; a sheet without some
+    ;; motion maps it to another.
+    (record (Spritebook M)
+      ((picture I32)
+       (cell-width I32)
+       (cell-height I32)
+       (headings I64)
+       (strip (Fn M I64 → Strip))))
+
+    ;; ---- Headings ----
+
+    ;; Which of `count` headings shows a figure facing (x, y) in the plane
+    ;; of the screen, up being +y: 0 when it faces the viewer, down the
+    ;; screen, a quarter of `count` when it faces the viewer's right, and
+    ;; so on around.
+    (define (heading (count I64) (x F64) (y F64)) (→ I64)
+      (let ((step (/ (* 2.0 pi) (i64->f64 count))))
+        (modulo (f64->i64 (round (/ (atan2 x (negate y)) step))) count)))
+
+    ;; ---- Cells ----
+
+    ;; The cell the book's motion shows from `heading` at `time`
+    ;; milliseconds: its strip's frames take turns by the clock.
+    (define (cell-at (book (Spritebook M)) (motion M) (heading I64) (time I64)) (→ Rect) (∀ (M))
+      (let* ((strip ((● book strip) motion heading))
+             (frame (modulo (quotient time (i32->i64 (max 1 (● strip period))))
+                            (i32->i64 (max 1 (● strip frames))))))
+        (new Rect
+          (x (* (● book cell-width) (+ (● strip column) (i64->i32 frame))))
+          (y (* (● book cell-height) (● strip row)))
+          (width (● book cell-width))
+          (height (● book cell-height)))))
 
     ))

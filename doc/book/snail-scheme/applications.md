@@ -76,7 +76,7 @@ A scene draws with the [graphics libraries](../graphics/plan.md), all
 through one forward renderer. A sprite is a mesh whose material shows a
 picture: an atlas composes the pictures it needs into pages
 ([Atlases](../graphics/plan.md#atlases)), and each cell is a material frame.
-`(snail shell sprite)` picks the cell a spritebook of any sheet shows for a
+`(snail shell graphics atlas)` picks the cell a spritebook of any sheet shows for a
 motion, heading and moment, and `src/lpc` uses it for the Liberated Pixel
 Cup character art.
 

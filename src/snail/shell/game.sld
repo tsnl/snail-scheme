@@ -137,8 +137,7 @@
    (snail shell little-endian)
    (only (snail shell base64) base64-text)
    (snail shell zip)
-   (only (snail shell math) sin)
-   (snail shell graphics animation)
+   (snail shell graphics gltf)
    (only (snail shell game rigid-body) V3 v3 v- v+ scaled squared))
   (begin
 

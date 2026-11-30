@@ -4,7 +4,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell graphics recording))
+ (snail shell graphics renderer))
 
 (define (recorded) (→ Bytes)
   (let ((sink (byte-writer))

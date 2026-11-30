@@ -27,7 +27,7 @@
    (snail core base)
    (only (snail shell resource) Resource Resources read-resource)
    (only (snail shell gpu) Gpu Image Texture-Object)
-   (snail shell graphics colmap)
+   (snail shell graphics splat-train)
    (only (apps train trainer) Scene make-scene Options))
   (begin
 
