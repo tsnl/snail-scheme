@@ -4,6 +4,7 @@
   (export Static-File
           Static-Body
           Static-Resources
+          read-static-file
           Static-Progress
           resource-digest?
           fetch-catalog
@@ -50,8 +51,11 @@
                     (else (loop rest (Cons file files) (table-set names name #t)
                                 (table-set sizes (● file digest) (● file size)))))))))))
 
-    (define (fetch-catalog (fetch Fetch) (url String)) (→ (Result (List Static-File) String))
-      (match ((● fetch request) "GET" url (Nil) "")
+    (define (fetch-catalog (fetch F) (url String))
+      (→ (Result (List Static-File) String))
+      (∀ (F))
+      (⊨ (Fetch F))
+      (match (fetch-request fetch "GET" url (Nil) "")
         ((Err why) (Err why))
         ((Ok reply)
          (if (and (>= (● reply status) 200) (< (● reply status) 300))
@@ -66,10 +70,14 @@
       ((bytes Bytes)
        (cached Bool)))
 
-    ;; read receives the catalog URL, a file, and the count of decoded body
+    ;; read-static-file receives the catalog URL, a file, and the count of decoded body
     ;; bytes received so far. Its result has passed the size and digest checks.
-    (record Static-Resources
-      ((read (Fn String Static-File (Fn I64 → Unit) → (Result Static-Body String)))))
+    (typeclass (Static-Resources S)
+      (declare (read-static-file (store S)
+                                 (catalog String)
+                                 (file Static-File)
+                                 (progress (Fn I64 → Unit)))
+        (→ (Result Static-Body String))))
 
     (record Static-Progress
       ((downloaded I64)
@@ -94,9 +102,9 @@
                      ((None) (panic "acquired object missing"))))
                  (empty-table) files))
 
-    (define (acquire-files (store Static-Resources) (catalog String) (files (List Static-File))
+    (define (acquire-files (store S) (catalog String) (files (List Static-File))
                            (progress (Fn Static-Progress → Unit)))
-      (→ (Result (Table Bytes) String))
+      (→ (Result (Table Bytes) String)) (∀ (S)) (⊨ (Static-Resources S))
       (let* ((unique (distinct-files files))
              (total (fold-left (lambda (n f) (+ n (● f size))) 0 unique))
              (report (lambda (net local)
@@ -107,7 +115,7 @@
           (match left
             ((Nil) (Ok (named-bytes files objects)))
             ((Cons file rest)
-             (match ((● store read) catalog file (lambda (n) (report (+ net n) local)))
+             (match (read-static-file store catalog file (lambda (n) (report (+ net n) local)))
                ((Err why) (Err (string-append (● file name) ": " why)))
                ((Ok body)
                 (let ((n (+ net (if (● body cached) 0 (● file size))))

@@ -4,7 +4,9 @@
 ;; the interface.
 (define-library (snail shell fetch page)
   (export
+   Page-Fetch
    page-fetch
+   Page-Static-Resources
    page-static-resources)
   (import
    (snail core base)
@@ -17,17 +19,34 @@
 
     ;; ---- Handling ----
 
-    (define (page-fetch (host Host)) (→ Fetch)
-      (new Fetch
-        (request page-request)
-        (fetch-all-bytes page-fetch-all-bytes)
-        (page-address (lambda () (host-page-address) (host-reply)))
-        (stream-open (lambda (url kinds)
-                       (unsafe-stream (host-stream-open (string->utf8 (string-join (Cons url kinds)
-                                                                                   (make-string 1
-                                                                                                #\null)))))))
-        (stream-next page-stream-next)
-        (stream-close (lambda (stream) (host-stream-close (stream-id stream))))))
+    ;; The page's fetch, which only a Host makes.
+    (enum Page-Fetch
+      (The-Fetch))
+
+    (define (page-fetch (host Host)) (→ Page-Fetch)
+      (The-Fetch))
+
+    (instance (Fetch Page-Fetch)
+      (define (fetch-request (fetch Page-Fetch)
+                             (method String)
+                             (url String)
+                             (headers (List Header))
+                             (body String))
+        (→ (Result Reply String))
+        (page-request method url headers body))
+      (define (fetch-all-bytes (fetch Page-Fetch) (urls (List String)))
+        (→ (List (Result Bytes String)))
+        (page-fetch-all-bytes urls))
+      (define (page-address (fetch Page-Fetch)) (→ String)
+        (host-page-address)
+        (host-reply))
+      (define (stream-open (fetch Page-Fetch) (url String) (kinds (List String))) (→ Stream)
+        (unsafe-stream (host-stream-open (string->utf8 (string-join (Cons url kinds)
+                                                                    (make-string 1 #\null))))))
+      (define (stream-next (fetch Page-Fetch) (stream Stream)) (→ (Option Stream-Event))
+        (page-stream-next stream))
+      (define (stream-close (fetch Page-Fetch) (stream Stream)) (→ Unit)
+        (host-stream-close (stream-id stream))))
 
     ;; A request crosses in parts, each a string as UTF-8 Bytes, and starts
     ;; once they are all there: its method, its URL, each header as its
@@ -72,8 +91,20 @@
 
     ;; ---- Immutable static resources ----
 
-    (define (page-static-resources (host Host)) (→ Static-Resources)
-      (new Static-Resources (read page-static-file)))
+    ;; The page's verified store of static files, which only a Host makes.
+    (enum Page-Static-Resources
+      (The-Static-Resources))
+
+    (define (page-static-resources (host Host)) (→ Page-Static-Resources)
+      (The-Static-Resources))
+
+    (instance (Static-Resources Page-Static-Resources)
+      (define (read-static-file (store Page-Static-Resources)
+                                (catalog String)
+                                (file Static-File)
+                                (progress (Fn I64 → Unit)))
+        (→ (Result Static-Body String))
+        (page-static-file catalog file progress)))
 
     (define (page-static-file (catalog String) (file Static-File) (progress (Fn I64 → Unit)))
       (→ (Result Static-Body String))

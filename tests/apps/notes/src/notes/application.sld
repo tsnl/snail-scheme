@@ -2,6 +2,7 @@
   (export notes)
   (import
    (snail core base)
+   (only (snail shell fetch page) Page-Fetch)
    (snail core task)
    (snail shell dom)
    (snail shell fetch)
@@ -55,7 +56,8 @@
     (define (start (seed I32)) (→ Notes)
       (new Notes (notes (Nil)) (draft "") (next 0) (added 0) (server (no-server))))
 
-    (define (update (model Notes) (message Message)) (→ (Pair Notes (List (Command Message))))
+    (define (update (model Notes) (message Message))
+      (→ (Pair Notes (List (Command Page-Fetch Message))))
       (match message
         ((Typed text) (Pair (Notes-draft-set model text) (Nil)))
         ((Pressed key at) (pressed model key at))
@@ -79,12 +81,13 @@
          (Pair model (list
                       (lambda (dom fetch)
                         (hear fetch
-                              ((● fetch stream-open) "/api/events" (list "message" "note")))))))
+                              (stream-open fetch "/api/events" (list "message" "note")))))))
         ((Heard stream text)
          (Pair (heard model text) (list (lambda (dom fetch) (hear fetch stream)))))
         ((Ended) (Pair (heard model "ended") (Nil)))))
 
-    (define (pressed (model Notes) (key String) (at I32)) (→ (Pair Notes (List (Command Message))))
+    (define (pressed (model Notes) (key String) (at I32))
+      (→ (Pair Notes (List (Command Page-Fetch Message))))
       (cond ((= key "Enter") (update model (Add)))
             ((= key "Tab")
              (Pair model (list (lambda (dom fetch)
@@ -105,17 +108,17 @@
 
     ;; ---- The server ----
 
-    (define (load (fetch Fetch)) (→ Message)
-      (Loaded (replied ((● fetch request) "GET" "/api/greeting" (Nil) ""))))
+    (define (load (fetch Page-Fetch)) (→ Message)
+      (Loaded (replied (fetch-request fetch "GET" "/api/greeting" (Nil) ""))))
 
     ;; The notes, a line each, sent with the next id the server should expect.
-    (define (share (fetch Fetch) (notes (List Note)) (next I64)) (→ Message)
-      (Shared (replied ((● fetch request) "POST"
-                        "/api/notes"
-                        (list (new Header (name "Content-Type") (value "text/plain"))
-                              (new Header (name "If-Match") (value (repr next))))
-                        (string-join (map (lambda (record) (● record text)) notes)
-                                     (make-string 1 #\newline))))))
+    (define (share (fetch Page-Fetch) (notes (List Note)) (next I64)) (→ Message)
+      (Shared (replied (fetch-request fetch "POST"
+                                      "/api/notes"
+                                      (list (new Header (name "Content-Type") (value "text/plain"))
+                                            (new Header (name "If-Match") (value (repr next))))
+                                      (string-join (map (lambda (record) (● record text)) notes)
+                                                   (make-string 1 #\newline))))))
 
     (define (replied (result (Result Reply String))) (→ String)
       (match result
@@ -123,15 +126,15 @@
         ((Err why) (string-append "failed: " why))))
 
     ;; The next event, which the update that hears it waits past.
-    (define (hear (fetch Fetch) (stream Stream)) (→ Message)
-      (match ((● fetch stream-next) stream)
+    (define (hear (fetch Page-Fetch) (stream Stream)) (→ Message)
+      (match (stream-next fetch stream)
         ((Some event)
          (Heard stream (string-append (● event kind) ":" (● event data))))
         ((None) (Ended))))
 
     ;; A note from the draft, unless it is empty, and the command that counts
     ;; it once it has yielded.
-    (define (added (model Notes)) (→ (Pair Notes (List (Command Message))))
+    (define (added (model Notes)) (→ (Pair Notes (List (Command Page-Fetch Message))))
       (if (= (● model draft) "")
           (Pair model (Nil))
           (let ((count (+ (● model added) 1)))
@@ -240,7 +243,7 @@
                 (Chords (list (new Chord (key "Escape") (modifiers 0))))
                 (lambda (event) (Typed "")))))
 
-    (define (notes) (→ (Interface-Handler Notes Message))
+    (define (notes) (→ (Interface-Handler Page-Fetch Notes Message))
       (new Interface-Handler
         (initialize start)
         (update update)

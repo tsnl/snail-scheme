@@ -195,11 +195,11 @@ from an `Interface-Handler`:
 
 An interface without window listeners returns `(Nil)` from `window`; one
 without startup messages returns `(Nil)` from `messages`. Initialization takes
-the seed alone, and update's commands are `(Command Message)`, functions
-of the page's `Dom` and `Fetch`, which the loop hands each one: a command
-may wait as a task, reach the document, and ask the server through the
-`Fetch` of `(snail shell fetch)`. `request method url headers
-body` answers the server's reply, its status and body, or why there was
+the seed alone, and update's commands are `(Command F Message)`, functions
+of the page's `Dom` and its fetch, of type `F`, which the loop hands each
+one: a command may wait as a task, reach the document, and ask the server
+through the `Fetch` of `(snail shell fetch)`. `fetch-request fetch method
+url headers body` answers the server's reply, its status and body, or why there was
 none. A stream is the server-sent events of the kinds it names at a URL:
 `stream-next` waits for the next, its kind and data, and answers none once
 the stream is closed for good. The host connects again when a connection
@@ -305,13 +305,13 @@ If `run-page` encounters an unreadable save at boot, the page starts again
 from its initial state. A trap after boot ends the run. With automatic
 checkpoints, the player normally loses up to five seconds of work.
 
-In a manual-save game, **Save game** calls `((● storage store-save) bytes)`,
+In a manual-save game, **Save game** calls `(store-save storage bytes)`,
 which reports whether the write committed. **Load game** calls `read-saved`
 with the game's reader and resumes play on success. An empty slot or an
 unreadable save leaves the player in the pause menu with their current game.
 
-For small preferences, `((● storage read-setting) name fallback)` reads a signed
-32-bit integer and `((● storage write-setting) name value)` writes one. The
+For small preferences, `(read-setting storage name fallback)` reads a signed
+32-bit integer and `(write-setting storage name value)` writes one. The
 browser keeps these values in local storage under the application’s storage
 key. A missing or inaccessible setting returns the fallback. Willowbank and
 The Last Mile read display preferences at startup and write a preference when

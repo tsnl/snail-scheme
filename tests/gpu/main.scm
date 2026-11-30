@@ -11,6 +11,7 @@
 ;; frame's work is waited for. tests/browser/gpu.mjs checks what it prints.
 (import
  (snail core base)
+ (only (snail shell fetch page) Page-Fetch)
  (snail core io)
  (snail shell resource)
  (snail core task)
@@ -18,7 +19,7 @@
  (snail shell gpu)
  (snail shell graphics pod)
  (snail shell graphics atlas)
- (only (snail shell fetch) Fetch fetch-bytes)
+ (only (snail shell fetch) fetch-bytes)
  (gpu-test shaders)
  (gpu-test device)
  (gpu-test tensor)
@@ -168,7 +169,7 @@
 
 ;; The page's first bytes, and why a missing file has none.
 
-(define (fetched (fetch Fetch)) (→ String)
+(define (fetched (fetch Page-Fetch)) (→ String)
   (string-append (match (fetch-bytes fetch "index.html")
                    ((Ok bytes)
                     (list->string (map (lambda (byte) (integer->char (i32->i64 (u8->i32 byte))))
@@ -181,8 +182,8 @@
 
 (define (main (resources Host-Resources)
               (gpu Gpu)
-              (fetch Fetch)
-              (events Events)
+              (fetch Page-Fetch)
+              (events Host-Events)
               (out Standard-Output))
   (→ (Result Unit Io-Error))
   (result-let* ((_ (let* ((info ((● gpu request-device))) (p (painting gpu info)))
@@ -212,6 +213,6 @@
                        ((● gpu work-done))
                        (result-let* ((_
                                       (write-line out (string-append "fetched: " (fetched fetch)))))
-                         ((● events report-ready))
+                         (report-ready events)
                          (Ok (unit)))))))
     (Ok (unit))))

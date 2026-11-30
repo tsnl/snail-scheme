@@ -4,6 +4,8 @@
 ;; ?model=ADDRESS&env=ADDRESS&eye=x,y,z,yaw,pitch.
 (import
  (snail core base)
+ (only (snail shell files page) Page-File-Picker)
+ (only (snail shell fetch page) Page-Fetch)
  (snail core io)
  (snail shell json)
  (only (snail shell app)
@@ -15,8 +17,8 @@
        Key-Down
        Hidden
        Save-Requested)
- (only (snail shell page) Events Page-Storage run-page)
- (only (snail shell fetch) Fetch)
+ (only (snail shell page) Host-Events Host-Storage run-page report-ready)
+ (only (snail shell fetch) fetch-all-bytes page-address)
  (only (snail shell dom) Dom)
  (snail shell files)
  (only (snail shell gpu) Gpu view-of View-Object Texture-Format)
@@ -113,9 +115,9 @@
 ;; the settings, it is handed once.
 (define (view-loop (gpu Gpu) (r api:Renderer)
                    (dom Dom)
-                   (picker File-Picker)
-                   (events Events)
-                   (fetch Fetch)
+                   (picker Page-File-Picker)
+                   (events Host-Events)
+                   (fetch Page-Fetch)
                    (out Standard-Output)
                    (save (Fn Settings → Unit))
                    (view (Option View))
@@ -134,13 +136,13 @@
           ((● gpu work-done))
           (let* ((fly (flown fly elapsed))
                  (_ (drawn gpu r shown fly settings)))
-            ((● events report-ready))
+            (report-ready events)
             (loop (Some shown) fly settings (timed out timing elapsed))))
          ((None)
-          ((● events report-ready))
+          (report-ready events)
           (loop view fly settings timing))))
       ((Input-Event (Key-Down 111 shift))
-       ((● picker open-picker) (if shift (Folder) (Some-Files)))
+       (open-picker picker (if shift (Folder) (Some-Files)))
        (loop view fly settings timing))
       ((Input-Event (Key-Down 118 _))
        (match view ((Some current)
@@ -167,7 +169,7 @@
                       settings
                       view
                       fly
-                      ((● picker chosen-files))
+                      (chosen-files picker)
                       (None))
          ((Pair view fly) (loop view fly settings timing))))
       ((Hidden) (save settings) (loop view fly settings timing))
@@ -213,7 +215,7 @@
 ;; settings unless they are the first ones, which a visit may have saved.
 (define (opened (r api:Renderer)
                 (dom Dom)
-                (fetch Fetch)
+                (fetch Page-Fetch)
                 (out Standard-Output)
                 (settings Settings)
                 (view (Option View))
@@ -288,7 +290,7 @@
 ;; scene is loaded, and nothing after the scene refuses, so files refused
 ;; leave nothing on the device.
 (define (chosen (r api:Renderer)
-                (fetch Fetch)
+                (fetch Page-Fetch)
                 (out Standard-Output)
                 (view (Option View))
                 (files (List Chosen)))
@@ -312,7 +314,7 @@
       (Pair scene (within hdr (lambda (hdr) (hdr-light r (fresh view "sky") hdr)))))))
 
 ;; The bytes of the paths that the file at `top` names, fetched together.
-(define (read (fetch Fetch) (files (List Chosen)) (top String) (paths (List String)))
+(define (read (fetch Page-Fetch) (files (List Chosen)) (top String) (paths (List String)))
   (→ (List Bytes))
   (fetched fetch (map (lambda (path) (address-of files top path)) paths)))
 
@@ -330,12 +332,12 @@
          (unreadable (string-append path " is not among the files chosen"))))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Fetch) (addresses (List String))) (→ (List Bytes))
+(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes))
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)
            ((Err why) (unreadable why))))
-       ((● fetch fetch-all-bytes) addresses)))
+       (fetch-all-bytes fetch addresses)))
 
 (define (none? (option (Option A))) (→ Bool) (∀ (A))
   (match option
@@ -409,10 +411,10 @@
 
 (define (main (gpu Gpu)
               (dom Dom)
-              (fetch Fetch)
-              (picker File-Picker)
-              (events Events)
-              (storage Page-Storage)
+              (fetch Page-Fetch)
+              (picker Page-File-Picker)
+              (events Host-Events)
+              (storage Host-Storage)
               (out Standard-Output))
   (→ Unit)
   (run-page events
@@ -428,9 +430,9 @@
 ;; saved.
 (define (viewed (gpu Gpu)
                 (dom Dom)
-                (fetch Fetch)
-                (picker File-Picker)
-                (events Events)
+                (fetch Page-Fetch)
+                (picker Page-File-Picker)
+                (events Host-Events)
                 (out Standard-Output)
                 (settings Settings)
                 (save (Fn Settings → Unit)))
@@ -438,7 +440,7 @@
   (let* ((r (api:make-renderer gpu (page-recording fetch picker)))
          (_ (api:create-directional-light! r "sun" (Some 1024)))
          (outside (fly-over (list -1.0 -1.0 -1.0) (list 1.0 1.0 1.0)))
-         (address ((● fetch page-address))))
+         (address (page-address fetch)))
     (match (match (query-files address)
              ((Nil) (Pair (None) outside))
              (files

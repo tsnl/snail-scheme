@@ -3,6 +3,7 @@
 ;; (host/browser/files.mjs).
 (define-library (snail shell files page)
   (export
+   Page-File-Picker
    page-file-picker)
   (import
    (snail core base)
@@ -13,19 +14,26 @@
 
     ;; ---- Handling ----
 
-    (define (page-file-picker (host Host)) (→ File-Picker)
-      (new File-Picker
-        (open-picker (lambda (choice)
-                       (host-open-picker (match choice
-                                           ((Some-Files) 0)
-                                           ((Folder) 1)))))
-        (chosen-files page-chosen)
-        (download-text (lambda (name)
-                         (let ((id (host-open-download (string->utf8 name))))
-                           (new Download
-                             (write (lambda (bytes)
-                                      (host-write-download id bytes)
-                                      (Ok (unit))))))))))
+    ;; The page's pickers and drops, which only a Host makes.
+    (enum Page-File-Picker
+      (The-File-Picker))
+
+    (define (page-file-picker (host Host)) (→ Page-File-Picker)
+      (The-File-Picker))
+
+    (instance (File-Picker Page-File-Picker)
+      (define (open-picker (picker Page-File-Picker) (choice Choice)) (→ Unit)
+        (host-open-picker (match choice
+                            ((Some-Files) 0)
+                            ((Folder) 1))))
+      (define (chosen-files (picker Page-File-Picker)) (→ (List Chosen))
+        (page-chosen))
+      (define (download-text (picker Page-File-Picker) (name String)) (→ Download)
+        (let ((id (host-open-download (string->utf8 name))))
+          (new Download
+            (write (lambda (bytes)
+                     (host-write-download id bytes)
+                     (Ok (unit))))))))
 
     ;; The listing is each file's path and address, a NUL after each,
     ;; read as fields from the last back to the first.

@@ -20,7 +20,7 @@
   (import
    (snail core base)
    (only (snail core io) Host-Clock)
-   (only (snail shell page) Page-Storage)
+   (only (snail shell page) Host-Storage)
    (only (snail shell app) Game-Display game-display meter-view Display-Change display-settings)
    (snail shell dom)
    (snail shell static-resource)
@@ -38,7 +38,7 @@
       (Choose-Stand ((index I64))))
     (record Hud
       ((view (ui:Root Hud-Action))
-       (display (Game-Display Host-Clock))
+       (display (Game-Display Host-Clock Host-Storage))
        (map-image String)
        (stations (List (ui:Html Hud-Action)))
        (gps Gps)
@@ -141,7 +141,7 @@
                                             (ui:Flag-Property "selected" (= value selected)))
                                            (list (ui:Text value))))
                              choices))))
-    (define (menu-card (s Shift) (display (Game-Display Host-Clock)) (status String))
+    (define (menu-card (s Shift) (display (Game-Display Host-Clock Host-Storage)) (status String))
       (→ (ui:Html Hud-Action))
       (let* ((g (● s graphics))
              (dialog (list (ui:Attr "class" "pause-card") (ui:Attr "role" "dialog")
@@ -186,7 +186,10 @@
                                                                (Menu (Resume)))
                                              look
                                              actions))))))
-    (define (pause-menu (s Shift) (paused Bool) (display (Game-Display Host-Clock)) (status String))
+    (define (pause-menu (s Shift)
+                        (paused Bool)
+                        (display (Game-Display Host-Clock Host-Storage))
+                        (status String))
       (→ (List (ui:Html Hud-Action)))
       (list (menu-button "pause-toggle" "Pause" (Pause) (list (ui:Flag-Property "hidden" paused)))
             (ui:Element "div"
@@ -206,7 +209,7 @@
                           (ui:On "click" (Nil) (Allow) (lambda (_) (Choose-Stand i)))) (Nil))))
     (define (make-hud (d Dom)
                       (clock Host-Clock)
-                      (storage Page-Storage)
+                      (storage Host-Storage)
                       (a Atlas)
                       (map-image String))
       (→ Hud)

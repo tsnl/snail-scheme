@@ -7,6 +7,7 @@
   (export run-requests)
   (import
    (snail core base)
+   (only (snail shell fetch page) Page-Fetch)
    (snail core task)
    (snail shell dom)
    (snail shell fetch)
@@ -37,7 +38,7 @@
       (Loaded ((request I64)
                (result (Result String String)))))
 
-    (define (update (fetch Fetch) (model Model) (message Msg))
+    (define (update (fetch Page-Fetch) (model Model) (message Msg))
       (→ (Pair Model (List (Fn → Msg))))
       (match message
         ((Load)
@@ -57,8 +58,8 @@
     (define (stay (model Model)) (→ (Pair Model (List (Fn → Msg))))
       (Pair model (Nil)))
 
-    (define (load-text (fetch Fetch)) (→ (Result String String))
-      (match ((● fetch request) "GET" "/api/text" (Nil) "")
+    (define (load-text (fetch Page-Fetch)) (→ (Result String String))
+      (match (fetch-request fetch "GET" "/api/text" (Nil) "")
         ((Ok reply) (Ok (● reply body)))
         ((Err why) (Err why))))
 
@@ -103,7 +104,7 @@
 
     ;; The page runs over the save itself, so a page started again has no
     ;; request outstanding.
-    (define (run-requests (dom Dom) (fetch Fetch) (events Events) (storage Page-Storage))
+    (define (run-requests (dom Dom) (fetch Page-Fetch) (events Host-Events) (storage Host-Storage))
       (→ Unit)
       (run-page events storage (lambda () (new Save (display (Showing "idle")) (clicks 0)))
                 serialize
@@ -113,9 +114,9 @@
 
     (define (present
              (dom Dom)
-             (fetch Fetch)
-             (events Events)
-             (storage Page-Storage)
+             (fetch Page-Fetch)
+             (events Host-Events)
+             (storage Host-Storage)
              (saved Save)
              (checkpoint (Fn Save → Unit)))
       (→ Unit)
@@ -123,6 +124,6 @@
               (lambda (model message) (update fetch model message))
               (lambda (model) (view model))
               (lambda (model) (window model))
-              (lambda (model) ((● events report-ready)))
+              (lambda (model) (report-ready events))
               (lambda (model) (checkpoint (save model))))
       (unit))))
