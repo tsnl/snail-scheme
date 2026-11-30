@@ -37,7 +37,7 @@
               (fs Fs)
               (clock Host-Clock)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((gpu (host-gpu host)))
     (request-device gpu)
     (let* ((address (string-append "?" (string-join (list-tail (command-line arguments) 1) "&")))

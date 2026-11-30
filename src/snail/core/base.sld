@@ -998,14 +998,12 @@
     ;; width, and each continuation adds its low six bits.
 
     (define (string->utf32-array (text String)) (→ (Array Char))
-      (let ((chars (make-array (scalar-count text) #\space)))
-        (let loop ((at 0) (count 0))
-          (if (= at (string-length text))
-              chars
-              (let* ((lead (u8->i32 (string-byte text at)))
-                     (width (cond ((< lead 128) 1) ((< lead 224) 2) ((< lead 240) 3) (else 4))))
-                (array-set! chars count (scalar-at text at lead width))
-                (loop (+ at width) (+ count 1)))))))
+      (let loop ((at 0) (count 0) (chars (make-array (scalar-count text) #\space)))
+        (if (= at (string-length text)) chars
+            (let* ((lead (u8->i32 (string-byte text at)))
+                   (width (cond ((< lead 128) 1) ((< lead 224) 2) ((< lead 240) 3) (else 4))))
+              (loop (+ at width) (+ count 1)
+                    (array-set chars count (scalar-at text at lead width)))))))
 
     (define (scalar-count (text String)) (→ I64)
       (let loop ((at 0) (count 0))
@@ -1059,23 +1057,15 @@
     ;; exact length, local to this call.
 
     (define (utf32-array->string (chars (Array Char))) (→ String)
-      (let ((bytes
-             (make-array (array-fold (lambda (total char) (+ total (encoded-width (scalar char))))
-                                     0
-                                     chars)
-                         (i32->u8 0))))
-        (let loop ((index 0) (offset 0))
-          (if (= index (array-length chars))
-              (trusted-utf8->string bytes)
-              (let* ((code (scalar (array-ref chars index)))
-                     (width (encoded-width code)))
-                (if (= width 1)
-                    (array-set! bytes offset (i32->u8 code))
-                    (let place ((position 0))
-                      (when (< position width)
-                        (array-set! bytes (+ offset position) (encoded-byte code width position))
-                        (place (+ position 1)))))
-                (loop (+ index 1) (+ offset width)))))))
+      (let ((size (array-fold (lambda (n char) (+ n (encoded-width (scalar char)))) 0 chars)))
+        (trusted-utf8->string
+         (let loop ((index 0) (offset 0) (position 0) (bytes (make-array size (i32->u8 0))))
+           (if (= index (array-length chars)) bytes
+               (let* ((code (scalar (array-ref chars index))) (width (encoded-width code))
+                      (last? (= (+ position 1) width))
+                      (byte (if (= width 1) (i32->u8 code) (encoded-byte code width position))))
+                 (loop (if last? (+ index 1) index) (+ offset 1) (if last? 0 (+ position 1))
+                       (array-set bytes offset byte))))))))
 
     ;; ---- Numbers as text ----
 

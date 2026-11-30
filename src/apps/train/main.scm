@@ -23,7 +23,7 @@
               (events Host-Events)
               (clock Host-Clock)
               (out Standard-Output))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (report-ready events)
   (let ((dataset (linked-dataset resources files photographs))
         (format (● (request-device gpu) format)))

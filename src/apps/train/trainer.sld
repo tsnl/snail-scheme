@@ -119,7 +119,7 @@
     ;; each time a step trains on it, and once more at the end if it is
     ;; held out.
     (record Photographs
-      ((photograph (Fn Colmap-Image → Image))))
+      ((photograph (Fn Colmap-Image → Image ! IO Suspend))))
 
     ;; A scene's photographs do not fit the device together at full size:
     ;; bicycle's 194 take 12.6 GB as textures. So each is asked for when a
@@ -477,7 +477,7 @@
                    (out Standard-Output)
                    (scene Scene)
                    (options Options)
-                   (shown (Fn Programs → Unit)))
+                   (shown (Fn Programs → Unit ! IO)))
       (→ Programs) (! IO Suspend)
       (let* ((capacity (min (● options gaussians) (max 1048576 (* 2 (length (● scene points))))))
              (p (programs-for gpu scene capacity (* 4 capacity))))
@@ -555,7 +555,7 @@
              (run Run)
              (scene Scene)
              (options Options)
-             (shown (Fn Programs → Unit)))
+             (shown (Fn Programs → Unit ! IO)))
       (→ Run) (! IO Suspend)
       (match (● run arriving)
         ((Cons next rest)
@@ -582,7 +582,7 @@
     (define (stepped (gpu Host-Gpu) (clock Host-Clock) (out Standard-Output) (run Run)
                      (scene Scene)
                      (options Options)
-                     (shown (Fn Programs → Unit))
+                     (shown (Fn Programs → Unit ! IO))
                      (next Arriving))
       (→ Run) (! IO Suspend)
       (let ((step (● run step)) (p (● run programs)) (photo (expect-item (● next photo))))
