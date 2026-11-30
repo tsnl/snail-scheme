@@ -1,0 +1,5 @@
+ignored on purpose
+ok 5
+err negative: -1
+err negative: -4
+negative: -3

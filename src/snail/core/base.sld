@@ -15,8 +15,8 @@
    Any U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
-   let* letrec cond case when unless and or do
-   not unit panic
+   let* letrec cond case when unless and or do result-let* result-for-each
+   not unit panic ignore
    Num + - * negate abs
    Ord = < <= > >= min max
    Integral quotient remainder modulo
@@ -87,6 +87,17 @@
         ((_ ((name value) binding ...) body ...)
          (let ((name value)) (let* (binding ...) body ...)))))
 
+    ;; `(result-let* ((name value) ...) body ...)` binds each value's `Ok`
+    ;; in turn and answers the first `Err`; the body answers a Result of
+    ;; its own. A binding named `_` keeps nothing, as for a write.
+    (define-syntax result-let*
+      (syntax-rules ()
+        ((_ () body ...) (begin body ...))
+        ((_ ((name value) binding ...) body ...)
+         (match value
+           ((Ok name) (result-let* (binding ...) body ...))
+           ((Err problem) (Err problem))))))
+
     (define-syntax letrec
       (syntax-rules ()
         ((_ ((name value) ...) body ...) (begin (define name value) ... (begin body ...)))))
@@ -150,6 +161,14 @@
 
     (define (not (value Bool)) (→ Bool)
       (if value #f #t))
+
+    ;; ---- Ignoring ----
+
+    ;; A body may not drop a Result unseen. `(ignore value)` drops one on
+    ;; purpose, as a cleanup whose failure changes nothing.
+
+    (define (ignore (value T)) (→ Unit) (∀ (T))
+      (unit))
 
     ;; ---- Numbers ----
 
@@ -470,6 +489,15 @@
       (match items
         ((Nil) (unit))
         ((Cons item rest) (f item) (for-each f rest))))
+
+    ;; `f` on each item in turn, until one answers an `Err`, which is the
+    ;; answer.
+
+    (define (result-for-each (f (Fn A → (Result Unit E))) (items (List A))) (→ (Result Unit E))
+      (∀ (A E))
+      (match items
+        ((Nil) (Ok (unit)))
+        ((Cons item rest) (result-let* ((_ (f item))) (result-for-each f rest)))))
 
     (define (filter (keep? (Fn A → Bool)) (items (List A)))
       (→ (List A))

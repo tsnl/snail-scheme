@@ -14,6 +14,7 @@
    read-until
    scratch
    put!
+   directories!
    text-of
    resolved
    removed!
@@ -73,12 +74,12 @@
                 (new Command (program program) (arguments arguments) (directory directory)))
           ((Err error) (new Ran (stdout "") (stderr (● error code)) (status 127)))
           ((Ok child)
-           ((● processes write-input) child (string->utf8 input))
-           ((● processes close-input) child)
+           (ignore ((● processes write-input) child (string->utf8 input)))
+           (ignore ((● processes close-input) child))
            (let* ((exit ((● processes wait-exit) child))
                   (stdout (read-all processes child (Stdout)))
                   (stderr (read-all processes child (Stderr))))
-             ((● processes close-process) child)
+             (ignore ((● processes close-process) child))
              (new Ran (stdout stdout) (stderr stderr) (status (exit-status exit))))))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
@@ -134,11 +135,18 @@
         (expect (= (● made status) 0) (string-append "mktemp: " (● made stderr)))
         (trimmed (● made stdout))))
 
+    ;; The directory at `path` and those above it, which the contract
+    ;; needs: made, or there already.
+    (define (directories! (c Context) (path String)) (→ Unit)
+      (match (make-directories (● c fs) path)
+        ((Ok _) (unit))
+        ((Err error) (expect #f (string-append "making " path ": " (show error))))))
+
     ;; `text` at `path`, with the directories above it made.
     (define (put! (c Context) (path String) (text String)) (→ Unit)
       (match (parent path)
-        ((Some directory) (make-directories (● c fs) directory))
-        ((None) (Ok (unit))))
+        ((Some directory) (directories! c directory))
+        ((None) (unit)))
       (write-file (● c fs) path text))
 
     (define (text-of (c Context) (path String)) (→ String)

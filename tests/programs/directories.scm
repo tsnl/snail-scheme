@@ -40,7 +40,7 @@
 
 (define (main (fs Fs) (clock Clock) (out Output-Port)) (→ Unit)
   ;; A run removes what an earlier one may have left.
-  (remove-tree fs (root))
+  (ignore (remove-tree fs (root)))
   ;; ---- Making directories ----
 
   (report out "make root with its parents" (answer done (make-directories fs (root))))
@@ -76,7 +76,7 @@
   (report out
           "rename a missing path"
           (answer done (rename-file fs (at "missing") (at "a/elsewhere"))))
-  (make-directory fs (at "full"))
+  (ignore (make-directory fs (at "full")))
   (write-file fs (at "full/inside") "")
   (report out "rename over a full directory" (answer done (rename-file fs (at "a/b") (at "full"))))
   (report out
@@ -119,7 +119,7 @@
   (report out "rename it back" (answer done (rename-file fs (at "a/also.txt") (at "a/B.txt"))))
   ;; ---- Removing a tree ----
 
-  (make-symbolic-link fs "a" (at "a/b/c/up"))
+  (ignore (make-symbolic-link fs "a" (at "a/b/c/up")))
   (report out "list root before" (answer names (list-directory fs (root))))
   (report out "remove the tree" (answer done (remove-tree fs (root))))
   (report out "root exists" (show (file-exists? fs (root))))

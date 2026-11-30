@@ -1537,9 +1537,12 @@
                        (then (solve-wanted)))
                    (check-value-types ck items)
                    (check-exposures ck items)
-                   (new Typed (program program)
-                        (items (map (lambda (item) (zonk-item (solution ck) item)) typed))
-                        (schemes (final-schemes ck items))))))
+                   (let ((zonked (map (lambda (item) (zonk-item (solution ck) item)) typed)))
+                     (check-kept-results zonked)
+                     (new Typed
+                       (program program)
+                       (items zonked)
+                       (schemes (final-schemes ck items)))))))
 
     (define (check-exposures (ck Checker) (items (List Item))) (→ Unit)
       (for-each (lambda (item)
@@ -1650,6 +1653,37 @@
       (match (program-value program name)
         ((Some (Defined (Some scheme) _)) (Some scheme))
         (_ (None))))
+
+    ;; ---- Dropped results ----
+
+    ;; A Result is an answer its caller must look at, so a body may not
+    ;; drop one: a sequence's expression before its last may not be a
+    ;; Result. Its types are final here, after zonking, and every drop in
+    ;; the library is reported together.
+
+    (define (check-kept-results (items (List Item))) (→ Unit)
+      (fail-if-found (fold-left (lambda (found item)
+                                  (match item
+                                    ((Define _ value) (dropped-results found value))
+                                    (_ found)))
+                                (Nil)
+                                items)))
+
+    (define (dropped-results (found (List Source-Diagnostic)) (expr Expr))
+      (→ (List Source-Diagnostic))
+      (fold-left dropped-results
+                 (match (● expr term)
+                   ((Seq first _)
+                    (match (● first type)
+                      ((T-Con "snail.core.base:Result" _)
+                       (append found
+                               (list (new Source-Diagnostic
+                                       (loc (● first loc))
+                                       (message
+                                        "a Result is dropped: match it, bind it in result-let*, or ignore it")))))
+                      (_ found)))
+                   (_ found))
+                 (expr-children expr)))
 
     ;; ---- Recovering ----
 

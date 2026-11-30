@@ -27,7 +27,7 @@
 ;; The checker's solver finds a class with no instance; that error reaches
 ;; the user through a build as a type error does.
 (define (errors (c Context) (project String)) (→ Unit)
-  (make-directories (● c fs) (string-append project "/src"))
+  (directories! c (string-append project "/src"))
   (put! c (string-append project "/main.scm")
         "(import (snail core base)) (define (main) (→ Unit) (ann \"wrong type\" I64) (unit))")
   (failed-with (build c project) "expected I64, found String" "a type error")

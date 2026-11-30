@@ -206,5 +206,5 @@
       (∀ (E))
       (let ((result (exchange tcp connection grace handler)))
         (match result
-          ((Err _) ((● tcp close-connection) connection) result)
+          ((Err _) (ignore ((● tcp close-connection) connection)) result)
           ((Ok _) result))))))

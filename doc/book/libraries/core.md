@@ -36,7 +36,9 @@ The prelude. Its exports, by kind:
 
 - **Forms**: the core forms, and derived syntax: `let*`, `letrec`, `cond`,
   `case`, `when`, `unless`, `and`, `or`, `do`, `not` and `set!`.
-- **Data**: `Option`, `Result`, `Pair`, `List`, `Never` with `absurd`, and
+- **Data**: `Option`, `Result` with `result-let*`, `result-for-each` and
+  `ignore` (a body may not drop a `Result`,
+  [terms](../snail-scheme/terms.md)), `Pair`, `List`, `Never` with `absurd`, and
   `Any` with `downcast` ([explicit `Any`](../snail-scheme/types.md#explicit-any)).
 - **Numbers**: the classes `Num`, `Ord`, `Integral` and `Fractional`, with
   their operations, and every conversion between `I32`, `I64`, `F32` and
