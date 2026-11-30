@@ -182,11 +182,27 @@
     ;; the gradient takes in when the axis is the last and narrow. Any
     ;; others are each placed among zeros and added.
     (define (parts-joined (parts (List Part)) (shape (List I64))) (→ View)
-      (match (find (lambda (axis) (split-along? parts shape axis)) (iota (length shape)))
-        ((Some axis) (joined-runs (runs-along parts shape axis) axis shape))
+      (match (find (lambda (c) (split-along? parts (● c first) (● c second)))
+                   (concatenate (map (lambda (s)
+                                       (map (lambda (axis) (new Pair (first s) (second axis)))
+                                            (iota (length s))))
+                                     (merged-shapes shape))))
+        ((Some c) (shaped (joined-runs (runs-along parts (● c first) (● c second))
+                                       (● c second)
+                                       (● c first))
+                          shape))
         ((None)
          (let ((placed (map (lambda (p) (place (● p g) (● p seen) shape)) parts)))
            (fold-left (lambda (total v) (+ total v)) (list-ref placed 0) (list-tail placed 1))))))
+
+    ;; A port's shape, then with its last two axes as one, its last three,
+    ;; and on: a dense port read through a reshape, as the columns of
+    ;; (n, 4) read a port of (n, 2, 2), splits a merged axis between them.
+    (define (merged-shapes (shape (List I64))) (→ (List (List I64)))
+      (map (lambda (k)
+             (let ((lead (- (length shape) (+ k 1))))
+               (append (take shape lead) (list (product (list-drop shape lead))))))
+           (iota (length shape))))
 
     ;; A part's run of a port along one axis: where it starts on the axis,
     ;; how far it goes, and its gradient.
@@ -605,6 +621,7 @@
       (let ((none (map (lambda (_) (None)) operands)))
         (match op
           ((Floor) none)
+          ((Round) none)
           ((Sign) none)
           ((Less) none)
           ((Less-Equal) none)

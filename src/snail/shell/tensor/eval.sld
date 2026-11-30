@@ -174,7 +174,8 @@
       (let* ((low (lambda (key)
                     (if (= bits 32) key (i64->f64 (remainder (f64->i64 key) (expt-i 2 bits))))))
              (pair-at (lambda (i)
-                        (Pair (element ports keys (list i)) (element ports values (list i)))))
+                        (Pair (element ports keys (unflatten i (shape-of keys)))
+                              (element ports values (unflatten i (shape-of values))))))
              (all (iota (element-count keys)))
              (pairs (append (list-sort (lambda (a b) (< (low (● a first)) (low (● b first))))
                                        (map pair-at (take all count)))
@@ -216,7 +217,9 @@
                                             (Pair (Cons (● state second) (● state first))
                                                   (rounded (Unsigned)
                                                            (+ (● state second)
-                                                              (element ports a (list i))))))
+                                                              (element ports
+                                                                a
+                                                                (unflatten i (shape-of a)))))))
                                           (Pair (Nil) 0.0)
                                           (iota (element-count a)))
                                first))))
@@ -333,11 +336,12 @@
                    ((Cos) (cos a))
                    ((Abs) (abs a))
                    ((Floor) (floor a))
+                   ((Round) (round a))
                    ((Sign) (cond ((> a 0.0) 1.0) ((< a 0.0) -1.0) (else 0.0)))
                    ((Add) (+ a b))
                    ((Sub) (- a b))
                    ((Mul) (* a b))
-                   ((Div) (if float (/ a b) (i64->f64 (quotient (f64->i64 a) (f64->i64 b)))))
+                   ((Div) (divided float a b))
                    ((Pow) (expt a b))
                    ((Max) (max a b))
                    ((Min) (min a b))
@@ -350,14 +354,35 @@
                    ((Bit-And) (i64->f64 (i64-and (f64->i64 a) (f64->i64 b))))
                    ((Bit-Or) (i64->f64 (i64-or (f64->i64 a) (f64->i64 b))))
                    ((Bit-Xor) (i64->f64 (i64-xor (f64->i64 a) (f64->i64 b))))
-                   ((Shift-Left) (i64->f64 (i64-shift-left (f64->i64 a) (f64->i64 b))))
-                   ((Shift-Right) (i64->f64 (i64-shift-right (f64->i64 a) (f64->i64 b))))
+                   ((Shift-Left) (i64->f64 (i64-shift-left (f64->i64 a) (shift-amount b))))
+                   ((Shift-Right) (i64->f64 (i64-shift-right (f64->i64 a) (shift-amount b))))
                    ((Select) (if (= a 0.0) (list-ref xs 2) b))
-                   ((Convert _) (if (float? to) a (truncate a)))
+                   ((Convert _) (converted from to a))
                    ((Bitcast _) (bitcast-value from to a))
                    (_ (panic "eval: a tile's own operation applied to each element"))))))
 
     (define (truth (value Bool)) (→ F64) (if value 1.0 0.0))
+
+    ;; A shift's amount as WGSL takes it: its low five bits.
+    (define (shift-amount (b F64)) (→ I64) (i64-and (f64->i64 b) 31))
+
+    ;; A quotient as WGSL's: an integer one rounds toward zero, and by zero
+    ;; answers the dividend.
+    (define (divided (float Bool) (a F64) (b F64)) (→ F64)
+      (cond (float (/ a b))
+            ((= b 0.0) a)
+            (else (i64->f64 (quotient (f64->i64 a) (f64->i64 b))))))
+
+    ;; A conversion as WGSL's: a float to an integer rounds toward zero and
+    ;; saturates at the type's bounds that a float holds, NaN at 0; an
+    ;; integer to another wraps (`rounded`).
+    (define (converted (from Etype) (to Etype) (a F64)) (→ F64)
+      (cond ((float? to) a)
+            ((not (float? from)) a)
+            ((not (= a a)) 0.0)
+            (else (match to
+                    ((Unsigned) (max 0.0 (min 4294967040.0 (truncate a))))
+                    (_ (max -2147483648.0 (min 2147483520.0 (truncate a))))))))
 
     (define (float? (etype Etype)) (→ Bool)
       (match etype
