@@ -154,6 +154,27 @@
 
 ;; ---- Gradients ----
 
+;; Float params are uploaded as f32. Adding one at 2^24 rounds back to
+;; 2^24 on each step of a sequential reduction or scatter.
+(define (precision (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 17) (Float)))
+         (values
+          (list->array (append (list 16777217.0 1.0 -16777216.0) (map (lambda (_) 0.0) (iota 14)))))
+         (inputs (table-set (empty-table) "x" values))
+         (results (evaluate (list (narrow x 0 0 1) (sum-all x)
+                                  (scatter-add x (fill 0.0 (list 17) (Unsigned)) 1)) inputs)))
+    (show-values out
+                 "f32 input, sum, scatter"
+                 (list->array (map (lambda (a) (array-ref a 0)) results)))))
+
+(define (discrete-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 2) (Float)))
+         (inputs (table-set (empty-table) "x" (list->array (list 0.0 3.0))))
+         (power-loss (sum-all (power x (scalar 0.0))))
+         (live-loss (sum-all (● (filter-rows x) live))))
+    (result-let* ((_ (show-values out "x^0 dx" (only-value (grad power-loss (list x)) inputs))))
+      (show-values out "live mask dx" (only-value (grad live-loss (list x)) inputs)))))
+
 ;; Each element of `x`'s gradient beside the central difference of the
 ;; loss, nudging that element.
 
@@ -511,6 +532,8 @@
                 (_ (rows out))
                 (_ (halves-line out))
                 (_ (filtered-rows out))
+                (_ (precision out))
+                (_ (discrete-gradients out))
                 (_ (gradients out))
                 (_ (rows-gradient out))
                 (_ (empty-gradients out))

@@ -57,7 +57,7 @@ export const splatLines = [
   'splat forward: blends as the paper does, for training and for viewing',
   'shared fill: #t',
   'splat tile ranges: 0 2 2 3 3 4',
-  'ssim: mean agrees, x agrees',
+  'ssim: mean agrees, x agrees, y agrees',
   // Densification clones a small gaussian, splits a large one and
   // prunes a faint one, the kept first and the new after them; with room
   // for one row, it clones and leaves the large one whole.
