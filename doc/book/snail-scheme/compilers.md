@@ -192,9 +192,10 @@ other functions use `return_call`, and indirect tail calls use `return_call_ref`
 
 A pure replacement creates a shallow copy of the record with one field
 replaced. A mutable update writes the field in place, after both its receiver
-and its value have run. Array copies support overlapping ranges. Strings
-remain character arrays; conversions copy storage, and host byte staging
-copies only an array's live prefix.
+and its value have run. Array copies support overlapping ranges. A String
+is an array of its UTF-8 bytes, which nothing writes; conversions to and
+from `Bytes` copy storage, and host byte staging copies an array's bytes
+into linear memory.
 
 The emitter interns concrete Wasm types before traversing their fields,
 allowing recursive object graphs. Finite budgets diagnose expanding type or
