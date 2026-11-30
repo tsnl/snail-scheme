@@ -253,12 +253,11 @@ A build fuses the program's module with the runtime's into one
 `snail-link` also uses), so calls into the runtime are ordinary calls, which
 `wasm-opt` can inline in a release build.
 
-WebAssembly treats two GC types as the same only when their whole
-recursion groups match. The backend puts each type in the smallest
-recursion group it can have: the strongly connected component of the graph
-of references between types, ordered by name, with the groups it refers to
-emitted first. A case of an enum without fields declares no type of its
-own.
+A module's GC types are one recursion group, each supertype before its
+subtypes and otherwise in the order of their names. No other module
+declares them, since the whole program is one module and the host holds
+its values without opening them, so nothing needs two modules to agree on
+a type. A case of an enum without fields declares no type of its own.
 
 `snail-scheme` types are checked at compile time, each library against its
 imports, and nothing tests a value's type as the program runs.
