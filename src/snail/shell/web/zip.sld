@@ -36,7 +36,7 @@
    (snail shell web)
    (snail shell zip)
    (only (snail shell blob-store) blob-part-size put-blob! read-blob)
-   (only (snail shell compiler sha256) sha256 bytes->hex))
+   (only (snail shell compiler digest) sha256 bytes->hex))
   (begin
 
     ;; ---- Archives ----

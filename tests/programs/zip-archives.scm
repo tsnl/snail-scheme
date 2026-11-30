@@ -13,7 +13,7 @@
  (snail core io)
  (snail shell resource)
  (snail shell zip)
- (only (snail shell compiler sha256) sha256 bytes->hex))
+ (only (snail shell compiler digest) sha256 bytes->hex))
 
 (define (archive) (→ Resource) (link-file "data/notes.zip"))
 

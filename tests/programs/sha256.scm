@@ -8,7 +8,7 @@
  (snail core base)
  (snail core io)
  (snail shell json)
- (snail shell compiler sha256))
+ (snail shell compiler digest))
 
 (define (digest (out Standard-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
   (write-line out (string-append (repr (array-length bytes)) " " (bytes->hex (sha256 bytes)))))

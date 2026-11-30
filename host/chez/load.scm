@@ -104,9 +104,9 @@
                  (newline (current-error-port))
                  (exit 1)])
   (cond [(string=? mode "compile")
-         (load-compiler-library '(snail shell compiler driver))
+         (load-compiler-library '(snail shell compiler))
          (eval '(import
-                 (snail shell compiler driver)
+                 (only (snail shell compiler) compile-arguments)
                  (only (snail core io) host-fs unsafe-host)))
          (eval `(compile-arguments (host-fs (unsafe-host)) ',(cdddr (command-line))))]
         [(string=? mode "test")

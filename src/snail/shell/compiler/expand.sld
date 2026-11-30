@@ -14,14 +14,10 @@
    (snail core base)
    (snail core table)
    (snail core io)
-   (only (snail shell compiler blob) blob-link-symbol blob-part-size)
    (snail shell compiler read)
-   (only (snail shell compiler inputs)
-         generating-stack
-         read-source-file)
-   (snail shell compiler library)
+   (snail shell compiler inputs)
    (snail shell compiler core)
-   (snail shell compiler sha256))
+   (snail shell compiler digest))
   (begin
 
     ;; ---- Bindings and environments ----

@@ -13,8 +13,7 @@
   (import
    (snail core base)
    (snail core io)
-   (snail shell compiler blob)
-   (snail shell compiler sha256))
+   (snail shell compiler digest))
   (begin
 
     ;; ---- Publishing ----

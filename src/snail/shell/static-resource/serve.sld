@@ -6,7 +6,7 @@
    (snail core base)
    (snail core table)
    (snail shell resource)
-   (only (snail shell compiler blob) blob-part-size)
+   (only (snail shell compiler digest) blob-part-size)
    (only (snail shell static-resource) resource-digest?)
    (only (snail shell http) Header Response))
   (begin

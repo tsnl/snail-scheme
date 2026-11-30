@@ -13,7 +13,7 @@
    (only (snail shell math) log)
    (rename (snail shell tensor)
            (log tensor-log))
-   (only (snail shell tensor eval) bytes->values values->bytes)
+   (only (snail shell tensor) bytes->values values->bytes)
    (snail shell tensor lower)
    (snail shell graphics splat-train))
   (begin

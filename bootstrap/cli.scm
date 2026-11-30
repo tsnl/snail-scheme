@@ -20,7 +20,7 @@
 ;;     each file (snail shell format) would change, as ./snail-scheme
 ;;     format does;
 ;;   compile TARGET SOURCE OUTPUT [DIRECTORY ...]
-;;     makes one compile, (snail shell compiler driver): the interface stage
+;;     makes one compile, (snail shell compiler)'s: the interface stage
 ;;     0 bootstraps this program through.
 ;;
 ;; A failure prints its message and exits with status 1; the outputs of
@@ -29,11 +29,9 @@
  (snail core base)
  (snail core io)
  (snail shell project build)
- (only (snail shell project build) workspace-directories)
  (snail shell lsp)
  (only (snail shell format) format-source format-width)
- (only (snail shell compiler driver) compile-arguments)
- (only (snail shell compiler) source->wat)
+ (only (snail shell compiler) compile-arguments source->wat)
  (only (snail shell compiler read) compiling Failed Requested diagnostics->string Loc)
  (snail shell process))
 

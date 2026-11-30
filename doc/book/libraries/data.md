@@ -141,7 +141,7 @@ on Node.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/zip.sld)
 
-## `(snail shell compiler sha256)`
+## `(snail shell compiler digest)`
 
 `sha256` over a byte array, and `bytes->hex`, the lowercase hex Node's
 `digest('hex')` writes. The compiler names each file it links by this
@@ -149,4 +149,10 @@ digest, so stage 0 must compute the same one: a word is an `I64` holding an
 unsigned 32-bit value, masked back to 32 bits after each sum and shift,
 where WebAssembly's `i32` would wrap and Chez's integers would grow.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/compiler/sha256.sld)
+The module also holds the layout of what a digest names, which the
+compiler encodes in links and builders, producers and hosts share: the
+part size and prefix of a file stored in parts (`blob-part-size`,
+`blob-parts-prefix`, `blob-parts`), an object's paths (`blob-raw-path`,
+`blob-directory`), and `blob-digest?`, whether a text is a digest.
+
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/compiler/digest.sld)

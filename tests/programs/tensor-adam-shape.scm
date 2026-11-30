@@ -1,7 +1,6 @@
 (import
  (snail core base)
- (snail shell tensor)
- (snail shell tensor adam))
+ (snail shell tensor))
 
 (define (main) (→ Unit)
   (let ((w (param "w" (list 2) (Float))))

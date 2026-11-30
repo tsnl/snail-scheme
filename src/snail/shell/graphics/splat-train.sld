@@ -56,8 +56,6 @@
    (rename (snail shell tensor)
            (exp tensor-exp)
            (log tensor-log))
-   (snail shell tensor grad)
-   (snail shell tensor adam)
    (only (snail shell gpu)
          Gpu
          Gpu-Shader-Module
@@ -93,9 +91,7 @@
          gaussian-word
          harmonic-words
          harmonic-half)
-   (snail shell tensor fuse)
-   (snail shell tensor lower)
-   (only (snail shell tensor eval) bytes->values))
+   (snail shell tensor lower))
   (begin
 
     ;; ---- The differentiable renderer ----
