@@ -415,7 +415,7 @@ On an RTX 5090 under Vulkan, Node's device has what Chromium's lacks there:
   Dawn's own, `chromium-experimental-subgroup-matrix`, needs its unsafe
   APIs and offers only 8-bit integers there, having no f16. The driver
   also has fp8 and bf16 cooperative matrices, which wgpu does not offer
-  yet. `tests/gpu/matrices.scm` multiplies two 4096 by 4096 f16
+  yet. `tests/gpu/node-matrices.scm` multiplies two 4096 by 4096 f16
   matrices on the tensor cores at 48 to 50 TFLOPS, a subgroup a tile with
   nothing staged, and at 6.6 TFLOPS an element an invocation through f32
   tiles; the products agree exactly. Those are 23% of the card's 209.5
@@ -518,7 +518,8 @@ which phones lack, `shader-f16`, which SwiftShader, the tests' adapter,
 lacks, `timestamp-query`, for profiling, and `subgroups`, which splat
 training's backward pass sums over; `request-device` answers which it got.
 Raised limits, as far as the adapter allows: buffer and storage-binding
-sizes of 1 GiB, 16384-texel textures, 64 bytes of color attachments per
+sizes of 2 GiB less a word, the most a 32-bit size holds, 16384-texel
+textures, 64 bytes of color attachments per
 sample, and 32 KiB of workgroup memory. Texture
 heaps start uncompressed; a later `reset` may choose BC.
 

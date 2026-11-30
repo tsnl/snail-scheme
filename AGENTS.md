@@ -204,7 +204,8 @@ each pass on the device. Add a span with `span` or `traced`
 and keep it.
 
 Relevant checks are `make test`, `make check`,
-`cargo test --manifest-path crates/snail-scheme-support/Cargo.toml`, and
+`cargo test --manifest-path crates/snail-scheme-support/Cargo.toml`,
+`cargo test --manifest-path crates/snail-scheme-gpu/Cargo.toml`, and
 `cargo fmt --all -- --check` with the `--manifest-path` of each crate,
 `crates/snail-scheme-support/Cargo.toml` and
 `crates/snail-scheme-gpu/Cargo.toml`.

@@ -31,6 +31,7 @@ runs:
       with:
         path: |
           crates/snail-scheme-support/target
+          crates/snail-scheme-gpu/target
           build/wasm-snail-scheme-support
           build/wasm-snail-scheme-support-toolchain
           build/wasm-support-rapier

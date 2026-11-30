@@ -41,19 +41,23 @@ batch shape. A contraction or sum over zero elements gives zero. The mean
 of an empty floating-point tensor is NaN.
 
 - **Leaves**: `param` (a buffer the host writes, by name), `constant`,
-  `fill`, `scalar`, `zeros-like`, `ones-like`.
+  `fill`, `scalar`, `zeros-like`, `ones-like`. A float fill is finite in
+  single precision, since WGSL has no literal for an infinity.
 - **Maps and reductions**: the elementwise operations (`exp`, `log`,
   `sigmoid`, `where`, `maximum`, comparisons, `convert`, `bitcast`, …;
   `halves` reads each u32 of a row as the two f16s it holds),
   `sum`, `sum-all`, `mean`, `amax`, `amin` and `matmul`; `mapped` and
   `reduced` take an `Expr` body directly, and `mapped-ports` a map of
   several bodies, one kernel writing a port for each, as fusing also
-  makes them.
+  makes them. A body is refused where an operation's operands, tile or
+  types do not fit it, as a square root of u32s, since lowering trusts
+  what an operation states and WGSL refuses the rest.
 - **Data movement**: `copy`, `reshape`, `gather`, `scatter-add`, `concat`,
-  `stack` and `place`.
+  `stack` and `place`. Row indices are `u32`, read in order whatever
+  their shape: a column of a wider view gathers without a copy.
 - **Sorts and scans**: `sort-pairs`, `sort-first-pairs` (only as many pairs
   as a one-element `u32` view says, the rest unspecified) and
-  `exclusive-scan`.
+  `exclusive-scan`, all of `u32`; a sort by floats bitcasts them.
 - **Filters**: `filter-rows` keeps the rows whose value is not 0, as a
   `Filtered`: their indices packed to the front and 0 past them (`ids`),
   1 for each row below their count and 0 from it (`live`), and the count,
@@ -97,7 +101,8 @@ A port's shares are gathered once every node reading it has handed one
 back. A share through a view that reads the whole port comes back as a
 view. Shares through views that each read a run of one axis, as the
 columns of a matrix do, are joined along it with zeros between, a concat
-the reading kernel takes in; anything else is placed among zeros and added.
+the reading kernel takes in, the port's last axes taken as one where a
+view reshapes them; anything else is placed among zeros and added.
 Joining took bicycle's training step from 35.6 ms to 27.6 ms on an RTX 5090,
 since placing wrote and read the whole port once a share
 ([gradients and Adam](../graphics/tensors.md#gradients-and-adam)).
@@ -130,7 +135,8 @@ computes its products as it sums them; nothing takes in a reduction, a
 gather, a concat that is not a pack, a sort or a custom kernel.
 
 Two limits shape it: a body stays within 256 distinct expressions, each
-counted once however many times it is inlined, and a kernel
+counted once however many times it is inlined, and within 65,536 counted
+as a tree, which passes walk; and a kernel
 within the eight storage buffers every device allows, its ports among them.
 A producer read by several kernels is computed in each, so it is taken in
 only where that holds no more memory, for no longer, than its own buffer
@@ -152,8 +158,11 @@ the caller's, as often as it likes; `write-param`, `read-param` and
 
 - **Kernels** are generated per node with every size a literal, so two
   nodes computing alike share a pipeline. A `Fill` argument is a literal
-  too, with no buffer. A choice of zero, `(where condition value 0)` with
-  one condition a row, computes its value inside an `if`, so the rows the
+  too, with no buffer. A kernel WGSL refuses would leave the whole pass
+  invalid, every sink reading zeros, so what builds a node refuses what
+  WGSL would, and lowering refuses a buffer past the device's
+  `storage-binding-size`, which WebGPU would make invalid too. A choice
+  of zero, `(where condition value 0)` with one condition a row, computes its value inside an `if`, so the rows the
   condition culls skip what the value computes in that kernel: a mask.
   A kernel computes each choice once, however many places fusing copied
   it to.
@@ -177,7 +186,7 @@ the caller's, as often as it likes; `write-param`, `read-param` and
 ## `(snail shell tensor eval)`
 
 `(evaluate sinks inputs)` evaluates the same graph on the CPU, each port an
-array of `F64` rounded or wrapped as the GPU computes it: the executable
+array of `F64` rounded, wrapped or saturated as the GPU computes it: the executable
 specification each kind of node's kernels are tested against, and the way
 gradients are checked by finite differences without a device. A custom
 node has no CPU form, so a graph with one is not evaluated here.

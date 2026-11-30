@@ -125,7 +125,7 @@ pub struct Opened {
 /// The machine's adapter, preferring a discrete GPU, and a device with the
 /// baseline features, the optional ones it has, and the limits
 /// host/browser/gpu.mjs asks for: buffers and storage bindings up to
-/// 1 GiB, 16384-texel textures, 64 bytes of color attachments per sample
+/// 2 GiB less a word, 16384-texel textures, 64 bytes of color attachments per sample
 /// and 32 KiB of workgroup memory, or as much as the adapter has.
 ///
 /// Timestamps resolve to nanoseconds, as WebGPU's do; wgpu otherwise
@@ -185,10 +185,14 @@ fn open_device(unchecked: bool) -> std::result::Result<Opened, String> {
     })
 }
 
+/// The largest buffer or binding the program's 32-bit sizes hold, 2 GiB
+/// less a word, as host/browser/gpu.mjs asks a page's device for.
+const LARGEST: u64 = (1 << 31) - 4;
+
 fn limits(adapter: &wgpu::Limits) -> wgpu::Limits {
     wgpu::Limits {
-        max_buffer_size: adapter.max_buffer_size.min(1 << 30),
-        max_storage_buffer_binding_size: adapter.max_storage_buffer_binding_size.min(1 << 30),
+        max_buffer_size: adapter.max_buffer_size.min(LARGEST),
+        max_storage_buffer_binding_size: adapter.max_storage_buffer_binding_size.min(LARGEST),
         max_texture_dimension_2d: adapter.max_texture_dimension_2d.min(16384),
         max_color_attachment_bytes_per_sample: adapter
             .max_color_attachment_bytes_per_sample
@@ -698,21 +702,33 @@ impl Host {
     }
 }
 
-/// WGSL as Naga reads it. Naga 30 refuses `enable subgroups;`, which
-/// WebGPU requires before a subgroup builtin, and compiles those builtins
-/// without it once the device has subgroups
-/// (github.com/gfx-rs/wgpu/issues/5555); (snail shell graphics wgsl)
-/// writes each directive on a line of its own. Naga has no
-/// `subgroupElect` either: the invocation it elects, the lowest active
-/// one, is the one with no active invocation below it.
+/// WGSL as Naga reads it. WebGPU requires `enable subgroups;` before a
+/// subgroup builtin, and Naga 30 refuses the directive
+/// (github.com/gfx-rs/wgpu/issues/5555): it compiles the builtins without
+/// it, gated by the device's own `subgroups` feature, so a device without
+/// them still refuses a shader that uses them. Naga has no `subgroupElect`
+/// either (github.com/gfx-rs/wgpu/issues/6042): the invocation it elects,
+/// the lowest active one, is the one with no active invocation below it.
 fn for_naga(code: &str) -> String {
-    let lines: Vec<_> = code
-        .lines()
-        .filter(|line| line.trim() != "enable subgroups;")
-        .collect();
+    let lines: Vec<String> = code.lines().filter_map(without_subgroups).collect();
     lines
         .join("\n")
         .replace("subgroupElect()", "(subgroupExclusiveAdd(1u) == 0u)")
+}
+
+/// A line as Naga reads it: an `enable` directive without `subgroups`, or
+/// nothing when that was all it enabled; any other line as it is.
+fn without_subgroups(line: &str) -> Option<String> {
+    let directive = line.trim().strip_prefix("enable ");
+    let Some(names) = directive.and_then(|rest| rest.strip_suffix(';')) else {
+        return Some(line.to_owned());
+    };
+    let kept: Vec<&str> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && *name != "subgroups")
+        .collect();
+    (!kept.is_empty()).then(|| format!("enable {};", kept.join(", ")))
 }
 
 /// A descriptor's label, its first text but for a multisampled texture's
@@ -2056,5 +2072,28 @@ impl Host {
     #[napi]
     pub fn end_compute(&mut self, pass: i32) {
         self.work.remove(&pass);
+    }
+}
+
+// ---- Tests ----
+
+#[cfg(test)]
+mod tests {
+    use super::for_naga;
+
+    #[test]
+    fn naga_reads_subgroups_without_their_directive() {
+        assert_eq!(for_naga("enable subgroups;\nfn f() {}"), "fn f() {}");
+        assert_eq!(for_naga("enable f16, subgroups;"), "enable f16;");
+        assert_eq!(for_naga("  enable subgroups , f16;"), "enable f16;");
+        assert_eq!(for_naga("enable f16;\nfn f() {}"), "enable f16;\nfn f() {}");
+    }
+
+    #[test]
+    fn naga_elects_the_lowest_active_invocation() {
+        assert_eq!(
+            for_naga("if subgroupElect() { x = 1; }"),
+            "if (subgroupExclusiveAdd(1u) == 0u) { x = 1; }"
+        );
     }
 }

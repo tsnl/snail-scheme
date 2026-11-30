@@ -61,6 +61,16 @@ async function checkTensorReference() {
   await checkAxes(built);
 }
 
+// Tensor cores, where the device has cooperative matrices and f16: a
+// 256 x 256 product on them agrees exactly with one in f32. A device
+// without them says so, which passes.
+async function checkMatrices() {
+  const lines = await runPackage(await packageDirectory('node-matrices'), ['256']);
+  const last = lines.at(-1);
+  if (last.startsWith('this device lacks')) console.log(`node-matrices: ${last}`);
+  else assert.equal(last, 'elements that differ: 0', 'cooperative and f32 products');
+}
+
 async function checkAxes(built) {
   const run = (op, axis) => execute(process.execPath, [join(built, 'main.mjs'), 'axis', op, String(axis)], {cwd: root});
   const fails = (op, axis, reason) => assert.rejects(run(op, axis), error => {
@@ -88,3 +98,4 @@ await checkPackage('node', ['format: rgba8unorm', ...deviceLines]);
 await checkPackage('node-tensors', tensorLines);
 await checkTensorReference();
 await checkPackage('node-splat-training', [...splatLines, ...trainingLines]);
+await checkMatrices();

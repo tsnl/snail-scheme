@@ -38,7 +38,9 @@ jobs:
           cargo fmt --manifest-path crates/snail-scheme-gpu/Cargo.toml --all -- --check
       - name: Test Rust support
         shell: nix-shell --arg withBlender false --run "bash -euo pipefail {0}"
-        run: cargo test --manifest-path crates/snail-scheme-support/Cargo.toml --all-features
+        run: |
+          cargo test --manifest-path crates/snail-scheme-support/Cargo.toml --all-features
+          cargo test --manifest-path crates/snail-scheme-gpu/Cargo.toml
       - name: Check and test snail-scheme
         shell: nix-shell --arg withBlender false --run "bash -euo pipefail {0}"
         run: make check test-toolchain

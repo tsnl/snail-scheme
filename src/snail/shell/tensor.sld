@@ -32,6 +32,7 @@
    Signed
    etype-wgsl
    same-etype?
+   finite-in?
    Accessor
    dense-accessor
    contiguous-pitch
@@ -47,6 +48,7 @@
    Cos
    Abs
    Floor
+   Round
    Sign
    Add
    Sub
@@ -202,6 +204,15 @@
     (define (same-etype? (a Etype) (b Etype)) (→ Bool)
       (= (etype-wgsl a) (etype-wgsl b)))
 
+    ;; Whether a value is one a literal of the type can hold: a float
+    ;; finite in single precision, since WGSL has no literal for an
+    ;; infinity or NaN and may assume none arise; any integer, wrapped.
+    (define (finite-in? (etype Etype) (value F64)) (→ Bool)
+      (match etype
+        ((Float) (let ((single (f32->f64 (f64->f32 value))))
+                   (and (= single single) (< (abs single) (/ 1.0 0.0)))))
+        (_ #t)))
+
     ;; ---- Accessors ----
 
     ;; Where a view's elements sit in its port's buffer: element
@@ -242,8 +253,9 @@
         ((Largest) "max")
         ((Smallest) "min")))
 
-    ;; What a map's body applies. A comparison answers 1 or 0 in its operands'
-    ;; type; `Select` takes a condition, then the value where it is not 0,
+    ;; What a map's body applies. `Round` rounds to the nearest integer, a
+    ;; tie to the even one, as WGSL's `round` does. A comparison answers 1
+    ;; or 0 in its operands' type; `Select` takes a condition, then the value where it is not 0,
     ;; then the value where it is. The last five are of tiles: `Pack` joins
     ;; its operands' elements, in order, into one tile; `Pick` takes its
     ;; operand's elements at the given places, counted row-major, so it
@@ -262,6 +274,7 @@
       (Cos)
       (Abs)
       (Floor)
+      (Round)
       (Sign)
       (Add)
       (Sub)
@@ -301,6 +314,7 @@
         ((Cos) "cos")
         ((Abs) "abs")
         ((Floor) "floor")
+        ((Round) "round")
         ((Sign) "sign")
         ((Add) "add")
         ((Sub) "sub")
@@ -399,6 +413,134 @@
         ((Halves) (Float))
         ((Select) (list-ref operands 1))
         (_ (list-ref operands 0))))
+
+    ;; ---- Checking bodies ----
+
+    ;; `e`, refused unless each operation has as many operands as it takes,
+    ;; of types WGSL takes, and the tile and type they make: an elementwise
+    ;; operation's every operand a value or its tile; a pack's elements its
+    ;; operands'; a pick's places inside its operand; a halves' twice its
+    ;; words; a product's (m, c) or c, of (m, k) or k by (k, c); and a
+    ;; fold's one value. Lowering and the evaluator trust the tile and type
+    ;; an operation states, and a kernel WGSL refuses makes its whole pass
+    ;; invalid, so that every sink reads zeros.
+    (define (well-formed (e Expr)) (→ Expr)
+      (if (fits? e) e (panic "tensor: a body that does not fit")))
+
+    ;; Whether each operation of `e` fits its operands; a panic naming the
+    ;; first that does not.
+    (define (fits? (e Expr)) (→ Bool)
+      (match e
+        ((Apply op operands etype tile)
+         (and (every? fits? operands)
+              (or (and (arity-fits? op (length operands))
+                       (tile-fits? op (map expr-tile operands) tile)
+                       (etypes-fit? op (map expr-etype operands) etype))
+                  (panic (string-append "tensor: a body's "
+                                        (op-text op)
+                                        " of "
+                                        (string-join (map expr-words operands) ", ")
+                                        " cannot make "
+                                        (tile-words tile)
+                                        " of "
+                                        (etype-wgsl etype))))))
+        ((Literal value etype)
+         (or (finite-in? etype value)
+             (panic (string-append "tensor: a body's literal "
+                                   (f64->string value)
+                                   ", which f32 cannot hold"))))
+        (_ #t)))
+
+    (define (tile-words (tile (List I64))) (→ String)
+      (if (null? tile) "a value" (string-append "a tile " (string-join (map repr tile) "x"))))
+
+    (define (expr-words (e Expr)) (→ String)
+      (string-append (tile-words (expr-tile e)) " of " (etype-wgsl (expr-etype e))))
+
+    ;; Whether an operation's operands are of types WGSL takes, and its
+    ;; type the one they make (`result-etype`): floats alone for the
+    ;; transcendental operations, `floor`, `round` and `pow`; integers alone
+    ;; for the bit operations; no u32 for `sign`; u32 words for `halves`;
+    ;; and the operands an operation combines of one type.
+    (define (etypes-fit? (op Op) (types (List Etype)) (etype Etype)) (→ Bool)
+      (let* ((float (same-etype? (list-ref types 0) (Float)))
+             (unsigned (same-etype? (list-ref types 0) (Unsigned)))
+             (alike (lambda (ks)
+                      (every? (lambda (k)
+                                (same-etype? (list-ref types k) (list-ref types (list-ref ks 0))))
+                              ks)))
+             (combined (lambda () (alike (list 0 1)))))
+        (and (same-etype? etype (result-etype op types))
+             (match op
+               ((Neg) #t)
+               ((Exp) float)
+               ((Sigmoid) float)
+               ((Log) float)
+               ((Sqrt) float)
+               ((Sin) float)
+               ((Cos) float)
+               ((Abs) #t)
+               ((Floor) float)
+               ((Round) float)
+               ((Sign) (not unsigned))
+               ((Pow) (and float (combined)))
+               ((Bit-And) (and (not float) (combined)))
+               ((Bit-Or) (and (not float) (combined)))
+               ((Bit-Xor) (and (not float) (combined)))
+               ((Shift-Left) (not float))
+               ((Shift-Right) (not float))
+               ((Select) (alike (list 1 2)))
+               ((Convert _) #t)
+               ((Bitcast _) #t)
+               ((Pack) (alike (iota (length types))))
+               ((Pick _) #t)
+               ((Halves) unsigned)
+               ((Fold _) #t)
+               (_ (combined))))))
+
+    (define (arity-fits? (op Op) (count I64)) (→ Bool)
+      (match op
+        ((Pack) (>= count 1))
+        ((Select) (= count 3))
+        ((Add) (= count 2))
+        ((Sub) (= count 2))
+        ((Mul) (= count 2))
+        ((Div) (= count 2))
+        ((Pow) (= count 2))
+        ((Max) (= count 2))
+        ((Min) (= count 2))
+        ((Less) (= count 2))
+        ((Less-Equal) (= count 2))
+        ((Greater) (= count 2))
+        ((Greater-Equal) (= count 2))
+        ((Equal) (= count 2))
+        ((Not-Equal) (= count 2))
+        ((Bit-And) (= count 2))
+        ((Bit-Or) (= count 2))
+        ((Bit-Xor) (= count 2))
+        ((Shift-Left) (= count 2))
+        ((Shift-Right) (= count 2))
+        ((Product) (= count 2))
+        (_ (= count 1))))
+
+    (define (tile-fits? (op Op) (operands (List (List I64))) (tile (List I64))) (→ Bool)
+      (let ((size (product tile)) (first-size (product (list-ref operands 0))))
+        (match op
+          ((Pack) (= size (fold-left + 0 (map product operands))))
+          ((Pick indices)
+           (and (= size (length indices))
+                (every? (lambda (i) (and (>= i 0) (< i first-size))) indices)))
+          ((Halves) (= size (* 2 first-size)))
+          ((Product) (product-tile-fits? (list-ref operands 0) (list-ref operands 1) tile))
+          ((Fold _) (null? tile))
+          (_ (every? (lambda (t) (or (null? t) (equal-lists? t tile))) operands)))))
+
+    (define (product-tile-fits? (ta (List I64)) (tb (List I64)) (tile (List I64))) (→ Bool)
+      (and (>= (length ta) 1)
+           (<= (length ta) 2)
+           (= (length tb) 2)
+           (= (list-ref ta (- (length ta) 1)) (list-ref tb 0))
+           (equal-lists? tile (append (take ta (- (length ta) 1)) (list (list-ref tb 1))))))
 
     ;; ---- Custom kernels ----
 
@@ -610,9 +752,13 @@
 
     ;; Keep the row-major bytes that established the constant's key.
     (define (constant (name String) (shape (List I64)) (etype Etype) (data Bytes)) (→ View)
+      (unless (= (array-length data) (* 4 (product shape)))
+        (panic (string-append "tensor: constant " name " needs four bytes an element")))
       (single (Constant name (array-copy data)) (Nil) shape etype))
 
     (define (fill (value F64) (shape (List I64)) (etype Etype)) (→ View)
+      (unless (finite-in? etype value)
+        (panic (string-append "tensor: a fill of " (f64->string value) ", which f32 cannot hold")))
       (single (Fill value) (Nil) shape etype))
 
     (define (scalar (value F64)) (→ View) (fill value (Nil) (Float)))
@@ -679,8 +825,9 @@
     ;; k's tile. Fills become literals of every body, as in `bodied`.
     (define (mapped-ports (bodies (List Expr)) (args (List View)) (lead (List I64))) (→ Node)
       (let ((folded (map (lambda (body)
-                           (map-loads body
-                                      (lambda (k etype tile) (folded-load args lead k etype tile))))
+                           (well-formed (map-loads body
+                                                   (lambda (k etype tile)
+                                                     (folded-load args lead k etype tile)))))
                          bodies)))
         (node (Map folded)
               (filter (lambda (a) (not (fill-view? a))) args)
@@ -705,7 +852,9 @@
                     (lead (List I64))
                     (shape (List I64)))
       (→ View)
-      (let ((folded (map-loads body (lambda (k etype tile) (folded-load args lead k etype tile)))))
+      (let ((folded (well-formed
+                     (map-loads body
+                                (lambda (k etype tile) (folded-load args lead k etype tile))))))
         (single (kind folded)
                 (filter (lambda (a) (not (fill-view? a))) args)
                 shape
@@ -824,7 +973,7 @@
       (define sqrt (lambda (a) (unary (Sqrt) a)))
       (define floor (lambda (a) (unary (Floor) a)))
       (define ceiling (lambda (a) (negate (unary (Floor) (negate a)))))
-      (define round (lambda (a) (unary (Floor) (+ a (fill 0.5 (Nil) (etype-of a))))))
+      (define round (lambda (a) (unary (Round) a)))
       (define truncate (lambda (a) (* (sign a) (unary (Floor) (absolute a))))))
 
     ;; ---- Reductions ----
@@ -1026,19 +1175,52 @@
     ;; ---- Rows ----
 
     ;; Row `indices[i]` of `source` as row i: (n, ...) at m u32 indices
-    ;; gives (m, ...). Rows of one value everywhere are that value.
+    ;; gives (m, ...), the indices read in order whatever their shape. Rows
+    ;; that are all one row, of a fill or of a view broadcasting its first
+    ;; axis, are that row broadcast, a view: a kernel addressing them by
+    ;; index would read no index, and WebGPU refuses a binding a kernel
+    ;; does not read.
     (define (gather (source View) (indices View)) (→ View)
-      (let ((shape (Cons (element-count indices) (list-tail (shape-of source) 1))))
+      (unless (>= (rank source) 1) (panic "tensor: a gather takes rows of a view of rows"))
+      (let* ((ids (row-indices indices))
+             (shape (Cons (element-count ids) (list-tail (shape-of source) 1))))
         (match (● source node kind)
           ((Fill value) (fill value shape (etype-of source)))
-          (_ (single (Gather) (list source indices) shape (etype-of source))))))
+          (_ (if (= (list-ref (● source accessor pitch) 0) 0)
+                 (broadcast-to (narrow source 0 0 1) shape)
+                 (single (Gather) (list source ids) shape (etype-of source)))))))
 
-    ;; Each row i of `source` added to row `indices[i]` of `rows` zero rows.
+    ;; Each row i of `source` added to row `indices[i]` of `rows` zero rows,
+    ;; an index a row.
     (define (scatter-add (source View) (indices View) (rows I64)) (→ View)
-      (single (Scatter-Add rows)
-              (list source indices)
-              (Cons rows (list-tail (shape-of source) 1))
-              (etype-of source)))
+      (let ((ids (row-indices indices)))
+        (unless (and (>= (rank source) 1) (= (element-count ids) (list-ref (shape-of source) 0)))
+          (panic "tensor: a scatter adds each row of its source by an index of its own"))
+        (single (Scatter-Add rows)
+                (list source ids)
+                (Cons rows (list-tail (shape-of source) 1))
+                (etype-of source))))
+
+    ;; Row indices, u32, as a view of one axis in their order: their axes of
+    ;; 1 dropped, which makes no node, as a column of a wider buffer is;
+    ;; reshaped when more than one axis is left. A kernel addresses an
+    ;; index by its row alone.
+    (define (row-indices (indices View)) (→ View)
+      (unless (same-etype? (etype-of indices) (Unsigned))
+        (panic "tensor: row indices are u32"))
+      (let ((kept (without-ones indices)))
+        (if (= (rank kept) 1) kept (reshape kept (list (element-count kept))))))
+
+    ;; A view without its axes of 1, which address nothing.
+    (define (without-ones (a View)) (→ View)
+      (let* ((x (● a accessor))
+             (kept (filter (lambda (k) (not (= (list-ref (● x shape) k) 1)))
+                           (iota (length (● x shape))))))
+        (View-accessor-set a
+                           (new Accessor
+                             (offset (● x offset))
+                             (shape (map (lambda (k) (list-ref (● x shape) k)) kept))
+                             (pitch (map (lambda (k) (list-ref (● x pitch) k)) kept))))))
 
     ;; ---- Joining ----
 
@@ -1120,6 +1302,11 @@
                     bits))
 
     (define (sorted-pairs (args (List View)) (bits I64)) (→ (Pair View View))
+      (unless (and (same-etype? (etype-of (list-ref args 0)) (Unsigned))
+                   (same-etype? (etype-of (list-ref args 1)) (Unsigned)))
+        (panic "tensor: a sort sorts u32 keys and values; bitcast others"))
+      (unless (= (element-count (list-ref args 0)) (element-count (list-ref args 1)))
+        (panic "tensor: a sort's keys and values are as many"))
       (let ((n (node (Sort bits)
                      args
                      (list (new Port
@@ -1132,8 +1319,10 @@
                              (etype (Unsigned)))))))
         (Pair (node-view n "keys") (node-view n "values"))))
 
-    ;; Each u32 number replaced by the sum of those before it.
+    ;; Each u32 number replaced by the sum of those before it, in order
+    ;; whatever its shape.
     (define (exclusive-scan (a View)) (→ View)
+      (unless (same-etype? (etype-of a) (Unsigned)) (panic "tensor: a scan sums u32 numbers"))
       (single (Prefix-Sum) (list a) (shape-of a) (Unsigned)))
 
     ;; ---- Filters ----

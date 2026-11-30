@@ -16,9 +16,11 @@ Use `(snail shell graphics renderer)` to draw frames of resources into a texture
 like WebGPU, and a `Gpu` parameter says exactly which functions touch the
 device:
 
-- **Device access** starts with `request-device`. Its `Device-Info` reports the
-  canvas format, enabled optional features and maximum storage-buffer binding size
-  in bytes. `work-done` waits for submitted commands to finish.
+- **Device access** starts with `request-device`, once: asking again opens
+  another device. Its `Device-Info` reports the canvas format, enabled
+  optional features and maximum storage-buffer binding size in bytes, which
+  `storage-binding-size` also answers later, as a library lowering buffers
+  asks. `work-done` waits for submitted commands to finish.
 - **Objects**: `create-buffer`, `create-texture`, `create-view`,
   `create-sampler`, `create-shader-module`, `create-render-pipeline`,
   `create-compute-pipeline`, `create-bind-group` and `create-query-set`,

@@ -24,4 +24,4 @@ has two of wgpu's own when the adapter does, which a program sees in
 `device-features`: `wgpu-cooperative-matrix`, WGSL's
 `enable wgpu_cooperative_matrix;` with `coop_mat16x16` and its
 `coopLoad`, `coopMultiplyAdd` and `coopStore`, and `wgpu-int16`.
-`tests/gpu/matrices.scm` multiplies f16 matrices with them.
+`tests/gpu/node-matrices.scm` multiplies f16 matrices with them.

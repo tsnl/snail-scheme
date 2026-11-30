@@ -1,30 +1,29 @@
-;; Tensor cores from snail-scheme, on a device that has them: a 4096 x
-;; 4096 x 4096 product of f16 matrices, once with wgpu's cooperative
-;; matrices (16 x 16 tiles a subgroup loads, multiplies and adds together)
-;; and once a value per invocation in f32, each timed by the device. The
-;; inputs are multiples of 1/8 below 1, so both sums are exact in f32 and
-;; must agree everywhere. A device without f16 shaders, cooperative
-;; matrices or timestamps says which it lacks.
+;; Tensor cores from snail-scheme, on a device that has them: an N x N x N
+;; product of f16 matrices, N 4096 or the argument, a multiple of 16, once
+;; with wgpu's cooperative matrices (16 x 16 tiles a subgroup loads,
+;; multiplies and adds together) and once a value per invocation in f32,
+;; each timed by the device. The inputs are multiples of 1/8 below 1, so
+;; both sums are exact in f32 and must agree everywhere. A device without
+;; f16 shaders, cooperative matrices or timestamps says which it lacks.
+;; tests/gpu.mjs checks a 256 x 256 product; at 4096 it is a benchmark.
 (import
  (snail core base)
- (snail core io)
+ (only (snail core io) Host Arguments Standard-Output Io-Error command-line write-line)
  (snail shell gpu))
 
-(define size (→ I32) 4096)
-
-(define (constants) (→ String)
+(define (constants (size I32)) (→ String)
   (string-append "const N: u32 = " (i64->string (i32->i64 size)) "u;\n"))
 
 ;; A shader's directives come before every declaration.
-(define (shader (directives (List String)) (code String)) (→ String)
+(define (shader (size I32) (directives (List String)) (code String)) (→ String)
   (string-append
    (string-concatenate (map (lambda (name) (string-append "enable " name ";\n")) directives))
-   (constants)
+   (constants size)
    code))
 
 ;; A[i] and B[i] in [-0.75, 0.75], steps of 1/8.
-(define fill-shader (→ String)
-  (shader (list "f16") "@group(0) @binding(0) var<storage, read_write> a: array<f16>;
+(define (fill-shader (size I32)) (→ String)
+  (shader size (list "f16") "@group(0) @binding(0) var<storage, read_write> a: array<f16>;
 @group(0) @binding(1) var<storage, read_write> b: array<f16>;
 @compute @workgroup_size(256) fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = id.x + id.y * 1048576u;
@@ -35,8 +34,8 @@
 "))
 
 ;; One subgroup a 16 x 16 tile of C, walking K a tile at a time.
-(define tensor-shader (→ String)
-  (shader (list "f16" "wgpu_cooperative_matrix")
+(define (tensor-shader (size I32)) (→ String)
+  (shader size (list "f16" "wgpu_cooperative_matrix")
           "@group(0) @binding(0) var<storage, read> a: array<f16>;
 @group(0) @binding(1) var<storage, read> b: array<f16>;
 @group(0) @binding(2) var<storage, read_write> c: array<f32>;
@@ -55,8 +54,8 @@
 
 ;; One invocation an element of C, through 16 x 16 tiles in workgroup
 ;; memory.
-(define scalar-shader (→ String)
-  (shader (list "f16") "@group(0) @binding(0) var<storage, read> a: array<f16>;
+(define (scalar-shader (size I32)) (→ String)
+  (shader size (list "f16") "@group(0) @binding(0) var<storage, read> a: array<f16>;
 @group(0) @binding(1) var<storage, read> b: array<f16>;
 @group(0) @binding(2) var<storage, read_write> c: array<f32>;
 var<workgroup> x: array<array<f32, 16>, 16>;
@@ -76,8 +75,8 @@ var<workgroup> y: array<array<f32, 16>, 16>;
 "))
 
 ;; How many elements of the two products differ.
-(define compare-shader (→ String)
-  (shader (list) "@group(0) @binding(0) var<storage, read> p: array<f32>;
+(define (compare-shader (size I32)) (→ String)
+  (shader size (list) "@group(0) @binding(0) var<storage, read> p: array<f32>;
 @group(0) @binding(1) var<storage, read> q: array<f32>;
 @group(0) @binding(2) var<storage, read_write> differ: atomic<u32>;
 @compute @workgroup_size(256) fn compare(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -129,7 +128,7 @@ var<workgroup> y: array<array<f32, 16>, 16>;
     ((● gpu dispatch-workgroups) pass x y 1)
     ((● gpu end-compute-pass) pass)))
 
-(define (teraflops (seconds F64)) (→ String)
+(define (teraflops (size I32) (seconds F64)) (→ String)
   (let ((n (i32->f64 size)))
     (f64->string (/ (round (/ (* 2.0 (* n (* n n))) (* seconds 1.0e10))) 100.0))))
 
@@ -138,7 +137,7 @@ var<workgroup> y: array<array<f32, 16>, 16>;
               0
               (iota 4)))
 
-(define (products (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (products (gpu Gpu) (out Standard-Output) (size I32)) (→ (Result Unit Io-Error))
   (let* ((elements (* size size))
          (a (storage-buffer gpu "a" (* 2 elements)))
          (b (storage-buffer gpu "b" (* 2 elements)))
@@ -151,33 +150,62 @@ var<workgroup> y: array<array<f32, 16>, 16>;
                       (size 4)
                       (usage (list (Map-Read) (Copy-Dst))))))
          (queries ((● gpu create-query-set) (new Query-Set-Descriptor (label "times") (count 4))))
-         (rows (quotient elements 1048576))
+         (columns (min 4096 (quotient (+ elements 255) 256)))
+         (rows (quotient (+ elements 1048575) 1048576))
          (encoder ((● gpu create-command-encoder))))
-    (run gpu encoder (None) 0 (pipeline gpu "fill" fill-shader "fill") (list a b) 4096 rows)
-    (run gpu encoder (Some queries) 0 (pipeline gpu "tensor" tensor-shader "product") (list a b c)
+    (run gpu
+         encoder
+         (None)
+         0
+         (pipeline gpu "fill" (fill-shader size) "fill")
+         (list a b)
+         columns
+         rows)
+    (run gpu
+         encoder
+         (Some queries)
+         0
+         (pipeline gpu "tensor" (tensor-shader size) "product")
+         (list a b c)
          (quotient size 16) (quotient size 16))
-    (run gpu encoder (Some queries) 2 (pipeline gpu "scalar" scalar-shader "product") (list a b d)
+    (run gpu
+         encoder
+         (Some queries)
+         2
+         (pipeline gpu "scalar" (scalar-shader size) "product")
+         (list a b d)
          (quotient size 16) (quotient size 16))
-    (run gpu encoder (None) 0 (pipeline gpu "compare" compare-shader "compare") (list c d differ)
-         4096 rows)
+    (run gpu
+         encoder
+         (None)
+         0
+         (pipeline gpu "compare" (compare-shader size) "compare")
+         (list c d differ)
+         columns rows)
     ((● gpu copy-buffer-to-buffer) encoder differ 0 readback 0 4)
     (let* ((times (submit-timed gpu encoder queries 4))
            (count (word-at ((● gpu read-buffer) readback 0 4))))
       (result-let* ((_ (write-line out
                                    (string-append "cooperative matrices: "
-                                                  (teraflops (elapsed-seconds times 0 1))
+                                                  (teraflops size (elapsed-seconds times 0 1))
                                                   " TFLOPS")))
                     (_ (write-line out
                                    (string-append "f32 per invocation: "
-                                                  (teraflops (elapsed-seconds times 2 3))
+                                                  (teraflops size (elapsed-seconds times 2 3))
                                                   " TFLOPS"))))
         (write-line out (string-append "elements that differ: " (i64->string count)))))))
 
-(define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (host Host) (arguments Arguments) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((gpu (host-gpu host))
+         (size (match (list-tail (command-line arguments) 1)
+                 ((Cons given _)
+                  (match (string->i64 given)
+                    ((Some n) (i64->i32 n))
+                    ((None) (panic "the size is a number, a multiple of 16"))))
+                 ((Nil) 4096)))
          (features (● ((● gpu request-device)) features))
          (lacking (filter (lambda (name) (not (member? name features)))
                           (list "shader-f16" "wgpu-cooperative-matrix" "timestamp-query"))))
     (if (null? lacking)
-        (products gpu out)
+        (products gpu out size)
         (write-line out (string-append "this device lacks " (string-join lacking ", "))))))
