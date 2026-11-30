@@ -74,10 +74,10 @@
 
 ;; An entry that writes what the host holds: the host sees the change
 ;; through the reference it kept.
-(define (replace (checkpoint Checkpoint) (value I64)) (→ State)
+(define (replace! (checkpoint Checkpoint) (value I64)) (→ State)
   (set! (● checkpoint value) (new State (value value)))
   (state checkpoint))
-(expose replace "replace")
+(expose replace! "replace")
 
 ;; A library's function, handed the target's clock.
 (expose later "later")

@@ -35,7 +35,8 @@ written, and every element of an array, by whoever holds it:
 So a signature says what of the host a function can reach, and not whether
 it changes the values it is handed: that a function leaves its arguments
 as they were is a convention, which a name ending in `!` breaks out loud
-([values](values.md#mutable-records)). Two things follow.
+([values](values.md#mutable-records)), and which the formatter's check
+holds a function's own writes to. Two things follow.
 
 - A capability that is a record is no exception. A function handed a
   record with an instance of `Clock` can write its fields, and so change
@@ -114,21 +115,18 @@ The standard libraries' capabilities:
 | `File-Picker` | `Page-File-Picker` | `(snail shell files)`, `(snail shell files page)` | the files a user chooses |
 | `Dom` | `Page-Dom`, and `Memory-Dom` for tests | `(snail shell dom)`, `(snail shell dom page)` | a document |
 | `Gpu` | `Host-Gpu`, and `Recorded-Gpu` for tests | `(snail shell gpu)` | the WebGPU device |
+| `Connection`, `Datagram-Socket` | `Tcp-Connection`, `Udp-Socket` | `(snail shell socket)` | a connection to finish and close; a socket's datagrams |
 
 A page's types are in libraries of their own, `(snail shell fetch page)`
 for one, which declare the page's imports, so a program that names none
 links none.
 
-Three are plain types, with no class: `Host`, which makes any of the
-host's capabilities; `Arguments`, the command line, which is data; and
-`Fs`, which holds nothing: it is the host's file system whole, and having
-one is the permission.
-
-Two are still records of their operations, each a field holding a
-function and called through it, `((● tcp listen) endpoint)`: `Tcp` and
-`Udp`, of `(snail shell socket)`. A `(Tcp L C)` is generic in the listeners
-and connections it hands out, which a class of one parameter cannot say
-([#1022](https://github.com/tsnl/snail-scheme/issues/1022)).
+Some are plain types, with no class: `Host`, which makes any of the
+host's capabilities; `Arguments`, the command line, which is data; `Fs`,
+which holds nothing: it is the host's file system whole, and having one is
+the permission; and `Host-Tcp` and `Host-Udp`, likewise the permission to
+make sockets, whose operations are then the classes above. No capability
+is a record of functions.
 
 ### Making one's own
 
@@ -141,9 +139,8 @@ memory that `(snail core io)` gives (`tests/programs/ports.scm`):
 ```
 
 So a test double is a value the test makes and passes: a clock that
-answers a fixed time (`tests/programs/directories.scm`), a `Tcp` whose
-connections are buffers
-(`tests/programs/tcp-handler.scm`), the `Recorded-Gpu` of
+answers a fixed time (`tests/programs/directories.scm`), a connection
+that is a buffer (`tests/programs/tcp-handler.scm`), the `Recorded-Gpu` of
 `with-recorded-gpu`, which records each command instead of running
 it, or the `Memory-Dom` of `with-memory-dom`, a document in memory. Two
 ports compose into one that writes both; a port over another adds a
@@ -172,7 +169,7 @@ The build calls `main` with what the providers of its parameters' types
 answer, whatever the parameters' names or order. A parameter whose type
 the target does not provide is a build error naming it
 (`tests/programs/error-main-arguments.scm`), so a program that asks for
-`Tcp` fails to build for `browser` instead of trapping when it connects.
+`Host-Tcp` fails to build for `browser` instead of trapping when it connects.
 A program names each thing it needs, and gets nothing it did not name.
 A `main` answers `Unit`, or a `(Result Unit Io-Error)`, whose `Err` the
 target's `finish` reports by its message, failing the program.
@@ -180,7 +177,7 @@ target's `finish` reports by its message, failing the program.
 | Target | Provides |
 | --- | --- |
 | both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
-| `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
+| `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Host-Tcp`, `Host-Udp`, `Host-Web` |
 | `browser` | `Host-Events`, `Host-Storage`, `Host-Gpu`, `Page-Dom`, `Page-Fetch`, `Page-Static-Resources`, `Page-File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose

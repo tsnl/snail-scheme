@@ -806,7 +806,7 @@
       (∀ (G))
       (⊨ (Gpu G))
       (let* ((f (checked f))
-             (forward (resize-forward (● r forward) (● f width) (● f height) (● f samples)))
+             (forward (resize-forward! (● r forward) (● f width) (● f height) (● f samples)))
              (shining (resolved-shining r (● f shining)))
              (key (key-light (● shining first))))
         (unless (= (tone-name (● f tone)) (tone-name (● r tone)))
@@ -965,7 +965,7 @@
     (define (next-line (in (Buffered-Reader P))) (→ (Option String))
       (∀ (P))
       (⊨ (Read-Port P))
-      (match (read-line in)
+      (match (read-line! in)
         ((Ok line) line)
         ((Err error) (panic (string-append "reading a recording: " (● error message))))))
 

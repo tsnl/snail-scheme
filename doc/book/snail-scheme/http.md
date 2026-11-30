@@ -3,7 +3,7 @@
 `(snail shell http)` implements a pure, bounded request-head parser, a
 request-target decoder and response serializers. It also reads one
 complete request, calls application code and writes its response over a
-[`Tcp`](../runtimes/networking.md). Applications own accepting and
+[connection](../runtimes/networking.md). Applications own accepting and
 scheduling connections; the library supplies no router or server framework.
 
 This is a deliberate HTTP/1.1 subset. Full HTTP/1.1 also requires features this
@@ -123,14 +123,14 @@ same `Connection: close` and framing rules. Statuses that forbid a body, 204,
 
 ## One exchange
 
-Import `(snail shell http)` and call `serve-one` with the `Tcp`, an
-exclusively used connection, an I32 grace period in milliseconds, and an
-application function:
+Import `(snail shell http)` and call `serve-one` with an exclusively used
+connection, an I32 grace period in milliseconds, and an application
+function:
 
 ```scheme
 ;; serve-one contract (summary notation):
-;; (∀ (L C E) (⊨ (Read-Port C) (Write-Port C))
-;;   (Fn (Tcp L C) C I32
+;; (∀ (C E) (⊨ (Read-Port C) (Write-Port C) (Connection C))
+;;   (Fn C I32
 ;;       (Fn Request → (Result Response E))
 ;;       → (Result Unit (Exchange-Error E))))
 ```

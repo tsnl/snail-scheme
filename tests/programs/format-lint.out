@@ -1,0 +1,6 @@
+sample.sld:4:14: bump writes cell, which it is handed: name it bump!
+sample.sld:8:14: fill writes bytes, which it is handed: name it fill!
+sample.sld:9:14: deep writes holder, which it is handed: name it deep!
+sample.sld:13:14: later writes cell, which it is handed: name it later!
+unread: 0
+script: 1

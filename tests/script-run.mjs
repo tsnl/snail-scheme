@@ -15,7 +15,7 @@ const source = finish => `(import (snail core base) (snail core io))
   (define (main (arguments Arguments) (in Standard-Input) (out Standard-Output) (fs Fs))
     (→ (Result Unit Io-Error))
     (result-let* ((_ (result-for-each (lambda (argument) (write-line out argument)) (command-line arguments)))
-                  (line (read-line (buffered-reader in)))
+                  (line (read-line! (buffered-reader in)))
                   (_ (write-line out (match line ((Some line) line) ((None) "EOF")))))
       (expect-file (write-text-file fs "run-cwd.txt" "caller" (Create-Or-Replace)) "run-cwd.txt")
       ${finish}))`;
@@ -50,13 +50,13 @@ try {
     (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
       (let ((lines (buffered-reader in)))
         (result-let* ((_ (write-string out "prompt> "))
-                      (first (read-exactly lines 2))
+                      (first (read-exactly! lines 2))
                       (_ (write out (match (utf8->string first) ((Ok text) text) ((Err _) "?"))))
                       (_ (newline out))
-                      (line (read-line lines))
+                      (line (read-line! lines))
                       (_ (write out line))
                       (_ (newline out))
-                      (rest (read-exactly lines 1))
+                      (rest (read-exactly! lines 1))
                       (_ (write out rest)))
           (newline out))))`);
   const prompted = run();
@@ -68,7 +68,7 @@ try {
   // and it writes while the reader still waits.
   await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io) (snail core task))
     (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
-      (dispatch (lambda () (ok-or-panic (result-let* ((line (read-line (buffered-reader in))) (_ (write out line))) (newline out)))))
+      (dispatch (lambda () (ok-or-panic (result-let* ((line (read-line! (buffered-reader in))) (_ (write out line))) (newline out)))))
       (sleep 10)
       (write-line out "tick"))`);
   const waiting = run();
@@ -86,7 +86,7 @@ try {
   assert.equal(await realpath(join(project, 'build/main')), beforeFailure, 'failed rebuild never runs the preceding output');
 
   // The original CLI PID is now the application; no signal forwarding exists.
-  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (result-let* ((_ (write-line out "ready")) (_ (read-line (buffered-reader in)))) (Ok (unit))))');
+  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (result-let* ((_ (write-line out "ready")) (_ (read-line! (buffered-reader in)))) (Ok (unit))))');
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const waiting = run(), stopped = assert.rejects(waiting, {signal});
     await ready(waiting.child);

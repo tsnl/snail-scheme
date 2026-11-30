@@ -9,13 +9,26 @@
 ;; `format-width` unless the caller says otherwise, is broken before the
 ;; next is indented: a call before its arguments, a binding form before
 ;; each binding and body form. Nothing ever joins lines.
+;;
+;; The formatter also checks one convention no type does: a function that
+;; changes what it is handed is named with a trailing `!` ("The `!`
+;; convention"). That check reads the text as the compiler does, so it
+;; reports nothing for text that does not read.
 (define-library (snail shell format)
   (export
    format-source
    format-width
-   indent-lines)
+   indent-lines
+   unmarked-writers)
   (import
-   (snail core base))
+   (snail core base)
+   (only (snail shell compiler read)
+         Syntax
+         Ident
+         Form
+         Source-Diagnostic
+         compiling
+         read-text))
   (begin
 
     ;; ---- Tokens ----
@@ -1183,4 +1196,158 @@
                                                (declaration-breaks
                                                 (placed-tokens lines)))
                                   "\n")))
-        (fit-lines broken width)))))
+        (fit-lines broken width)))
+
+    ;; ---- The `!` convention ----
+
+    ;; No signature says whether a function changes what it is handed, so
+    ;; its name does: one that assigns a field of a parameter, or stores
+    ;; into an array a parameter holds, ends with `!`. `unmarked-writers`
+    ;; reads a source's top-level functions, a library's among them, and
+    ;; answers each that does so under a name without one.
+    ;;
+    ;; Only the function's own writes count. A write it makes by calling
+    ;; another is that function's to name, and shows where it is called. A
+    ;; write to something the function made itself changes nothing its
+    ;; caller holds. Text that does not read has nothing to report.
+
+    (define (unmarked-writers (text String) (file String)) (→ (List Source-Diagnostic))
+      (match (compiling (lambda () (read-text text file)))
+        ((Ok forms) (concatenate (map definition-writers (top-level-forms forms))))
+        ((Err _) (Nil))))
+
+    ;; A file's own top-level forms, and those a library holds in a `begin`.
+
+    (define (top-level-forms (forms (List Syntax))) (→ (List Syntax))
+      (concatenate
+       (map (lambda (form)
+              (match form
+                ((Form (Cons (Ident "define-library" _ _) declarations) _)
+                 (concatenate (map begun-forms declarations)))
+                (_ (list form))))
+            forms)))
+
+    (define (begun-forms (declaration Syntax)) (→ (List Syntax))
+      (match declaration
+        ((Form (Cons (Ident "begin" _ _) forms) _) forms)
+        (_ (Nil))))
+
+    (define (definition-writers (form Syntax)) (→ (List Source-Diagnostic))
+      (match form
+        ((Form (Cons (Ident "define" _ _)
+                     (Cons (Form (Cons (Ident name _ loc) parameters) _) body))
+               _)
+         (match (if (string-suffix? "!" name) (None) (written (bound-names parameters) body))
+           ((Some parameter)
+            (list (new Source-Diagnostic
+                    (loc loc)
+                    (message (string-append name " writes " parameter
+                                            ", which it is handed: name it " name "!")))))
+           ((None) (Nil))))
+        (_ (Nil))))
+
+    ;; The names a list of parameters or patterns binds: each identifier
+    ;; that starts a typed parameter, stands alone, or sits in a pattern
+    ;; under a constructor. A constructor's own name binds nothing.
+
+    (define (bound-names (binders (List Syntax))) (→ (List String))
+      (concatenate (map (lambda (binder)
+                          (match binder
+                            ((Ident name _ _) (list name))
+                            ((Form (Cons (Ident name _ _) rest) _)
+                             (if (constructor-name? name) (bound-names rest) (list name)))
+                            (_ (Nil))))
+                        binders)))
+
+    ;; A constructor's name starts with a capital, A to Z.
+
+    (define (constructor-name? (name String)) (→ Bool)
+      (and (> (string-length name) 0)
+           (let ((first (u8->i32 (string-byte name 0))))
+             (and (>= first 65) (<= first 90)))))
+
+    ;; The first of `names` that one of `forms` writes, if any does.
+
+    (define (written (names (List String)) (forms (List Syntax))) (→ (Option String))
+      (match forms
+        ((Nil) (None))
+        ((Cons form rest)
+         (match (written-in names form)
+           ((Some name) (Some name))
+           ((None) (written names rest))))))
+
+    ;; A form that binds names hides those from its body: what it writes
+    ;; under such a name is its own.
+
+    (define (written-in (names (List String)) (form Syntax)) (→ (Option String))
+      (match form
+        ((Form (Cons (Ident "set!" _ _) (Cons place values)) _)
+         (match (field-root place)
+           ((Some name) (if (member? name names) (Some name) (written names values)))
+           ((None) (written names (Cons place values)))))
+        ((Form (Cons (Ident "lambda" _ _) (Cons (Form parameters _) body)) _)
+         (written (hidden names (bound-names parameters)) body))
+        ((Form (Cons (Ident "let" _ _) (Cons (Ident _ _ _) (Cons (Form bindings _) body))) _)
+         (written-in-let names bindings body))
+        ((Form (Cons (Ident "let" _ _) (Cons (Form bindings _) body)) _)
+         (written-in-let names bindings body))
+        ((Form (Cons (Ident "let*" _ _) (Cons (Form bindings _) body)) _)
+         (written-in-let names bindings body))
+        ((Form (Cons (Ident "match" _ _) (Cons scrutinee clauses)) _)
+         (match (written-in names scrutinee)
+           ((Some name) (Some name))
+           ((None) (written-in-clauses names clauses))))
+        ((Form (Cons (Ident head _ _) (Cons target arguments)) _)
+         (match (if (stores? head) (place-root target) (None))
+           ((Some name) (if (member? name names) (Some name) (written names arguments)))
+           ((None) (written names (Cons target arguments)))))
+        ((Form items _) (written names items))
+        (_ (None))))
+
+    ;; The values are read under the outer names, as a `let`'s are; a
+    ;; `let*`'s later values see its earlier names, which this leaves out,
+    ;; so it may report a write that is to a name the form itself bound.
+
+    (define (written-in-let (names (List String)) (bindings (List Syntax)) (body (List Syntax)))
+      (→ (Option String))
+      (match (written names (map binding-value bindings))
+        ((Some name) (Some name))
+        ((None) (written (hidden names (bound-names bindings)) body))))
+
+    (define (binding-value (binding Syntax)) (→ Syntax)
+      (match binding
+        ((Form (Cons _ (Cons value _)) _) value)
+        (other other)))
+
+    (define (written-in-clauses (names (List String)) (clauses (List Syntax))) (→ (Option String))
+      (match clauses
+        ((Nil) (None))
+        ((Cons (Form (Cons pattern body) _) rest)
+         (match (written (hidden names (bound-names (list pattern))) body)
+           ((Some name) (Some name))
+           ((None) (written-in-clauses names rest))))
+        ((Cons _ rest) (written-in-clauses names rest))))
+
+    (define (hidden (names (List String)) (bound (List String))) (→ (List String))
+      (filter (lambda (name) (not (member? name bound))) names))
+
+    ;; The functions of `(snail core base)` that store into their first
+    ;; argument.
+
+    (define (stores? (name String)) (→ Bool)
+      (or (= name "array-set!") (= name "array-copy!")))
+
+    ;; The name a place is rooted at: `x` itself, or the `x` of
+    ;; `(● x label ...)`, through any nesting.
+
+    (define (place-root (place Syntax)) (→ (Option String))
+      (match place
+        ((Ident name _ _) (Some name))
+        (_ (field-root place))))
+
+    (define (field-root (place Syntax)) (→ (Option String))
+      (match place
+        ((Form (Cons (Ident "●" _ _) (Cons receiver _)) _) (place-root receiver))
+        (_ (None))))
+
+    ))

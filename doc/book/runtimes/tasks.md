@@ -14,9 +14,9 @@ in `snail-scheme`:
 | `(tasks-close! scheduler)` | Forget every queued, sleeping and waiting task; none runs again. |
 | `(through-host start finish)` | Wait on a host operation by ticket ([below](#waiting-on-the-host)). |
 | `(make-mailbox)` | A new, empty `(Mailbox T)`: a queue of messages between tasks. |
-| `(mailbox-post mailbox message)` | Add a message at the back. Posting never waits. |
-| `(mailbox-receive mailbox)` | Take the message at the front, waiting until one is posted. |
-| `(mailbox-try-receive mailbox)` | Take the message at the front, or answer `None` at once when there is none. |
+| `(mailbox-post! mailbox message)` | Add a message at the back. Posting never waits. |
+| `(mailbox-receive! mailbox)` | Take the message at the front, waiting until one is posted. |
+| `(mailbox-try-receive! mailbox)` | Take the message at the front, or answer `None` at once when there is none. |
 
 ```scheme
 (import
@@ -140,7 +140,7 @@ running when the task runs later, and panics there
 ([prompts](../snail-scheme/suspension.md#no-with-prompt-running)).
 
 A program can run tasks itself, for a simulated clock in a test or a
-scheduler of its own: `make-scheduler`, `dispatch-in` and `tasks-turn` are
+scheduler of its own: `make-scheduler`, `dispatch-in!` and `tasks-turn!` are
 ordinary functions, and a `with-prompt` of its own prompt gives it waits of
 its own (`tests/programs/prompt-handoff.scm` hands the rest of a generator
 from one task to another).
@@ -168,9 +168,9 @@ result through a [mailbox](#mailboxes):
 ```scheme
 (let ((results (make-mailbox)))
   (dispatch (lambda ()
-              (mailbox-post results (read-binary-file fs "notes.txt" 1048576))))
+              (mailbox-post! results (read-binary-file fs "notes.txt" 1048576))))
   ;; Other work can happen here; dispatch did not wait.
-  (consume-result (mailbox-receive results)))
+  (consume-result (mailbox-receive! results)))
 ```
 
 The dispatched task closes over the `Fs` it was handed
@@ -193,14 +193,14 @@ finds none waits again. Each message, such as a work item, goes to exactly
 one receiver, and no message is handed to a task that may never run, as
 one whose scheduler closed. The price is fairness: a task that asks while
 a message waits takes it, even ahead of receivers woken for it that have
-not run yet (`tests/programs/mailbox-order.scm`). The name is `mailbox-receive`,
+not run yet (`tests/programs/mailbox-order.scm`). The name is `mailbox-receive!`,
 not `receive`, because `(snail shell socket)` exports UDP's `receive`, and a
 program importing both libraries would have conflicting imports.
 
 ```scheme
 (let ((mailbox (make-mailbox)))
-  (dispatch (lambda () (write-line out (mailbox-receive mailbox))))
-  (dispatch (lambda () (mailbox-post mailbox "hello"))))
+  (dispatch (lambda () (write-line out (mailbox-receive! mailbox))))
+  (dispatch (lambda () (mailbox-post! mailbox "hello"))))
 ```
 
 A receiver that finds the queue empty takes a ticket, keeps in the

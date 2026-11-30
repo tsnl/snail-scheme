@@ -49,19 +49,19 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((in (lines-of "aλ😀\n\nlast")) (silent (new Silent)))
-    (result-let* ((first (read-line in))
-                  (empty (read-line in))
-                  (last (read-line in))
-                  (after (read-line in))
+    (result-let* ((first (read-line! in))
+                  (empty (read-line! in))
+                  (last (read-line! in))
+                  (after (read-line! in))
                   (_ (line out first))
                   (_ (line out empty))
                   (_ (line out last))
                   (_ (line out after))
                   ;; Each reader keeps its own place, and reading writes nothing.
-                  (inner (read-line (lines-of "inner")))
+                  (inner (read-line! (lines-of "inner")))
                   (_ (line out inner))
                   ;; A port's bytes may end inside a scalar; a line is whole.
-                  (_ (line out (ok-or-panic (read-exactly (lines-of "λx") 3))))
+                  (_ (line out (ok-or-panic (read-exactly! (lines-of "λx") 3))))
                   ;; Captured output goes to its own port, and the outer one is
                   ;; still there.
                   (_ (write-line out

@@ -4,7 +4,7 @@
 (record Cell
   ((value I64)))
 (define (make-cell) (→ Cell) (new Cell (value 0)))
-(define (bump (cell Cell)) (→ I64)
+(define (bump! (cell Cell)) (→ I64)
   (set! (● cell value) (+ (● cell value) 1))
   (● cell value))
 (define (reader (cell Cell)) (→ (Fn → I64)) (lambda () (● cell value)))
@@ -17,7 +17,7 @@
                           (second (make-cell))
                           (alias first)
                           (read (reader first)))
-                     (result-let* ((_ (write-line out (repr (bump alias))))
+                     (result-let* ((_ (write-line out (repr (bump! alias))))
                                    (_ (write-line out (repr (read)))))
                        (write-line out (repr (● second value))))))
                 (_ (write-line out (repr (annotated 41))))

@@ -29,7 +29,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
+   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
    (snail shell process))
   (begin
 
@@ -88,9 +88,9 @@
     ;; waiting on the other.
     (define (outputs (child Process)) (→ (Pair String String))
       (let ((errors (ann (make-mailbox) (Mailbox String))))
-        (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
+        (dispatch (lambda () (mailbox-post! errors (output-text child (Stderr)))))
         (let ((stdout (output-text child (Stdout))))
-          (Pair stdout (mailbox-receive errors)))))
+          (Pair stdout (mailbox-receive! errors)))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))

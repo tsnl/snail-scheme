@@ -25,7 +25,10 @@ that record, including writes through another enclosing record.
 Whoever holds a record may select and update its fields: nothing in a
 signature says which a function does, so one that writes is named with a
 trailing `!`, and one that only reads is not
-([capabilities](capabilities.md#what-a-signature-does-not-say)). To exchange a field's value, read it,
+([capabilities](capabilities.md#what-a-signature-does-not-say)).
+`snail-scheme format --check` reports a function that assigns a field of
+one of its parameters, or stores into an array one holds, under a name
+without one ([the formatter](toolchain.md#the-formatter)). To exchange a field's value, read it,
 then `set!` the new one.
 
 `Name-field-set` is a pure replacement operation: it returns another record

@@ -204,6 +204,23 @@ stdin to stdout; optional `--width COLUMNS` selects a positive width instead of
 exits with status 1; `--write FILE ...` updates only changed files.
 `make check`, `make format` and `snail-scheme lsp` all use this implementation.
 
+A check also holds each file to the `!` convention, which no type checks:
+
+```text
+src/sample.sld:4:14: bump writes cell, which it is handed: name it bump!
+```
+
+It reads each top-level function, a library's among them, and reports one
+that assigns a field of a parameter, at any depth, or stores into an array
+a parameter holds (`array-set!`, `array-copy!`), in its own body or a
+closure it makes, under a name without a trailing `!`. Only the function's
+own writes count: a write it makes by calling another is that function's
+to name, and shows where it is called, and a write to something the
+function made changes nothing its caller holds. A name a `let`, a `lambda`
+or a pattern binds again hides the parameter. The check is of the text, so
+it sees no write a macro makes, and reports nothing for text that does not
+read (`tests/programs/format-lint.scm`).
+
 Binding forms are recognized by name: `let`, `let*`, and any name ending in
 `-let` or `-let*`. A user-defined `result-let*` or `retry-let` needs no formatter
 registration. Bindings align with each other, and the body is indented two
