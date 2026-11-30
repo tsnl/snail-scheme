@@ -4,7 +4,7 @@
  (only (snail core task) dispatch)
  (snail shell process))
 
-(define (require (result (Result T Process-Error))) (→ T) (∀ (T))
+(define (require (result (Result T Io-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
@@ -15,20 +15,17 @@
     (new Command (program "/bin/sh") (arguments (list "-c" script)) (directory ".")))))
 
 ;; A stream's bytes up to its end, as text.
-(define (read-all (processes Processes) (child Process) (stream Stream)) (→ String)
-  (let loop ((bytes #u8()))
-    (match (require ((● processes read-output) child stream 4096))
-      ((Some chunk) (loop (array-append bytes chunk)))
-      ((None) (match (utf8->string bytes)
-                ((Ok text) text)
-                ((Err _) (panic "the output is not UTF-8")))))))
+(define (output-text (child Process) (stream Stream)) (→ String)
+  (match (utf8->string (require (read-all (child-output child stream))))
+    ((Ok text) text)
+    ((Err _) (panic "the output is not UTF-8"))))
 
 (define (exit-text (exit Exit)) (→ String)
   (match exit
     ((Exited code) (string-append "exited " (show code)))
     ((Signaled name) (string-append "signaled " name))))
 
-(define (report-error (out Standard-Output) (result (Result T Process-Error)))
+(define (report-error (out Standard-Output) (result (Result T Io-Error)))
   (→ (Result Unit Io-Error))
   (∀ (T))
   (match result
@@ -43,20 +40,19 @@
    (lambda ()
      (let ((child (shell processes "echo out; echo err >&2; exit 3")))
        (ok-or-panic (write-line out (exit-text (require ((● processes wait-exit) child)))))
-       (ok-or-panic (write-string out (read-all processes child (Stdout))))
-       (ok-or-panic (write-string out (read-all processes child (Stderr))))
-       (ok-or-panic (write-line out (if (> (● child id) 0) "has a process id" "has no process id")))
+       (ok-or-panic (write-string out (output-text child (Stdout))))
+       (ok-or-panic (write-string out (output-text child (Stderr))))
+       (ok-or-panic
+        (write-line out (if (> (process-id child) 0) "has a process id" "has no process id")))
        (require ((● processes close-process) child)))
 
      ;; Input echoed back once it is closed.
      (let ((child (shell processes "cat")))
-       (ok-or-panic
-        (display out (require ((● processes write-input) child (string->utf8 "echoed back\n")))))
-       (ok-or-panic (newline out))
+       (require (write-all (child-input child) (string->utf8 "echoed back\n")))
        (require ((● processes close-input) child))
-       (ok-or-panic (write-string out (read-all processes child (Stdout))))
+       (ok-or-panic (write-string out (output-text child (Stdout))))
        (ok-or-panic (write-line out (exit-text (require ((● processes wait-exit) child)))))
-       (ok-or-panic (report-error out ((● processes write-input) child #u8(1))))
+       (ok-or-panic (report-error out (write-all (child-input child) #u8(1))))
        (require ((● processes close-process) child)))
 
      ;; Signals end a sleep; one sent after it has exited reaches nothing.
@@ -86,7 +82,7 @@
                                                   (program "sh")
                                                   (arguments (list "-c" "echo $0; pwd"))
                                                   (directory "/"))))))
-       (ok-or-panic (write-string out (read-all processes child (Stdout))))
+       (ok-or-panic (write-string out (output-text child (Stdout))))
        (ok-or-panic (write-line out (exit-text (require ((● processes wait-exit) child)))))
        (require ((● processes close-process) child)))
      (ok-or-panic (report-error out ((● processes spawn) (new Command
@@ -95,17 +91,12 @@
                                                            (directory ".")))))
 
      ;; Closing kills a running child and revokes its handle; closing again
-     ;; succeeds, and a token from another handler is no native handle.
+     ;; succeeds.
      (ok-or-panic (let ((child (shell processes "exec sleep 10")))
-                    ;; A read takes 1 to 65,536 bytes.
-                    (ok-or-panic (report-error out ((● processes read-output) child (Stdout) 0)))
                     (require ((● processes close-process) child))
                     (require ((● processes close-process) child))
-                    (ok-or-panic (report-error out ((● processes read-output) child (Stdout) 1)))
+                    (ok-or-panic (report-error out (read-some (child-output child (Stdout)) 1)))
                     (report-error out ((● processes wait-exit) child))))
-     (ok-or-panic (report-error out
-                                ((● processes close-process)
-                                 (new Process (token (Any (ann 1 I32))) (id 0)))))
 
      ;; Ending the program must kill a child left running.
      (shell processes "exec sleep 10")

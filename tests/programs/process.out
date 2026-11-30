@@ -2,7 +2,6 @@ exited 3
 out
 err
 has a process id
-12
 echoed back
 exited 0
 EPIPE
@@ -15,7 +14,5 @@ sh
 /
 exited 0
 ENOENT
-EINVAL
-EBADF
 EBADF
 EBADF

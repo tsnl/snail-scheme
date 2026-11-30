@@ -57,9 +57,9 @@
       ((Ok child)
        ;; A child may stop before it reads its input, so closing that input
        ;; can fail; its status and output say what happened.
-       (write-all processes child input)
+       (ignore (write-all (child-input child) input))
        (let* ((_ ((● processes close-input) child))
-              (output (outputs processes child))
+              (output (outputs child))
               (exit ((● processes wait-exit) child))
               (_ ((● processes close-process) child)))
          (new Ran
@@ -70,30 +70,23 @@
 ;; A child's standard output and error, each to its end: the error by a
 ;; task of its own, so a child that fills either pipe is never left
 ;; waiting on the other.
-(define (outputs (processes Processes) (child Process)) (→ (Pair String String))
+(define (outputs (child Process)) (→ (Pair String String))
   (let ((errors (ann (make-mailbox) (Mailbox String))))
-    (dispatch (lambda () (mailbox-post errors (read-all processes child (Stderr)))))
-    (let ((stdout (read-all processes child (Stdout))))
+    (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
+    (let ((stdout (output-text child (Stdout))))
       (new Pair (first stdout) (second (mailbox-receive errors))))))
-
-(define (write-all (processes Processes) (child Process) (bytes Bytes)) (→ Unit)
-  (unless (= (array-length bytes) 0)
-    (match ((● processes write-input) child bytes)
-      ((Ok count)
-       (write-all processes child (subarray bytes (i32->i64 count) (array-length bytes))))
-      ((Err _) (unit)))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.
-(define (read-all (processes Processes) (child Process) (stream Stream)) (→ String)
-  (let loop ((bytes #u8()))
-    (match ((● processes read-output) child stream 65536)
-      ((Ok (Some chunk)) (loop (array-append bytes chunk)))
-      (_ (match (utf8->string bytes)
-           ((Ok text) text)
-           ((Err _) "<output that is not UTF-8>"))))))
+(define (output-text (child Process) (stream Stream)) (→ String)
+  (match (read-all (child-output child stream))
+    ((Ok bytes)
+     (match (utf8->string bytes)
+       ((Ok text) text)
+       ((Err _) "<output that is not UTF-8>")))
+    ((Err error) (string-append "<" (show error) ">"))))
 
-(define (exit-status (exit (Result Exit Process-Error))) (→ I64)
+(define (exit-status (exit (Result Exit Io-Error))) (→ I64)
   (match exit
     ((Ok (Exited code)) (i32->i64 code))
     (_ -1)))

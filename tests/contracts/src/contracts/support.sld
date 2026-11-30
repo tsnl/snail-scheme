@@ -75,9 +75,9 @@
                 (new Command (program program) (arguments arguments) (directory directory)))
           ((Err error) (new Ran (stdout "") (stderr (● error code)) (status 127)))
           ((Ok child)
-           (ignore ((● processes write-input) child (string->utf8 input)))
+           (ignore (write-all (child-input child) (string->utf8 input)))
            (ignore ((● processes close-input) child))
-           (let* ((output (outputs processes child)) (exit ((● processes wait-exit) child)))
+           (let* ((output (outputs child)) (exit ((● processes wait-exit) child)))
              (ignore ((● processes close-process) child))
              (new Ran (stdout (● output first))
                   (stderr (● output second))
@@ -86,10 +86,10 @@
     ;; A child's standard output and error, each to its end: the error by a
     ;; task of its own, so a child that fills either pipe is never left
     ;; waiting on the other.
-    (define (outputs (processes Processes) (child Process)) (→ (Pair String String))
+    (define (outputs (child Process)) (→ (Pair String String))
       (let ((errors (ann (make-mailbox) (Mailbox String))))
-        (dispatch (lambda () (mailbox-post errors (read-all processes child (Stderr)))))
-        (let ((stdout (read-all processes child (Stdout))))
+        (dispatch (lambda () (mailbox-post errors (output-text child (Stderr)))))
+        (let ((stdout (output-text child (Stdout))))
           (new Pair (first stdout) (second (mailbox-receive errors))))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
@@ -111,22 +111,21 @@
       (let loop ((text ""))
         (if (contains? text marker)
             text
-            (match ((● (● c processes) read-output) child stream 65536)
+            (match (read-some (child-output child stream) 65536)
               ((Ok (Some chunk)) (loop (string-append text (decoded chunk))))
               (_ (panic (string-append "the child ended before writing " marker ": " text)))))))
 
-    (define (read-all (processes Processes) (child Process) (stream Stream)) (→ String)
-      (let loop ((bytes #u8()))
-        (match ((● processes read-output) child stream 65536)
-          ((Ok (Some chunk)) (loop (array-append bytes chunk)))
-          (_ (decoded bytes)))))
+    (define (output-text (child Process) (stream Stream)) (→ String)
+      (match (read-all (child-output child stream))
+        ((Ok bytes) (decoded bytes))
+        ((Err error) (string-append "<" (show error) ">"))))
 
     (define (decoded (bytes Bytes)) (→ String)
       (match (utf8->string bytes)
         ((Ok text) text)
         ((Err _) "<output that is not UTF-8>")))
 
-    (define (exit-status (exit (Result Exit Process-Error))) (→ I64)
+    (define (exit-status (exit (Result Exit Io-Error))) (→ I64)
       (match exit
         ((Ok (Exited code)) (i32->i64 code))
         (_ -1)))
