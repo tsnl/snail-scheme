@@ -214,7 +214,7 @@
        (loading (List String))
        (aliases (List String))
        (links (List Link-Use))
-       (items (List Item))
+       (items (List (Item Resolved)))
        (program Program)
        (expanded (Table Expanded))
        (counter I64)
@@ -317,7 +317,7 @@
     (define (add-value (cx Context) (name String) (value Value)) (→ Context)
       (Context-program-set cx (program-with-value (● cx program) name value)))
 
-    (define (add-item (cx Context) (item Item)) (→ Context)
+    (define (add-item (cx Context) (item (Item Resolved))) (→ Context)
       (Context-items-set cx (Cons item (● cx items))))
 
     (define (fresh (cx Context) (base String)) (→ (Pair String Context))
@@ -456,12 +456,12 @@
     ;; reads no file, so the digest waits for the body.
 
     (define (expand-link-file (cx Context) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match items
         ((Cons _ (Cons (Atom (D-String path) path-loc) (Nil)))
          (let* ((relative (linked-path path path-loc))
                 (handle (global-name cx (string-append "%link " relative))))
-           (Pair (expr (App (expr (Var handle (Nil) (Nil)) loc) (Nil)) loc)
+           (Pair (expr (R-App (expr (R-Var handle) loc) (Nil)) loc)
                  (record-link cx handle relative path-loc))))
         (_ (compile-error loc "link-file expects a literal relative path"))))
 
@@ -676,7 +676,7 @@
                        provided))))
         (_ (with-plain-main cx))))
 
-    (define (root-main (cx Context)) (→ (Option Item))
+    (define (root-main (cx Context)) (→ (Option (Item Resolved)))
       (find (lambda (item) (match item ((Define "main:main" _) #t) (_ #f))) (● cx items)))
 
     (define (entry-loc (cx Context)) (→ (Option Loc))
@@ -750,7 +750,7 @@
                                    (library (List String))
                                    (provided Provided)
                                    (name String)
-                                   (value Expr))
+                                   (value Resolved))
       (→ Unit)
       (let ((asked (entry-parameters cx name)))
         (for-each (lambda (type)
@@ -788,18 +788,18 @@
                                (loc Loc))
       (→ Context)
       (let* ((local (fresh cx "scheduler"))
-             (var (lambda (name) (expr (Var name (Nil) (Nil)) loc)))
+             (var (lambda (name) (expr (R-Var name) loc)))
              (called (entry-call main arguments loc))
              (run (match finish
-                    ((Some finish) (expr (App (var finish) (list called)) loc))
-                    ((None) (expr (Seq called (expr (Lit (D-Unit)) loc)) loc))))
-             (call (App (var start) (list (var (● local first)) (expr (Lambda (Nil) run) loc))))
+                    ((Some finish) (expr (R-App (var finish) (list called)) loc))
+                    ((None) (expr (R-Seq called (expr (R-Lit (D-Unit)) loc)) loc))))
+             (call (R-App (var start) (list (var (● local first)) (expr (R-Lambda (Nil) run) loc))))
              (started (string-append main " started")))
         (add-item (add-item (add-value (● local second)
                                        started
                                        (Defined (mono-scheme (started-type cx start loc))))
                             (Define started
-                              (expr (Lambda (list (● local first)) (expr call loc)) loc)))
+                              (expr (R-Lambda (list (● local first)) (expr call loc)) loc)))
                   (Entry main started loc))))
 
     ;; The target's `start` takes its scheduler and the thunk to run on it.
@@ -823,7 +823,7 @@
     ;; source can write, typed by the parameters the host passes. The wrapper is the program's, whatever library f
     ;; is from, and its name says so: a name's prefix is the module that
     ;; holds it.
-    (define (with-exposure (cx Context) (provided Provided) (item Item)) (→ Context)
+    (define (with-exposure (cx Context) (provided Provided) (item (Item Resolved))) (→ Context)
       (match item
         ((Expose name symbol loc)
          (threading cx ((arguments (entry-arguments provided name loc)))
@@ -850,7 +850,7 @@
              (exposed (string-append (● cx prefix) ":" name " exposed")))
         (add-item (add-item (add-value cx exposed (Defined (mono-scheme type)))
                             (Define exposed
-                              (expr (Lambda params (entry-call name arguments loc)) loc)))
+                              (expr (R-Lambda params (entry-call name arguments loc)) loc)))
                   (Expose exposed symbol loc))))
 
     ;; ---- Supplying an entry ----
@@ -860,7 +860,7 @@
     ;; passes. Main and an exposed function are supplied alike; main's
     ;; target must provide every one.
     (record Supplied
-      ((argument Expr)
+      ((argument Resolved)
        (parameter (Option String))))
 
     (define (provided? (supplied Supplied)) (→ Bool)
@@ -877,19 +877,19 @@
       (match (provider provided type)
         ((Some function)
          (Pair (new Supplied
-                 (argument (expr (App (expr (Var function (Nil) (Nil)) loc) (Nil)) loc))
+                 (argument (expr (R-App (expr (R-Var function) loc) (Nil)) loc))
                  (parameter (None))) cx))
         ((None)
          (match (fresh cx "argument")
            ((Pair name cx)
             (Pair (new Supplied
-                    (argument (expr (Var name (Nil) (Nil)) loc))
+                    (argument (expr (R-Var name) loc))
                     (parameter (Some name))) cx))))))
 
     ;; The entry called with what it is supplied.
-    (define (entry-call (name String) (arguments (List Supplied)) (loc Loc)) (→ Expr)
-      (expr (App (expr (Var name (Nil) (Nil)) loc)
-                 (map (lambda (supplied) (● supplied argument)) arguments))
+    (define (entry-call (name String) (arguments (List Supplied)) (loc Loc)) (→ Resolved)
+      (expr (R-App (expr (R-Var name) loc)
+                   (map (lambda (supplied) (● supplied argument)) arguments))
             loc))
 
     ;; ---- Programs ----
@@ -1447,10 +1447,10 @@
     ;; takes nothing, so an initializer holds no capability: it reaches
     ;; nothing of the host's.
 
-    (define (cached-thunk (value Expr)) (→ Expr)
+    (define (cached-thunk (value Resolved)) (→ Resolved)
       (let ((loc (● value loc)))
-        (expr (App (expr (Var "prim:cached-thunk" (Nil) (Nil)) loc)
-                   (list (expr (Lambda (Nil) value) loc)))
+        (expr (R-App (expr (R-Var "prim:cached-thunk") loc)
+                     (list (expr (R-Lambda (Nil) value) loc)))
               loc)))
 
     (define (definition-name (form Syntax)) (→ Syntax)
@@ -1476,7 +1476,7 @@
         ((Pending-Exposure form)
          (Pair (list (lambda (cx) (add-item cx (expose-item cx env form)))) cx))))
 
-    (define (expose-item (cx Context) (env Env) (form Syntax)) (→ Item)
+    (define (expose-item (cx Context) (env Env) (form Syntax)) (→ (Item Resolved))
       (match form
         ((Form (Cons _ (Cons name (Cons (Atom (D-String symbol) _) (Nil)))) loc)
          (match (resolve cx env (expect-ident name "a function name"))
@@ -1501,11 +1501,11 @@
                      ((None) (panic "internal error: a definition without a signature"))))))
 
     (define (definition-value (cx Context) (env Env) (definition Definition-Syntax))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (expand-definition-body cx (definition-scope env definition) definition))
 
     (define (expand-definition-body (cx Context) (scope Env) (definition Definition-Syntax))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match (● definition parameters)
         ((Some parameters)
          (expand-lambda cx scope (map (lambda (record) (● record first)) parameters)
@@ -1515,12 +1515,12 @@
     (define (annotated-definition-value (cx Context)
                                         (env Env)
                                         (definition Definition-Syntax)
-                                        (value Expr))
-      (→ Expr)
+                                        (value Resolved))
+      (→ Resolved)
       (match (● (● definition header) result)
         ((None) value)
         ((Some _)
-         (expr (Ann value (● (resolve-scheme cx env (definition-type definition)) type))
+         (expr (R-Ann value (● (resolve-scheme cx env (definition-type definition)) type))
                (● definition loc)))))
 
     ;; ---- Declarations ----
@@ -1938,7 +1938,7 @@
     ;; body annotations in that same scope.
     (define (instance-method-value (cx Context) (env Env) (instance Instance)
                                    (expected Scheme) (definition Definition-Syntax))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match (● (● definition header) result)
         ((None)
          (threading cx ((value (definition-value env definition)))
@@ -1955,15 +1955,15 @@
              (check-method-requirements own expected substitution (● definition loc))
              (threading cx ((value (expand-definition-body scope definition)))
                         (check-method-function value)
-                        (Pair (expr (Ann value (substitute substitution (● own type)))
+                        (Pair (expr (R-Ann value (substitute substitution (● own type)))
                                     (● definition loc)) cx)))))))
 
     ;; A method's global is code, so its definition is a lambda.
 
-    (define (check-method-function (value Expr)) (→ Unit)
+    (define (check-method-function (value Resolved)) (→ Unit)
       (match (● value term)
-        ((Lambda _ _) (unit))
-        ((Ann inner _) (check-method-function inner))
+        ((R-Lambda _ _) (unit))
+        ((R-Ann inner _) (check-method-function inner))
         (_ (compile-error (● value loc) "a method's definition must be a function"))))
 
     ;; A written header cannot add obligations to callers of the class method.
@@ -2232,40 +2232,40 @@
                     (expand-head cx env expanded)))
         (_ (Pair syntax cx))))
 
-    (define (expr (term Term) (loc Loc)) (→ Expr)
-      (new Expr (term term) (type unchecked) (loc loc)))
+    (define (expr (term Resolved-Term) (loc Loc)) (→ Resolved)
+      (new Resolved (term term) (loc loc)))
 
-    (define (expand-expr (cx Context) (env Env) (syntax Syntax)) (→ (Pair Expr Context))
+    (define (expand-expr (cx Context) (env Env) (syntax Syntax)) (→ (Pair Resolved Context))
       (threading cx ((syntax (expand-head env syntax)))
                  (match syntax
-                   ((Atom value loc) (Pair (expr (Lit value) loc) cx))
+                   ((Atom value loc) (Pair (expr (R-Lit value) loc) cx))
                    ((Ident _ _ loc)
                     (Pair (expand-reference cx env syntax loc) cx))
                    ((Form (Nil) loc) (compile-error loc "empty application"))
                    ((Form (Cons _ _) loc) (expand-application cx env syntax loc)))))
 
     (define (expand-application (cx Context) (env Env) (syntax Syntax) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match syntax
         ((Form (Cons head args) _)
          (match (head-binding cx env syntax)
            ((Some (Core keyword)) (expand-core cx env keyword (Cons head args) loc))
            (_ (threading cx ((callee (expand-expr env head))
                              (arguments (expand-each env args)))
-                         (Pair (expr (App callee arguments) loc) cx)))))
+                         (Pair (expr (R-App callee arguments) loc) cx)))))
         (_ (panic "internal error: not an application"))))
 
     (define (expand-each (cx Context) (env Env) (forms (List Syntax)))
-      (→ (Pair (List Expr) Context))
+      (→ (Pair (List Resolved) Context))
       (each cx (lambda (cx form) (expand-expr cx env form)) forms))
 
-    (define (expand-reference (cx Context) (env Env) (ident Syntax) (loc Loc)) (→ Expr)
+    (define (expand-reference (cx Context) (env Env) (ident Syntax) (loc Loc)) (→ Resolved)
       (let ((identifier-name (ident-name ident)))
         (match (resolve cx env ident)
-          ((Some (Local name)) (expr (Var name (Nil) (Nil)) loc))
-          ((Some (Global name)) (expr (Var name (Nil) (Nil)) loc))
-          ((Some (Thunk name)) (expr (App (expr (Var name (Nil) (Nil)) loc) (Nil)) loc))
-          ((Some (Type-Name _ _ (Some constructor))) (expr (Var constructor (Nil) (Nil)) loc))
+          ((Some (Local name)) (expr (R-Var name) loc))
+          ((Some (Global name)) (expr (R-Var name) loc))
+          ((Some (Thunk name)) (expr (R-App (expr (R-Var name) loc) (Nil)) loc))
+          ((Some (Type-Name _ _ (Some constructor))) (expr (R-Var constructor) loc))
           ((Some (Type-Name _ _ (None)))
            (compile-error loc (string-append "a type is not a value: " identifier-name)))
           ((None) (compile-error loc (string-append "unbound identifier " identifier-name)))
@@ -2277,7 +2277,7 @@
     ;; writes; type checking resolves each record type.
 
     (record Field-Path
-      ((record Expr)
+      ((record Resolved)
        (label String)))
 
     (define (expand-field-path (cx Context) (env Env) (items (List Syntax)) (loc Loc))
@@ -2290,22 +2290,23 @@
                       (Pair (field-path value label rest loc) cx))))
         (_ (compile-error loc "expected (● receiver field ...) with at least one field"))))
 
-    (define (field-path (record Expr) (label String) (rest (List String)) (loc Loc)) (→ Field-Path)
+    (define (field-path (record Resolved) (label String) (rest (List String)) (loc Loc))
+      (→ Field-Path)
       (match rest
         ((Nil) (new Field-Path (record record) (label label)))
-        ((Cons next rest) (field-path (expr (Field-Read record label (None)) loc) next rest loc))))
+        ((Cons next rest) (field-path (expr (R-Read record label) loc) next rest loc))))
 
     (define (expand-field-read (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (threading cx ((path (expand-field-path env items loc)))
-                 (Pair (expr (Field-Read (● path record) (● path label) (None)) loc) cx)))
+                 (Pair (expr (R-Read (● path record) (● path label)) loc) cx)))
 
     ;; `(set! (● receiver label ...) value)` writes the field the path
     ;; names, and is located where the place is, as a read of it would be.
     ;; Only a field is a place: a local or a parameter is not.
 
     (define (expand-field-write (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match items
         ((Cons place (Cons value (Nil)))
          (match (head-binding cx env place)
@@ -2313,7 +2314,7 @@
             (let ((at (syntax-loc place)))
               (threading cx ((path (expand-field-path env (form-tail place) at))
                              (value (expand-expr env value)))
-                         (Pair (expr (Field-Write (● path record) (● path label) value (None)) at)
+                         (Pair (expr (R-Write (● path record) (● path label) value) at)
                                cx))))
            (_ (compile-error (syntax-loc place) "a place must select a field"))))
         (_ (compile-error loc "expected (set! (● receiver field ...) value)"))))
@@ -2323,7 +2324,7 @@
     ;; checker supplies each initializer's field type before lowering this
     ;; form to ordinary bindings and a call.
     (define (expand-new (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match items
         ((Cons name entries)
          (let* ((case (new-case cx env name))
@@ -2331,7 +2332,7 @@
            (threading cx ((fields (each (lambda (cx entry) (expand-initializer cx env labels entry))
                                         entries)))
                       (check-initializers fields labels loc)
-                      (Pair (expr (New (expr (Var (● case name) (Nil) (Nil)) loc) fields) loc)
+                      (Pair (expr (R-New (expr (R-Var (● case name)) loc) fields) loc)
                             cx))))
         (_ (compile-error loc "expected (new Constructor (field expression) ...)"))))
 
@@ -2373,7 +2374,7 @@
                      (iota (length labels)))))))
 
     (define (expand-core (cx Context) (env Env) (keyword String) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (case keyword
         (("new") (expand-new cx env (list-drop items 1) loc))
         (("●") (expand-field-read cx env (list-drop items 1) loc))
@@ -2393,10 +2394,10 @@
             (threading cx ((test (expand-expr env test))
                            (consequent (expand-expr env consequent))
                            (alternative (expand-expr env alternative)))
-                       (Pair (expr (If test consequent alternative) loc) cx)))
+                       (Pair (expr (R-If test consequent alternative) loc) cx)))
            ((Cons _ (Cons test (Cons consequent (Nil))))
             (threading cx ((test (expand-expr env test)) (consequent (expand-expr env consequent)))
-                       (Pair (expr (If test consequent (expr (Lit (D-Unit)) loc)) loc) cx)))
+                       (Pair (expr (R-If test consequent (expr (R-Lit (D-Unit)) loc)) loc) cx)))
            (_ (compile-error loc "expected (if test then [else])"))))
         (("begin") (expand-body cx env (list-tail items 1) loc))
         (("let") (expand-let cx env items loc))
@@ -2406,19 +2407,19 @@
          (match items
            ((Cons _ (Cons value (Cons type (Nil))))
             (threading cx ((value (expand-expr env value)))
-                       (Pair (expr (Ann value (resolve-type cx env type)) loc) cx)))
+                       (Pair (expr (R-Ann value (resolve-type cx env type)) loc) cx)))
            (_ (compile-error loc "expected (ann expression type)"))))
         (("case-id")
          (match items
            ((Cons _ (Cons constructor (Nil)))
-            (Pair (expr (Ann (expr (Lit (D-Int (constructor-case-id cx env constructor))) loc)
-                             (T-Con "I32" (Nil)))
+            (Pair (expr (R-Ann (expr (R-Lit (D-Int (constructor-case-id cx env constructor))) loc)
+                               (T-Con "I32" (Nil)))
                         loc) cx))
            (_ (compile-error loc "expected (case-id Constructor)"))))
         (("quote")
          (match items
            ((Cons _ (Cons (Atom value _) (Nil)))
-            (Pair (expr (Lit value) loc) cx))
+            (Pair (expr (R-Lit value) loc) cx))
            (_ (compile-error loc "only literals can be quoted"))))
         (else
          (compile-error loc (string-append "this form is only valid as a definition: " keyword)))))
@@ -2428,16 +2429,16 @@
                            (params (List Syntax))
                            (body (List Syntax))
                            (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (threading cx ((locals (bind-locals env params))
                      (body (expand-body (● locals first) body loc)))
-                 (Pair (expr (Lambda (● locals second) body) loc) cx)))
+                 (Pair (expr (R-Lambda (● locals second) body) loc) cx)))
 
     ;; A typed lambda is checked against the type its header states, as a
     ;; local function definition is.
 
     (define (expand-typed-lambda (cx Context) (env Env) (definition Definition-Syntax))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (threading cx ((value (definition-value env definition)))
                  (Pair (annotated-definition-value cx env definition value) cx)))
 
@@ -2457,7 +2458,7 @@
                                         (zip idents names)) names) cx)))
 
     (define (expand-body (cx Context) (env Env) (forms (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (when (null? forms) (compile-error loc "empty body"))
       (expand-body-forms cx env forms loc))
 
@@ -2468,7 +2469,7 @@
                                (scope Env)
                                (forms (List Syntax))
                                (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match forms
         ((Nil) (compile-error loc "a body must end with an expression"))
         ((Cons form rest)
@@ -2486,12 +2487,12 @@
                                         (Pair value cx)
                                         (threading cx ((more
                                                         (expand-body-forms scope rest loc)))
-                                                   (Pair (expr (Seq value more) (● value loc))
+                                                   (Pair (expr (R-Seq value more) (● value loc))
                                                          cx))))))))))
 
     (define (expand-local-definition (cx Context) (scope Env) (form Syntax)
                                      (rest (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (let* ((definition (parse-definition cx scope form)) (ident (● definition name)))
         (threading cx ((name (fresh (expect-name ident "a local name"))))
                    (let ((inner (extend scope ident (Local name)))
@@ -2504,18 +2505,18 @@
                                                    "lambda")))))
                      (threading cx ((value (definition-value (if function? inner scope) definition))
                                     (body (expand-body-forms inner rest loc)))
-                                (Pair (expr (Let name
-                                                 (annotated-definition-value cx
-                                                                             scope
-                                                                             definition
-                                                                             value)
-                                                 body)
+                                (Pair (expr (R-Let name
+                                                   (annotated-definition-value cx
+                                                                               scope
+                                                                               definition
+                                                                               value)
+                                                   body)
                                             (syntax-loc form)) cx))))))
 
     ;; `(let ((name value) ...) body ...)` or the named-let loop form.
 
     (define (expand-let (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match items
         ((Cons _ (Cons head (Cons more body)))
          (match head
@@ -2531,7 +2532,7 @@
               (bindings (List Syntax))
               (body (List Syntax))
               (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (threading cx ((name (fresh (ident-name ident)))
                      (loop (expand-lambda (extend env ident (Local name))
                                           (map binding-name bindings)
@@ -2540,9 +2541,9 @@
                      (initial
                       (each (lambda (cx binding) (expand-expr cx env (binding-value binding)))
                             bindings)))
-                 (Pair (expr (Let name
-                                  loop
-                                  (expr (App (expr (Var name (Nil) (Nil)) loc) initial) loc))
+                 (Pair (expr (R-Let name
+                                    loop
+                                    (expr (R-App (expr (R-Var name) loc) initial) loc))
                              loc) cx)))
 
     (define (expand-plain-let (cx
@@ -2551,14 +2552,14 @@
               (bindings (List Syntax))
               (body (List Syntax))
               (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (threading cx ((values
                       (each (lambda (cx binding) (expand-expr cx env (binding-value binding)))
                             bindings))
                      (locals (bind-locals env (map binding-name bindings)))
                      (body (expand-body (● locals first) body loc)))
                  (Pair (fold-right (lambda (pair body)
-                                     (expr (Let (● pair first) (● pair second) body)
+                                     (expr (R-Let (● pair first) (● pair second) body)
                                            loc))
                                    body
                                    (zip (● locals second) values)) cx)))
@@ -2688,26 +2689,26 @@
     ;; ---- Patterns ----
 
     (define (expand-match (cx Context) (env Env) (items (List Syntax)) (loc Loc))
-      (→ (Pair Expr Context))
+      (→ (Pair Resolved Context))
       (match items
         ((Cons _ (Cons scrutinee clauses))
          (threading cx ((scrutinee (expand-expr env scrutinee))
                         (clauses (each (lambda (cx clause) (expand-clause cx env clause)) clauses)))
-                    (Pair (expr (Match scrutinee clauses) loc) cx)))
+                    (Pair (expr (R-Match scrutinee clauses) loc) cx)))
         (_ (compile-error loc "expected (match expression clause ...)"))))
 
     ;; A clause binds its pattern's variables first, so the pattern itself
     ;; only looks names up.
 
     (define (expand-clause (cx Context) (env Env) (clause Syntax))
-      (→ (Pair Clause Context))
+      (→ (Pair Resolved-Clause Context))
       (match (form-items clause "a match clause")
         ((Cons pattern body)
          (threading cx ((locals (bind-locals env (pattern-variables pattern))))
                     (let* ((scope (● locals first))
                            (pattern (expand-pattern cx env scope pattern)))
                       (threading cx ((body (expand-body scope body (syntax-loc clause))))
-                                 (Pair (new Clause (pattern pattern) (body body)) cx)))))
+                                 (Pair (new Resolved-Clause (pattern pattern) (body body)) cx)))))
         ((Nil) (compile-error (syntax-loc clause) "expected (pattern body ...)"))))
 
     ;; The variables of a pattern, in order, each named once.
@@ -2737,19 +2738,18 @@
     ;; resolve in `env` and are always applied, as in `(None)`.
 
     (define (expand-pattern (cx Context) (env Env) (scope Env) (syntax Syntax))
-      (→ Pattern)
+      (→ Resolved-Pattern)
       (match syntax
-        ((Ident "_" _ _) (P-Wild unchecked))
+        ((Ident "_" _ _) (RP-Wild))
         ((Ident _ _ _)
          (match (resolve cx scope syntax)
-           ((Some (Local name)) (P-Var name unchecked))
+           ((Some (Local name)) (RP-Var name))
            (_ (panic "internal error: unbound pattern variable"))))
         ((Atom (D-Bytes _) loc) (compile-error loc "a byte array cannot be a pattern"))
-        ((Atom value _) (P-Lit value unchecked))
+        ((Atom value _) (RP-Lit value))
         ((Form (Cons head args) _)
-         (P-Con (pattern-constructor cx env head)
-                (map (lambda (arg) (expand-pattern cx env scope arg)) args)
-                unchecked))
+         (RP-Con (pattern-constructor cx env head)
+                 (map (lambda (arg) (expand-pattern cx env scope arg)) args)))
         (_ (compile-error (syntax-loc syntax) "expected a pattern"))))
 
     (define (pattern-constructor (cx Context) (env Env) (head Syntax)) (→ String)

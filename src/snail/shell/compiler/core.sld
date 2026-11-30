@@ -1,7 +1,8 @@
 ;; The core language shared by every pass after expansion. The expander
 ;; produces a Program: entity tables keyed by unique names, and an ordered list
-;; of top-level items. The checker fills in each expression's type; the
-;; monomorphizer replaces type arguments with ground types.
+;; of top-level items, each a resolved term. The checker answers each item
+;; as a typed expression, which every later pass reads; the monomorphizer
+;; replaces type arguments with ground types.
 (define-library (snail shell compiler core)
   (export
    Type
@@ -35,16 +36,33 @@
    Ev-Instance
    Ev-Param
    Ev-Hole
+   Resolved
+   Resolved-Term
+   R-Lit
+   R-Var
+   R-Lambda
+   R-App
+   R-New
+   Initializer
+   R-Read
+   R-Write
+   R-If
+   R-Let
+   R-Seq
+   R-Match
+   R-Ann
+   Resolved-Clause
+   Resolved-Pattern
+   RP-Wild
+   RP-Var
+   RP-Lit
+   RP-Con
    Expr
    Term
    Lit
    Var
    Lambda
    App
-   New
-   Initializer
-   Field-Read
-   Field-Write
    If
    Let
    Yield-Let
@@ -55,7 +73,6 @@
    after-body
    Seq
    Match
-   Ann
    Clause
    Pattern
    P-Wild
@@ -378,16 +395,90 @@
       (Ev-Hole
        ((id I64))))
 
+    ;; ---- Resolved terms ----
+
+    ;; What the expander makes of an expression: its form, every name in it
+    ;; resolved to a unique one, and where it was written. Locals are
+    ;; `x.12`, globals `library:name`. Nothing is typed yet, and only the
+    ;; checker reads one: it answers the typed expression below.
+    (record Resolved
+      ((term Resolved-Term)
+       (loc Loc)))
+
+    (enum Resolved-Term
+      (R-Lit
+       ((value Datum)))
+      (R-Var
+       ((name String)))
+      (R-Lambda
+       ((params (List String))
+        (body Resolved)))
+      (R-App
+       ((callee Resolved)
+        (args (List Resolved))))
+      ;; Named construction. Initializers are in written order; their slots
+      ;; form a complete permutation.
+      (R-New
+       ((callee Resolved)
+        (fields (List Initializer))))
+      ;; A nominal field selection, and a write of the field it selects.
+      (R-Read
+       ((record Resolved)
+        (label String)))
+      (R-Write
+       ((record Resolved)
+        (label String)
+        (value Resolved)))
+      (R-If
+       ((test Resolved)
+        (then Resolved)
+        (otherwise Resolved)))
+      (R-Let
+       ((name String)
+        (value Resolved)
+        (body Resolved)))
+      (R-Seq
+       ((first Resolved)
+        (rest Resolved)))
+      (R-Match
+       ((scrutinee Resolved)
+        (clauses (List Resolved-Clause))))
+      (R-Ann
+       ((expr Resolved)
+        (type Type))))
+
+    (record Initializer
+      ((slot I64)
+       (name String)
+       (value Resolved)))
+
+    (record Resolved-Clause
+      ((pattern Resolved-Pattern)
+       (body Resolved)))
+
+    (enum Resolved-Pattern
+      (RP-Wild)
+      (RP-Var
+       ((name String)))
+      (RP-Lit
+       ((value Datum)))
+      (RP-Con
+       ((constructor String)
+        (args (List Resolved-Pattern)))))
+
     ;; ---- Expressions ----
 
-    ;; Every expression has a type, `unchecked` until checked, and a location.
+    ;; What the checker makes of a resolved term, and every later pass
+    ;; reads: each expression with its type. Named construction, field
+    ;; selections and annotations are gone, each made the call or the
+    ;; binding it stands for, so no later pass has a case for one.
     (record Expr
       ((term Term)
        (type Type)
        (loc Loc)))
 
-    ;; Names are unique: locals are `x.12`, globals `library:name`. A variable
-    ;; records the type arguments and class evidence of its instantiation.
+    ;; A variable records the type arguments and class evidence of its
+    ;; instantiation.
     (enum Term
       (Lit
        ((value Datum)))
@@ -401,24 +492,6 @@
       (App
        ((callee Expr)
         (args (List Expr))))
-      ;; Only resolution and checking see named construction. Initializers
-      ;; are in written order; their slots form a complete permutation.
-      (New
-       ((callee Expr)
-        (fields (List Initializer))))
-      ;; A nominal field selection, and a write of the field it selects.
-      ;; Checking records the field each resolves to in the solution, and
-      ;; zonking makes a read a call of the field's accessor and a write a
-      ;; call of its writer, so neither survives checking.
-      (Field-Read
-       ((record Expr)
-        (label String)
-        (resolution (Option I64))))
-      (Field-Write
-       ((record Expr)
-        (label String)
-        (value Expr)
-        (resolution (Option I64))))
       (If
        ((test Expr)
         (then Expr)
@@ -437,10 +510,7 @@
         (rest Expr)))
       (Match
        ((scrutinee Expr)
-        (clauses (List Clause))))
-      (Ann
-       ((expr Expr)
-        (type Type))))
+        (clauses (List Clause)))))
 
     ;; A call that only unwinds has an ordinary body on success. A resumable
     ;; call also needs an entry to that body with its live locals restored.
@@ -457,11 +527,6 @@
       (match after
         ((Unwind body) body)
         ((Resume-At routine) (● routine body))))
-
-    (record Initializer
-      ((slot I64)
-       (name String)
-       (value Expr)))
 
     (record Clause
       ((pattern Pattern)
@@ -495,15 +560,12 @@
         ((Var _ _ _) (Nil))
         ((Lambda _ body) (list body))
         ((App callee args) (Cons callee args))
-        ((New callee fields) (Cons callee (map (lambda (field) (● field value)) fields)))
-        ((Field-Read record _ _) (list record))
-        ((Field-Write record _ value _) (list record value))
         ((If test then otherwise) (list test then otherwise))
         ((Let _ value body) (list value body))
         ((Yield-Let _ value after) (list value (after-body after)))
         ((Seq first rest) (list first rest))
-        ((Match scrutinee clauses) (Cons scrutinee (map (lambda (record) (● record body)) clauses)))
-        ((Ann inner _) (list inner))))
+        ((Match scrutinee clauses)
+         (Cons scrutinee (map (lambda (record) (● record body)) clauses)))))
 
     ;; Every name an expression refers to, once each, in order of first
     ;; occurrence. Locals are included, since names are unique.
@@ -680,10 +742,12 @@
     ;; wrapper that calls it with its target's capabilities. Libraries have no
     ;; startup phase. An exposed function is exported under `symbol`
     ;; through a host adapter.
-    (enum Item
+    ;; An item holds an expression of the kind its pass has: a resolved
+    ;; term out of the expander, a typed expression out of the checker.
+    (enum (Item E)
       (Define
         ((name String)
-         (value Expr)))
+         (value E)))
       (Entry
        ((name String)
         (start String)
@@ -703,7 +767,7 @@
 
     ;; The value of each definition among `items`, by name.
 
-    (define (item-definitions (items (List Item))) (→ (Table Expr))
+    (define (item-definitions (items (List (Item Expr)))) (→ (Table Expr))
       (fold-left (lambda (table item)
                    (match item
                      ((Define name value) (table-set table name value))
@@ -724,7 +788,7 @@
        (types (Table Data-Type))
        (classes (Table Class))
        (instances (Table (List Instance)))
-       (items (List Item))
+       (items (List (Item Resolved)))
        (libraries (List (Pair String I64)))))
 
     (define empty-program (→ Program)
@@ -797,7 +861,7 @@
                                                   (append (class-instances program class)
                                                           (list instance))))))
 
-    (define (program-items (program Program)) (→ (List Item))
+    (define (program-items (program Program)) (→ (List (Item Resolved)))
       (reverse (● program items)))
 
     ;; A library's run joins the program whole: its items, newest first,
@@ -805,16 +869,17 @@
     ;; library loaded while another expands joins first, so it can never be
     ;; counted in the other's run.
 
-    (define (program-with-library (program Program) (name String) (items (List Item))) (→ Program)
+    (define (program-with-library (program Program) (name String) (items (List (Item Resolved))))
+      (→ Program)
       (Program-libraries-set (Program-items-set program (append items (● program items)))
                              (Cons (Pair name (length items))
                                    (● program libraries))))
 
-    ;; Divides items in program order, such as the program's own or their
-    ;; checked copies, into each library's run.
+    ;; Divides items in program order, such as the program's own, into each
+    ;; library's run.
 
-    (define (library-items (program Program) (items (List Item)))
-      (→ (List (Pair String (List Item))))
+    (define (library-items (program Program) (items (List (Item Resolved))))
+      (→ (List (Pair String (List (Item Resolved)))))
       (let loop ((libraries (reverse (● program libraries))) (items items) (out (Nil)))
         (match libraries
           ((Cons (Pair name count) rest)

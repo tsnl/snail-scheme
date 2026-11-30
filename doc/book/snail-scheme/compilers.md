@@ -51,10 +51,16 @@ compile by suspending to its prompt, `stopping`, with either diagnostics
 or a typed request for a missing input; `compiling` is that boundary for
 each compiler entry.
 
-`core.sld` defines `Type`, `Scheme`, class evidence, expressions, patterns,
-declarations and the program tables shared by the passes. `expr-children`
-is the common structural inventory; each analysis still decides which
-children execute, bind names or start a new scope. Data fields contain a
+`core.sld` defines `Type`, `Scheme`, class evidence, declarations, the
+program tables shared by the passes, and the two languages of terms. The
+expander writes `Resolved` terms, which have no types and keep what only
+the checker can decide: annotations, named construction, and field reads
+and writes by label. The checker answers `Expr`, a `Term` with its type,
+which has none of those cases, so no later pass handles a form the checker
+has already decided. A program's items are generic in which they hold:
+`(Item Resolved)` before checking, `(Item Expr)` after. `expr-children`
+is the common structural inventory of checked terms; each analysis still
+decides which children execute, bind names or start a new scope. Data fields contain a
 name and type, with no mutable/immutable flag. Every source field has one
 runtime slot.
 
@@ -70,10 +76,14 @@ sets, expands hygienic `syntax-rules`, assigns unique names and converts
 forms into expressions and declarations. Top-level names are discovered
 before their bodies, allowing recursive and mutually recursive functions. Local bodies remain sequential. Typed `define` and bodyless `declare` share a header grammar here; `Fn` is the built-in callable type former.
 
-Struct field paths remain unresolved only while the receiver type is
-unknown. Once its nominal type is known, checking substitutes the record's
-type arguments and resolves each label to a declared field. Each hop becomes
-an ordinary accessor operation. Nested fields follow object references;
+A field path is resolved by the checker, since its label means nothing
+until the receiver's type is known. Each hop is an `R-Read`; once the
+receiver's nominal type is known, checking substitutes the record's type
+arguments, resolves the label to a declared field, and answers a call of
+that field's accessor. While the type is still unknown the hop is a call of
+a placeholder, `%field`, that carries a hole; the hole is solved with the
+field when the receiver's type is, and the placeholder is replaced by the
+accessor when the definition's solution is applied. Nested fields follow object references;
 there is no inline-layout path to reconstruct. `set!` is a form, not a
 function: `(set! (● receiver label ...) value)` resolves its last label the
 same way and becomes a call of that field's writer, so no later pass sees a
@@ -103,10 +113,10 @@ Resolution turns `new` into a constructor and a list of initializers in written
 order. Each initializer carries its resolved slot and a fresh temporary name;
 the slots form a complete permutation of the record's fields. The checker
 supplies the instantiated field types before checking each value, so callbacks
-and generic records retain contextual typing. It then erases named construction:
-fields already in declaration order become an ordinary constructor call;
-reordered fields become sequential typed bindings followed by that call.
-Specialization and Wasm emission use their existing operations.
+and generic records retain contextual typing. Its answer has no named
+construction: fields already in declaration order become an ordinary
+constructor call; reordered fields become sequential typed bindings followed
+by that call. Specialization and Wasm emission use their existing operations.
 Chez performs the same ordering at macro expansion time, using private
 constructor procedures and hygienic record descriptors, with no runtime keyword
 lookup for construction.

@@ -40,7 +40,7 @@
        (suspensions Suspensions)
        (definitions (List Definition))
        (entry (Option String))
-       (exposed (List Item))))
+       (exposed (List (Item Expr)))))
 
     ;; The whole reachable graph is specialized before any body is read, so
     ;; the suspensions are those of a closed graph. Lowering then rewrites
@@ -71,7 +71,6 @@
 
     (define (prompt-label (known Known) (prompt Expr)) (→ String)
       (match (● prompt term)
-        ((Ann inner _) (prompt-label known inner))
         ((App (Expr (Var name _ _) _ _) (Nil))
          (if (table-contains? (● known prompts) name) name (unnamed-prompt (● prompt type))))
         (_ (unnamed-prompt (● prompt type)))))
@@ -124,12 +123,10 @@
     (define (definition-parameters (value Expr)) (→ (List String))
       (match (● value term)
         ((Lambda params _) params)
-        ((Ann inner _) (definition-parameters inner))
         (_ (Nil))))
 
     (define (own-prompt? (value Expr)) (→ Bool)
       (match (● value term)
-        ((Ann inner _) (own-prompt? inner))
         ((App (Expr (Var "prim:cached-thunk" _ _) _ _) (Cons thunk (Nil))) (own-prompt? thunk))
         ((Lambda (Nil) body) (own-prompt? body))
         ((App (Expr (Var "prim:make-prompt" _ _) _ _) (Nil)) #t)
@@ -204,7 +201,6 @@
     (define (application-flow (known Known) (callee Expr) (args (List Expr)))
       (→ Flow)
       (match (● callee term)
-        ((Ann inner _) (application-flow known inner args))
         ((Var "prim:suspend" _ _) (To (list (prompt-label known (list-ref args 0)))))
         ((Var "prim:with-prompt" _ _) (delimited-flow known args))
         ((Var name _ _)
@@ -235,7 +231,6 @@
     (define (procedure-flow (known Known) (procedure Expr)) (→ Flow)
       (match (● procedure term)
         ((Lambda _ body) (flow known body))
-        ((Ann inner _) (procedure-flow known inner))
         ((Var name _ _) (named-flow known name (● procedure type)))
         (_ (Applying (type-key (● procedure type))))))
 
@@ -333,7 +328,6 @@
     (define (bound-lambda (value Expr)) (→ (Option Expr))
       (match (● value term)
         ((Lambda _ _) (Some value))
-        ((Ann inner _) (bound-lambda inner))
         (_ (None))))
 
     ;; ---- Suspensions ----
@@ -395,7 +389,6 @@
     (define (definition-body (value Expr)) (→ Expr)
       (match (● value term)
         ((Lambda _ body) body)
-        ((Ann inner _) (definition-body inner))
         ((App (Expr (Var "prim:cached-thunk" _ _) _ _) (Cons thunk (Nil))) (definition-body thunk))
         (_ (panic "internal error: a definition is a function"))))
 
@@ -419,7 +412,6 @@
 
     (define (given-equations (known Known) (callee Expr) (args (List Expr))) (→ (List Equation))
       (match (● callee term)
-        ((Ann inner _) (given-equations known inner args))
         ((Var name _ _) (if (table-contains? (● known parameters) name)
                             (argument-equations known name args)
                             (Nil)))
@@ -431,7 +423,6 @@
     (define (names-callee? (callee Expr)) (→ Bool)
       (match (● callee term)
         ((Var _ _ _) #t)
-        ((Ann inner _) (names-callee? inner))
         (_ #f)))
 
     ;; A local is a value some other expression made, so reading one adds
@@ -472,7 +463,6 @@
                               (args (List Expr)))
       (→ (List Equation))
       (match (● callee term)
-        ((Ann inner _) (resume-equations known expr inner args))
         ((Var "prim:with-prompt" _ _)
          (match (● (list-ref args 0) type)
            ((T-Con "Prompt" (Cons _ (Cons answer (Nil))))
@@ -734,12 +724,6 @@
                              suspensions
                              scrutinee
                              (lambda (scrutinee) (rebuild (Match scrutinee clauses))))))
-          ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
-          ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
-          ((New _ _) (panic "internal error: named construction survived checking"))
-          ((Ann inner type)
-           (threading count ((inner (normal suspensions inner)))
-                      (Pair (rebuild (Ann inner type)) count)))
           (_ (Pair expr count)))))
 
     (define (normal-all (count I64) (suspensions Suspensions) (exprs (List Expr)))

@@ -199,14 +199,7 @@
          (threading state ((scrutinee (copy-expr inst scrutinee))
                            (clauses (each (lambda (state clause) (copy-clause state inst clause))
                                           clauses)))
-                    (Pair (Match scrutinee clauses) state)))
-        ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
-        ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
-        ((New _ _) (panic "internal error: named construction survived checking"))
-        ((Ann inner type)
-         (threading state
-                    ((inner (copy-expr inst inner)))
-                    (Pair (Ann inner (ground inst type)) state)))))
+                    (Pair (Match scrutinee clauses) state)))))
 
     (define (copy-clause (state State) (inst Instantiation) (clause Clause)) (→ (Pair Clause State))
       (threading state ((body (copy-expr inst (● clause body))))
@@ -267,7 +260,7 @@
     ;; A program keeps only the definitions reached from an entry or an
     ;; exposure. Its declarations keep no syntax items.
 
-    (define (specialize (typed Typed) (roots (List Item))) (→ Specialized)
+    (define (specialize (typed Typed) (roots (List (Item Expr)))) (→ Specialized)
       (let* ((input (checked-source typed))
              (program (● typed program))
              (start (new State (input input) (types (empty-table))
@@ -280,7 +273,7 @@
                              (program (Program-items-set program (Nil)))
                              (types (● state types)))))))))
 
-    (define (request-root (state State) (item Item)) (→ State)
+    (define (request-root (state State) (item (Item Expr))) (→ State)
       (match item
         ((Expose name _ _) (requested state name))
         ((Entry _ start _) (requested state start))

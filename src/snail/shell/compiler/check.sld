@@ -109,7 +109,7 @@
     ;; order.
     (record Typed
       ((program Program)
-       (items (List Item))))
+       (items (List (Item Expr)))))
 
     (define (solution (ck Checker)) (→ Solution)
       (● ck solution))
@@ -313,25 +313,27 @@
                           (then (want (Want-Literal value type loc))))
                       (Pair type ck)))))
 
-    (define (infer (ck Checker) (expr Expr)) (→ (Pair Expr Checker))
+    ;; The typed expression of a resolved term, and what checking it taught.
+
+    (define (infer (ck Checker) (expr Resolved)) (→ (Pair Expr Checker))
       (let ((loc (● expr loc)))
         (match (● expr term)
-          ((Lit value)
+          ((R-Lit value)
            (threading ck ((type (literal-type value loc)))
                       (Pair (new Expr (term (Lit value)) (type type) (loc loc)) ck)))
-          ((Var name _ _)
+          ((R-Var name)
            (threading ck ((use (variable-type name loc)))
                       (Pair (new Expr (term (Var name (● use types) (● use evidence)))
                                  (type (● use type))
                                  (loc loc)) ck)))
-          ((Lambda params body) (infer-lambda ck params body loc))
-          ((App callee args) (infer-app ck callee args loc (None)))
-          ((New callee fields) (infer-new ck callee fields loc (None)))
-          ((Field-Read record label _) (infer-field-read ck record label loc))
-          ((Field-Write record label value _) (infer-field-write ck record label value loc))
+          ((R-Lambda params body) (infer-lambda ck params body loc))
+          ((R-App callee args) (infer-app ck callee args loc (None)))
+          ((R-New callee fields) (infer-new ck callee fields loc (None)))
+          ((R-Read record label) (infer-field-read ck record label loc))
+          ((R-Write record label value) (infer-field-write ck record label value loc))
           ;; `then` is `threading`'s own keyword, so the branches are named
           ;; for what they are rather than by their field names.
-          ((If test consequent alternative)
+          ((R-If test consequent alternative)
            (threading ck ((test (infer test))
                           (consequent (infer consequent))
                           (alternative (infer alternative))
@@ -343,21 +345,22 @@
                               (term (If test consequent alternative))
                               (type (● consequent type))
                               (loc loc)) ck)))
-          ((Yield-Let _ _ _) (panic "internal error: yield point before preparation"))
-          ((Let name value body) (infer-let ck name value body loc))
-          ((Seq first rest)
+          ((R-Let name value body) (infer-let ck name value body loc))
+          ((R-Seq first rest)
            (threading ck ((first (infer first))
                           (rest (infer rest)))
                       (Pair (new Expr (term (Seq first rest)) (type (● rest type)) (loc loc)) ck)))
-          ((Match scrutinee clauses) (infer-match ck scrutinee clauses loc))
-          ((Ann inner type)
+          ((R-Match scrutinee clauses) (infer-match ck scrutinee clauses loc))
+          ;; An annotation is what its expression is checked against, and is
+          ;; then that expression.
+          ((R-Ann inner type)
            (threading ck ((inner (check-value inner type))
                           (then (unify type (● inner type) loc)))
                       (Pair inner ck))))))
 
     (define (infer-lambda (ck Checker)
                           (params (List String))
-                          (body Expr)
+                          (body Resolved)
                           (loc Loc))
       (→ (Pair Expr Checker))
       (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
@@ -380,14 +383,14 @@
     ;; Checks an expression against a known type: a lambda's parameters and
     ;; result come from the type; anything else is inferred.
 
-    (define (check-value (ck Checker) (expr Expr) (type Type))
+    (define (check-value (ck Checker) (expr Resolved) (type Type))
       (→ (Pair Expr Checker))
       (match (Pair (● expr term) (prune (solution ck) type))
-        ((Pair (New callee fields) _)
+        ((Pair (R-New callee fields) _)
          (infer-new ck callee fields (● expr loc) (Some type)))
-        ((Pair (App callee args) _)
+        ((Pair (R-App callee args) _)
          (infer-app ck callee args (● expr loc) (Some type)))
-        ((Pair (If test consequent alternative) _)
+        ((Pair (R-If test consequent alternative) _)
          (threading ck ((test (check-result test (T-Con "Bool" (Nil))))
                         (consequent (check-result consequent type))
                         (alternative (check-result alternative type)))
@@ -395,7 +398,7 @@
                             (term (If test consequent alternative))
                             (type type)
                             (loc (● expr loc))) ck)))
-        ((Pair (Let name value body) _)
+        ((Pair (R-Let name value body) _)
          (threading ck ((local (local-placeholder value))
                         (value (infer-let-value name local value))
                         (then (unify local (● value type) (● value loc)))
@@ -405,12 +408,12 @@
                                                       type)))))
                     (Pair (new Expr (term (Let name value body)) (type type) (loc (● expr loc)))
                           ck)))
-        ((Pair (Seq first rest) _)
+        ((Pair (R-Seq first rest) _)
          (threading ck ((first (infer first)) (rest (check-result rest type)))
                     (Pair (new Expr (term (Seq first rest)) (type type) (loc (● expr loc))) ck)))
-        ((Pair (Match scrutinee clauses) _)
+        ((Pair (R-Match scrutinee clauses) _)
          (infer-match-at ck scrutinee clauses type (● expr loc)))
-        ((Pair (Lambda params body) (T-Fun param-types result))
+        ((Pair (R-Lambda params body) (T-Fun param-types result))
          (if (= (length params) (length param-types))
              (check-lambda ck expr params body type param-types result)
              (infer ck expr)))
@@ -418,7 +421,7 @@
 
     ;; Infer with the expected type, which the resulting type then meets.
 
-    (define (check-result (ck Checker) (expr Expr) (type Type))
+    (define (check-result (ck Checker) (expr Resolved) (type Type))
       (→ (Pair Expr Checker))
       (threading ck ((expr (check-value expr type))
                      (then (unify type (● expr type) (● expr loc))))
@@ -427,8 +430,8 @@
     ;; A lambda checked against its type, which gives its parameters' types
     ;; and its body's.
 
-    (define (check-lambda (ck Checker) (expr Expr) (params (List String))
-                          (body Expr) (type Type) (param-types (List Type))
+    (define (check-lambda (ck Checker) (expr Resolved) (params (List String))
+                          (body Resolved) (type Type) (param-types (List Type))
                           (result Type))
       (→ (Pair Expr Checker))
       (threading ck ((body (within (lambda (inner)
@@ -438,8 +441,8 @@
                  (Pair (new Expr (term (Lambda params body)) (type type) (loc (● expr loc))) ck)))
 
     (define (infer-app (ck Checker)
-                       (callee Expr)
-                       (args (List Expr))
+                       (callee Resolved)
+                       (args (List Resolved))
                        (loc Loc)
                        (expected (Option Type)))
       (→ (Pair Expr Checker))
@@ -454,7 +457,7 @@
     ;; Check each initializer with its declared field type, including the
     ;; expected record's generic arguments. Only evaluation order is novel;
     ;; the checked result uses the existing constructor.
-    (define (infer-new (ck Checker) (callee Expr) (fields (List Initializer))
+    (define (infer-new (ck Checker) (callee Resolved) (fields (List Initializer))
                        (loc Loc) (expected (Option Type)))
       (→ (Pair Expr Checker))
       (threading ck ((callee (infer callee)) (then (result-context callee expected loc)))
@@ -467,15 +470,21 @@
                                (Pair (lower-new callee fields result loc) ck)))
                    (_ (panic "internal error: record constructor is not a function")))))
 
+    ;; An initializer whose value is checked.
+    (record Initialized
+      ((slot I64)
+       (name String)
+       (value Expr)))
+
     (define (check-initializer (ck Checker) (field Initializer) (params (List Type)))
-      (→ (Pair Initializer Checker))
+      (→ (Pair Initialized Checker))
       (threading ck ((value (check-result (● field value) (list-ref params (● field slot)))))
-                 (Pair (new Initializer (slot (● field slot)) (name (● field name)) (value value))
+                 (Pair (new Initialized (slot (● field slot)) (name (● field name)) (value value))
                        ck)))
 
     ;; Ordinary calls already evaluate arguments once, from left to right.
     ;; Bind only when placement order differs from that evaluation order.
-    (define (lower-new (callee Expr) (fields (List Initializer)) (type Type) (loc Loc)) (→ Expr)
+    (define (lower-new (callee Expr) (fields (List Initialized)) (type Type) (loc Loc)) (→ Expr)
       (if (every? (lambda (pair) (= (● pair first) (● (● pair second) slot)))
                   (zip (iota (length fields)) fields))
           (new Expr
@@ -508,7 +517,7 @@
            (_ ck)))
         (_ ck)))
 
-    (define (infer-arguments (ck Checker) (callee Expr) (args (List Expr)))
+    (define (infer-arguments (ck Checker) (callee Expr) (args (List Resolved)))
       (→ (Pair (List Expr) Checker))
       (match (prune (solution ck) (● callee type))
         ((T-Fun params _)
@@ -549,7 +558,7 @@
 
     ;; A function's own name is visible in its body, with a monomorphic type.
 
-    (define (infer-let (ck Checker) (name String) (value Expr) (body Expr) (loc Loc))
+    (define (infer-let (ck Checker) (name String) (value Resolved) (body Resolved) (loc Loc))
       (→ (Pair Expr Checker))
       (threading ck ((type (local-placeholder value))
                      (value (infer-let-value name type value))
@@ -560,11 +569,11 @@
     ;; Reserve a lambda's identity before checking recursive references.
     ;; Captures are resolved in the outer scope, never including itself.
 
-    (define (local-placeholder (ck Checker) (value Expr)) (→ (Pair Type Checker))
+    (define (local-placeholder (ck Checker) (value Resolved)) (→ (Pair Type Checker))
       (match (● value term)
-        ((Ann inner type)
+        ((R-Ann inner type)
          (if (local-function? inner) (Pair type ck) (fresh-meta ck)))
-        ((Lambda params _)
+        ((R-Lambda params _)
          (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
                         (result (fresh-meta)))
                     (Pair (T-Fun types result) ck)))
@@ -573,7 +582,7 @@
     ;; A `let`'s own name is visible in its value only when the value is a
     ;; lambda, so a recursive local function can call itself.
 
-    (define (infer-let-value (ck Checker) (name String) (type Type) (value Expr))
+    (define (infer-let-value (ck Checker) (name String) (type Type) (value Resolved))
       (→ (Pair Expr Checker))
       (if (local-function? value)
           (within ck (lambda (inner) (check-value (bind-local inner name type) value type)))
@@ -581,19 +590,23 @@
 
     ;; Typed define headers wrap the lambda in an annotation. They retain
     ;; the same recursive scope as an unannotated local function.
-    (define (local-function? (value Expr)) (→ Bool)
+    (define (local-function? (value Resolved)) (→ Bool)
       (match (● value term)
-        ((Ann inner _) (local-function? inner))
-        (_ (lambda-expr? value))))
+        ((R-Ann inner _) (local-function? inner))
+        ((R-Lambda _ _) #t)
+        (_ #f)))
 
-    (define (infer-match (ck Checker) (scrutinee Expr) (clauses (List Clause)) (loc Loc))
+    (define (infer-match (ck Checker)
+                         (scrutinee Resolved)
+                         (clauses (List Resolved-Clause))
+                         (loc Loc))
       (→ (Pair Expr Checker))
       (threading ck ((result (fresh-meta)))
                  (infer-match-at ck scrutinee clauses result loc)))
 
     (define (infer-match-at (ck Checker)
-                            (scrutinee Expr)
-                            (clauses (List Clause))
+                            (scrutinee Resolved)
+                            (clauses (List Resolved-Clause))
                             (result Type)
                             (loc Loc))
       (→ (Pair Expr Checker))
@@ -623,10 +636,9 @@
     ;; the match's result type.
 
     (define (infer-clause (ck Checker)
-                          (clause Clause)
+                          (clause Resolved-Clause)
                           (scrutinee-type Type)
-                          (result Type)
-                          )
+                          (result Type))
       (→ (Pair Clause Checker))
       (let ((body-loc (● (● clause body) loc)))
         (within ck
@@ -642,16 +654,16 @@
     ;; pattern's types and binds its variables, for the clause body; names
     ;; are unique, so a constructor's fields bind into one scope in turn.
 
-    (define (check-pattern (ck Checker) (pattern Pattern) (type Type) (loc Loc))
+    (define (check-pattern (ck Checker) (pattern Resolved-Pattern) (type Type) (loc Loc))
       (→ (Pair Pattern Checker))
       (match pattern
-        ((P-Wild _) (Pair (P-Wild type) ck))
-        ((P-Var name _) (Pair (P-Var name type) (bind-local ck name type)))
-        ((P-Lit value _)
+        ((RP-Wild) (Pair (P-Wild type) ck))
+        ((RP-Var name) (Pair (P-Var name type) (bind-local ck name type)))
+        ((RP-Lit value)
          (threading ck ((literal (literal-type value loc))
                         (then (unify type literal loc)))
                     (Pair (P-Lit value type) ck)))
-        ((P-Con constructor args _)
+        ((RP-Con constructor args)
          (match (program-value (● ck program) constructor)
            ((Some (Constructor _ scheme))
             (threading ck ((use (instantiate scheme loc)))
@@ -790,30 +802,45 @@
 
     ;; ---- Nominal field selections ----
 
-    (define (infer-field-read (ck Checker) (record Expr) (label String) (loc Loc))
+    ;; A selection is written, until its receiver's type is known, as a call
+    ;; of `%field`, a name no program can write, which carries the hole the
+    ;; selected field is recorded under. Its type says which call it is: of
+    ;; one argument, it reads the field; of two, it writes it. Zonking names
+    ;; the field's accessor or writer there, so no selection outlives
+    ;; checking.
+
+    (define (pending-field (hole I64) (type Type) (loc Loc)) (→ Expr)
+      (new Expr (term (Var "%field" (Nil) (list (Ev-Hole hole)))) (type type) (loc loc)))
+
+    (define (infer-field-read (ck Checker) (record Resolved) (label String) (loc Loc))
       (→ (Pair Expr Checker))
       (threading ck ((record (infer record))
                      (projection (select-field record label loc)))
-                 (Pair (new Expr
-                         (term (Field-Read record label (Some (● projection hole))))
-                         (type (● projection result))
-                         (loc loc)) ck)))
+                 (let* ((field (● projection result))
+                        (reader
+                         (pending-field (● projection hole)
+                                        (T-Fun (list (● record type)) field)
+                                        loc)))
+                   (Pair (new Expr (term (App reader (list record))) (type field) (loc loc)) ck))))
 
     ;; A write checks its value against the field's type.
 
     (define (infer-field-write (ck Checker)
-                               (record Expr)
+                               (record Resolved)
                                (label String)
-                               (value Expr)
+                               (value Resolved)
                                (loc Loc))
       (→ (Pair Expr Checker))
       (threading ck ((record (infer record))
                      (projection (select-field record label loc))
                      (value (check-result value (● projection result))))
-                 (Pair (new Expr
-                         (term (Field-Write record label value (Some (● projection hole))))
-                         (type (T-Con "Unit" (Nil)))
-                         (loc loc)) ck)))
+                 (let* ((unit (T-Con "Unit" (Nil)))
+                        (writer (pending-field (● projection hole)
+                                               (T-Fun (list (● record type) (● projection result))
+                                                      unit)
+                                               loc)))
+                   (Pair (new Expr (term (App writer (list record value))) (type unit) (loc loc))
+                         ck))))
 
     (define (select-field (ck Checker) (record Expr) (label String) (loc Loc))
       (→ (Pair Projection Checker))
@@ -1131,40 +1158,29 @@
                       (map (lambda (sub) (zonk-evidence solution sub)) subs)))
         (_ evidence)))
 
-    (define (selected-slot (solution Solution) (hole (Option I64))) (→ Slot)
-      (match hole
-        ((Some hole)
-         (match (table-ref (● solution projections) (identity-key hole))
-           ((Some slot) slot)
-           ((None) (panic "internal error: unsolved field selection"))))
-        ((None) (panic "internal error: unchecked field selection"))))
+    (define (selected-slot (solution Solution) (hole I64)) (→ Slot)
+      (match (table-ref (● solution projections) (identity-key hole))
+        ((Some slot) slot)
+        ((None) (panic "internal error: unsolved field selection"))))
 
-    ;; A selection reads its field with the field's accessor; a write, given
-    ;; the value it writes, writes it with the field's writer.
+    ;; What a pending selection was a call of: the accessor that reads its
+    ;; field, or the writer that writes it, at the record type's arguments.
 
-    (define (field-call (solution Solution)
-                        (slot Slot)
-                        (record Expr)
-                        (written (Option Expr))
-                        (loc Loc))
-      (→ Term)
-      (let* ((record (zonk-expr solution record))
-             (field (zonk solution (● slot type)))
-             (args (map (lambda (type) (zonk solution type)) (● slot args)))
-             (callee (lambda (name type)
-                       (new Expr (term (Var (name (● slot case) (● slot index)) args (Nil)))
-                            (type type)
-                            (loc loc)))))
-        (match written
-          ((None) (App (callee accessor-name (T-Fun (list (● record type)) field))
-                       (list record)))
-          ((Some value)
-           (App (callee writer-name (T-Fun (list (● record type) field) (T-Con "Unit" (Nil))))
-                (list record (zonk-expr solution value)))))))
+    (define (selected-field (solution Solution) (hole I64) (type Type)) (→ Term)
+      (let ((slot (selected-slot solution hole)))
+        (Var ((match type
+                ((T-Fun (Cons _ (Nil)) _) accessor-name)
+                (_ writer-name))
+              (● slot case)
+              (● slot index))
+             (map (lambda (type) (zonk solution type)) (● slot args))
+             (Nil))))
 
     (define (zonk-expr (solution Solution) (expr Expr)) (→ Expr)
       (new Expr (term (match (● expr term)
                         ((Lit value) (Lit value))
+                        ((Var "%field" _ (Cons (Ev-Hole hole) (Nil)))
+                         (selected-field solution hole (● expr type)))
                         ((Var name types evidence)
                          (Var name
                               (map (lambda (type) (zonk solution type)) types)
@@ -1173,19 +1189,6 @@
                         ((App callee args)
                          (App (zonk-expr solution callee)
                               (map (lambda (arg) (zonk-expr solution arg)) args)))
-                        ((Field-Read record _ hole)
-                         (field-call solution
-                                     (selected-slot solution hole)
-                                     record
-                                     (None)
-                                     (● expr loc)))
-                        ((Field-Write record _ value hole)
-                         (field-call solution
-                                     (selected-slot solution hole)
-                                     record
-                                     (Some value)
-                                     (● expr loc)))
-                        ((New _ _) (panic "internal error: unchecked construction"))
                         ((If test then otherwise)
                          (If (zonk-expr solution test)
                              (zonk-expr solution then)
@@ -1201,8 +1204,7 @@
                                        (new Clause
                                          (pattern (zonk-pattern solution (● clause pattern)))
                                          (body (zonk-expr solution (● clause body)))))
-                                     clauses)))
-                        ((Ann inner type) (Ann (zonk-expr solution inner) (zonk solution type)))))
+                                     clauses)))))
            (type (zonk solution (● expr type))) (loc (● expr loc))))
 
     (define (zonk-pattern (solution Solution) (pattern Pattern)) (→ Pattern)
@@ -1222,7 +1224,7 @@
     ;; it occurs. Its obligations are then solved and its types zonked, and
     ;; nothing of the checker is left for the next definition.
 
-    (define (check-definition (program Program) (name String) (value Expr)) (→ Expr)
+    (define (check-definition (program Program) (name String) (value Resolved)) (→ Expr)
       (match (global-scheme program name)
         ((Some scheme)
          (let ((ck (with-givens (new-checker program) scheme)))
@@ -1301,22 +1303,23 @@
         (fail-if-found (concatenate (map item-diagnostics checked)))
         (new Typed (program program) (items (map checked-item checked)))))
 
-    (define (check-item (program Program) (item Item)) (→ Item)
+    (define (check-item (program Program) (item (Item Resolved))) (→ (Item Expr))
       (match item
         ((Define name value) (Define name (check-definition program name value)))
-        ((Expose name _ loc)
+        ((Expose name symbol loc)
          (check-exposed program name loc)
-         item)
+         (Expose name symbol loc))
         ((Entry name start loc)
          (check-entry program name start loc)
-         item)))
+         (Entry name start loc))))
 
-    (define (item-diagnostics (checked (Result Item Diagnostics))) (→ (List Source-Diagnostic))
+    (define (item-diagnostics (checked (Result (Item Expr) Diagnostics)))
+      (→ (List Source-Diagnostic))
       (match checked
         ((Ok _) (Nil))
         ((Err found) (diagnostics->list found))))
 
-    (define (checked-item (checked (Result Item Diagnostics))) (→ Item)
+    (define (checked-item (checked (Result (Item Expr) Diagnostics))) (→ (Item Expr))
       (match checked
         ((Ok item) item)
         ((Err _) (panic "internal error: a failed item outlived its diagnostics"))))
