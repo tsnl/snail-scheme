@@ -23,29 +23,16 @@ Every example is part of a program under `tests/programs/`, which
 
 ## What a signature does not say
 
-Changing a value is not a capability. Every field of every record can be
-written, and every element of an array, by whoever holds it:
+Ordinary data is immutable. A function can return a new record or array,
+and another reader keeps its earlier value. Runtime handles have identity.
+Their services carry effects even when a closure captures the handle. For
+example, inspecting a byte writer or polling a stream requires `IO`.
 
-```scheme
-(set! (● record field) value)
-(array-set! items index value)
-```
-
-So a signature says what of the host a function can reach, and not whether
-it changes the values it is handed: that a function leaves its arguments
-as they were is a convention, which a name ending in `!` breaks out loud
-([values](values.md#mutable-records)), and which the formatter's check
-holds a function's own writes to. Two things follow.
-
-- A capability that is a record is no exception. A function handed a
-  record with an instance of `Clock` can write its fields, and so change
-  what the clock answers for everyone who holds it. The host's own
-  capabilities are enums whose one case is not exported, which have no
-  field to write.
-- A top-level value that is a mutable record is state every importer can
-  change. A top-level value's initializer runs once, whenever the value is
-  first read, so what it computes from such a record depends on when that
-  is.
+A program with a `(legacy-mutation)` declaration can change a record or
+array through an alias. In that mode a trailing `!` in a name signals a
+writer, and the formatter checks direct writes to parameters. This is
+independent of the effect row on a callable.
+[Program data modes](values.md#programs-with-immutable-data).
 
 A function with an empty row can still panic or diverge.
 
@@ -60,7 +47,7 @@ is a type with an instance:
 
 ```scheme
 (typeclass (Clock C)
-  (declare (monotonic-nanoseconds (clock C)) (→ I64)))
+  (declare (monotonic-nanoseconds (clock C)) (→ I64) (! IO)))
 
 (enum Host-Clock
   (The-Clock))
@@ -75,7 +62,8 @@ library's function takes any type with the instance, so it runs as well on
 a clock a test made:
 
 ```scheme
-(define (fresh-scratch (fs Fs) (clock C) (scratch String)) (→ String) (∀ (C)) (⊨ (Clock C))
+(define (fresh-scratch (fs Fs) (clock C) (scratch String)) (→ String) (! IO Suspend)
+  (∀ (C)) (⊨ (Clock C))
   (expect-done (make-directories fs scratch) (string-append "cannot make " scratch))
   (fresh-directory fs (string-append scratch "/build-") "" (monotonic-nanoseconds clock)))
 ```
@@ -84,7 +72,7 @@ A port is the same: a value of a type with an instance of `Write-Port` or
 `Read-Port`, and the functions that write take any such port:
 
 ```scheme
-(define (write-line (out P) (text String)) (→ (Result Unit Io-Error))
+(define (write-line (out P) (text String)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (∀ (P))
   (⊨ (Write-Port P))
   (write-string out (string-append text "\n")))

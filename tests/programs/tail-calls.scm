@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (define (even? (n I64)) (→ Bool)
   (if (= n 0) #t (odd? (- n 1))))
 

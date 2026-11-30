@@ -4,6 +4,8 @@
  (snail core task)
  (snail shell socket))
 
+(legacy-mutation)
+
 (define (require (result (Result T Io-Error))) (→ T) (∀ (T))
   (match result
     ((Ok value) value)

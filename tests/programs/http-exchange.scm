@@ -5,6 +5,8 @@
  (snail shell socket)
  (snail shell http))
 
+(legacy-mutation)
+
 (define (assert (condition Bool))
   (→ Unit)
   (unless condition (panic "HTTP exchange assertion failed")))

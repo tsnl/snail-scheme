@@ -6,6 +6,8 @@
  (snail shell game)
  (apps iygtw ride))
 
+(legacy-mutation)
+
 (define (main (fs Fs)) (→ Unit) (! IO Suspend)
   (let* ((read
           (lambda (name)

@@ -3,6 +3,8 @@
  (snail core io)
  (only (snail shell app) frame-pacer pace-frame!))
 
+(legacy-mutation)
+
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 
 ;; Feed integer timestamps from a fixed-rate display and require exactly

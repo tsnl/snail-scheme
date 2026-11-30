@@ -8,6 +8,8 @@
  (snail shell graphics pod)
  (snail shell graphics atlas))
 
+(legacy-mutation)
+
 (define two-texels (→ Bytes)
   #u8(137 80
           78

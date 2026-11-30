@@ -24,6 +24,8 @@
  (apps last-mile hud)
  (apps last-mile render))
 
+(legacy-mutation)
+
 ;; ---- Input between simulation ticks ----
 
 (record Controls

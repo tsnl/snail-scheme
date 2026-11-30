@@ -1,8 +1,6 @@
 (import
  (snail core base))
 
-(immutable-data)
-
 (record Counter
   ((total I64)))
 

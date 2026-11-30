@@ -11,6 +11,8 @@
  (only (snail shell web) Host-Web)
  (datasets mipnerf360))
 
+(legacy-mutation)
+
 (define (main (fs Fs) (web Host-Web) (environment Host-Environment) (out Standard-Output))
   (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (scene-folder fs web environment "bicycle" (list "images" "images_4"))))

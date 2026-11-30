@@ -3,6 +3,8 @@
  (snail core io)
  (snail shell text))
 
+(legacy-mutation)
+
 (record Cell
   ((value I64)))
 

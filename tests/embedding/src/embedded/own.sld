@@ -7,6 +7,7 @@
                    (only (snail shell syntax) files-library)
                    (only (snail core io) Arguments Host-Environment Fs Host-Clock)
                    (only (snail shell process) Host-Processes))
+                  (legacy-mutation)
                   (lambda ((arguments Arguments)
                            (environment Host-Environment)
                            (processes Host-Processes)

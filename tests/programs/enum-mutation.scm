@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (record Radius
   ((value I64)))
 (enum Shape (Circle ((radius Radius))) (Empty))

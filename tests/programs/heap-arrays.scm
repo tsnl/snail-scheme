@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; Array elements occupy one Wasm slot: primitives stay unboxed and
 ;; aggregates are heap references. An Array has a fixed runtime length.
 (record Meters

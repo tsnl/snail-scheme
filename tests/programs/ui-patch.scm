@@ -5,6 +5,8 @@
  (snail shell dom)
  (snail shell ui))
 
+(legacy-mutation)
+
 ;; The reconciler's cases, a view per step, each click on "next" moving to
 ;; the next. The trace after each "fire" line is what one step changed:
 ;; an attribute removed and a flag property cleared (step 1), keyed

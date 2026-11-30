@@ -15,6 +15,8 @@
  (snail shell zip)
  (only (snail shell compiler digest) sha256 bytes->hex))
 
+(legacy-mutation)
+
 (define (archive) (→ Resource) (link-file "data/notes.zip"))
 
 (define (ok (result (Result T String))) (→ T) (∀ (T))

@@ -9,8 +9,9 @@ borrows, and the compiler inserts no ownership operations.
 
 ## Programs with immutable data
 
-A script can declare `(immutable-data)` after its imports. Ordinary
-records and arrays in that program support value updates. The compiler
+A program uses immutable data by default. It can make that contract explicit
+with `(immutable-data)` after its imports. Ordinary records and arrays
+support value updates. The compiler
 rejects a field assignment, `array-set!` or `array-copy!`, including
 a renamed primitive passed as a function value. It checks the script's
 own definitions and the concrete imported functions and methods that can
@@ -28,7 +29,8 @@ measure the cost for both private and retained values.
 
 ## Mutable records
 
-Programs that omit the declaration use the existing mutable records.
+During migration an entry script can declare `(legacy-mutation)` after its
+imports to retain the existing mutation semantics throughout that program.
 A field declaration is `(name Type)`;
 there is no per-field mutability annotation and no separate `Ref` cell type. Local
 bindings themselves are not reassigned. Aliases of a record observe writes to

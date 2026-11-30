@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (define (v) (→ (Array I64)) (array-generate 5 (lambda (i) (* i i))))
 
 (define (s) (→ String) "hello")

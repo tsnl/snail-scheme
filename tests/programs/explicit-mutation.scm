@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (record Total
   ((value I64)))
 

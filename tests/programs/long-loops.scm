@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; Loops written with `when` run in constant stack space.
 (record Counter
   ((value I64)))

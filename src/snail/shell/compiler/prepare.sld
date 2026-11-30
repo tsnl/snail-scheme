@@ -53,7 +53,7 @@
              (specialized (specialize typed items))
              (definitions (● specialized definitions))
              (suspensions (program-suspensions (● specialized declarations) definitions)))
-        (when (● (● typed program) immutable-data)
+        (when (immutable-program? (● typed program))
           (for-each (lambda (d)
                       (check-data-writes (● typed program) (● d name) (● d value)))
                     definitions))

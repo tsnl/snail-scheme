@@ -17,7 +17,7 @@
    enum
    effect
    handle
-   immutable-data
+   immutable-data legacy-mutation
    type
    IO Suspend
    typeclass

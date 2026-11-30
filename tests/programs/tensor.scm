@@ -15,6 +15,8 @@
  (snail shell tensor)
  (snail shell tensor lower))
 
+(legacy-mutation)
+
 ;; ---- Printing ----
 
 (define (rounded-text (x F64)) (→ String)

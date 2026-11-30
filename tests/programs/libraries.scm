@@ -3,6 +3,8 @@
  (snail core io)
  (prefix (sample geometry) geo:))
 
+(legacy-mutation)
+
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((temporary (new geo:Point (x 1) (y 0))) (other (new geo:Point (x 2) (y 0))))
     (result-let* ((_ (write out (geo:distance-squared (new geo:Point (x 0) (y 0))

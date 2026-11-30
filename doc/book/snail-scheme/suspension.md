@@ -1,9 +1,14 @@
 # Suspension
 
-A computation can stop short of its result: an error ends it, a generator
-hands over a value and waits to be asked for the next, a task waits for a
-timer. `snail-scheme` has one mechanism for all three, of three functions
-in `(snail core base)`:
+A computation can stop at a declared operation. An error handler can end a
+parse, a generator can yield a value, and a scheduler can keep a waiting
+task's resumption until a timer fires. A function's effect row names the
+operations it can perform. See [declared effects](#declared-effects) for
+the source syntax and handling rules.
+
+The implementation builds declared handlers on the one-shot delimited
+prompts available from `(snail core base)`. These three primitives also
+support writing a handler directly.
 
 ```scheme
 (make-prompt)                        ; (Prompt S R)

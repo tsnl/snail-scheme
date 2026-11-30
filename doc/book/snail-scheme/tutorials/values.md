@@ -1,11 +1,20 @@
 # Values and mutation
 
-A record is a heap object. Assigning it another name shares that object;
-all fields are mutable. The [field-path example](../types.md#data) shows
-nominal selection through nested records.
+Binding a record to another name shares its value. A field replacement
+returns a new value and preserves the original.
 
-Select an enum case with `match`. Put mutable payload in a record, then use
-`●` and `set!` to read or change its fields:
+```scheme
+(record Point
+  ((x I64)
+   (y I64)))
+
+(let* ((start (Point 3 4)) (end (Point-x-set start 9)))
+  (list (● start x) (● end x)))
+;; (3 9)
+```
+
+The migration fixture below declares `(legacy-mutation)`. It demonstrates
+the earlier behavior of shared records and cyclic values.
 
 ```scheme
 {{#include ../../../../tests/programs/enum-mutation.scm}}

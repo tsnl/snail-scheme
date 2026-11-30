@@ -6,6 +6,8 @@
  (snail core io)
  (snail shell graphics renderer))
 
+(legacy-mutation)
+
 (define (recorded) (→ Bytes) (! IO Suspend)
   (let ((sink (byte-writer))
         (bytes (array-generate 24579 (lambda (i) (i32->u8 (i64->i32 (remainder i 251)))))))

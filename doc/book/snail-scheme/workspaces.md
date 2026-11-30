@@ -193,6 +193,7 @@ resources, and the files ship with it:
                    (only (snail shell syntax) files-library)
                    (only (snail core io) Arguments Host-Environment Fs Host-Clock)
                    (only (snail shell process) Host-Processes))
+                  (legacy-mutation)
                   (lambda ((arguments Arguments)
                            (environment Host-Environment)
                            (processes Host-Processes)
@@ -205,6 +206,9 @@ resources, and the files ship with it:
                                                  (Browser)
                                                  (Debug)))))
 ```
+
+The compatibility declaration applies to the producer that runs the current
+compiler. The embedded program selects its own data mode.
 
 `files-library`, in `(snail shell syntax)`, lists the generation
 and links each file by its absolute path (`tests/embedding/`). `link-file`

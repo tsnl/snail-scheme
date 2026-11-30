@@ -1034,37 +1034,17 @@
     ;; The fields as the host reads them: words little-endian.
 
     (define (fields-bytes (fields (List Field))) (→ Bytes)
-      (joined (map field-bytes fields)))
+      (array-concatenate (map field-bytes fields)))
 
     (define (field-bytes (field Field)) (→ Bytes)
       (match field
         ((Word value) (word-bytes value))
         ((Text value)
          (let ((text (string->utf8 value)))
-           (joined (list (word-bytes (i64->i32 (array-length text)))
-                         text
-                         (make-array (modulo (- 0 (array-length text)) 4) (i32->u8 0))))))))
-
-    ;; Byte arrays end to end, in a fresh array.
-
-    (define (joined (pieces (List Bytes))) (→ Bytes)
-      (let ((bytes (make-array
-                    (fold-left
-                     (lambda (total piece) (+ total (array-length piece)))
-                     0
-                     pieces)
-                    (i32->u8 0))))
-        (fold-left (lambda (at piece)
-                     (array-copy!
-                      bytes
-                      at
-                      piece
-                      0
-                      (array-length piece))
-                     (+ at (array-length piece)))
-                   0
-                   pieces)
-        bytes))
+           (array-concatenate (list (word-bytes (i64->i32 (array-length text)))
+                                    text
+                                    (make-array (modulo (- 0 (array-length text)) 4)
+                                                (i32->u8 0))))))))
 
     (define (word-bytes (value I32)) (→ Bytes)
       (array-generate 4

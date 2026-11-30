@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; Every nested record is a separate heap object. Fields hold references,
 ;; so constructing a Segment preserves the identity of its Point arguments.
 ;; ANCHOR: segment

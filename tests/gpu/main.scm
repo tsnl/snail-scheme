@@ -25,6 +25,8 @@
  (gpu-test tensor)
  (gpu-test splat-train))
 
+(legacy-mutation)
+
 (record Paint-Uniform
   ((color Vec4f))
   (deriving Pod))

@@ -3,6 +3,8 @@
  (snail core io)
  (snail core task))
 
+(legacy-mutation)
+
 (record Task-Value
   ((value I64)))
 

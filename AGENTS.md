@@ -51,14 +51,15 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   selected by label. A constructor is a function, applied by position or
   by label with `new`. Prefer a macro over a core form where `syntax-rules`
   can say it.
-- Every record is a heap object and every field is mutable. Primitive
-  numbers and booleans remain unboxed. Keep ordinary compiler passes pure
-  by convention: nothing checks it. Every value may be shared,
-  and the Wasm engine's collector reclaims it: there are no linear types,
-  reference counts, finalizers or borrows, and no ownership pass. GPU
-  objects are the exception the collector cannot free: a program disposes
-  of a renderer resource with `dispose!`, which leaves a tombstone
-  (`src/snail/shell/graphics/renderer.sld`).
+- Ordinary records and arrays are immutable in a program by default. Return
+  updated values. Only the runtime owns mutable port, channel, iterator-cursor
+  and scheduler state behind opaque handles. During the prototype migration,
+  an entry that still requires shared mutation declares `(legacy-mutation)`.
+  The compiler checks the entry's definitions and the specializations it
+  reaches, including imported callbacks and class methods. The Wasm engine
+  collects heap values. The backend can reuse the backing store of a fresh
+  private loop accumulator after it proves the old version is unobservable.
+  GPU resources still require explicit disposal.
 - A top-level `(define name value)` is a cached thunk: its initializer runs
   at most once, on the first read, performs nothing, and every read
   shares the result. `(define (name parameter ...) ...)` is shorthand for
@@ -72,49 +73,22 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   evidence about representations and foreign boundaries
   through lowering, so later passes can act on established facts. Keep runtime
   checks where those facts cannot be proved statically.
-- There are no effect declarations, no handlers and no effect rows
-  ([#877](https://github.com/tsnl/snail-scheme/issues/877)). What a
-  function may do to the world is in what it is handed. A **capability**
-  is an ordinary value of a type with an instance of the capability's
-  class (`Clock`, or a port's `Write-Port` and `Read-Port`), whose
-  operations are the class's functions, `(monotonic-nanoseconds clock)`,
-  that a function is handed, may keep and may pass on. A library is
-  generic over the class, and a program names the host's type
-  (`Host-Clock`, `Host-Gpu`, `Standard-Output`). A new capability is a
-  class, never a record of functions. A port's
-  operations answer a `Result`, which a body may not drop: chain them with
-  `result-let*`. `main` asks
-  for what it needs by its parameters' types, and its target provides each
-  (`src/snail/target/`, "Entries" in `src/snail/shell/compiler/expand.sld`).
-  The host's capabilities are made from the one `Host` a target holds
-  (`(standard-output host)`), so only code handed a `Host` can acquire one.
-  Take what a function uses as a parameter. `unsafe-host` makes that
-  authority from nothing: a target calls it, and nothing else should.
-  Changing a value is not a capability: whoever holds a record may write
-  it, and nothing in a type says whether a call writes, reaches the host
-  or suspends ([capabilities](doc/book/snail-scheme/capabilities.md)).
-- Suspension is three functions, `make-prompt`, `with-prompt` and `suspend`:
-  one-shot, delimited by its `with-prompt`, and in no type. `resume` is an
-  ordinary `Fn`, so it is first-class — a scheduler can hold it and call it
-  later as a thunk, which is how tasks wait (`src/snail/core/task.sld`) —
-  and its frames run at most once: a second call panics. A prompt that
-  answers `Never` is an exception, which is how every pass reports a source
-  error. Multi-shot continuations are out of scope, since they require every
-  frame to be reachable twice and would be paid for by code that never
-  captures one. This is deliberately not stack switching. JSPI is a browser
-  mechanism with no native counterpart, so building on it would give the two
-  hosts different semantics for the same program; the lowering is a
-  translation and needs no runtime support: a yield returns through each
-  frame, saving the rest of it as a closure, and calling `resume` runs
-  those closures (`src/snail/shell/compiler/wasm.sld`, "Control", "Frames",
-  "Prompts" and "Resuming"). Since no type says which calls may suspend,
-  preparation computes it for the whole specialized program
-  (`src/snail/shell/compiler/prepare.sld`, "Suspensions").
-- Every function is async: this is a core design tenet. Any call may
-  suspend and no type says which, so a function never needs a second,
-  async version. I/O waits by suspending its task, console I/O included,
-  and never blocks the host; moving all I/O onto async port classes is
-  [#963](https://github.com/tsnl/snail-scheme/issues/963).
+- A function's effect row declares what invoking it can perform, including
+  through callbacks. Use `(! IO Suspend)` for a potentially waiting host
+  operation and an empty row for a pure operation. An `effect` declares a
+  nominal family independently of records and type classes. `handle`
+  discharges its label. A `ctl` clause receives a deep one-shot resumption.
+  User-declared operations lower to private prompts and typed request and
+  answer variants. Preparation still analyzes suspension to decide which
+  specialized frames to save.
+- A capability grants access to a particular service. A program asks for one
+  through the parameters of `main`. A closure can capture an output port,
+  and its function type still records the effects of writing to that port.
+  Port operations return a `Result`; chain them with `result-let*`.
+- Use runtime senders and streams to pass values between tasks. A channel
+  buffers messages, and an immutable iterator can also produce a stream.
+  The runtime owns queue and cursor identity. See [tasks](doc/book/runtimes/tasks.md)
+  and [effects](doc/book/snail-scheme/suspension.md#declared-effects).
 - Parse, don't validate: turn syntax and external data into structured values
   whose construction establishes the required invariants. Carry that evidence
   forward instead of returning a Boolean and repeatedly checking the same raw
@@ -125,18 +99,10 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   ABIs, no fallbacks to what a change replaced, no deprecated aliases.
   A change deletes what it supersedes and updates its callers.
 - Prefer threading pass state through functions and returning the new value.
-  No signature says whether a function mutates its arguments, so the
-  convention has to carry it: callers share mutable objects, and a function
-  that writes is named with a trailing `!`. `make check` holds every
-  function to the part it can see: one that assigns a field of a
-  parameter, or stores into an array a parameter holds, has the `!`
-  (`unmarked-writers` in `(snail shell format)`). Keep mutation for a boundary —
-  the runtime, a host, a cache with one owner — not for the convenience of
-  a pass that could carry its state. When threading would nest a function
-  six deep, name the sequence with a local binding form, as `threading`
-  does in `src/snail/shell/compiler/core.sld`, rather than reaching for a
-  cell. The checker writes nothing, at no cost in speed; the count of
-  `set!` and `!` per module is worth watching.
+  When threading would nest a function six deep, name the sequence with a
+  local binding form, as `threading` does in `src/snail/shell/compiler/core.sld`.
+  In a migration entry, a function that writes a field or array held by a
+  parameter still has a trailing `!`; the formatter checks this convention.
 - Prefer cohesive single-file modules with named sections. A large file can
   explain one subject well; extract a file only for a substantial new subject.
 - Put each Scheme import specification and record field on its own line.

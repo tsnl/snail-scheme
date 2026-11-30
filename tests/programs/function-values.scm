@@ -1,6 +1,8 @@
 (import
  (snail core base)
  (snail core io))
+
+(legacy-mutation)
 (record Cell
   ((value I64)))
 (define (make-cell) (→ Cell) (new Cell (value 0)))

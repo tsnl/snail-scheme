@@ -90,9 +90,12 @@ followed by its fields. So data written for another schema fails to read at
 the first type that changed, instead of being misread. The games encode
 their saves this way.
 
-`(read-wire bytes reader)` gives `reader` a `Decoder` and returns a
-`Result`. A schema mismatch, truncated field or trailing bytes return
-`Err`. A game can report the error in its pause menu and keep the current state.
+An `Encoder` is the reversed prefix of bytes written so far. Each
+`encode` returns the next prefix. A `Decoder` holds the input and its
+position. Each `decode` returns a pair containing its value and the
+remaining decoder. `(read-wire bytes reader)` handles `Invalid-Wire` and
+returns a `Result`. A schema mismatch, truncated field or trailing bytes
+return `Err`. A game can report the error in its pause menu and keep the current state.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/wire.sld)
 

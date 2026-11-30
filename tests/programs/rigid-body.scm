@@ -3,6 +3,8 @@
  (snail core io)
  (snail shell game rigid-body)
  (snail shell math))
+
+(legacy-mutation)
 (define (check (condition Bool) (message String)) (→ Unit) (unless condition (panic message)))
 (define (near (x F64) (y F64)) (→ Bool) (< (abs (- x y)) 0.00001))
 (define (block (x F64)) (→ Rigid-Body)

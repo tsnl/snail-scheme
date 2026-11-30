@@ -4,6 +4,8 @@
  (only (snail core task) Scheduler dispatch-in!)
  (snail shell socket))
 
+(legacy-mutation)
+
 ;; What a request answers, a case for each result an operation has.
 (enum Answer
   (Listened

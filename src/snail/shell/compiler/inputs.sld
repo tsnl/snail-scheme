@@ -86,16 +86,26 @@
          (Defined-Library (concatenate (map library-sections declarations))))
         ((Cons (Form (Cons (Ident "generate-library" _ _)
                            (Cons declared
-                                 (Cons (Form (Cons (Ident "import" _ _) imports) _)
-                                       (Cons expression (Nil)))))
+                                 (Cons (Form (Cons (Ident "import" _ _) imports) _) body)))
                      loc)
                (Nil))
          (check-library-name declared name loc)
-         (Generated-Library
-          (producer path imports expression loc)
-          (syntax-loc expression)))
+         (generated-file path imports body loc))
         (_ (compile-error (new Loc (file path) (line 1) (column 1))
                           "expected exactly one define-library or generate-library form"))))
+
+    ;; A compatibility declaration belongs to the producer program alone.
+    ;; A library supplied by that producer follows the importing program.
+    (define (generated-file (path String) (imports (List Syntax)) (body (List Syntax)) (loc Loc))
+      (→ Library-File) (! Suspend)
+      (match body
+        ((Cons expression (Nil))
+         (Generated-Library (producer path imports (Nil) expression loc) (syntax-loc expression)))
+        ((Cons (Form (Cons (Ident "legacy-mutation" _ _) (Nil)) at) (Cons expression (Nil)))
+         (let ((mode (Form (list (Ident "legacy-mutation" (None) at)) at)))
+           (Generated-Library (producer path imports (list mode) expression loc)
+                              (syntax-loc expression))))
+        (_ (compile-error loc "expected a generator expression after its imports"))))
 
     ;; The library a producer's output declares, as if it were written at
     ;; `loc` in the recipe's file.
@@ -117,7 +127,8 @@
     ;;     (→ Unit)
     ;;     (write-generated-library producer-fs producer-arguments (lambda () body ...)))
 
-    (define (producer (recipe String) (imports (List Syntax)) (expression Syntax) (loc Loc))
+    (define (producer (recipe String) (imports (List Syntax)) (declarations (List Syntax))
+                      (expression Syntax) (loc Loc))
       (→ (List Syntax))
       (let* ((ident (lambda (name) (Ident name (None) loc)))
              (form (lambda (items) (Form items loc)))
@@ -125,28 +136,37 @@
                      (form
                       (Cons (ident "only") (Cons (form (map ident library)) (map ident names))))))
              (recipe-parts (recipe-lambda expression)))
-        (list (form (Cons (ident "import")
-                          (append imports
-                                  (list (only (list "snail" "core" "base") (list "IO" "Suspend"))
-                                        (only (list "snail" "shell" "syntax")
-                                              (list "write-generated-library"))
-                                        (only (list "snail" "core" "io")
-                                              (list "Fs" "Arguments"))))))
-              (form (list (ident "recipe") (Atom (D-String recipe) loc)))
-              (form (list (ident "define")
-                          (form (Cons (ident "main")
-                                      (Cons (form (list (ident "producer-fs") (ident "Fs")))
-                                            (Cons (form (list (ident "producer-arguments")
-                                                              (ident "Arguments")))
-                                                  (● recipe-parts first)))))
-                          (form (list (ident "→") (ident "Unit")))
-                          (form (list (ident "!") (ident "IO") (ident "Suspend")))
-                          (form (list (ident "write-generated-library")
-                                      (ident "producer-fs")
-                                      (ident "producer-arguments")
-                                      (form (Cons (ident "lambda")
-                                                  (Cons (form (Nil))
-                                                        (● recipe-parts second)))))))))))
+        (concatenate (list (list (form (Cons (ident "import")
+                                             (append imports
+                                                     (list (only (list "snail" "core" "base")
+                                                                 (list "IO"
+                                                                       "Suspend"
+                                                                       "legacy-mutation"))
+                                                           (only (list "snail" "shell" "syntax")
+                                                                 (list "write-generated-library"))
+                                                           (only (list "snail" "core" "io")
+                                                                 (list "Fs" "Arguments"))))))
+                                 (form (list (ident "recipe") (Atom (D-String recipe) loc))))
+                           declarations
+                           (list (form (list (ident "define")
+                                             (form (Cons (ident "main")
+                                                         (Cons (form (list (ident "producer-fs")
+                                                                           (ident "Fs")))
+                                                               (Cons
+                                                                (form
+                                                                 (list (ident "producer-arguments")
+                                                                       (ident "Arguments")))
+                                                                (● recipe-parts first)))))
+                                             (form (list (ident "→") (ident "Unit")))
+                                             (form
+                                              (list (ident "!") (ident "IO") (ident "Suspend")))
+                                             (form (list (ident "write-generated-library")
+                                                         (ident "producer-fs")
+                                                         (ident "producer-arguments")
+                                                         (form (Cons (ident "lambda")
+                                                                     (Cons (form (Nil))
+                                                                           (● recipe-parts
+                                                                              second)))))))))))))
 
     ;; A recipe's capability parameters and its body: those of a `lambda`,
     ;; or no parameters and the expression itself.

@@ -6,6 +6,8 @@
  (snail shell gpu)
  (gpu-test device))
 
+(legacy-mutation)
+
 (define (main (resources Host-Resources) (host Host) (out Standard-Output))
   (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((gpu (host-gpu host)) (info (request-device gpu)))

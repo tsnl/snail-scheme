@@ -14,24 +14,23 @@ that reads a text's scalars converts it explicitly, with
 `string->utf32-array`, an `(Array Char)`, or `string->list`;
 `utf32-array->string` and `list->string` go back. Bytes become text only
 through `utf8->string`, which checks them. `(Array T)` has a fixed runtime
-length and mutable elements. There is no other array type: no constant
-array, `MutArray`, type-level lengths or dependent types.
+length. Element updates produce a new array value. Programs with
+`(legacy-mutation)` can also overwrite a shared array.
 Primitives occupy unboxed slots; records, enum cases and nested arrays occupy
 reference slots. `Bytes` is an alias for `(Array U8)`, stored packed.
 
 `(array item ...)` constructs an array of its items, as `(list item ...)`
 does a list, and `(array)` an empty one; `make-array`, `array-generate` and
 `list->array` construct fixed-length arrays. `array-ref` reads an element
-and `array-set!` replaces it. Every alias observes writes. Indices and copy
+and `array-set` returns a version with one element replaced. Indices and copy
 ranges are checked at their full integer width before conversion to Wasm indices.
 There are no push, pop, resize or capacity operations.
 
-`array-copy`, `subarray` and `array-append` create fresh mutable arrays and
-copy their elements shallowly. `array-set` is the copying replacement operation;
-`array-copy!` overwrites a destination range and supports overlap. Iteration
-visits the array's fixed extent; callbacks may change its elements.
-String/array conversions copy character storage in both directions, so changing
-the array cannot change the string. Use lists to accumulate values of an
+`array-copy`, `subarray` and `array-append` copy their elements shallowly.
+`array-replace-range` returns a version with a range replaced. In legacy
+programs `array-set!` overwrites one element and `array-copy!` overwrites
+a range, with support for overlap. String and array conversions copy their
+character storage. Use lists to accumulate values of an
 unknown count, then convert once when indexed access is needed.
 
 A byte array literal, `#u8(137 80 78 71)`, embeds exactly those bytes. Use
@@ -163,7 +162,7 @@ Save.
 
 The language has one data declaration, `enum`: a type and its cases, each
 a constructor with named fields. Every case with fields is a heap object.
-Its fields are mutable; there is no per-field mutation annotation.
+Its fields have declared types. A program’s data mode applies to the whole record.
 
 **A record is an enum of one case named after it.** `record` is a macro of
 `(snail core base)` that writes exactly that, so the declaration above is
@@ -196,8 +195,9 @@ Function arguments remain positional; `new` does not add keyword arguments
 to `Fn` or change its calling convention.
 
 Read a record's fields by path: `(● segment from x)`. Each step follows an
-ordinary object reference. Reads are pure. `(set! (● segment from x) 3)`
-writes the resolved slot, evaluating the receiver and incoming value once.
+ordinary object reference. Field reads are pure. In a legacy program
+`(set! (● segment from x) 3)` writes the resolved slot, evaluating the
+receiver and incoming value once.
 A record `Name` also has pure `Name-field-set` operations, which
 produce shallow replacement records. There are no field getters or setter
 functions, field typeclasses, computed property overloads,

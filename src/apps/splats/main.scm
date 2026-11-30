@@ -58,6 +58,8 @@
  (snail shell graphics fly)
  (apps splats rings))
 
+(legacy-mutation)
+
 ;; ---- The view ----
 
 ;; What is drawn: the one splats on the device; the seconds the rings

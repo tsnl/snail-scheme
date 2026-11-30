@@ -3,6 +3,8 @@
  (snail core io)
  (sample settings))
 
+(legacy-mutation)
+
 (record Counter
   ((value I64)))
 

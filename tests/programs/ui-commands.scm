@@ -5,6 +5,8 @@
  (snail shell dom)
  (snail shell ui))
 
+(legacy-mutation)
+
 ;; Commands reaching the view's nodes by id, over the document in memory.
 ;; The interface starts with a message whose command answers at once.
 ;; Indenting inserts two spaces at the start of the field, as typing would,

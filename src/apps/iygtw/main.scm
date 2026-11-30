@@ -23,6 +23,8 @@
  (apps iygtw soil)
  (apps iygtw hud))
 
+(legacy-mutation)
+
 ;; ---- Input and fixed ticks ----
 
 (record Controls

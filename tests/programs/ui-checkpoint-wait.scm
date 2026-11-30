@@ -5,6 +5,8 @@
  (snail shell dom)
  (snail shell ui))
 
+(legacy-mutation)
+
 ;; A checkpoint may suspend, as a storage write does. A command still
 ;; running finishes meanwhile, and its answer reaches the model before the
 ;; document closes.

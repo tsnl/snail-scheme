@@ -5,6 +5,8 @@
  (snail core io)
  (snail shell graphics gltf))
 
+(legacy-mutation)
+
 (define (described (mesh Mesh)) (→ String)
   (let* ((d (shape-data mesh 64 0)) (p (● d primitive)))
     (match (● p indices)

@@ -10,6 +10,8 @@
  (apps last-mile gps)
  (apps last-mile game)
  (apps last-mile district))
+
+(legacy-mutation)
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (keys (c Driver-Controls) (bits I64))
   (→ Order)

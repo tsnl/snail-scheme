@@ -8,6 +8,8 @@
  (snail shell tensor)
  (snail shell tensor lower))
 
+(legacy-mutation)
+
 (define (tensor (shape (List I64)) (xs (List F64))) (→ View)
   (constant "input" shape (Float) (values->bytes (list->array xs) (Float))))
 

@@ -72,7 +72,9 @@ every term, as the checker's last step and specialization do, writes only
 the cases that hold types. Each analysis still decides which children
 execute, bind names or start a new scope. Data fields contain a
 name and type, with no mutable/immutable flag. Every source field has one
-runtime slot.
+runtime slot. Immutable programs check their own definitions after typing and
+their concrete dependencies after specialization. This check sees through
+a higher-order call and precedes the backend’s private reuse writes.
 
 For a workspace build, `(snail shell project build)` ("Workspaces") follows `extends`,
 checks the layers for path conflicts and supplies their `src/` directories

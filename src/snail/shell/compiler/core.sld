@@ -124,7 +124,8 @@
    Definition-value-set
    Program
    Program-items-set
-   Program-immutable-data-set
+   Program-data-mode-set
+   immutable-program?
    empty-program
    primitive-global
    program-value
@@ -211,6 +212,7 @@
             "effect"
             "handle"
             "immutable-data"
+            "legacy-mutation"
             "enum"
             "type"
             "typeclass"
@@ -961,7 +963,7 @@
        (instances (Table (List Instance)))
        (associated (Table String))
        (plain Bool)
-       (immutable-data Bool)
+       (data-mode (Option Bool))
        (items (List (Item Resolved)))
        (libraries (List (Pair String I64)))))
 
@@ -973,9 +975,13 @@
         (instances (empty-table))
         (associated (empty-table))
         (plain #t)
-        (immutable-data #f)
+        (data-mode (None))
         (items (Nil))
         (libraries (Nil))))
+
+    ;; The absence of a declaration selects immutable program data.
+    (define (immutable-program? (program Program)) (→ Bool)
+      (match (● program data-mode) ((Some immutable) immutable) ((None) #t)))
 
     (define (program-value (program Program) (name String)) (→ (Option Value))
       (table-ref (● program values) name))

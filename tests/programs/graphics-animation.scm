@@ -4,6 +4,8 @@
  (snail shell graphics pod)
  (snail shell graphics gltf))
 
+(legacy-mutation)
+
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (near (a F32) (b F32)) (→ Bool) (< (abs (- a b)) 0.0001))
 (define (model-at (fs Fs) (path String)) (→ Rigged) (! IO Suspend)

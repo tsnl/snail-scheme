@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; ANCHOR: literals
 ;; `(array item ...)` is an array of its items, each of the element type
 ;; its place gives. A table defined at the top level is built once, on its

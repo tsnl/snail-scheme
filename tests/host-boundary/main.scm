@@ -2,6 +2,8 @@
  (snail core base)
  (boundary value))
 
+(legacy-mutation)
+
 (extern note-text "snail.test" "text" (Fn String → I32 ! IO))
 (extern note-bytes "snail.test" "bytes" (Fn I32 Bytes → I32 ! IO))
 (extern receive-managed "snail.test" "managed" (Fn → (Result Payload String) ! IO))

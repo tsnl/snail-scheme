@@ -26,7 +26,11 @@
        make-channel
        send
        expect-item
+       stream-next
+       unfold-iterator
+       iterator->stream
        Sender)
+ (rename (only (snail runtime channel) Stream) (Stream Item-Stream))
  (snail shell process))
 
 ;; ---- Commands ----
@@ -393,19 +397,21 @@
 
 ;; ---- The run ----
 
-;; The cases not yet taken, and how many passed.
-(record Work
-  ((cases (List (Fn → Bool ! IO Suspend)))
-   (passed I64)))
+(type Test-Case (Fn → Bool ! IO Suspend))
 
-;; Each case in turn until none is left, then a word to `done`.
-(define (work! (work Work) (done (Sender Unit))) (→ Unit) (! IO Suspend)
-  (match (● work cases)
-    ((Nil) (ok-or-panic (send done (unit))))
-    ((Cons next rest)
-     (set! (● work cases) rest)
-     (when (next) (set! (● work passed) (+ (● work passed) 1)))
-     (work! work done))))
+;; Each pull takes the next case. A worker reports its own total when
+;; the shared stream ends, even when it started after the last case ran.
+(define (worker (cases (Item-Stream Test-Case)) (done (Sender I64))) (→ Unit) (! IO Suspend)
+  (let work ((passed 0))
+    (match (stream-next cases)
+      ((None) (ok-or-panic (send done passed)))
+      ((Some run) (work (if (run) (+ passed 1) passed))))))
+
+(define (case-stream (cases (List Test-Case))) (→ (Item-Stream Test-Case)) (! IO)
+  (iterator->stream
+   (unfold-iterator cases
+                    (lambda (items)
+                      (match items ((Nil) (None)) ((Cons run rest) (Some (Pair run rest))))))))
 
 ;; What the suite's builds publish, removed so that no run adds to the
 ;; last, but for the runner's own build.
@@ -437,15 +443,15 @@
   (let* ((cases (append (concatenate (map (lambda (directory) (programs suite directory selected))
                                           (list "examples" "tests/programs" "tests/siegework")))
                         (if (null? selected) (checks suite) (Nil))))
-         (work (new Work (cases cases) (passed 0)))
-         (done (ann (make-channel) (Channel Unit)))
-         (jobs 8))
-    (for-each (lambda (job) (dispatch (lambda () (work! work (channel-sender done))))) (iota jobs))
-    (for-each (lambda (job) (expect-item (channel-stream done))) (iota jobs))
-    (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
+         (work (case-stream cases))
+         (done (ann (make-channel) (Channel I64)))
+         (jobs (iota 8)))
+    (for-each (lambda (_) (dispatch (lambda () (worker work (channel-sender done))))) jobs)
+    (let* ((passed (fold-left (lambda (total _) (+ total (expect-item (channel-stream done))))
+                              0 jobs))
+           (summary (string-append (repr passed) "/" (repr (length cases)) " passed")))
       (report! suite summary)
-      (unless (= (● work passed) (length cases))
-        (panic summary)))))
+      (unless (= passed (length cases)) (panic summary)))))
 
 (define (main (arguments Arguments) (fs Fs) (processes Host-Processes) (out Standard-Output))
   (→ (Result Unit Io-Error)) (! IO Suspend)

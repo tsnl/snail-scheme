@@ -6,6 +6,8 @@
  (snail shell game rigid-body)
  (snail shell game chassis))
 
+(legacy-mutation)
+
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define sedan
   (→ Car-Dimensions)

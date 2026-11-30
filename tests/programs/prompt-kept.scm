@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; What keeps a result keeps none of a call that suspended: a top-level
 ;; value's initializer runs again on the next read.
 (define failing (→ (Prompt String Never)) (make-prompt))

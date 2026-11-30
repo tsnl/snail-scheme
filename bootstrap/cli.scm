@@ -42,6 +42,8 @@
        Loc)
  (snail shell process))
 
+(legacy-mutation)
+
 ;; ---- Requests ----
 
 ;; What a build or run names: a script, with --target.

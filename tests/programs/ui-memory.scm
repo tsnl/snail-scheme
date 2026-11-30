@@ -5,6 +5,8 @@
  (snail shell dom)
  (snail shell ui))
 
+(legacy-mutation)
+
 ;; A list an interface keeps, run over the document in memory with a
 ;; script of events: typing into a field and adding what was typed, which
 ;; also starts a command that answers once it has yielded and wakes the

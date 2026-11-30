@@ -121,17 +121,15 @@ separating the result. Named functions use typed parameter pairs and
 inline result, generic and constraint clauses. Definitions continue to use
 `define`.
 
-Direct field selection is `(● receiver label ...)`: each nominal record type
-supplies its stored fields, and paths follow heap references.
-`(set! (● receiver label ...) value)` writes the path's final field; `set!`
-is a form, so it takes a field path where it is written and is not a
-value to pass.
-Every field is mutable. Computed getters are ordinary functions.
+Direct field selection uses `(● receiver label ...)`. A record's
+`Name-field-set` returns an updated value. Programs using
+`(legacy-mutation)` can assign the last field in a path with
+`(set! (● receiver label ...) value)`. Computed getters are ordinary functions.
 
-Direct-style [suspension](suspension.md) remains available: the compiler
-turns the remaining computation into a one-shot callable. No type marks a
-call that may suspend, and `!` retains its mutation convention. Dot
-notation need not expose a runtime offset.
+Direct-style suspension uses a one-shot callable for the remaining
+computation. A function's effect row includes `Suspend` when it can wait
+on the scheduler. A declared control operation has its own effect label.
+[Suspension and handlers](suspension.md).
 
 Evaluate candidates by rewriting complete examples: the tour's counter,
 a nested update in an application, a higher-order collection operation,

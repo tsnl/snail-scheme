@@ -27,6 +27,51 @@
 
 (define (bytes) (→ (Array U8)) (serialize (tree)))
 
+(define (check-old-wire) (→ Unit)
+  ;; The previous stateful writer produced these exact bytes for tree.
+  (let ((old #u8(212 169
+                     177
+                     151
+                     8
+                     212
+                     169
+                     177
+                     151
+                     8
+                     234
+                     189
+                     221
+                     252
+                     7
+                     2
+                     234
+                     189
+                     221
+                     252
+                     7
+                     4
+                     212
+                     169
+                     177
+                     151
+                     8
+                     234
+                     189
+                     221
+                     252
+                     7
+                     6
+                     234
+                     189
+                     221
+                     252
+                     7)))
+    (unless (and (= (tree-sum (ann (deserialize old) (Tree I64))) 6)
+                 (and (= (array-length old) (array-length (bytes)))
+                      (every? (lambda (p) (= (● p first) (● p second)))
+                              (zip (array->list old) (array->list (bytes))))))
+      (panic "the wire representation of a saved tree changed"))))
+
 (define (shapes)
   (→ (List Shape))
   (list (Circle (new Point (x 1) (y 2)) 0.5)
@@ -35,6 +80,7 @@
 (define (copy) (→ (List Shape)) (! Suspend) (ann (deserialize (serialize (shapes))) (List Shape)))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
+  (check-old-wire)
   (result-let* ((_ (write out (array-length (bytes))))
                 (_ (newline out))
                 (_ (write out (tree-sum (ann (deserialize (bytes)) (Tree I64)))))

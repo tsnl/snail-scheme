@@ -2680,20 +2680,14 @@
     ;; Zeros, with each element of `g` at its address under `accessor`.
     (define (placed (ports (Table (Array F64))) (g View) (accessor Accessor) (count I64))
       (→ (Array F64))
-      (let ((out (make-array count 0.0)))
-        (for-each (lambda (i)
-                    (let ((index (unflatten i (shape-of g))))
-                      (array-set! out
-                                  (fold-left + (● accessor offset)
-                                             (map
-                                              (lambda (pair)
-                                                (* (● pair first)
-                                                   (● pair second)))
-                                              (zip index
-                                                   (● accessor pitch))))
-                                  (element ports g index))))
-                  (iota (element-count g)))
-        out))
+      (let ((size (element-count g)) (shape (shape-of g)))
+        (let place ((i 0) (out (make-array count 0.0)))
+          (if (= i size) out
+              (let* ((index (unflatten i shape))
+                     (at (fold-left (lambda (address pair)
+                                      (+ address (* (● pair first) (● pair second))))
+                                    (● accessor offset) (zip index (● accessor pitch)))))
+                (place (+ i 1) (array-set out at (element ports g index))))))))
 
     (define (expt-i (base I64) (power I64)) (→ I64)
       (if (= power 0) 1 (* base (expt-i base (- power 1)))))

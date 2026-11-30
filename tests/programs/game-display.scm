@@ -4,6 +4,8 @@
  (snail shell page)
  (snail shell app))
 
+(legacy-mutation)
+
 (record Device
   ((now I64)
    (divisor I32)

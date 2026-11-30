@@ -17,6 +17,8 @@
  (only (snail shell page) Host-Events report-ready)
  (only (snail core io) Host-Clock Standard-Output Io-Error))
 
+(legacy-mutation)
+
 (define (main (gpu Host-Gpu)
               (fetch Page-Fetch)
               (resources Host-Resources)

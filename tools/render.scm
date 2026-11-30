@@ -13,6 +13,8 @@
  (prefix (snail shell graphics renderer) api:)
  (only (snail shell graphics fly) fly-over fly-camera))
 
+(legacy-mutation)
+
 (define (setting (args Arguments) (key String) (fallback String)) (→ String)
   (let* ((prefix (string-append key "=")) (n (string-length prefix)))
     (match (find (lambda (s) (and (>= (string-length s) n) (= prefix (substring s 0 n))))

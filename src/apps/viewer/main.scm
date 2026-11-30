@@ -31,6 +31,8 @@
  (only (snail shell game rigid-body) V3 v3)
  (snail shell graphics fly))
 
+(legacy-mutation)
+
 
 (define (parameter (address String) (name String)) (→ (Option String))
   (let ((page (match (string-index address #\#)

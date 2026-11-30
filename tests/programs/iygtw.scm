@@ -9,6 +9,8 @@
  (apps iygtw rider)
  (apps iygtw ride))
 
+(legacy-mutation)
+
 (define (check (ok Bool) (why String)) (→ Unit) (unless ok (panic why)))
 (define (ticks (v Valley) (s Ride) (n I64) (turn F64) (pedal Bool) (back Bool) (brake Bool))
   (→ Ride)

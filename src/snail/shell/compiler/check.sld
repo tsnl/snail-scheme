@@ -1484,7 +1484,7 @@
                           (then (solve-wanted)) (then (solve-inclusions)))
                       (let ((typed (zonk-expr (solution ck) checked)))
                         (fail-if-found (dropped-results (Nil) typed))
-                        (when (and (● program immutable-data) (string-prefix? "main:" name))
+                        (when (and (immutable-program? program) (string-prefix? "main:" name))
                           (check-data-writes program name typed))
                         typed))))
         ((None) (panic (string-append "internal error: no scheme for " name)))))

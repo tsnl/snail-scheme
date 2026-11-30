@@ -18,6 +18,8 @@
  (only (snail shell page) Host-Events Host-Storage)
  (only (snail core io) Host-Clock))
 
+(legacy-mutation)
+
 (define (main (fetch Page-Fetch)
               (picker Page-File-Picker)
               (gpu Host-Gpu)

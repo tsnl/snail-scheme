@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; Structs are shared heap objects. Every field is mutable; writes perform
 ;; mut, while reads are pure. A nested path reaches the child object itself.
 ;; The book includes the example between ANCHOR and ANCHOR_END.

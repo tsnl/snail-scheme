@@ -8,6 +8,8 @@
  (apps last-mile assets)
  (apps last-mile game))
 
+(legacy-mutation)
+
 (define (sample (g Area) (r Roads) (clock Host-Clock)) (→ I64) (! IO)
   (let ((w (new-world)) (c (neutral-driver)) (now (lambda () (monotonic-nanoseconds clock))))
     (populate! g r w)

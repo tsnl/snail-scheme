@@ -3,6 +3,7 @@
                    (snail core base)
                    (snail shell syntax)
                    (snail shell graphics forward bake))
+                  (legacy-mutation)
                   (let* ((names (list "morning"
                                       "high-sun"
                                       "golden-hour"

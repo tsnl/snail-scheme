@@ -21,6 +21,8 @@
 
  )
 
+(legacy-mutation)
+
 ;; ---- The furnace ----
 
 (define side (→ I32) 192)

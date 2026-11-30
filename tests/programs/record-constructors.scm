@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 ;; ANCHOR: constructors
 ;; A record is an enum of one case named after it, so its name is its
 ;; constructor's: applied by position, built by label, or passed as the

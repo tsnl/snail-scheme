@@ -10,6 +10,8 @@
  (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
+(legacy-mutation)
+
 (define (shape (r (api:Renderer Recorded-Gpu)) (name String) (s Mesh))
   (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
   (api:create-gltf-mesh! r name (shape-gltf s (list default-material) 0) (lambda (_) (Nil)) (None)))

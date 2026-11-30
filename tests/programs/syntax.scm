@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (define-syntax my-or
   (syntax-rules ()
     ((_) #f)

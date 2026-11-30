@@ -9,6 +9,8 @@
  (only (snail shell graphics forward) camera-3d Parallel Neutral furnace-bytes)
  (prefix (snail shell graphics renderer) api:))
 
+(legacy-mutation)
+
 (define (dangling (gpu Recorded-Gpu) (out Standard-Output))
   (→ (Result Unit Io-Error))
   (! IO Suspend)

@@ -3,6 +3,8 @@
  (snail core io)
  (snail shell dom))
 
+(legacy-mutation)
+
 ;; The document in memory, driven through the `dom` effect: building a
 ;; tree, moving a node within it, replacing an element's text, typed
 ;; properties read back, listeners made and dropped, and removing a

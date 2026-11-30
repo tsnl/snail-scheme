@@ -2,6 +2,8 @@
  (snail core base)
  (snail core io))
 
+(legacy-mutation)
+
 (record Holder
   ((prompt (Prompt I64 I64))))
 

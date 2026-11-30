@@ -6,6 +6,8 @@
  (snail shell graphics pod)
  (snail shell graphics splat))
 
+(legacy-mutation)
+
 ;; ---- Files ----
 
 (define (header-bytes (lines (List String))) (→ Bytes)
