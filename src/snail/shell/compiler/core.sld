@@ -88,9 +88,13 @@
    record-case
    Class
    Class-methods-set
+   Associated
+   applied-associated
+   normalize
    match-types
    Instance
    Instance-methods-set
+   Instance-associated-set
    Import
    Value
    Defined
@@ -642,7 +646,8 @@
     (record Class
       ((name String)
        (params (List String))
-       (methods (List String))))
+       (methods (List String))
+       (associated (List String))))
 
     ;; One-way matching of an instance head; only its own variables bind.
 
@@ -681,14 +686,86 @@
            (_ (None))))
         (_ (None))))
 
-    ;; Each method maps to the top-level definition that implements it.
+    ;; Each method maps to the top-level definition that implements it,
+    ;; and each of the class's associated types to the type it is here.
     (record Instance
       ((name String)
        (class String)
        (vars (List String))
        (types (List Type))
        (requires (List Constraint))
-       (methods (List (Pair String String)))))
+       (methods (List (Pair String String)))
+       (associated (List Associated))))
+
+    ;; What an instance makes of one associated type: a type over the
+    ;; instance's variables and the associated type's own parameters.
+    (record Associated
+      ((name String)
+       (params (List String))
+       (type Type)))
+
+    ;; ---- Associated types ----
+
+    ;; An associated type is a function of types that each instance of its
+    ;; class defines: applied to the class's parameters, and then any of
+    ;; its own, it is the type the instance those choose gives it. It is
+    ;; written and kept as an application of its name, `(Listener-Of T)`,
+    ;; a `T-Con` like any other, which is equal only to itself until its
+    ;; arguments choose an instance. So nothing that compares, substitutes
+    ;; or names types treats one specially; the checker asks what one is
+    ;; where a type's head matters, and specialization where its arguments
+    ;; become concrete.
+
+    ;; The instance's type for `name` applied to `args`, when its head
+    ;; matches the class's share of them.
+
+    (define (instance-associated (instance Instance) (name String) (args (List Type)))
+      (→ (Option Type))
+      (let ((count (length (● instance types))))
+        (match (find (lambda (associated) (= (● associated name) name)) (● instance associated))
+          ((None) (None))
+          ((Some associated)
+           (match (match-types (● instance vars) (● instance types) (take args count) (Nil))
+             ((None) (None))
+             ((Some bindings)
+              (Some (substitute (append (zip (● associated params) (list-drop args count))
+                                        bindings)
+                                (● associated type)))))))))
+
+    ;; What `(name arg ...)` is, when `name` is an associated type and an
+    ;; instance of its class matches. Instances do not overlap, so the first
+    ;; that matches is the only one.
+
+    (define (applied-associated (program Program) (name String) (args (List Type)))
+      (→ (Option Type))
+      (match (table-ref (● program associated) name)
+        ((None) (None))
+        ((Some class)
+         (let try ((instances (class-instances program class)))
+           (match instances
+             ((Nil) (None))
+             ((Cons instance rest)
+              (match (instance-associated instance name args)
+                ((Some type) (Some type))
+                ((None) (try rest)))))))))
+
+    ;; A type with each associated type its arguments decide replaced by
+    ;; what it is. A program without associated types is left as it is.
+
+    (define (normalize (program Program) (type Type)) (→ Type)
+      (if (● program plain) type (normalized program type)))
+
+    (define (normalized (program Program) (type Type)) (→ Type)
+      (match type
+        ((T-Con name args)
+         (let ((args (map (lambda (arg) (normalized program arg)) args)))
+           (match (applied-associated program name args)
+             ((Some reduced) (normalized program reduced))
+             ((None) (T-Con name args)))))
+        ((T-Fun params result)
+         (T-Fun (map (lambda (param) (normalized program param)) params)
+                (normalized program result)))
+        (_ type)))
 
     (record Import
       ((module String)
@@ -804,6 +881,8 @@
        (types (Table Data-Type))
        (classes (Table Class))
        (instances (Table (List Instance)))
+       (associated (Table String))
+       (plain Bool)
        (items (List (Item Resolved)))
        (libraries (List (Pair String I64)))))
 
@@ -813,6 +892,8 @@
         (types (empty-table))
         (classes (empty-table))
         (instances (empty-table))
+        (associated (empty-table))
+        (plain #t)
         (items (Nil))
         (libraries (Nil))))
 
@@ -868,8 +949,20 @@
     (define (program-with-type (program Program) (data Data-Type)) (→ Program)
       (Program-types-set program (table-set (● program types) (● data name) data)))
 
+    ;; A class's associated types are found by name, each with its class.
+
     (define (program-with-class (program Program) (class Class)) (→ Program)
-      (Program-classes-set program (table-set (● program classes) (● class name) class)))
+      (let ((program (Program-classes-set program
+                                          (table-set (● program classes) (● class name) class))))
+        (if (null? (● class associated))
+            program
+            (Program-plain-set
+             (Program-associated-set program
+                                     (fold-left (lambda (found name)
+                                                  (table-set found name (● class name)))
+                                                (● program associated)
+                                                (● class associated)))
+             #f))))
 
     (define (program-with-instance (program Program) (instance Instance)) (→ Program)
       (let ((class (● instance class)))

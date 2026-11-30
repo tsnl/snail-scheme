@@ -140,6 +140,18 @@ definition's users need only its stated type, so one that fails stops
 nothing else, and one compile reports each definition's error. Nothing is
 generalized: a generic definition states its quantifiers and requirements.
 
+An [associated type](types.md#associated-types) is kept as an application
+of its name, `(Item-Of T)`, a type constructor like any other, so nothing
+that compares, substitutes or names types treats one specially
+(`core.sld`, "Associated types"). The checker asks what one is where a
+type's head matters: once its arguments choose an instance, it is that
+instance's type for it. Over a definition's own type variables it stays
+what it is written as, equal only to itself. Where a metavariable stands
+in its arguments, an equation it is in waits until the metavariable is
+solved, as a field selection waits for its receiver, and is an error if
+it never is. Specialization replaces each with its instance's type as it
+makes a copy, whose types are concrete, so no later pass sees one.
+
 A function's type has no row: types unify, and nothing is subsumed. What
 a function may reach of the host is in its parameters, and the checker
 tracks nothing about what a call does.

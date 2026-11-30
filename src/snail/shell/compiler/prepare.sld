@@ -116,7 +116,8 @@
     ;; and requirements while it is copied.
     (record Instantiation
       ((vars Substitution)
-       (evidence (List Evidence))))
+       (evidence (List Evidence))
+       (program Program)))
 
     (define (specialization-program (state State)) (→ Program)
       (● (● (● state input) typed) program))
@@ -164,7 +165,8 @@
 
     (define (instantiation (state State) (recipe Recipe)) (→ Instantiation)
       (new Instantiation (vars (zip (● (scheme-of state (● recipe source)) vars) (● recipe types)))
-           (evidence (● recipe evidence))))
+           (evidence (● recipe evidence))
+           (program (specialization-program state))))
 
     ;; Copies are made one at a time from the worklist. A copy reserves the
     ;; names it calls; it never copies them itself, so each recipe is made
@@ -186,8 +188,11 @@
     ;; A copy is of ground types: its definition's, with the copy's types
     ;; for its variables.
 
+    ;; A copy's types are concrete, so each associated type in them is what
+    ;; its instance says (core.sld, "Associated types").
+
     (define (ground (inst Instantiation) (type Type)) (→ Type)
-      (substitute (● inst vars) type))
+      (normalize (● inst program) (substitute (● inst vars) type)))
 
     ;; A specialization's name keys its types, as `type-key` does.
 

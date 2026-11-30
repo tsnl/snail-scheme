@@ -48,8 +48,9 @@ because they would cost more than they give the programs `snail-scheme` runs tod
   top-level name, so nothing is generalized and definitions are checked in
   no particular order. A local lambda either takes that whole header or
   annotates nothing and is inferred.
-- Classes have no superclasses, no associated types, and no
-  higher-kinded parameters.
+- Classes have no superclasses and no higher-kinded parameters. A type
+  that depends on the instance is an [associated
+  type](types.md#associated-types), which may take parameters of its own.
 - Wire TypeIds are 32 bits, and a value on the wire is written as its
   case's TypeId, then its fields. A value in memory carries no TypeId.
 

@@ -30,7 +30,9 @@
        (counter I64)
        (solution Solution)
        (wanted (List Wanted))
-       (waiting (List Projection))))
+       (waiting (List Projection))
+       (postponed (List (Pair Type Type)))
+       (origin Loc)))
 
     ;; A sub-check that ran under its own scope, resumed in the caller's:
     ;; everything it learned stays, every scoped field is the caller's again.
@@ -45,7 +47,9 @@
            (counter (● inner counter))
            (solution (● inner solution))
            (wanted (● inner wanted))
-           (waiting (● inner waiting))))
+           (waiting (● inner waiting))
+           (postponed (● inner postponed))
+           (origin (● outer origin))))
 
     ;; What checking has learned: each metavariable's identity to the type it
     ;; stands for, each evidence hole's to its evidence, and each field
@@ -161,20 +165,81 @@
       (→ T) (∀ (T))
       (compile-error loc
                      (string-append "type mismatch: expected "
-                                    (type->string (resolve-type (solution ck) expected))
+                                    (type->string (known-type ck expected))
                                     ", found "
-                                    (type->string (resolve-type (solution ck) actual)))))
+                                    (type->string (known-type ck actual)))))
+
+    ;; A type as far as it is known, for a person: its metavariables
+    ;; solved and its associated types decided.
+
+    (define (known-type (ck Checker) (type Type)) (→ Type)
+      (normalize (● ck program) (resolve-type (solution ck) type)))
 
     ;; Unification both answers and learns, so it hands back both. A failed
     ;; attempt may still have bound metavariables along the way; the caller
     ;; reports the mismatch and goes no further, so nothing reads them.
 
     (define (unify? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
-      (let ((a (prune (solution ck) a)) (b (prune (solution ck) b)))
+      (let ((a (head ck a)) (b (head ck b)))
         (cond ((same-meta? a b) (Pair #t ck))
               ((meta? a) (bind? ck a b))
               ((meta? b) (bind? ck b a))
+              ((postpone? ck a b)
+               (Pair #t (Checker-postponed-set ck (Cons (Pair a b) (● ck postponed)))))
               (else (unify-structure? ck a b)))))
+
+    ;; ---- Associated types ----
+
+    ;; The head of a type as far as it is known: what a metavariable
+    ;; stands for, and what an associated type is once its arguments choose
+    ;; an instance (core.sld, "Associated types").
+
+    (define (head (ck Checker) (type Type)) (→ Type)
+      (let ((type (prune (solution ck) type)))
+        (match type
+          ((T-Con name args)
+           (if (associated? ck name)
+               (match (applied-associated (● ck program)
+                                          name
+                                          (map (lambda (arg) (resolve-type (solution ck) arg))
+                                               args))
+                 ((Some reduced) (head ck reduced))
+                 ((None) type))
+               type))
+          (_ type))))
+
+    (define (associated? (ck Checker) (name String)) (→ Bool)
+      (and (not (● (● ck program) plain)) (table-contains? (● (● ck program) associated) name)))
+
+    ;; An associated type no instance decides yet, because a metavariable
+    ;; stands where one would choose it. Over a function's own type
+    ;; variables it is a type of its own, compared like any other.
+
+    (define (undecided? (ck Checker) (type Type)) (→ Bool)
+      (match type
+        ((T-Con name args)
+         (and (associated? ck name) (any? (lambda (arg) (has-meta? (solution ck) arg)) args)))
+        (_ #f)))
+
+    ;; An equation with an undecided side waits, unless both sides are
+    ;; already the same type: what its metavariables turn out to be decides
+    ;; it (improve-types).
+
+    (define (postpone? (ck Checker) (a Type) (b Type)) (→ Bool)
+      (and (or (undecided? ck a) (undecided? ck b))
+           (not (type=? (resolve-type (solution ck) a) (resolve-type (solution ck) b)))))
+
+    (define (retry-equation (ck Checker) (equation (Pair Type Type))) (→ Checker)
+      (unify ck (● equation first) (● equation second) (● ck origin)))
+
+    (define (unresolved-equation (ck Checker) (equation (Pair Type Type))) (→ Unit)
+      (let ((undecided (if (undecided? ck (● equation first))
+                           (● equation first)
+                           (● equation second))))
+        (compile-error (● ck origin)
+                       (string-append "cannot decide "
+                                      (type->string (resolve-type (solution ck) undecided))
+                                      ": nothing says which instance its arguments choose"))))
 
     (define (unify-all? (ck Checker) (as (List Type)) (bs (List Type))) (→ (Pair Bool Checker))
       (if (= (length as) (length bs))
@@ -384,7 +449,7 @@
 
     (define (check-value (ck Checker) (expr Resolved) (type Type))
       (→ (Pair Expr Checker))
-      (match (Pair (● expr term) (prune (solution ck) type))
+      (match (Pair (● expr term) (head ck type))
         ((Pair (R-New callee fields) _)
          (infer-new ck callee fields (● expr loc) (Some type)))
         ((Pair (R-App callee args) _)
@@ -508,9 +573,9 @@
 
     (define (result-context (ck Checker) (callee Expr) (expected (Option Type)) (loc Loc))
       (→ Checker)
-      (match (Pair (prune (solution ck) (● callee type)) expected)
+      (match (Pair (head ck (● callee type)) expected)
         ((Pair (T-Fun _ (T-Con result args)) (Some type))
-         (match (prune (solution ck) type)
+         (match (head ck type)
            ((T-Con target _) (if (= target result)
                                  (unify ck type (T-Con result args) loc) ck))
            (_ ck)))
@@ -518,7 +583,7 @@
 
     (define (infer-arguments (ck Checker) (callee Expr) (args (List Resolved)))
       (→ (Pair (List Expr) Checker))
-      (match (prune (solution ck) (● callee type))
+      (match (head ck (● callee type))
         ((T-Fun params _)
          (if (= (length params) (length args))
              (each ck (lambda (ck pair) (check-result ck (● pair second) (● pair first)))
@@ -535,7 +600,7 @@
                         (result Type)
                         (loc Loc))
       (→ Checker)
-      (match (prune (solution ck) callee-type)
+      (match (head ck callee-type)
         ((T-Fun params callee-result)
          (unless (= (length params) (length args))
            (compile-error loc
@@ -622,7 +687,7 @@
     ;; which has no value to reach it with.
 
     (define (check-empty-match (ck Checker) (type Type) (loc Loc)) (→ Unit)
-      (unless (match (resolve-type (solution ck) type)
+      (unless (match (head ck type)
                 ((T-Con name _)
                  (match (table-ref (● (● ck program) types) name)
                    ((Some data) (null? (● data cases)))
@@ -884,10 +949,10 @@
     ;; Each label selects one stored field of the current nominal object.
     (define (resolve-projection (ck Checker) (record Expr) (label String) (loc Loc))
       (→ (Option Slot))
-      (let ((owner (resolve-type (solution ck) (● record type))))
+      (let ((owner (resolve-type (solution ck) (head ck (● record type)))))
         (match owner
           ((T-Var _) (None))
-          ((T-Con _ _) (projection-slot ck owner label loc))
+          ((T-Con _ _) (if (undecided? ck owner) (None) (projection-slot ck owner label loc)))
           (_ (compile-error loc (string-append "field " label
                                                " requires a known record type, found "
                                                (type->string owner)))))))
@@ -932,6 +997,8 @@
                        (then (default-literals wanted #f))
                        (then (improve-types)))
                    (for-each unresolved-field (reverse (● ck waiting)))
+                   (for-each (lambda (equation) (unresolved-equation ck equation))
+                             (reverse (● ck postponed)))
                    (for-each (lambda (want)
                                (match want
                                  ((Want-Literal value type loc) (check-literal ck value type loc))
@@ -952,7 +1019,7 @@
     (define (default-literal (ck Checker) (want Wanted) (float? Bool)) (→ Checker)
       (match want
         ((Want-Literal value type loc)
-         (if (and (float-literal? value float?) (meta? (prune (solution ck) type)))
+         (if (and (float-literal? value float?) (meta? (head ck type)))
              (unify ck (T-Con (if float? "F64" "I64") (Nil)) type loc)
              ck))
         (_ ck)))
@@ -963,7 +1030,7 @@
         (_ (not float?))))
 
     (define (check-literal (ck Checker) (value Datum) (type Type) (loc Loc)) (→ Unit)
-      (match (prune (solution ck) type)
+      (match (head ck type)
         ((T-Con name (Nil))
          (unless (literal-fits? value name)
            (compile-error loc
@@ -1015,9 +1082,13 @@
     ;; waiting ones are retried, oldest first, until a round solves none.
 
     (define (improve-types (ck Checker)) (→ Checker)
-      (let* ((waiting (● ck waiting))
-             (ck (fold-left improve-projection (Checker-waiting-set ck (Nil)) (reverse waiting))))
-        (if (= (length (● ck waiting)) (length waiting)) ck (improve-types ck))))
+      (let* ((waiting (● ck waiting)) (postponed (● ck postponed))
+             (ck (fold-left improve-projection (Checker-waiting-set ck (Nil)) (reverse waiting)))
+             (ck (fold-left retry-equation (Checker-postponed-set ck (Nil)) (reverse postponed))))
+        (if (and (= (length (● ck waiting)) (length waiting))
+                 (= (length (● ck postponed)) (length postponed)))
+            ck
+            (improve-types ck))))
 
     ;; Evidence from the enclosing definition's requirements, or from the
     ;; unique instance whose head matches. None while the types are ambiguous.
@@ -1025,7 +1096,9 @@
     (define (find-evidence (ck Checker) (constraint Constraint) (givens (List Constraint))
                            (loc Loc))
       (→ (Option (Pair Evidence Checker)))
-      (let ((types (map (lambda (type) (resolve-type (solution ck) type)) (● constraint types))))
+      (let ((types (map (lambda (type)
+                          (normalize (● ck program) (resolve-type (solution ck) type)))
+                        (● constraint types))))
         (if (any? (lambda (type) (has-meta? (solution ck) type)) types) (None)
             (match (given-evidence (● constraint class) types givens)
               ((Some evidence) (Some (Pair evidence ck)))
@@ -1215,7 +1288,7 @@
     (define (check-definition (program Program) (name String) (value Resolved)) (→ Expr)
       (match (global-scheme program name)
         ((Some scheme)
-         (let ((ck (with-givens (new-checker program) scheme)))
+         (let ((ck (Checker-origin-set (with-givens (new-checker program) scheme) (● value loc))))
            (threading ck ((then (want-closed-requirements scheme (● value loc)))
                           (checked (check-result value (● scheme type)))
                           (then (solve-wanted)))
@@ -1232,7 +1305,9 @@
            (counter 0)
            (solution empty-solution)
            (wanted (Nil))
-           (waiting (Nil))))
+           (waiting (Nil))
+           (postponed (Nil))
+           (origin (new Loc (file "") (line 0) (column 0)))))
 
     ;; A generic definition is given its own requirements; one that
     ;; quantifies nothing must meet them like any other obligation.
