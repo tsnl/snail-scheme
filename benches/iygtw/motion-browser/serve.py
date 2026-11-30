@@ -3,7 +3,6 @@ import argparse
 import json
 import mimetypes
 import os
-import sys
 import threading
 import time
 import traceback
@@ -51,38 +50,48 @@ def info(key, row, name):
                 basis=basis, native=row['clip_id'])
 
 class Atlas:
-    def __init__(self, bank, store):
-        self.bank, self.store = bank, store
-        self.signature = self.stamp()
-        self.db = catalog.build(bank)
-        self.options = catalog.facets(self.db)
-        self.decode = threading.Lock()
+    def __init__(self, store):
+        self.store = Path(store).resolve()
+        self.inventory, self.paths = {}, {}
+        self.signature = None
+        self.refresh()
 
-    def stamp(self):
-        return catalog.stamp(self.bank)
+    def refresh(self):
+        index = self.store/catalog.INDEX
+        try:
+            stat = index.stat()
+            signature = stat.st_ino,stat.st_mtime_ns
+        except FileNotFoundError:
+            signature = None
+        if signature != self.signature:
+            inventory = catalog.read_index(index) if signature is not None else {}
+            paths = {uid:str(motion.path_for(self.store,e)) for uid,e in inventory.items()}
+        else:
+            inventory, paths = self.inventory, self.paths
+        # Writers rename complete files into place. Ignore their temporary files.
+        published = {os.path.join(directory,name) for directory,_,files in os.walk(self.store)
+                     for name in files if name.endswith('.motion')}
+        ready = {uid:e for uid,e in inventory.items() if paths[uid] in published}
+        options = catalog.facets(ready)
+        options['inventoryCount'] = f'{sum(e.scope=="catalog" for e in inventory.values()):,}'
+        self.inventory, self.paths, self.signature = inventory, paths, signature
+        self.db, self.options = ready, options
 
     def watch(self):
         while True:
             time.sleep(90)
             try:
-                stamp = self.stamp()
-                if stamp != self.signature:
-                    db = catalog.build(self.bank)
-                    self.options, self.db, self.signature = catalog.facets(db), db, stamp
+                self.refresh()
             except Exception:
                 traceback.print_exc()
 
     def row(self, uid):
-        entry = self.db[uid]
+        entry = self.inventory[uid]
+        motion.prepared_path(self.store,entry)
         return entry.source,json.loads(entry.raw),entry.title
 
     def file(self, uid):
-        entry = self.db[uid]
-        path = motion.path_for(self.store,entry)
-        if path.is_file():
-            return path
-        with self.decode:
-            return motion.materialize(self.bank,self.store,entry)
+        return motion.prepared_path(self.store,self.inventory[uid])
 
     def motion(self, uid, page):
         return motion.packet(motion.read(self.file(uid)),page)
@@ -139,6 +148,8 @@ class Server(SimpleHTTPRequestHandler):
             self.respond(200,json.dumps(result).encode(),'application/json')
         except KeyError:
             self.send_error(404)
+        except FileNotFoundError:
+            self.respond(409,b'This motion is awaiting bulk preparation.','text/plain')
         except Exception as error:
             traceback.print_exc()
             self.respond(422,str(error).encode(),'text/plain')
@@ -146,17 +157,16 @@ class Server(SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dataset',type=Path,default=Path('/mnt/Data/Datasets/iygtw'))
-    parser.add_argument('--recipes',type=Path,default=Path(__file__).resolve().parents[1]/'motion-bank')
+    parser.add_argument('--recipes',help=argparse.SUPPRESS)  # Accepted by older launch scripts.
     parser.add_argument('--store',type=Path,help='Normalized clips (default: DATASET/normalized-v1)')
     parser.add_argument('--static',type=Path,required=True)
     parser.add_argument('--port',type=int,default=8796)
     args = parser.parse_args()
-    if not (args.static/'index.html').is_file() or not (args.recipes/'sprong-label.py').is_file():
-        parser.error('Supply the built browser directory and motion-bank recipe directory')
-    sys.path.extend([str(args.recipes.resolve()),str(args.recipes.resolve().parent)])
+    if not (args.static/'index.html').is_file():
+        parser.error('Supply the built browser directory')
     server = ThreadingHTTPServer(('127.0.0.1',args.port),Server)
     server.static = args.static.absolute()
-    server.atlas = Atlas(args.dataset.resolve()/'motion-bank',args.store or args.dataset.resolve()/'normalized-v1')
+    server.atlas = Atlas(args.store or args.dataset.resolve()/'normalized-v1')
     threading.Thread(target=server.atlas.watch,daemon=True).start()
     print(f'Listening on http://127.0.0.1:{args.port}/',flush=True)
     server.serve_forever()

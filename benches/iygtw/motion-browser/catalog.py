@@ -1,7 +1,12 @@
-"""Read local curation inventories. Native files are decoded only when a clip is opened."""
+"""Read the local curation inventories shared by the bulk converter and Atlas."""
 import csv
 import hashlib
 import json
+import mmap
+import os
+import struct
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 import amass_sources
@@ -38,6 +43,7 @@ SOURCES = {
 FEATURED = ['sprong/k704949_00', 'cmu/cmu/16_03', 'impact/S0_NI/PH0_1/PH0_1', 'cmu/cmu/140_04',
             'sprong/k404776_00', 'cmu/cmu/82_15', 'style/Neutral_FW', 'sprong/k010318_15']
 PAGE = 8
+INDEX = 'clips.rows'
 
 def rows(path):
     with path.open() as stream:
@@ -107,6 +113,70 @@ class Entry(NamedTuple):
     whole_release: bool
 
 
+def ranked(entries):
+    return {e.uid:e for e in sorted(entries,key=lambda e:(e.rank,e.uid))}
+
+
+def write_index(path, clips):
+    # ROW1 is the training row layout: count, absolute row offsets and an end
+    # offset. Ordering by ID lets a single-clip lookup read just log2(n) rows.
+    with TemporaryDirectory(dir=path.parent) as staging:
+        tmp = Path(staging)/INDEX
+        with tmp.open('wb') as stream:
+            stream.seek(8+8*(len(clips)+1))
+            offsets = []
+            for uid in sorted(clips):
+                offsets.append(stream.tell())
+                stream.write(json.dumps(clips[uid],separators=(',',':')).encode())
+            offsets.append(stream.tell())
+            stream.seek(0)
+            stream.write(struct.pack('<4sI',b'ROW1',len(clips)))
+            stream.write(struct.pack(f'<{len(offsets)}Q',*offsets))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp,path)
+
+
+@contextmanager
+def open_index(path):
+    with path.open('rb') as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as table:
+        if len(table)<16:
+            raise ValueError('incomplete clip index')
+        magic,n = struct.unpack_from('<4sI',table)
+        start = 8+8*(n+1)
+        if (magic!=b'ROW1' or start>len(table) or struct.unpack_from('<Q',table,8)[0]!=start
+                or struct.unpack_from('<Q',table,start-8)[0]!=len(table)):
+            raise ValueError('invalid clip index offsets')
+        yield table,n
+
+
+def index_entry(table, n, i):
+    start,end = struct.unpack_from('<QQ',table,8+8*i)
+    if not 8+8*(n+1)<=start<end<=len(table):
+        raise ValueError('invalid clip row')
+    return Entry(*json.loads(table[start:end]))
+
+
+def read_index(path):
+    with open_index(path) as (table,n):
+        return ranked(index_entry(table,n,i) for i in range(n))
+
+
+def lookup(path, uid):
+    with open_index(path) as (table,n):
+        lo,hi = 0,n
+        while lo<hi:
+            mid = (lo+hi)//2
+            entry = index_entry(table,n,mid)
+            if entry.uid==uid:
+                return entry
+            if entry.uid<uid:
+                lo = mid+1
+            else:
+                hi = mid
+        return None
+
+
 def build(bank):
     clips = {}
     captions = bank/'sprong/captions.jsonl'
@@ -153,7 +223,7 @@ def build(bank):
                     r = variant
                 add(uid+'-release',variant,'release')
             add(uid,r,'catalog')
-    return dict(sorted(clips.items(), key=lambda pair:(pair[1].rank,pair[0])))
+    return ranked(clips.values())
 
 
 def search(clips, args):

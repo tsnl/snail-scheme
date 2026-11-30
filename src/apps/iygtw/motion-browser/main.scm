@@ -126,7 +126,9 @@
   (say d
        "overview"
        (string-append (attr j "count")
-                      " clips · "
+                      " of "
+                      (attr j "inventoryCount")
+                      " clips prepared · "
                       (i64->string (integer j "sourceCount"))
                       " sources")))
 
@@ -325,7 +327,7 @@
                (choose! d f b (substring url (+ i 6) (string-length url)))
                (choose! d f b (● c id))))
              (_ (choose! d f b (● c id))))))
-        (_ (say d "notice" "No local clips available.")))
+        (_ (say d "notice" "No prepared clips available.")))
       (draw! d f b)
       ((● events report-ready))
       (let loop ()

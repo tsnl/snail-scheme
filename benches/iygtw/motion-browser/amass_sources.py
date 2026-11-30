@@ -15,7 +15,8 @@ def receipts(bank):
     # Individual collection entries are symlinks. Extraction publishes the receipt
     # and the complete directory with one rename. Ignore rendering archives.
     return sorted(p for folder in library.iterdir()
-                  for p in (folder/'extracted').glob('*/*/mosh_results/.amass-extracted.json'))
+                  for pattern in ('*/*/mosh_results/.amass-extracted.json','extra/*/.amass-extracted.json')
+                  for p in (folder/'extracted').glob(pattern))
 
 
 def motion_shape(path):

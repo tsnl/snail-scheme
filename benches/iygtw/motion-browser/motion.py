@@ -192,6 +192,13 @@ def path_for(root, entry):
     return Path(root)/pool/entry.source/digest[:2]/(digest+'.motion')
 
 
+def prepared_path(root, entry):
+    path = path_for(root,entry)
+    if not path.is_file():
+        raise FileNotFoundError(f'{entry.uid} is awaiting bulk preparation')
+    return path
+
+
 def materialize(bank, root, entry):
     path = path_for(root,entry)
     if not path.is_file():

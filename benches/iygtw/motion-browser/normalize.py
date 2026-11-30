@@ -1,5 +1,6 @@
 """Materialize portable motion clips or adapt one to the existing planar walker."""
 import argparse
+import fcntl
 import gzip
 import hashlib
 import importlib
@@ -79,7 +80,13 @@ def write_json(path, data):
 def batch(args):
     bank = args.dataset/'motion-bank'
     store = args.store or args.dataset/'normalized-v1'
-    clips = catalog.build(bank)
+    store.mkdir(parents=True,exist_ok=True)
+    # A limited source run and the full sweep can share a store. Build the
+    # snapshot under the writer lock so an older inventory cannot replace it.
+    with (store/'clips.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        clips = catalog.build(bank)
+        catalog.write_index(store/catalog.INDEX,clips)
     entries = [e for e in clips.values() if e.scope in args.scope and (not args.source or e.source in args.source)]
     def order(entry):
         r = json.loads(entry.raw)
@@ -87,7 +94,6 @@ def batch(args):
     entries.sort(key=order)
     counts = {}
     failures = []
-    store.mkdir(parents=True,exist_ok=True)
     progress = store/'batch-progress.json'
     # Progress belongs to the full sweep. Limited probes can run independently.
     full = not args.per_source and not args.source and set(args.scope)=={'catalog','release'}
@@ -135,11 +141,17 @@ def main():
     walk.add_argument('output',type=Path)
     a = cli.parse_args()
     if a.command=='clip':
-        bank=a.dataset/'motion-bank'
-        entry=catalog.build(bank).get(a.id)
+        store = a.store or a.dataset/'normalized-v1'
+        try:
+            entry = catalog.lookup(store/catalog.INDEX,a.id)
+        except FileNotFoundError:
+            cli.exit(1,'Awaiting the clip index from bulk preparation.\n')
         if entry is None:
             cli.error('unknown Atlas clip ID')
-        print(motion.materialize(bank,a.store or a.dataset/'normalized-v1',entry))
+        try:
+            print(motion.prepared_path(store,entry))
+        except FileNotFoundError as error:
+            cli.exit(1,f'{error}\n')
         return 0
     if a.command=='batch':
         while True:
