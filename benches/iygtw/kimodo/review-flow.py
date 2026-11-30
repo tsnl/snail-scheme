@@ -43,8 +43,10 @@ def panel(view, tick):
     return frame
 
 
-def render(directory):
-    clips = [(p.stem, list(views(p))) for p in sorted(directory.glob("*.npz"))]
+def render(directory, sources=None):
+    if sources is None:
+        sources = [(p.stem, p) for p in sorted(directory.glob("*.npz"))]
+    clips = [(label, list(views(p))) for label, p in sources]
     if not clips:
         raise ValueError(f"no motion archives in {directory}")
     rows = [(name, axis, view) for name, cameras in clips

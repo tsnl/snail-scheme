@@ -14,7 +14,7 @@
  (snail shell tensor grad)
  (apps iygtw walking flow)
  (apps iygtw walking reference)
- (only (apps iygtw walk) reset-walk!))
+ (only (apps iygtw walk) reset-walk! fallen?))
 
 ;; ---- Sampling and physics ----
 
@@ -42,15 +42,18 @@
   ((phase F64)
    (context (Array F64))
    (goal (Array F64))))
+
+(define (context-tokens (now (Array F64)) (goal (Array F64))) (→ (Array F64))
+  (array-generate 42 (lambda (i)
+                       (array-ref (if (< (modulo i 6) 3) now goal)
+                                  (+ (* 3 (quotient i 6)) (modulo i 3))))))
+
 (define (task-at (clip Stride) (frame I64)) (→ Task)
   (let* ((phase (/ (i64->f64 frame) (i64->f64 (● clip frames))))
          (dt (/ 1.0 (* 30.0 (● clip duration))))
          (now (reference-links clip phase 0.0))
-         (goal (reference-links clip (+ phase dt) (* dt (● clip length))))
-         (tokens (array-generate 42 (lambda (i)
-                                      (array-ref (if (< (modulo i 6) 3) now goal)
-                                                 (+ (* 3 (quotient i 6)) (modulo i 3)))))))
-    (new Task (phase phase) (context tokens) (goal goal))))
+         (goal (reference-links clip (+ phase dt) (* dt (● clip length)))))
+    (new Task (phase phase) (context (context-tokens now goal)) (goal goal))))
 
 ;; Each leg has three torque-limited position motors. This affine map stays
 ;; within the rig's angular stops. Preserve the raw sample for the flow loss.
@@ -122,8 +125,8 @@
                                         (lambda (j)
                                           (+ (array-ref x j) (/ (array-ref v j) 8.0)))))))))
 
-(define (condition (weights (Table (Array F64))) (task Task)) (→ (Table (Array F64)))
-  (table-set weights "ctx" (array-concatenate (map (lambda (_) (● task context)) (iota draws)))))
+(define (condition (weights (Table (Array F64))) (tokens (Array F64))) (→ (Table (Array F64)))
+  (table-set weights "ctx" (array-concatenate (map (lambda (_) tokens) (iota draws)))))
 
 (define (advantages (trials (List Outcome))) (→ (Array F64))
   (let ((total (fold-left (lambda (s r) (+ s (● r reward))) 0.0 trials)))
@@ -145,7 +148,7 @@
   (→ (Table (Array F64)))
   (let* ((frames (filter (lambda (i) (not (= (modulo i 4) 0))) (iota (● clip frames))))
          (task (task-at clip (list-ref frames (random-below (make-random seed) (length frames)))))
-         (inputs (condition weights task)) (actions (sample p inputs (+ seed 10)))
+         (inputs (condition weights (● task context))) (actions (sample p inputs (+ seed 10)))
          (rows (map (lambda (j) (outcome clip task actions (* j 6))) (iota draws)))
          (noise (array-generate (* draws 6) (lambda (k) (normal (+ (+ seed 100) (* k 2))))))
          (times (array-generate draws (lambda (j) (uniform (+ (+ seed 200) j)))))
@@ -158,7 +161,8 @@
   (→ Unit)
   (for-each
    (lambda (frame)
-     (let* ((task (task-at clip frame)) (raw (sample p (condition weights task) (+ 7865000 frame)))
+     (let* ((task (task-at clip frame))
+            (raw (sample p (condition weights (● task context)) (+ 7865000 frame)))
             (trials (map (lambda (j) (outcome clip task raw (* 6 j))) (iota draws))))
        (write-line out
                    (string-join (list (show step) (show frame)
@@ -173,28 +177,85 @@
                                 "\t"))))
    (filter (lambda (i) (= (modulo i 4) 0)) (iota (● clip frames)))))
 
+(define (write-links (out Output-Port) (prefix String) (goal (Array F64)) (sites (Array F64)))
+  (→ Unit)
+  (for-each
+   (lambda (link)
+     (let* ((lo (* 3 link)) (hi (+ lo 3))
+            (values
+             (append (array->list (subarray goal lo hi)) (array->list (subarray sites lo hi)))))
+       (write-line out
+                   (string-join (append (list prefix (show link)) (map f64->string values)) "\t"))))
+   (iota 7)))
+
 (define (replay (out Output-Port) (p Policy) (w (Table (Array F64))) (clip Stride) (frame I64))
   (→ Unit)
   (unless (and (>= frame 0) (< frame (● clip frames))) (panic "expected a reference frame"))
-  (let* ((task (task-at clip frame)) (raw (sample p (condition w task) (+ 7865000 frame))))
+  (let* ((task (task-at clip frame))
+         (raw (sample p (condition w (● task context)) (+ 7865000 frame))))
     (write-line out "draw\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
-    (for-each (lambda (j)
-                (let ((sites (stepped-links clip task raw (* 6 j))))
-                  (for-each (lambda (link)
-                              (let ((lo (* 3 link)) (hi (* 3 (+ link 1))))
-                                (write-line out (string-join
-                                                 (append (list (show j) (show link))
-                                                         (map f64->string (append
-                                                                           (array->list
-                                                                            (subarray (● task goal)
-                                                                                      lo
-                                                                                      hi))
-                                                                           (array->list
-                                                                            (subarray sites
-                                                                                      lo
-                                                                                      hi)))))
-                                                 "\t"))))
-                            (iota 7)))) (iota draws))))
+    (for-each
+     (lambda (j) (write-links out (show j) (● task goal) (stepped-links clip task raw (* 6 j))))
+     (iota draws))))
+
+;; ---- Closed-loop evaluation ----
+
+;; Prepare world-space targets before starting the live trial. Reading a
+;; reference rig uses the same single Rapier instance and resets its contacts.
+(define (targets (clip Stride) (phase F64) (ticks I64)) (→ (List (Array F64)))
+  (let ((dt (/ 1.0 (* 30.0 (● clip duration)))))
+    (map (lambda (i)
+           (let ((advance (* (i64->f64 (+ i 1)) dt)))
+             (reference-links clip (+ phase advance) (* advance (● clip length)))))
+         (iota ticks))))
+
+(define (rollout (out Output-Port) (p Policy) (w (Table (Array F64))) (clip Stride)
+                 (frame I64) (draw I64) (ticks I64) (reference-motors Bool)) (→ Unit)
+                 (unless (and (>= frame 0)
+                              (< frame (● clip frames))
+                              (>= draw 0)
+                              (< draw draws)
+                              (> ticks 0))
+                   (panic "expected a valid reference frame, draw and positive horizon"))
+                 (let* ((phase (/ (i64->f64 frame) (i64->f64 (● clip frames))))
+                        (goals (targets clip phase ticks)) (ground (make-array 49 0.0)))
+                   (reset-walk! ground clip phase)
+                   (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
+                   (let loop ((i 0) (remaining goals))
+                     (match remaining
+                       ((Nil) (unit))
+                       ((Cons goal rest)
+                        (let ((command
+                               (if reference-motors
+                                   (let ((next (+ phase
+                                                  (/ (i64->f64 (+ i 1))
+                                                     (* 30.0 (● clip duration))))))
+                                     (subarray (reference-pose clip next) 0 6))
+                                   (let* ((x (link-x 0))
+                                          (relative (array-generate 21
+                                                                    (lambda (k)
+                                                                      (- (array-ref goal k)
+                                                                         (if (= (modulo k 3) 0)
+                                                                             x
+                                                                             0.0)))))
+                                          (tokens (context-tokens (links (- 0.0 x)) relative))
+                                          (raw (sample p
+                                                       (condition w tokens)
+                                                       (+ (+ 7865000 frame) (* i 10063)))))
+                                     (array-generate 6
+                                                     (lambda (j)
+                                                       (motor-angle j
+                                                                    (array-ref raw
+                                                                               (+ (* 6 draw)
+                                                                                  j)))))))))
+                          (drive-biped! command)
+                          (let ((fell (fallen? ground)))
+                            (write-links out
+                                         (string-append (show (+ i 1)) "\t" (if fell "1" "0"))
+                                         goal
+                                         (links 0.0))
+                            (unless fell (loop (+ i 1) rest)))))))
+                   (end-biped!)))
 
 (define (integer (s String)) (→ I64)
   (match (string->i64 s) ((Some n) n) (_ (panic "expected an integer"))))
@@ -244,33 +305,72 @@
       (remove-file fs partial)
       (match published ((Ok _) (unit)) ((Err error) (panic (show error)))))))
 
-(define (train (out Output-Port) (p Policy) (clip Stride) (n I64) (saved Sagittal-Flow-V1))
+(define (train (out Output-Port) (p Policy) (clips (Array Stride)) (n I64) (saved Sagittal-Flow-V1))
   (→ Sagittal-Flow-V1)
   (unless (>= n (● saved round)) (panic "requested round precedes checkpoint"))
   (write-line out "round\theld_frame\tmax_link_m\tmax_pitch_rad")
-  (let ((start (restore p saved)) (seed (● saved seed)))
+  (let ((start (restore p saved)) (seed (● saved seed)) (clip (array-ref clips 0)))
     (report out p start clip (● saved round))
     (let loop ((i (● saved round)) (w start))
       (if (= i n)
           (begin (when (> i (● saved round)) (report out p w clip i))
                  (snapshot p w seed i))
-          (loop (+ i 1) (round-of-training p w clip (+ (+ seed 10000) (* i 1009))))))))
+          (let ((sample (array-ref clips
+                                   (random-below (make-random (+ seed (* i 3109)))
+                                                 (array-length clips)))))
+            (loop (+ i 1) (round-of-training p w sample (+ (+ seed 10000) (* i 1009)))))))))
 
 (define (main (args Arguments) (out Output-Port) (resources Resources) (fs Fs) (clock Clock))
   (→ Unit)
   (let ((p (policy)) (clip (read-stride resources)))
     (match (list-tail (command-line args) 1)
+      ((Cons "resume-bank" (Cons n (Cons from (Cons dest (Cons first rest)))))
+       (let ((clips (list->array
+                     (map (lambda (path) (decode-stride (read-bytes fs path))) (Cons first rest)))))
+         (save fs clock dest (train out p clips (integer n) (deserialize (read-bytes fs from))))))
+      ((Cons "motor-reference" (Cons reference (Cons frame (Cons ticks (Nil)))))
+       (rollout out
+                p
+                (empty-table)
+                (decode-stride (read-bytes fs reference))
+                (integer frame)
+                0
+                (integer ticks)
+                #t))
+      ((Cons "rollout-ref" (Cons path (Cons reference (Cons frame (Cons draw (Cons ticks (Nil)))))))
+       (rollout out
+                p
+                (restore p (deserialize (read-bytes fs path)))
+                (decode-stride (read-bytes fs reference))
+                (integer frame) (integer draw) (integer ticks) #f))
       ((Cons "resume" (Cons n (Cons from (Cons dest (Nil)))))
-       (save fs clock dest (train out p clip (integer n) (deserialize (read-bytes fs from)))))
+       (save fs
+             clock
+             dest
+             (train out
+                    p
+                    (list->array (list clip))
+                    (integer n)
+                    (deserialize (read-bytes fs from)))))
       ((Cons "eval" (Cons path (Nil)))
        (let ((s (ann (deserialize (read-bytes fs path)) Sagittal-Flow-V1)))
          (write-line out "round\theld_frame\tmax_link_m\tmax_pitch_rad")
          (report out p (restore p s) clip (● s round))))
+      ((Cons "rollout" (Cons path (Cons frame (Cons draw (Cons ticks (Nil))))))
+       (rollout out p (restore p (deserialize (read-bytes fs path))) clip
+                (integer frame) (integer draw) (integer ticks) #f))
       ((Cons "replay" (Cons path (Cons frame (Nil))))
        (replay out p (restore p (deserialize (read-bytes fs path))) clip (integer frame)))
       ((Cons n (Cons seed-text (Cons dest (Nil))))
        (let ((seed (integer seed-text)))
-         (save fs clock dest (train out p clip (integer n) (snapshot p (initial p seed) seed 0)))))
+         (save fs
+               clock
+               dest
+               (train out
+                      p
+                      (list->array (list clip))
+                      (integer n)
+                      (snapshot p (initial p seed) seed 0)))))
       (_
        (panic
-        "usage: ROUNDS SEED OUTPUT | resume TOTAL INPUT OUTPUT | eval INPUT | replay INPUT FRAME")))))
+        "usage: ROUNDS SEED OUTPUT | resume TOTAL INPUT OUTPUT | resume-bank TOTAL INPUT OUTPUT REF... | rollout-ref INPUT REF FRAME DRAW TICKS | motor-reference REF FRAME TICKS | eval INPUT | replay INPUT FRAME | rollout INPUT FRAME DRAW TICKS")))))

@@ -461,8 +461,11 @@ the rollout policy. Two gradient updates reuse that same action, noise, time,
 old error and advantage. Only the motor command sent to physics is bounded.
 Every fourth stride frame is reserved for paired evaluation, with the largest
 link position and pitch errors printed over four fixed draws per frame. Longer
-rollouts, a full 3D rig, history, and conditioning on Kimodo references are
-future experiments. [Flow Policy Gradients for Robot Control](https://hongsukchoi.github.io/fpo-control/).
+rollouts on public 100STYLE references now expose the first loss of support in
+the sagittal biped. The study includes direct motor-target controls from the
+same poses and a comparison with full-body controllers in the literature.
+[Held-out gait experiment and literature review](iygtw-motion-research.md) ·
+[Flow Matching Policy Gradients](https://arxiv.org/html/2507.21053).
 
 ```sh
 ./snail-scheme run --target node tests/programs/iygtw-flow.scm
