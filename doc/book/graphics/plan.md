@@ -48,10 +48,10 @@ without bound. The calls are procedural;
 the capability keeps them reasonable. A `Gpu` parameter says exactly which
 functions touch the device, and a `Gpu` is a record of the operations, so
 another one changes what the calls do without changing their callers.
-`host-gpu`, in `(snail shell gpu)` itself, runs them on the host's device
-through `host/browser/gpu.mjs`: the browser target provides it to a page's
-main, and a program on Node makes it itself, where it uses Dawn
-([WebGPU on Node](#webgpu-on-node)).
+`host-gpu`, in `(snail shell gpu)` itself, runs them on the host's device,
+through `host/browser/gpu.mjs` on a page and `host/native/gpu.mjs` on Node:
+the browser target provides it to a page's main, and a program on Node
+makes it itself, where it uses wgpu ([WebGPU on Node](#webgpu-on-node)).
 `with-recorded-gpu` (`(snail shell gpu record)`) records them instead, so a
 library is tested without a device (`tests/programs/gpu-record.scm`).
 `tests/browser/gpu.mjs` draws, reads back, decodes and dispatches a compute
@@ -217,8 +217,8 @@ colors, to degree 3, sit beside it in a buffer of f16s two to a 32-bit
 word, 26 words a gaussian: 104 bytes where 48 floats took 192. Each degree
 starts a word of its own, so a kernel reading one degree reads only its
 words, and kernels unpack them with WGSL's own `unpack2x16float`, which
-every device has, where `shader-f16` is missing from Dawn on NVIDIA's
-Vulkan driver and from SwiftShader. A
+every device has, where `shader-f16` is missing from Chromium's WebGPU on
+NVIDIA's Vulkan driver and from SwiftShader. A
 program makes its `Splats` once with room for its gaussians and its
 transforms, writes `Cloud`s of packed gaussians where it likes, and writes
 the transforms table whenever things move, so clouds are posed and
@@ -338,23 +338,31 @@ application can read, replace or extend.
 
 ## WebGPU on Node
 
-On Node the device is [Dawn](https://dawn.googlesource.com/dawn)'s, the
-WebGPU implementation inside Chromium, through Dawn's own Node binding,
-`dawn.node`, as npm's [`webgpu`](https://github.com/dawn-gpu/node-webgpu)
-package publishes it prebuilt. The repository's `package.json` pins it and
-`npm ci` installs it; a Node build of a program that may ask for a
-device depends on the same version
-([a Node package](../snail-scheme/workspaces.md#a-node-package)). On Linux,
-Dawn reaches the GPU through Vulkan, opening the loader by name, and the
-loader finds the system's driver. NixOS keeps no loader where the dynamic
-linker looks, so `shell.nix` names nixpkgs' in `LD_LIBRARY_PATH`; outside
-the shell, NixOS needs the same, or `vulkan-loader` among `nix-ld`'s
-libraries. The shell also adds Mesa's lavapipe, Vulkan on the CPU, to the
-system's drivers: Dawn prefers a GPU, and on a machine without one, as
-CI is, the checks run on lavapipe. `host/native/gpu.mjs` hands Dawn to the same
-`host/browser/gpu.mjs` the page uses, at the program's first
-`request-device`, so a program that never asks for a device needs none. A
-program on Node makes the `Gpu` itself, as `tests/gpu/node.scm` does:
+On Node the device is [wgpu](https://github.com/gfx-rs/wgpu)'s, the WebGPU
+implementation Firefox and Deno use, in the program's process through the
+repository's own binding, `crates/snail-scheme-gpu`
+([its README](../../../crates/snail-scheme-gpu/README.md)). That is a Node
+addon, built with [napi-rs](https://napi.rs), which answers the imports of
+`(snail runtime gpu)` as `host/browser/gpu.mjs` answers them on a page:
+it reads each descriptor's staged fields itself and keeps the program's
+objects by id, so `host/native/gpu.mjs`, between the program and the
+device, is a table of calls, the waits and the trace's timeline. The
+builder compiles the addon for the machine it builds on, in a Cargo target
+of its own (`scripts/build-gpu`, `build/native-gpu`), and a Node build of
+a program that may ask for a device ships it in its package as
+`host/native/snail-scheme-gpu.node`
+([a Node package](../snail-scheme/workspaces.md#a-node-package)), so the
+package runs on machines of the builder's system and architecture. It
+loads at the program's first `request-device`, so a program that never
+asks for a device needs none. On Linux, wgpu reaches the GPU through
+Vulkan, opening the loader by name, and the loader finds the system's
+driver. NixOS keeps no loader where the dynamic linker looks, so
+`shell.nix` names nixpkgs' in `LD_LIBRARY_PATH`; outside the shell, NixOS
+needs the same, or `vulkan-loader` among `nix-ld`'s libraries. The shell
+also adds Mesa's lavapipe, Vulkan on the CPU, to the system's drivers:
+wgpu prefers a GPU, and on a machine without one, as CI is, the checks run
+on lavapipe. A program on Node makes the `Gpu` itself, as
+`tests/gpu/node.scm` does:
 
 ```scheme
 (define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
@@ -369,76 +377,138 @@ program on Node makes the `Gpu` itself, as `tests/gpu/node.scm` does:
 Node has no screen: there `current-texture` fails, so a program draws into
 textures of its own, which are `rgba8unorm`, and reads them back.
 
-Dawn rounds timestamps to 65,536 ns unless told not to, as Chromium rounds
-a page's to 100 μs, so that a page cannot time what it should not see.
-`host/native/gpu.mjs` tells it not to: a program on Node is no page, and
-can time a kernel of a few microseconds.
+Timestamps resolve to nanoseconds at the device's own resolution, where
+Chromium rounds a page's to 100 μs so that a page cannot time what it
+should not see: a program on Node is no page, and can time a kernel of a
+few microseconds. A traced run times each pass as a page does
+([Traces](../snail-scheme/toolchain.md#traces)); the addon resolves and
+reads the times.
 
 Node decodes no images of its own either, as a browser does, so
 `decode-image` there is npm's
 [`@napi-rs/canvas`](https://github.com/Brooooooklyn/canvas) package, a 2D
-canvas over Skia, pinned and installed as `webgpu` is and loaded at a
-program's first decode. It reads what a browser reads, JPEG, PNG, WebP, GIF
-and AVIF among them, and gives the same texels: turned as the image's EXIF
-orientation says, with straight alpha. An image is decoded off the
-program's thread, then drawn on a canvas and read back on it. A canvas
-keeps each color multiplied by its alpha, as a page's bitmap does, so both
-hosts give a color exactly where the image is opaque and round it alike
-where it is not: (200, 100, 50) under an alpha of 3 comes back
-(170, 85, 85), and under an alpha of 0, black. A 4946 by 3286 JPEG took 127
-to 171 ms, about 50 ms of it on the program's thread, and four at once 256
-to 265 ms; a 1237 by 822 one took 10 to 16 ms. The package is MIT. The
-binary it installs holds Skia, which is BSD-3-Clause, and its bill of
-materials lists four MPL-2.0 crates among permissive ones.
+canvas over Skia, which the repository's `package.json` pins and `npm ci`
+installs, and which loads at a program's first decode. It reads what a
+browser reads, JPEG, PNG, WebP, GIF and AVIF among them, and gives the same
+texels: turned as the image's EXIF orientation says, with straight alpha.
+An image is decoded off the program's thread, then drawn on a canvas and
+read back on it. A canvas keeps each color multiplied by its alpha, as a
+page's bitmap does, so both hosts give a color exactly where the image is
+opaque and round it alike where it is not: (200, 100, 50) under an alpha
+of 3 comes back (170, 85, 85), and under an alpha of 0, black. A 4946 by
+3286 JPEG took 127 to 171 ms, about 50 ms of it on the program's thread,
+and four at once 256 to 265 ms; a 1237 by 822 one took 10 to 16 ms. The
+package is MIT. The binary it installs holds Skia, which is BSD-3-Clause,
+and its bill of materials lists four MPL-2.0 crates among permissive ones.
 
-Dawn runs in the program's process. Chromium's runs in a GPU process that
-each call is sent to. On an RTX 5090, under Vulkan, a chain of 10,000
-dependent one-workgroup dispatches, alternating among eight pipelines and
-bind groups, measured:
+### What Node offers beyond a page
 
-| Per dispatch | Node | Chromium 152 |
+On an RTX 5090 under Vulkan, Node's device has what Chromium's lacks there:
+
+- **f16 in shaders.** NVIDIA's driver has 16-bit storage and arithmetic
+  but not 16-bit stage inputs and outputs (`storageInputOutput16`), and
+  Dawn, Chromium's WebGPU, offers no `shader-f16` there; wgpu does.
+- **Cooperative matrices.** wgpu's `wgpu-cooperative-matrix`, WGSL's
+  `enable wgpu_cooperative_matrix;` with `coop_mat16x16` and its
+  `coopLoad`, `coopMultiplyAdd` and `coopStore`, takes f16 inputs to f16
+  or f32 sums, as the driver's `VK_KHR_cooperative_matrix` offers them.
+  Dawn's own, `chromium-experimental-subgroup-matrix`, needs its unsafe
+  APIs and offers only 8-bit integers there, having no f16. The driver
+  also has fp8 and bf16 cooperative matrices, which wgpu does not offer
+  yet. `tests/gpu/node-matrices.scm` multiplies two 4096 by 4096 f16
+  matrices on the tensor cores at 48 to 50 TFLOPS, a subgroup a tile with
+  nothing staged, and at 6.6 TFLOPS an element an invocation through f32
+  tiles; the products agree exactly. Those are 23% of the card's 209.5
+  dense TFLOPS for f16 to f32 sums and 6% of its 104.8 for f32.
+
+A matrix product written for tensor cores is written for one host's
+extension: wgpu's and Chromium's differ in spelling and in what they
+offer, and neither is in WebGPU yet.
+
+### Calls and waits
+
+The device was Dawn's, through npm's `webgpu` package, until wgpu's
+measured faster. Calls cost less, and waits as much, on the 5090:
+
+| Per dispatch | Dawn | wgpu |
 | --- | --- | --- |
-| Encoding, on the program's thread | 1.4 μs | 0.06 μs |
-| Encoding and running | 2.3 μs | 1.9 μs |
-| Submitting one and waiting for it | 19 μs | 500–600 μs |
+| Binding and dispatching, on the program's thread | 0.81 μs | 0.32 μs |
+| Encoding and running | 2.3 μs | 1.75 μs |
+| Submitting a copy and reading it back | 19–23 μs | 24–26 μs |
 
-The page only records each call for the GPU process, which encodes in
-parallel, so a long batch runs about as fast on either. A program that
-waits on the device often, as a training loop that reads its loss does,
-waits a thirtieth as long on Node. Chromium coarsens the page's clock to
-100 μs, which the last row's range shows.
+Training bicycle for 3,000 steps took 25.4 and 25.8 s against Dawn's 32.1
+and 37.1, at the same held-out PSNR: 6.6 to 6.9 ms a step against 8.2 to
+8.8 while the step is the host's to encode, and 11.7 against 12.7 to 16.4
+once gaussians fill the device. The addon is 5.3 MB to Dawn's 21.5. A
+page's Chromium only records each call for its GPU process, which encodes
+in parallel, so a long batch runs about as fast there, but a round trip
+took 500 to 600 μs.
 
-Node keeps Dawn's guards, as a browser does: validation of every call,
-bounds checks on shaders' memory, and zeroed workgroup memory and
-resources. Turning the first three off, which Dawn's toggles allow, saved
-0.1 μs of the 1.4 that encoding a dispatch takes on the 5090, and a shader
-that gathers 268 million words at computed indices took the same 7.84 ms
-without bounds checks. The zeroing cannot go: WebGPU promises zeroed
-buffers, and a tensor program's params start at zeros, Adam's moments
-among them. What Node gains is Dawn in its own process.
+A wait settles only as the device is polled. The device finished a copy
+in about 10 μs; a thread of Node's pool that blocked until then answered
+in 110 μs on an idle machine and 37 μs with a core kept busy, the cost of
+two wake-ups across threads. So `host/native/gpu.mjs` polls at each turn
+of Node's loop, which answers in 11.5 μs, and only after a millisecond
+blocks a pool thread instead, so that a long wait holds no core.
 
-An indirect dispatch is the exception. Dawn checks its arguments on the
-device with a dispatch it adds before it, and gives that dispatch a new
-uniform buffer each time, written at creation through a staging buffer the
-host can map. Dawn's Vulkan backend gives every mappable buffer memory of
-its own (crbug.com/dawn/849), and making one took about 0.23 ms on the
-5090. Submitted one at a time, a validated indirect dispatch took a median
-of 0.26 ms of wall time through submission and 0.22 ms more waiting for
-completion, against 9 and 11 μs for a direct one; with validation skipped
-it took what a direct one does. The wait may be the release of the staging
-buffer, but `onSubmittedWorkDone` waits for the device as well, and only a
-trace would tell them apart. Chromium takes about the same for a page.
+### Checks
 
-Nothing needs indirect dispatches. A kernel that a count the device
-computes sizes runs a fixed number of workgroups, at most 4,096, which
-read the count and loop over the work below it, so the work is the
-count's (`radix-sort.sld`, `bvh.sld`). That costs the device less than
+A debug build's device checks what a browser's does: every call, the
+bounds of shaders' memory, loops, which wgpu bounds so that none runs
+forever, zeroed workgroup memory, and an indirect call's arguments. A
+release build's runs its shaders unchecked, which its package's entry
+asks for: shaders index memory without bounds checks and loop without a
+bound, workgroup memory starts as the device leaves it, and indirect
+arguments go to the device unchecked. wgpu checks every call either way;
+it has no switch for that. Buffers and textures still start zeroed: WebGPU
+promises it, and a tensor program's params start at zeros, Adam's moments
+among them. A shader that reads past its memory, or reads workgroup memory
+before writing it, reads what is there in a release build; the shaders
+here reset their workgroup memory before reading it.
+
+What the checks cost depends on the kernel. Bounds checks cost nothing
+measurable. Bounding loops does: unbounded, the f32 product above ran at
+10.2 TFLOPS instead of 6.6, and the cooperative one at 45 instead of 49,
+as NVIDIA's compiler schedules each loop differently. Training took 24.2
+to 25.0 s for 3,000 steps either way.
+
+An indirect dispatch checked by wgpu took about 1 μs more to submit and 3
+μs more to finish than a direct one, and unchecked the same; Dawn's took
+0.26 ms and 0.22 ms more, giving each a new mappable buffer
+(crbug.com/dawn/849), as Chromium's still does for a page. Kernels sized
+by a count the device computes avoid them anyway: they run a fixed number
+of workgroups, at most 4,096, which read the count and loop over the work
+below it (`radix-sort.sld`, `bvh.sld`). That costs the device less than
 launching exactly the workgroups the count needs: eight dispatches of a
 kernel storing each key took 0.026 ms over 1.65 million keys, and 0.034
-ms dispatched indirectly with validation skipped; over 33.5 million keys,
-0.637 and 0.821 ms. A few thousand long-lived workgroups beat a workgroup
-for each block. So validation costs a training step nothing measurable:
-bicycle's 30,000 steps took 857.5 s with it and 857.1 s without.
+ms dispatched indirectly with Dawn's checks skipped; over 33.5 million
+keys, 0.637 and 0.821 ms. A few thousand long-lived workgroups beat a
+workgroup for each block.
+
+### Naga
+
+Naga, wgpu's WGSL compiler, refuses two things Dawn's Tint accepts, and
+the addon rewrites both before compiling (`for_naga`): the
+`enable subgroups;` WebGPU requires
+([gfx-rs/wgpu#5555](https://github.com/gfx-rs/wgpu/issues/5555)), and
+`subgroupElect`, which it lacks, as `subgroupExclusiveAdd(1u) == 0u`.
+Firefox's WebGPU is wgpu, so a page there needs the same. Naga's SPIR-V
+also met a NaN the forward shader had made where Tint's had not: a light
+straight behind what the camera sees has no half vector, and lavapipe's
+`max` keeps the NaN its normal is where NVIDIA's drops it, so the shader
+uses the surface's normal there.
+
+### WebGL
+
+A page keeps the browser's WebGPU. wgpu can also run over WebGL 2 in a
+page, compiled to Wasm, but WebGL 2 is OpenGL ES 3.0: no compute shaders,
+and no storage buffers or textures, which wgpu cannot emulate. Every
+application needs one of them. The raster games tone-map in a compute
+pass that writes a storage texture, and their atlas and forward renderer
+read storage buffers; splats, training, tensors and the tracer are
+compute throughout. A WebGL fallback would show the raster games at most,
+and only once their post-processing and storage reads had a fragment-only
+path of their own.
 
 ## Device baseline
 

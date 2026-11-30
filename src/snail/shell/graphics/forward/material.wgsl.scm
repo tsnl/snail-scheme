@@ -155,7 +155,11 @@
      (rough f32)
      (trans f32))
     (-> vec3f)
-    (let nl (dot n l)) (let nv (max 0.001 (dot n v))) (let h (normalize (+ l v)))
+    (let nl (dot n l)) (let nv (max 0.001 (dot n v))) (let lv (+ l v))
+    ;; A light straight behind what the camera sees leaves no half vector:
+    ;; l + v is zero, and its normal NaN, which a device's max may keep.
+    ;; The normal stands in, and n . l < 0 there zeroes the specular term.
+    (let h (select (normalize lv) n (< (dot lv lv) 0.000001)))
     (let nh (max 0.0 (dot n h))) (let vh (max 0.0 (dot v h)))
     (if ((> (get light counts z) 0.5)
          (let shininess (clamp (- (/ 2.0 (max 0.0001 (pow rough 4.0))) 2.0) 1.0 1024.0))

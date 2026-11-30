@@ -1,0 +1,22 @@
+#!/bin/sh
+# Build the GPU host's Node addon, crates/snail-scheme-gpu, for this
+# machine, and copy it to DESTINATION. The caller owns TARGET, the Cargo
+# target directory, so Cargo caches and locks the build there.
+set -eu
+target=$1
+destination=$2
+cd "$(dirname "$0")/.."
+# Resolve the checkout's rust-toolchain.toml even when the caller is inside
+# a different project or inherited an active rustup toolchain.
+unset RUSTUP_TOOLCHAIN
+"${CARGO:-cargo}" build --locked --quiet --release \
+  --manifest-path crates/snail-scheme-gpu/Cargo.toml --target-dir "$target"
+# Cargo names a library for its system; Node loads any of them as .node.
+for built in "$target/release/libsnail_scheme_gpu.so" "$target/release/libsnail_scheme_gpu.dylib"; do
+  if [ -f "$built" ]; then
+    cp "$built" "$destination"
+    exit 0
+  fi
+done
+echo "build-gpu: Cargo built no addon in $target/release" >&2
+exit 1

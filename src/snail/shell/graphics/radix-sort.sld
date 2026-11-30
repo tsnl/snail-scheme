@@ -25,8 +25,8 @@
 ;; capacity: each pass writes and scans 256 counts a workgroup, 1,048,576
 ;; for a capacity of a million keys or more, even when none is counted.
 ;; Dispatching only the workgroups the count needs would take an indirect
-;; dispatch, which with Dawn's validation takes about half a millisecond
-;; of wall time each.
+;; dispatch, and a few thousand workgroups looping over the count cost the
+;; device less (doc/book/graphics/plan.md, "Checks").
 (define-library (snail shell graphics radix-sort)
   (export
    Sort-Pass

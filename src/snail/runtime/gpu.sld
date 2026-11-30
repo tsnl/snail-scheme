@@ -1,5 +1,5 @@
 ;; The host's WebGPU device, as host/browser/gpu.mjs provides it on the
-;; page and, over Dawn, on Node (host/native/gpu.mjs): each object is an
+;; page and, over wgpu, on Node (host/native/gpu.mjs): each object is an
 ;; I32 id the host gives it when it makes it. The descriptor of an object
 ;; being made crosses as staged Bytes of words and texts, the call's last
 ;; argument ((snail shell gpu)'s `fields-bytes`). A render pass is built by

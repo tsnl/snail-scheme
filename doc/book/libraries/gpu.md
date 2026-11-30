@@ -34,7 +34,7 @@ device:
   `elapsed-seconds` read a timed pass's device time.
 - **The canvas**: `current-texture`.
 
-`host-gpu` makes the host's from a `Host`: the page's, or Dawn's on Node.
+`host-gpu` makes the host's from a `Host`: the page's, or wgpu's on Node.
 
 It is WebGPU itself, without bookkeeping, and three rules follow:
 
@@ -47,8 +47,9 @@ It is WebGPU itself, without bookkeeping, and three rules follow:
   use it. An encoder, a pass and a command buffer go once used, and the
   canvas's texture at the next `current-texture`.
 - **Misuse is WebGPU's to report.** The `Gpu` checks nothing the device
-  checks; Dawn's validation reports misuse on the page's console or on
-  Node's standard error.
+  checks; the device's validation reports misuse on the page's console or
+  on Node's standard error. A release build on Node runs its shaders
+  unchecked ([WebGPU on Node](../graphics/plan.md#webgpu-on-node)).
 - **Descriptors cross as fields.** A descriptor is a list of words and
   texts in a fixed order per kind (`fields-bytes`), staged as `Bytes` the
   host reads into the dictionary WebGPU takes; contents cross as views of
@@ -170,10 +171,9 @@ to sort. `dispatch-sort` encodes the sort into a compute pass.
   keys in runs. The digit table is sized by the capacity, though: each pass
   writes and scans 256 counts a workgroup, 1,048,576 for a capacity of a
   million keys or more, even when the count is zero. Dispatching exactly the
-  workgroups the count needs would take an indirect dispatch, which with
-  Dawn's validation takes about half a millisecond of wall time, and costs
+  workgroups the count needs would take an indirect dispatch, which costs
   the device more than the runs do
-  ([WebGPU on Node](../graphics/plan.md#webgpu-on-node)).
+  ([Checks](../graphics/plan.md#checks)).
 - **The digit table** holds 256 counts a workgroup, laid out digit-major
   and scanned with `(snail shell graphics scan)`. Laid out by block instead,
   it would hold as many words as there are keys.

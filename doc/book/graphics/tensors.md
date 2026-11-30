@@ -302,10 +302,9 @@ none past them, which are unspecified. Each of the sorter's passes runs a
 fixed number of workgroups, at most 4,096, that share the blocks counted in
 runs, so a pass costs the keys counted, not the capacity. A custom kernel
 does the same with a count among its arguments. Dispatching only the
-workgroups a count needs would take an indirect dispatch, which with
-Dawn's validation takes about half a millisecond of wall time each, against
-microseconds for a direct dispatch
-([WebGPU on Node](plan.md#webgpu-on-node)).
+workgroups a count needs would take an indirect dispatch, and a few
+thousand workgroups that loop over the count cost the device less than
+exactly as many as it needs ([Checks](plan.md#checks)).
 
 A filter is a `Compact` after an exclusive scan of its flags, which gives
 each kept row its place among them. Its kernel runs a thread a row: a

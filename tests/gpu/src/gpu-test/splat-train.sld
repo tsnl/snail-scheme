@@ -34,7 +34,7 @@
         (write-line out (string-append "room: " (splat-room-check gpu)))))
 
     ;; These two runs exhaust SwiftShader's pool of 8,192 stacks for workgroups
-    ;; with barriers (#856). The browser runs the other checks. Dawn runs all of them.
+    ;; with barriers (#856). The browser runs the other checks. Node runs all of them.
     (define (training-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out
                                    (string-append "splat gradients: " (splat-gradient-check gpu)))))

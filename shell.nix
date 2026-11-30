@@ -26,13 +26,13 @@ let
     ];
   });
 
-  # WebGPU for Node is Dawn's own binding, dawn.node, from npm's webgpu
-  # package, which package.json pins and `npm ci` installs. On Linux,
-  # Dawn opens the Vulkan loader by name, which finds the GPU's driver
-  # where the system keeps it; NixOS keeps no loader where the dynamic
-  # linker looks, so the shell names nixpkgs'. A machine without a GPU,
-  # as CI is, runs Vulkan on the CPU through Mesa's lavapipe, which the
-  # shell adds to the system's drivers; Dawn prefers a GPU to it. npm's
+  # WebGPU for Node is wgpu, through crates/snail-scheme-gpu, a Node addon
+  # the builder compiles with rustup's pinned Rust. On Linux, wgpu opens
+  # the Vulkan loader by name, which finds the GPU's driver where the
+  # system keeps it; NixOS keeps no loader where the dynamic linker looks,
+  # so the shell names nixpkgs'. A machine without a GPU, as CI is, runs
+  # Vulkan on the CPU through Mesa's lavapipe, which the shell adds to the
+  # system's drivers; wgpu prefers a GPU to it. npm's
   # @napi-rs/canvas package, which decodes images on Node, carries the
   # Skia it needs and asks for nothing here.
   #

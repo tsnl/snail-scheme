@@ -420,7 +420,7 @@
                     (let ((libraries (build-program processes fs builder target directory)))
                       (if (● target browser?)
                           (package-browser fs builder target directory)
-                          (package-node fs builder name directory libraries)))
+                          (package-node processes fs builder name directory libraries)))
                     (new Output (name name) (directory directory))))))
 
     ;; `work`'s value; when it fails, `directory` goes before the failure
@@ -882,10 +882,13 @@
     ;; runs NAME.wasm with the native host, whose files it holds under host/
     ;; as the repository keeps them, so their imports are unchanged. A
     ;; program that holds (snail runtime gpu) may ask for a device and
-    ;; decode an image, and depends on the webgpu and @napi-rs/canvas
-    ;; packages at the versions the repository's package.json pins; npm
-    ;; installs them in the package, or Node finds the repository's in a
-    ;; folder above. Other programs depend on nothing. An
+    ;; decode an image: its package holds the GPU host's addon,
+    ;; crates/snail-scheme-gpu built for this machine, as
+    ;; host/native/snail-scheme-gpu.node, and depends on the @napi-rs/canvas
+    ;; package at the version the repository's package.json pins; npm
+    ;; installs it in the package, or Node finds the repository's in a
+    ;; folder above. Other programs depend on nothing. A release build's
+    ;; entry tells the host so, and its device runs shaders unchecked. An
     ;; executable made of the package, or its publication, is the work of
     ;; Node's own tools (doc/book/snail-scheme/workspaces.md, "A Node package").
 
@@ -900,13 +903,12 @@
             "native/tcp.mjs"
             "native/udp.mjs"
             "native/web-imports.mjs"
-            "browser/gpu.mjs"
             "browser/load.mjs"
             "browser/streams.mjs"
             "browser/tasks.mjs"
             "browser/trace.mjs"))
 
-    (define (package-node (fs Fs) (builder Builder)
+    (define (package-node (processes Processes) (fs Fs) (builder Builder)
                           (name String)
                           (directory String)
                           (libraries (List String)))
@@ -917,18 +919,36 @@
                                (string-append directory "/host/" file)
                                (string-append "cannot copy the native host's " file)))
                   node-files)
+        (when (member? "snail.runtime.gpu" libraries)
+          (build-gpu-host processes
+                          builder
+                          (string-append directory "/host/native/snail-scheme-gpu.node")))
         (write-file fs (string-append directory "/host/browser/blob-format.mjs") (blob-host-format))
-        (write-file fs (string-append directory "/main.mjs") (node-main name))
+        (write-file fs (string-append directory "/main.mjs") (node-main name (● builder mode)))
         (write-file fs (string-append directory "/package.json")
                     (json->string (node-manifest fs root name libraries)))))
 
-    ;; The package's entry, which runs NAME.wasm beside it with its own
-    ;; arguments. Node warns that WASI is experimental as the runner loads,
-    ;; which the command line's --no-warnings silences. The entry silences
-    ;; warnings before it imports the runner, so the package runs alike
-    ;; through npm, as `node main.mjs` and in an executable.
+    ;; The GPU host's addon, built for this machine in a Cargo target of
+    ;; its own, which Cargo then keeps up to date, and copied to
+    ;; `destination`.
 
-    (define (node-main (name String)) (→ String)
+    (define (build-gpu-host (processes Processes) (builder Builder) (destination String)) (→ Unit)
+      (let ((root (● (● builder tools) root)))
+        (run-command processes
+                     (new Command
+                       (program (string-append root "/scripts/build-gpu"))
+                       (arguments (list (string-append root "/build/native-gpu") destination))
+                       (directory root))
+                     "build the GPU host")))
+
+    ;; The package's entry, which runs NAME.wasm beside it with its own
+    ;; arguments, and says whether it is a release build's. Node warns that
+    ;; WASI is experimental as the runner loads, which the command line's
+    ;; --no-warnings silences. The entry silences warnings before it
+    ;; imports the runner, so the package runs alike through npm, as `node
+    ;; main.mjs` and in an executable.
+
+    (define (node-main (name String) (mode Mode)) (→ String)
       (string-join (list "#!/usr/bin/env node"
                          (string-append "// Runs " (program-name name) ", a snail-scheme program.")
                          "import {join} from 'node:path';"
@@ -937,7 +957,12 @@
                          (string-append "const program = join(import.meta.dirname, "
                                         (json->string (Json-String (program-name name)))
                                         ");")
-                         "import('./host/native/run-snail.mjs').then(({start}) => start(program, process.argv.slice(2)));"
+                         (string-append
+                          "import('./host/native/run-snail.mjs').then(({start}) => start(program, process.argv.slice(2)"
+                          (match mode
+                            ((Debug) "")
+                            ((Release) ", {release: true}"))
+                          "));")
                          "")
                    "\n"))
 
@@ -959,8 +984,7 @@
                                                                           (pinned-version fs
                                                                                           root
                                                                                           package)))
-                                                                  (list "webgpu"
-                                                                        "@napi-rs/canvas")))))
+                                                                  (list "@napi-rs/canvas")))))
                      (Nil))))))
 
     ;; The version of `package` the repository's package.json pins, which
