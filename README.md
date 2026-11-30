@@ -30,8 +30,8 @@ Siegework and the other applications are scripts, `src/apps/NAME/main.scm`, and
 are extensions for Zed and VS Code.
 
 A script runs for an explicit target. The tool finds its workspace by looking
-upward for `snail-scheme-workspace.datum`. A workspace can extend a local
-base, and both contribute libraries under `src/`.
+upward for the nearest folder containing `src/`. Imports search that folder's
+source tree and then the standard libraries.
 
 ```sh
 ./snail-scheme run --target node examples/fibonacci.scm

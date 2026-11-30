@@ -37,8 +37,6 @@
     (succeeded
      (command c "cp" (list "-R" (string-append (● c root) "/tests/embedding/.") workspace) "/" "")
      "cp")
-    (put! c (string-append workspace "/snail-scheme-workspace.datum")
-          (string-append "(workspace (extends \"" (● c root) "\"))\n"))
     (directories! c (string-append workspace "/client/public/nested"))
     (let ((file (string-append workspace "/client/public/nested/data.bin")))
       (expect-file (write-binary-file (● c fs) file #u8(65 0 255)) file))

@@ -74,10 +74,10 @@ execute, bind names or start a new scope. Data fields contain a
 name and type, with no mutable/immutable flag. Every source field has one
 runtime slot.
 
-For a workspace build, `(snail shell project build)` ("Workspaces") follows `extends`,
-checks the layers for path conflicts and supplies their `src/` directories
-in order, starting with the script's layer. `inputs.sld` searches those
-directories for each import. Before expansion it reads a `define-library`'s
+For a workspace build, `(snail shell project build)` finds the script's
+nearest ancestor with a `src/` directory. `inputs.sld` searches that source
+tree and then the launcher's standard libraries for each import. Before
+expansion it reads a `define-library`'s
 sections through its `cond-expand`s or a `generate-library`'s producer
 program. It knows no binding and holds no state.
 
