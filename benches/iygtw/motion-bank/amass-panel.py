@@ -17,7 +17,12 @@ from pose_review import pose_sheet
 
 gait = importlib.import_module("gait-panel")
 rig = importlib.import_module("supplement-mosaic")
-SPLITS = {"ACCAD": "train", "TotalCapture": "test", "HumanEva": "coverage"}
+# SHA-256 calculated from the official gendered SMPL+H downloads for this benchmark.
+COLLECTIONS = {
+    "ACCAD": ("train", "f92f4f9cb015e51b14f20440b1d26adc5ef14bb844567287390dd41128fc3be0"),
+    "TotalCapture": ("test", "52a573342fc4c5217d71997aa16fd7a00f32811a60b856aca25cc66ccf535ac8"),
+    "HumanEva": ("coverage", "9e1d6fb2bda95360d0b3f8175bbfe7ca69620db6ba637505e903c4e44667121a"),
+}
 NAMES = tuple({"Chest": "Chest4", "LeftToes": "LeftToe", "RightToes": "RightToe"}.get(n, n)
               for n in rig.BONES)
 
@@ -86,11 +91,11 @@ def screen_archive(root, collection, out):
     directory = root/collection
     relative = f"smplh/gender_specific/mosh_results/{collection}.tar.bz2"
     path = directory/relative
-    sums = dict(line.split("  ", 1)[::-1] for line in (directory/"SHA256SUMS").read_text().splitlines())
+    split, expected = COLLECTIONS[collection]
     with path.open("rb") as archive:
         digest = hashlib.file_digest(archive, "sha256").hexdigest()
-    if digest != sums[relative]:
-        raise ValueError(f"official archive differs from the local inventory: {collection}")
+    if digest != expected:
+        raise ValueError(f"official archive differs from the benchmark snapshot: {collection}")
     rows, panels = [], {}
     with tarfile.open(path, "r|bz2") as stream:
         for entry in stream:
@@ -99,7 +104,7 @@ def screen_archive(root, collection, out):
                 continue
             if len(member.parts) != 3 or member.parts[0] != collection:
                 raise ValueError(f"unexpected member {member}")
-            row = dict(collection=collection, member=entry.name, split=SPLITS[collection],
+            row = dict(collection=collection, member=entry.name, split=split,
                        subject=performer(collection, member.parts[1]), status="outside_walking_scope")
             if collection == "TotalCapture" and member.parts[1] in {"s1", "s2"}:
                 row["split"] = "validation"
@@ -118,7 +123,7 @@ def publish(datasets, output):
         out = Path(staging)/"panel"
         (out/"cycles").mkdir(parents=True)
         rows, panels, archives = [], {}, {}
-        for collection in SPLITS:
+        for collection in COLLECTIONS:
             screened, examples, archives[collection] = screen_archive(datasets, collection, out)
             rows.extend(screened)
             panels.update(examples)
@@ -131,7 +136,7 @@ def publish(datasets, output):
                     row.update(status="duplicate", duplicate_of=first)
         # Show typical and highest drift on a fixed grid from each collection.
         examples = []
-        for collection in SPLITS:
+        for collection in COLLECTIONS:
             accepted = sorted((r for r in rows if r["collection"] == collection and r["status"] == "accepted"),
                               key=lambda r: (r["peak_midstance_toe_drift_m"], r["member"]))
             if not accepted:
