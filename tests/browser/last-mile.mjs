@@ -352,10 +352,14 @@ try {
     return chart?.paths > 0 && chart.box !== local.box && chart.overview === 'none';
   }, 'island vector chart from the cached city');
   await until(visibleStreet, 'the independently drawn island streets', 65);
+  // The image before the teleport is a street too, so wait for a frame
+  // drawn from the island: one whose sectors are none of the city's.
+  const island = await until(async () => {
+    const drawn = sectors(await browser.evaluate('window.visibleStreets'));
+    return drawn.length > 0 && drawn.every(id => !near.includes(id)) && drawn;
+  }, 'the island draws its own resident neighbors', 30);
+  assert.ok(island.length <= 9, 'the island draws its own resident neighbors');
   assert.equal(await browser.evaluate('window.streetMeshes'), resident, 'teleport selected resident geometry');
-  const island = sectors(await browser.evaluate('window.visibleStreets'));
-  assert.ok(island.length > 0 && island.length <= 9 && island.every(id => !near.includes(id)),
-    'the island draws its own resident neighbors');
   const dayImage = await until(async () => { const image = await streetImage(); return image.colors >= 12 && image; }, "daylight exposure");
   const day = dayImage.luminance;
   await tap('l');
