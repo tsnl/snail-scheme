@@ -249,7 +249,7 @@
       (let* ((key (producer-key (producer-text directories forms)))
              (output (string-append directory "/" key ".syntax")))
         (if (file-exists? fs output)
-            (read-bytes fs output)
+            (expect-file (read-binary-file fs output any-length) output)
             (begin (print-producer fs (string-append directory "/" key ".scm") loading forms)
                    (request-input (Generate-Input key))))))
 
@@ -258,7 +258,13 @@
 
     (define (print-producer (fs Fs) (path String) (loading (List String)) (forms (List Syntax)))
       (→ Unit)
-      (write-file fs path (string-append (generating-line loading) "\n" (program-text forms))))
+      (expect-file (write-text-file fs
+                                    path
+                                    (string-append (generating-line loading)
+                                                   "\n"
+                                                   (program-text forms))
+                                    (Create-Or-Replace))
+                   path))
 
     (define (generating-line (loading (List String))) (→ String)
       (string-append "(generating"
@@ -275,7 +281,7 @@
 
     (define (read-source-file (fs Fs) (path String)) (→ (List Syntax))
       (if (file-exists? fs path)
-          (read-text (read-file fs path) path)
+          (read-text (expect-file (read-text-file fs path any-length) path) path)
           (compile-error (new Loc (file path) (line 0) (column 0)) "no such file or directory")))
 
     ;; The libraries a program's first form says were loading when it was

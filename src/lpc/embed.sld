@@ -75,7 +75,7 @@
       (list (form "define"
                   (list (List-Syntax (list (image-name index)))
                         (form "→" (list (Symbol-Syntax "Bytes")))
-                        (Bytes-Syntax (read-bytes fs path))))))
+                        (Bytes-Syntax (expect-file (read-binary-file fs path any-length) path))))))
 
     ;; ---- Palettes ----
 

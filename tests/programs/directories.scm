@@ -66,13 +66,15 @@
                            (answer done (make-directories fs (at "a/b/s/t/")))))
                 (_ (report out "make with parents and a doubled slash"
                            (answer done (make-directories fs (at "a/b/g/m//n"))))))
-    (write-file fs (at "a/four.txt") "four")
+    (let ((file (at "a/four.txt")))
+      (expect-file (write-text-file fs file "four" (Create-Or-Replace)) file))
     (result-let* ((_ (report out
                              "make with parents over a file"
                              (answer done (make-directories fs (at "a/four.txt")))))
                   ;; ---- Listing and status ----
                   (_ (report out "list root" (answer names (list-directory fs (root))))))
-      (write-file fs (at "a/B.txt") "B")
+      (let ((file (at "a/B.txt")))
+        (expect-file (write-text-file fs file "B" (Create-Or-Replace)) file))
       (result-let* ((_ (report out "list a" (answer names (list-directory fs (at "a")))))
                     (_ (report out
                                "list a missing directory"
@@ -95,15 +97,22 @@
                                (answer done
                                        (rename-file fs (at "a/four.txt") (at "a/renamed.txt")))))
                     (_ (report out "old name exists" (repr (file-exists? fs (at "a/four.txt")))))
-                    (_ (report out "new name reads" (read-file fs (at "a/renamed.txt"))))
+                    (_ (report out
+                               "new name reads"
+                               (let ((file (at "a/renamed.txt")))
+                                 (expect-file (read-text-file fs file any-length) file))))
                     (_ (report out "rename over an existing file"
                                (answer done (rename-file fs (at "a/renamed.txt") (at "a/B.txt")))))
-                    (_ (report out "replaced file reads" (read-file fs (at "a/B.txt"))))
+                    (_ (report out
+                               "replaced file reads"
+                               (let ((file (at "a/B.txt")))
+                                 (expect-file (read-text-file fs file any-length) file))))
                     (_ (report out
                                "rename a missing path"
                                (answer done (rename-file fs (at "missing") (at "a/elsewhere"))))))
         (ignore (make-directory fs (at "full")))
-        (write-file fs (at "full/inside") "")
+        (let ((file (at "full/inside")))
+          (expect-file (write-text-file fs file "" (Create-Or-Replace)) file))
         (result-let* ((_ (report out
                                  "rename over a full directory"
                                  (answer done (rename-file fs (at "a/b") (at "full")))))
@@ -140,7 +149,15 @@
                                  "read the link"
                                  (answer (lambda (target) target)
                                          (read-symbolic-link fs (at "link")))))
-                      (_ (report out "read through the link" (read-file fs (at "link"))))
+                      (_ (report out
+                                 "read through the link"
+                                 ;; A text is read from the file a path names, and
+                                 ;; bytes through a link to it.
+                                 (let ((file (at "link")))
+                                   (match (utf8->string
+                                           (expect-file (read-binary-file fs file any-length) file))
+                                     ((Ok text) text)
+                                     ((Err _) "not text")))))
                       (_ (report out
                                  "followed status of the link"
                                  (answer status-text (followed-status fs (at "link")))))
@@ -179,7 +196,10 @@
                       (_ (report out
                                  "remove the first name"
                                  (answer done (remove-file fs (at "a/B.txt")))))
-                      (_ (report out "the other still reads" (read-file fs (at "a/also.txt"))))
+                      (_ (report out
+                                 "the other still reads"
+                                 (let ((file (at "a/also.txt")))
+                                   (expect-file (read-text-file fs file any-length) file))))
                       (_ (report out
                                  "rename it back"
                                  (answer done (rename-file fs (at "a/also.txt") (at "a/B.txt"))))))

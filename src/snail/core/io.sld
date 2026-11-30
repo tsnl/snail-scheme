@@ -29,27 +29,23 @@
    read-all
    Fs
    host-fs
-   read-file
-   read-bytes
    fold-file-chunks
-   write-file
-   write-bytes
    file-exists?
-   Text-Error
-   text-error-message
-   Read-Failed
-   Not-Regular-File
-   Too-Long
-   Not-Text
-   Changed-While-Read
+   any-length
    read-text-file
    read-binary-file
    write-text-file
+   write-binary-file
    Write-Mode Create-New Replace-Existing Create-Or-Replace
+   expect-file
    File-Error
    file-error-message
    Not-Found
    Already-Exists
+   Not-Regular-File
+   Too-Long
+   Not-Text
+   Changed-While-Read
    Not-A-Directory
    Permission-Denied
    Other-Error
@@ -491,25 +487,6 @@
         (or-fail (stream-close handle) path)
         result))
 
-    ;; Whole files, which fail the program if they cannot be read or
-    ;; written: a file of text, which must be UTF-8, or of bytes, such as an
-    ;; image. `read-text-file` and `write-text-file`, below, answer each
-    ;; failure instead.
-
-    (define (read-file (fs Fs) (path String)) (→ String)
-      (match (utf8->string (read-bytes fs path))
-        ((Ok text) text)
-        ((Err _) (panic (string-append path " is not UTF-8")))))
-
-    (define (read-bytes (fs Fs) (path String)) (→ Bytes)
-      (or-fail (stream-read-file path -1) path))
-
-    (define (write-file (fs Fs) (path String) (text String)) (→ Unit)
-      (write-bytes fs path (string->utf8 text)))
-
-    (define (write-bytes (fs Fs) (path String) (bytes Bytes)) (→ Unit)
-      (or-fail (stream-write-file path bytes) path))
-
     (define (or-fail (result (Result T Io-Error)) (path String)) (→ T) (∀ (T))
       (match result
         ((Ok value) value)
@@ -542,16 +519,23 @@
 
     ;; ---- Paths and directories ----
 
-    ;; Why a path operation failed. A kind is here because a program acts
-    ;; on it: a missing path is made or skipped, a name already taken is
-    ;; replaced by another, a path through a file is gone, and a refusal is
-    ;; answered as one. Every other failure is Other-Error, as is every path
-    ;; operation on a host with no filesystem, such as a page.
+    ;; Why a path operation failed, a whole file's reading and writing
+    ;; among them. A kind is here because a program acts on it: a missing
+    ;; path is made or skipped, a name already taken is replaced by another,
+    ;; a path through a file is gone, and a refusal is answered as one. A
+    ;; file read whole may also not be a regular file, hold more than the
+    ;; limit asked, hold bytes that are not UTF-8 where text was asked for,
+    ;; or change while it is read. Every other failure is Other-Error, as is
+    ;; every path operation on a host with no filesystem, such as a page.
     (enum File-Error
       (Not-Found)
       (Already-Exists)
       (Not-A-Directory)
       (Permission-Denied)
+      (Not-Regular-File)
+      (Too-Long)
+      (Not-Text)
+      (Changed-While-Read)
       (Other-Error)
       (deriving Repr))
 
@@ -562,7 +546,18 @@
         ((Already-Exists) "it already exists")
         ((Not-A-Directory) "not a directory")
         ((Permission-Denied) "permission denied")
+        ((Not-Regular-File) "not a regular file")
+        ((Too-Long) "the file is too long")
+        ((Not-Text) "the file is not UTF-8 text")
+        ((Changed-While-Read) "the file changed while it was read")
         ((Other-Error) "the operation failed")))
+
+    ;; The value of a path operation a program cannot go on without: a
+    ;; failure ends the program, naming the path and what went wrong.
+    (define (expect-file (result (Result T File-Error)) (path String)) (→ T) (∀ (T))
+      (match result
+        ((Ok value) value)
+        ((Err error) (panic (string-append path ": " (file-error-message error))))))
 
     (enum File-Kind
       (Regular-File)
@@ -766,39 +761,23 @@
       (→ (Result Unit File-Error))
       (path-done (support-path-hard-link (path-pair existing path))))
 
-    ;; ---- Whole texts ----
+    ;; ---- Whole files ----
 
-    ;; Why a file's text was not read: the path could not be examined,
-    ;; opened or read, or it is not a regular file, or the file holds more
-    ;; bytes than the limit, or bytes that are not UTF-8, or it changed
-    ;; while it was read.
-    (enum Text-Error
-      (Read-Failed
-       ((error File-Error)))
-      (Not-Regular-File)
-      (Too-Long)
-      (Not-Text)
-      (Changed-While-Read)
-      (deriving Repr))
+    ;; A file read or written as one value, each failure a File-Error: a
+    ;; file of text, which is UTF-8, or of bytes, such as an image. A read
+    ;; takes at most `limit` bytes, and `any-length` asks for the file
+    ;; however long it is.
 
-    ;; What went wrong, as a person reads it.
-    (define (text-error-message (error Text-Error)) (→ String)
-      (match error
-        ((Read-Failed error) (file-error-message error))
-        ((Not-Regular-File) "not a regular file")
-        ((Too-Long) "the file is too long")
-        ((Not-Text) "the file is not UTF-8 text")
-        ((Changed-While-Read) "the file changed while it was read")))
+    (define any-length (→ I64) 2147483647)
 
     ;; The text of the regular file at `path`, if it holds at most `limit`
     ;; bytes of UTF-8. The path must name the file itself: a symbolic link
     ;; is not followed. The text is one version of the file, which kept its
-    ;; length and modification time while it was read. Unlike read-file,
-    ;; each failure is a value, so a service can answer it.
+    ;; length and modification time while it was read.
     ;; crates/snail-scheme-support/src/paths.rs numbers the refusals after
-    ;; File-Error's codes.
+    ;; the other File-Errors' codes.
 
-    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String Text-Error))
+    (define (read-text-file (fs Fs) (path String) (limit I64)) (→ (Result String File-Error))
       (let ((code (support-path-read-text limit path)))
         (case code
           ((-6) (Err (Not-Regular-File)))
@@ -807,17 +786,37 @@
           ((-9) (Err (Changed-While-Read)))
           (else (match (path-result code)
                   ((Ok count) (Ok (reply-text fs count)))
-                  ((Err error) (Err (Read-Failed error))))))))
+                  ((Err error) (Err error)))))))
 
-    ;; The bytes of the file at `path`, if it holds at most `limit`. Unlike
-    ;; read-bytes, each failure is a value: an Io-Error with the host's
-    ;; code, ENOENT for a missing file, EFBIG for one past the limit and
-    ;; EINVAL for a negative limit. The task waits while the host reads.
+    ;; The bytes of the file at `path`, if it holds at most `limit`. The
+    ;; task waits while the host reads.
 
-    (define (read-binary-file (fs Fs) (path String) (limit I64)) (→ (Result Bytes Io-Error))
+    (define (read-binary-file (fs Fs) (path String) (limit I64)) (→ (Result Bytes File-Error))
       (if (< limit 0)
-          (Err (new Io-Error (code "EINVAL") (message "a limit is not negative")))
-          (stream-read-file path (i64->i32 (min limit 2147483647)))))
+          (Err (Other-Error))
+          (match (stream-read-file path (i64->i32 (min limit any-length)))
+            ((Ok bytes) (Ok bytes))
+            ((Err error) (Err (stream-file-error error))))))
+
+    ;; The file at `path` holding `bytes`, made or replaced. The task waits
+    ;; while the host writes.
+
+    (define (write-binary-file (fs Fs) (path String) (bytes Bytes)) (→ (Result Unit File-Error))
+      (match (stream-write-file path bytes)
+        ((Ok _) (Ok (unit)))
+        ((Err error) (Err (stream-file-error error)))))
+
+    ;; A stream's failure as a path operation's, by the host's code.
+
+    (define (stream-file-error (error Io-Error)) (→ File-Error)
+      (let ((code (● error code)))
+        (cond ((= code "ENOENT") (Not-Found))
+              ((= code "EEXIST") (Already-Exists))
+              ((= code "ENOTDIR") (Not-A-Directory))
+              ((or (= code "EACCES") (= code "EPERM")) (Permission-Denied))
+              ((= code "EISDIR") (Not-Regular-File))
+              ((= code "EFBIG") (Too-Long))
+              (else (Other-Error)))))
 
     ;; Writes are whole values, with an explicit policy for the leaf path.
     ;; Create-New refuses every existing leaf, including a dangling symlink.
@@ -827,8 +826,8 @@
     (define (write-mode-code (mode Write-Mode)) (→ I32)
       (match mode ((Create-New) 0) ((Replace-Existing) 1) ((Create-Or-Replace) 2)))
 
-    ;; A failure is a value. The path is staged before the text, separated
-    ;; by NUL, so a path holding NUL fails before the scalar service runs.
+    ;; The path is staged before the text, separated by NUL, so a path
+    ;; holding NUL fails before the scalar service runs.
 
     (define (write-text-file (fs Fs) (path String) (text String) (mode Write-Mode))
       (→ (Result Unit File-Error))

@@ -233,11 +233,12 @@
     (match paths
       ((Nil) (reverse changed))
       ((Cons path rest)
-       (let* ((before (read-file fs path)) (after (format-source before width)))
+       (let* ((before (expect-file (read-text-file fs path any-length) path))
+              (after (format-source before width)))
          (if (= before after)
              (loop rest changed)
              (begin
-               (when write? (write-file fs path after))
+               (when write? (expect-file (write-text-file fs path after (Create-Or-Replace)) path))
                (loop rest (Cons path changed)))))))))
 
 ;; Every file that needs formatting is reported, not just the first, and

@@ -28,7 +28,9 @@
                                     (list 1 55 56 57 63 64 65 119 120 128)))
                 (_ (digest out (array-generate 256 (lambda (index) (i32->u8 (i64->i32 index))))))
                 (_ (digest out (string->utf8 "λ € 😀")))
-                (_ (let ((image (read-bytes fs "tests/programs/data/pixel.png")))
+                (_ (let ((image (expect-file
+                                 (read-binary-file fs "tests/programs/data/pixel.png" any-length)
+                                 "tests/programs/data/pixel.png")))
                      (result-let* ((_ (digest out image)))
                        (let ((frame (string->utf8
                                      (json->string (Json-Array (list (Json-String "pixel.png")

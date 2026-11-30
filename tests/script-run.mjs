@@ -17,7 +17,7 @@ const source = finish => `(import (snail core base) (snail core io))
     (result-let* ((_ (result-for-each (lambda (argument) (write-line out argument)) (command-line arguments)))
                   (line (read-line (buffered-reader in)))
                   (_ (write-line out (match line ((Some line) line) ((None) "EOF")))))
-      (write-file fs "run-cwd.txt" "caller")
+      (expect-file (write-text-file fs "run-cwd.txt" "caller" (Create-Or-Replace)) "run-cwd.txt")
       ${finish}))`;
 const run = (args = []) => execute(join(root, 'snail-scheme'), ['run', '--target', 'node', join(project, 'main.scm'), ...args],
   {cwd: caller, timeout: 120_000, killSignal: 'SIGKILL'});
