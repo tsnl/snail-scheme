@@ -11,16 +11,23 @@
    Host
    unsafe-host
    call-with-input-file call-with-output-file
-   Input-Port
-   Output-Port
-   standard-input
-   standard-output
-   write-char
+   Io-Error
+   Write-Port write-all
+   Read-Port read-some
+   Standard-Output Standard-Error Standard-Input
+   standard-output standard-error standard-input
+   File-Output File-Input
+   Byte-Writer byte-writer written-bytes written-text
+   Byte-Reader byte-reader
+   write-string
    newline
    write-line
    display
    write
+   Buffered-Reader buffered-reader
    read-line
+   read-exactly
+   read-all
    Fs
    host-fs
    read-file
@@ -91,63 +98,228 @@
 
     ;; ---- Ports ----
 
-    ;; A port is the one function that reads or writes it, so a program
-    ;; makes its own with `new`: one that keeps what is written, or writes
-    ;; it to two ports.
-    (record Input-Port
-      ((read-char (Fn → (Option Char)))))
+    ;; A port is a value of a type that writes bytes, or reads them, as
+    ;; the classes say: text is bytes that are UTF-8, which the functions
+    ;; after them encode and decode. Every operation answers what went
+    ;; wrong as an Io-Error, which a body may not drop. A program makes a
+    ;; port of its own by giving its type an instance, as Byte-Writer is,
+    ;; to keep what is written.
+    (record Io-Error
+      ((message String)))
 
-    (record Output-Port
-      ((write-string (Fn String → Unit))))
+    (instance (Show Io-Error)
+      (define (show (error Io-Error)) (→ String)
+        (● error message)))
 
-    ;; Standard input and output.
+    ;; Writes every byte, or fails.
+    (typeclass (Write-Port P)
+      (declare (write-all (port P) (bytes Bytes)) (→ (Result Unit Io-Error))))
 
-    (define (standard-input (host Host)) (→ Input-Port)
-      (new Input-Port (read-char read-standard-char)))
+    ;; The next bytes, at most `maximum` and at least one, or None at the
+    ;; end of the input.
+    (typeclass (Read-Port P)
+      (declare (read-some (port P) (maximum I64)) (→ (Result (Option Bytes) Io-Error))))
 
-    (define (standard-output (host Host)) (→ Output-Port)
-      (new Output-Port (write-string write-standard-string)))
+    ;; ---- The runtime's streams ----
 
-    ;; The runtime reserves -3 for borrowed stdin and -2 for borrowed stdout.
-    ;; Reading stdin flushes pending stdout first. Only the foreign boundary
-    ;; uses -1 for EOF; ports and callers exchange Option Char.
-    (define (read-standard-char) (→ (Option Char))
-      (let ((code (support-port-read -3)))
-        (if (= code -1) (None) (Some (i32->char code)))))
+    ;; Each port the runtime holds is a number: a file it opened, or one of
+    ;; the standard streams, which it reserves -2, -3 and -4 for. A read
+    ;; leaves its bytes as the reply and answers their count, 0 at the end;
+    ;; a write answers 0. A failure answers -1 - n, its message the reply's
+    ;; n bytes.
 
-    (define (write-standard-string (text String)) (→ Unit)
-      (support-port-write -2 text))
+    (extern support-read-some "snail.core.support" "snail:io/read-some" (Fn I32 I32 → I32))
+    (extern support-write-bytes "snail.core.support" "snail:io/write-bytes" (Fn I32 Bytes → I32))
 
-    ;; ---- Text input ----
+    (define (runtime-read (handle I32) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+      (let ((count (support-read-some handle (i64->i32 (min maximum 1048576)))))
+        (cond ((< count 0) (Err (runtime-error count)))
+              ((= count 0) (Ok (None)))
+              (else (Ok (Some (array-generate (i32->i64 count) reply-byte-at)))))))
 
-    ;; The next line of the current input without its newline, or None at the
-    ;; end of input.
+    (define (runtime-write (handle I32) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (let ((answer (support-write-bytes handle bytes)))
+        (if (= answer 0) (Ok (unit)) (Err (runtime-error answer)))))
 
-    (define (read-line (in Input-Port)) (→ (Option String))
-      (let loop ((chars (Nil)))
-        (match ((● in read-char))
-          ((None) (if (null? chars) (None) (Some (list->string (reverse chars)))))
-          ((Some char)
-           (if (= char #\newline)
-               (Some (list->string (reverse chars)))
-               (loop (Cons char chars)))))))
+    (define (runtime-error (answer I32)) (→ Io-Error)
+      (new Io-Error (message (host-text (- -1 answer) reply-byte-at))))
+
+    (define (reply-byte-at (index I64)) (→ U8)
+      (support-reply-byte (i64->i32 index)))
+
+    ;; ---- Standard streams ----
+
+    ;; Their records are not exported, so only a Host makes one.
+    (record Stdout-Stream
+      ((host Host)))
+
+    (record Stderr-Stream
+      ((host Host)))
+
+    (record Stdin-Stream
+      ((host Host)))
+
+    (type Standard-Output Stdout-Stream)
+    (type Standard-Error Stderr-Stream)
+    (type Standard-Input Stdin-Stream)
+
+    (define (standard-output (host Host)) (→ Standard-Output)
+      (new Stdout-Stream (host host)))
+
+    (define (standard-error (host Host)) (→ Standard-Error)
+      (new Stderr-Stream (host host)))
+
+    (define (standard-input (host Host)) (→ Standard-Input)
+      (new Stdin-Stream (host host)))
+
+    (instance (Write-Port Stdout-Stream)
+      (define (write-all (port Stdout-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
+        (runtime-write -2 bytes)))
+
+    (instance (Write-Port Stderr-Stream)
+      (define (write-all (port Stderr-Stream) (bytes Bytes)) (→ (Result Unit Io-Error))
+        (runtime-write -4 bytes)))
+
+    ;; Reading standard input first writes what standard output holds.
+    (instance (Read-Port Stdin-Stream)
+      (define (read-some (port Stdin-Stream) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+        (runtime-read -3 maximum)))
+
+    ;; ---- Ports in memory ----
+
+    ;; A writer that keeps what is written, a chunk a write, and a reader
+    ;; of bytes it was given.
+    (record Byte-Writer
+      ((chunks (List Bytes))))
+
+    (define (byte-writer) (→ Byte-Writer)
+      (new Byte-Writer (chunks (Nil))))
+
+    (instance (Write-Port Byte-Writer)
+      (define (write-all (port Byte-Writer) (bytes Bytes)) (→ (Result Unit Io-Error))
+        (set! (● port chunks) (Cons (array-copy bytes) (● port chunks)))
+        (Ok (unit))))
+
+    (define (written-bytes (writer Byte-Writer)) (→ Bytes)
+      (array-concatenate (reverse (● writer chunks))))
+
+    ;; What was written, which text functions wrote as UTF-8.
+    (define (written-text (writer Byte-Writer)) (→ String)
+      (match (utf8->string (written-bytes writer))
+        ((Ok text) text)
+        ((Err _) (panic "a Byte-Writer holds bytes that are not UTF-8"))))
+
+    (record Byte-Reader
+      ((bytes Bytes)
+       (at I64)))
+
+    (define (byte-reader (bytes Bytes)) (→ Byte-Reader)
+      (new Byte-Reader (bytes bytes) (at 0)))
+
+    (instance (Read-Port Byte-Reader)
+      (define (read-some (port Byte-Reader) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+        (let* ((at (● port at)) (end (min (array-length (● port bytes)) (+ at (max maximum 1)))))
+          (if (= at end)
+              (Ok (None))
+              (begin
+                (set! (● port at) end)
+                (Ok (Some (subarray (● port bytes) at end))))))))
 
     ;; ---- Text output ----
 
-    (define (write-char (out Output-Port) (char Char)) (→ Unit)
-      ((● out write-string) (make-string 1 char)))
+    (define (write-string (out P) (text String)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (write-all out (string->utf8 text)))
 
-    (define (newline (out Output-Port)) (→ Unit)
-      ((● out write-string) "\n"))
+    (define (newline (out P)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (write-string out "\n"))
 
-    (define (write-line (out Output-Port) (text String)) (→ Unit)
-      ((● out write-string) (string-append text "\n")))
+    (define (write-line (out P) (text String)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (write-string out (string-append text "\n")))
 
-    (define (display (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Show T))
-      ((● out write-string) (show value)))
+    (define (display (out P) (value T)) (→ (Result Unit Io-Error))
+      (∀ (P T))
+      (⊨ (Write-Port P) (Show T))
+      (write-string out (show value)))
 
-    (define (write (out Output-Port) (value T)) (→ Unit) (∀ (T)) (⊨ (Repr T))
-      ((● out write-string) (repr value)))
+    (define (write (out P) (value T)) (→ (Result Unit Io-Error))
+      (∀ (P T))
+      (⊨ (Write-Port P) (Repr T))
+      (write-string out (repr value)))
+
+    ;; ---- Text input ----
+
+    ;; A port read in lines or counts of bytes: a read may end inside a
+    ;; line, so what it held past what was asked for waits here for the
+    ;; next.
+    (record (Buffered-Reader P)
+      ((port P)
+       (pending Bytes)))
+
+    (define (buffered-reader (port P)) (→ (Buffered-Reader P)) (∀ (P))
+      (new Buffered-Reader (port port) (pending (array))))
+
+    ;; The next line without its newline, or None at the end of the input.
+    ;; A last line needs no newline.
+    (define (read-line (reader (Buffered-Reader P))) (→ (Result (Option String) Io-Error))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (let ((pending (● reader pending)))
+        (match (newline-at pending)
+          ((Some at)
+           (set! (● reader pending) (subarray pending (+ at 1) (array-length pending)))
+           (line-text (subarray pending 0 at)))
+          ((None)
+           (match (read-some (● reader port) 4096)
+             ((Err error) (Err error))
+             ((Ok (Some more))
+              (set! (● reader pending) (array-append pending more))
+              (read-line reader))
+             ((Ok (None))
+              (set! (● reader pending) (array))
+              (if (= (array-length pending) 0) (Ok (None)) (line-text pending))))))))
+
+    (define (newline-at (bytes Bytes)) (→ (Option I64))
+      (let loop ((at 0))
+        (cond ((= at (array-length bytes)) (None))
+              ((= (u8->i32 (array-ref bytes at)) 10) (Some at))
+              (else (loop (+ at 1))))))
+
+    (define (line-text (bytes Bytes)) (→ (Result (Option String) Io-Error))
+      (match (utf8->string bytes)
+        ((Ok text) (Ok (Some text)))
+        ((Err _) (Err (new Io-Error (message "a line is not UTF-8"))))))
+
+    ;; The next `count` bytes, or fewer at the end of the input.
+    (define (read-exactly (reader (Buffered-Reader P)) (count I64)) (→ (Result Bytes Io-Error))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (let ((pending (● reader pending)))
+        (if (>= (array-length pending) count)
+            (begin
+              (set! (● reader pending) (subarray pending count (array-length pending)))
+              (Ok (subarray pending 0 count)))
+            (match (read-some (● reader port) (- count (array-length pending)))
+              ((Err error) (Err error))
+              ((Ok (Some more))
+               (set! (● reader pending) (array-append pending more))
+               (read-exactly reader count))
+              ((Ok (None)) (set! (● reader pending) (array)) (Ok pending))))))
+
+    ;; Every byte to the end of the input.
+    (define (read-all (in P)) (→ (Result Bytes Io-Error))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (let loop ((chunks (Nil)))
+        (match (read-some in 65536)
+          ((Err error) (Err error))
+          ((Ok (Some bytes)) (loop (Cons bytes chunks)))
+          ((Ok (None)) (Ok (array-concatenate (reverse chunks)))))))
 
     ;; ---- Files ----
 
@@ -180,16 +352,6 @@
             "snail.core.support"
             "snail:io/open-output-file"
             (Fn String → I32))
-    (extern support-port-read "snail.core.support" "snail:io/read-character" (Fn I32 → I32))
-    (extern support-port-read-byte "snail.core.support" "snail:io/read-byte" (Fn I32 → I32))
-    (extern support-port-write
-            "snail.core.support"
-            "snail:io/write-string"
-            (Fn I32 String → Unit))
-    (extern support-port-write-byte
-            "snail.core.support"
-            "snail:io/write-byte"
-            (Fn I32 I32 → Unit))
     (extern support-port-close "snail.core.support" "snail:io/close" (Fn I32 → Unit))
     (extern support-path-make-directory
             "snail.core.support"
@@ -247,105 +409,80 @@
       (= (support-path-exists path) 1))
 
     ;; The callback borrows a text port for one sequential pass through a file.
-    (define (call-with-input-file (fs Fs) (path String) (body (Fn Input-Port → A))) (→ A) (∀ (A))
-      (let* ((handle (support-open-input path))
-             (port (new Input-Port (read-char (lambda ()
-                                                (let ((code (support-port-read handle)))
-                                                  (if (= code -1)
-                                                      (None)
-                                                      (Some (i32->char code))))))))
-             (result (body port)))
-        (support-port-close handle) result))
-    (define (call-with-output-file (fs Fs) (path String) (body (Fn Output-Port → A))) (→ A) (∀ (A))
-      (let* ((handle (support-open-output path))
-             (port
-              (new Output-Port (write-string (lambda (text) (support-port-write handle text)))))
-             (result (body port)))
-        (support-port-close handle) result))
+    ;; A file open to read or write, for the length of one call. The
+    ;; runtime fails the program if it cannot open the file.
+    (record File-Input
+      ((handle I32)))
 
-    ;; The whole file as text; the runtime fails the program if it cannot
-    ;; be read.
+    (record File-Output
+      ((handle I32)))
+
+    (instance (Read-Port File-Input)
+      (define (read-some (port File-Input) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+        (runtime-read (● port handle) maximum)))
+
+    (instance (Write-Port File-Output)
+      (define (write-all (port File-Output) (bytes Bytes)) (→ (Result Unit Io-Error))
+        (runtime-write (● port handle) bytes)))
+
+    (define (call-with-input-file (fs Fs) (path String) (body (Fn File-Input → A))) (→ A) (∀ (A))
+      (let* ((handle (support-open-input path)) (result (body (new File-Input (handle handle)))))
+        (support-port-close handle)
+        result))
+
+    (define (call-with-output-file (fs Fs) (path String) (body (Fn File-Output → A))) (→ A) (∀ (A))
+      (let* ((handle (support-open-output path)) (result (body (new File-Output (handle handle)))))
+        (support-port-close handle)
+        result))
+
+    ;; Whole files, which fail the program if they cannot be read or
+    ;; written: a file of text, which must be UTF-8, or of bytes, such as an
+    ;; image. `read-text-file` and `write-text-file`, below, answer each
+    ;; failure instead.
 
     (define (read-file (fs Fs) (path String)) (→ String)
-      (let ((port (support-open-input path)))
-        (let ((chars (drain (lambda ()
-                              (let ((code (support-port-read port)))
-                                (if (= code -1) (None) (Some (i32->char code))))))))
-          (support-port-close port)
-          (utf32-array->string chars))))
-
-    ;; The whole file as bytes, for binary files such as images.
+      (match (utf8->string (read-bytes fs path))
+        ((Ok text) text)
+        ((Err _) (panic (string-append path " is not UTF-8")))))
 
     (define (read-bytes (fs Fs) (path String)) (→ Bytes)
-      (let ((port (support-open-input path)))
-        (let ((bytes (drain (lambda ()
-                              (let ((byte (support-port-read-byte port)))
-                                (if (= byte -1) (None) (Some (i32->u8 byte))))))))
-          (support-port-close port)
-          bytes)))
-
-    ;; Fold a binary file without holding it all in memory. Each callback
-    ;; receives a fresh array, exactly width bytes except at EOF.
-    (define (fold-file-chunks (fs Fs) (path String) (width I64) (initial T)
-                              (step (Fn T Bytes → T))) (→ T) (∀ (T))
-                              (when (or (<= width 0) (> width 2147483647))
-                                (panic "invalid file chunk width"))
-                              (let ((port (support-open-input path)))
-                                (let loop ((state initial))
-                                  (let ((first (support-port-read-byte port)))
-                                    (if (= first -1) (begin (support-port-close port) state)
-                                        (loop (step state (file-chunk port width first))))))))
-
-    (define (file-chunk (port I32) (width I64) (first I32)) (→ Bytes)
-      (let ((bytes (make-array width (i32->u8 0))))
-        (array-set! bytes 0 (i32->u8 first))
-        (let fill ((n 1))
-          (if (= n width) bytes
-              (let ((next (support-port-read-byte port)))
-                (if (= next -1) (subarray bytes 0 n)
-                    (begin (array-set! bytes n (i32->u8 next)) (fill (+ n 1)))))))))
-
-    ;; Everything `next` gives until it gives None. Items gather a chunk at a
-    ;; time, and the chunks are joined at the end, so a file of millions of
-    ;; characters or bytes costs a few bytes for each rather than a list
-    ;; cell.
-    (define chunk-size (→ I64) 4096)
-
-    (define (drain (next (Fn → (Option T))))
-      (→ (Array T))
-      (∀ (T))
-      (let loop ((chunks (Nil)))
-        (let ((chunk (next-chunk next)))
-          (if (< (array-length chunk) chunk-size)
-              (array-concatenate (reverse (Cons chunk chunks)))
-              (loop (Cons chunk chunks))))))
-
-    ;; Up to `chunk-size` items, fewer only at the end.
-
-    (define (next-chunk (next (Fn → (Option T))))
-      (→ (Array T))
-      (∀ (T))
-      (let loop ((items (Nil)) (count 0))
-        (if (= count chunk-size)
-            (list->array (reverse items))
-            (match (next)
-              ((Some item) (loop (Cons item items) (+ count 1)))
-              ((None) (list->array (reverse items)))))))
+      (call-with-input-file fs path (lambda (in) (or-fail (read-all in) path))))
 
     (define (write-file (fs Fs) (path String) (text String)) (→ Unit)
-      (let ((port (support-open-output path)))
-        (support-port-write port text)
-        (support-port-close port)))
-
-    ;; Bytes to a binary file, replacing it.
+      (write-bytes fs path (string->utf8 text)))
 
     (define (write-bytes (fs Fs) (path String) (bytes Bytes)) (→ Unit)
-      (let ((port (support-open-output path)))
-        (let loop ((index 0))
-          (when (< index (array-length bytes))
-            (support-port-write-byte port (u8->i32 (array-ref bytes index)))
-            (loop (+ index 1))))
-        (support-port-close port)))
+      (call-with-output-file fs path (lambda (out) (or-fail (write-all out bytes) path))))
+
+    (define (or-fail (result (Result T Io-Error)) (path String)) (→ T) (∀ (T))
+      (match result
+        ((Ok value) value)
+        ((Err error) (panic (string-append path ": " (show error))))))
+
+    ;; Fold a binary file without holding it all in memory. Each callback
+    ;; receives a fresh array, exactly width bytes except at the end.
+    (define (fold-file-chunks (fs Fs) (path String) (width I64) (initial T) (step (Fn T Bytes → T)))
+      (→ T)
+      (∀ (T))
+      (when (or (<= width 0) (> width 2147483647)) (panic "invalid file chunk width"))
+      (call-with-input-file fs path
+                            (lambda (in)
+                              (let loop ((state initial))
+                                (let ((chunk (file-chunk in width path)))
+                                  (if (= (array-length chunk) 0)
+                                      state
+                                      (let ((next (step state chunk)))
+                                        (if (< (array-length chunk) width) next (loop next)))))))))
+
+    ;; Up to `width` bytes, fewer only at the end, from reads that may each
+    ;; answer fewer.
+    (define (file-chunk (in File-Input) (width I64) (path String)) (→ Bytes)
+      (let loop ((chunks (Nil)) (count 0))
+        (if (= count width)
+            (array-concatenate (reverse chunks))
+            (match (or-fail (read-some in (- width count)) path)
+              ((Some bytes) (loop (Cons bytes chunks) (+ count (array-length bytes))))
+              ((None) (array-concatenate (reverse chunks)))))))
 
     ;; ---- Paths and directories ----
 

@@ -7,15 +7,14 @@
 ;; does, and the second call panics.
 (define choosing (→ (Prompt Unit Bool)) (make-prompt))
 
-(define (both (out Output-Port)) (→ (List Bool))
+(define (both (out Standard-Output)) (→ (List Bool))
   (with-prompt choosing
                (lambda () (list (suspend choosing (unit))))
                (lambda (value resume)
                  (let ((first (resume #t)))
-                   (write-line out "resumed once")
+                   (ok-or-panic (write-line out "resumed once"))
                    (append first (resume #f))))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (both out)
-  (write-line out "not reached")
-  (unit))
+  (write-line out "not reached"))

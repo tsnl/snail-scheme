@@ -284,13 +284,19 @@
       (check (and (= (length (● reset soil ruts)) 2) (= (● loaded soil tick) 1))
              "reset or reload erased the marked ground"))))
 
-(define (main (out Output-Port) (fs Fs)) (→ Unit)
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (let ((file
          (lambda (name) (read-bytes fs (string-append "src/apps/iygtw/main.resources/" name)))))
     (let ((v (Valley-basins-set
               (read-valley (file "ground.bin") (file "surfaces.bin") (file "waymarks.bin"))
               (read-basins (file "basins.bin")))))
-      (survey v) (ride v) (climbing v) (rain-road v) (crashes v) (explore v) (stride-contacts v)
+      (survey v)
+      (ride v)
+      (climbing v)
+      (rain-road v)
+      (crashes v)
+      (explore v)
+      (stride-contacts v)
       (let ((a (read-rigged-gltf (file "roadster.glb") "./" (lambda (paths) (Nil)))))
         (rider-rig a)
         (foot-rig a))

@@ -24,11 +24,11 @@ in `snail-scheme`:
  (snail core io)
  (snail shell task))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ Unit)
   (dispatch
    (lambda ()
      (yield)
-     (write-line out "the child finishes after main returns"))))
+     (ok-or-panic (write-line out "the child finishes after main returns")))))
 ```
 
 A task waits by [suspending](../snail-scheme/suspension.md): `yield`,

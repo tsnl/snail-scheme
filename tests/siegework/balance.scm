@@ -74,7 +74,8 @@
   (let ((world (defend (started seed) 3000)))
     (and (playing? world) (= (● world tick) 3000))))
 
-(define (check (out Output-Port) (claim String) (holds? (Fn I64 → Bool))) (→ Unit)
+(define (check (out Standard-Output) (claim String) (holds? (Fn I64 → Bool)))
+  (→ (Result Unit Io-Error))
   (let ((broken (filter (lambda (seed) (not (holds? seed))) (seeds))))
     (write-line out (string-append claim
                                    ": "
@@ -83,9 +84,10 @@
                                        (string-append "broken on seeds "
                                                       (string-join (map show broken) " ")))))))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (check out "an extractor and a turret are ready before the first attack" ready-for-first-attack?)
-  (check out "an undefended hub falls before tick 1000" undefended-falls?)
-  (check out "a hub ringed with turrets holds through tick 3000" defended-holds?)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (check out
+                          "an extractor and a turret are ready before the first attack"
+                          ready-for-first-attack?))
+                (_ (check out "an undefended hub falls before tick 1000" undefended-falls?))
+                (_ (check out "a hub ringed with turrets holds through tick 3000" defended-holds?)))
+    (Ok (unit))))

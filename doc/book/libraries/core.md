@@ -68,49 +68,74 @@ its own on Chez.
 
 ## `(snail core io)`
 
-The capabilities a program starts with: `Host`, `Input-Port`, `Output-Port`,
-`Fs`, `Clock`, `Arguments` and `Process-Environment`. A port, a clock, the
-arguments and the environment are records of functions, which a program may
-make for itself, to keep what is written or to fix the time. `Fs` holds
-nothing: having it is the permission to use the host's file system. The
-host's own are made from a `Host` by `standard-input`, `standard-output`,
-`host-fs`, `host-clock`, `host-arguments` and `host-environment`, and only
-a target holds a `Host`: `unsafe-host` makes one from nothing, which a
-target does and nothing else should
-([capabilities](../snail-scheme/capabilities.md)).
+The capabilities a program starts with: `Host`, the standard streams
+`Standard-Output`, `Standard-Error` and `Standard-Input`, `Fs`, `Clock`,
+`Arguments` and `Process-Environment`. A clock, the arguments and the
+environment are records of functions, which a program may make for itself,
+to fix the time or the arguments. A port is a value of a type with a
+`Write-Port` or `Read-Port` instance, so a program makes its own as it
+makes any type. `Fs` holds nothing: having it is the permission to use the
+host's file system. The host's own are made from a `Host` by
+`standard-output`, `standard-error`, `standard-input`, `host-fs`,
+`host-clock`, `host-arguments` and `host-environment`, and only a target
+holds a `Host`: `unsafe-host` makes one from nothing, which a target does
+and nothing else should ([capabilities](../snail-scheme/capabilities.md)).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/core/io.sld)
 
 ### Ports
 
-An `Input-Port` is a record of `(read-char) → (Option Char)`, and an
-`Output-Port` of `(write-string text) → Unit`. Every reading and writing
-function takes its port first, so a function reads and writes only the
-ports it was given, and a program chooses another stream by passing another
-port ([making one's own](../snail-scheme/capabilities.md#making-ones-own)).
+Ports read and write bytes. Two classes say how:
 
-`((● in read-char))` consumes one character, `None` at the end.
-`(read-line in)` answers the next line without its LF: an empty line is
-`(Some "")`, the end after a partial line answers that line, and the end
-before any character is `(None)`. Every other character, CR among them, is
-kept. Reading standard input first flushes pending standard output, so a
-prompt appears before the program waits.
+- `(write-all port bytes)` writes every byte or fails.
+- `(read-some port maximum)` answers the next bytes, at most `maximum` and
+  at least one, or `None` at the end.
+
+Each answers a `Result` whose error is an `Io-Error`, and a body may not
+drop one ([terms](../snail-scheme/terms.md)). Every reading and writing
+function takes its port first, so a function reads and writes only the
+ports it was given, and a program chooses another stream by passing
+another port ([making one's own](../snail-scheme/capabilities.md#making-ones-own)).
+
+Text is bytes that are UTF-8, and the text functions are generic over any
+port of the class:
+
+- `write-string`, `write-line`, `newline`, `display` and `write` write to
+  a `Write-Port`.
+- A `Buffered-Reader` over a `Read-Port` keeps what one read held past what
+  was asked for, for the next. `(read-line reader)` answers the next line
+  without its LF: an empty line is `(Some "")`, the end after a partial line
+  answers that line, and the end before any byte is `(None)`. Every other
+  byte, CR among them, is kept, and a line that is not UTF-8 is an
+  `Io-Error`. `(read-exactly reader count)` answers the next `count` bytes,
+  or fewer at the end.
+- `(read-all port)` answers every byte to the end.
+
+Reading standard input first flushes pending standard output, so a prompt
+appears before the program waits.
 
 ```scheme
-(let ((empty (new Input-Port (read-char (lambda () (None))))))
-  (write out (read-line empty))) ; prints (None)
+(read-line (buffered-reader (byte-reader (string->utf8 "one\ntwo"))))
+; (Ok (Some "one"))
 ```
 
-`(call-with-input-file fs path body)` and `(call-with-output-file fs path body)` open a text file, pass a port to the callback, close the handle when the callback returns, and return its result. Use the port inside that callback.
+`(call-with-input-file fs path body)` and `(call-with-output-file fs path body)` open a file, pass a `File-Input` or a `File-Output` to the callback, close the handle when the callback returns, and return its result. Use the port inside that callback.
 
-An output port receives whole strings. One a program makes can collect
-them, drop them, or forward them:
+In memory, a `Byte-Writer` keeps what is written, which `written-bytes`
+and `written-text` answer, and a `Byte-Reader` reads the bytes it was made
+with. A port a program makes is an instance of its own type, as one that
+brackets what it writes through another:
 
 ```scheme
-(let ((bracketed (new Output-Port
-                   (write-string (lambda (text)
-                                   ((● out write-string) (string-append "[" text "]")))))))
-  (write bracketed (Some "hello"))) ; prints [(Some "hello")]
+(record (Bracketed P)
+  ((inner P)))
+
+(instance (Write-Port (Bracketed P))
+  (⊨ (Write-Port P))
+  (define (write-all (port (Bracketed P)) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (result-let* ((_ (write-string (● port inner) "["))
+                  (_ (write-all (● port inner) bytes)))
+      (write-string (● port inner) "]"))))
 ```
 
 `(display out value)` prints the text a value's `Show` instance chooses, and

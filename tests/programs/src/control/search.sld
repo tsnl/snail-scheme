@@ -8,8 +8,8 @@
   (begin
     ;; Signals each negative item, after reporting each item it passes; a
     ;; handler that does not resume stops it at the first.
-    (define (signal-negative (out Output-Port) (items (List I64))) (→ Unit)
+    (define (signal-negative (out Standard-Output) (items (List I64))) (→ Unit)
       (for-each (lambda (item)
-                  (write-line out (string-append "check " (show item)))
+                  (ok-or-panic (write-line out (string-append "check " (show item))))
                   (when (< item 0) (signal item)))
                 items))))

@@ -149,8 +149,13 @@
          (full (compose gpu fourth (list (picture 4 1 60 60) (picture 5 1 60 60)))))
     (list first again fourth full)))
 
-(define (main (out Output-Port)) (→ Unit)
-  (let ((recorded (with-recorded-gpu (lambda (gpu) (frames gpu)))))
-    (for-each (lambda (atlas) (write-line out (slots atlas (list 1 2 3 4 5)))) (● recorded first))
-    (for-each (lambda (text) (write-line out text)) (heads (● recorded second))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (let ((recorded (with-recorded-gpu (lambda (gpu) (frames gpu)))))
+                     (result-let* ((_ (result-for-each (lambda (atlas)
+                                                         (write-line out
+                                                                     (slots atlas
+                                                                            (list 1 2 3 4 5))))
+                                                       (● recorded first))))
+                       (result-for-each (lambda (text)
+                                          (write-line out text)) (heads (● recorded second)))))))
+    (Ok (unit))))

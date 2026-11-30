@@ -4,21 +4,32 @@
  (snail core base)
  (snail core io))
 
-(define (total-cost (log Output-Port) (prices (List I64))) (→ I64)
-  (fold-left (lambda (total price)
-               (write-line log (string-append "adding " (show price)))
-               (+ total price))
-             0 prices))
+;; Any port will do: one with a `Write-Port` instance. A write that fails
+;; is the answer.
+(define (total-cost (log P) (prices (List I64))) (→ (Result I64 Io-Error))
+  (∀ (P))
+  (⊨ (Write-Port P))
+  (match prices
+    ((Nil) (Ok 0))
+    ((Cons price rest)
+     (result-let* ((_ (write-line log (string-append "adding " (show price))))
+                   (others (total-cost log rest)))
+       (Ok (+ price others))))))
 
-;; A port is a record of the function that writes it, so a program makes
-;; its own: this one keeps nothing.
-(define (nowhere) (→ Output-Port)
-  (new Output-Port (write-string (lambda (text) (unit)))))
+;; A port is a value of a type a program gives an instance, so a program
+;; makes its own: this one keeps nothing.
+(record Nowhere
+  ())
+
+(instance (Write-Port Nowhere)
+  (define (write-all (port Nowhere) (bytes Bytes)) (→ (Result Unit Io-Error))
+    (Ok (unit))))
 
 ;; The same function, quiet or verbose, depending only on the port.
-(define (main (out Output-Port)) (→ Unit)
-  (display out (total-cost (nowhere) (list 3 4 5)))
-  (newline out)
-  (display out (total-cost out (list 1 2)))
-  (newline out)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((quiet (total-cost (new Nowhere) (list 3 4 5)))
+                (_ (display out quiet))
+                (_ (newline out))
+                (verbose (total-cost out (list 1 2)))
+                (_ (display out verbose)))
+    (newline out)))

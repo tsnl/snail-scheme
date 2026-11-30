@@ -8,8 +8,8 @@
 ;; both, but `third`, which was ready behind the producer, asks before
 ;; either runs and takes it. The woken receivers find nothing and wait
 ;; again, still in the order they began to wait.
-(define (receive-one (out Output-Port) (mailbox (Mailbox String)) (name String))
-  (→ Unit)
+(define (receive-one (out Standard-Output) (mailbox (Mailbox String)) (name String))
+  (→ (Result Unit Io-Error))
   (write-line out (string-append name " received " (mailbox-receive mailbox))))
 
 (define (produce (mailbox (Mailbox String))) (→ Unit)
@@ -19,10 +19,10 @@
   (yield)
   (mailbox-post mailbox "three"))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((mailbox (make-mailbox)))
-    (dispatch (lambda () (receive-one out mailbox "first")))
-    (dispatch (lambda () (receive-one out mailbox "second")))
+    (dispatch (lambda () (ok-or-panic (receive-one out mailbox "first"))))
+    (dispatch (lambda () (ok-or-panic (receive-one out mailbox "second"))))
     (dispatch (lambda () (produce mailbox)))
-    (dispatch (lambda () (receive-one out mailbox "third"))))
-  (unit))
+    (dispatch (lambda () (ok-or-panic (receive-one out mailbox "third")))))
+  (Ok (unit)))

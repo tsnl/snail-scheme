@@ -37,29 +37,35 @@
 (record (Task e)
   ((step (Fn I64 → I64))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (display out ((make-counter) 25))
-  (newline out)
-  (write out (map Some (list 1 2)))
-  (newline out)
-  (display out
-           (length
-            (map (lambda (c) (match c ((Red) "r") ((Green) "g"))) (list (Red) (Green) (Red)))))
-  (newline out)
-  (write out (map (lambda (record) (● record x))
-                  (map (lambda (p) (Point-x-set p 9))
-                       (list (new Point (x 1) (y 2)) (new Point (x 3) (y 4))))))
-  (newline out)
-  (display out (array-fold * 1 (list->array (list 1 2 3 4 5))))
-  (newline out)
-  (display out
-           (evaluate
-            (Block (list (Evaluate (Number 4)) (Evaluate (Block (list (Evaluate (Number 6)))))))))
-  (newline out)
-  (let ((note (lambda (text) (write-line out (string-append "note: " text)))))
-    (for-each note (list "one" "two"))
-    (display out ((● (new Task (step (lambda (n) (note "stepping") (* n 2)))) step) 21))
-    (newline out))
-  (write out (ann (None) (Option I64)))
-  (newline out)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (display out ((make-counter) 25)))
+                (_ (newline out))
+                (_ (write out (map Some (list 1 2))))
+                (_ (newline out))
+                (_ (display out
+                            (length
+                             (map (lambda (c) (match c ((Red) "r") ((Green) "g")))
+                                  (list (Red) (Green) (Red))))))
+                (_ (newline out))
+                (_ (write out (map (lambda (record) (● record x))
+                                   (map (lambda (p) (Point-x-set p 9))
+                                        (list (new Point (x 1) (y 2)) (new Point (x 3) (y 4)))))))
+                (_ (newline out))
+                (_ (display out (array-fold * 1 (list->array (list 1 2 3 4 5)))))
+                (_ (newline out))
+                (_ (display out
+                            (evaluate
+                             (Block (list (Evaluate (Number 4))
+                                          (Evaluate (Block (list (Evaluate (Number 6))))))))))
+                (_ (newline out))
+                (_ (let ((note (lambda (text) (write-line out (string-append "note: " text)))))
+                     (result-let* ((_ (result-for-each note (list "one" "two")))
+                                   (_ (display out
+                                               ((● (new Task
+                                                     (step (lambda (n)
+                                                             (ok-or-panic (note "stepping"))
+                                                             (* n 2))))
+                                                   step)
+                                                21))))
+                       (newline out)))) (_ (write out (ann (None) (Option I64)))))
+    (newline out)))

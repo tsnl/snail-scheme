@@ -27,18 +27,21 @@
 (define (file-path (value Json)) (→ String)
   (match value ((Json-String path) path) (_ (panic "expected a file path"))))
 
-(define (input-paths (in Input-Port)) (→ (List String))
-  (match (read-line in)
-    ((Some line) (match (string->json line)
-                   ((Some (Json-Array paths)) (map file-path paths))
-                   (_ (panic "expected an array of file paths"))))
-    ((None) (panic "missing file paths"))))
+(define (input-paths (in Standard-Input)) (→ (Result (List String) Io-Error))
+  (result-let* ((line (read-line (buffered-reader in))))
+    (match line
+      ((Some line) (match (string->json line)
+                     ((Some (Json-Array paths)) (Ok (map file-path paths)))
+                     (_ (panic "expected an array of file paths"))))
+      ((None) (panic "missing file paths")))))
 
-(define (main (fs Fs) (in Input-Port) (out Output-Port) (args Arguments)) (→ Unit)
+(define (main (fs Fs) (in Standard-Input) (out Standard-Output) (args Arguments))
+  (→ (Result Unit Io-Error))
   (match (command-line args)
     ((Cons _ (Cons root (Nil)))
-     (let ((files (concatenate (map (lambda (p) (store-file fs root p)) (input-paths in)))))
-       (write-line out (json->string
-                        (Json-Object (list (field "partSize" (Json-Integer blob-part-size))
-                                           (field "files" (Json-Array files))))))))
+     (result-let* ((paths (input-paths in)))
+       (let ((files (concatenate (map (lambda (p) (store-file fs root p)) paths))))
+         (write-line out (json->string
+                          (Json-Object (list (field "partSize" (Json-Integer blob-part-size))
+                                             (field "files" (Json-Array files)))))))))
     (_ (panic "expected a destination object store"))))

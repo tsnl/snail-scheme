@@ -55,7 +55,7 @@
                    (dom Dom)
                    (picker File-Picker)
                    (fetch Fetch)
-                   (out Output-Port)
+                   (out Standard-Output)
                    (gpu Gpu)
                    (info Device-Info)
                    (shown Shown)
@@ -185,7 +185,7 @@
 ;; Every two seconds, the frames and milliseconds since the last report,
 ;; and, where the device has timestamps, this frame's two passes' times
 ;; on it. A page's times are rounded to 100 μs.
-(define (reported (out Output-Port)
+(define (reported (out Standard-Output)
                   (gpu Gpu)
                   (shown Shown)
                   (canvas Image)
@@ -200,16 +200,18 @@
                 ((● gpu create-query-set) (new Query-Set-Descriptor (label "frame") (count 4))))
                (times (submit-timed gpu (frame gpu shown canvas fly (Some queries)) queries 4)))
           ((● gpu destroy) (Query-Set-Object queries))
-          (write-line out (string-append line
-                                         "; on the device "
-                                         (milliseconds (elapsed-seconds times 0 1))
-                                         " + "
-                                         (milliseconds (elapsed-seconds times 2 3))
-                                         " ms "
-                                         (if (● shown tiled) "tile by tile" "as quads"))))
+          (ok-or-panic (write-line out (string-append line
+                                                      "; on the device "
+                                                      (milliseconds (elapsed-seconds times 0 1))
+                                                      " + "
+                                                      (milliseconds (elapsed-seconds times 2 3))
+                                                      " ms "
+                                                      (if (● shown tiled)
+                                                          "tile by tile"
+                                                          "as quads")))))
         (begin
           (submit-frame gpu shown canvas fly)
-          (write-line out line)))))
+          (ok-or-panic (write-line out line))))))
 
 (define (milliseconds (seconds F64)) (→ String)
   (f64->string (/ (round (* seconds 100000.0)) 100.0)))
@@ -234,7 +236,7 @@
 ;; on it, and the splats shown are let go only once theirs can follow.
 (define (opened (dom Dom)
                 (fetch Fetch)
-                (out Output-Port)
+                (out Standard-Output)
                 (gpu Gpu)
                 (info Device-Info)
                 (shown Shown)
@@ -264,9 +266,9 @@
      (new Pair (first shown) (second fly)))))
 
 ;; What the page says beside the view, and the console with it.
-(define (say (dom Dom) (out Output-Port) (message String)) (→ Unit)
+(define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
   ((● dom set-text) ((● dom document-root)) message)
-  (write-line out message))
+  (ok-or-panic (write-line out message)))
 
 ;; The scene among the files: its cloud, the first .ply, and its poses,
 ;; an `images.bin` if there is one. Only those two are fetched, together.
@@ -372,7 +374,7 @@
               (dom Dom)
               (picker File-Picker)
               (fetch Fetch)
-              (out Output-Port)
+              (out Standard-Output)
               (gpu Gpu))
   (→ Unit)
   (let* ((info ((● gpu request-device)))

@@ -20,9 +20,11 @@ A callback does what it was made with. This function adds output around
 an action:
 
 ```scheme
-(define (announce (out Output-Port) (action (Fn → A))) (→ A) (∀ (A))
-  (write-line out "calling")
-  (action))
+(define (announce (out P) (action (Fn → A))) (→ (Result A Io-Error))
+  (∀ (P A))
+  (⊨ (Write-Port P))
+  (result-let* ((_ (write-line out "calling")))
+    (Ok (action))))
 ```
 
 `announce` writes to the port it is given. What the call of `action` does

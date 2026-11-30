@@ -17,8 +17,8 @@
 (record Empty
   ())
 
-(define (marked (out Output-Port) (label String) (value I64)) (→ I64)
-  (write-line out label)
+(define (marked (out Standard-Output) (label String) (value I64)) (→ I64)
+  (ok-or-panic (write-line out label))
   value)
 
 ;; The expected result constrains a callback before its body is checked.
@@ -38,16 +38,19 @@
   (syntax-rules ()
     ((_) (new Point (y 0) (x 0)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (let ((point (new Point (y (marked out "y first" 20)) (x (marked out "x second" 10)))))
-    (write-line out (i64->string (● point x)))
-    (write-line out (i64->string (● point y))))
-  (let ((value (runner))) (write-line out (i64->string ((● value run) (● value value)))))
-  (write-line out (i64->string (inferred)))
-  (write-line out (● (new Duo (second 1) (first "renamed")) first))
-  (write-line out (i64->string (● (at-origin) x)))
-  (match (new Empty) ((Empty) (write-line out "empty")))
-  (match (new Work
-           (job (lambda () (write-line out "ran the job")))
-           (label "work"))
-    ((Work label job) (write-line out label) (job))))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (let ((point
+                          (new Point (y (marked out "y first" 20)) (x (marked out "x second" 10)))))
+                     (result-let* ((_ (write-line out (i64->string (● point x)))))
+                       (write-line out (i64->string (● point y))))))
+                (_ (let ((value (runner)))
+                     (write-line out (i64->string ((● value run) (● value value))))))
+                (_ (write-line out (i64->string (inferred))))
+                (_ (write-line out (● (new Duo (second 1) (first "renamed")) first)))
+                (_ (write-line out (i64->string (● (at-origin) x))))
+                (_ (match (new Empty) ((Empty) (write-line out "empty")))))
+    (match (new Work
+             (job (lambda () (ok-or-panic (write-line out "ran the job"))))
+             (label "work")) ((Work label job) (result-let* ((_ (write-line out label)))
+                                                 (job)
+                                                 (Ok (unit)))))))

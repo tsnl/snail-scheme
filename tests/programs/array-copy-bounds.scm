@@ -2,7 +2,8 @@
  (snail core base)
  (snail core io))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((items (make-array 1 1)))
-    (write-line out "before")
-    (array-copy! items 1 items 0 1)))
+    (result-let* ((_ (write-line out "before")))
+      (array-copy! items 1 items 0 1)
+      (Ok (unit)))))

@@ -162,10 +162,10 @@
 (define (print-wat
          (fs Fs)
          (environment Process-Environment)
-         (out Output-Port)
+         (out Standard-Output)
          (tools Tools)
          (arguments (List String)))
-  (→ Unit)
+  (→ (Result Unit Io-Error))
   (match (build-flags arguments (None) (Debug))
     ((Pair (Some flags) (Cons file (Nil)))
      (print-script-wat fs environment out tools flags file))
@@ -174,11 +174,11 @@
 (define (print-script-wat
          (fs Fs)
          (environment Process-Environment)
-         (out Output-Port)
+         (out Standard-Output)
          (tools Tools)
          (flags Build-Flags)
          (file String))
-  (→ Unit)
+  (→ (Result Unit Io-Error))
   (let ((script (script-at fs environment file)))
     (match (compiling (lambda ()
                         (source->wat fs
@@ -188,7 +188,7 @@
                                        (panic "wat does not run producers: build the script"))
                                      (Some (platform-library (● flags platform)))
                                      (Nil))))
-      ((Ok program) ((● out write-string) (● program text)))
+      ((Ok program) (write-string out (● program text)))
       ((Err (Failed diagnostics)) (panic (diagnostics->string diagnostics)))
       ((Err (Requested _)) (panic "wat does not run producers: build the script")))))
 
@@ -197,7 +197,7 @@
 ;; What `format` reads and where it answers: standard input to standard
 ;; output, or files, each reported or rewritten if formatting changes it.
 (enum Format-Input
-  (Standard-Input)
+  (Formats-Standard-Input)
   (Check-Files ((paths (List String))))
   (Write-Files ((paths (List String)))))
 
@@ -219,18 +219,18 @@
 
 (define (format-input (arguments (List String))) (→ Format-Input)
   (match arguments
-    ((Nil) (Standard-Input))
+    ((Nil) (Formats-Standard-Input))
     ((Cons "--check" (Cons path rest)) (Check-Files (Cons path rest)))
     ((Cons "--write" (Cons path rest)) (Write-Files (Cons path rest)))
     (_ (panic "usage: snail-scheme format [--width COLUMNS] [--write|--check FILE ...]"))))
 
-;; Scalars, not lines, so the end of input invents no final newline.
+;; Bytes, not lines, so the end of input invents no final newline.
 
-(define (read-input (in Input-Port)) (→ String)
-  (let loop ((characters (Nil)))
-    (match ((● in read-char))
-      ((None) (list->string (reverse characters)))
-      ((Some char) (loop (Cons char characters))))))
+(define (read-input (in Standard-Input)) (→ (Result String Io-Error))
+  (result-let* ((bytes (read-all in)))
+    (match (utf8->string bytes)
+      ((Ok text) (Ok text))
+      ((Err _) (Err (new Io-Error (message "standard input is not UTF-8")))))))
 
 ;; Every changed path, in order. Checking leaves files alone; writing
 ;; leaves formatted files alone, timestamps and all.
@@ -258,12 +258,17 @@
      (panic (string-join (map (lambda (path) (string-append path ": needs formatting")) changed)
                          "\n")))))
 
-(define (format-command (fs Fs) (in Input-Port) (out Output-Port) (request Format-Request))
-  (→ Unit)
+(define (format-command (fs Fs)
+                        (in Standard-Input)
+                        (out Standard-Output)
+                        (request Format-Request))
+  (→ (Result Unit Io-Error))
   (match (● request input)
-    ((Standard-Input) ((● out write-string) (format-source (read-input in) (● request width))))
-    ((Check-Files paths) (check-files fs (● request width) paths))
-    ((Write-Files paths) (format-files fs (● request width) #t paths) (unit))))
+    ((Formats-Standard-Input)
+     (result-let* ((text (read-input in)))
+       (write-string out (format-source text (● request width)))))
+    ((Check-Files paths) (check-files fs (● request width) paths) (Ok (unit)))
+    ((Write-Files paths) (ignore (format-files fs (● request width) #t paths)) (Ok (unit)))))
 
 ;; ---- The invocation ----
 
@@ -273,11 +278,13 @@
          (processes Processes)
          (fs Fs)
          (clock Clock)
-         (out Output-Port)
+         (out Standard-Output)
          (job Script-Job))
-  (→ Unit)
+  (→ (Result Unit Io-Error))
   (if (● job run?)
-      (run-script processes fs clock job)
+      (begin
+        (run-script processes fs clock job)
+        (Ok (unit)))
       (begin
         (build-job processes fs clock job)
         (write-line out
@@ -291,12 +298,13 @@
          (processes Processes)
          (fs Fs)
          (clock Clock)
-         (in Input-Port)
-         (out Output-Port))
-  (→ Unit)
+         (in Standard-Input)
+         (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (match (command-line invoked)
     ((Cons _ (Cons _ (Cons _ (Cons _ (Cons "compile" arguments)))))
-     (compile-arguments fs arguments))
+     (compile-arguments fs arguments)
+     (Ok (unit)))
     ((Cons _ (Cons _ (Cons _ (Cons _ (Cons "format" arguments)))))
      (format-command fs in out (format-request arguments)))
     ((Cons _ (Cons root (Cons runtime (Cons toolchain (Cons action arguments)))))
@@ -306,5 +314,4 @@
              ((string=? action "wat") (print-wat fs environment out tools arguments))
              (else
               (invoke processes fs clock out (request fs environment tools action arguments))))))
-    (_ (panic (usage))))
-  (unit))
+    (_ (panic (usage)))))

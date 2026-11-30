@@ -45,10 +45,13 @@
          (< (axial-depth m 20000.0) 1.0)
          (> (axial-depth m 64000.0) 1.0))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (string-append "20 km horizon in range: " (show (horizon-in-range?))))
-  (write-line out (string-append "pinhole inverse within 1e-4: "
-                                 (show (< (error-of (camera (Pinhole 0.8))) 0.0001))))
-  (write-line out (string-append "parallel inverse within 1e-4: "
-                                 (show (< (error-of (camera (Parallel 20.0))) 0.0001))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out
+                               (string-append "20 km horizon in range: "
+                                              (show (horizon-in-range?)))))
+                (_ (write-line out (string-append "pinhole inverse within 1e-4: "
+                                                  (show
+                                                   (< (error-of (camera (Pinhole 0.8))) 0.0001))))))
+    (write-line out (string-append "parallel inverse within 1e-4: "
+                                   (show (< (error-of (camera (Parallel 20.0)))
+                                            0.0001))))))

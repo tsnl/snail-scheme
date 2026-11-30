@@ -22,15 +22,12 @@
   (let ((attempt (attempt!)))
     (if (< attempt 2) (absurd (suspend failing "not yet")) (* attempt 21))))
 
-(define (read-fragile (out Output-Port)) (→ Unit)
+(define (read-fragile (out Standard-Output)) (→ (Result Unit Io-Error))
   (write-line out
               (with-prompt failing
                            (lambda () (show fragile))
                            (lambda (why resume) (string-append "failed: " why)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (read-fragile out)
-  (read-fragile out)
-  (read-fragile out)
-  (write-line out (string-append "attempts: " (show (● attempts value))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (read-fragile out)) (_ (read-fragile out)) (_ (read-fragile out)))
+    (write-line out (string-append "attempts: " (show (● attempts value))))))

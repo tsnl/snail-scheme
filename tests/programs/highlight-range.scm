@@ -15,7 +15,7 @@
                            marked))
       (panic (string-append "unexpected display range at " (show point) " in " text)))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; Whole tokens, including a point inside an astral character or a string.
   (check-range "alpha beta" 2 0 "alpha")
   (check-range "α😀name rest" 1 0 "α😀name")
@@ -50,5 +50,4 @@
   (check-range "' #| comment |#" 0 0 "' #| comment |#")
   (check-range "' ) next" 0 0 "' ")
   (check-range "(#; ) next" 0 0 "(#; )")
-  (write-line out "lexical display ranges passed")
-  (unit))
+  (write-line out "lexical display ranges passed"))

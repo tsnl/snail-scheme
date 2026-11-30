@@ -13,8 +13,7 @@
                (lambda () (lambda () (suspend pausing (unit))))
                (lambda (value resume) (lambda () (unit)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out "made")
-  ((later))
-  (write-line out "not reached")
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out "made")))
+    ((later))
+    (write-line out "not reached")))

@@ -50,29 +50,43 @@
 
 (define (f32-text (x F32)) (→ String) (f64->string (f32->f64 x)))
 
-(define (show-cloud (out Output-Port) (cloud Cloud)) (→ Unit)
-  (let ((g (cloud-gaussian cloud 1)) (text (lambda (xs) (string-join (map f32-text xs) " "))))
-    (write-line out (string-append "count: " (show (● cloud count))))
-    (write-line out
-                (string-append "position: "
-                               (text (list (● g position x) (● g position y) (● g position z)))))
-    (write-line out (string-append "center: "
-                                   (string-join (map f64->string (cloud-center cloud 1)) " ")))
-    (write-line out (string-append "transform: " (show (● g transform))))
-    (write-line out
-                (string-append "rotation: "
-                               (text (list (● g rotation x)
-                                           (● g rotation y)
-                                           (● g rotation z)
-                                           (● g rotation w)))))
-    (write-line out
-                (string-append "scale: "
-                               (text (list (● g scale-opacity x)
-                                           (● g scale-opacity y)
-                                           (● g scale-opacity z)))))
-    (write-line out (string-append "opacity: " (text (list (● g scale-opacity w))))))
-  (write-line out (string-append "colors: " (colors cloud 0 5)))
-  (write-line out (string-append "beyond degree 1: " (colors cloud 4 1))))
+(define (show-cloud (out Standard-Output) (cloud Cloud)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (let ((g (cloud-gaussian cloud 1))
+                         (text (lambda (xs) (string-join (map f32-text xs) " "))))
+                     (result-let* ((_ (write-line out
+                                                  (string-append "count: " (show (● cloud count)))))
+                                   (_ (write-line out
+                                                  (string-append "position: "
+                                                                 (text (list (● g position x)
+                                                                             (● g position y)
+                                                                             (● g position z))))))
+                                   (_ (write-line out (string-append "center: "
+                                                                     (string-join (map f64->string
+                                                                                       (cloud-center
+                                                                                        cloud
+                                                                                        1))
+                                                                                  " "))))
+                                   (_ (write-line out
+                                                  (string-append "transform: "
+                                                                 (show (● g transform)))))
+                                   (_ (write-line out
+                                                  (string-append "rotation: "
+                                                                 (text (list (● g rotation x)
+                                                                             (● g rotation y)
+                                                                             (● g rotation z)
+                                                                             (● g rotation w))))))
+                                   (_ (write-line out
+                                                  (string-append "scale: "
+                                                                 (text (list (● g scale-opacity x)
+                                                                             (● g scale-opacity y)
+                                                                             (● g
+                                                                                scale-opacity
+                                                                                z)))))))
+                       (write-line out
+                                   (string-append "opacity: "
+                                                  (text (list (● g scale-opacity w))))))))
+                (_ (write-line out (string-append "colors: " (colors cloud 0 5)))))
+    (write-line out (string-append "beyond degree 1: " (colors cloud 4 1)))))
 
 ;; The second gaussian's colors `from` and on, `count` of them, each its
 ;; red, green and blue, read back from their halves.
@@ -114,34 +128,41 @@
 
 ;; The file written, by its size and its header's first lines, and read
 ;; back: the second of its two gaussians is the third row.
-(define (written (out Output-Port)) (→ Unit)
+(define (written (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((file (write-ply (trained))))
-    (write-line out (string-append "written: " (show (array-length file)) " bytes"))
-    (match (read-ply file 3)
-      ((Ok cloud)
-       (show-cloud out cloud)
-       (write-line out (string-append "degree 3, red: "
-                                      (string-join (map (lambda (k)
-                                                          (f64->string
-                                                           (cloud-coefficient cloud 1 (+ 9 k) 0)))
-                                                        (iota 7))
-                                                   " "))))
-      ((Err message) (write-line out message)))))
+    (result-let* ((_ (write-line out
+                                 (string-append "written: " (show (array-length file)) " bytes"))))
+      (match (read-ply file 3) ((Ok cloud) (result-let* ((_ (show-cloud out cloud)))
+                                             (write-line out (string-append "degree 3, red: "
+                                                                            (string-join
+                                                                             (map (lambda (k)
+                                                                                    (f64->string
+                                                                                     (cloud-coefficient
+                                                                                      cloud
+                                                                                      1
+                                                                                      (+ 9 k)
+                                                                                      0)))
+                                                                                  (iota 7))
+                                                                             " ")))))
+             ((Err message) (write-line out message))))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (match (read-ply file 3)
-    ((Ok cloud) (show-cloud out cloud))
-    ((Err message) (write-line out message)))
-  (written out)
-  (write-line out (refusal (list "ply" "format ascii 1.0" "element vertex 1" "property float x")))
-  (write-line out
-              (refusal (list "ply"
-                             "format binary_little_endian 1.0"
-                             "element vertex 1"
-                             "property uchar x")))
-  (write-line out
-              (refusal (list "ply"
-                             "format binary_little_endian 1.0"
-                             "element vertex 1"
-                             "property float x")))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (match (read-ply file 3)
+                     ((Ok cloud) (show-cloud out cloud))
+                     ((Err message) (write-line out message)))) (_ (written out)) (_ (write-line out
+                                                                                                 (refusal
+                                                                                                  (list
+                                                                                                   "ply"
+                                                                                                   "format ascii 1.0"
+                                                                                                   "element vertex 1"
+                                                                                                   "property float x"))))
+                     (_ (write-line out
+                                    (refusal (list "ply"
+                                                   "format binary_little_endian 1.0"
+                                                   "element vertex 1"
+                                                   "property uchar x")))))
+    (write-line out
+                (refusal (list "ply"
+                               "format binary_little_endian 1.0"
+                               "element vertex 1"
+                               "property float x")))))

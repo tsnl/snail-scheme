@@ -83,7 +83,7 @@
                                 (On "click" (Nil) (Allow) (lambda (event) (Remove (● item id)))))
                           (list (Text "x"))))))
 
-(define (checkpoint (out Output-Port) (model Model)) (→ Unit)
+(define (checkpoint (out Standard-Output) (model Model)) (→ (Result Unit Io-Error))
   (write-line out (string-append "checkpoint: "
                                  (string-join
                                   (map (lambda (record) (● record text)) (● model items))
@@ -108,7 +108,7 @@
         (clicked "reverse")
         (clicked "remove-1")))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch
    (lambda ()
      (let ((result
@@ -122,8 +122,9 @@
                                 view
                                 (lambda (model) (Nil))
                                 (lambda (model) (unit))
-                                (lambda (model) (checkpoint out model)))))))
-       (write-line out (string-append "saved " (show (● (● result first) saved))))
-       (write-line out (document->html (● result second)))
-       (for-each (lambda (text) (write-line out text)) (document-trace (● result second))))))
-  (unit))
+                                (lambda (model) (ok-or-panic (checkpoint out model))))))))
+       (ok-or-panic (write-line out (string-append "saved " (show (● (● result first) saved)))))
+       (ok-or-panic (write-line out (document->html (● result second))))
+       (for-each (lambda (text) (ok-or-panic (write-line out text)))
+                 (document-trace (● result second))))))
+  (Ok (unit)))

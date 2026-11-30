@@ -132,14 +132,14 @@
     ;; sky baked for a background and an ambient light; the paints seen, by
     ;; key and in order; the shapes; and the batches kept.
     (record Drawing
-      ((recording (Option Output-Port))
+      ((recording (Option api:Recording))
        (renderer (Option api:Renderer))
        (sky (Option (Pair (Pair I32 F32) (api:Handle api:Sky))))
        (paints (Table I64))
        (seen (List Paint))
        (shapes (Option Shapes))
        (kept (List Kept))))
-    (define (start-drawing (recording (Option Output-Port))) (→ Drawing)
+    (define (start-drawing (recording (Option api:Recording))) (→ Drawing)
       (new Drawing
         (recording recording)
         (renderer (None))

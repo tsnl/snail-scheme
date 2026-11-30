@@ -13,7 +13,7 @@
     ((Pinch ratio) (string-append "pinch " (show ratio)))))
 
 ;; Feeds the inputs in order and prints what each one meant.
-(define (play (out Output-Port) (name String) (inputs (List Input))) (→ Unit)
+(define (play (out Standard-Output) (name String) (inputs (List Input))) (→ (Result Unit Io-Error))
   (write-line out (string-append name ": "
                                  (string-join (● (fold-left (lambda (state input)
                                                               (match (recognize
@@ -32,35 +32,40 @@
                                                  second)
                                               "; "))))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (play out "pointing" (list (Pointer-Move 1 10 10) (Pointer-Move 1 12 11)))
-  (play out "tap" (list (Pointer-Down 1 10 10 0) (Pointer-Move 1 13 12) (Pointer-Up 1 13 12)))
-  (play out "right tap" (list (Pointer-Down 1 10 10 2) (Pointer-Up 1 10 10)))
-  (play out "drag"
-        (list (Pointer-Down 1 10 10 0)
-              (Pointer-Move 1 15 10)
-              (Pointer-Move 1 20 10)
-              (Pointer-Move 1 24 13)
-              (Pointer-Up 1 24 13)))
-  (play out "pinch"
-        (list (Pointer-Down 1 0 0 0)
-              (Pointer-Down 2 100 0 0)
-              (Pointer-Move 2 50 0)
-              (Pointer-Move 1 -50 0)
-              (Pointer-Up 2 50 0)
-              (Pointer-Up 1 -50 0)))
-  (play out "cancel"
-        (list (Pointer-Down 1 10 10 0)
-              (Pointer-Cancel 1)
-              (Pointer-Up 1 10 10)
-              (Pointer-Move 1 11 11)))
-  (play out "lifting a finger from a pinch"
-        (list (Pointer-Down 1 0 0 0)
-              (Pointer-Down 2 100 0 0)
-              (Pointer-Up 2 100 0)
-              (Pointer-Move 1 40 0)
-              (Pointer-Up 1 40 0)))
-  (play out "a press that never released"
-        (list (Pointer-Down 1 0 0 0) (Pointer-Down 1 50 50 0) (Pointer-Up 1 51 50)))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (play out "pointing" (list (Pointer-Move 1 10 10) (Pointer-Move 1 12 11))))
+                (_ (play out
+                         "tap"
+                         (list (Pointer-Down 1 10 10 0)
+                               (Pointer-Move 1 13 12)
+                               (Pointer-Up 1 13 12))))
+                (_ (play out "right tap" (list (Pointer-Down 1 10 10 2) (Pointer-Up 1 10 10))))
+                (_ (play out "drag"
+                         (list (Pointer-Down 1 10 10 0)
+                               (Pointer-Move 1 15 10)
+                               (Pointer-Move 1 20 10)
+                               (Pointer-Move 1 24 13)
+                               (Pointer-Up 1 24 13))))
+                (_ (play out "pinch"
+                         (list (Pointer-Down 1 0 0 0)
+                               (Pointer-Down 2 100 0 0)
+                               (Pointer-Move 2 50 0)
+                               (Pointer-Move 1 -50 0)
+                               (Pointer-Up 2 50 0)
+                               (Pointer-Up 1 -50 0))))
+                (_ (play out "cancel"
+                         (list (Pointer-Down 1 10 10 0)
+                               (Pointer-Cancel 1)
+                               (Pointer-Up 1 10 10)
+                               (Pointer-Move 1 11 11))))
+                (_ (play out "lifting a finger from a pinch"
+                         (list (Pointer-Down 1 0 0 0)
+                               (Pointer-Down 2 100 0 0)
+                               (Pointer-Up 2 100 0)
+                               (Pointer-Move 1 40 0)
+                               (Pointer-Up 1 40 0))))
+                (_ (play out "a press that never released"
+                         (list (Pointer-Down 1 0 0 0)
+                               (Pointer-Down 1 50 50 0)
+                               (Pointer-Up 1 51 50)))))
+    (Ok (unit))))

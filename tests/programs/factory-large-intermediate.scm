@@ -7,7 +7,7 @@
 (define (small) (→ (List I64)) (iota 170))
 (define (copied) (→ (Array I64)) (array-copy (array-generate 511 (lambda (index) index))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (show (total)))
-  (write-line out (show (length (small))))
-  (write-line out (show (array-ref (copied) 510))))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out (show (total))))
+                (_ (write-line out (show (length (small))))))
+    (write-line out (show (array-ref (copied) 510)))))

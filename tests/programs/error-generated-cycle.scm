@@ -6,6 +6,5 @@
  (snail core io)
  (sample knot))
 
-(define (main (out Output-Port)) (→ Unit)
-  (display out knot)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (display out knot))

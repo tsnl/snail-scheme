@@ -1,6 +1,7 @@
-//! Buffered streams for scalar `snail-scheme` I/O: text by Unicode scalar, and binary
-//! files by byte. The owning file registry closes them explicitly; borrowed
-//! stdin/stdout remain open after invocation cleanup.
+//! Buffered byte streams for `snail-scheme`'s ports: files, standard input,
+//! output and error. Text is bytes that are UTF-8, which `snail-scheme`
+//! encodes and decodes. The owning file registry closes them explicitly;
+//! the borrowed standard streams remain open after invocation cleanup.
 
 use std::{
     cell::RefCell,
@@ -11,22 +12,23 @@ use std::{
 // ---- Ports ----
 
 pub(crate) enum Port {
-    Input(TextInput),
+    Input(BufReader<Box<dyn Read>>),
     FileOutput(BufWriter<File>),
     Stdout,
+    Stderr,
     Closed,
     #[cfg(test)]
-    Capture(String),
+    Capture(Vec<u8>),
 }
 
 impl Port {
     pub(crate) fn input_file(path: &str) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        Ok(Self::Input(TextInput::new(file)))
+        Ok(Self::Input(BufReader::new(Box::new(file))))
     }
 
     pub(crate) fn stdin() -> Self {
-        Self::Input(TextInput::new(std::io::stdin()))
+        Self::Input(BufReader::new(Box::new(std::io::stdin())))
     }
 
     pub(crate) fn output_file(path: &str) -> Result<Self, String> {
@@ -37,7 +39,7 @@ impl Port {
 
     pub(crate) fn is_output(&self) -> bool {
         match self {
-            Self::FileOutput(_) | Self::Stdout => true,
+            Self::FileOutput(_) | Self::Stdout | Self::Stderr => true,
             #[cfg(test)]
             Self::Capture(_) => true,
             _ => false,
@@ -52,19 +54,25 @@ impl Port {
         Ok(())
     }
 
-    pub(crate) fn read_char(&mut self) -> Result<Option<char>, String> {
-        self.text_input()?.read_char()
-    }
-
-    pub(crate) fn read_byte(&mut self) -> Result<Option<u8>, String> {
-        self.text_input()?.read_byte()
-    }
-
-    pub(crate) fn text_input(&mut self) -> Result<&mut TextInput, String> {
-        match self {
-            Self::Input(input) => Ok(input),
-            Self::Closed => Err("port is closed".into()),
-            _ => Err("expected an input port".into()),
+    /// The bytes available next, at most `maximum` and at least one, or
+    /// none at the end of the input. Bytes already buffered are answered
+    /// without waiting for more.
+    pub(crate) fn read_some(&mut self, maximum: usize) -> Result<Vec<u8>, String> {
+        let input = match self {
+            Self::Input(input) => input,
+            Self::Closed => return Err("port is closed".into()),
+            _ => return Err("expected an input port".into()),
+        };
+        let mut bytes = vec![0_u8; maximum.max(1)];
+        loop {
+            match input.read(&mut bytes) {
+                Ok(count) => {
+                    bytes.truncate(count);
+                    return Ok(bytes);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
 
@@ -72,6 +80,7 @@ impl Port {
         match self {
             Self::FileOutput(file) => file.flush().map_err(|error| error.to_string()),
             Self::Stdout => flush_standard_output(),
+            Self::Stderr => Ok(()),
             #[cfg(test)]
             Self::Capture(_) => Ok(()),
             _ => Err("expected an open output port".into()),
@@ -81,57 +90,17 @@ impl Port {
     pub(crate) fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
         match self {
             Self::FileOutput(file) => file.write_all(bytes).map_err(|e| e.to_string()),
-            Self::Closed => Err("port is closed".into()),
-            _ => Err("expected a file output port".into()),
-        }
-    }
-
-    pub(crate) fn write(&mut self, text: &str) -> Result<(), String> {
-        match self {
-            Self::FileOutput(file) => file.write_all(text.as_bytes()).map_err(|e| e.to_string()),
-            Self::Stdout => write_standard_output(text),
+            Self::Stdout => write_standard_output(bytes),
+            Self::Stderr => {
+                write_patiently(&mut std::io::stderr().lock(), bytes).map_err(|e| e.to_string())
+            }
             #[cfg(test)]
             Self::Capture(buffer) => {
-                buffer.push_str(text);
+                buffer.extend_from_slice(bytes);
                 Ok(())
             }
             Self::Closed => Err("port is closed".into()),
             _ => Err("expected an output port".into()),
-        }
-    }
-}
-
-// ---- Text input ----
-
-// One lookahead belongs to the port, not the reader invocation. A parser can
-// inspect a delimiter without stealing it from a later read-char or peek-char.
-// Buffered streams return available input; they never read to EOF up front.
-pub(crate) struct TextInput {
-    input: BufReader<Box<dyn Read>>,
-}
-
-impl TextInput {
-    fn new(input: impl Read + 'static) -> Self {
-        Self {
-            input: BufReader::new(Box::new(input)),
-        }
-    }
-
-    pub(crate) fn read_char(&mut self) -> Result<Option<char>, String> {
-        read_utf8_char(&mut self.input)
-    }
-
-    // Reading by byte shares the buffer, so a file read partly as text and
-    // partly as bytes sees one stream.
-    pub(crate) fn read_byte(&mut self) -> Result<Option<u8>, String> {
-        let mut byte = [0_u8; 1];
-        loop {
-            match self.input.read(&mut byte) {
-                Ok(0) => return Ok(None),
-                Ok(_) => return Ok(Some(byte[0])),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e.to_string()),
-            }
         }
     }
 }
@@ -147,10 +116,10 @@ thread_local! {
 
 const STANDARD_OUTPUT_CAPACITY: usize = 8192;
 
-fn write_standard_output(text: &str) -> Result<(), String> {
+fn write_standard_output(bytes: &[u8]) -> Result<(), String> {
     let full = STANDARD_OUTPUT.with_borrow_mut(|buffer| {
-        buffer.extend_from_slice(text.as_bytes());
-        text.contains('\n') || buffer.len() >= STANDARD_OUTPUT_CAPACITY
+        buffer.extend_from_slice(bytes);
+        bytes.contains(&b'\n') || buffer.len() >= STANDARD_OUTPUT_CAPACITY
     });
     if full {
         flush_standard_output()
@@ -192,52 +161,23 @@ fn write_patiently(output: &mut impl Write, mut bytes: &[u8]) -> std::io::Result
     }
 }
 
-// ---- UTF-8 input ----
-
-/// Read one Unicode scalar without buffering past it or waiting for stdin EOF.
-fn read_utf8_char(input: &mut impl Read) -> Result<Option<char>, String> {
-    let mut bytes = [0_u8; 4];
-    loop {
-        match input.read(&mut bytes[..1]) {
-            Ok(0) => return Ok(None),
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    let length = utf8_width(bytes[0])?;
-    input
-        .read_exact(&mut bytes[1..length])
-        .map_err(|e| e.to_string())?;
-    let text = std::str::from_utf8(&bytes[..length]).map_err(|e| e.to_string())?;
-    Ok(text.chars().next())
-}
-
-fn utf8_width(first: u8) -> Result<usize, String> {
-    match first {
-        0x00..=0x7f => Ok(1),
-        0xc2..=0xdf => Ok(2),
-        0xe0..=0xef => Ok(3),
-        0xf0..=0xf4 => Ok(4),
-        _ => Err("invalid UTF-8".into()),
-    }
-}
-
 // ---- Tests ----
 
 #[cfg(test)]
 impl Port {
-    pub(crate) fn input_string(text: String) -> Self {
-        Self::Input(TextInput::new(std::io::Cursor::new(text.into_bytes())))
+    pub(crate) fn input_bytes(bytes: &[u8]) -> Self {
+        Self::Input(BufReader::new(Box::new(std::io::Cursor::new(
+            bytes.to_vec(),
+        ))))
     }
 
-    pub(crate) fn output_string() -> Self {
-        Self::Capture(String::new())
+    pub(crate) fn output_bytes() -> Self {
+        Self::Capture(Vec::new())
     }
 
-    pub(crate) fn captured_output(&self) -> Result<&str, String> {
+    pub(crate) fn captured(&self) -> Result<&[u8], String> {
         match self {
-            Self::Capture(text) => Ok(text),
+            Self::Capture(bytes) => Ok(bytes),
             _ => Err("expected captured output".into()),
         }
     }
@@ -248,14 +188,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_unicode_without_consuming_the_next_scalar() {
-        let mut bytes = "aλ😀".as_bytes();
-        for character in ['a', 'λ', '😀'] {
-            assert_eq!(read_utf8_char(&mut bytes).unwrap(), Some(character));
-        }
-        assert_eq!(read_utf8_char(&mut bytes).unwrap(), None);
-        assert!(read_utf8_char(&mut &[0xff][..]).is_err());
-        assert!(read_utf8_char(&mut &[0xf0, 0x9f][..]).is_err());
+    fn reads_what_is_there_and_then_the_end() {
+        let mut port = Port::input_bytes("aλ😀".as_bytes());
+        assert_eq!(port.read_some(2).unwrap(), b"a\xce");
+        assert_eq!(
+            port.read_some(64).unwrap(),
+            vec![0xbb, 0xf0, 0x9f, 0x98, 0x80]
+        );
+        assert_eq!(port.read_some(64).unwrap(), Vec::<u8>::new());
     }
 
     // Refuses every other write, as a full non-blocking pipe does.
@@ -292,13 +232,11 @@ mod tests {
 
     #[test]
     fn reads_bytes_that_are_not_text() {
-        let mut port = Port::Input(TextInput::new(std::io::Cursor::new(vec![0x89, b'P', 0xff])));
-        for byte in [0x89, b'P', 0xff] {
-            assert_eq!(port.read_byte().unwrap(), Some(byte));
-        }
-        assert_eq!(port.read_byte().unwrap(), None);
+        let mut port = Port::input_bytes(&[0x89, b'P', 0xff]);
+        assert_eq!(port.read_some(64).unwrap(), [0x89, b'P', 0xff]);
+        assert_eq!(port.read_some(64).unwrap(), Vec::<u8>::new());
         port.close().unwrap();
-        assert!(port.read_byte().is_err());
+        assert!(port.read_some(64).is_err());
     }
 
     #[test]
@@ -310,18 +248,5 @@ mod tests {
         assert!(port.write_bytes(&[0]).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), [0x89, b'P', 0xff]);
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn reads_end_at_eof_and_after_close() {
-        let mut port = Port::input_string("λ\r\n😀".into());
-        for character in ['λ', '\r', '\n', '😀'] {
-            assert_eq!(port.read_char().unwrap(), Some(character));
-        }
-        assert_eq!(port.read_char().unwrap(), None);
-        port.close().unwrap();
-        port.close().unwrap();
-        assert!(port.read_char().is_err());
-        assert!(port.text_input().is_err());
     }
 }

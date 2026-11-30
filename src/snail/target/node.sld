@@ -8,13 +8,13 @@
 ;; - Host, to make a capability later or not at all, as a program that
 ;;   draws makes its `Gpu` ((snail shell gpu));
 ;; - Arguments and Process-Environment, what the program was started with;
-;; - Output-Port, standard output;
+;; - Standard-Output and Standard-Error;
 ;; - Clock, the monotonic clock;
 ;; - Resources, the files the program links;
 ;;
 ;; and the local machine's:
 ;;
-;; - Input-Port, standard input;
+;; - Standard-Input;
 ;; - Fs, the file system;
 ;; - Files, whole-file reads that wait as a task;
 ;; - Processes, child processes;
@@ -27,10 +27,12 @@
    provide-host
    provide-arguments
    provide-environment
-   provide-output-port
+   provide-standard-output
+   provide-standard-error
+   finish
    provide-clock
    provide-resources
-   provide-input-port
+   provide-standard-input
    provide-fs
    provide-files
    provide-processes
@@ -55,6 +57,15 @@
 
     ;; ---- What every host has ----
 
+    ;; A main that answers a Result ends with what went wrong, if
+    ;; anything, as a failure of the program.
+    (define (finish (result (Result Unit E))) (→ Unit)
+      (∀ (E))
+      (⊨ (Show E))
+      (match result
+        ((Ok _) (unit))
+        ((Err error) (panic (show error)))))
+
     ;; The one `Host`: what makes every capability below.
     (define root (→ Host) (unsafe-host))
 
@@ -67,8 +78,11 @@
     (define (provide-environment) (→ Process-Environment)
       (host-environment root))
 
-    (define (provide-output-port) (→ Output-Port)
+    (define (provide-standard-output) (→ Standard-Output)
       (standard-output root))
+
+    (define (provide-standard-error) (→ Standard-Error)
+      (standard-error root))
 
     (define (provide-clock) (→ Clock)
       (host-clock root))
@@ -79,7 +93,7 @@
 
     ;; ---- The local machine ----
 
-    (define (provide-input-port) (→ Input-Port)
+    (define (provide-standard-input) (→ Standard-Input)
       (standard-input root))
 
     (define (provide-fs) (→ Fs)

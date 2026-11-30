@@ -3,7 +3,7 @@
  (snail core io)
  (snail shell task))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch (lambda () (panic "child failed")))
   (dispatch (lambda () (yield) (write-line out "survived")))
-  (unit))
+  (Ok (unit)))

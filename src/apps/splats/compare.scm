@@ -19,7 +19,15 @@
 ;; training renderer's steps alone.
 (import
  (snail core base)
- (only (snail core io) Host Arguments Fs Output-Port command-line read-bytes write-line)
+ (only (snail core io)
+       Host
+       Arguments
+       Fs
+       Standard-Output
+       Io-Error
+       command-line
+       read-bytes
+       write-line)
  (only (snail shell resource) Resources read-resource)
  (only (snail shell math) log)
  (snail shell gpu)
@@ -291,7 +299,7 @@
 ;; Each view drawn both ways, after drawing both once, and the medians
 ;; and means; with `profile`, the training renderer's twelve slowest
 ;; steps.
-(define (compare (out Output-Port) (gpu Gpu) (splats Splats)
+(define (compare (out Standard-Output) (gpu Gpu) (splats Splats)
                  (view Splat-View)
                  (poses (List Pose))
                  (target Target)
@@ -302,17 +310,18 @@
   (when profile (profiled out gpu view))
   (let* ((rows (map (lambda (pose) (compared out gpu splats view pose target)) poses))
          (ms (lambda (f) (milliseconds (median (map f rows))))))
-    (write-line out (string-append "median: quads "
-                                   (ms (lambda (r) (● r quads compute)))
-                                   " + "
-                                   (ms (lambda (r) (● r quads draw)))
-                                   " ms, tiles "
-                                   (ms (lambda (r) (● r tiles compute)))
-                                   " + "
-                                   (ms (lambda (r) (● r tiles draw)))
-                                   " ms; mean PSNR between "
-                                   (decibels (mean (map (lambda (r) (● r between)) rows)))
-                                   (photographed-means rows)))))
+    (ok-or-panic (write-line out (string-append "median: quads "
+                                                (ms (lambda (r) (● r quads compute)))
+                                                " + "
+                                                (ms (lambda (r) (● r quads draw)))
+                                                " ms, tiles "
+                                                (ms (lambda (r) (● r tiles compute)))
+                                                " + "
+                                                (ms (lambda (r) (● r tiles draw)))
+                                                " ms; mean PSNR between "
+                                                (decibels
+                                                 (mean (map (lambda (r) (● r between)) rows)))
+                                                (photographed-means rows))))))
 
 (define (photographed-means (rows (List Compared))) (→ String)
   (let ((against (concatenate (map (lambda (r)
@@ -330,7 +339,7 @@
 ;; One view drawn both ways, and its line written: each renderer's
 ;; compute and render passes in milliseconds, the PSNRs, and the tile
 ;; entries binning asked for.
-(define (compared (out Output-Port)
+(define (compared (out Standard-Output)
                   (gpu Gpu)
                   (splats Splats)
                   (view Splat-View)
@@ -349,33 +358,35 @@
                                          (first (psnr (● q pixels) photo target))
                                          (second (psnr (● t pixels) photo target)))))
                                 ((None) (None)))))))
-    (write-line out (string-append (● pose name)
-                                   ": quads " (milliseconds (● q compute))
-                                   " + " (milliseconds (● q draw))
-                                   " ms, tiles " (milliseconds (● t compute))
-                                   " + " (milliseconds (● t draw))
-                                   " ms; PSNR between " (decibels (● row between))
-                                   (photographed-means (list row))
-                                   "; entries " (show (view-entries gpu view))))
+    (ok-or-panic (write-line out (string-append (● pose name)
+                                                ": quads " (milliseconds (● q compute))
+                                                " + " (milliseconds (● q draw))
+                                                " ms, tiles " (milliseconds (● t compute))
+                                                " + " (milliseconds (● t draw))
+                                                " ms; PSNR between " (decibels (● row between))
+                                                (photographed-means (list row))
+                                                "; entries " (show (view-entries gpu view)))))
     row))
 
 ;; The training renderer's steps timed one pass each, as `profile-program`
 ;; does: their count and total, and the twelve slowest.
-(define (profiled (out Output-Port) (gpu Gpu) (view Splat-View)) (→ Unit)
+(define (profiled (out Standard-Output) (gpu Gpu) (view Splat-View)) (→ Unit)
   (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                           (profile-program gpu (● view program)))))
-    (write-line out (string-append "tiles profiled: "
-                                   (show (length times))
-                                   " steps, "
-                                   (milliseconds
-                                    (fold-left + 0.0 (map (lambda (t) (● t second)) times)))
-                                   " ms"))
+    (ok-or-panic (write-line out (string-append "tiles profiled: "
+                                                (show (length times))
+                                                " steps, "
+                                                (milliseconds
+                                                 (fold-left +
+                                                            0.0
+                                                            (map (lambda (t) (● t second)) times)))
+                                                " ms")))
     (for-each (lambda (t)
-                (write-line out
-                            (string-append "  "
-                                           (milliseconds (● t second))
-                                           " ms "
-                                           (first-line (● t first)))))
+                (ok-or-panic (write-line out
+                                         (string-append "  "
+                                                        (milliseconds (● t second))
+                                                        " ms "
+                                                        (first-line (● t first))))))
               (take times (min 12 (length times))))))
 
 (define (first-line (text String)) (→ String)
@@ -411,7 +422,7 @@
                    0)))
     (quotient (+ (* width (● camera height)) (quotient (● camera width) 2)) (● camera width))))
 
-(define (main (arguments Arguments) (fs Fs) (resources Resources) (out Output-Port) (host Host))
+(define (main (arguments Arguments) (fs Fs) (resources Resources) (out Standard-Output) (host Host))
   (→ Unit)
   (let ((gpu (host-gpu host)))
     ((● gpu request-device))
@@ -421,11 +432,11 @@
            (poses (poses-of arguments resources gpu target))
            (splats (make-splats gpu "compare" (Rgba8-Unorm) (● cloud count) 1)))
       (write-cloud gpu splats 0 cloud)
-      (write-line out (string-append (show (● cloud count))
-                                     " gaussians, "
-                                     (show (● target width))
-                                     "x"
-                                     (show (● target height))))
+      (ok-or-panic (write-line out (string-append (show (● cloud count))
+                                                  " gaussians, "
+                                                  (show (● target width))
+                                                  "x"
+                                                  (show (● target height)))))
       (let ((view (make-splat-view gpu splats
                                    (Rgba8-Unorm)
                                    (● target width)

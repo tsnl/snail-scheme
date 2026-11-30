@@ -19,7 +19,7 @@
     ((Ok world) world)
     ((Err rejection) (panic (rejection-text rejection)))))
 
-(define (report (out Output-Port) (world World)) (→ Unit)
+(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
   (let ((ledger (● world ledger)))
     (write-line out (string-join (list (string-append "tick " (show (● world tick)))
                                        (string-append "energy " (show (● world energy)))
@@ -37,39 +37,51 @@
     ((Some crystal) (● crystal reserve))
     ((None) 0)))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (let ()
-    (define world (new-world 3))
-    (define starter (● (● world land) starter))
-    (report out world)
-    (write-line out (string-append "advancing before the first order changes nothing: "
-                                   (show (= (● (run world 50) tick) 0))))
-    (define world (order world (Build (Extractor) starter #f)))
-    (write-line out (string-append "the first extractor is ready at once: "
-                                   (show (match (building-at world starter)
-                                           ((Some b) (built? b))
-                                           ((None) #f)))))
-    (define world (run world 100))
-    (report out world)
-    (write-line out (string-append "starter reserve " (show (reserve world starter))))
-    (define world (order world (Upgrade starter)))
-    (define world (run world 100))
-    (report out world)
-    (define world (run world 100))
-    (report out world)
-    (define world (order world (Build (Pylon) (new Cell (x 39) (y 46)) #f)))
-    (define world (run world 60))
-    (report out world)
-    (define world (order world (Scavenge (new Cell (x 39) (y 46)))))
-    (report out world)
-    (write-line out (string-append "buildings " (show (length (● world buildings)))))
-    (define damaged (World-hub-set world (Hub-health-set (● world hub) 421)))
-    (define repaired (order damaged (Repair)))
-    (write-line out
-                (string-append "repair restores the hub from 421 to "
-                               (show (● (● repaired hub) health))
-                               " for "
-                               (show (- (● damaged energy) (● repaired energy)))
-                               " energy")))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (let ()
+                     (define world (new-world 3))
+                     (define starter (● (● world land) starter))
+                     (result-let* ((_ (report out world))
+                                   (_ (write-line out
+                                                  (string-append
+                                                   "advancing before the first order changes nothing: "
+                                                   (show (= (● (run world 50) tick) 0))))))
+                       (define world (order world (Build (Extractor) starter #f)))
+                       (result-let* ((_ (write-line out
+                                                    (string-append
+                                                     "the first extractor is ready at once: "
+                                                     (show (match (building-at world starter)
+                                                             ((Some b) (built? b))
+                                                             ((None) #f)))))))
+                         (define world (run world 100))
+                         (result-let* ((_ (report out world))
+                                       (_ (write-line out
+                                                      (string-append "starter reserve "
+                                                                     (show
+                                                                      (reserve world starter))))))
+                           (define world (order world (Upgrade starter)))
+                           (define world (run world 100))
+                           (result-let* ((_ (report out world)))
+                             (define world (run world 100))
+                             (result-let* ((_ (report out world)))
+                               (define world
+                                 (order world (Build (Pylon) (new Cell (x 39) (y 46)) #f)))
+                               (define world (run world 60))
+                               (result-let* ((_ (report out world)))
+                                 (define world (order world (Scavenge (new Cell (x 39) (y 46)))))
+                                 (result-let* ((_ (report out world))
+                                               (_ (write-line out
+                                                              (string-append "buildings "
+                                                                             (show (length (● world
+                                                                                              buildings)))))))
+                                   (define damaged
+                                     (World-hub-set world (Hub-health-set (● world hub) 421)))
+                                   (define repaired (order damaged (Repair)))
+                                   (write-line out
+                                               (string-append "repair restores the hub from 421 to "
+                                                              (show (● (● repaired hub) health))
+                                                              " for "
+                                                              (show (- (● damaged energy)
+                                                                       (● repaired energy)))
+                                                              " energy"))))))))))))
+    (Ok (unit))))

@@ -9,7 +9,7 @@
   (import
    (snail core base)
    (snail core table)
-   (only (snail core io) Input-Port Output-Port)
+   (only (snail core io) byte-writer written-bytes byte-reader buffered-reader)
    (prefix (snail shell graphics renderer) api:)
    (snail shell gpu)
    (snail shell resource)
@@ -169,19 +169,9 @@
                                                      (translated 0.0 0.0 -1.6)
                                                      (translated 0.0 0.0 0.8)
                                                      unit-matrix))))))
-    (record Trace-Text
-      ((chunks (List String))
-       (at I64)))
-    (define (trace-source (t Trace-Text)) (→ Input-Port)
-      (let ((text (string->utf32-array (string-concatenate (reverse (● t chunks))))))
-        (new Input-Port (read-char (lambda () (let ((i (● t at)))
-                                                (if (= i (array-length text)) (None)
-                                                    (begin
-                                                      (set! (● t at) (+ i 1))
-                                                      (Some (array-ref text i))))))))))
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
-    (define (parts-renderer (gpu Gpu) (recording (Option Output-Port)) (g Gltf)) (→ api:Renderer)
+    (define (parts-renderer (gpu Gpu) (recording (Option api:Recording)) (g Gltf)) (→ api:Renderer)
       (let* ((r (api:make-renderer gpu recording))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (api:create-gltf-palette! r g none (None))))
@@ -200,10 +190,8 @@
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
     (define (selected-parts (gpu Gpu) (g Gltf)) (→ Unit)
-      (let* ((trace (new Trace-Text (chunks (Nil)) (at 0)))
-             (out (new Output-Port
-                    (write-string (lambda (s) (set! (● trace chunks) (Cons s (● trace chunks)))))))
-             (r (parts-renderer gpu (Some out) g))
+      (let* ((trace (byte-writer))
+             (r (parts-renderer gpu (Some (api:recording-to trace)) g))
              (parts (iota (length (● g placed))))
              (blend? (lambda ((p Placed)) (→ Bool)
                        (blended-material?
@@ -217,7 +205,7 @@
         (frame gpu r (seen 8.0 "sun" (still parts)))
         (api:release-renderer! r)
         (let ((replay (api:make-renderer gpu (None))))
-          (api:replay! replay (trace-source trace) (None))
+          (api:replay! replay (buffered-reader (byte-reader (written-bytes trace))) (None))
           (coverage (read-linear gpu (api:renderer-forward replay)))
           (cutout-depths gpu replay)
           (api:release-renderer! replay))))

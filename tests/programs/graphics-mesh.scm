@@ -17,9 +17,12 @@
                       ", " (show (array-length (● d bytes))) " bytes"))
       ((None) "no indices"))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (for-each (lambda (mesh)
-              (write-line out
-                          (string-append "shape " (show (mesh-index mesh)) ": " (described mesh))))
-            all-meshes)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (result-for-each (lambda (mesh)
+                                      (write-line out
+                                                  (string-append "shape "
+                                                                 (show (mesh-index mesh))
+                                                                 ": "
+                                                                 (described mesh))))
+                                    all-meshes)))
+    (Ok (unit))))

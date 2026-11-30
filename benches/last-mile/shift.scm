@@ -26,10 +26,11 @@
           (loop (+ tick 1))))
       (- (now) start))))
 
-(define (main (out Output-Port) (resources Resources) (clock Clock)) (→ Unit)
+(define (main (out Standard-Output) (resources Resources) (clock Clock)) (→ (Result Unit Io-Error))
   (let* ((atlas (read-atlas (read-resources resources city-bands)))
          (r (read-roads (read-resource resources streets-model)))
          (g (open-area atlas (● (new-world) game cab position))))
     ;; Let V8 tier up the larger solver before taking steady-state samples.
     (for-each (lambda (_) (sample g r clock) (unit)) (iota 12))
-    (for-each (lambda (_) (write-line out (show (sample g r clock)))) (iota 9))))
+    (result-for-each (lambda (_)
+                       (write-line out (show (sample g r clock)))) (iota 9))))

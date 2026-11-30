@@ -12,8 +12,8 @@
    (label String))
   (deriving Serialize Deserialize))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out "decoding")
-  (match (ann (deserialize (serialize (new Old (count 3)))) New)
-    ((New count label) (write-line out label)))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out "decoding"))
+                (_ (match (ann (deserialize (serialize (new Old (count 3)))) New)
+                     ((New count label) (write-line out label)))))
+    (Ok (unit))))

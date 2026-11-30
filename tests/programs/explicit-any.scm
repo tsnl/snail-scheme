@@ -16,7 +16,7 @@
   (set! (● trace text) (string-append (● trace text) label))
   value)
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (assert (match (downcast I64 (Any 42)) ((Some 42) #t) (_ #f)))
   (assert (match (downcast I64 (Any "42")) ((None) #t) (_ #f)))
   ;; Equal Wasm layouts do not make distinct nominal types interchangeable.

@@ -43,9 +43,9 @@ const program = `(import
  (snail core io)
  (demo twice))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((n (twice (lambda (x) (+ x 1)) 40)))
-    (write-line out "🐌") (write-line out (show n))))
+    (result-let* ((_ (write-line out "🐌"))) (write-line out (show n)))))
 `;
 
 // ---- The server ----
@@ -152,10 +152,10 @@ try {
   });
   assert.deepEqual(await ask('textDocument/definition', at('main.scm', 6, 15)),
                    {uri: uri('base/src/demo/twice.sld'), range: range(6, 13, 6, 18)});
-  // After the snail, `n` is at code unit 48 of its line, its 47th character.
-  assert.equal((await ask('textDocument/hover', at('main.scm', 7, 48))).contents.value,
+  // After the snail, `n` is at code unit 67 of its line, its 66th character.
+  assert.equal((await ask('textDocument/hover', at('main.scm', 7, 67))).contents.value,
                '```snail\nn : I64\n```');
-  assert.deepEqual(await ask('textDocument/definition', at('main.scm', 7, 48)),
+  assert.deepEqual(await ask('textDocument/definition', at('main.scm', 7, 67)),
                    {uri: uri('main.scm'), range: range(6, 9, 6, 10)});
   assert.equal(await ask('textDocument/hover', at('main.scm', 5, 0)), null);
   // An edit not yet saved, nor built, moves what the build saw: the name now
@@ -171,7 +171,7 @@ try {
   changed(messy);
   assert.deepEqual(await ask('textDocument/formatting', {textDocument: {uri: uri('main.scm')}, options: {}}), [{
     range: range(0, 0, 9, 0),
-    newText: messy.replace('\n(write-line out (show n))', '\n    (write-line out (show n))'),
+    newText: messy.replace('\n(write-line out (show n))', '\n      (write-line out (show n))'),
   }]);
   changed(program);
 
@@ -205,7 +205,7 @@ try {
 
   edited(program.replace('(show n)', '(show "n" n)'));
   assert.deepEqual(await diagnostics('main.scm'), [{
-    range: range(7, 42, 7, 54),
+    range: range(7, 61, 7, 73),
     severity: 1,
     source: 'snail-scheme',
     message: 'expected 1 arguments, found 2',

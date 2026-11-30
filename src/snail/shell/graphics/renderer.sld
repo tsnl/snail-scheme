@@ -33,6 +33,8 @@
 ;; on any device.
 (define-library (snail shell graphics renderer)
   (export Renderer
+          Recording
+          recording-to
           make-renderer
           release-renderer!
           Handle
@@ -266,7 +268,7 @@
        (forward Forward)
        (unpacker Unpacker)
        (compositor (Option Compositor))
-       (recording (Option Output-Port))
+       (recording (Option Recording))
        (next I64)
        (palettes (List (Handle Palette-Resource)))
        (meshes (Table (Handle Mesh-Resource)))
@@ -280,7 +282,7 @@
        (height I32)))
     ;; A renderer on the device `gpu` asks for, before anything is made on
     ;; it.
-    (define (make-renderer (gpu Gpu) (recording (Option Output-Port))) (→ Renderer)
+    (define (make-renderer (gpu Gpu) (recording (Option Recording))) (→ Renderer)
       (let* ((format (● ((● gpu request-device)) format)) (device (make-forward-device gpu)))
         (new Renderer
           (gpu gpu)
@@ -315,9 +317,14 @@
         (release-forward-device (● r device))
         (release-unpacker gpu (● r unpacker))
         (set! (● r image) (None))))
+    ;; A recording asked for and not written is a failure of the program.
+    (define (recorded (result (Result Unit Io-Error))) (→ Unit)
+      (match result
+        ((Ok _) (unit))
+        ((Err error) (panic (string-append "recording the renderer: " (show error))))))
     (define (recorded! (r Renderer) (change Change)) (→ Unit)
       (match (● r recording)
-        ((Some out) (write-entry! out "resource" (serialize change)))
+        ((Some out) (recorded (write-entry! out "resource" (serialize change))))
         ((None) (unit))))
     ;; A new handle, with the next ID.
     (define (made! (r Renderer) (kind String) (name String) (value T) (release (Fn T → Unit)))
@@ -778,7 +785,7 @@
       (set! (● r width) (● f width))
       (set! (● r height) (● f height))
       (match (● r recording)
-        ((Some out) (write-entry! out "frame" (serialize f)))
+        ((Some out) (recorded (write-entry! out "frame" (serialize f))))
         ((None) (unit)))
       p)
     (define (render! (r Renderer) (f Renderer-Frame)) (→ Plane)
@@ -840,7 +847,9 @@
            ((None) (panic "a recording disposes of what it never made"))))))
     ;; A recording's entries, up to `limit` of them, made and drawn again by
     ;; a renderer that has made nothing yet; how many were read.
-    (define (replay! (r Renderer) (in Input-Port) (limit (Option I64))) (→ I64)
+    (define (replay! (r Renderer) (in (Buffered-Reader P)) (limit (Option I64))) (→ I64)
+      (∀ (P))
+      (⊨ (Read-Port P))
       (unless (= (● r next) 1)
         (panic "a recording is replayed by a renderer that has made nothing"))
       (let ((state (new Replaying (palettes (empty-table)) (disposals (empty-table)))))

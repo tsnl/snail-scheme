@@ -103,33 +103,40 @@
 
 ;; ---- Reports ----
 
-(define (unary (out Output-Port) (name String) (f (Fn F64 → F64)) (range F64)) (→ Unit)
-  (for-each (lambda (x) (write-line out (string-join (list name (show x) (show (f x))) " ")))
-            (specials))
-  (write-line out (string-append name
-                                 " sweep "
-                                 (show (unary-sweep f range (+ (string-length name) 1) 0 20000)))))
+(define (unary (out Standard-Output) (name String) (f (Fn F64 → F64)) (range F64))
+  (→ (Result Unit Io-Error))
+  (result-let* ((_ (result-for-each (lambda (x)
+                                      (write-line out
+                                                  (string-join (list name (show x) (show (f x)))
+                                                               " ")))
+                                    (specials))))
+    (write-line out (string-append name
+                                   " sweep "
+                                   (show
+                                    (unary-sweep f range (+ (string-length name) 1) 0 20000))))))
 
-(define (binary (out Output-Port) (name String) (f (Fn F64 F64 → F64)) (range F64)) (→ Unit)
+(define (binary (out Standard-Output) (name String) (f (Fn F64 F64 → F64)) (range F64))
+  (→ (Result Unit Io-Error))
   (for-each (lambda (x)
               (for-each (lambda (y)
-                          (write-line out
-                                      (string-join (list name (show x) (show y) (show (f x y)))
-                                                   " ")))
+                          (ok-or-panic (write-line out
+                                                   (string-join
+                                                    (list name (show x) (show y) (show (f x y)))
+                                                    " "))))
                         (exponents)))
             (specials))
   (write-line out (string-append name
                                  " sweep "
                                  (show (binary-sweep f range (+ (string-length name) 1) 0 20000)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (unary out "sin" sin 1e3)
-  (unary out "cos" cos 1e3)
-  (unary out "tan" tan 1e3)
-  (unary out "asin" asin 1.0)
-  (unary out "acos" acos 1.0)
-  (unary out "atan" atan 1e3)
-  (unary out "exp" exp 800.0)
-  (unary out "log" log 1e3)
-  (binary out "atan2" atan2 1e3)
-  (binary out "expt" expt 30.0))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (unary out "sin" sin 1e3))
+                (_ (unary out "cos" cos 1e3))
+                (_ (unary out "tan" tan 1e3))
+                (_ (unary out "asin" asin 1.0))
+                (_ (unary out "acos" acos 1.0))
+                (_ (unary out "atan" atan 1e3))
+                (_ (unary out "exp" exp 800.0))
+                (_ (unary out "log" log 1e3))
+                (_ (binary out "atan2" atan2 1e3)))
+    (binary out "expt" expt 30.0)))

@@ -79,28 +79,39 @@
       (Malformed)
       (Ended))
 
-    (define (read-message (in Input-Port)) (→ Incoming)
-      (match (read-headers in (None))
-        ((None) (Ended))
-        ((Some length)
-         (match (string->json (read-body in length))
-           ((Some json) (Message json))
-           ((None) (Malformed))))))
+    (define (read-message (in (Buffered-Reader P))) (→ (Result Incoming Io-Error))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (result-let* ((length (read-headers in (None))))
+        (match length
+          ((None) (Ok (Ended)))
+          ((Some length)
+           (result-let* ((body (read-exactly in length)))
+             (Ok (match (utf8->string body)
+                   ((Ok text) (match (string->json text)
+                                ((Some json) (Message json))
+                                ((None) (Malformed))))
+                   ((Err _) (Malformed)))))))))
 
     ;; The Content-Length, once the blank line after the headers is read,
     ;; or None if the input ends first. Each header line ends in CR LF.
 
-    (define (read-headers (in Input-Port) (length (Option I64))) (→ (Option I64))
-      (match (read-line in)
-        ((None) (None))
-        ((Some line)
-         (let ((header (without-return line)))
-           (cond
-            ((string=? header "")
-             (match length ((Some _) length) ((None) (read-headers in length))))
-            ((string-prefix? "content-length:" (ascii-downcase header))
-             (read-headers in (string->i64 (trimmed (substring header 15 (string-length header))))))
-            (else (read-headers in length)))))))
+    (define (read-headers (in (Buffered-Reader P)) (length (Option I64)))
+      (→ (Result (Option I64) Io-Error))
+      (∀ (P))
+      (⊨ (Read-Port P))
+      (result-let* ((line (read-line in)))
+        (match line
+          ((None) (Ok (None)))
+          ((Some line)
+           (let ((header (without-return line)))
+             (cond
+              ((string=? header "")
+               (match length ((Some _) (Ok length)) ((None) (read-headers in length))))
+              ((string-prefix? "content-length:" (ascii-downcase header))
+               (read-headers in
+                             (string->i64 (trimmed (substring header 15 (string-length header))))))
+              (else (read-headers in length))))))))
 
     ;; ASCII letters lowered and every other scalar kept: header names
     ;; are ASCII, and Unicode's mapping would also lower the Kelvin sign.
@@ -112,36 +123,25 @@
                                char))
                          (string->list text))))
 
-    ;; Characters until their UTF-8 encoding is `length` bytes long.
-
-    (define (read-body (in Input-Port) (length I64)) (→ String)
-      (let loop ((left length) (chars (Nil)))
-        (if (<= left 0)
-            (list->string (reverse chars))
-            (match ((● in read-char))
-              ((Some char) (loop (- left (utf8-length char)) (Cons char chars)))
-              ((None) (list->string (reverse chars)))))))
-
-    (define (utf8-length (char Char)) (→ I64)
-      (let ((code (char->i32 char)))
-        (cond ((< code 128) 1)
-              ((< code 2048) 2)
-              ((< code 65536) 3)
-              (else 4))))
-
-    (define (write-message (out Output-Port) (json Json)) (→ Unit)
+    (define (write-message (out P) (json Json)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (let ((text (json->string json)))
-        ((● out write-string) (string-append "Content-Length: "
-                                             (show (string-length text))
-                                             "\r\n\r\n"
-                                             text))))
+        (write-string out (string-append "Content-Length: "
+                                         (show (string-length text))
+                                         "\r\n\r\n"
+                                         text))))
 
-    (define (respond (out Output-Port) (id Json) (result Json)) (→ Unit)
+    (define (respond (out P) (id Json) (result Json)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
                                        (field "id" id)
                                        (field "result" result)))))
 
-    (define (refuse (out Output-Port) (id Json) (code I64) (message String)) (→ Unit)
+    (define (refuse (out P) (id Json) (code I64) (message String)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (write-message out
                      (object (list (field "jsonrpc" (Json-String "2.0"))
                                    (field "id" id)
@@ -149,7 +149,9 @@
                                                                 (field "message"
                                                                        (Json-String message)))))))))
 
-    (define (notify (out Output-Port) (method String) (params Json)) (→ Unit)
+    (define (notify (out P) (method String) (params Json)) (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
                                        (field "method" (Json-String method))
                                        (field "params" params)))))
@@ -358,26 +360,32 @@
     ;; reported.
 
     (define (publish (fs Fs)
-                     (out Output-Port)
+                     (out P)
                      (documents (List Document))
                      (before (List String))
                      (reports (List Report)))
-      (→ (List String))
+      (→ (Result (List String) Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (let ((files (delete-duplicates string=? (map (lambda (report) (● report file)) reports))))
-        (for-each (lambda (file)
-                    (publish-file fs out documents
-                                  file
-                                  (filter (lambda (report) (string=? (● report file) file))
-                                          reports)))
-                  (append files (filter (lambda (file) (not (member? file files))) before)))
-        files))
+        (result-let* ((_ (result-for-each
+                          (lambda (file)
+                            (publish-file fs out documents
+                                          file
+                                          (filter (lambda (report) (string=? (● report file) file))
+                                                  reports)))
+                          (append files
+                                  (filter (lambda (file) (not (member? file files))) before)))))
+          (Ok files))))
 
     (define (publish-file (fs Fs)
-                          (out Output-Port)
+                          (out P)
                           (documents (List Document))
                           (file String)
                           (reports (List Report)))
-      (→ Unit)
+      (→ (Result Unit Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (let ((text (match (document-text fs documents file) ((Some text) text) ((None) ""))))
         (notify out "textDocument/publishDiagnostics"
                 (object (list (field "uri" (Json-String (path->uri file)))
@@ -484,14 +492,16 @@
     (define (serve-language (processes Processes)
                             (fs Fs)
                             (clock Clock)
-                            (in Input-Port)
-                            (out Output-Port)
+                            (in Q)
+                            (out P)
                             (tools Tools))
-      (→ Unit)
+      (→ (Result Unit Io-Error))
+      (∀ (Q P))
+      (⊨ (Read-Port Q) (Write-Port P))
       (serve processes
              fs
              clock
-             in
+             (buffered-reader in)
              out
              (new Server (tools tools) (workspace (None)) (documents (Nil)) (reported (Nil))
                   (names empty-index) (exiting #f))))
@@ -499,18 +509,21 @@
     (define (serve (processes Processes)
                    (fs Fs)
                    (clock Clock)
-                   (in Input-Port)
-                   (out Output-Port)
+                   (in (Buffered-Reader Q))
+                   (out P)
                    (server Server))
-      (→ Unit)
-      (match (read-message in)
-        ((Ended) (unit))
-        ((Malformed)
-         (refuse out (Json-Null) -32700 "the message is not JSON")
-         (serve processes fs clock in out server))
-        ((Message json)
-         (let ((next (receive processes fs clock out server json)))
-           (unless (● next exiting) (serve processes fs clock in out next))))))
+      (→ (Result Unit Io-Error))
+      (∀ (Q P))
+      (⊨ (Read-Port Q) (Write-Port P))
+      (result-let* ((incoming (read-message in)))
+        (match incoming
+          ((Ended) (Ok (unit)))
+          ((Malformed)
+           (result-let* ((_ (refuse out (Json-Null) -32700 "the message is not JSON")))
+             (serve processes fs clock in out server)))
+          ((Message json)
+           (result-let* ((next (receive processes fs clock out server json)))
+             (if (● next exiting) (Ok (unit)) (serve processes fs clock in out next)))))))
 
     ;; A message with an id is a request, answered; one without, a
     ;; notification. A reply to a request of the server's has no method,
@@ -519,51 +532,56 @@
     (define (receive (processes Processes)
                 (fs Fs)
               (clock Clock)
-              (out Output-Port)
+              (out P)
               (server Server)
               (json Json))
-      (→ Server)
+      (→ (Result Server Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (let ((params
              (match (json-member json "params") ((Some params) params) ((None) (Json-Null)))))
         (match (new Pair (first (json-member json "id")) (second (text-at json (list "method"))))
           ((Pair (Some id) (Some method)) (request fs out server id method params))
           ((Pair (None) (Some method)) (notified processes fs clock out server method params))
-          (_ server))))
+          (_ (Ok server)))))
 
     (define (request (fs Fs)
-                     (out Output-Port)
+                     (out P)
                      (server Server)
                      (id Json)
                      (method String)
                      (params Json))
-      (→ Server)
-      (cond ((string=? method "initialize")
-             (respond out id capabilities)
-             (Server-workspace-set server (opened-folder params)))
-            ((string=? method "shutdown") (respond out id (Json-Null)) server)
-            ((string=? method "textDocument/formatting")
-             (respond out id (formatting server params))
-             server)
-            ((string=? method "textDocument/hover")
-             (respond out id (hover server params))
-             server)
-            ((string=? method "textDocument/definition")
-             (respond out id (definition fs server params))
-             server)
-            ((string=? method "textDocument/semanticTokens/full")
-             (respond out id (colours server params))
-             server)
-            (else (refuse out id -32601 (string-append "snail-scheme lsp does not answer " method))
-                  server)))
+      (→ (Result Server Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
+      (let ((answered (lambda ((result Json) (next Server)) (→ (Result Server Io-Error))
+                        (result-let* ((_ (respond out id result))) (Ok next)))))
+        (cond ((string=? method "initialize")
+               (answered capabilities (Server-workspace-set server (opened-folder params))))
+              ((string=? method "shutdown") (answered (Json-Null) server))
+              ((string=? method "textDocument/formatting")
+               (answered (formatting server params) server))
+              ((string=? method "textDocument/hover") (answered (hover server params) server))
+              ((string=? method "textDocument/definition")
+               (answered (definition fs server params) server))
+              ((string=? method "textDocument/semanticTokens/full")
+               (answered (colours server params) server))
+              (else
+               (result-let* ((_ (refuse out id -32601
+                                        (string-append "snail-scheme lsp does not answer "
+                                                       method))))
+                 (Ok server))))))
 
     (define (notified (processes Processes)
                       (fs Fs)
                       (clock Clock)
-                      (out Output-Port)
+                      (out P)
                       (server Server)
                       (method String)
                       (params Json))
-      (→ Server)
+      (→ (Result Server Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (cond ((string=? method "initialized") (checked processes fs clock out server))
             ((string=? method "textDocument/didOpen")
              (checked processes fs clock out (opened server
@@ -572,11 +590,12 @@
                                                      (text-at params
                                                               (list "textDocument" "text")))))
             ((string=? method "textDocument/didChange")
-             (opened server (text-at params (list "textDocument" "uri")) (changed-text params)))
-            ((string=? method "textDocument/didClose") (closed server params))
+             (Ok
+              (opened server (text-at params (list "textDocument" "uri")) (changed-text params))))
+            ((string=? method "textDocument/didClose") (Ok (closed server params)))
             ((string=? method "textDocument/didSave") (checked processes fs clock out server))
-            ((string=? method "exit") (Server-exiting-set server #t))
-            (else server)))
+            ((string=? method "exit") (Ok (Server-exiting-set server #t)))
+            (else (Ok server))))
 
     ;; Full text in every change, as the capabilities ask: the last change
     ;; holds the document.
@@ -711,11 +730,13 @@
              (processes Processes)
              (fs Fs)
              (clock Clock)
-             (out Output-Port)
+             (out P)
              (server Server))
-      (→ Server)
+      (→ (Result Server Io-Error))
+      (∀ (P))
+      (⊨ (Write-Port P))
       (match (● server workspace)
-        ((None) server)
+        ((None) (Ok server))
         ((Some workspace)
          (let* ((results (map (lambda (document)
                                 (check-document processes
@@ -733,14 +754,12 @@
                                       results))
                 (reports (distinct-reports (concatenate (map (lambda (result) (● result first))
                                                              results)))))
-           (Server-reported-set (if (null? programs)
-                                    server
-                                    (Server-names-set server (index-programs programs)))
-                                (publish fs
-                                         out
-                                         (● server documents)
-                                         (● server reported)
-                                         reports))))))
+           (result-let* ((reported
+                          (publish fs out (● server documents) (● server reported) reports)))
+             (Ok (Server-reported-set (if (null? programs)
+                                          server
+                                          (Server-names-set server (index-programs programs)))
+                                      reported)))))))
 
     ;; ---- Requests ----
 
