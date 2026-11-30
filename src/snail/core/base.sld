@@ -14,7 +14,7 @@
    U8 I32 I64 F32 F64 Bool Char Unit String Array Constant-Array Bytes Fn
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
-   let* letrec cond case when unless and or do result-let* result-for-each
+   let* cond case when unless and or result-let* result-for-each
    not unit panic ignore ok-or-panic
    Num + - * negate abs
    Ord = < <= > >= min max
@@ -109,10 +109,6 @@
            ((Ok name) (result-let* (binding ...) body ...))
            ((Err problem) (Err problem))))))
 
-    (define-syntax letrec
-      (syntax-rules ()
-        ((_ ((name value) ...) body ...) (begin (define name value) ... (begin body ...)))))
-
     (define-syntax cond
       (syntax-rules (else)
         ((_ (else body ...)) (begin body ...))
@@ -150,13 +146,6 @@
         ((_) #f)
         ((_ test) test)
         ((_ test rest ...) (if test #t (or rest ...)))))
-
-    ;; `(do ((name init step) ...) (test result ...) body ...)`
-    (define-syntax do
-      (syntax-rules ()
-        ((_ ((name init step) ...) (test result ...) body ...)
-         (let loop ((name init) ...)
-           (if test (begin (unit) result ...) (begin body ... (loop step ...)))))))
 
     ;; `string-append` takes any number of strings.
     (define-syntax string-append
@@ -1023,8 +1012,10 @@
                      (width (encoded-width code)))
                 (if (= width 1)
                     (array-set! bytes offset (i32->u8 code))
-                    (do ((position 0 (+ position 1))) ((= position width))
-                      (array-set! bytes (+ offset position) (encoded-byte code width position))))
+                    (let place ((position 0))
+                      (when (< position width)
+                        (array-set! bytes (+ offset position) (encoded-byte code width position))
+                        (place (+ position 1)))))
                 (loop (+ index 1) (+ offset width)))))))
 
     ;; ---- Showing values ----

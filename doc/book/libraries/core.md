@@ -38,8 +38,9 @@ such as integer division by zero, can trap.
 The prelude. Its exports, by kind:
 
 - **Forms**: the core forms, and derived syntax: `record`, an enum of one
-  case named after it, `let*`, `letrec`, `cond`,
-  `case`, `when`, `unless`, `and`, `or`, `do`, `not` and `set!`.
+  case named after it, `let*`, `cond`,
+  `case`, `when`, `unless`, `and`, `or`, `not` and `set!`. A loop is a
+  named `let`.
 - **Data**: `Option`, `Result` with `result-let*`, `result-for-each` and
   `ignore` (a body may not drop a `Result`,
   [terms](../snail-scheme/terms.md)), `Pair`, `List`, and `Never` with
