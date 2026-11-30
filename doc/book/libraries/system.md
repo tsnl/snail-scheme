@@ -62,12 +62,14 @@ the same name; Chez never sees `src/`.
 
 ## `(snail shell socket)`
 
-TCP and UDP as the capabilities `(Tcp L C)` and `(Udp S)`, generic over the
-values they hand out, so a test makes its own of its own types. `host-tcp`
-and `host-udp` make Node's, a `(Tcp Listener Connection)` and a
-`(Udp Udp-Socket)`: listen, accept, connect and finish a `Connection`, which
-is a port read and written with `read-some` and `write-all`, and bind, send
-and receive `Datagram`s on a `Udp-Socket`. Each fails with an `Io-Error`. An
+TCP and UDP. `host-tcp` and `host-udp` make Node's, a `Host-Tcp` and a
+`Host-Udp`, each the permission to make its sockets: `tcp-listen`,
+`tcp-accept` and `tcp-connect` answer a `Listener` or a `Tcp-Connection`,
+and `udp-bind` a `Udp-Socket`. What a program does with a socket is a
+class, so a test serves a type of its own: a `Connection` is finished and
+closed, and is a port read and written with `read-some` and `write-all`;
+a `Datagram-Socket` sends and receives `Datagram`s. Each fails with an
+`Io-Error`. An
 `Endpoint` is parsed once, by `endpoint`; the type is exported without its
 case, so holding one is evidence that its address is IPv4 and its port in
 range, and nothing checks either again
@@ -86,7 +88,7 @@ write the answer, and `head-limit` and `body-limit` bound what is read; an
 ([HTTP protocol](../snail-scheme/http.md)).
 
 One request and its response over a connection of any type that is a
-port, which a `Tcp` finishes and closes. `serve-one` is the whole exchange
+port and a `Connection`. `serve-one` is the whole exchange
 with one handler. A server that chooses between reading and
 answering calls the halves itself: `read-request`, then `respond`, which
 needs only the request's method, so a server can answer a request it could

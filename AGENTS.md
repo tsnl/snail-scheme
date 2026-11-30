@@ -81,9 +81,7 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   that a function is handed, may keep and may pass on. A library is
   generic over the class, and a program names the host's type
   (`Host-Clock`, `Host-Gpu`, `Standard-Output`). A new capability is a
-  class; only `Tcp` and `Udp` are still records of functions, called
-  through their fields, `((● tcp listen) endpoint)`
-  ([#1022](https://github.com/tsnl/snail-scheme/issues/1022)). A port's
+  class, never a record of functions. A port's
   operations answer a `Result`, which a body may not drop: chain them with
   `result-let*`. `main` asks
   for what it needs by its parameters' types, and its target provides each

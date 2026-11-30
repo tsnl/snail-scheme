@@ -23,20 +23,20 @@
         (headers (list (new Header (name "Content-Type") (value "text/plain"))))
         (body (● request body)))))
 
-(define (main (tcp (Tcp Listener Connection)) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
    (lambda ()
-     (let* ((listener (require ((● tcp listen) (require (endpoint "127.0.0.1" 0)))))
+     (let* ((listener (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0)))))
             (client
-             (require ((● tcp connect)
-                       (require (endpoint "127.0.0.1" ((● tcp listener-port) listener))))))
-            (server (require ((● tcp accept) listener))))
-       (require ((● tcp close-listener) listener))
+             (require (tcp-connect tcp
+                                   (require (endpoint "127.0.0.1" (listener-port listener))))))
+            (server (require (tcp-accept listener))))
+       (require (close-listener listener))
        (dispatch
         (lambda ()
-          (match (serve-one tcp server 2000 echo)
+          (match (serve-one server 2000 echo)
             ((Ok _) (unit))
             ((Err _) (panic "HTTP server exchange failed")))))
        (require (write-all client
@@ -44,7 +44,7 @@
                             "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbody")))
        (require (write-all client (make-array 131073 (i32->u8 88))))
        (let ((response (require (read-all client))))
-         (require ((● tcp finish-connection) client 2000))
+         (require (finish-connection client 2000))
          (unless (= (text response)
                     "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\ncontent-type: text/plain\r\n\r\nbody")
            (panic "incomplete HTTP response")))

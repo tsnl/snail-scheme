@@ -1,6 +1,6 @@
 # Native networking and processes
 
-`(snail shell socket)` provides concrete, replaceable `Tcp` and `Udp` capabilities. The
+`(snail shell socket)` provides TCP and UDP sockets, with the operations on one a class a test can give its own type. The
 Node target's are bound to `host/native/tcp.mjs` and `host/native/udp.mjs` through
 `host/native/socket-imports.mjs`: an operation that waits starts there and waits for its
 ticket ([waiting on the host](tasks.md#waiting-on-the-host)), as a task
@@ -13,12 +13,14 @@ remaining work.
 
 ## `snail-scheme` API
 
-Import `(snail shell socket)` and hand a `Tcp` or `Udp` to the code using
-it. Each is generic over the values it hands out: the Node target's are a
-`(Tcp Listener Connection)` and a `(Udp Udp-Socket)`, and a test makes one
-of its own types. Every operation is a field of one, called as
-`((● tcp listen) endpoint)`, and a connection is a port, read and written
-with `read-some` and `write-all` ([ports](../libraries/core.md#ports)).
+Import `(snail shell socket)` and ask the Node target for a `Host-Tcp` or
+a `Host-Udp`. Each is the permission to make its sockets, with
+`(tcp-listen tcp endpoint)`, `(tcp-connect tcp endpoint)` and
+`(udp-bind udp endpoint)`. What a program does with a socket once it has
+one is a class, `Connection` or `Datagram-Socket`, so code that serves a
+connection takes any type with the instance, and a test serves one of its
+own. A connection is a port besides, read and written with `read-some` and
+`write-all` ([ports](../libraries/core.md#ports)).
 Every operation returns a `Result` whose error is an `Io-Error`, with a
 `code` such as `"EBADF"`, `"EINVAL"` or a native network error code, and
 the host's message. Nothing cancels a waiting task: it resumes when its
@@ -31,32 +33,32 @@ without leading zeros, and a port from 0 to 65,535, or `EINVAL`. The type
 is exported without its case, so holding an `Endpoint` is evidence that
 both are usable, and no host checks them again. `Endpoint-address` gives
 the dotted text and `Endpoint-port` the port. Hostnames are outside this
-API. A `(Tcp L C)`'s operations are:
+API. TCP's operations are:
 
 | Operation | Success value |
 | --- | --- |
-| `listen endpoint` | A listener, `L`. |
+| `tcp-listen tcp endpoint` | A `Listener`. |
 | `listener-port listener` | The port it is bound to, an `I32`. |
-| `connect endpoint` | A connection, `C`. |
-| `accept listener` | A connection. |
-| `finish-connection connection grace` | `Unit` after ending output, discarding input and awaiting native closure; grace is an I32 millisecond deadline. |
+| `tcp-connect tcp endpoint` | A `Tcp-Connection`. |
+| `tcp-accept listener` | A `Tcp-Connection`. |
 | `close-listener listener` | `Unit`. |
-| `close-connection connection` | `Unit`. |
+| `finish-connection connection grace` | Of the class `Connection`: `Unit` after ending output, discarding input and awaiting native closure; grace is an I32 millisecond deadline. |
+| `close-connection connection` | Of the class `Connection`: `Unit`. |
 
-A read of a native `Connection` asks for at most 65,536 bytes and answers
+A read of a `Tcp-Connection` asks for at most 65,536 bytes and answers
 an available nonempty prefix, or `None` at EOF; a write writes every byte.
 Reads may split or combine peer writes. Listen port 0 selects a free port.
 TLS and stream framing are outside this API.
 
-A `(Udp S)`'s operations are:
+UDP's are `udp-bind udp endpoint`, which answers a `Udp-Socket`, and those
+of the class `Datagram-Socket`:
 
 | Operation | Success value |
 | --- | --- |
-| `bind endpoint` | A socket, `S`. |
 | `socket-port socket` | The port it is bound to. |
-| `send socket peer bytes` | `I32` count of the entire datagram accepted locally, including zero; never a partial prefix. |
-| `receive socket maximum` | `Datagram` with an `Endpoint` peer and immutable bytes. |
-| `close-udp socket` | `Unit`. |
+| `send-datagram socket peer bytes` | `I32` count of the entire datagram accepted locally, including zero; never a partial prefix. |
+| `receive-datagram socket maximum` | `Datagram` with an `Endpoint` peer and immutable bytes. |
+| `close-socket socket` | `Unit`. |
 
 UDP payloads and receive bounds are 0–65,507 bytes. Empty packets are messages,
 not EOF. An oversized receive consumes and discards that packet with `EMSGSIZE`;
@@ -66,15 +68,18 @@ selects a free port; a send to port 0 fails with `EINVAL` before it reaches
 the host. UDP does not guarantee
 delivery, order or uniqueness.
 
-`Listener`, `Connection` and `Udp-Socket` hold the host's handle in a case
+`Listener`, `Tcp-Connection` and `Udp-Socket` hold the host's handle in a case
 `(snail shell socket)` does not export, so no program reads, changes or
 forges one ([capabilities](../snail-scheme/capabilities.md#host)). Closing
 revokes every alias; closing again succeeds.
 
-A replacement is a `Tcp` or `Udp` of the test's own types: a connection
-that is a record with a mutable `Bytes` field and port instances, or a
-socket that keeps the last `Datagram` sent from it
-(`tests/programs/tcp-handler.scm`, `udp-handler.scm`).
+A replacement is a type of the test's own with the instances: a connection
+that is a record with a mutable `Bytes` field, the ports' instances and
+`Connection`'s, or a socket that keeps the last `Datagram` sent from it and
+is a `Datagram-Socket` (`tests/programs/tcp-handler.scm`,
+`udp-handler.scm`). Listening, accepting, connecting and binding are
+Node's alone: a test stands in for the sockets a program is handed, not
+for the network that makes them.
 
 ## Wasm boundary
 
@@ -199,7 +204,7 @@ created handle. No native cleanup record retains a managed wrapper.
 
 ## Native UDP owner
 
-`host/native/udp.mjs` owns IPv4 datagram sockets behind the host's `Udp`. It is tested
+`host/native/udp.mjs` owns IPv4 datagram sockets behind the host's `Host-Udp`. It is tested
 against real loopback sockets, including forced asynchronous native sends.
 It uses Node's [synchronous numeric bind](https://nodejs.org/api/dgram.html#socketbindsyncoptions),
 available from 26.4. Binding is a nonblocking local operation, so it needs no

@@ -9,7 +9,7 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (receive-four (connection Connection)) (→ Bytes)
+(define (receive-four (connection Tcp-Connection)) (→ Bytes)
   (let loop ((bytes #u8()))
     (if (= (array-length bytes) 4)
         bytes
@@ -17,29 +17,29 @@
           ((Some chunk) (loop (array-append bytes chunk)))
           ((None) (panic "unexpected EOF"))))))
 
-(define (main (tcp (Tcp Listener Connection)) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
    (lambda ()
-     (ok-or-panic (let* ((listener (require ((● tcp listen) (require (endpoint "127.0.0.1" 0)))))
+     (ok-or-panic (let* ((listener (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0)))))
                          (client
                           (require
-                           ((● tcp connect)
-                            (require (endpoint "127.0.0.1" ((● tcp listener-port) listener))))))
-                         (server (require ((● tcp accept) listener))))
-                    (require ((● tcp close-listener) listener))
-                    (require ((● tcp close-listener) listener))
+                           (tcp-connect tcp
+                                        (require (endpoint "127.0.0.1" (listener-port listener))))))
+                         (server (require (tcp-accept listener))))
+                    (require (close-listener listener))
+                    (require (close-listener listener))
                     (require (write-all client #u8(0 255 128 1)))
                     (ok-or-panic (write-value out (array->list (receive-four server))))
                     (ok-or-panic (newline out))
                     ;; A grace is not negative.
-                    (ok-or-panic (match ((● tcp finish-connection) server -1)
+                    (ok-or-panic (match (finish-connection server -1)
                                    ((Err error) (write-line out (● error code)))
                                    ((Ok _) (panic "a negative grace was accepted"))))
-                    (require ((● tcp close-connection) client))
-                    (require ((● tcp close-connection) server))
-                    (require ((● tcp close-connection) server))
+                    (require (close-connection client))
+                    (require (close-connection server))
+                    (require (close-connection server))
                     (match (read-some server 1)
                       ((Err error) (write-line out (● error code)))
                       ((Ok _) (panic "closed socket was read")))))
@@ -67,15 +67,15 @@
      (ok-or-panic (write-line out (Endpoint-address (require (endpoint "255.255.255.255" 0)))))
 
      ;; Returning from main must close even a delivered listener left open by user code.
-     (require ((● tcp listen) (require (endpoint "127.0.0.1" 0))))
+     (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0))))
 
-     (let* ((listener (require ((● tcp listen) (require (endpoint "127.0.0.1" 0)))))
+     (let* ((listener (require (tcp-listen tcp (require (endpoint "127.0.0.1" 0)))))
             (client
-             (require ((● tcp connect)
-                       (require (endpoint "127.0.0.1" ((● tcp listener-port) listener))))))
-            (server (require ((● tcp accept) listener))))
-       (require ((● tcp close-listener) listener))
-       (dispatch (lambda () (require ((● tcp finish-connection) server 1000))))
-       (require ((● tcp finish-connection) client 1000))
+             (require (tcp-connect tcp
+                                   (require (endpoint "127.0.0.1" (listener-port listener))))))
+            (server (require (tcp-accept listener))))
+       (require (close-listener listener))
+       (dispatch (lambda () (require (finish-connection server 1000))))
+       (require (finish-connection client 1000))
        (ok-or-panic (write-line out "finished")))))
   (Ok (unit)))
