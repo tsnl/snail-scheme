@@ -130,24 +130,18 @@
                                        3))
                     inputs)))))
 
-;; Conversions, quotients, rounding, powers and shifts as WGSL computes
-;; them: a float saturates into an integer type, at the bounds a float
-;; holds; an integer quotient by zero is the dividend; a tie rounds to
-;; even; a power of a base below 0, or of 0 to the 0, is NaN; and a shift
-;; takes its amount's low five bits.
+;; Conversions, quotients, rounding and shifts as WGSL computes them: a
+;; float saturates into an integer type, at the bounds a float holds; an
+;; integer quotient by zero is the dividend; a tie rounds to even; and a
+;; shift takes its amount's low five bits.
 (define (as-wgsl (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 5) (Float)))
          (n (param "n" (list 3) (Signed)))
          (d (param "d" (list 3) (Signed)))
-         (b (param "b" (list 4) (Float)))
-         (e (param "e" (list 4) (Float)))
          (inputs (inputs-of
                   (list (new Pair (first "x") (second (list->array (list -1.5 0.5 2.5 5e9 -3e9))))
                         (new Pair (first "n") (second (list->array (list 7.0 -7.0 -7.0))))
-                        (new Pair (first "d") (second (list->array (list 0.0 2.0 0.0))))
-                        (new Pair (first "b") (second (list->array (list -0.4 0.0 0.0 2.0))))
-                        (new Pair (first "e") (second (list->array (list 2.0 0.0 2.0 0.5)))))))
-         (powers (power b e)))
+                        (new Pair (first "d") (second (list->array (list 0.0 2.0 0.0))))))))
     (result-let* ((_ (show-values out
                                   "u32 of floats"
                                   (only-value (list (convert x (Unsigned))) inputs)))
@@ -156,9 +150,6 @@
                                   (only-value (list (convert x (Signed))) inputs)))
                   (_ (show-values out "i32 quotients" (only-value (list (/ n d)) inputs)))
                   (_ (show-values out "rounded" (only-value (list (round x)) inputs)))
-                  (_ (show-values out
-                                  "NaN powers"
-                                  (only-value (list (not-equal powers powers)) inputs)))
                   (_ (show-values out
                                   "u32 shifted left 33"
                                   (only-value (list (binary (Shift-Left)
@@ -219,6 +210,27 @@
       (show-values out "kept rows" (only-value (list rows) inputs)))))
 
 ;; ---- Gradients ----
+
+;; Float params are uploaded as f32. Adding one at 2^24 rounds back to
+;; 2^24 on each step of a sequential reduction or scatter.
+(define (precision (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 17) (Float)))
+         (values
+          (list->array (append (list 16777217.0 1.0 -16777216.0) (map (lambda (_) 0.0) (iota 14)))))
+         (inputs (table-set (empty-table) "x" values))
+         (results (evaluate (list (narrow x 0 0 1) (sum-all x)
+                                  (scatter-add x (fill 0.0 (list 17) (Unsigned)) 1)) inputs)))
+    (show-values out
+                 "f32 input, sum, scatter"
+                 (list->array (map (lambda (a) (array-ref a 0)) results)))))
+
+(define (discrete-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((x (param "x" (list 2) (Float)))
+         (inputs (table-set (empty-table) "x" (list->array (list 0.0 3.0))))
+         (power-loss (sum-all (power x (scalar 0.0))))
+         (live-loss (sum-all (● (filter-rows x) live))))
+    (result-let* ((_ (show-values out "x^0 dx" (only-value (grad power-loss (list x)) inputs))))
+      (show-values out "live mask dx" (only-value (grad live-loss (list x)) inputs)))))
 
 ;; Each element of `x`'s gradient beside the central difference of the
 ;; loss, nudging that element.
@@ -642,6 +654,8 @@
                 (_ (as-wgsl out))
                 (_ (halves-line out))
                 (_ (filtered-rows out))
+                (_ (precision out))
+                (_ (discrete-gradients out))
                 (_ (gradients out))
                 (_ (rows-gradient out))
                 (_ (empty-gradients out))

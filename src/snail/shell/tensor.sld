@@ -41,6 +41,7 @@
    Op
    Neg
    Exp
+   Sigmoid
    Log
    Sqrt
    Sin
@@ -266,6 +267,7 @@
     (enum Op
       (Neg)
       (Exp)
+      (Sigmoid)
       (Log)
       (Sqrt)
       (Sin)
@@ -305,6 +307,7 @@
       (match op
         ((Neg) "neg")
         ((Exp) "exp")
+        ((Sigmoid) "sigmoid")
         ((Log) "log")
         ((Sqrt) "sqrt")
         ((Sin) "sin")
@@ -471,6 +474,7 @@
              (match op
                ((Neg) #t)
                ((Exp) float)
+               ((Sigmoid) float)
                ((Log) float)
                ((Sqrt) float)
                ((Sin) float)
@@ -697,6 +701,26 @@
 
     (define (rank (view View)) (→ I64) (length (shape-of view)))
 
+    ;; Axis operations index the input rank. Inserting an axis indexes the
+    ;; output rank, so the position after the last input axis is valid too.
+    (define (axis-index (axis I64) (count I64)) (→ I64)
+      (let ((i (if (< axis 0) (+ count axis) axis)))
+        (unless (and (>= i 0) (< i count))
+          (panic (string-append "tensor: axis " (show axis) " out of bounds"
+                                (if (= count 0) " (no axes)"
+                                    (string-append " (valid range " (show (- 0 count))
+                                                   " through " (show (- count 1)) ")")))))
+        i))
+
+    (define (axis-indices (axes (List I64)) (count I64)) (→ (List I64))
+      (let loop ((rest axes) (seen (Nil)))
+        (match rest
+          ((Nil) (reverse seen))
+          ((Cons k tail)
+           (let ((i (axis-index k count)))
+             (when (member? i seen) (panic (string-append "tensor: repeated axis " (show i))))
+             (loop tail (Cons i seen)))))))
+
     (define (element-count (view View)) (→ I64) (product (shape-of view)))
 
     ;; Whether a view is its port's whole buffer in order.
@@ -769,14 +793,7 @@
     ;; pitch 0, so every index reads the same element.
 
     (define (broadcast-to (view View) (shape (List I64))) (→ View)
-      (unless (and (<= (rank view) (length shape))
-                   (every?
-                    (lambda (pair) (or (= (● pair first) 1) (= (● pair first) (● pair second))))
-                    (zip (padded (shape-of view) (length shape)) shape)))
-        (panic (string-append "tensor: a view of "
-                              (string-join (map show (shape-of view)) "x")
-                              " does not broadcast to "
-                              (string-join (map show shape) "x"))))
+      (when (< (length shape) (rank view)) (panic "tensor: broadcast drops an axis"))
       (let* ((a (● view accessor))
              (n (length shape))
              (from-shape (padded (● a shape) n))
@@ -787,10 +804,12 @@
                              (offset (● a offset))
                              (shape shape)
                              (pitch (map (lambda (k)
-                                           (if (and (= (list-ref from-shape k) 1)
-                                                    (not (= (list-ref shape k) 1)))
-                                               0
-                                               (list-ref from-pitch k)))
+                                           (let ((from (list-ref from-shape k))
+                                                 (to (list-ref shape k)))
+                                             (cond ((= from to) (list-ref from-pitch k))
+                                                   ((and (= from 1) (>= to 0)) 0)
+                                                   (else (panic
+                                                          "tensor: incompatible broadcast axis")))))
                                          (iota n)))))))
 
     ;; ---- Maps ----
@@ -912,7 +931,7 @@
     (define (sign (a View)) (→ View) (unary (Sign) a))
     (define (absolute (a View)) (→ View) (unary (Abs) a))
     (define (square (a View)) (→ View) (binary (Mul) a a))
-    (define (sigmoid (a View)) (→ View) (/ (ones-like a) (+ (ones-like a) (exp (negate a)))))
+    (define (sigmoid (a View)) (→ View) (unary (Sigmoid) a))
     (define (maximum (a View) (b View)) (→ View) (binary (Max) a b))
     (define (minimum (a View) (b View)) (→ View) (binary (Min) a b))
     (define (power (a View) (b View)) (→ View) (binary (Pow) a b))
@@ -967,13 +986,18 @@
                      (shape (List I64))
                      (span (List I64)))
       (→ View)
-      (bodied (lambda (folded) (Reduce op span folded)) body args (append shape span) shape))
+      (if (= (product span) 0)
+          (match op
+            ((Sum) (fill 0.0 shape (expr-etype body)))
+            (_ (panic "tensor: an empty reduction has no extremum")))
+          (bodied (lambda (folded) (Reduce op span folded)) body args (append shape span) shape)))
 
     ;; The reduced axes keep size 1, so the result broadcasts back against
     ;; its operand; `squeeze` drops them. A reduction combines trailing
     ;; axes, so the operand is seen with the reduced ones last.
-    (define (reduce (op Reduction) (a View) (axes (List I64))) (→ View)
-      (let* ((kept (filter (lambda (k) (not (member? k axes))) (iota (rank a))))
+    (define (reduce (op Reduction) (a View) (indices (List I64))) (→ View)
+      (let* ((axes (axis-indices indices (rank a)))
+             (kept (filter (lambda (k) (not (member? k axes))) (iota (rank a))))
              (gone (filter (lambda (k) (member? k axes)) (iota (rank a))))
              (sizes (lambda (ks) (map (lambda (k) (list-ref (shape-of a) k)) ks))))
         (reshape (combined op (permute a (append kept gone)) (sizes kept) (sizes gone))
@@ -984,7 +1008,7 @@
     ;; the result can take in, or by a reduction.
     (define (combined (op Reduction) (a View) (kept (List I64)) (span (List I64))) (→ View)
       (let ((etype (etype-of a)))
-        (if (<= (product span) 16)
+        (if (and (> (product span) 0) (<= (product span) 16))
             (mapped (Apply (Fold op) (list (Load 0 etype span)) etype (Nil)) (list a) kept)
             (reduced op (Load 0 etype (Nil)) (list a) kept span))))
 
@@ -997,25 +1021,37 @@
       (reshape (sum a (iota (rank a))) (Nil)))
 
     (define (mean (a View)) (→ View)
-      (/ (sum-all a) (fill (i64->f64 (element-count a)) (Nil) (etype-of a))))
+      (let ((n (element-count a)))
+        (if (= n 0)
+            (match (etype-of a)
+              ;; Store the f32 quiet NaN directly: WGSL rejects a constant 0/0.
+              ((Float) (constant "empty mean" (Nil) (Float) #u8(0 0 192 127)))
+              (_ (panic "tensor: an empty integer mean is undefined")))
+            (/ (sum-all a) (fill (i64->f64 n) (Nil) (etype-of a))))))
 
     ;; ---- Matrices ----
 
-    ;; (..., m, k) by (..., k, c), b's leading axes broadcasting to a's and
+    ;; (..., m, k) by (..., k, c), their leading axes broadcast together and
     ;; the types one: at each (..., m, c), the sum over k of a's row times
     ;; b's column. A product over k of at most 16, into rows of at most
     ;; 16, is a map of tiles, which kernels reading it can take in; a
     ;; larger one is a reduction of the products.
     (define (matmul (a View) (b View)) (→ View)
-      (let* ((sa (shape-of a)) (sb (shape-of b)) (n (length sa)))
-        (unless (and (>= n 2)
-                     (= n (length sb))
-                     (= (list-ref sa (- n 1)) (list-ref sb (- n 2)))
+      (let ((na (- (rank a) 2)) (nb (- (rank b) 2)) (sa (shape-of a)) (sb (shape-of b)))
+        (unless (and (>= na 0)
+                     (>= nb 0)
+                     (= (list-ref sa (+ na 1)) (list-ref sb nb))
                      (same-etype? (etype-of a) (etype-of b)))
           (panic "tensor: matmul needs (..., m, k) and (..., k, c) of one type"))
-        (if (and (<= (list-ref sa (- n 1)) 16) (<= (list-ref sb (- n 1)) 16))
-            (tile-product a b)
-            (summed-product a b))))
+        (let* ((batch (broadcast-shape (take sa na) (take sb nb)))
+               (left (broadcast-to a (append batch (list-drop sa na))))
+               (right (broadcast-to b (append batch (list-drop sb nb))))
+               (k (list-ref sb nb))
+               (c (list-ref sb (+ nb 1))))
+          (cond ((or (= (element-count left) 0) (= c 0))
+                 (fill 0.0 (append batch (list (list-ref sa na) c)) (etype-of a)))
+                ((and (<= k 16) (<= c 16)) (tile-product left right))
+                (else (summed-product left right))))))
 
     ;; At each matrix of the leading axes, a's tile by b's, when the
     ;; product has at most 16 elements; otherwise at each row of a, the
@@ -1034,7 +1070,7 @@
              (tb (list-drop (shape-of b) (- n 2))))
         (if (and (<= (* m (list-ref tb 1)) 16) (or (> k 1) (= m 1)))
             (mapped (product-of (etype-of a) (list-drop sa (- n 2)) tb)
-                    (list a (broadcast-to b (append lead tb)))
+                    (list a b)
                     lead)
             (mapped (product-of (etype-of a) (list (list-ref sa (- n 1))) tb)
                     (list a (broadcast-to (unsqueeze b (- n 2)) (append lead (Cons m tb))))
@@ -1086,34 +1122,35 @@
                              (pitch (contiguous-pitch shape))))))
 
     (define (permute (a View) (order (List I64))) (→ View)
-      (unless (equal-lists? (list-sort (lambda (j k) (< j k)) order) (iota (rank a)))
-        (panic "tensor: permute by an order not of the view's axes"))
-      (let ((x (● a accessor)))
+      (let ((x (● a accessor)) (axes (axis-indices order (rank a))))
+        (unless (= (length axes) (rank a)) (panic "tensor: permute needs every axis"))
         (View-accessor-set a
                            (new Accessor
                              (offset (● x offset))
-                             (shape (map (lambda (k) (list-ref (● x shape) k)) order))
-                             (pitch (map (lambda (k) (list-ref (● x pitch) k)) order))))))
+                             (shape (map (lambda (k) (list-ref (● x shape) k)) axes))
+                             (pitch (map (lambda (k) (list-ref (● x pitch) k)) axes))))))
 
     ;; The last two axes swapped.
     (define (transpose (a View)) (→ View)
       (let ((n (rank a)))
+        (when (< n 2) (panic "tensor: transpose needs at least two axes"))
         (permute a (append (iota (- n 2)) (list (- n 1) (- n 2))))))
 
     ;; `count` elements of `axis` from `start`.
-    (define (narrow (a View) (axis I64) (start I64) (count I64)) (→ View)
-      (let ((x (● a accessor)))
-        (unless (and (>= start 0) (>= count 0) (<= (+ start count) (list-ref (● x shape) axis)))
+    (define (narrow (a View) (k I64) (start I64) (count I64)) (→ View)
+      (let* ((x (● a accessor)) (axis (axis-index k (rank a)))
+             (size (list-ref (● x shape) axis)) (from (if (< start 0) (+ size start) start)))
+        (unless (and (>= from 0) (<= from size) (>= count 0) (<= count (- size from)))
           (panic "tensor: narrow outside its axis"))
         (View-accessor-set a
                            (new Accessor
-                             (offset (+ (● x offset) (* start (list-ref (● x pitch) axis))))
+                             (offset (+ (● x offset) (* from (list-ref (● x pitch) axis))))
                              (shape (map-indexed (lambda (k size) (if (= k axis) count size))
                                                  (● x shape)))
                              (pitch (● x pitch))))))
 
-    (define (squeeze (a View) (axis I64)) (→ View)
-      (let ((x (● a accessor)))
+    (define (squeeze (a View) (k I64)) (→ View)
+      (let ((x (● a accessor)) (axis (axis-index k (rank a))))
         (unless (= (list-ref (● x shape) axis) 1) (panic "tensor: squeeze of an axis not 1"))
         (View-accessor-set a
                            (new Accessor
@@ -1121,8 +1158,8 @@
                              (shape (without (● x shape) axis))
                              (pitch (without (● x pitch) axis))))))
 
-    (define (unsqueeze (a View) (axis I64)) (→ View)
-      (let ((x (● a accessor)))
+    (define (unsqueeze (a View) (k I64)) (→ View)
+      (let ((x (● a accessor)) (axis (axis-index k (+ (rank a) 1))))
         (View-accessor-set a
                            (new Accessor
                              (offset (● x offset))
@@ -1194,6 +1231,7 @@
     ;; packing each element's tile, which kernels reading it can take in;
     ;; any others a concat.
     (define (concat (views (List View)) (axis I64)) (→ View)
+      (when (null? views) (panic "tensor: concat needs at least one view"))
       (if (<= (length views) 6)
           (joined views axis)
           (concat (map (lambda (six) (joined six axis)) (in-sixes views)) axis)))
@@ -1206,21 +1244,23 @@
           ((Nil) (reverse groups))
           (_ (loop (list-drop rest 6) (Cons (take rest 6) groups))))))
 
-    (define (joined (views (List View)) (axis I64)) (→ View)
+    (define (joined (views (List View)) (k I64)) (→ View)
       (let* ((first-view (list-ref views 0))
              (shape (shape-of first-view))
-             (sizes (map (lambda (v) (list-ref (shape-of v) axis)) views)))
+             (axis (axis-index k (rank first-view))))
         (unless (every? (lambda (v)
-                          (and (same-etype? (etype-of v) (etype-of first-view))
+                          (and (= (rank v) (rank first-view))
+                               (same-etype? (etype-of v) (etype-of first-view))
                                (equal-lists? (without (shape-of v) axis) (without shape axis))))
                         views)
           (panic "tensor: concat of views that differ off its axis"))
-        (if (and (= axis (- (length shape) 1)) (<= (fold-left + 0 sizes) 16))
-            (packed views (take shape axis) sizes)
-            (single (Concat axis)
-                    views
-                    (map-indexed (lambda (k size) (if (= k axis) (fold-left + 0 sizes) size)) shape)
-                    (etype-of first-view)))))
+        (let* ((sizes (map (lambda (v) (list-ref (shape-of v) axis)) views))
+               (total (fold-left + 0 sizes)))
+          (if (and (= axis (- (length shape) 1)) (<= total 16))
+              (packed views (take shape axis) sizes)
+              (single (Concat axis) views
+                      (map-indexed (lambda (k size) (if (= k axis) total size)) shape)
+                      (etype-of first-view))))))
 
     ;; Views of `lead` followed by `sizes` along their last axis, packed:
     ;; at each element of `lead`, each view's tile there, in order.

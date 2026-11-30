@@ -1,9 +1,9 @@
-;; A view broadcasts only along its axes of 1: three elements stretched
-;; to five would read past their port, and are refused.
+;; A broadcast stretches singleton axes. Shrinking a nonsingleton axis
+;; used to return a view that silently read just the first row.
 (import
  (snail core base)
  (snail shell tensor))
 
 (define (main) (→ Unit)
-  (broadcast-to (param "x" (list 3) (Float)) (list 2 5))
+  (broadcast-to (param "x" (list 2 3) (Float)) (list 1 3))
   (unit))

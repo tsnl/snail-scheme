@@ -29,6 +29,17 @@ elements. So `narrow`, `transpose`, `permute`, `squeeze`, `unsqueeze` and
 an instance of `Num` and `Fractional`, so `(+ a b)` and `(sqrt v)` build
 nodes, broadcasting as NumPy does.
 
+Axes count from zero. A negative axis counts from the end, so `-1` is
+the last. For rank `r`, the valid range is `-r` through `r - 1`.
+`unsqueeze` and `stack` insert an axis, so their range is `-(r + 1)`
+through `r`. An out-of-range axis raises an error giving the index and
+the valid range. Reductions and permutations reject repeated axes.
+
+`matmul` broadcasts the leading axes of both matrices. It accepts
+`(..., m, k)` and `(..., k, n)` and returns `(..., m, n)` in their shared
+batch shape. A contraction or sum over zero elements gives zero. The mean
+of an empty floating-point tensor is NaN.
+
 - **Leaves**: `param` (a buffer the host writes, by name), `constant`,
   `fill`, `scalar`, `zeros-like`, `ones-like`. A float fill is finite in
   single precision, since WGSL has no literal for an infinity.
@@ -40,8 +51,7 @@ nodes, broadcasting as NumPy does.
   several bodies, one kernel writing a port for each, as fusing also
   makes them. A body is refused where an operation's operands, tile or
   types do not fit it, as a square root of u32s, since lowering trusts
-  what an operation states and WGSL refuses the rest. `power` needs a
-  base above 0, as WGSL's `pow` does.
+  what an operation states and WGSL refuses the rest.
 - **Data movement**: `copy`, `reshape`, `gather`, `scatter-add`, `concat`,
   `stack` and `place`. Row indices are `u32`, read in order whatever
   their shape: a column of a wider view gathers without a copy.
@@ -66,21 +76,25 @@ one back ([graphs and views](../graphics/tensors.md#graphs-and-views)).
 
 ## `(snail shell tensor grad)`
 
-`(grad loss views)` answers the gradient of a scalar with respect to each
-view, as views of new nodes; nothing runs. It walks the nodes the loss
-depends on from last to first, and each kind of node hands each argument
+`(grad loss views)` builds the gradient of a floating-point scalar.
+Each requested view reads its port's accumulated gradient through its
+own accessor. For example, if a scalar parameter occurs three times
+through a broadcast in a sum, its gradient is three. `grad` walks the nodes
+the loss depends on from last to first, and each kind of node hands each argument
 its share of its ports' gradients: a map back through each of its bodies,
 a reduction over its span, a custom node by its own adjoint. A port that
 nothing the loss depends on reads has no gradient, and adds nothing.
 
-A body of one operation, as every elementwise operation, `matmul`, `concat`
-and small reduction builds, hands each argument a node built by that
-operation's rule. A body of several operations, which a library writes with
-`mapped`, is differentiated as one expression: its gradient is one map for
-each argument, which a kernel computes whole; so is a body of one pick, or
-of one pack into a tile of more than one axis. The largest or smallest of
-tied elements shares its gradient among them. The splat trainer writes the
-harmonics' basis so, sixteen numbers a gaussian from its direction
+A matrix product hands back two matrix products. Scalar operations can
+reuse their output, as `sigmoid` does for its derivative `y * (1 - y)`.
+Elementwise minima and maxima split the gradient equally at a tie, and
+`amin` and `amax` divide it among all winners in each reduction slice.
+The derivative of `x^0` with respect to `x` is zero, including at zero.
+For a floating-point exponent of zero, PyTorch 2.15 gives this derivative
+at zero and JAX 0.12.1 gives NaN.
+A compound `mapped` body is differentiated as one expression per argument.
+The splat trainer writes the harmonics' basis so, sixteen numbers a
+gaussian from its direction
 ([gradients and Adam](../graphics/tensors.md#gradients-and-adam)).
 
 A port's shares are gathered once every node reading it has handed one
@@ -103,7 +117,10 @@ of each `Trained` param and of the two moments Adam keeps for it, as
 the step count are params of the program (`moment-names`), which start at
 zeros as every buffer does and which a host may write, as densification
 does. A learning rate is a view, so a schedule is a param the host writes
-each step.
+each step. Each supplied gradient has its parameter's shape. At step `t`,
+the update divides the first moment by `1 - beta1^t` and the second by
+`1 - beta2^t`. Epsilon is added to the square root of the corrected
+second moment.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/adam.sld)
 

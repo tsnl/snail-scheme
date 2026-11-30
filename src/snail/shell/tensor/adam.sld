@@ -12,7 +12,7 @@
 ;; each step. For each param p with gradient g, at step t from 1:
 ;;
 ;;   m := b1 m + (1 - b1) g            v := b2 v + (1 - b2) g^2
-;;   p := p - rate sqrt(1 - b2^t) / (1 - b1^t) m / (sqrt v + epsilon)
+;;   p := p - rate (m / (1 - b1^t)) / (sqrt(v / (1 - b2^t)) + epsilon)
 (define-library (snail shell tensor adam)
   (export
    Adam
@@ -60,16 +60,16 @@
       (→ (List (Pair View View)))
       (let* ((step (param (string-append prefix "/step") (Nil) (Float)))
              (t (+ step (scalar 1.0)))
-             (b1 (● settings beta1))
-             (b2 (● settings beta2))
-             (correction (/ (sqrt (- (scalar 1.0) (power (scalar b2) t)))
-                            (- (scalar 1.0) (power (scalar b1) t)))))
+             (bias1 (- (scalar 1.0) (power (scalar (● settings beta1)) t)))
+             (bias2 (- (scalar 1.0) (power (scalar (● settings beta2)) t))))
         (Cons (new Pair (first step) (second t))
               (concatenate
-               (map (lambda (each) (param-updates prefix settings correction each)) trained)))))
+               (map (lambda (each) (param-updates prefix settings bias1 bias2 each)) trained)))))
 
-    (define (param-updates (prefix String) (settings Adam) (correction View) (each Trained))
+    (define (param-updates (prefix String) (settings Adam) (bias1 View) (bias2 View) (each Trained))
       (→ (List (Pair View View)))
+      (unless (equal-lists? (shape-of (● each grad)) (shape-of (● each param)))
+        (panic "adam: the gradient must have its parameter's shape"))
       (let* ((p (● each param))
              (g (● each grad))
              (names (moment-names prefix p))
@@ -79,8 +79,8 @@
              (b2 (● settings beta2))
              (m2 (+ (* (scalar b1) m) (* (scalar (- 1.0 b1)) g)))
              (v2 (+ (* (scalar b2) v) (* (scalar (- 1.0 b2)) (square g))))
-             (step
-              (/ (* (* (● each rate) correction) m2) (+ (sqrt v2) (scalar (● settings epsilon))))))
+             (step (/ (* (broadcast-to (● each rate) (shape-of p)) (/ m2 bias1))
+                      (+ (sqrt (/ v2 bias2)) (scalar (● settings epsilon))))))
         (list (new Pair (first m) (second m2))
               (new Pair (first v) (second v2))
               (new Pair (first p) (second (- p step))))))

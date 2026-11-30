@@ -596,7 +596,9 @@
           ((Prefix-Sum) (scan-steps gpu b n))
           ((Compact) (generated gpu b n (compact-code n) (tiles (element-count (arg 0)) 256)))
           ((Custom-Kind c) (custom-steps gpu b n c))
-          (_ (generated gpu b n (thread-code n) (tiles (threads n) 256))))))
+          (_ (if (every? (lambda (p) (member? 0 (● p shape))) (● n ports))
+                 b
+                 (generated gpu b n (thread-code n) (tiles (threads n) 256)))))))
 
     ;; The threads a node's own kernel runs: one an element of its port,
     ;; but a map's one an element of its leading axes, each computing a
@@ -760,7 +762,8 @@
     (define (sink-built (gpu Gpu) (state (Pair Build (List Sink))) (view View))
       (→ (Pair Build (List Sink)))
       (let* ((b (● state first))
-             (size (max 4 (* 4 (element-count view))))
+             (bytes (* 4 (element-count view)))
+             (size (max 4 bytes))
              (direct (and (whole-buffer? view)
                           (not (fill? view))
                           (pooled? (● view node kind))
@@ -777,7 +780,7 @@
                                                 (usage (list (Map-Read) (Copy-Dst)))))))
         (new Pair
           (first (made-buffer (● made first) "readback" readback size))
-          (second (Cons (new Sink (buffer (● made second)) (readback readback) (size size))
+          (second (Cons (new Sink (buffer (● made second)) (readback readback) (size bytes))
                         (● state second))))))
 
     ;; A view of a param written by this step needs its old contents. Make
@@ -934,15 +937,13 @@
 
     ;; Sink `k`'s bytes as the last run left them.
     (define (read-sink (gpu Gpu) (program Program) (k I64)) (→ Bytes)
-      (let ((sink (list-ref (● program sinks) k)) (encoder ((● gpu create-command-encoder))))
-        ((● gpu copy-buffer-to-buffer) encoder
-         (● sink buffer)
-         0
-         (● sink readback)
-         0
-         (i64->i32 (● sink size)))
-        ((● gpu submit) (list ((● gpu finish) encoder)))
-        ((● gpu read-buffer) (● sink readback) 0 (i64->i32 (● sink size)))))
+      (let* ((sink (list-ref (● program sinks) k)) (size (i64->i32 (● sink size))))
+        (if (= size 0)
+            #u8()
+            (let ((encoder ((● gpu create-command-encoder))))
+              ((● gpu copy-buffer-to-buffer) encoder (● sink buffer) 0 (● sink readback) 0 size)
+              ((● gpu submit) (list ((● gpu finish) encoder)))
+              ((● gpu read-buffer) (● sink readback) 0 size)))))
 
     ;; A param's bytes, through a buffer made for the reading.
     (define (read-param (gpu Gpu) (program Program) (name String)) (→ Bytes)
@@ -1152,9 +1153,28 @@
                      "  if (i < arrayLength(&out)) { out[i] = 0u; }\n"
                      "}\n"))
 
+    ;; WGSL's pow has a positive-base domain. At zero the exponent
+    ;; determines the limit; at a negative base an integral exponent's
+    ;; parity determines the sign. In particular x^0 is one even at zero.
+    (define power-wgsl
+      (→ String)
+      (string-append "fn tensor_pow(x: f32, y: f32) -> f32 {\n"
+                     "  if (y == 0.0 || x == 1.0) { return 1.0; }\n"
+                     "  if (x > 0.0) { return pow(x, y); }\n"
+                     "  let odd = abs(y) % 2.0 == 1.0;\n"
+                     "  if (x == 0.0) {\n"
+                     "    let bits = select(0u, 0x7f800000u, y < 0.0);\n"
+                     "    return bitcast<f32>(bits | select(0u, bitcast<u32>(x), odd));\n"
+                     "  }\n"
+                     "  if (trunc(y) != y) { return bitcast<f32>(bitcast<u32>(x) | 0x7fc00000u); }\n"
+                     "  let v = pow(abs(x), y);\n"
+                     "  return select(v, -v, odd);\n"
+                     "}\n"))
+
     ;; A node's buffer arguments, read only, then its ports.
     (define (declared (n Node)) (→ String)
       (string-append
+       (if (bodied? n) power-wgsl "")
        (string-join (map (lambda (pair)
                            (storage (● pair first)
                                     (string-append "a" (show (● pair first)))
@@ -1405,7 +1425,11 @@
       (→ (Pair Lets (List String)))
       (let ((tested (named element (list-ref operands 0) lets))
             (value (list-ref operands 1)))
-        (if (one-name? (● tested second))
+        ;; A guard writes one result per element of its true branch. A
+        ;; scalar chosen against a tile of zeros must broadcast as a select.
+        (if (and (equal-lists? (expr-tile value) tile)
+                 (not (null? (● tested second)))
+                 (one-name? (● tested second)))
             (let ((key (string-append (list-ref (● tested second) 0) " ? " (expr-text value))))
               (match (table-ref (● tested first choices) key)
                 ((Some names) (new Pair (first (● tested first)) (second names)))
@@ -1456,9 +1480,8 @@
                                                              (literal etype 0.0) ";\n"))
                                             results))
                                       "  if ("
-                                      (list-ref (● tested second) 0)
-                                      " != "
-                                      (literal (expr-etype condition) 0.0)
+                                      (unequal-text (list-ref (● tested second) 0)
+                                                    (literal (expr-etype condition) 0.0))
                                       ") {\n"
                                       (string-concatenate (reverse (● inner first statements)))
                                       (string-concatenate
@@ -1556,6 +1579,11 @@
                       (choices (● lets choices))))
              (second name))))))
 
+    ;; A NaN differs from every float, including itself. Some devices
+    ;; implement floating-point != as an ordered comparison.
+    (define (unequal-text (a String) (b String)) (→ String)
+      (string-append "!(" a " == " b ")"))
+
     ;; An operation on its operands' text, of type `from-etype`, answering
     ;; `to-etype`. A shift takes its amount's low five bits, as WGSL does
     ;; at run time; WGSL refuses a constant amount of 32 or more.
@@ -1567,11 +1595,13 @@
              (to (etype-wgsl to-etype))
              (infix (lambda (symbol) (string-append "(" a " " symbol " " b ")")))
              (call (lambda (name) (string-append name "(" a ")")))
-             (truth (lambda (symbol)
-                      (string-append "select(" to "(0), " to "(1), " a " " symbol " " b ")"))))
+             (truth (lambda (test) (string-append "select(" to "(0), " to "(1), " test ")"))))
         (match op
           ((Neg) (string-append "(" from "(0) - " a ")"))
           ((Exp) (call "exp"))
+          ((Sigmoid)
+           (let ((z (string-append "exp(-abs(" a "))")))
+             (string-append "(select(1.0f, " z ", " a " < 0.0f) / (1.0f + " z "))")))
           ((Log) (call "log"))
           ((Sqrt) (call "sqrt"))
           ((Sin) (call "sin"))
@@ -1584,22 +1614,23 @@
           ((Sub) (infix "-"))
           ((Mul) (infix "*"))
           ((Div) (infix "/"))
-          ((Pow) (string-append "pow(" a ", " b ")"))
+          ((Pow) (string-append "tensor_pow(" a ", " b ")"))
           ((Max) (string-append "max(" a ", " b ")"))
           ((Min) (string-append "min(" a ", " b ")"))
-          ((Less) (truth "<"))
-          ((Less-Equal) (truth "<="))
-          ((Greater) (truth ">"))
-          ((Greater-Equal) (truth ">="))
-          ((Equal) (truth "=="))
-          ((Not-Equal) (truth "!="))
+          ((Less) (truth (infix "<")))
+          ((Less-Equal) (truth (infix "<=")))
+          ((Greater) (truth (infix ">")))
+          ((Greater-Equal) (truth (infix ">=")))
+          ((Equal) (truth (infix "==")))
+          ((Not-Equal) (truth (unequal-text a b)))
           ((Bit-And) (infix "&"))
           ((Bit-Or) (infix "|"))
           ((Bit-Xor) (infix "^"))
           ((Shift-Left) (string-append "(" a " << (u32(" b ") & 31u))"))
           ((Shift-Right) (string-append "(" a " >> (u32(" b ") & 31u))"))
           ((Select)
-           (string-append "select(" (list-ref operands 2) ", " b ", " a " != " from "(0))"))
+           (string-append "select(" (list-ref operands 2) ", " b ", "
+                          (unequal-text a (string-append from "(0)")) ")"))
           ((Convert _) (string-append to "(" a ")"))
           ((Bitcast _) (string-append "bitcast<" to ">(" a ")"))
           (_ (panic "tensor lower: a tile's own operation applied to each element")))))

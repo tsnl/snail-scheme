@@ -76,7 +76,7 @@
       (let ((arg (lambda (k) (list-ref (● n args) k)))
             (out (● (car-of (● n ports)) etype)))
         (match (● n kind)
-          ((Param name) (list (input-of inputs name)))
+          ((Param name) (list (input-of inputs name (car-of (● n ports)))))
           ((Constant _ data) (list (bytes->values data out)))
           ((Fill value) (list (dense-of n default-port (lambda (_) (rounded out value)))))
           ((Map bodies)
@@ -108,9 +108,12 @@
           ((Custom-Kind c)
            (panic (string-append "eval: custom node " (● c name) " has no CPU form"))))))
 
-    (define (input-of (inputs (Table (Array F64))) (name String)) (→ (Array F64))
+    (define (input-of (inputs (Table (Array F64))) (name String) (port Port)) (→ (Array F64))
       (match (table-ref inputs name)
-        ((Some values) values)
+        ((Some values)
+         (unless (= (array-length values) (product (● port shape)))
+           (panic (string-append "eval: wrong number of elements for param " name)))
+         (array-map (lambda (x) (rounded (● port etype) x)) values))
         ((None) (panic (string-append "eval: no input for param " name)))))
 
     (define (car-of (items (List T))) (→ T) (∀ (T))
@@ -135,22 +138,18 @@
       (let ((values (map (lambda (j)
                            (car-of (body-at body ports args (append index (unflatten j span)))))
                          (iota (product span)))))
-        (rounded (expr-etype body)
-                 (match op
-                   ((Sum) (fold-left + 0.0 values))
-                   ((Largest) (fold-left max (car-of values) values))
-                   ((Smallest) (fold-left min (car-of values) values))))))
+        (folded op (expr-etype body) values)))
 
     ;; Row `index[0]` gathers every source row whose index names it.
     (define (scattered (ports (Table (Array F64))) (source View) (indices View) (index (List I64)))
       (→ F64)
-      (rounded (etype-of source)
-               (fold-left (lambda (sum i)
-                            (if (= (f64->i64 (element ports indices (list i))) (car-of index))
-                                (+ sum (element ports source (Cons i (cdr-of index))))
-                                sum))
-                          0.0
-                          (iota (car-of (shape-of source))))))
+      (fold-left (lambda (sum i)
+                   (if (= (f64->i64 (element ports indices (list i))) (car-of index))
+                       (rounded (etype-of source)
+                                (+ sum (element ports source (Cons i (cdr-of index)))))
+                       sum))
+                 0.0
+                 (iota (car-of (shape-of source)))))
 
     ;; The argument whose span of `axis` holds the index, at the index
     ;; within its span.
@@ -332,6 +331,9 @@
                  (match op
                    ((Neg) (negate a))
                    ((Exp) (exp a))
+                   ((Sigmoid)
+                    (let ((z (exp (negate (abs a)))))
+                      (/ (if (< a 0.0) z 1.0) (+ 1.0 z))))
                    ((Log) (log a))
                    ((Sqrt) (sqrt a))
                    ((Sin) (sin a))
@@ -344,7 +346,7 @@
                    ((Sub) (- a b))
                    ((Mul) (* a b))
                    ((Div) (divided float a b))
-                   ((Pow) (powered a b))
+                   ((Pow) (expt a b))
                    ((Max) (max a b))
                    ((Min) (min a b))
                    ((Less) (truth (< a b)))
@@ -364,11 +366,6 @@
                    (_ (panic "eval: a tile's own operation applied to each element"))))))
 
     (define (truth (value Bool)) (→ F64) (if value 1.0 0.0))
-
-    ;; A power as WGSL's, which is exp2(b log2(a)): NaN for a base below 0,
-    ;; and for 0 to the 0.
-    (define (powered (a F64) (b F64)) (→ F64)
-      (if (or (< a 0.0) (and (= a 0.0) (= b 0.0))) (/ 0.0 0.0) (expt a b)))
 
     ;; A shift's amount as WGSL takes it: its low five bits.
     (define (shift-amount (b F64)) (→ I64) (i64-and (f64->i64 b) 31))
