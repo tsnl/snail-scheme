@@ -33,6 +33,7 @@
 
     (define (grad (loss View) (wrt (List View))) (→ (List View))
       (unless (null? (shape-of loss)) (panic "grad: the loss must be a scalar"))
+      (unless (same-etype? (etype-of loss) (Float)) (panic "grad: the loss must be floating point"))
       (let ((shares (fold-left backward
                                (accumulate (empty-table) loss (ones-like loss))
                                (reverse (toposort (list loss))))))
@@ -322,25 +323,43 @@
     ;; port, or None where an argument has none.
 
     (define (adjoints (n Node) (outs (List (Option View)))) (→ (List (Option View)))
-      (match (● n kind)
-        ((Custom-Kind c) ((● c adjoint) (● n args) outs))
-        ((Sort _) (map (lambda (_) (None)) (● n args)))
-        ((Map bodies) (map-node-adjoints n bodies outs))
-        (_ (single-port-adjoints n (first-gradient outs)))))
-
-    ;; A node of one port, `out`, whose gradient is g.
-    (define (single-port-adjoints (n Node) (g View)) (→ (List (Option View)))
-      (let ((args (● n args)) (y (node-view n default-port)))
+      (let ((args (● n args)) (g (lambda () (first-gradient outs))))
         (match (● n kind)
-          ((Reduce op span body) (reduce-adjoints op span body args y g))
+          ((Param _) (Nil))
+          ((Constant _ _) (Nil))
+          ((Fill _) (Nil))
+          ((Sort _) (map (lambda (_) (None)) args))
+          ((Compact) (list (None) (None)))
+          ((Prefix-Sum) (list (None)))
+          ((Custom-Kind c) (custom-adjoints c args outs))
+          ((Map bodies) (map-node-adjoints n bodies outs))
+          ((Reduce op span body) (reduce-adjoints op span body args (node-view n default-port) (g)))
           ((Place accessor)
-           (list (Some (View-accessor-set (if (identity? g) g (copy g)) accessor))))
+           (let ((v (g))) (list (Some (View-accessor-set (if (identity? v) v (copy v)) accessor)))))
           ((Gather)
-           (list (Some (scatter-add g (list-ref args 1) (list-ref (shape-of (list-ref args 0)) 0)))
-                 (None)))
-          ((Scatter-Add _) (list (Some (gather g (list-ref args 1))) (None)))
-          ((Concat axis) (concat-adjoints args axis g))
-          (_ (map (lambda (_) (None)) args)))))
+           (list
+            (Some (scatter-add (g) (list-ref args 1) (list-ref (shape-of (list-ref args 0)) 0)))
+            (None)))
+          ((Scatter-Add _) (list (Some (gather (g) (list-ref args 1))) (None)))
+          ((Concat axis) (concat-adjoints args axis (g))))))
+
+    ;; A custom rule must account for each argument, including the ones
+    ;; it marks discrete. Dropping a share here would silently produce zero.
+    (define (custom-adjoints (c Custom) (args (List View)) (outs (List (Option View))))
+      (→ (List (Option View)))
+      (let ((shares ((● c adjoint) args outs)))
+        (unless (= (length shares) (length args))
+          (panic (string-append "grad: wrong number of argument gradients from " (● c name))))
+        (for-each (lambda (pair)
+                    (match (● pair second)
+                      ((None) (unit))
+                      ((Some g)
+                       (unless (and (equal-lists? (shape-of g) (shape-of (● pair first)))
+                                    (same-etype? (etype-of g) (etype-of (● pair first))))
+                         (panic
+                          (string-append "grad: wrong gradient shape or type from " (● c name)))))))
+                  (zip args shares))
+        shares))
 
     ;; Each argument's span of the joined axis.
     (define (concat-adjoints (args (List View)) (axis I64) (g View)) (→ (List (Option View)))
@@ -358,8 +377,8 @@
         (_ (panic "grad: a node with no port gradient"))))
 
     ;; A reduction's gradient reaches each element of its span: all of g
-    ;; for a sum, and for the largest or smallest, g where the element is
-    ;; the one chosen. It goes on back through the body, as a map's does.
+    ;; for a sum, or an equal share for each extremum. It goes on back
+    ;; through the body, as a map's does.
     (define (reduce-adjoints (op Reduction)
                              (span (List I64))
                              (body Expr)
@@ -369,10 +388,16 @@
       (→ (List (Option View)))
       (let* ((shape (append (shape-of y) span))
              (value (expr-view body args shape))
-             (share (match op
-                      ((Sum) (spread g shape))
-                      (_ (* (spread g shape) (equal value (spread y shape)))))))
+             (share (reduction-share op value y g shape)))
         (map-adjoints body args value share)))
+
+    (define (reduction-share (op Reduction) (a View) (y View) (g View) (shape (List I64))) (→ View)
+      (let ((upstream (spread g shape)))
+        (match op
+          ((Sum) upstream)
+          (_ (let ((winners (equal a (spread y shape)))
+                   (axes (list-drop (iota (length shape)) (rank y))))
+               (* winners (/ upstream (sum winners axes))))))))
 
     ;; `v` at each element of the trailing axes of `shape` it lacks.
     (define (spread (v View) (shape (List I64))) (→ View)
@@ -390,8 +415,9 @@
       (fold-left (lambda (sums p)
                    (match (list-ref outs p)
                      ((Some g)
-                      (map (lambda (pair) (added (● pair first) (● pair second)))
-                           (zip sums (body-adjoints n (list-ref bodies p) (map-port-name p) g))))
+                      (let ((y (node-view n (map-port-name p))))
+                        (map (lambda (pair) (added (● pair first) (● pair second)))
+                             (zip sums (map-adjoints (list-ref bodies p) (● n args) y g)))))
                      ((None) sums)))
                  (map (lambda (_) (None)) (● n args))
                  (iota (length bodies))))
@@ -404,23 +430,21 @@
            ((None) a)))
         ((None) b)))
 
-    ;; One port's share for each argument: a body of one operation back
-    ;; through that operation's rule, over the arguments' views; a body of
-    ;; several operations as one expression (`expression-adjoints`).
-    (define (body-adjoints (n Node) (body Expr) (port String) (g View)) (→ (List (Option View)))
-      (let ((y (node-view n port)))
-        (if (one-operation? body)
-            (map-adjoints body (● n args) y g)
-            (expression-adjoints body
-                                 (● n args)
-                                 (take (shape-of y) (- (rank y) (length (expr-tile body))))
-                                 g))))
-
-    ;; Whether a body is one operation of loads and constants, such as a
-    ;; fill's tile of literals.
-    (define (one-operation? (body Expr)) (→ Bool)
+    ;; The rules on views can reuse a scalar operation's output and turn
+    ;; a matrix product into two matmuls. Elementwise tile broadcasting,
+    ;; picks, and the rules shared with compound bodies use expressions.
+    (define (view-rule? (body Expr)) (→ Bool)
       (match body
-        ((Apply _ operands _ _) (every? (lambda (o) (not (computed? o))) operands))
+        ((Apply op operands _ tile)
+         (and (every? (lambda (o) (not (computed? o))) operands)
+              (match op
+                ((Product) #t)
+                ((Pack) (= (length tile) 1))
+                ((Pick _) #f)
+                ((Max) #f)
+                ((Min) #f)
+                ((Pow) #f)
+                (_ (null? tile)))))
         (_ #t)))
 
     ;; Whether an expression is an operation of something loaded.
@@ -445,9 +469,11 @@
     ;; the expression's tile.
 
     (define (map-adjoints (body Expr) (args (List View)) (y View) (g View)) (→ (List (Option View)))
-      (let* ((lead (take (shape-of y) (- (rank y) (length (expr-tile body)))))
-             (shares (expr-adjoints body y g args lead (empty-table))))
-        (map (lambda (k) (table-ref shares (show k))) (iota (length args)))))
+      (let ((lead (take (shape-of g) (- (rank g) (length (expr-tile body))))))
+        (if (view-rule? body)
+            (let ((shares (expr-adjoints body y g args lead (empty-table))))
+              (map (lambda (k) (table-ref shares (show k))) (iota (length args))))
+            (expression-adjoints body args lead g))))
 
     (define (expr-adjoints (e Expr)
                            (value View)
@@ -465,20 +491,22 @@
                       ((None) g))))
         ((Literal _ _) shares)
         ((Apply op operands _ _)
-         (let ((values (map (lambda (o) (expr-view o args lead)) operands)))
-           (fold-left (lambda (shares pair)
-                        (match (● pair second)
-                          ((Some share)
-                           (expr-adjoints (list-ref operands (● pair first))
-                                          (list-ref values (● pair first))
-                                          share
-                                          args
-                                          lead
-                                          shares))
-                          ((None) shares)))
-                      shares
-                      (zip (iota (length operands))
-                           (operation-adjoints op operands values value g)))))))
+         (if (not (any? loads? operands))
+             shares
+             (let ((values (map (lambda (o) (expr-view o args lead)) operands)))
+               (fold-left (lambda (shares pair)
+                            (match (● pair second)
+                              ((Some share)
+                               (expr-adjoints (list-ref operands (● pair first))
+                                              (list-ref values (● pair first))
+                                              share
+                                              args
+                                              lead
+                                              shares))
+                              ((None) shares)))
+                          shares
+                          (zip (iota (length operands))
+                               (operation-adjoints op operands values value g))))))))
 
     ;; What an expression of a map's body computes, as a view of `lead`
     ;; followed by its tile: an argument itself for a load.
@@ -506,13 +534,10 @@
       (→ (List (Option View)))
       (match op
         ((Pack) (pack-adjoints operands g))
-        ((Pick _) (panic "grad: a pick in a body not yet fused"))
         ((Product) (product-adjoints (list-ref values 0) (list-ref values 1) g))
         ((Fold combining)
          (let ((a (list-ref values 0)))
-           (list (Some (match combining
-                         ((Sum) (spread g (shape-of a)))
-                         (_ (* (spread g (shape-of a)) (equal a (spread y (shape-of a))))))))))
+           (list (Some (reduction-share combining a y g (shape-of a))))))
         (_ (op-adjoints op values y g))))
 
     ;; Each operand's elements of g, in order along its tile's one axis. A
@@ -555,6 +580,7 @@
         (match op
           ((Neg) (list (Some (negate g))))
           ((Exp) (list (Some (* g y))))
+          ((Sigmoid) (list (Some (* g (* y (- (ones-like y) y))))))
           ((Log) (list (Some (/ g a))))
           ((Sqrt) (list (Some (/ g (* two y)))))
           ((Sin) (list (Some (* g (cos a)))))
@@ -564,9 +590,6 @@
           ((Sub) (list (Some g) (Some (negate g))))
           ((Mul) (list (Some (* g b)) (Some (* g a))))
           ((Div) (list (Some (/ g b)) (Some (negate (/ (* g y) b)))))
-          ((Pow) (list (Some (/ (* g (* b y)) a)) (Some (* g (* (log a) y)))))
-          ((Max) (list (Some (* g (greater-equal a b))) (Some (* g (less a b)))))
-          ((Min) (list (Some (* g (less-equal a b))) (Some (* g (greater a b)))))
           ((Select)
            (let ((zero (zeros-like g)))
              (list (None) (Some (where a g zero)) (Some (where a zero g)))))
@@ -574,7 +597,29 @@
            (list (match (etype-of a)
                    ((Float) (Some g))
                    (_ (None)))))
-          (_ (map (lambda (_) (None)) args)))))
+          (_ (flat-shares op args)))))
+
+    ;; Only explicitly discrete or locally constant operations stop the
+    ;; gradient. A missing rule for a new operation must be observable.
+    (define (flat-shares (op Op) (operands (List T))) (→ (List (Option T))) (∀ (T))
+      (let ((none (map (lambda (_) (None)) operands)))
+        (match op
+          ((Floor) none)
+          ((Sign) none)
+          ((Less) none)
+          ((Less-Equal) none)
+          ((Greater) none)
+          ((Greater-Equal) none)
+          ((Equal) none)
+          ((Not-Equal) none)
+          ((Bit-And) none)
+          ((Bit-Or) none)
+          ((Bit-Xor) none)
+          ((Shift-Left) none)
+          ((Shift-Right) none)
+          ((Bitcast _) none)
+          ((Halves) none)
+          (_ (panic (string-append "grad: missing rule for " (op-text op)))))))
 
     ;; ---- Bodies of several operations ----
 
@@ -605,6 +650,7 @@
       (match e
         ((Load k _ _) (share-added shares (show k) g))
         ((Literal _ _) shares)
+        ((Apply _ (Nil) _ _) shares)
         ((Apply (Pick indices) (Cons (Load k _ _) (Nil)) _ _)
          (fold-left (lambda (shares pair)
                       (share-added shares
@@ -727,6 +773,7 @@
         (match op
           ((Neg) (fit (list (minus g))))
           ((Exp) (fit (list (times g y))))
+          ((Sigmoid) (fit (list (times g (times y (both (Sub) (Literal 1.0 (expr-etype y)) y))))))
           ((Log) (fit (list (over g a))))
           ((Sqrt) (fit (list (over g (times (Literal 2.0 (expr-etype y)) y)))))
           ((Sin) (fit (list (times g (of (Cos) a)))))
@@ -736,9 +783,18 @@
           ((Sub) (fit (list g (minus g))))
           ((Mul) (fit (list (times g b) (times g a))))
           ((Div) (fit (list (over g b) (minus (over (times g y) b)))))
-          ((Pow) (fit (list (over (times g (times b y)) a) (times g (times (of (Log) a) y)))))
-          ((Max) (fit (list (times g (both (Greater-Equal) a b)) (times g (both (Less) a b)))))
-          ((Min) (fit (list (times g (both (Less-Equal) a b)) (times g (both (Greater) a b)))))
+          ((Pow)
+           (let* ((zero (Literal 0.0 (expr-etype y)))
+                  (one (Literal 1.0 (expr-etype y)))
+                  (da (times b (both (Pow) a (both (Sub) b one))))
+                  (db (times (of (Log) a) y)))
+             (fit (list (times g (operation (Select) (list (both (Equal) b zero) zero da)))
+                        (times g (operation (Select)
+                                            (list (times (both (Equal) a zero)
+                                                         (both (Greater-Equal) b zero))
+                                                  zero db)))))))
+          ((Max) (fit (extremum-shares (Greater) a b g)))
+          ((Min) (fit (extremum-shares (Less) a b g)))
           ((Select)
            (let ((zero (Literal 0.0 (expr-etype g))) (condition a))
              (list (None)
@@ -753,11 +809,38 @@
           ((Pack) (pack-shares operands g))
           ((Pick indices) (list (Some (scattered g indices a))))
           ((Fold combining) (list (Some (folded-share combining a y g))))
-          ((Product) (panic "grad: a matrix product in a body of several operations"))
-          (_ (map (lambda (_) (None)) operands)))))
+          ((Product) (product-shares a b g))
+          (_ (flat-shares op operands)))))
 
     (define (fitted-shares (operands (List Expr)) (shares (List Expr))) (→ (List (Option Expr)))
       (map (lambda (pair) (Some (fitted (● pair second) (● pair first)))) (zip operands shares)))
+
+    (define (extremum-shares (wins Op) (a Expr) (b Expr) (g Expr)) (→ (List Expr))
+      (let* ((half (Literal 0.5 (expr-etype g)))
+             (tie (operation (Equal) (list a b)))
+             (share (lambda (x y)
+                      (operation (Mul) (list g (operation (Select)
+                                                          (list tie
+                                                                half
+                                                                (operation wins (list x y)))))))))
+        (list (share a b) (share b a))))
+
+    ;; Within a compound body the same two matrix products use picks to
+    ;; transpose tiles. A row of k is a 1 by k matrix for the outer product.
+    (define (product-shares (a Expr) (b Expr) (g Expr)) (→ (List (Option Expr)))
+      (let* ((ta (expr-tile a))
+             (tb (expr-tile b))
+             (m (if (= (length ta) 1) 1 (list-ref ta 0)))
+             (k (list-ref tb 0))
+             (c (list-ref tb 1))
+             (matrix-g (if (= (length ta) 1) (Apply (Pack) (list g) (expr-etype g) (list 1 c)) g)))
+        (list (Some (Apply (Product) (list g (transposed-tile b k c)) (expr-etype a) ta))
+              (Some (Apply (Product) (list (transposed-tile a m k) matrix-g) (expr-etype b) tb)))))
+
+    (define (transposed-tile (e Expr) (rows I64) (cols I64)) (→ Expr)
+      (let ((places (map (lambda (i) (+ (* (remainder i rows) cols) (quotient i rows)))
+                         (iota (* rows cols)))))
+        (Apply (Pick places) (list e) (expr-etype e) (list cols rows))))
 
     ;; A share as wide as its operand: a value's share of a tile, summed.
     (define (fitted (share Expr) (o Expr)) (→ Expr)
@@ -807,6 +890,8 @@
                              (expr-tile a)))))
         (match combining
           ((Sum) (spread g))
-          (_ (operation (Mul) (list (spread g) (operation (Equal) (list a (spread y)))))))))
+          (_ (let* ((winners (operation (Equal) (list a (spread y))))
+                    (count (Apply (Fold (Sum)) (list winners) (expr-etype a) (Nil))))
+               (operation (Mul) (list winners (operation (Div) (list g count)))))))))
 
     ))
