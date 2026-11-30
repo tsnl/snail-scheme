@@ -44,7 +44,7 @@
    string-compare
    string->utf8
    trusted-utf8->string
-   array-length array-ref array-append subarray make-array array-set array-generate
+   array-length array-ref array-append subarray make-array array-set
    empty-array array-set! array-copy array-copy!)
   (import
    (snail core forms))
@@ -221,7 +221,6 @@
     (primitive subarray (∀ (A) (Fn (Array A) I64 I64 → (Array A))))
     (primitive make-array (∀ (A) (Fn I64 A → (Array A))))
     (primitive array-set (∀ (A) (Fn (Array A) I64 A → (Array A))))
-    (primitive array-generate (∀ (A) (Fn I64 (Fn I64 → A) → (Array A))))
 
     (primitive array-set! (∀ (A) (Fn (Array A) I64 A → Unit)))
     (primitive array-copy (∀ (A) (Fn (Array A) → (Array A))))

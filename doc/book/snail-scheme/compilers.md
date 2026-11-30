@@ -225,11 +225,11 @@ nothing can resume saves no frame, and a resumption that is never called
 is reclaimed like any other value.
 
 A prompt counts its `with-prompt`s that are running, so `suspend` panics
-when there is none to catch it. Three places are the backend's own code
-and cannot be left as a frame: the loop that generates an array, which
-lets through only a yield nothing resumes; a top-level value, which keeps
-nothing of a call that yielded; and a host entry, which a yield may not
-leave.
+when there is none to catch it. Two places are the backend's own code
+and cannot be left as a frame: a top-level value, which keeps nothing of a
+call that yielded, and a host entry, which a yield may not leave. No
+primitive calls a function it is given, so every loop is the language's
+own and can be left and resumed.
 
 This is ordinary calls and explicit frames, not stack switching: any
 WasmGC engine executes the same linked code, and no JavaScript continuation
