@@ -42,7 +42,7 @@
                                                                                                       file
                                                                                                       second))))))))))
                                       files))))
-    (match (find (lambda (file) (string=? (● file first) "nested/data.bin")) (client-files))
+    (match (find (lambda (file) (= (● file first) "nested/data.bin")) (client-files))
       ((Some file) (write-line out
                                (string-join (map (lambda (byte) (repr (u8->i32 byte)))
                                                  (array->list

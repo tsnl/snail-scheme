@@ -195,7 +195,7 @@
                                (fold-left (lambda (v sign) (let ((d (distance p (● sign position))))
                                                              (if (and (< d (● v first))
                                                                       (not
-                                                                       (string=? (● sign name) "")))
+                                                                       (= (● sign name) "")))
                                                                  (Pair d (● sign name))
                                                                  v)))
                                           best (● s signs)))

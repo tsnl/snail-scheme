@@ -15,14 +15,14 @@
 ;; What the project's build directory holds, hidden names included.
 (define (inventory (c Context) (project String)) (→ (List String))
   (match (list-directory (● c fs) (string-append project "/build"))
-    ((Ok names) (list-sort string<? names))
+    ((Ok names) (list-sort < names))
     ((Err why) (panic (string-append "no build directory: " (file-error-message why))))))
 
 (define (link-target (c Context) (path String)) (→ String)
   (first-line (● (succeeded (command c "readlink" (list path) "/" "") "readlink") stdout)))
 
 (define (same-names? (a (List String)) (b (List String))) (→ Bool)
-  (string=? (string-join (list-sort string<? a) "\n") (string-join (list-sort string<? b) "\n")))
+  (= (string-join (list-sort < a) "\n") (string-join (list-sort < b) "\n")))
 
 ;; The checker's solver finds a class with no instance; that error reaches
 ;; the user through a build as a type error does.
@@ -55,7 +55,7 @@
          "    (library-syntax (list \"generated\" \"flag\") (list \"value\") (list (list \"snail\" \"core\" \"base\"))\n"
          "      (list (form \"define\" (list (form \"value\" (Nil))\n"
          "        (form \"→\" (list (Symbol-Syntax \"String\")))\n"
-         "          (if (string=? (read-file fs \"" project "/flag.txt\") \"valid\")\n"
+         "          (if (= (read-file fs \"" project "/flag.txt\") \"valid\")\n"
          "            (String-Syntax \"ok\") (Symbol-Syntax \"unknown-generated-name\"))))))))"))
   (succeeded (build c project) "the producer's build")
   (let ((published (link-target c (string-append project "/build/main"))))

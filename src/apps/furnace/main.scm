@@ -92,7 +92,7 @@
 
 (define (element (d Dom) (parent Node) (tag String) (text String)) (→ Node)
   (let ((node ((● d create-element) tag)))
-    (unless (string=? text "") ((● d set-text) node text))
+    (unless (= text "") ((● d set-text) node text))
     ((● d insert-node) parent node (None))
     node))
 (define (selector (d Dom) (parent Node) (title String) (choices (List String))) (→ Node)
@@ -189,7 +189,7 @@
   (→ Unit)
   (let* ((material ((● d string-property) (● p material) "value"))
          (rough (number-choice d (● p roughness))) (samples (number-choice d (● p samples)))
-         (metal (if (string=? material "White metal") 1.0 0.0)))
+         (metal (if (= material "White metal") 1.0 0.0)))
     ((● d set-flag-property) (● p button) "disabled" #t)
     ((● d set-text) (● p status) "Rendering the furnace…")
     (let ((sphere (probe r model metal (/ (i64->f64 rough) 100.0))))

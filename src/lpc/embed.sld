@@ -30,10 +30,10 @@
                               (append (map lookup-clause entries)
                                       (list (form "else" (list fallback)))))))))
 
-    ;; `((string=? key "K") VALUE)`.
+    ;; `((= key "K") VALUE)`.
     (define (lookup-clause (entry (Pair String Syntax))) (→ Syntax)
       (List-Syntax
-       (list (form "string=?" (list (Symbol-Syntax "key") (String-Syntax (● entry first))))
+       (list (form "=" (list (Symbol-Syntax "key") (String-Syntax (● entry first))))
              (● entry second))))
 
     ;; ---- Images ----

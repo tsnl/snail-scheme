@@ -427,7 +427,7 @@
       (match (Pair garment build)
         ((Pair (Pants) (Male)) (Some (Single (new Dye (name "green")) male-pants)))
         (_ (let ((folder (garment-folder garment)) (drawn (drawn-build garment build)))
-             (if (any? (lambda (other) (string=? (build-name other) (build-name drawn)))
+             (if (any? (lambda (other) (= (build-name other) (build-name drawn)))
                        (● folder second))
                  (Some (Dyed (● folder first) drawn))
                  (None))))))
@@ -447,7 +447,7 @@
     (define (garment-sheet (build Build) (garment Garment) (dye Dye)) (→ (Option Sheet))
       (match (garment-drawing build garment)
         ((Some (Dyed folder drawn))
-         (if (any? (lambda (other) (string=? (● other name) (● dye name))) dyes)
+         (if (any? (lambda (other) (= (● other name) (● dye name))) dyes)
              (Some (universal (string-append "src/lpc/lpc-clothing-updates/spritesheets/"
                                              folder
                                              "/"
@@ -457,7 +457,7 @@
                                              ".png")))
              (None)))
         ((Some (Single only sheet))
-         (if (string=? (● only name) (● dye name)) (Some sheet) (None)))
+         (if (= (● only name) (● dye name)) (Some sheet) (None)))
         ((None) (None))))
 
     ))

@@ -152,7 +152,7 @@
              (reads (make-array 1 (ann 0 I64)))
              (copies (scene-geometry (deserialize (serialize root))
                                      (lambda (path)
-                                       (check (string=? path "box.gltf") "recorded asset path")
+                                       (check (= path "box.gltf") "recorded asset path")
                                        (array-set! reads 0 (+ 1 (array-ref reads 0))) g)))
              (a (gltf-bounds g)) (b (gltf-bounds copies)))
         (check

@@ -191,7 +191,7 @@
         ((T-Con name args)
          (match b
            ((T-Con other others)
-            (if (string=? name other)
+            (if (= name other)
                 (unify-all? ck args others)
                 (Pair #f ck)))
            (_ (Pair #f ck))))
@@ -202,7 +202,7 @@
            (_ (Pair #f ck))))
         ((T-Rigid name)
          (match b
-           ((T-Rigid other) (Pair (string=? name other) ck))
+           ((T-Rigid other) (Pair (= name other) ck))
            (_ (Pair #f ck))))
         (_ (Pair #f ck))))
 
@@ -505,7 +505,7 @@
       (match (Pair (prune (solution ck) (● callee type)) expected)
         ((Pair (T-Fun _ (T-Con result args)) (Some type))
          (match (prune (solution ck) type)
-           ((T-Con target _) (if (string=? target result)
+           ((T-Con target _) (if (= target result)
                                  (unify ck type (T-Con result args) loc) ck))
            (_ ck)))
         (_ ck)))
@@ -711,7 +711,7 @@
 
     (define (head=? (a Head) (b Head)) (→ Bool)
       (match a
-        ((H-Con name _) (match b ((H-Con other _) (string=? name other)) (_ #f)))
+        ((H-Con name _) (match b ((H-Con other _) (= name other)) (_ #f)))
         ((H-Lit value) (match b ((H-Lit other) (datum=? value other)) (_ #f)))))
 
     (define (head-arity (head Head)) (→ I64)
@@ -879,7 +879,7 @@
                           ((None)
                            (compile-error loc
                                           "field selection requires a record; match an enum's cases")))))
-              (match (list-index (lambda (field) (string=? label (● field name))) (● case fields))
+              (match (list-index (lambda (field) (= label (● field name))) (● case fields))
                 ((Some index)
                  (Some (new Slot
                          (case case)
@@ -959,7 +959,7 @@
            (("I32") (and (<= -2147483648 n) (<= n 2147483647)))
            (("I64" "F32" "F64") #t)
            (else #f)))
-        ((D-Float _) (or (string=? type "F32") (string=? type "F64")))
+        ((D-Float _) (or (= type "F32") (= type "F64")))
         (_ #f)))
 
     (define (solve-class (ck Checker)
@@ -1010,7 +1010,7 @@
     (define (given-evidence (class String) (types (List Type)) (givens (List Constraint)))
       (→ (Option Evidence))
       (match (list-index (lambda (given)
-                           (and (string=? class (● given class))
+                           (and (= class (● given class))
                                 (types=? types (● given types))))
                          givens)
         ((Some index) (Some (Ev-Param index)))
@@ -1041,7 +1041,7 @@
     (define (enter-instance (ck Checker) (goal Constraint) (loc Loc)) (→ Checker)
       (when (or (>= (length (● ck resolving)) 128)
                 (any? (lambda (other)
-                        (and (string=? (● goal class) (● other class))
+                        (and (= (● goal class) (● other class))
                              (types=? (● goal types) (● other types))))
                       (● ck resolving)))
         (compile-error loc "instance requirements do not terminate"))
@@ -1267,13 +1267,13 @@
     (define (check-entry (program Program) (name String) (start String) (loc Loc)) (→ Unit)
       (match (global-scheme program name)
         ((Some (Scheme (Nil) (Nil) (T-Fun params (T-Con "Unit" (Nil)))))
-         (when (and (string=? name start) (not (null? params)))
+         (when (and (= name start) (not (null? params)))
            (compile-error loc "main asks for capabilities, and this build has no target")))
         ;; A target's `finish` takes what a main of this kind answers.
         ((Some (Scheme (Nil)
                        (Nil)
                        (T-Fun _ (T-Con "snail.core.base:Result" (Cons (T-Con "Unit" (Nil)) _)))))
-         (when (string=? name start)
+         (when (= name start)
            (compile-error loc "main answers a Result, and this build has no target")))
         ((Some (Scheme (Nil) (Nil) _))
          (compile-error loc "main must be a function returning Unit or a Result of Unit"))

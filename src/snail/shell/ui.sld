@@ -177,7 +177,7 @@
     (define (patch-matched (dom Dom) (shown (Shown M)) (html (Html M))) (→ (Shown M)) (∀ (M))
       (match (Pair shown html)
         ((Pair (Shown-Text node text) (Text updated))
-         (unless (string=? text updated) ((● dom set-text) node updated))
+         (unless (= text updated) ((● dom set-text) node updated))
          (Shown-Text node updated))
         ((Pair (Shown-Element node tag attributes listeners children)
                (Element _ new-attributes new-children))
@@ -193,7 +193,7 @@
       (match (Pair shown html)
         ((Pair (Shown-Text _ _) (Text _)) #t)
         ((Pair (Shown-Element _ tag attributes _ _) (Element new-tag new-attributes _))
-         (and (string=? tag new-tag) (string=? (key-of attributes) (key-of new-attributes))))
+         (and (= tag new-tag) (= (key-of attributes) (key-of new-attributes))))
         (_ #f)))
 
     ;; Each attribute and property the view now gives a value other than
@@ -216,17 +216,17 @@
 
     (define (same-name? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (match (Pair a b)
-        ((Pair (Attr x _) (Attr y _)) (string=? x y))
-        ((Pair (String-Property x _) (String-Property y _)) (string=? x y))
-        ((Pair (Number-Property x _) (Number-Property y _)) (string=? x y))
-        ((Pair (Flag-Property x _) (Flag-Property y _)) (string=? x y))
+        ((Pair (Attr x _) (Attr y _)) (= x y))
+        ((Pair (String-Property x _) (String-Property y _)) (= x y))
+        ((Pair (Number-Property x _) (Number-Property y _)) (= x y))
+        ((Pair (Flag-Property x _) (Flag-Property y _)) (= x y))
         (_ #f)))
 
     (define (same-value? (a (Attribute M)) (b (Attribute M))) (→ Bool) (∀ (M))
       (and (same-name? a b)
            (match (Pair a b)
-             ((Pair (Attr _ x) (Attr _ y)) (string=? x y))
-             ((Pair (String-Property _ x) (String-Property _ y)) (string=? x y))
+             ((Pair (Attr _ x) (Attr _ y)) (= x y))
+             ((Pair (String-Property _ x) (String-Property _ y)) (= x y))
              ((Pair (Number-Property _ x) (Number-Property _ y)) (= x y))
              ((Pair (Flag-Property _ x) (Flag-Property _ y)) (= x y))
              (_ #f))))
@@ -278,7 +278,7 @@
       (∀ (M))
       (find (lambda (attribute)
               (match attribute
-                ((On name _ _ _) (string=? name event))
+                ((On name _ _ _) (= name event))
                 (_ #f)))
             attributes))
 
@@ -293,7 +293,7 @@
     (define (same-chord? (pair (Pair Chord Chord))) (→ Bool)
       (match pair
         ((Pair a b)
-         (and (string=? (● a key) (● b key)) (= (● a modifiers) (● b modifiers))))))
+         (and (= (● a key) (● b key)) (= (● a modifiers) (● b modifiers))))))
 
     ;; ---- Children ----
 
@@ -357,20 +357,20 @@
     ;; it matches.
 
     (define (check-keys (children (List (Html M)))) (→ Unit) (∀ (M))
-      (let ((keys (filter (lambda (key) (not (string=? key ""))) (map html-key children))))
-        (unless (= (length keys) (length (delete-duplicates string=? keys)))
+      (let ((keys (filter (lambda (key) (not (= key ""))) (map html-key children))))
+        (unless (= (length keys) (length (delete-duplicates = keys)))
           (panic "two children have the same key"))))
     (define (taking (old (List (Shown M))) (updated (List (Html M))))
       (→ (List (Pair (Option (Shown M)) (Html M))))
       (∀ (M))
       (check-keys updated)
       (taking-from (fold-left (lambda (keyed shown)
-                                (if (string=? (shown-key shown) "")
+                                (if (= (shown-key shown) "")
                                     keyed
                                     (table-set keyed (shown-key shown) shown)))
                               (empty-table)
                               old)
-                   (filter (lambda (shown) (string=? (shown-key shown) "")) old)
+                   (filter (lambda (shown) (= (shown-key shown) "")) old)
                    updated))
 
     (define (taking-from (keyed (Table (Shown M)))
@@ -380,7 +380,7 @@
       (∀ (M))
       (match updated
         ((Cons html rest)
-         (if (string=? (html-key html) "")
+         (if (= (html-key html) "")
              (match unkeyed
                ((Cons first others)
                 (Cons (Pair (matching first html) html)

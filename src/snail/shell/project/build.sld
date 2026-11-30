@@ -145,10 +145,10 @@
 
     (define (normalized (absolute String)) (→ String)
       (let ((parts (fold-left (lambda (kept part)
-                                (cond ((or (string=? part "") (string=? part ".")) kept)
-                                      ((string=? part "..") (match kept
-                                                              ((Cons _ rest) rest)
-                                                              ((Nil) (Nil))))
+                                (cond ((or (= part "") (= part ".")) kept)
+                                      ((= part "..") (match kept
+                                                       ((Cons _ rest) rest)
+                                                       ((Nil) (Nil))))
                                       (else (Cons part kept))))
                               (Nil)
                               (split-path absolute))))
@@ -221,7 +221,7 @@
 
     (define (script-public (fs Fs) (script Script)) (→ (Option String))
       (let* ((directory (directory-of (script-path script)))
-             (public (if (string=? directory "") "public" (string-append directory "/public"))))
+             (public (if (= directory "") "public" (string-append directory "/public"))))
         (if (file-exists? fs (string-append (● script workspace) "/" public))
             (Some public)
             (None))))
@@ -628,7 +628,7 @@
     (define (place-links (fs Fs) (builder Builder) (directory String) (links (List Linked-File)))
       (→ Unit)
       (for-each (lambda (link) (place-link fs (workspace-store builder) directory link))
-                (delete-duplicates (lambda (a b) (string=? (● a digest) (● b digest))) links))
+                (delete-duplicates (lambda (a b) (= (● a digest) (● b digest))) links))
       (remember-digests fs builder links (base-name directory)))
 
     (define (place-link (fs Fs) (store String) (directory String) (link Linked-File)) (→ Unit)
@@ -682,7 +682,7 @@
                   ((Err why)
                    (fail-build
                     (string-append "cannot read " path ": " (file-error-message why)))))))
-            (list-sort string<? (directory-names fs directory)))))
+            (list-sort < (directory-names fs directory)))))
 
     ;; The digests of linked files the workspace's builds have read, in its
     ;; store at digests, a line a file: DIGEST SIZE MODIFIED PATH. A
@@ -715,7 +715,7 @@
             (fold-left (lambda (found char)
                          (match found
                            ((Cons piece rest)
-                            (if (char=? char separator)
+                            (if (= char separator)
                                 (Cons (Nil) found)
                                 (Cons (Cons char piece) rest)))
                            ((Nil) (Nil))))
@@ -760,7 +760,7 @@
       (and (match (string-index (● link path) #\newline) ((Some _) #f) ((None) #t))
            (match (table-ref table (● link path))
              ((Some known)
-              (not (and (string=? (● known digest) (● link digest))
+              (not (and (= (● known digest) (● link digest))
                         (= (● known size) (● link size))
                         (= (● known modified) (● link modified)))))
              ((None) #t))))
@@ -800,7 +800,7 @@
 
     (define (failure-text (captured Captured) (exit Exit)) (→ String)
       (match (utf8->string (● captured stderr))
-        ((Ok stderr) (if (string=? stderr "") (how-it-ended exit) stderr))
+        ((Ok stderr) (if (= stderr "") (how-it-ended exit) stderr))
         ((Err _) (how-it-ended exit))))
 
     (define (how-it-ended (exit Exit)) (→ String)
@@ -1066,7 +1066,7 @@
 
     (define (public-directory (fs Fs) (builder Builder) (text String)) (→ String)
       (begin
-        (when (or (string=? text ".") (string=? (first-component text) "build"))
+        (when (or (= text ".") (= (first-component text) "build"))
           (fail-build (string-append "public directory overlaps the build output: " text)))
         (fold-left (lambda (directory part)
                      (let ((next (string-append directory "/" part)))
@@ -1089,7 +1089,7 @@
                   (let ((from (string-append source "/" name)) (to (string-append output "/" name)))
                     (when (or (member? name reserved)
                               (exists? fs to)
-                              (string=? name ".snail-publish"))
+                              (= name ".snail-publish"))
                       (fail-build
                        (string-append "public file conflicts with a build artifact: " from)))
                     (match (status-kind fs from)
@@ -1157,7 +1157,7 @@
                                             ((None) #t))))
                           ((Err _) #f))
                         (kind-is? fs marker (Regular-File))
-                        (string=? (read-file fs marker) name))
+                        (= (read-file fs marker) name))
              (unmanaged output))))
         ((Some _) (unmanaged output))))
 

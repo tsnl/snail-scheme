@@ -27,7 +27,7 @@
                       (ok-or-panic (write out (array->list (● packet bytes))))
                       (ok-or-panic (newline out))
                       (ok-or-panic
-                       (write out (and (string=? (Endpoint-address (● packet peer)) "127.0.0.1")
+                       (write out (and (= (Endpoint-address (● packet peer)) "127.0.0.1")
                                        (= (Endpoint-port (● packet peer))
                                           ((● udp socket-port) first)))))
                       (newline out)))

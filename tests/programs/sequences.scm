@@ -27,7 +27,7 @@
                   (_ (newline out))
                   (_ (write-line out (substring (s) 1 4)))
                   (_ (write-line out (list->string (reverse (string->list (s))))))
-                  (_ (write out (string=? (s) "hello")))
+                  (_ (write out (= (s) "hello")))
                   (_ (newline out))
                   (_ (write-line out (string-join (list "a" "b" "c") "-")))
                   (_ (write out (list "x" "y")))

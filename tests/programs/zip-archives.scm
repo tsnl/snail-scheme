@@ -38,7 +38,7 @@
 (define (quoted (text String)) (→ String)
   (string-append "\""
                  (string-concatenate
-                  (map (lambda (char) (if (char=? char #\newline) "\\n" (list->string (list char))))
+                  (map (lambda (char) (if (= char #\newline) "\\n" (list->string (list char))))
                        (string->list text)))
                  "\""))
 
@@ -70,7 +70,7 @@
          (start (● directory start))
          (entries (ok (zip-entries (subarray bytes start (+ start (● directory size))) start)))
          (named (lambda (name)
-                  (match (find (lambda (entry) (string=? (● entry name) name)) entries)
+                  (match (find (lambda (entry) (= (● entry name) name)) entries)
                     ((Some entry) entry)
                     ((None) (panic name))))))
     (result-let* ((_ (write-line out

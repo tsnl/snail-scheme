@@ -41,7 +41,7 @@
 
 (define (calls (l Launcher) (name String)) (→ (List String))
   (if (file-exists? (● (● l c) fs) (at l name))
-      (filter (lambda (line) (not (string=? line ""))) (lines (text-of (● l c) (at l name))))
+      (filter (lambda (line) (not (= line ""))) (lines (text-of (● l c) (at l name))))
       (Nil)))
 
 (define (touch! (l Launcher) (name String)) (→ Unit)

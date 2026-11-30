@@ -20,7 +20,7 @@
 
 (define (count-ground (land Land) (wanted Ground)) (→ I64)
   (array-fold
-   (lambda (total ground) (if (char=? (ground-char ground) (ground-char wanted)) (+ total 1) total))
+   (lambda (total ground) (if (= (ground-char ground) (ground-char wanted)) (+ total 1) total))
    0
    (● land ground)))
 
@@ -81,7 +81,7 @@
         (wire (steps-from-hub land (lambda (g) (match g ((Rock) #f) (_ #t))))))
     (and (every? (lambda (front) (>= (array-ref walk (cell-index front)) 0)) (● land fronts))
          (every? (lambda (site)
-                   (and (char=? (ground-char (ground-at land (● site cell))) #\.)
+                   (and (= (ground-char (ground-at land (● site cell))) #\.)
                         (>= (array-ref wire (cell-index (● site cell))) 0)))
                  (● land sites)))))
 
@@ -89,8 +89,8 @@
   (string-append (biome-name biome)
                  " "
                  (repr (length (filter (lambda (land)
-                                         (string=? (biome-name (● land biome))
-                                                   (biome-name biome)))
+                                         (= (biome-name (● land biome))
+                                            (biome-name biome)))
                                        lands)))))
 
 (define (show-map (out Standard-Output) (land Land)) (→ (Result Unit Io-Error))
@@ -106,7 +106,7 @@
 
 (define (first-of (biome Biome) (seed I64)) (→ Land)
   (let ((land (new-land seed)))
-    (if (string=? (biome-name (● land biome)) (biome-name biome))
+    (if (= (biome-name (● land biome)) (biome-name biome))
         land
         (first-of biome (+ seed 1)))))
 

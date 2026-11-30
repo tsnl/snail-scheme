@@ -264,7 +264,7 @@
                                     (readers-of t (● v node)))))
                  readers
                  (fold-left (lambda (seen v)
-                              (if (any? (lambda (s) (string=? (view-key s) (view-key v))) seen)
+                              (if (any? (lambda (s) (= (view-key s) (view-key v))) seen)
                                   seen
                                   (append seen (list v))))
                             (Nil)
@@ -456,8 +456,8 @@
              (some-body? producer)
              (identity? v)
              (every? (lambda (a)
-                       (or (string=? (view-key a) (view-key v))
-                           (not (string=? (● a node key) (● producer key)))))
+                       (or (= (view-key a) (view-key v))
+                           (not (= (● a node key) (● producer key)))))
                      (● f args))
              (every? (lambda (r) (or (> (● r place) place) (in-kernel? graph place f (● r place))))
                      readers)
@@ -669,7 +669,7 @@
       (→ I64)
       (fold-left + 0
                  (map (lambda (n)
-                        (if (any? (lambda (a) (string=? (● a node key) (● n key))) args)
+                        (if (any? (lambda (a) (= (● a node key) (● n key))) args)
                             0
                             (* (port-bytes n) (max 0 (- place (max made (last-read graph n)))))))
                       (table-values (buffers-under graph producer (empty-table))))))
@@ -769,7 +769,7 @@
            (any? (lambda (owner)
                    (match (table-ref (● graph targets) (● owner key))
                      ((Some param)
-                      (and (string=? (● param key) (● a node key))
+                      (and (= (● param key) (● a node key))
                            (equal-lists? (shape-of a) (● (port-of owner default-port) shape))
                            (read-only-by? graph place f param)))
                      ((None) #f)))
@@ -850,7 +850,7 @@
       (match e
         ((Load k _ _)
          (let ((v (list-ref args k)))
-           (if (any? (lambda (s) (string=? (view-key s) (view-key v))) seen)
+           (if (any? (lambda (s) (= (view-key s) (view-key v))) seen)
                seen
                (append seen (list v)))))
         ((Literal _ _) seen)

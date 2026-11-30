@@ -302,7 +302,7 @@
       (match a
         ((T-Con name args)
          (match b
-           ((T-Con other others) (and (string=? name other) (types=? args others)))
+           ((T-Con other others) (and (= name other) (types=? args others)))
            (_ #f)))
         ((T-Fun params result)
          (match b
@@ -314,7 +314,7 @@
            (_ #f)))
         ((T-Rigid name)
          (match b
-           ((T-Rigid other) (string=? name other))
+           ((T-Rigid other) (= name other))
            (_ #f)))))
 
     (define (types=? (as (List Type)) (bs (List Type))) (→ Bool)
@@ -330,8 +330,8 @@
       (match labels
         ((Nil) (list label))
         ((Cons first rest)
-         (cond ((string=? label first) labels)
-               ((string<? label first) (Cons label labels))
+         (cond ((= label first) labels)
+               ((< label first) (Cons label labels))
                (else (Cons first (label-insert label rest)))))))
 
     (define (label-union (a (List String)) (b (List String))) (→ (List String))
@@ -557,7 +557,7 @@
 
     (define (record-case (data Data-Type)) (→ (Option Case))
       (match (● data cases)
-        ((Cons case (Nil)) (if (string=? (● case name) (● data name)) (Some case) (None)))
+        ((Cons case (Nil)) (if (= (● case name) (● data name)) (Some case) (None)))
         (_ (None))))
 
     ;; Method schemes quantify the class parameters first and require the
@@ -596,7 +596,7 @@
         ((T-Con name args)
          (match type
            ((T-Con other others)
-            (if (string=? name other) (match-types vars args others bindings) (None)))
+            (if (= name other) (match-types vars args others bindings) (None)))
            (_ (None))))
         ((T-Fun params result)
          (match type
@@ -762,7 +762,7 @@
     (define (check-instance-overlap (instance Instance) (others (List Instance)) (loc Loc))
       (→ Unit)
       (for-each (lambda (other)
-                  (when (and (not (string=? (● instance name) (● other name)))
+                  (when (and (not (= (● instance name) (● other name)))
                              (heads-overlap? (● instance types) (● other types)))
                     (compile-error loc "this instance overlaps another instance of the class")))
                 others))
@@ -776,7 +776,7 @@
       (match a
         ((T-Con name args)
          (match b
-           ((T-Con other others) (and (string=? name other) (heads-overlap? args others)))
+           ((T-Con other others) (and (= name other) (heads-overlap? args others)))
            ((T-Rigid _) #t)
            (_ #f)))
         (_ #t)))
@@ -883,7 +883,7 @@
       (→ String)
       (match type
         ((T-Rigid name)
-         (match (list-index (lambda (param) (string=? param name)) params)
+         (match (list-index (lambda (param) (= param name)) params)
            ((Some index) (string-append "#" (i64->string (+ index 1))))
            ((None) "#?")))
         ((T-Con name args)

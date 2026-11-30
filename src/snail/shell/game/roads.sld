@@ -144,7 +144,7 @@
                                          (edge-fraction position (node-at r a) (node-at r b))))))
                        (match rest ((Cons next tail)
                                     (let ((name (street-name r at next)))
-                                      (if (and (not (string=? street name)) (< d 240.0))
+                                      (if (and (not (= street name)) (< d 240.0))
                                           (let ((angle
                                                  (- (heading-to (node-at r at) (node-at r next))
                                                     (heading-to (node-at r last) (node-at r at)))))

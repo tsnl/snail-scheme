@@ -108,7 +108,7 @@
                                                                       (● (● world ledger) kills))
                                                                      " kills")))
                                    (_ (write-line out (string-append "replay matches: "
-                                                                     (repr (string=?
+                                                                     (repr (=
                                                                             (fingerprint
                                                                              (● (replay 3
                                                                                         journal
@@ -123,7 +123,7 @@
                        (result-let* ((_ (write-line out
                                                     (string-append
                                                      "replay skipping a rejected order matches: "
-                                                     (repr (string=?
+                                                     (repr (=
                                                             (fingerprint
                                                              (● (replay 3 stray (● world tick))
                                                                 first))
@@ -140,7 +140,7 @@
                          (define bytes (serialize journal))
                          (define decoded (ann (deserialize bytes) (List Entry)))
                          (result-let* ((_ (write-line out (string-append "decoded journal matches: "
-                                                                         (repr (string=?
+                                                                         (repr (=
                                                                                 (fingerprint
                                                                                  (● (replay 3
                                                                                             decoded

@@ -75,7 +75,7 @@
     ;; Each line of the header, as its words.
 
     (define (header-lines (bytes Bytes) (end I64)) (→ (List (List String)))
-      (map (lambda (line) (filter (lambda (word) (not (string=? word ""))) (split line #\space)))
+      (map (lambda (line) (filter (lambda (word) (not (= word ""))) (split line #\space)))
            (split
             (list->string (map (lambda (index) (integer->char (u8->i64 (array-ref bytes index))))
                                (iota end)))
@@ -97,7 +97,7 @@
         ((Nil) #t)
         ((Cons word rest)
          (match line
-           ((Cons first more) (and (string=? first word) (begins? more rest)))
+           ((Cons first more) (and (= first word) (begins? more rest)))
            ((Nil) #f)))))
 
     ;; The vertex count and the names of its properties, in order, from a
@@ -134,7 +134,7 @@
 
     (define (properties (start I64) (count I64) (names (List String)))
       (→ (Result Properties String))
-      (let* ((index (lambda (name) (list-index (lambda (other) (string=? other name)) names)))
+      (let* ((index (lambda (name) (list-index (lambda (other) (= other name)) names)))
              (all (lambda (prefix n)
                     (map (lambda (k) (index (string-append prefix (repr k)))) (iota n))))
              (rest (filter (lambda (name)

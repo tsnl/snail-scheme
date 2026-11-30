@@ -124,7 +124,7 @@
     (define (created (document Document) (tag String) (text String)) (→ (Pair Node Document))
       (let ((made (made document tag text)))
         (Pair (● made first) (traced (● made second)
-                                     (if (string=? tag "#text")
+                                     (if (= tag "#text")
                                          (list "create-text"
                                                (repr (node-handle (● made first)))
                                                (quoted text))
@@ -145,7 +145,7 @@
                      (Entry-attributes-set changed
                                            (assigned (● changed attributes)
                                                      name
-                                                     (if (string=? value "") (None) (Some value)))))
+                                                     (if (= value "") (None) (Some value)))))
                 (list "set-attribute" (repr handle) name (quoted value)))))
 
     ;; `pairs` with `name` given `value`, in place when it is there and last
@@ -154,13 +154,13 @@
     (define (assigned (pairs (List (Pair String V))) (name String) (value (Option V)))
       (→ (List (Pair String V)))
       (∀ (V))
-      (let ((others (filter (lambda (pair) (not (string=? (● pair first) name))) pairs)))
+      (let ((others (filter (lambda (pair) (not (= (● pair first) name))) pairs)))
         (match value
           ((None) others)
           ((Some value)
-           (if (any? (lambda (pair) (string=? (● pair first) name)) pairs)
+           (if (any? (lambda (pair) (= (● pair first) name)) pairs)
                (map (lambda (pair)
-                      (if (string=? (● pair first) name)
+                      (if (= (● pair first) name)
                           (Pair name value)
                           pair))
                     pairs)
@@ -171,7 +171,7 @@
 
     (define (text-set (document Document) (node Node) (text String)) (→ Document)
       (let ((handle (node-handle node)))
-        (traced (if (string=? (● (entry document handle) tag) "#text")
+        (traced (if (= (● (entry document handle) tag) "#text")
                     (put document handle (Entry-text-set (entry document handle) text))
                     (element-text-set document handle text))
                 (list "set-text" (repr handle) (quoted text)))))
@@ -203,7 +203,7 @@
     (define (property-of (document Document) (node Node) (name String)) (→ (Option Property))
       (match (live document (node-handle node))
         ((Some found)
-         (match (find (lambda (pair) (string=? (● pair first) name)) (● found properties))
+         (match (find (lambda (pair) (= (● pair first) name)) (● found properties))
            ((Some pair) (Some (● pair second)))
            ((None) (None))))
         ((None) (None))))
@@ -355,7 +355,7 @@
 
     (define (fired (document Document) (target String) (on Entry) (event String) (data Event))
       (→ (Pair Delivery Document))
-      (match (find (lambda (hearing) (string=? (● hearing event) event)) (● on listeners))
+      (match (find (lambda (hearing) (= (● hearing event) event)) (● on listeners))
         ((Some hearing)
          (unless (hears? (● hearing prevent) data)
            (panic
@@ -375,7 +375,7 @@
       (match prevent
         ((Chords chords)
          (any? (lambda (chord)
-                 (and (string=? (● chord key) (● data key))
+                 (and (= (● chord key) (● data key))
                       (= (● chord modifiers) (● data modifiers))))
                chords))
         (_ #t)))
@@ -414,8 +414,8 @@
             ((match (live document handle)
                ((Some found)
                 (any? (lambda (pair)
-                        (and (string=? (● pair first) "id")
-                             (string=? (● pair second) target)))
+                        (and (= (● pair first) "id")
+                             (= (● pair second) target)))
                       (● found attributes)))
                ((None) #f))
              (Some handle))
@@ -453,7 +453,7 @@
                        (repr end)
                        (quoted text))
                  (lambda (found)
-                   (let* ((value (match (find (lambda (pair) (string=? (● pair first) "value"))
+                   (let* ((value (match (find (lambda (pair) (= (● pair first) "value"))
                                               (● found properties))
                                    ((Some (Pair _ (Text value))) value)
                                    (_ "")))
@@ -476,7 +476,7 @@
     (define (input-fired (document Document) (node Node)) (→ (Option Delivery))
       (match (live document (node-handle node))
         ((Some found)
-         (match (find (lambda (hearing) (string=? (● hearing event) "input"))
+         (match (find (lambda (hearing) (= (● hearing event) "input"))
                       (● found listeners))
            ((Some hearing)
             (Some (Fired (unsafe-listener (● hearing id))
@@ -672,7 +672,7 @@
 
     (define (node->html (document Document) (handle I32)) (→ String)
       (let ((node (entry document handle)))
-        (if (string=? (● node tag) "#text")
+        (if (= (● node tag) "#text")
             (escaped (● node text))
             (string-append "<"
                            (● node tag)
@@ -701,9 +701,9 @@
     (define (escaped (text String)) (→ String)
       (string-concatenate
        (map (lambda (char)
-              (cond ((char=? char #\<) "&lt;")
-                    ((char=? char #\>) "&gt;")
-                    ((char=? char #\&) "&amp;")
-                    ((char=? char #\") "&quot;")
+              (cond ((= char #\<) "&lt;")
+                    ((= char #\>) "&gt;")
+                    ((= char #\&) "&amp;")
+                    ((= char #\") "&quot;")
                     (else (make-string 1 char))))
             (string->list text))))))

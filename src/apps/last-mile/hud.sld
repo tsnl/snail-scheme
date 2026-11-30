@@ -141,7 +141,7 @@
                         (map (lambda (value)
                                (ui:Element "option"
                                            (list
-                                            (ui:Flag-Property "selected" (string=? value selected)))
+                                            (ui:Flag-Property "selected" (= value selected)))
                                            (list (ui:Text value))))
                              choices))))
     (define (menu-card (s Shift) (display Game-Display) (status String)) (→ (ui:Html Hud-Action))
@@ -157,14 +157,14 @@
                                    (if (= (● g samples) 4) "4" "1")
                                    (lambda (v)
                                      (Set-Graphics
-                                      (Graphics-samples-set g (if (string=? v "4") 4 1))))))
+                                      (Graphics-samples-set g (if (= v "4") 4 1))))))
              (look (menu-select "Mouse sensitivity"
                                 "mouse-sensitivity"
                                 (list "Low" "Medium" "High")
                                 (sensitivity-name (● s sensitivity))
                                 (lambda (v)
-                                  (Set-Sensitivity (cond ((string=? v "Low") 0)
-                                                         ((string=? v "High") 2)
+                                  (Set-Sensitivity (cond ((= v "Low") 0)
+                                                         ((= v "High") 2)
                                                          (else 1))))))
              (actions (list (menu-button "resume-game"
                                          "Resume driving"

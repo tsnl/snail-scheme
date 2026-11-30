@@ -41,7 +41,7 @@
       (match (list-directory fs (string-append directory "/" prefix))
         ((Ok names)
          (concatenate (map (lambda (name) (file-or-files fs directory (string-append prefix name)))
-                           (list-sort string<? names))))
+                           (list-sort < names))))
         ((Err _) (panic (string-append "cannot list " directory "/" prefix)))))
 
     (define (file-or-files (fs Fs) (directory String) (path String)) (→ (List String))

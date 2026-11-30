@@ -7,7 +7,7 @@
 ;; own channel for the working directory is hidden.
 (define (set? (environment Process-Environment) (name String)) (→ String)
   (match ((● environment variable) name)
-    ((Some value) (if (string=? value "") "set, empty" "set"))
+    ((Some value) (if (= value "") "set, empty" "set"))
     ((None) "unset")))
 
 (define (main (environment Process-Environment) (fs Fs) (out Standard-Output))

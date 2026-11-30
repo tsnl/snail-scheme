@@ -85,8 +85,8 @@
         ((Ended) (Pair (heard model "ended") (Nil)))))
 
     (define (pressed (model Notes) (key String) (at I32)) (→ (Pair Notes (List (Command Message))))
-      (cond ((string=? key "Enter") (update model (Add)))
-            ((string=? key "Tab")
+      (cond ((= key "Enter") (update model (Add)))
+            ((= key "Tab")
              (Pair model (list (lambda (dom fetch)
                                  (with-draft dom
                                              (lambda (node)
@@ -132,7 +132,7 @@
     ;; A note from the draft, unless it is empty, and the command that counts
     ;; it once it has yielded.
     (define (added (model Notes)) (→ (Pair Notes (List (Command Message))))
-      (if (string=? (● model draft) "")
+      (if (= (● model draft) "")
           (Pair model (Nil))
           (let ((count (+ (● model added) 1)))
             (Pair (new Notes

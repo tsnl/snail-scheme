@@ -22,7 +22,7 @@
 
 (define (reject-head (source String) (expected String)) (→ Unit)
   (match (parse-request-head (ascii source))
-    ((Err error) (assert (string=? (kind error) expected)))
+    ((Err error) (assert (= (kind error) expected)))
     ((Ok _) (panic "accepted invalid head"))))
 
 (define (parsed (bytes Bytes)) (→ Parsed-Head)
@@ -38,7 +38,7 @@
 
 (define (check-response (method String) (status I32) (head String) (body Bytes)) (→ Unit)
   (let ((response (encoded method status (Nil) #u8(0 255 128))))
-    (assert (string=? (text (● response head)) head))
+    (assert (= (text (● response head)) head))
     (assert (= (array-length (● response body)) (array-length body)))
     (for-each (lambda (index)
                 (assert
@@ -48,7 +48,7 @@
 (define (reject-response (method String) (status I32) (headers (List Header)) (expected String))
   (→ Unit)
   (match (encode-response method status headers #u8())
-    ((Err error) (assert (string=? (kind error) expected)))
+    ((Err error) (assert (= (kind error) expected)))
     ((Ok _) (panic "accepted invalid response"))))
 
 ;; Targets decode as `new URL` reads them: the path's segments, each
@@ -104,8 +104,8 @@
                              (list (new Header (name "Content-Type") (value "text/plain")))
                              #u8(97 98 99))))
       (assert (= (array-length (● response body)) 0))
-      (assert (string=? (text (● response head))
-                        "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 3\r\ncontent-type: text/plain\r\n\r\n")))
+      (assert (= (text (● response head))
+                 "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 3\r\ncontent-type: text/plain\r\n\r\n")))
     ;; Error classes preserve the distinction between bad framing and unsupported
     ;; protocol features. No request body is needed to decide Expect or TE.
     (for-each (lambda (source) (reject-head source "malformed"))
@@ -148,7 +148,7 @@
                   (let ((head (array-concatenate (list (ascii "GET / HTTP/1.1\r\nHost: a\r\nX: ")
                                                        (make-array 1 byte) (ascii "\r\n\r\n")))))
                     (match (parse-request-head head)
-                      ((Err error) (assert (string=? (kind error) "malformed")))
+                      ((Err error) (assert (= (kind error) "malformed")))
                       ((Ok _) (panic "accepted control or non-ASCII head byte")))))
                 (list (i32->u8 0) (i32->u8 127) (i32->u8 255)))
       (let* ((prefix "GET / HTTP/1.1\r\nHost: a\r\n")
@@ -253,34 +253,34 @@
                (match (parse-target (● (● parsed request) target))
                  ((Ok target)
                   (assert (match (assoc-ref (● target query) "path")
-                            ((Some path) (string=? path "λ"))
+                            ((Some path) (= path "λ"))
                             ((None) #f))))
                  ((Err _) (panic "rejected a parsed target"))))
               (_ (panic "rejected test head")))
             (result-let* ((_ (write-line out "request targets")))
-              (assert (string=? (stream-head 200
-                                             (list
-                                              (new Header
-                                                (name "Content-Type")
-                                                (value "text/event-stream"))
-                                              (new Header
-                                                (name "Cache-Control")
-                                                (value "no-store"))))
-                                "HTTP/1.1 200 \r\nConnection: close\r\ncontent-type: text/event-stream\r\ncache-control: no-store\r\n\r\n"))
+              (assert (= (stream-head 200
+                                      (list
+                                       (new Header
+                                         (name "Content-Type")
+                                         (value "text/event-stream"))
+                                       (new Header
+                                         (name "Cache-Control")
+                                         (value "no-store"))))
+                         "HTTP/1.1 200 \r\nConnection: close\r\ncontent-type: text/event-stream\r\ncache-control: no-store\r\n\r\n"))
               (assert
-               (string=? (stream-head 503 (Nil)) "HTTP/1.1 503 \r\nConnection: close\r\n\r\n"))
+               (= (stream-head 503 (Nil)) "HTTP/1.1 503 \r\nConnection: close\r\n\r\n"))
               (for-each
-               (lambda (status) (assert (string=? (stream-head status (Nil)) "error response")))
+               (lambda (status) (assert (= (stream-head status (Nil)) "error response")))
                (list 199 204 205 304 600))
               (for-each (lambda (header)
-                          (assert (string=? (stream-head 200 (list header)) "error response")))
+                          (assert (= (stream-head 200 (list header)) "error response")))
                         (list (new Header (name "Content-Length") (value "0"))
                               (new Header (name "Transfer-Encoding") (value "chunked"))
                               (new Header (name "X") (value "bad\r\nInjected: value"))))
               (assert
-               (string=? (stream-head 200
-                                      (list (new Header
-                                              (name "X")
-                                              (value (make-string head-limit #\x)))))
-                         "error head-limit"))
+               (= (stream-head 200
+                               (list (new Header
+                                       (name "X")
+                                       (value (make-string head-limit #\x)))))
+                  "error head-limit"))
               (write-line out "stream heads"))))))))

@@ -56,7 +56,7 @@
     (define (machine-cache (environment Process-Environment)) (→ String)
       (match ((● environment variable) "XDG_CACHE_HOME")
         ((Some home)
-         (if (string=? home "") (home-cache environment) (string-append home "/snail-scheme")))
+         (if (= home "") (home-cache environment) (string-append home "/snail-scheme")))
         ((None) (home-cache environment))))
 
     (define (home-cache (environment Process-Environment)) (→ String)
@@ -140,7 +140,7 @@
                (expect-done result (string-append "cannot remove old archive end " path)))))))
 
     (define (pinned (archive Web-Zip) (end Bytes)) (→ (Option Bytes))
-      (if (string=? (bytes->hex (sha256 end)) (● archive end)) (Some end) (None)))
+      (if (= (bytes->hex (sha256 end)) (● archive end)) (Some end) (None)))
 
     ;; The archive's last bytes say where its directory starts, and its
     ;; end runs from there.

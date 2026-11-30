@@ -106,7 +106,7 @@
           ((Some line)
            (let ((header (without-return line)))
              (cond
-              ((string=? header "")
+              ((= header "")
                (match length ((Some _) (Ok length)) ((None) (read-headers in length))))
               ((string-prefix? "content-length:" (ascii-downcase header))
                (read-headers in
@@ -251,7 +251,7 @@
 
     (define (document-text (fs Fs) (documents (List Document)) (path String))
       (→ (Option String))
-      (match (find (lambda (document) (string=? (● document path) path)) documents)
+      (match (find (lambda (document) (= (● document path) path)) documents)
         ((Some document) (Some (● document text)))
         ((None)
          (match (read-text-file fs path 67108864)
@@ -271,7 +271,7 @@
       (let loop ((index 0) (line line))
         (cond ((<= line 0) index)
               ((>= index (array-length chars)) index)
-              ((char=? (array-ref chars index) #\newline) (loop (+ index 1) (- line 1)))
+              ((= (array-ref chars index) #\newline) (loop (+ index 1) (- line 1)))
               (else (loop (+ index 1) line)))))
 
     ;; The index of a position's character, at most the end of its line.
@@ -280,7 +280,7 @@
       (let loop ((index (line-start chars line)) (left units))
         (cond ((<= left 0) index)
               ((>= index (array-length chars)) index)
-              ((char=? (array-ref chars index) #\newline) index)
+              ((= (array-ref chars index) #\newline) index)
               (else (loop (+ index 1) (- left (code-units (array-ref chars index))))))))
 
     (define (index->position (chars (Array Char)) (index I64)) (→ Json)
@@ -288,7 +288,7 @@
         (cond ((or (>= at index) (>= at (array-length chars)))
                (object
                 (list (field "line" (Json-Integer line)) (field "character" (Json-Integer units)))))
-              ((char=? (array-ref chars at) #\newline) (loop (+ at 1) (+ line 1) 0))
+              ((= (array-ref chars at) #\newline) (loop (+ at 1) (+ line 1) 0))
               (else (loop (+ at 1) line (+ units (code-units (array-ref chars at))))))))
 
     (define (loc->index (chars (Array Char)) (loc Loc)) (→ I64)
@@ -298,7 +298,7 @@
     (define (index->loc (chars (Array Char)) (file String) (index I64)) (→ Loc)
       (let loop ((at 0) (line 1) (column 1))
         (cond ((>= at index) (new Loc (file file) (line line) (column column)))
-              ((char=? (array-ref chars at) #\newline) (loop (+ at 1) (+ line 1) 1))
+              ((= (array-ref chars at) #\newline) (loop (+ at 1) (+ line 1) 1))
               (else (loop (+ at 1) line (+ column 1))))))
 
     (define (range (chars (Array Char)) (start I64) (end I64)) (→ Json)
@@ -353,7 +353,7 @@
                                   (match (● report loc) ((Some loc) (loc-key loc)) ((None) ""))
                                   " "
                                   (● report message)))))
-        (delete-duplicates (lambda (a b) (string=? (key a) (key b))) reports)))
+        (delete-duplicates (lambda (a b) (= (key a) (key b))) reports)))
 
     ;; Each file's reports, and an empty list for each file reported before
     ;; that has none now, so the editor clears it. Answers the files
@@ -367,12 +367,12 @@
       (→ (Result (List String) Io-Error))
       (∀ (P))
       (⊨ (Write-Port P))
-      (let ((files (delete-duplicates string=? (map (lambda (report) (● report file)) reports))))
+      (let ((files (delete-duplicates = (map (lambda (report) (● report file)) reports))))
         (result-let* ((_ (result-for-each
                           (lambda (file)
                             (publish-file fs out documents
                                           file
-                                          (filter (lambda (report) (string=? (● report file) file))
+                                          (filter (lambda (report) (= (● report file) file))
                                                   reports)))
                           (append files
                                   (filter (lambda (file) (not (member? file files))) before)))))
@@ -474,7 +474,7 @@
       (or (char-whitespace? char) (member? char (string->list "()[]\";'"))))
 
     (define (source-name (name String)) (→ String)
-      (if (string=? (name-owner name) "") (local-name name) (short-name name)))
+      (if (= (name-owner name) "") (local-name name) (short-name name)))
 
     ;; ---- The server ----
 
@@ -556,15 +556,15 @@
       (⊨ (Write-Port P))
       (let ((answered (lambda ((result Json) (next Server)) (→ (Result Server Io-Error))
                         (result-let* ((_ (respond out id result))) (Ok next)))))
-        (cond ((string=? method "initialize")
+        (cond ((= method "initialize")
                (answered capabilities (Server-workspace-set server (opened-folder params))))
-              ((string=? method "shutdown") (answered (Json-Null) server))
-              ((string=? method "textDocument/formatting")
+              ((= method "shutdown") (answered (Json-Null) server))
+              ((= method "textDocument/formatting")
                (answered (formatting server params) server))
-              ((string=? method "textDocument/hover") (answered (hover server params) server))
-              ((string=? method "textDocument/definition")
+              ((= method "textDocument/hover") (answered (hover server params) server))
+              ((= method "textDocument/definition")
                (answered (definition fs server params) server))
-              ((string=? method "textDocument/semanticTokens/full")
+              ((= method "textDocument/semanticTokens/full")
                (answered (colours server params) server))
               (else
                (result-let* ((_ (refuse out id -32601
@@ -582,19 +582,19 @@
       (→ (Result Server Io-Error))
       (∀ (P))
       (⊨ (Write-Port P))
-      (cond ((string=? method "initialized") (checked processes fs clock out server))
-            ((string=? method "textDocument/didOpen")
+      (cond ((= method "initialized") (checked processes fs clock out server))
+            ((= method "textDocument/didOpen")
              (checked processes fs clock out (opened server
                                                      (text-at params
                                                               (list "textDocument" "uri"))
                                                      (text-at params
                                                               (list "textDocument" "text")))))
-            ((string=? method "textDocument/didChange")
+            ((= method "textDocument/didChange")
              (Ok
               (opened server (text-at params (list "textDocument" "uri")) (changed-text params))))
-            ((string=? method "textDocument/didClose") (Ok (closed server params)))
-            ((string=? method "textDocument/didSave") (checked processes fs clock out server))
-            ((string=? method "exit") (Ok (Server-exiting-set server #t)))
+            ((= method "textDocument/didClose") (Ok (closed server params)))
+            ((= method "textDocument/didSave") (checked processes fs clock out server))
+            ((= method "exit") (Ok (Server-exiting-set server #t)))
             (else (Ok server))))
 
     ;; Full text in every change, as the capabilities ask: the last change
@@ -651,7 +651,7 @@
         ((None) server)))
 
     (define (without-document (documents (List Document)) (path String)) (→ (List Document))
-      (filter (lambda (document) (not (string=? (● document path) path))) documents))
+      (filter (lambda (document) (not (= (● document path) path))) documents))
 
     ;; ---- Checking ----
 
@@ -768,7 +768,7 @@
       (match (match (text-at params (list "textDocument" "uri"))
                ((Some uri) (uri->path uri))
                ((None) (None)))
-        ((Some path) (find (lambda (document) (string=? (● document path) path))
+        ((Some path) (find (lambda (document) (= (● document path) path))
                            (● server documents)))
         ((None) (None))))
 
@@ -778,7 +778,7 @@
       (match (requested server params)
         ((Some document)
          (let* ((text (● document text)) (formatted (format-source text format-width)))
-           (if (string=? text formatted)
+           (if (= text formatted)
                (Json-Array (Nil))
                (Json-Array
                 (list (object (list (field "range"
@@ -812,7 +812,7 @@
                                               (Json-String
                                                (string-append "```snail\n" (source-name name) " : "
                                                               (type->string (● use type)) "\n```"
-                                                              (if (string=? (name-owner name) "")
+                                                              (if (= (name-owner name) "")
                                                                   ""
                                                                   (string-append "\n\nfrom `"
                                                                                  (name-owner name)
@@ -853,7 +853,7 @@
              (or (= start 0) (delimiter? (array-ref chars (- start 1))))
              (or (= end (array-length chars)) (delimiter? (array-ref chars end)))
              (every? (lambda (offset)
-                       (char=? (array-ref chars (+ start offset)) (array-ref written offset)))
+                       (= (array-ref chars (+ start offset)) (array-ref written offset)))
                      (iota (array-length written))))))
 
     ;; ---- Colours ----
@@ -924,7 +924,7 @@
 
     (define (step (chars (Array Char)) (cursor Cursor)) (→ Cursor)
       (let ((char (array-ref chars (● cursor at))))
-        (if (char=? char #\newline)
+        (if (= char #\newline)
             (new Cursor (at (+ (● cursor at) 1)) (line (+ (● cursor line) 1)) (column 0))
             (new Cursor (at (+ (● cursor at) 1)) (line (● cursor line))
                  (column (+ (● cursor column) (code-units char)))))))
@@ -940,7 +940,7 @@
           (let ((piece (lambda () (spanned from cursor type modifiers out))))
             (cond
              ((>= (● cursor at) (● token end)) (Pair cursor (reverse (piece))))
-             ((char=? (array-ref chars (● cursor at)) #\newline)
+             ((= (array-ref chars (● cursor at)) #\newline)
               (let ((next (step chars cursor))) (loop next next (piece))))
              (else (loop from (step chars cursor) out)))))))
 

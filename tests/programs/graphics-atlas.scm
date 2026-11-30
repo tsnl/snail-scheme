@@ -117,8 +117,8 @@
 (define (heads (lines (List String))) (→ (List String))
   (map (lambda (line)
          (let ((words (words-of line)))
-           (cond ((string=? (list-ref words 0) "create") (string-join (take words 4) " "))
-                 ((string=? (list-ref words 0) "pass") (string-join (take words 3) " "))
+           (cond ((= (list-ref words 0) "create") (string-join (take words 4) " "))
+                 ((= (list-ref words 0) "pass") (string-join (take words 3) " "))
                  (else line))))
        lines))
 

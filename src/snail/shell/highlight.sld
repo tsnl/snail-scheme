@@ -210,7 +210,7 @@
     (define (plain-name-class (name String)) (→ Class)
       (cond ((member? name keywords) (Keyword))
             ((match (string->list name)
-               ((Cons first _) (and (not (char<? first #\A)) (not (char<? #\Z first))))
+               ((Cons first _) (and (not (< first #\A)) (not (< #\Z first))))
                ((Nil) #f))
              (Type-Name))
             (else (Identifier))))

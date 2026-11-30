@@ -22,7 +22,7 @@
                 (_ (newline out))
                 (_ (write out (fold-left + 0 (table-values updated))))
                 (_ (newline out))
-                (_ (write out (delete-duplicates string=? (list "a" "b" "a" "c" "b"))))
+                (_ (write out (delete-duplicates = (list "a" "b" "a" "c" "b"))))
                 (_ (newline out))
                 (_ (write out (list (take (iota 5) 2) (list-drop (iota 5) 3)))))
     (newline out)))

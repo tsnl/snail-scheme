@@ -453,7 +453,7 @@
         ((Banner) "banner")))
 
     (define (placed (name String) (panels (List Panel))) (→ (List Panel))
-      (filter (lambda (panel) (string=? (place-name (● panel place)) name)) panels))
+      (filter (lambda (panel) (= (place-name (● panel place)) name)) panels))
 
     (define (panel-column (panel Panel)) (→ I32)
       (match (● panel place)
@@ -549,8 +549,8 @@
               (ui:Attr "data-tone" (tone-name (● face tone)))
               (ui:Attr "title" help)
               (ui:Attr "aria-label"
-                       (cond ((string=? help "") "")
-                             ((string=? text "") help)
+                       (cond ((= help "") "")
+                             ((= text "") help)
                              (else (string-append text " " help)))))))
 
     (define (tone-name (tone Tone)) (→ String)
@@ -568,7 +568,7 @@
     (define (part (class String) (text String)) (→ (ui:Html Input))
       (ui:Element "span"
                   (list (ui:Attr "class" class))
-                  (if (string=? text "") (Nil) (list (ui:Text text)))))
+                  (if (= text "") (Nil) (list (ui:Text text)))))
 
     (define (span-html (span Span)) (→ (ui:Html Input))
       (match span
@@ -611,7 +611,7 @@
                         (ui:Attr "data-key" (● face key))
                         (ui:Attr "title" (● face help))
                         (ui:Attr "style" (box-style (* width scale) (* height scale))))
-                  (if (string=? url "")
+                  (if (= url "")
                       (Nil)
                       (list (ui:Element "img"
                                         (list (ui:Attr "src" url)

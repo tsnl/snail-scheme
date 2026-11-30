@@ -520,7 +520,7 @@
     (define (arg-binding (n Node) (k I64)) (→ I64)
       (if (bodied? n)
           (let ((name (view-port-key (list-ref (● n args) k))))
-            (match (list-index (lambda (v) (string=? (view-port-key v) name)) (map-ports n))
+            (match (list-index (lambda (v) (= (view-port-key v) name)) (map-ports n))
               ((Some j) j)
               ((None) (panic "tensor lower: a body's argument has no binding"))))
           k))
@@ -537,7 +537,7 @@
       (reverse (fold-left (lambda (seen a)
                             (if (or (own-port? n a)
                                     (any?
-                                     (lambda (s) (string=? (view-port-key s) (view-port-key a)))
+                                     (lambda (s) (= (view-port-key s) (view-port-key a)))
                                      seen))
                                 seen
                                 (Cons a seen)))
@@ -823,14 +823,14 @@
              (< (table-ref-or at param step) step)
              (<= (table-ref-or last param -1) step)
              (every? (lambda (a)
-                       (or (not (string=? (● a node key) param))
+                       (or (not (= (● a node key) param))
                            (and (whole-buffer? a) (equal-lists? (shape-of a) shape))))
                      (● n args)))))
 
     ;; Whether update `u`'s map writes it into its param.
     (define (written-in-place? (ports (Table View)) (u (Pair View View))) (→ Bool)
       (match (table-ref ports (port-key (● u second node) (● u second port)))
-        ((Some target) (string=? (● target node key) (● u first node key)))
+        ((Some target) (= (● target node key) (● u first node key)))
         ((None) #f)))
 
     ;; A map writing updates in place, as it is built: reading each param
@@ -852,7 +852,7 @@
            (key (● n key))
            (kind (● n kind))
            (args (map (lambda (a)
-                        (if (string=? (● a node key) (● target node key))
+                        (if (= (● a node key) (● target node key))
                             (new View (node n) (port port) (accessor (● a accessor)))
                             a))
                       (● n args)))
@@ -861,7 +861,7 @@
 
     ;; Whether an argument is a port of the node itself, as one a map
     ;; writing an update in place reads its param through.
-    (define (own-port? (n Node) (a View)) (→ Bool) (string=? (● a node key) (● n key)))
+    (define (own-port? (n Node) (a View)) (→ Bool) (= (● a node key) (● n key)))
 
     ;; ---- Running ----
 
@@ -1339,7 +1339,7 @@
         (_ #f)))
 
     (define (one-name? (names (List String))) (→ Bool)
-      (every? (lambda (n) (string=? n (list-ref names 0))) names))
+      (every? (lambda (n) (= n (list-ref names 0))) names))
 
     ;; A choice of zero whose condition is one value takes the names a
     ;; choice of that condition and value already has, or a guard's. Fusing

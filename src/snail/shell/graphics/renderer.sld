@@ -130,7 +130,7 @@
     (define (described (h (Handle T))) (→ String) (∀ (T))
       (match h
         ((Handle-Of id kind name _)
-         (string-append kind (if (string=? name "") "" (string-append " " name))
+         (string-append kind (if (= name "") "" (string-append " " name))
                         " (" (repr id) ")"))))
     ;; What a live resource is; a tombstone's use fails.
     (define (handle-value (h (Handle T))) (→ T) (∀ (T))
@@ -745,7 +745,7 @@
         (match (match shadowed ((Nil) lit) (_ shadowed))
           ((Cons key _)
            (Pair (Some key)
-                 (filter (lambda (l) (not (string=? (● l shining light) (● key shining light))))
+                 (filter (lambda (l) (not (= (● l shining light) (● key shining light))))
                          lit)))
           ((Nil) (Pair (None) (Nil))))))
     (define (key-light (key (Option Shining-Slot))) (→ Key-Light)
@@ -780,7 +780,7 @@
              (forward (resize-forward (● r forward) (● f width) (● f height) (● f samples)))
              (shining (resolved-shining r (● f shining)))
              (key (key-light (● shining first))))
-        (unless (string=? (tone-name (● f tone)) (tone-name (● r tone)))
+        (unless (= (tone-name (● f tone)) (tone-name (● r tone)))
           (retone-forward! forward (● f tone))
           (set! (● r tone) (● f tone)))
         (set-directional-lights! forward (beams (● shining second)))
@@ -866,9 +866,9 @@
         (read-entries! in limit
                        (lambda (e)
                          (cond
-                          ((string=? (● e kind) "resource")
+                          ((= (● e kind) "resource")
                            (replayed! r state (deserialize (● e bytes))))
-                          ((string=? (● e kind) "frame")
+                          ((= (● e kind) "frame")
                            (render! r (deserialize (● e bytes)))
                            (unit))
                           (else

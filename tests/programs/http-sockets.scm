@@ -46,8 +46,8 @@
        (require (write-all client (make-array 131073 (i32->u8 88))))
        (let ((response (require (read-all client))))
          (require ((● tcp finish-connection) client 2000))
-         (unless (string=? (text response)
-                           "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\ncontent-type: text/plain\r\n\r\nbody")
+         (unless (= (text response)
+                    "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\ncontent-type: text/plain\r\n\r\nbody")
            (panic "incomplete HTTP response")))
        (ok-or-panic (write-line out
                                 "HTTP exchange: real sockets, suspended handler, unread input and graceful finish")))))

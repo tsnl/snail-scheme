@@ -206,7 +206,7 @@
                                         (label (string-append "forward/" name))
                                         (module module)
                                         (vertex-entry vertex)
-                                        (buffers (if (string=? vertex "background_vertex")
+                                        (buffers (if (= vertex "background_vertex")
                                                      (Nil)
                                                      (attributes)))
                                         (fragment (Some (new Fragment-State
@@ -597,7 +597,7 @@
                               " ")))
         (match (● r lit)
           ((Some kept)
-           (if (string=? (● kept key) key) (● kept group) (relit! r key sky cascades grid)))
+           (if (= (● kept key) key) (● kept group) (relit! r key sky cascades grid)))
           ((None) (relit! r key sky cascades grid)))))
     (define (relit! (r Forward) (key String) (sky Sky) (cascades Cascades) (grid Plane))
       (→ Gpu-Bind-Group)

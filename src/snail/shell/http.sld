@@ -177,8 +177,8 @@
                          (= (array-ref chars 6) #\.)
                          (digit? (array-ref chars 7)))))
              (Err (Malformed "HTTP version")))
-            ((not (string=? version "HTTP/1.1")) (Err (Unsupported "HTTP version")))
-            ((or (string=? method "CONNECT") (not (string-prefix? "/" target)))
+            ((not (= version "HTTP/1.1")) (Err (Unsupported "HTTP version")))
+            ((or (= method "CONNECT") (not (string-prefix? "/" target)))
              (Err (Unsupported "request target form")))
             ((not (target? target)) (Err (Malformed "request target")))
             (else (Ok (Pair method target)))))
@@ -204,7 +204,7 @@
     (define (header-values (headers (List Header)) (name String)) (→ (List String))
       (let ((name (lower-ascii name)))
         (map (lambda (record) (● record value))
-             (filter (lambda (header) (string=? (● header name) name)) headers))))
+             (filter (lambda (header) (= (● header name) name)) headers))))
 
     ;; The check precedes arithmetic, including for thousands of digits.
 
@@ -342,8 +342,8 @@
     ;; final segment, so `/a/b/..` is `/a/`.
 
     (define (dot-step (segment String) (final Bool) (segments (List String))) (→ (List String))
-      (cond ((string=? segment ".") (if final (Cons "" segments) segments))
-            ((string=? segment "..")
+      (cond ((= segment ".") (if final (Cons "" segments) segments))
+            ((= segment "..")
              (if final (Cons "" (list-drop segments 1)) (list-drop segments 1)))
             (else (Cons segment segments))))
 
@@ -433,7 +433,7 @@
                                         "\r\n"))))
 
     (define (response-body (method String) (status I32) (bytes Bytes)) (→ Bytes)
-      (if (or (string=? method "HEAD") (= status 204) (= status 205) (= status 304)) #u8() bytes))
+      (if (or (= method "HEAD") (= status 204) (= status 205) (= status 304)) #u8() bytes))
 
     ;; The head after `prefix`: the fields, then the empty line. Every
     ;; character is ASCII, which response-fields established, so each is
@@ -450,7 +450,7 @@
       (→ (Result Response-Parts Http-Error))
       (cond ((or (not (token? method)) (< status 200) (> status 599))
              (Err (Invalid-Response "method or final status")))
-            ((and (string=? method "CONNECT") (< status 300)) (Err (Unsupported "CONNECT tunnel")))
+            ((and (= method "CONNECT") (< status 300)) (Err (Unsupported "CONNECT tunnel")))
             (else
              (match (head-bytes (response-prefix status (array-length bytes)) headers)
                ((Err error) (Err error))
