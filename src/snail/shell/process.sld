@@ -1,13 +1,14 @@
 ;; Child processes with piped standard streams, a command run to its end,
 ;; and replacing the program with a command, as the capability
-;; `Processes`: a record of its operations. A child's standard streams are
+;; `Processes`: a class of its operations. A child's standard streams are
 ;; ports, read and written as any other. The host's start an operation
 ;; that waits on the native host and wait by ticket, as (snail shell
 ;; socket)'s do, and answer what went wrong as an Io-Error. Stage 0's tool runner,
 ;; host/chez/snail/stage0/process.sls, has the same name; Chez never sees src/.
 (define-library (snail shell process)
   (export
-   Processes
+   Processes spawn close-input send-signal wait-exit close-process run-command exec-command
+   Host-Processes
    Signals termination Host-Signals
    host-processes host-signals
    Command
@@ -23,6 +24,7 @@
    (only (snail core io)
          Host
          Process-Environment
+         Host-Environment
          host-environment
          Io-Error
          Read-Port
@@ -133,56 +135,67 @@
     ;; bytes, or None at the end of the stream; writing gives the count
     ;; accepted. Closing a process that is still running kills it.
     ;;
-    ;; `run` runs a command to its end with `input` as its standard input,
+    ;; `run-command` runs a command to its end with `input` as its standard input,
     ;; and gives how it ended and what it wrote. It blocks the program: no
     ;; task runs until the child exits, so it serves a tool that runs once,
-    ;; and a service spawns instead. `exec` replaces the program with the
+    ;; and a service spawns instead. `exec-command` replaces the program with the
     ;; command, as execve does: the command takes over this process and its
     ;; standard streams, and nothing of the program runs after. It returns
     ;; only when it cannot, with why.
-    (record Processes
-      ((spawn (Fn Command → (Result Process Io-Error)))
-       (close-input (Fn Process → (Result Unit Io-Error)))
-       (send-signal (Fn Process Signal → (Result Unit Io-Error)))
-       (wait-exit (Fn Process → (Result Exit Io-Error)))
-       (close-process (Fn Process → (Result Unit Io-Error)))
-       (run (Fn Command Bytes → (Result Captured Io-Error)))
-       (exec (Fn Command → Io-Error))))
+    (typeclass (Processes P)
+      (declare (spawn (processes P) (command Command)) (→ (Result Process Io-Error)))
+      (declare (close-input (processes P) (child Process)) (→ (Result Unit Io-Error)))
+      (declare (send-signal (processes P) (child Process) (signal Signal))
+        (→ (Result Unit Io-Error)))
+      (declare (wait-exit (processes P) (child Process)) (→ (Result Exit Io-Error)))
+      (declare (close-process (processes P) (child Process)) (→ (Result Unit Io-Error)))
+      (declare (run-command (processes P) (command Command) (input Bytes))
+        (→ (Result Captured Io-Error)))
+      (declare (exec-command (processes P) (command Command)) (→ Io-Error)))
 
-    ;; Node's child processes.
-    (define (host-processes (host Host)) (→ Processes)
-      (let ((environment (host-environment host)))
-        (new Processes
-          (spawn (lambda (command)
-                   (match (located environment command)
-                     ((Ok path)
-                      (send-command command path)
-                      (native host-start-spawn spawned))
-                     ((Err error) (Err error)))))
-          (close-input (lambda (child)
-                         (answered (host-close-input (process-handle child)) done)))
-          (send-signal (lambda (child signal)
-                         (answered (host-send-signal (process-handle child) (signal-number signal))
-                                   done)))
-          (wait-exit (lambda (child)
-                       (native
-                        (lambda (ticket) (host-start-wait-exit ticket (process-handle child)))
-                        held-exit)))
-          (close-process (lambda (child)
-                           (answered (host-close-process (process-handle child)) done)))
-          (run (lambda (command input)
-                 (match (located environment command)
-                   ((Ok path)
-                    (send-command command path)
-                    (answered (host-run input) captured))
-                   ((Err error) (Err error)))))
-          (exec (lambda (command)
-                  (match (located environment command)
-                    ((Ok path)
-                     (send-command command path)
-                     (host-exec)
-                     (held-error))
-                    ((Err error) error)))))))
+    ;; Node's child processes, which only a Host makes. It keeps the
+    ;; environment whose PATH finds a command's program.
+    (enum Host-Processes
+      (The-Processes ((environment Host-Environment))))
+
+    (define (host-processes (host Host)) (→ Host-Processes)
+      (The-Processes (host-environment host)))
+
+    (define (search-environment (processes Host-Processes)) (→ Host-Environment)
+      (match processes
+        ((The-Processes environment) environment)))
+
+    (instance (Processes Host-Processes)
+      (define (spawn (processes Host-Processes) (command Command)) (→ (Result Process Io-Error))
+        (match (located (search-environment processes) command)
+          ((Ok path)
+           (send-command command path)
+           (native host-start-spawn spawned))
+          ((Err error) (Err error))))
+      (define (close-input (processes Host-Processes) (child Process)) (→ (Result Unit Io-Error))
+        (answered (host-close-input (process-handle child)) done))
+      (define (send-signal (processes Host-Processes) (child Process) (signal Signal))
+        (→ (Result Unit Io-Error))
+        (answered (host-send-signal (process-handle child) (signal-number signal)) done))
+      (define (wait-exit (processes Host-Processes) (child Process)) (→ (Result Exit Io-Error))
+        (native (lambda (ticket) (host-start-wait-exit ticket (process-handle child))) held-exit))
+      (define (close-process (processes Host-Processes) (child Process))
+        (→ (Result Unit Io-Error))
+        (answered (host-close-process (process-handle child)) done))
+      (define (run-command (processes Host-Processes) (command Command) (input Bytes))
+        (→ (Result Captured Io-Error))
+        (match (located (search-environment processes) command)
+          ((Ok path)
+           (send-command command path)
+           (answered (host-run input) captured))
+          ((Err error) (Err error))))
+      (define (exec-command (processes Host-Processes) (command Command)) (→ Io-Error)
+        (match (located (search-environment processes) command)
+          ((Ok path)
+           (send-command command path)
+           (host-exec)
+           (held-error))
+          ((Err error) error))))
 
     ;; ---- Termination ----
 

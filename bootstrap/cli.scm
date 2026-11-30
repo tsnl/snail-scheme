@@ -120,7 +120,8 @@
        (arguments rest)))
     ((Nil) (panic (usage)))))
 
-(define (build-job (processes Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ String)
+(define (build-job (processes Host-Processes) (fs Fs) (clock Host-Clock) (job Script-Job))
+  (→ String)
   (build-script processes
                 fs
                 clock
@@ -134,7 +135,7 @@
 ;; its package holds. A page has nothing to run here, so it is refused
 ;; before it is built.
 
-(define (run-script (processes Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ Unit)
+(define (run-script (processes Host-Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ Unit)
   (let ((tools (● job tools)))
     (match (● (● job flags) platform)
       ((Node) (become processes (● tools node)
@@ -143,10 +144,10 @@
                                   (● job arguments)))))
       ((Browser) (panic "a page is not run here: build it, then serve its output")))))
 
-(define (become (processes Processes) (program String) (arguments (List String))) (→ Unit)
+(define (become (processes Host-Processes) (program String) (arguments (List String))) (→ Unit)
   (let ((error
-         ((● processes exec)
-          (new Command (program program) (arguments arguments) (directory ".")))))
+         (exec-command processes
+                       (new Command (program program) (arguments arguments) (directory ".")))))
     (panic (string-append "cannot run " program ": " (● error code)))))
 
 ;; The script's whole program as WebAssembly text. A generated library
@@ -268,7 +269,7 @@
 ;; A script's build, or its run.
 
 (define (invoke
-         (processes Processes)
+         (processes Host-Processes)
          (fs Fs)
          (clock Host-Clock)
          (out Standard-Output)
@@ -288,7 +289,7 @@
 (define (main
          (invoked Arguments)
          (environment Host-Environment)
-         (processes Processes)
+         (processes Host-Processes)
          (fs Fs)
          (clock Host-Clock)
          (in Standard-Input)

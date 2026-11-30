@@ -143,7 +143,7 @@
 
 (define (main (arguments Arguments)
               (fs Fs)
-              (processes Processes)
+              (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
   (→ (Result Unit Io-Error))

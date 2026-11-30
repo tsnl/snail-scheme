@@ -177,14 +177,14 @@
     ;; generation. A producer can call this too, with `producer-tools`, to
     ;; embed another build: its generated library links the files.
 
-    (define (build-script (processes Processes)
+    (define (build-script (processes P)
                           (fs Fs)
                           (clock C)
                           (tools Tools)
                           (script Script)
                           (platform Platform)
                           (mode Mode))
-      (→ String) (∀ (C)) (⊨ (Clock C))
+      (→ String) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (match (with-builder fs clock (building-script tools script)
                            (● script workspace)
                            mode
@@ -236,13 +236,13 @@
     ;; The script checked for `platform` as a build would, its producers
     ;; run, and nothing written: its program as the checker typed it.
 
-    (define (check-script (processes Processes)
+    (define (check-script (processes P)
                           (fs Fs)
                           (clock C)
                           (tools Tools)
                           (script Script)
                           (platform Platform))
-      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
+      (→ (Result Typed Failure)) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (checking processes fs clock (building-script tools script)
                 (● script workspace)
                 (lambda (working) (script-target fs script platform))))
@@ -250,13 +250,13 @@
     ;; The library `name` of `workspace`, checked as the program that
     ;; imports it is, under no target.
 
-    (define (check-library (processes Processes)
+    (define (check-library (processes P)
                            (fs Fs)
                            (clock C)
                            (tools Tools)
                            (workspace String)
                            (name (List String)))
-      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
+      (→ (Result Typed Failure)) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (checking processes fs clock tools
                 workspace
                 (lambda (working)
@@ -272,13 +272,13 @@
     ;; The program `target` gives, in a working directory of its own,
     ;; checked as a debug build would check it.
 
-    (define (checking (processes Processes)
+    (define (checking (processes P)
                       (fs Fs)
                       (clock C)
                       (tools Tools)
                       (workspace String)
                       (target (Fn String → Target)))
-      (→ (Result Typed Failure)) (∀ (C)) (⊨ (Clock C))
+      (→ (Result Typed Failure)) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (with-builder fs clock tools
                     workspace
                     (Debug)
@@ -412,12 +412,12 @@
     ;; Builds a target into a new generation, which goes if the build of it
     ;; fails.
 
-    (define (build-target (processes Processes)
+    (define (build-target (processes P)
                           (fs Fs)
                           (clock C)
                           (builder Builder)
                           (target Target))
-      (→ Output) (∀ (C)) (⊨ (Clock C))
+      (→ Output) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (let* ((name (● target name))
              (directory (prepare-generation fs clock builder name)))
         (removing fs directory
@@ -443,23 +443,23 @@
     ;; The target's program in its generation, compiled anew, with the
     ;; files it links; answers the libraries the program holds.
 
-    (define (build-program (processes Processes)
+    (define (build-program (processes P)
                            (fs Fs)
                            (builder Builder)
                            (target Target)
                            (directory String))
-      (→ (List String))
+      (→ (List String)) (∀ (P)) (⊨ (Processes P))
       (in-working fs builder (● target name)
                   (lambda (working)
                     (let ((checked (check-target processes fs builder target working)))
                       (write-program processes fs builder target directory working checked)))))
 
-    (define (check-target (processes Processes)
+    (define (check-target (processes P)
                           (fs Fs)
                           (builder Builder)
                           (target Target)
                           (working String))
-      (→ Checked)
+      (→ Checked) (∀ (P)) (⊨ (Processes P))
       (let* ((root (string-append working "/config"))
              (dir (string-append root "/snail/shell"))
              (directories (Cons root (● builder directories))))
@@ -481,12 +481,12 @@
     ;; in its store/; answers the libraries it holds. A release build's is
     ;; linked in `working` and optimized from there.
 
-    (define (write-program (processes Processes) (fs Fs) (builder Builder)
+    (define (write-program (processes P) (fs Fs) (builder Builder)
                            (target Target)
                            (directory String)
                            (working String)
                            (checked Checked))
-      (→ (List String))
+      (→ (List String)) (∀ (P)) (⊨ (Processes P))
       (let* ((program (compiled (lambda () (checked->wat checked))))
              (output (string-append directory "/" (program-name (● target name)))))
         (match (● builder mode)
@@ -529,8 +529,8 @@
     ;; The plain and assembler-only runtimes are built with the command
     ;; line; any other set of features is built here, once, in a Cargo
     ;; target of its own, which Cargo then keeps up to date.
-    (define (program-runtime (processes Processes) (builder Builder) (libraries (List String)))
-      (→ String)
+    (define (program-runtime (processes P) (builder Builder) (libraries (List String)))
+      (→ String) (∀ (P)) (⊨ (Processes P))
       (let ((tools (● builder tools))
             (features (map (lambda (entry) (● entry second))
                            (filter (lambda (entry) (member? (● entry first) libraries))
@@ -541,24 +541,24 @@
           (_
            (let* ((joined (string-join features ","))
                   (target (string-append (● tools root) "/build/wasm-support-" joined)))
-             (run-command processes
-                          (new Command
-                            (program (string-append (● tools root) "/scripts/build-runtime"))
-                            (arguments (list target "--features" joined))
-                            (directory (● tools root)))
-                          (string-append "build the runtime with " joined))
+             (run-tool processes
+                       (new Command
+                         (program (string-append (● tools root) "/scripts/build-runtime"))
+                         (arguments (list target "--features" joined))
+                         (directory (● tools root)))
+                       (string-append "build the runtime with " joined))
              (string-append target "/wasm32-wasip1/release/snail_scheme_support.wasm"))))))
 
     ;; The program at `entry`, compiled in this process to one module and
     ;; linked with the runtime into `output`; the files it links ship beside
     ;; it. The compile's own files stay in `working`.
 
-    (define (link-program (processes Processes) (fs Fs) (builder Builder)
+    (define (link-program (processes P) (fs Fs) (builder Builder)
                           (entry String)
                           (directories (List String))
                           (working String)
                           (output String))
-      (→ (List Linked-File))
+      (→ (List Linked-File)) (∀ (P)) (⊨ (Processes P))
       (let ((program (producing processes fs builder working directories
                                 (lambda ()
                                   (source->wat fs directories
@@ -575,8 +575,8 @@
 
     ;; The whole program fused with its runtime into one module.
 
-    (define (linked-program (processes Processes) (fs Fs) (builder Builder) (program Whole-Program))
-      (→ Bytes)
+    (define (linked-program (processes P) (fs Fs) (builder Builder) (program Whole-Program))
+      (→ Bytes) (∀ (P)) (⊨ (Processes P))
       (match (link (● program text)
                    (read-bytes fs (program-runtime processes builder (● program libraries))))
         ((Ok bytes) bytes)
@@ -589,22 +589,25 @@
     ;; every feature would let it introduce one a host lacks: it then emits
     ;; exact reference types, which Node 26 rejects.
 
-    (define (optimize (processes Processes) (linked String) (output String)) (→ Unit)
-      (run-command processes (new Command (program "wasm-opt")
-                                  (arguments (list "--enable-gc"
-                                                   "--enable-reference-types"
-                                                   "--enable-tail-call"
-                                                   "--enable-bulk-memory"
-                                                   "--enable-nontrapping-float-to-int"
-                                                   "--enable-sign-ext"
-                                                   "--enable-mutable-globals"
-                                                   "--enable-multivalue"
-                                                   "-O2"
-                                                   linked
-                                                   "-o"
-                                                   output))
-                                  (directory "."))
-                   "wasm-opt"))
+    (define (optimize (processes P) (linked String) (output String))
+      (→ Unit)
+      (∀ (P))
+      (⊨ (Processes P))
+      (run-tool processes (new Command (program "wasm-opt")
+                               (arguments (list "--enable-gc"
+                                                "--enable-reference-types"
+                                                "--enable-tail-call"
+                                                "--enable-bulk-memory"
+                                                "--enable-nontrapping-float-to-int"
+                                                "--enable-sign-ext"
+                                                "--enable-mutable-globals"
+                                                "--enable-multivalue"
+                                                "-O2"
+                                                linked
+                                                "-o"
+                                                output))
+                               (directory "."))
+                "wasm-opt"))
 
     ;; What a host runs or a page loads: the program's module, named for
     ;; the last part of its target's name, the script's.
@@ -791,9 +794,9 @@
     ;; Runs a command to its end, and stops the build with what it wrote to
     ;; stderr unless it exits with status 0.
 
-    (define (run-command (processes Processes) (command Command) (name String))
-      (→ Unit)
-      (match ((● processes run) command #u8())
+    (define (run-tool (processes P) (command Command) (name String))
+      (→ Unit) (∀ (P)) (⊨ (Processes P))
+      (match (run-command processes command #u8())
         ((Err error) (fail-build (string-append "cannot run " name ": " (● error code))))
         ((Ok captured)
          (match (● captured exit)
@@ -823,12 +826,12 @@
     ;; when it was reached begin its source, so one that needs its own
     ;; library is an import cycle.
 
-    (define (producing (processes Processes) (fs Fs) (builder Builder)
+    (define (producing (processes P) (fs Fs) (builder Builder)
                        (working String)
                        (directories (List String))
                        (work (Fn → T)))
       (→ T)
-      (∀ (T))
+      (∀ (T P)) (⊨ (Processes P))
       (match (compiling work)
         ((Ok value) value)
         ((Err (Failed diagnostics)) (stop-build (Compile-Failure diagnostics)))
@@ -836,13 +839,13 @@
          (produce processes fs builder working directories key)
          (producing processes fs builder working directories work))))
 
-    (define (produce (processes Processes)
+    (define (produce (processes P)
                      (fs Fs)
                      (builder Builder)
                      (working String)
                      (directories (List String))
                      (key String))
-      (→ Unit)
+      (→ Unit) (∀ (P)) (⊨ (Processes P))
       (let ((program (string-append working "/" key ".wasm")))
         (place-links fs builder
                      working
@@ -856,26 +859,26 @@
     ;; A producer runs in the workspace, and its command line
     ;; names its output's path and then the build's tools (`producer-tools`).
 
-    (define (run-producer (processes Processes)
+    (define (run-producer (processes P)
                           (fs Fs)
                           (builder Builder)
                           (program String)
                           (output String))
-      (→ Unit)
+      (→ Unit) (∀ (P)) (⊨ (Processes P))
       (let ((tools (● builder tools)))
-        (run-command processes (new Command (program (● tools node))
-                                    (arguments (append (list "--no-warnings"
-                                                             (string-append (● tools root)
-                                                                            "/host/native/run-snail.mjs")
-                                                             program
-                                                             output
-                                                             (● tools root)
-                                                             (● tools runtime)
-                                                             (● tools toolchain)
-                                                             (● tools node))
-                                                       (● tools building)))
-                                    (directory (● builder workspace)))
-                     "the producer")
+        (run-tool processes (new Command (program (● tools node))
+                                 (arguments (append (list "--no-warnings"
+                                                          (string-append (● tools root)
+                                                                         "/host/native/run-snail.mjs")
+                                                          program
+                                                          output
+                                                          (● tools root)
+                                                          (● tools runtime)
+                                                          (● tools toolchain)
+                                                          (● tools node))
+                                                    (● tools building)))
+                                 (directory (● builder workspace)))
+                  "the producer")
         (unless (file-exists? fs output)
           (fail-build "the producer did not write its generated library"))))
 
@@ -911,11 +914,11 @@
             "browser/tasks.mjs"
             "browser/trace.mjs"))
 
-    (define (package-node (processes Processes) (fs Fs) (builder Builder)
+    (define (package-node (processes P) (fs Fs) (builder Builder)
                           (name String)
                           (directory String)
                           (libraries (List String)))
-      (→ Unit)
+      (→ Unit) (∀ (P)) (⊨ (Processes P))
       (let ((root (● (● builder tools) root)))
         (for-each (lambda (file)
                     (copy-into fs (string-append root "/host/" file)
@@ -935,14 +938,17 @@
     ;; its own, which Cargo then keeps up to date, and copied to
     ;; `destination`.
 
-    (define (build-gpu-host (processes Processes) (builder Builder) (destination String)) (→ Unit)
+    (define (build-gpu-host (processes P) (builder Builder) (destination String))
+      (→ Unit)
+      (∀ (P))
+      (⊨ (Processes P))
       (let ((root (● (● builder tools) root)))
-        (run-command processes
-                     (new Command
-                       (program (string-append root "/scripts/build-gpu"))
-                       (arguments (list (string-append root "/build/native-gpu") destination))
-                       (directory root))
-                     "build the GPU host")))
+        (run-tool processes
+                  (new Command
+                    (program (string-append root "/scripts/build-gpu"))
+                    (arguments (list (string-append root "/build/native-gpu") destination))
+                    (directory root))
+                  "build the GPU host")))
 
     ;; The package's entry, which runs NAME.wasm beside it with its own
     ;; arguments. Node warns that WASI is experimental as the runner loads,

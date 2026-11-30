@@ -27,7 +27,7 @@
 (record Suite
   ((root String)
    (fs Fs)
-   (processes Processes)
+   (processes Host-Processes)
    (out Standard-Output)))
 
 ;; What a command printed and how it ended: its exit status, or -1 when a
@@ -52,17 +52,17 @@
 ;; while it runs, before its exit is waited for.
 (define (command (suite Suite) (program String) (arguments (List String)) (input Bytes)) (→ Ran)
   (let ((processes (● suite processes)))
-    (match ((● processes spawn)
-            (new Command (program program) (arguments arguments) (directory (● suite root))))
+    (match (spawn processes
+                  (new Command (program program) (arguments arguments) (directory (● suite root))))
       ((Err error) (new Ran (stdout "") (stderr (● error code)) (status 127)))
       ((Ok child)
        ;; A child may stop before it reads its input, so closing that input
        ;; can fail; its status and output say what happened.
        (ignore (write-all (child-input child) input))
-       (let* ((_ ((● processes close-input) child))
+       (let* ((_ (close-input processes child))
               (output (outputs child))
-              (exit ((● processes wait-exit) child))
-              (_ ((● processes close-process) child)))
+              (exit (wait-exit processes child))
+              (_ (close-process processes child)))
          (new Ran
            (stdout (● output first))
            (stderr (● output second))
@@ -424,7 +424,7 @@
       (unless (= (● work passed) (length cases))
         (panic summary)))))
 
-(define (main (arguments Arguments) (fs Fs) (processes Processes) (out Standard-Output))
+(define (main (arguments Arguments) (fs Fs) (processes Host-Processes) (out Standard-Output))
   (→ (Result Unit Io-Error))
   (match (command-line arguments)
     ((Cons _ (Cons root selected))

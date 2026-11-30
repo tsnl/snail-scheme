@@ -248,9 +248,9 @@ delivery protocol and retains no managed wrapper.
 
 ## Child processes
 
-`(snail shell process)` provides `Processes`: child processes with
-their standard streams piped to the program. Import it and hand a
-`Processes` to the code using it. Every operation returns `Result` with an
+`(snail shell process)` provides the class `Processes`: child processes
+with their standard streams piped to the program. Import it and hand
+Node's, a `Host-Processes`, to the code using it. Every operation returns `Result` with an
 `Io-Error` whose `code` is a string such as `"EBADF"` or a native error
 code. As for sockets, nothing cancels a waiting task.
 
@@ -320,8 +320,8 @@ order, here by terminating a child and waiting for it:
 (dispatch
  (lambda ()
    (termination signals)
-   ((● processes send-signal) child (Terminate))
-   ((● processes wait-exit) child)))
+   (send-signal processes child (Terminate))
+   (wait-exit processes child)))
 ```
 
 A wait ends with its signal, so a second Ctrl-C during that shutdown ends

@@ -44,11 +44,13 @@ The compiler, build tools and archive cache share a disk format for immutable by
 
 ## `(snail shell process)`
 
-Child processes, as the capability `Processes`, made by `host-processes`:
-spawn a `Command` with piped standard streams, whose `child-input` and
+Child processes, as the class `Processes`, whose instance for Node is
+`Host-Processes`, made by `host-processes`:
+`spawn` a `Command` with piped standard streams, whose `child-input` and
 `child-output` are ports to write and read, close its input, signal it and
-wait for its `Exit` (`Exited` or `Signaled`); `run` a command to its end and
-answer what it `Captured`; or `exec` one in place of the program. Each
+wait for its `Exit` (`Exited` or `Signaled`); `run-command` runs one to its
+end and answers what it `Captured`; and `exec-command` runs one in place of
+the program. Each
 fails with an `Io-Error`. `Host-Signals`, made by `host-signals`,
 answers the termination signal the program was sent
 ([child processes](../runtimes/networking.md#child-processes)).

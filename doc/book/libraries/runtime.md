@@ -66,7 +66,7 @@ asks for what it needs by its parameters' types; a function here of no
 parameters provides each, made from the one `Host` the target holds. Every
 host gives `Host`, `Arguments`, `Host-Environment`, `Standard-Output`,
 `Standard-Error`, `Host-Clock` and `Host-Resources`. Node adds
-`Standard-Input`, `Fs`, `Processes`, `Host-Signals`, `Tcp`,
+`Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`,
 `Udp` and `Host-Web`. A program that draws asks for `Host` and makes its `Gpu` with
 `host-gpu` ([capabilities](../snail-scheme/capabilities.md)).
 
