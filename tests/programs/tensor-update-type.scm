@@ -1,7 +1,7 @@
 ;; An update of the right byte length can still have the wrong element type.
 (import
  (snail core base)
- (snail shell gpu record)
+ (only (snail shell gpu) with-recorded-gpu)
  (snail shell tensor)
  (snail shell tensor lower))
 

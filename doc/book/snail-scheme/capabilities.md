@@ -119,8 +119,8 @@ gives (`tests/programs/ports.scm`):
 So a test double is a value the test makes and passes: a `Clock` that
 answers a fixed time, a `Tcp` whose connections are buffers
 (`tests/programs/tcp-handler.scm`), the `Gpu` of
-`(snail shell gpu record)`, which records each command instead of running
-it, or the `Dom` of `(snail shell dom memory)`, a document in memory. Two
+`with-recorded-gpu`, which records each command instead of running
+it, or the `Dom` of `with-memory-dom`, a document in memory. Two
 ports compose into one that writes both; a port over another adds a
 prefix. None of this needs the language's help.
 

@@ -3,8 +3,7 @@
  (except (snail core io) write)
  (snail core task)
  (snail shell socket)
- (snail shell http)
- (snail shell http exchange))
+ (snail shell http))
 
 (define (assert (condition Bool))
   (→ Unit)

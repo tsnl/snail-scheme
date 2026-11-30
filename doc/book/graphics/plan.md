@@ -52,7 +52,7 @@ another one changes what the calls do without changing their callers.
 through `host/browser/gpu.mjs`: the browser target provides it to a page's
 main, and a program on Node makes it itself, where it uses Dawn
 ([WebGPU on Node](#webgpu-on-node)).
-`with-recorded-gpu` (`(snail shell gpu record)`) records them instead, so a
+`with-recorded-gpu` (`(snail shell gpu)`) records them instead, so a
 library is tested without a device (`tests/programs/gpu-record.scm`).
 `tests/browser/gpu.mjs` draws, reads back, decodes and dispatches a compute
 shader on Chromium's software WebGPU, and `tests/gpu.mjs` runs the checks

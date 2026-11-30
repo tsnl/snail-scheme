@@ -5,7 +5,6 @@
  (snail core base)
  (snail core io)
  (snail shell gpu)
- (snail shell gpu record)
  (snail shell graphics pod)
  (snail shell graphics mesh)
  (snail shell graphics gltf)

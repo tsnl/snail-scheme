@@ -3,7 +3,6 @@
  (snail core io)
  (snail core task)
  (snail shell dom)
- (snail shell dom memory)
  (snail shell ui))
 
 ;; The reconciler's cases, a view per step, each click on "next" moving to

@@ -30,7 +30,6 @@
    (snail core io)
    (snail core table)
    (snail shell json)
-   (snail shell json read)
    (only (snail shell format) format-source format-width)
    (only (snail shell highlight)
          Class

@@ -83,10 +83,6 @@ write the answer, and `head-limit` and `body-limit` bound what is read; an
 `Http-Error` says why a request was refused
 ([HTTP protocol](../snail-scheme/http.md)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/http.sld)
-
-## `(snail shell http exchange)`
-
 One request and its response over a connection of any type that is a
 port, which a `Tcp` finishes and closes. `serve-one` is the whole exchange
 with one handler. A server that chooses between reading and
@@ -95,7 +91,7 @@ needs only the request's method, so a server can answer a request it could
 not read. A failure of either leaves the connection open for the caller to
 close, as `serve-one` does.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/http/exchange.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/http.sld)
 
 ## `(snail shell web)`
 

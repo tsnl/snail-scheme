@@ -6,7 +6,7 @@
  (snail shell resource)
  (snail shell static-resource serve)
  (only (snail shell http) parse-target header-values Target)
- (only (snail shell http exchange) Response)
+ (only (snail shell http) Response)
  (embedded client))
 
 (define (main (out Standard-Output) (resources Resources)) (→ (Result Unit Io-Error))

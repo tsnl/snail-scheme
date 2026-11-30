@@ -13,8 +13,7 @@
    (only (snail shell compiler blob) blob-digest?)
    (snail core table)
    (snail shell fetch)
-   (snail shell json)
-   (snail shell json read))
+   (snail shell json))
   (begin
 
     ;; ---- The published catalog ----

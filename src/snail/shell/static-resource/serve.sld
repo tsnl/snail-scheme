@@ -9,7 +9,7 @@
    (only (snail shell compiler blob) blob-part-size)
    (only (snail shell static-resource) resource-digest?)
    (only (snail shell http) Header)
-   (only (snail shell http exchange) Response))
+   (only (snail shell http) Response))
   (begin
     (define (resource-headers (path (List String))) (→ (Option (List Header)))
       (match path

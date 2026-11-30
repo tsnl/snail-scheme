@@ -3,8 +3,7 @@
  (except (snail core io) write)
  (snail core task)
  (snail shell socket)
- (snail shell http)
- (snail shell http exchange))
+ (snail shell http))
 
 (define (require (result (Result T Io-Error))) (→ T) (∀ (T))
   (match result ((Ok value) value) ((Err error) (panic (● error code)))))

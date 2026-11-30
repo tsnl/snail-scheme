@@ -1,9 +1,8 @@
 # HTTP protocol
 
 `(snail shell http)` implements a pure, bounded request-head parser, a
-request-target decoder and response serializers, importing only
-`(snail core base)`. `(snail shell http exchange)` reads one complete
-request, calls application code and writes its response over a
+request-target decoder and response serializers. It also reads one
+complete request, calls application code and writes its response over a
 [`Tcp`](../runtimes/networking.md). Applications own accepting and
 scheduling connections; the library supplies no router or server framework.
 
@@ -124,7 +123,7 @@ same `Connection: close` and framing rules. Statuses that forbid a body, 204,
 
 ## One exchange
 
-Import `(snail shell http exchange)` and call `serve-one` with the `Tcp`, an
+Import `(snail shell http)` and call `serve-one` with the `Tcp`, an
 exclusively used connection, an I32 grace period in milliseconds, and an
 application function:
 

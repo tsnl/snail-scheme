@@ -3,7 +3,6 @@
  (snail core io)
  (snail core task)
  (snail shell dom)
- (snail shell dom memory)
  (snail shell ui))
 
 ;; Commands reaching the view's nodes by id, over the document in memory.

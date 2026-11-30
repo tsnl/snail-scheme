@@ -1,5 +1,5 @@
 ;; Zip archives and the DEFLATE streams their members are kept in, read by
-;; (snail shell zip) and (snail shell inflate) from data/notes.zip, a small
+;; (snail shell zip) and (snail shell zip) from data/notes.zip, a small
 ;; archive in Zip64's form: every member's numbers are in its Zip64
 ;; field, and the directory is found through Zip64's end record. Its
 ;; members are a folder; a file kept as it is; deflated files coded by the
@@ -13,7 +13,6 @@
  (snail core io)
  (snail shell resource)
  (snail shell zip)
- (snail shell inflate)
  (only (snail shell compiler sha256) sha256 bytes->hex))
 
 (define (archive) (→ Resource) (link-file "data/notes.zip"))

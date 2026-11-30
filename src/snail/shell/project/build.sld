@@ -57,8 +57,7 @@
    (only (snail shell compiler check) Typed)
    (snail shell process)
    (snail shell assembler)
-   (snail shell json)
-   (snail shell json read))
+   (snail shell json))
   (begin
 
     ;; ---- Tools and modes ----

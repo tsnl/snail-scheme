@@ -56,8 +56,7 @@
    (snail core base)
    (only (snail shell little-endian) uint-le u32)
    (snail shell wire)
-   (snail shell json)
-   (snail shell json read))
+   (snail shell json))
   (begin
 
     ;; ---- The scene ----

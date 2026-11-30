@@ -5,8 +5,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell gpu)
- (snail shell gpu record))
+ (snail shell gpu))
 
 (define shader (→ String) "@vertex fn v() -> @builtin(position) vec4f { return vec4f(); }")
 

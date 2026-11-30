@@ -57,20 +57,16 @@ and a program that imports the library is linked with the runtime's
 
 The `Json` value, with integer numbers apart from others and objects as
 ordered members, and `json->string`, which writes what JavaScript's
-`JSON.stringify` writes for the same value. It is a writer only.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/json.sld)
-
-## `(snail shell json read)`
+`JSON.stringify` writes for the same value.
 
 `string->json` reads any JSON text back as a `Json`, such as a language
 server's message or a glTF scene, and `json-member` finds an object's
-member. It is a library of its own so that a program that only writes JSON
-does not carry a parser.
+member. A program that only writes JSON carries no parser: a build emits
+what a program reaches.
 
 `string->json-values` reads a stream of consecutive JSON values, including adjacent objects. It returns `Some` with an empty list for an empty stream and `None` if any value is malformed.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/json/read.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/json.sld)
 
 ## `(snail shell wire)`
 
@@ -115,21 +111,6 @@ file it names, as a dataset's library holds them
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/syntax.sld)
 
-## `(snail shell inflate)`
-
-`inflate`, which decodes a DEFLATE stream (RFC 1951), the format a zip
-archive's members, gzip files and PNG images keep their bytes in, into the
-number of bytes it must make, as a zip archive's directory gives it. Its
-stored, fixed and dynamic blocks are each a section of the source. The
-input is read as a stream of bits whose place is threaded through every
-step as a number, so decoding allocates nothing but its output and each
-block's codes; a code of up to 10 bits is found in a table, and a longer
-one a bit at a time. A stream that breaks the format, or makes more or
-fewer bytes than it should, answers why. It decodes about 55 MB a second
-on Node.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/inflate.sld)
-
 ## `(snail shell zip)`
 
 Zip archives, read a member at a time, as from a server that answers any
@@ -143,6 +124,17 @@ keeps its wide numbers in Zip64's records, which every function reads.
 Nothing here reads a file or the web: each function reads the bytes it is
 given. Encrypted members, other methods and names that are not UTF-8 are
 refused.
+
+`inflate`, which decodes a DEFLATE stream (RFC 1951), the format a zip
+archive's members, gzip files and PNG images keep their bytes in, into the
+number of bytes it must make, as a zip archive's directory gives it. Its
+stored, fixed and dynamic blocks are each a section of the source. The
+input is read as a stream of bits whose place is threaded through every
+step as a number, so decoding allocates nothing but its output and each
+block's codes; a code of up to 10 bits is found in a table, and a longer
+one a bit at a time. A stream that breaks the format, or makes more or
+fewer bytes than it should, answers why. It decodes about 55 MB a second
+on Node.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/zip.sld)
 

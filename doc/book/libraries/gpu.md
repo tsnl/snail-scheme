@@ -59,17 +59,13 @@ again each frame cost Siegework more than its old JavaScript renderer spent
 drawing, so the program keeps what it makes
 ([WebGPU through a capability](../graphics/plan.md#webgpu-through-a-capability)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/gpu.sld)
-
-## `(snail shell gpu record)`
-
 `with-recorded-gpu` hands its work a `Gpu` that runs nothing: it numbers
 the objects made and records a line for each operation a page would send to
 its host, so a graphics library's test reads what it asked of WebGPU. A
 buffer reads back as zeros, an image is as large as its PNG header says,
 and the canvas is 640 by 480 (`tests/programs/gpu-record.scm`).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/gpu/record.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/gpu.sld)
 
 ## `(snail shell graphics pod)`
 

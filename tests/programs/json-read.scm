@@ -7,8 +7,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell json)
- (snail shell json read))
+ (snail shell json))
 
 (define (read-back (text String)) (→ String)
   (match (string->json text)

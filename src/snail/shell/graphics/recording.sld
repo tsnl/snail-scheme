@@ -10,8 +10,7 @@
    (snail core base)
    (snail core io)
    (snail shell base64)
-   (snail shell json)
-   (snail shell json read))
+   (snail shell json))
   (begin
     (record Entry
       ((kind String)

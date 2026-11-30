@@ -4,8 +4,7 @@
  (snail core base)
  (snail core io)
  (snail shell blob-store)
- (snail shell json)
- (snail shell json read))
+ (snail shell json))
 
 (define (field (name String) (value Json)) (→ (Pair String Json))
   (Pair name value))
