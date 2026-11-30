@@ -309,7 +309,8 @@
                   (panic "tensor lower: two updates of one param")))
              (assignments (map (lambda (u) (prepare-update u written)) updates))
              (roots (append targets (append sinks (map (lambda (u) (● u second)) assignments))))
-             (order (halves-held gpu label (toposort roots)))
+             (order (deferred-updates (halves-held gpu label (one-param-a-name (toposort roots)))
+                      assignments))
              (last (last-uses order))
              (pinned (pinned-keys roots))
              (in-place (in-place-ports assignments sinks order last))
@@ -1555,6 +1556,33 @@
                            ports)))
                    (empty-table)
                    assignments)))
+
+    ;; `order` with each update's map moved past the last node reading its
+    ;; param, where nothing between reads what the map computes: a map
+    ;; running before a reader of its param cannot write it in place, so
+    ;; its value takes a buffer beside the param's and is copied in after
+    ;; every node. A training step's scales were so, behind the rotations'
+    ;; gradient, which reads them through the covariance's forward map: a
+    ;; copy of 50 MB a step at 4,194,304 gaussians. Moving a node later
+    ;; keeps the order topological when nothing it passes reads it.
+    (define (deferred-updates (order (List Node)) (assignments (List (Pair View View))))
+      (→ (List Node))
+      (fold-left deferred order assignments))
+
+    (define (deferred (order (List Node)) (u (Pair View View))) (→ (List Node))
+      (let* ((m (● u second node))
+             (from (table-ref-or (positions order) (● m key) -1))
+             (until (table-ref-or (last-uses order) (● u first node key) -1))
+             (between (take (list-drop order (+ from 1)) (max 0 (- until from)))))
+        (if (and (match (● m kind)
+                   ((Map _) #t)
+                   (_ #f))
+                 (>= from 0)
+                 (> until from)
+                 (not (any? (lambda (n) (any? (lambda (a) (= (● a node key) (● m key))) (● n args)))
+                            between)))
+            (append (take order from) (append between (Cons m (list-drop order (+ until 1)))))
+            order)))
 
     ;; Each node's step in `order`.
     (define (positions (order (List Node))) (→ (Table I64))
