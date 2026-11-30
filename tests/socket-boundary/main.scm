@@ -4,23 +4,41 @@
  (only (snail core task) Scheduler dispatch-in)
  (snail shell socket))
 
-;; A mismatch here is a broken test-host invariant.
-(define-syntax fixture-convert
+;; What a request answers, a case for each result an operation has.
+(enum Answer
+  (Listened
+   ((result (Result Listener Io-Error))))
+  (Connected
+   ((result (Result Connection Io-Error))))
+  (Received
+   ((result (Result (Option Bytes) Io-Error))))
+  (Wrote
+   ((result (Result I32 Io-Error))))
+  (Finished
+   ((result (Result Unit Io-Error))))
+  (Bound
+   ((socket Udp-Socket)))
+  (Got
+   ((result (Result Datagram Io-Error)))))
+
+;; The result an answer of the case holds; another case is a broken
+;; test-host invariant.
+(define-syntax answered-as
   (syntax-rules ()
-    ((_ value target)
-     (match (downcast target value)
-       ((Some checked) checked)
-       ((None) (panic "fixture payload has the wrong type"))))))
+    ((_ answer kind)
+     (match answer
+       ((kind result) result)
+       (_ (panic "the answer is of another operation"))))))
 
 ;; ---- Requests ----
 
 ;; Each operation that waits runs as a task, as a program's would:
 ;; `begin-NAME` dispatches one and answers its task's id, and once
 ;; `answered` holds for that id, `answer` is the operation's result, as an
-;; Any, which the accessors below convert back. A task that traps never
+;; Answer, which the accessors below take apart. A task that traps never
 ;; answers; the host reports the trap under the same id.
 (record Slot
-  ((value (Option Any))))
+  ((value (Option Answer))))
 
 (record Requests
   ((slots (List (Pair I64 Slot)))))
@@ -32,7 +50,7 @@
                  (udp (Udp Udp-Socket))
                  (scheduler Scheduler)
                  (requests Requests)
-                 (work (Fn → Any)))
+                 (work (Fn → Answer)))
   (→ I64)
   (let* ((slot (new Slot (value (None))))
          (id (dispatch-in scheduler (lambda () (set! (● slot value) (Some (work)))))))
@@ -49,7 +67,7 @@
     ((Some _) #t)
     ((None) #f)))
 
-(define (answer (requests Requests) (id I64)) (→ Any)
+(define (answer (requests Requests) (id I64)) (→ Answer)
   (match (● (slot requests id) value)
     ((Some result)
      (set! (● requests slots) (filter (lambda (entry) (not (= (● entry first) id)))
@@ -70,8 +88,8 @@
 (define (open (tcp (Tcp Listener Connection))) (→ (Result Listener Io-Error))
   ((● tcp listen) (require (endpoint "127.0.0.1" 0))))
 
-(define (listener (answer Any)) (→ Listener)
-  (require (fixture-convert answer (Result Listener Io-Error))))
+(define (listener (answer Answer)) (→ Listener)
+  (require (answered-as answer Listened)))
 
 (define (port (tcp (Tcp Listener Connection)) (listener Listener)) (→ I32)
   ((● tcp listener-port) listener))
@@ -83,25 +101,25 @@
   (→ (Result Connection Io-Error))
   ((● tcp accept) listener))
 
-(define (connection (answer Any)) (→ Connection)
-  (require (fixture-convert answer (Result Connection Io-Error))))
+(define (connection (answer Answer)) (→ Connection)
+  (require (answered-as answer Connected)))
 
 (define (receive (connection Connection) (count I32))
   (→ (Result (Option Bytes) Io-Error))
   (read-some connection (i32->i64 count)))
 
-(define (read-count (answer Any)) (→ I32)
-  (match (require (fixture-convert answer (Result (Option Bytes) Io-Error)))
+(define (read-count (answer Answer)) (→ I32)
+  (match (require (answered-as answer Received))
     ((Some bytes) (i64->i32 (array-length bytes)))
     ((None) -1)))
 
-(define (read-byte (answer Any) (index I32)) (→ I32)
-  (match (require (fixture-convert answer (Result (Option Bytes) Io-Error)))
+(define (read-byte (answer Answer) (index I32)) (→ I32)
+  (match (require (answered-as answer Received))
     ((Some bytes) (u8->i32 (array-ref bytes (i32->i64 index))))
     ((None) -1)))
 
-(define (bad-read? (answer Any)) (→ Bool)
-  (match (fixture-convert answer (Result (Option Bytes) Io-Error))
+(define (bad-read? (answer Answer)) (→ Bool)
+  (match (answered-as answer Received)
     ((Err error) (string=? (● error code) "EBADF"))
     ((Ok _) #f)))
 
@@ -111,8 +129,8 @@
     ((Ok _) (Ok 4))
     ((Err error) (Err error))))
 
-(define (written (answer Any)) (→ I32)
-  (require (fixture-convert answer (Result I32 Io-Error))))
+(define (written (answer Answer)) (→ I32)
+  (require (answered-as answer Wrote)))
 
 (define (stop-listener (tcp (Tcp Listener Connection)) (listener Listener))
   (→ Unit)
@@ -126,13 +144,13 @@
   (→ (Result Unit Io-Error))
   ((● tcp finish-connection) connection grace))
 
-(define (finished? (answer Any)) (→ Bool)
-  (match (fixture-convert answer (Result Unit Io-Error))
+(define (finished? (answer Answer)) (→ Bool)
+  (match (answered-as answer Finished)
     ((Ok _) #t)
     ((Err _) #f)))
 
-(define (timed-out? (answer Any)) (→ Bool)
-  (match (fixture-convert answer (Result Unit Io-Error))
+(define (timed-out? (answer Answer)) (→ Bool)
+  (match (answered-as answer Finished)
     ((Err error) (string=? (● error code) "ETIMEDOUT"))
     ((Ok _) #f)))
 
@@ -141,7 +159,7 @@
                     (scheduler Scheduler)
                     (requests Requests))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (open tcp)))))
+  (request tcp udp scheduler requests (lambda () (Listened (open tcp)))))
 
 (define (begin-dial
          (tcp (Tcp Listener Connection))
@@ -150,7 +168,7 @@
          (requests Requests)
          (port I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (dial tcp port)))))
+  (request tcp udp scheduler requests (lambda () (Connected (dial tcp port)))))
 
 (define (begin-take (tcp (Tcp Listener Connection))
                     (udp (Udp Udp-Socket))
@@ -158,14 +176,14 @@
                     (requests Requests)
                     (listener Listener))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (take tcp listener)))))
+  (request tcp udp scheduler requests (lambda () (Connected (take tcp listener)))))
 
 (define (begin-receive (tcp (Tcp Listener Connection)) (udp (Udp Udp-Socket)) (scheduler Scheduler)
                        (requests Requests)
                        (connection Connection)
                        (count I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (receive connection count)))))
+  (request tcp udp scheduler requests (lambda () (Received (receive connection count)))))
 
 (define (begin-send (tcp (Tcp Listener Connection))
                     (udp (Udp Udp-Socket))
@@ -173,7 +191,7 @@
                     (requests Requests)
                     (connection Connection))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (send connection)))))
+  (request tcp udp scheduler requests (lambda () (Wrote (send connection)))))
 
 (define (begin-finish (tcp (Tcp Listener Connection))
                       (udp (Udp Udp-Socket))
@@ -182,7 +200,7 @@
                       (connection Connection)
                       (grace I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (finish tcp connection grace)))))
+  (request tcp udp scheduler requests (lambda () (Finished (finish tcp connection grace)))))
 
 (expose begin-open "begin-open")
 (expose listener "listener")
@@ -206,8 +224,8 @@
   (→ Udp-Socket)
   (require ((● udp bind) (require (endpoint "127.0.0.1" 0)))))
 
-(define (udp-socket (answer Any)) (→ Udp-Socket)
-  (fixture-convert answer Udp-Socket))
+(define (udp-socket (answer Answer)) (→ Udp-Socket)
+  (answered-as answer Bound))
 
 (define (udp-port (udp (Udp Udp-Socket)) (socket Udp-Socket)) (→ I32)
   ((● udp socket-port) socket))
@@ -220,14 +238,14 @@
   (→ (Result Datagram Io-Error))
   ((● udp receive) socket count))
 
-(define (datagram (answer Any)) (→ Datagram)
-  (require (fixture-convert answer (Result Datagram Io-Error))))
+(define (datagram (answer Answer)) (→ Datagram)
+  (require (answered-as answer Got)))
 
-(define (packet-port (answer Any)) (→ I32) (Endpoint-port (● (datagram answer) peer)))
+(define (packet-port (answer Answer)) (→ I32) (Endpoint-port (● (datagram answer) peer)))
 
-(define (packet-size (answer Any)) (→ I32) (i64->i32 (array-length (● (datagram answer) bytes))))
+(define (packet-size (answer Answer)) (→ I32) (i64->i32 (array-length (● (datagram answer) bytes))))
 
-(define (packet-byte (answer Any) (index I32)) (→ I32)
+(define (packet-byte (answer Answer) (index I32)) (→ I32)
   (u8->i32 (array-ref (● (datagram answer) bytes) (i32->i64 index))))
 
 (define (stop-udp (udp (Udp Udp-Socket)) (socket Udp-Socket))
@@ -239,7 +257,7 @@
                         (scheduler Scheduler)
                         (requests Requests))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (open-udp udp)))))
+  (request tcp udp scheduler requests (lambda () (Bound (open-udp udp)))))
 
 (define (begin-send-udp (tcp (Tcp Listener Connection))
                         (udp (Udp Udp-Socket))
@@ -248,7 +266,7 @@
                         (socket Udp-Socket)
                         (port I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (send-udp udp socket port)))))
+  (request tcp udp scheduler requests (lambda () (Wrote (send-udp udp socket port)))))
 
 (define (begin-receive-udp (tcp (Tcp Listener Connection))
                            (udp (Udp Udp-Socket))
@@ -257,7 +275,7 @@
                            (socket Udp-Socket)
                            (count I32))
   (→ I64)
-  (request tcp udp scheduler requests (lambda () (Any (receive-udp udp socket count)))))
+  (request tcp udp scheduler requests (lambda () (Got (receive-udp udp socket count)))))
 
 (expose begin-open-udp "begin-open-udp")
 (expose udp-socket "udp-socket")

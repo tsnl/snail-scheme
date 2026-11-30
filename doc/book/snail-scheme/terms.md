@@ -80,8 +80,6 @@ hyphens become underscores.
 | `(match value (pattern body ...) ...)` | Pattern matching, checked for exhaustiveness and unreachable clauses. |
 | `(declare (name (param type) ...) (→ Result) [header ...])` | Bodyless method declaration in a typeclass, with the same header as a function definition. |
 | `(ann expression type)` | Static type annotation. |
-| `(Any expression)` | Boxes an unrestricted value with its concrete type. |
-| `(downcast Type boxed)` | Returns `Some` of the payload if its type matches, or `None`. |
 | `(record (Name param ...) ((field type) ...))` | Mutable heap record type. |
 | `(new Name (field expression) ...)` | Construct a record; every field exactly once, evaluated in written order. |
 | `(enum (Name param ...) (Case [((field type) ...)]) ...)` | Tagged sum. |

@@ -260,33 +260,6 @@
             (or (= (● trapped status) 2)
                 (fail suite "command line" "a trap must be status 2" (● trapped stderr))))))))
 
-;; An Any's TypeId describes its type's structure: reordering an enum's
-;; cases keeps the enum's representation and gives it a new identity.
-(define (type-id (suite Suite) (name String) (cases String)) (→ (Option String))
-  (let ((source (string-append "build/tests/type-ids/" name ".scm")))
-    (made (make-directories (● suite fs) (path suite "build/tests/type-ids")))
-    (write-file (● suite fs) (path suite source)
-                (string-append "(import (snail core base))\n(enum Phase " cases ")\n"
-                               "(define (main) (→ Unit) (match (Any (Day)) (_ (unit))))\n"))
-    (let* ((wat (● (snail suite (list "wat" "--target" "node" source)) stdout))
-           (marker "(struct.new $any (i32.const "))
-      (match (string-search wat marker 0)
-        ((Some at)
-         (let* ((start (+ at (string-length marker)))
-                (rest (substring wat start (string-length wat))))
-           (match (string-index rest #\))
-             ((Some end) (Some (substring rest 0 end)))
-             ((None) (None)))))
-        ((None) (None))))))
-
-(define (type-ids (suite Suite)) (→ Bool)
-  (match (new Pair (first (type-id suite "day-night" "(Day) (Night)"))
-              (second (type-id suite "night-day" "(Night) (Day)")))
-    ((Pair (Some day-night) (Some night-day))
-     (or (not (string=? day-night night-day))
-         (fail suite "type ids" "unchanged by reordering an enum's cases" day-night)))
-    (_ (fail suite "type ids" "no TypeId in the text" ""))))
-
 ;; The native async file provider, where io_uring is available.
 (define (async-files (suite Suite)) (→ Bool)
   (match (build suite "tests/async-files/main.scm" "node")
@@ -360,7 +333,6 @@
   (concatenate
    (list
     (list (lambda () (exit-statuses suite))
-          (lambda () (type-ids suite))
           (lambda () (async-files suite))
           (lambda () (toolchain-assembler suite))
           (lambda () (book-highlighter suite))

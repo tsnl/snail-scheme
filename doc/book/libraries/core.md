@@ -9,7 +9,7 @@ itself, and Chez runs the same three as stage 0 of the
 
 The core forms and the builtin types: `define`, `lambda`, `if`, `begin`,
 `let`, `define-syntax` and `syntax-rules`, `quote`, `record`, `new`, `enum`,
-`type`, `typeclass`, `instance`, `match`, `ann`, `downcast`, `extern`,
+`type`, `typeclass`, `instance`, `match`, `ann`, `extern`,
 `expose` and the field read `●`, with `I32`, `I64`, `F32`, `F64`, `U8`,
 `Bool`, `Char`, `Unit`, `String`, `Array`, `Bytes`, `Fn` and their kin. The
 compiler serves it, so it has no file; `(snail core base)` re-exports it,
@@ -38,8 +38,8 @@ The prelude. Its exports, by kind:
   `case`, `when`, `unless`, `and`, `or`, `do`, `not` and `set!`.
 - **Data**: `Option`, `Result` with `result-let*`, `result-for-each` and
   `ignore` (a body may not drop a `Result`,
-  [terms](../snail-scheme/terms.md)), `Pair`, `List`, `Never` with `absurd`, and
-  `Any` with `downcast` ([explicit `Any`](../snail-scheme/types.md#explicit-any)).
+  [terms](../snail-scheme/terms.md)), `Pair`, `List`, and `Never` with
+  `absurd`.
 - **Numbers**: the classes `Num`, `Ord`, `Integral` and `Fractional`, with
   their operations, and every conversion between `I32`, `I64`, `F32` and
   `F64`, including their bits.

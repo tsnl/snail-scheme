@@ -162,7 +162,7 @@
                                                               (new Point (x 3) (y 3)))
                                                         (write-line out
                                                                     (show-point (● cursor last))))))
-                                                 ;; Accessors are functions too, and an Any holds a Point as itself.
+                                                 ;; Accessors are functions too.
                                                  (_ (write-line out
                                                                 (string-join (map show
                                                                                   (map
@@ -174,19 +174,7 @@
                                                                                          (new Point
                                                                                            (x 2)
                                                                                            (y 0)))))
-                                                                             " ")))
-                                                 (_ (write-line out
-                                                                (show-point (match (downcast Point
-                                                                                             (Any
-                                                                                              (new Point
-                                                                                                (x
-                                                                                                 9)
-                                                                                                (y
-                                                                                                 9))))
-                                                                              ((Some value) value)
-                                                                              ((None)
-                                                                               (panic
-                                                                                "point round trip failed")))))))
+                                                                             " "))))
     (write-line out
                 (show-segment
                  (with-prompt asking build (lambda (value resume) (resume 1)))))))

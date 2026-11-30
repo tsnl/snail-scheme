@@ -744,15 +744,6 @@
           ((Ann inner type)
            (threading count ((inner (normal suspensions inner)))
                       (new Pair (first (rebuild (Ann inner type))) (second count))))
-          ((Box-Any inner)
-           (threading count ((inner (normal suspensions inner)))
-                      (named count suspensions inner (lambda (inner) (rebuild (Box-Any inner))))))
-          ((Downcast inner target)
-           (threading count ((inner (normal suspensions inner)))
-                      (named count
-                             suspensions
-                             inner
-                             (lambda (inner) (rebuild (Downcast inner target))))))
           (_ (new Pair (first expr) (second count))))))
 
     (define (normal-all (count I64) (suspensions Suspensions) (exprs (List Expr)))

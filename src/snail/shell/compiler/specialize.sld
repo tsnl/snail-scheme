@@ -207,13 +207,7 @@
         ((Ann inner type)
          (threading state
                     ((inner (copy-expr inst inner)))
-                    (new Pair (first (Ann inner (ground inst type))) (second state))))
-        ((Box-Any inner)
-         (threading state ((inner (copy-expr inst inner)))
-                    (new Pair (first (Box-Any inner)) (second state))))
-        ((Downcast inner target)
-         (threading state ((inner (copy-expr inst inner)))
-                    (new Pair (first (Downcast inner (ground inst target))) (second state))))))
+                    (new Pair (first (Ann inner (ground inst type))) (second state))))))
 
     (define (copy-clause (state State) (inst Instantiation) (clause Clause)) (→ (Pair Clause State))
       (threading state ((body (copy-expr inst (● clause body))))

@@ -28,10 +28,10 @@
     (→ I64)
     (if (= value 0) 36 (countdown (- value 1))))
   (define (boxed-countdown (value I64))
-    (→ Any)
-    (if (= value 0) (Any "done") (boxed-countdown (- value 1))))
+    (→ (Option String))
+    (if (= value 0) (Some "done") (boxed-countdown (- value 1))))
   (add-offset
-   (match (downcast String (boxed-countdown 2))
+   (match (boxed-countdown 2)
      ((Some _) (countdown 3))
      ((None) 0))))
 

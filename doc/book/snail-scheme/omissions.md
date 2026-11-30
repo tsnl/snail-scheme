@@ -58,7 +58,8 @@ bugs waiting for implementation. A top level has no statements: a
 program's entry is its `main`. A top-level value's initializer is handed
 no capability. Instance
 dispatch, named instance sets, plugins, code pointers, declaration metadata,
-implicit Any conversions and resizable arrays have also been removed.
+`Any` with `downcast`, and resizable arrays have also been removed: code
+that holds values of several types holds an enum of them.
 
 Mutually recursive local functions, class superclasses, literals at generic
 numeric types and overflow-checked arithmetic remain possible future work.

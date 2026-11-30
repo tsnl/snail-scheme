@@ -3,8 +3,9 @@
 ## Types
 
 Scalars are `U8`, `I32`, `I64`, `F32`, `F64`, `Bool`, `Char` and `Unit`.
-`Any` explicitly packages an eligible value; `downcast` attempts to recover its
-exact type ([explicit Any](#explicit-any)).
+There is no type of every value and no dynamic type test: code that holds
+values of several types holds an enum of them, and code that works for any
+type is generic over it.
 `String` is the UTF-8 encoding of a sequence of Unicode scalars, always
 well formed, and nothing writes one. Its length and offsets count bytes:
 `string-length`, `substring`, `string-index` and `string-search` use them,
@@ -83,8 +84,7 @@ Integer literals check against any integer or float type and are
 range-checked; float literals check against `F32` or `F64`. A literal whose
 type nothing determines defaults to `I64` or `F64`. Numeric values never
 change numeric type implicitly: use `i64->i32`, `i32->f64` and the other
-conversions. Crossing an `Any` boundary checks the payload's type; it
-does not change that type. Integer arithmetic wraps.
+conversions. Integer arithmetic wraps.
 
 Local bindings remain monomorphic. Put explicit quantifiers on reusable
 generic functions. A library is checked before its importers, so callers do
@@ -299,11 +299,9 @@ generic identity function cannot be exposed.
 The host must respect the declared `snail-scheme` types: Wasm representation checks do not
 prove nominal identity or permit treating a `String` as an `Array Char`.
 
-An exposed `(Option Any)` crosses as `null` for `None` or the opaque `Any`
-payload for `Some`. The wrapper converts at the boundary; internal Options
-keep their normal enum representation. Plain `Any` remains non-nullable.
-This exception applies only to exposed parameters/results; a host import
-returning `(Option Any)` still expects its ordinary enum. A host builds no
+An exposed function's parameters and result cross as the references they
+are, never null: an `Option` crosses as its enum, which the host holds
+without opening. A host builds no
 managed value for a typed host operation: its imports take and answer
 scalars, and the library builds the result from them, in the waiting task's
 own call ([the native boundary](../runtimes/networking.md#wasm-boundary)).
@@ -374,34 +372,3 @@ fetching it, and an edited file, under its new digest, is read anew. For the
 same reason a server may let a browser cache the store for good, as the
 development server does.
 
-## Explicit Any
-
-`(Any value)` boxes a value with its concrete type identity. `(downcast T boxed)`
-returns `(Option T)`: `Some` holds the recovered value, and `None` reports a
-mismatch. Both evaluate their input exactly once. Downcasting does not panic.
-Ordinary checking never inserts a conversion:
-arguments, results, branches and annotations must agree on their types.
-
-```scheme
-(define (read-count (boxed Any)) (→ I64)
-  (match (downcast I64 boxed)
-    ((Some count) count)
-    ((None) 0)))
-
-(define (example) (→ I64)
-  (read-count (Any 42)))
-```
-
-Boxing preserves the exact input type. `(Any (Any 42))` holds an `Any`, whereas
-`(Any 42)` holds an `I64`. Downcasting never converts numbers, container elements,
-or function signatures. There are no `type-convert`, `try-convert`, `type-test`,
-`dyn-cast`, dynamic instance dispatch, or `(snail core dynamic)` APIs.
-
-A closure may be boxed like any other value: its type identity is its
-parameters' and its result's.
-
-The type identity includes nominal names, arguments, fields, cases, and nested
-function signatures. Changed schemas receive changed identities
-across separately linked modules, even if their Wasm layouts match. Downcast also checks the Wasm
-representation before reading the payload. Type identities are currently 32-bit
-hashes; they are not collision-free structural proofs.

@@ -31,14 +31,14 @@ const instance = await instantiate(module, {...unused(module), ...wasi.getImport
 wasi.initialize(instance);
 api = constructors = instance.exports;
 memory = api.memory;
-assert.equal(api.echo(null), null);
-assert.equal(api.value(null), -1n);
+assert.throws(() => api.echo(null), TypeError);
+assert.throws(() => api.value(null), TypeError);
 const checkpoint = api.create();
 const state = api.state(checkpoint);
 assert.equal(api.echo(state), state);
 assert.equal(api.value(state), 42n);
 assert.throws(() => api.echo(42), TypeError);
-api.discard(null);
+assert.throws(() => api.discard(null), TypeError);
 api.discard(state);
 assert.throws(() => api.fail());
 assert.match(errors.join('\n'), /a deliberate boundary trap/);

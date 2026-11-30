@@ -347,7 +347,6 @@
            (("F32") (Scalar "f32"))
            (("F64") (Scalar "f64"))
            (("String") (Reference (array-type m (Scalar "i8"))))
-           (("Any") (Reference (any-type m)))
            (("Prompt") (Reference (prompt-type m)))
            (("Array" "Constant-Array")
             (Reference (array-type m (element-rep m (first-type args)))))
@@ -752,8 +751,6 @@
            (let ((first-code (emit1 fn first)))
              (Cons (wat "drop" first-code) (emit fn rest tail?))))
           ((Match scrutinee clauses) (emit-match fn expr scrutinee clauses tail?))
-          ((Box-Any inner) (list (to-any (● fn module) (● inner type) (emit1 fn inner))))
-          ((Downcast inner target) (list (emit-downcast fn inner target (● expr type))))
           ((Field-Read _ _ _) (panic "internal error: field selection survived checking"))
           ((Field-Write _ _ _ _) (panic "internal error: field selection survived checking"))
           ((New _ _) (panic "internal error: named construction survived checking"))
@@ -1562,50 +1559,15 @@
     ;; ---- Exposed handovers ----
 
     ;; An exposed function's arguments and result cross as the references
-    ;; they are. Option Any crosses as a nullable Any, not as its enum wrapper.
+    ;; they are, never null.
 
     (define (exposed-value-type (m Module) (type Type)) (→ Wat)
-      (if (optional-any-type? type)
-          (rep->wat (Reference (any-type m)))
-          (nonnull (rep m type))))
-
-    (define (option-case (m Module) (some? Bool)) (→ Case)
-      (match (find (lambda (case) (= (length (● case fields)) (if some? 1 0)))
-                   (● (data-type-of m "snail.core.base:Option") cases))
-        ((Some case) case)
-        ((None) (panic "internal error: missing Option case"))))
-
-    (define (import-handover (fn Fn) (type Type) (value Wat)) (→ Wat)
-      (let ((m (● fn module)))
-        (if (optional-any-type? type)
-            (wat "if" (wat "result" (rep->wat (rep m type))) (wat "ref.is_null" value)
-                 (wat "then" (construct-slots fn (option-case m #f) type (Nil)))
-                 (wat "else"
-                      (construct-slots fn (option-case m #t) type
-                                       (list (wat "ref.as_non_null" value)))))
-            value)))
+      (nonnull (rep m type)))
 
     (define (export-handover (fn Fn) (type Type) (value Wat)) (→ Wat)
-      (if (optional-any-type? type)
-          (export-option fn type value)
-          (match (fn-rep fn type)
-            ((Reference _) (wat "ref.as_non_null" value))
-            (_ value))))
-
-    (define (export-option (fn Fn) (type Type) (value Wat)) (→ Wat)
-      (let* ((m (● fn module)) (temp (declare-temp! fn (rep m type)))
-             (read (wat "local.get" (id temp))) (some (case-type m type (option-case m #t))))
-        (wat "block" (wat "result" (exposed-value-type m type))
-             (wat "local.set" (id temp) value)
-             (wat "if" (wat "result" (exposed-value-type m type))
-                  (wat "i32.eq" (wat "struct.get" (id (data-type m type)) (int 0) read)
-                       (wat "i32.const" (int (● (option-case m #f) tag))))
-                  (wat "then" (wat "ref.null" (id (any-type m))))
-                  (wat "else"
-                       (wat "struct.get"
-                            (id some)
-                            (int 1)
-                            (wat "ref.cast" (ref-wat some) read)))))))
+      (match (fn-rep fn type)
+        ((Reference _) (wat "ref.as_non_null" value))
+        (_ value)))
 
     (define (exposed-function (m Module) (name String) (type Type)) (→ String)
       (match type
@@ -1622,11 +1584,7 @@
              (wrapper (wasm-id (string-append "exposed." name)))
              (names
               (map (lambda (i) (string-append "$arg." (i64->string i))) (iota (length params))))
-             (args (map (lambda (pair)
-                          (import-handover fn
-                                           (● pair first)
-                                           (wat "local.get" (id (● pair second)))))
-                        (zip params names)))
+             (args (map (lambda (name) (wat "local.get" (id name))) names))
              (value (export-handover fn
                                      result
                                      (wat* "call" (Cons (id (wasm-id name)) args)))))
@@ -1817,79 +1775,6 @@
                    (pattern-code fn arg (wat "local.get" (id temp)) fail))))))
 
     ;; ---- Dynamic values ----
-
-    ;; An Any is the TypeId of its value's ground type with the value itself;
-    ;; a scalar is boxed so every payload is a reference.
-
-    (define (any-type (m Module)) (→ String)
-      (match (known-type m "any")
-        ((Some type) type)
-        ((None)
-         (register-type! m "any" "$any"
-                         (wat "type" (Word "$any")
-                              (wat "struct" (wat "field" (Word "i32"))
-                                   (wat "field" (Word "anyref"))))))))
-
-    (define (box-type (m Module) (r Rep)) (→ String)
-      (let ((key (string-append "box." (rep-key r))))
-        (match (known-type m key)
-          ((Some type) type)
-          ((None)
-           (register-type! m
-                           key
-                           (wasm-id key)
-                           (wat "type"
-                                (id (wasm-id key))
-                                (wat "struct" (wat "field" (rep->wat r)))))))))
-
-    ;; The type test proves both nominal identity and representation before
-    ;; reading.
-
-    (define (emit-downcast (fn Fn) (inner Expr) (target Type) (result Type)) (→ Wat)
-      (let* ((m (● fn module)) (temp (declare-temp! fn (Reference (any-type m))))
-             (read (wat "local.get" (id temp))))
-        (wat "block" (wat "result" (rep->wat (rep m result)))
-             (wat "local.set" (id temp) (emit1 fn inner))
-             (wat "if" (wat "result" (rep->wat (rep m result)))
-                  (any-holds? fn read target)
-                  (wat "then" (construct-slots fn (option-case m #t) result
-                                               (list (from-any fn target read))))
-                  (wat "else" (construct-slots fn (option-case m #f) result (Nil)))))))
-
-    (define (to-any (m Module) (type Type) (value Wat)) (→ Wat)
-      (let ((r (rep m type)))
-        (wat "struct.new" (id (any-type m))
-             (wat "i32.const" (int (any-type-id (program-of m) type)))
-             (match r
-               ((Scalar _) (wat "struct.new" (id (held-type m r)) value))
-               ((Reference _) value)))))
-
-    (define (from-any (fn Fn) (type Type) (value Wat)) (→ Wat)
-      (let* ((m (● fn module)) (r (fn-rep fn type))
-             (held (wat "ref.cast" (ref-wat (held-type m r))
-                        (wat "struct.get" (id (any-type m)) (int 1) value))))
-        (match r
-          ((Scalar _) (wat "struct.get" (id (held-type m r)) (int 0) held))
-          ((Reference _) held))))
-
-    ;; An Any holds a value of `type` when its TypeId is the type's and its
-    ;; value has the type's representation, which `ref.test` checks without
-    ;; trapping.
-
-    (define (any-holds? (fn Fn) (value Wat) (type Type)) (→ Wat)
-      (let* ((m (● fn module))
-             (field (lambda (index) (wat "struct.get" (id (any-type m)) (int index) value))))
-        (wat "i32.and"
-             (wat "i32.eq" (field 0) (wat "i32.const" (int (any-type-id (program-of m) type))))
-             (wat "ref.test" (wat "ref" (id (held-type m (fn-rep fn type)))) (field 1)))))
-
-    ;; What an Any holds for a value of representation `r`: the value, or a
-    ;; box around a scalar.
-
-    (define (held-type (m Module) (r Rep)) (→ String)
-      (match r
-        ((Scalar _) (box-type m r))
-        ((Reference type) type)))
 
     ;; ---- Control ----
 
@@ -2135,8 +2020,20 @@
                                    (wat "result" (Word "anyref")))
                              (append (local-wats join) code)))))
 
-    ;; A value as frames pass it: a reference as it is, a scalar boxed as
-    ;; an Any holds it.
+    ;; A value as frames pass it: a reference as it is, a scalar in a box of
+    ;; its own.
+
+    (define (box-type (m Module) (r Rep)) (→ String)
+      (let ((key (string-append "box." (rep-key r))))
+        (match (known-type m key)
+          ((Some type) type)
+          ((None)
+           (register-type! m
+                           key
+                           (wasm-id key)
+                           (wat "type"
+                                (id (wasm-id key))
+                                (wat "struct" (wat "field" (rep->wat r)))))))))
 
     (define (box-value (m Module) (type Type) (value Wat)) (→ Wat)
       (match (rep m type)

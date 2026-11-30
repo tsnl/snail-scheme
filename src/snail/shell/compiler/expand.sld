@@ -2301,12 +2301,6 @@
         ((Form (Cons head args) _)
          (match (head-binding cx env syntax)
            ((Some (Core keyword)) (expand-core cx env keyword (Cons head args) loc))
-           ((Some (Type-Name "Any" _ _))
-            (match args
-              ((Cons value (Nil))
-               (threading cx ((value (expand-expr env value)))
-                          (new Pair (first (expr (Box-Any value) loc)) (second cx))))
-              (_ (compile-error loc "expected (Any expression)"))))
            (_ (threading cx ((callee (expand-expr env head))
                              (arguments (expand-each env args)))
                          (new Pair (first (expr (App callee arguments) loc)) (second cx))))))
@@ -2491,14 +2485,6 @@
                          (second cx))))
            (_ (compile-error loc "expected (ann expression type)"))))
         (("constant-array") (expand-constant-array cx env items loc))
-        (("downcast")
-         (match items
-           ((Cons _ (Cons type (Cons value (Nil))))
-            (threading cx ((value (expand-expr env value)))
-                       (new Pair
-                         (first (expr (Downcast value (resolve-type cx env type)) loc))
-                         (second cx))))
-           (_ (compile-error loc "expected (downcast type expression)"))))
         (("case-id")
          (match items
            ((Cons _ (Cons constructor (Nil)))
