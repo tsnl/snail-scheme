@@ -735,6 +735,21 @@
 
     ;; ---- Arrays ----
 
+    ;; An array of `count` elements, each what `f` answers for its index,
+    ;; asked in order. It is written here, in the language, so `f` may do
+    ;; whatever a function may: suspend, and be resumed.
+
+    (define (array-generate (count I64) (f (Fn I64 → A))) (→ (Array A))
+      (∀ (A))
+      (if (<= count 0)
+          (if (= count 0) (array) (panic "an array has no negative length"))
+          (let ((items (make-array count (f 0))))
+            (let fill ((index 1))
+              (when (< index count)
+                (array-set! items index (f index))
+                (fill (+ index 1))))
+            items)))
+
     (define (array-map (f (Fn A → B)) (items (Array A)))
       (→ (Array B))
       (∀ (A B))

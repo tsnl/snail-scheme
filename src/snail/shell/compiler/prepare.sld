@@ -199,8 +199,7 @@
         (_ (either (map (lambda (child) (flow known child)) (expr-children expr))))))
 
     ;; What the call itself may suspend to, its operands aside. `suspend`
-    ;; goes to its prompt. `array-generate` runs the procedure it is given;
-    ;; no other primitive calls anything.
+    ;; goes to its prompt, and no other primitive calls anything.
 
     (define (application-flow (known Known) (callee Expr) (args (List Expr)))
       (→ Flow)
@@ -208,7 +207,6 @@
         ((Ann inner _) (application-flow known inner args))
         ((Var "prim:suspend" _ _) (To (list (prompt-label known (list-ref args 0)))))
         ((Var "prim:with-prompt" _ _) (delimited-flow known args))
-        ((Var "prim:array-generate" _ _) (procedure-flow known (list-ref args 1)))
         ((Var name _ _)
          (cond ((table-contains? (● known declarations types) name) (called-flow known name args))
                ((primitive? known name) nowhere)
