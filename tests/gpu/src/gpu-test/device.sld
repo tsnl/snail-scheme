@@ -23,10 +23,9 @@
          Gaussian
          Splat-Camera
          Splats
-         draw-splats
          make-splats
          pack-cloud
-         sort-splats
+         release-splats
          splat-camera
          write-cloud
          write-transforms)
@@ -67,12 +66,6 @@
                                                                         1)))))
                     (_ (write-line out (string-append "scan: " (scan-frame gpu))))
                     (_ (write-line out (string-append "sort: " (sort-frame gpu))))
-                    (_ (let ((splatted (splat-frames gpu)))
-                         (result-let* ((_ (write-line out
-                                                      (string-append "splats: "
-                                                                     (texels (● splatted first))))))
-                           (write-line out
-                                       (string-append "turned: " (texels (● splatted second)))))))
                     (_ (let ((viewed (viewed-frames gpu)))
                          (result-let* ((_ (write-line out
                                                       (string-append "viewed splats: "
@@ -396,11 +389,9 @@
     ;; Three gaussians seen from z = 5 onto a 16x16 texture: a red one at the
     ;; origin, three times as wide as it is tall; a small green one moved by
     ;; its transform 2 nearer the eye, in front of it; and a blue one moved 1.5
-    ;; to the right and 0.5 nearer, in front of the red one's edge, so no two
-    ;; are at one depth, where the quads and the training renderer would
-    ;; order them differently. The texels at 3.5 pixels left of the center,
-    ;; the center, 4.5 right and 3.5 above, then again with the red one's
-    ;; transform turned a quarter about z, which stands it up.
+    ;; to the right and 0.5 nearer, in front of the red one's edge. Read
+    ;; four texels again after turning the red one's transform a quarter
+    ;; about z, which stands it up.
 
     (define (gaussian (scale Vec3f) (transform I32)) (→ Gaussian)
       (new Gaussian
@@ -438,17 +429,6 @@
                     16
                     16))
 
-    (define (splat-texels (gpu Host-Gpu) (splats Splats) (target Gpu-Texture) (readback Gpu-Buffer))
-      (→ Bytes)
-      (let ((encoder (create-command-encoder gpu)))
-        (let ((pass (begin-compute-pass gpu encoder)))
-          (sort-splats gpu pass splats splats-camera)
-          (end-compute-pass gpu pass))
-        (let ((pass (begin-render-pass gpu encoder (cleared (view-of gpu target 1) black))))
-          (draw-splats gpu pass splats)
-          (end-pass gpu pass))
-        (four-texels gpu encoder target readback)))
-
     ;; The four texels the splat checks read, once the encoder is submitted.
     (define (four-texels (gpu Host-Gpu)
                          (encoder Gpu-Command-Encoder)
@@ -469,9 +449,8 @@
                                       (Pair 8 4))))))
 
     (define (three-splats (gpu Host-Gpu)) (→ Splats)
-      ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
-      ;; final partial group changes the green and blue pixels.
-      (let ((splats (make-splats gpu "test" (Rgba8-Unorm) 258 3)))
+      ;; Keep empty rows before the three gaussians to exercise sparse uploads.
+      (let ((splats (make-splats gpu "test" 258 3)))
         (write-cloud gpu splats
                      255
                      (pack-cloud (list (gaussian (new Vec3f (x 0.9) (y 0.3) (z 0.3)) 0)
@@ -481,30 +460,19 @@
         (write-transforms gpu splats (list (moved 0.0 0.0) (moved 1.5 0.5) (moved 0.0 2.0)))
         splats))
 
-    ;; Each frame drawn by `draw`, under the transforms, then with the red
-    ;; one's turned.
-    (define (posed-frames (gpu Host-Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
-      (let ((level (draw)))
-        (write-transforms gpu splats (list quarter-turn))
-        (Pair level (draw))))
-
-    (define (splat-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
-      (let ((splats (three-splats gpu))
-            (target (texture-named gpu "splats" 16 16))
-            (readback (buffer-named gpu "splats-readback" 4096 (list (Map-Read) (Copy-Dst)))))
-        (posed-frames gpu splats (lambda () (splat-texels gpu splats target readback)))))
-
-    ;; The same, drawn by the training renderer.
-
     (define (viewed-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
       (let* ((splats (three-splats gpu))
              (view (make-splat-view gpu splats (Rgba8-Unorm) 16 16 64))
              (target (texture-named gpu "viewed" 16 16))
              (readback (buffer-named gpu "viewed-readback" 4096 (list (Map-Read) (Copy-Dst))))
-             (frames
-              (posed-frames gpu splats (lambda () (viewed-texels gpu view target readback)))))
-        (release-splat-view gpu view)
-        frames))
+             (level (viewed-texels gpu view target readback)))
+        (write-transforms gpu splats (list quarter-turn))
+        (let ((turned (viewed-texels gpu view target readback)))
+          (release-splat-view gpu view)
+          (release-splats gpu splats)
+          (destroy gpu (Texture-Object target))
+          (destroy gpu (Buffer-Object readback))
+          (Pair level turned))))
 
     (define (viewed-texels (gpu Host-Gpu)
                            (view Splat-View)

@@ -461,9 +461,8 @@ training.
 
 A rendering has a `Purpose`. One for `Training` keeps what the backward
 pass starts from. One for `Viewing` keeps only the image, and has no
-gradient. The trainer renders its held-out views for viewing, and so does
-the splats viewer, which draws its clouds with this renderer as well as
-with quads ([`splat-view`](plan.md#scans-sorts-and-gaussian-splats)). A
+gradient. Both the trainer's held-out views and the splats viewer use this
+mode ([viewer](plan.md#scans-sorts-and-gaussian-splats)). A
 viewer's cloud may also carry a `Placement`: each gaussian's affine map
 into the world, which carries its center and covariance there and a
 direction back into its own frame for its harmonics. A training cloud

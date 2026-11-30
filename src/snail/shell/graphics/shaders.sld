@@ -13,10 +13,6 @@
                                           (Pair "scan-shader" (link-file "scan.wgsl.scm"))
                                           (Pair "radix-sort-shader"
                                                 (link-file "radix-sort.wgsl.scm"))
-                                          (Pair "splat-project-shader"
-                                                (link-file "splat-project.wgsl.scm"))
-                                          (Pair "splat-draw-shader"
-                                                (link-file "splat-draw.wgsl.scm"))
                                           (Pair "splat-present-shader"
                                                 (link-file "splat-present.wgsl.scm"))
                                           (Pair "splat-tiles-shader"
