@@ -347,7 +347,7 @@
            (("Array")
             (Reference (array-type m (element-rep m (first-type args)))))
            (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type! m type))))))
-        ((T-Fun params result)
+        ((T-Arrow params result _)
          (Reference
           (closure-type m (map (lambda (param) (rep m param)) params) (rep m result))))
         (_ (panic (string-append "internal error: not a ground type: " (type-key type))))))
@@ -425,7 +425,7 @@
 
     (define (function-signature (m Module) (type Type)) (→ (Pair (List Rep) Rep))
       (match type
-        ((T-Fun params result)
+        ((T-Arrow params result _)
          (Pair (map (lambda (param) (rep m param)) params) (rep m result)))
         (_ (panic "internal error: not a function type"))))
 
@@ -890,7 +890,7 @@
 
     (define (function-value (m Module) (name String) (type Type)) (→ Wat)
       (match type
-        ((T-Fun params result)
+        ((T-Arrow params result _)
          (let* ((names
                  (map (lambda (index) (string-append "argument." (i64->string index)))
                       (iota (length params))))
@@ -1420,7 +1420,7 @@
     (define (host-call (m Module) (import Import) (type Type) (args (List Wat)))
       (→ (List Wat))
       (match type
-        ((T-Fun params result)
+        ((T-Arrow params result _)
          (let* ((function-id (import-wat! m
                                           import
                                           (map nonnull (host-params m params))
@@ -1452,7 +1452,7 @@
 
     (define (unit-type? (function-type Type)) (→ Bool)
       (match function-type
-        ((T-Fun _ (T-Con "Unit" (Nil))) #t)
+        ((T-Arrow _ (T-Con "Unit" (Nil)) _) #t)
         (_ #f)))
 
     ;; A function the module imports from the host or another module.
@@ -1498,7 +1498,7 @@
 
     (define (exposed-function (m Module) (name String) (type Type)) (→ String)
       (match type
-        ((T-Fun params result) (handover-wrapper! m name params result))
+        ((T-Arrow params result _) (handover-wrapper! m name params result))
         (_ (panic "internal error: exposed value is not a function"))))
 
     (define (handover-wrapper!
@@ -1740,7 +1740,7 @@
 
     (define (function-exit (type Type)) (→ (Option Exit))
       (match type
-        ((T-Fun _ result) (Some (To-Caller result)))
+        ((T-Arrow _ result _) (Some (To-Caller result)))
         (_ (panic "internal error: not a function type"))))
 
     (define (yield-type (m Module)) (→ String)

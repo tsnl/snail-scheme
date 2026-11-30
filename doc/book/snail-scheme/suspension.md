@@ -262,3 +262,39 @@ Suspension is this translation, ordinary calls and explicit frames, and
 not stack switching, so any WasmGC engine runs it and both hosts agree.
 `call/cc`, `dynamic-wind` and multi-shot continuations are not language
 features ([notable omissions](omissions.md)).
+
+## Declared effects
+
+An `effect` introduces a nominal label and a family of operations. An
+operation is an ordinary function value. Calling it requires its label in
+the enclosing function's effect row. This applies when a closure carries the
+operation across a call or a library boundary. Constructing a closure can
+itself be pure.
+
+```scheme
+(effect Ask
+  ((ask (Fn I64 → I64))
+   (ctl stop (Fn I64 → I64))))
+
+(define (offset-reader (n I64)) (→ (Fn I64 → I64 ! Ask))
+  (lambda (x) (+ n (ask x))))
+
+(define (invoke (f (Fn I64 → I64 ! E)) (x I64)) (→ I64) (! E) (∀ (E))
+  (f x))
+```
+
+The last name in a row can be a quantified row variable. Passing a reader
+to `invoke` gives that call the reader's row. A `handle` provides one
+clause for each operation and discharges the label in its body. Calling a
+function operation resumes with its clause's return value. A `ctl` clause
+receives the one-shot resumption as its last argument and can call it,
+save it, or return without it. Clauses run outside their own handler.
+These rules are exercised together in
+[the nested handler program](../../../tests/programs/effects.scm).
+
+Each declared family lowers to one private prompt. Requests and answers
+are private sum types with one case per operation. This lets different
+operations in a family take and return different types while sharing a
+delimiter. The prototype accepts monomorphic operation signatures. The
+underlying prompt primitives and capability-based host interfaces retain
+their existing contracts.

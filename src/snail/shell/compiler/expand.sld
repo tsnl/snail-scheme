@@ -45,6 +45,7 @@
         (env Env)))
       (Type-Var
        ((type Type)))
+      (Effect-Name ((id String) (operations (List Operation-Name))))
       (Class-Name
        ((name String)))
       (Core
@@ -67,6 +68,7 @@
         ((Alias name _ _ _) name)
         ((Type-Var _) "%type-variable")
         ((Class-Name name) name)
+        ((Effect-Name id _) id)
         ((Core name) (string-append "%core " name))
         ((Macro id _ _ _) id)))
 
@@ -701,7 +703,7 @@
               (match (● entry second)
                 ((Global name)
                  (match (program-value (● cx program) name)
-                   ((Some (Defined (Scheme (Nil) (Nil) (T-Fun (Nil) result))))
+                   ((Some (Defined (Scheme (Nil) (Nil) (T-Arrow (Nil) result _))))
                     (list (Pair result name)))
                    (_ (Nil))))
                 (_ (Nil))))
@@ -715,12 +717,12 @@
     ;; The parameter types an entry's signature states, and its result's.
     (define (entry-parameters (cx Context) (name String)) (→ (List Type))
       (match (program-value (● cx program) name)
-        ((Some (Defined (Scheme _ _ (T-Fun params _)))) params)
+        ((Some (Defined (Scheme _ _ (T-Arrow params _ _)))) params)
         (_ (Nil))))
 
     (define (entry-result (cx Context) (name String) (loc Loc)) (→ Type)
       (match (program-value (● cx program) name)
-        ((Some (Defined (Scheme _ _ (T-Fun _ result)))) result)
+        ((Some (Defined (Scheme _ _ (T-Arrow _ result _)))) result)
         (_ (compile-error loc "an entry must be a function"))))
 
     (define (with-plain-main (cx Context)) (→ Context)
@@ -765,7 +767,7 @@
     (define (main-finish (cx Context) (exports Exports) (library (List String)) (loc Loc))
       (→ (Option String))
       (match (program-value (● cx program) "main:main")
-        ((Some (Defined (Scheme _ _ (T-Fun _ (T-Con "snail.core.base:Result" _)))))
+        ((Some (Defined (Scheme _ _ (T-Arrow _ (T-Con "snail.core.base:Result" _) _))))
          (Some (target-function exports library "finish" loc)))
         (_ (None))))
 
@@ -801,7 +803,7 @@
     ;; The target's `start` takes its scheduler and the thunk to run on it.
     (define (started-type (cx Context) (start String) (loc Loc)) (→ Type)
       (match (program-value (● cx program) start)
-        ((Some (Defined (Scheme (Nil) (Nil) (T-Fun (Cons scheduler (Cons _ (Nil))) result))))
+        ((Some (Defined (Scheme (Nil) (Nil) (T-Arrow (Cons scheduler (Cons _ (Nil))) result _))))
          (T-Fun (list scheduler) result))
         (_ (compile-error loc "a target's start takes a scheduler and a thunk"))))
 
@@ -1095,6 +1097,7 @@
     (record Definition-Header
       ((result (Option Syntax))
        (variables (List Syntax))
+       (effects (List Syntax))
        (constraints (List Syntax))))
 
     (record Definition-Syntax
@@ -1107,7 +1110,7 @@
     (define (definition-clause (form Syntax)) (→ String)
       (match form
         ((Form (Cons (Ident name _ _) _) _)
-         (if (member? name (list "→" "∀" "⊨")) name ""))
+         (if (member? name (list "→" "∀" "⊨" "!")) name ""))
         (_ "")))
 
     (define (definition-parameter (form Syntax)) (→ (Pair Syntax Syntax))
@@ -1134,6 +1137,7 @@
                         (length (delete-duplicates = (ident-names variables))))
                (compile-error (syntax-loc form) "duplicate quantified variable"))
              (Definition-Header-variables-set header variables)))
+          (("!") (Definition-Header-effects-set header items))
           (("⊨") (Definition-Header-constraints-set header items))
           (else (panic "internal error: definition clause")))))
 
@@ -1142,6 +1146,7 @@
       (let loop ((forms forms)
                  (header (new Definition-Header
                            (result (None))
+                           (effects (Nil))
                            (variables (Nil))
                            (constraints (Nil))))
                  (seen (Nil)))
@@ -1275,19 +1280,23 @@
              (type (match (● definition parameters)
                      ((None) result)
                      ((Some parameters)
-                      (definition-callable-type parameters result loc)))))
+                      (definition-callable-type parameters result (● header effects) loc)))))
         (if (and (null? (● header variables)) (null? (● header constraints))) type
             (Form (list (Ident "∀" (None) loc) (Form (● header variables) loc)
                         (Form (Cons (Ident "⊨" (None) loc) (● header constraints)) loc) type)
                   loc))))
 
     (define (definition-callable-type (parameters (List (Pair Syntax Syntax)))
-              (result Syntax)
+              (result Syntax) (effects (List Syntax))
               (loc Loc))
       (→ Syntax)
       (let ((arguments (map (lambda (record) (● record second)) parameters)))
         (Form (Cons (Ident "Fn" (None) loc)
-                    (append arguments (list (Ident "→" (None) loc) result)))
+                    (append arguments
+                            (append (list (Ident "→" (None) loc) result)
+                                    (if (null? effects)
+                                        (Nil)
+                                        (Cons (Ident "!" (None) loc) effects)))))
               loc)))
 
     (define (definition-scope (env Env) (definition Definition-Syntax)) (→ Env)
@@ -1313,6 +1322,7 @@
        ((definition Definition-Syntax)
         (value? Bool)))
       (Pending-Data ((form Syntax)))
+      (Pending-Effect ((form Syntax)))
       (Pending-Class ((form Syntax)))
       (Pending-Instance ((form Syntax)))
       (Pending-Extern ((form Syntax)))
@@ -1369,6 +1379,7 @@
                         "primitives are declared only in (snail core primitive)"))
         ((Some (Core "define")) (scan-definition cx env form))
         ((Some (Core "enum")) (scan-data cx env form))
+        ((Some (Core "effect")) (scan-effect cx env form))
         ((Some (Core "type")) (Pair (Nil) (scan-alias cx env form)))
         ((Some (Core "typeclass"))
          (Pair (list (Pending-Class form)) (scan-class cx env form)))
@@ -1435,7 +1446,10 @@
       (match (● (● definition header) result)
         ((Some result)
          (if value?
-             (definition-callable-type (Nil) result (● definition loc))
+             (definition-callable-type (Nil)
+               result
+               (● (● definition header) effects)
+               (● definition loc))
              (definition-type definition)))
         ((None) (panic "internal error: a top-level definition without a type"))))
 
@@ -1462,6 +1476,7 @@
     (define (declare (cx Context) (env Env) (signatures (Table Scheme)) (pending Pending))
       (→ (Pair (List (Fn Context → Context)) Context))
       (match pending
+        ((Pending-Effect form) (Pair (Nil) (declare-effect cx env form)))
         ((Pending-Data form)
          (Pair (Nil) (declare-data cx env form)))
         ((Pending-Class form) (Pair (Nil) (declare-class cx env form)))
@@ -1648,7 +1663,7 @@
         ((T-Con name args)
          (or (table-contains? (● program associated) name)
              (any? (lambda (arg) (names-associated? program arg)) args)))
-        ((T-Fun params result)
+        ((T-Arrow params result _)
          (or (any? (lambda (param) (names-associated? program param)) params)
              (names-associated? program result)))
         (_ #f)))
@@ -2169,7 +2184,7 @@
 
     (define (check-host-parameters (type Type) (loc Loc)) (→ Unit)
       (match type
-        ((T-Fun params _)
+        ((T-Arrow params _ _)
          (unless (staged-last? params)
            (compile-error loc
                           "a host function can take a String or Bytes only as its last argument")))
@@ -2317,10 +2332,233 @@
                                      (items (List Syntax))
                                      (loc Loc))
       (→ Type)
+
       (match items
         ((Cons (Ident "→" _ _) _) (compile-error loc "a callable signature has only one →"))
-        ((Cons result (Nil)) (T-Fun params (resolve-type cx env result)))
-        (_ (compile-error loc "expected one result type after →"))))
+        ((Cons (Ident "!" _ _) _)
+         (compile-error loc "a callable signature needs a result before !"))
+        ((Cons result (Nil)) (T-Arrow params (resolve-type cx env result) empty-row))
+        ((Cons result (Cons (Ident "!" _ _) labels))
+         (T-Arrow params (resolve-type cx env result) (resolve-row cx env labels loc)))
+        (_ (compile-error loc
+                          "expected one result type after →, optionally followed by ! effects"))))
+
+    (define (resolve-row (cx Context) (env Env) (items (List Syntax)) (loc Loc))
+      (→ Type)
+
+      (let loop ((items items) (labels (Nil)))
+        (match items
+          ((Nil) (T-Row labels (None)))
+          ((Cons item rest)
+           (match (resolve cx env (expect-ident item "an effect label"))
+             ((Some (Effect-Name name _)) (loop rest (label-union labels (list name))))
+             ((Some (Type-Var type))
+              (if (null? rest)
+                  (T-Row labels (Some type))
+                  (compile-error loc "a row variable must come last")))
+             (_ (compile-error (syntax-loc item)
+                               (string-append "not an effect: " (ident-name item)))))))))
+
+    ;; ---- Algebraic effects ----
+
+    ;; An effect binding carries the operation names across library imports.
+    ;; Its hidden prompt carries one request sum and one answer sum. All
+    ;; clauses run outside the same delimiter and resuming reinstalls it.
+    (record Operation-Name
+      ((global String)
+       (source String)
+       (control Bool)))
+
+    (record Operation-Form
+      ((name Syntax)
+       (signature Syntax)
+       (control Bool)))
+
+    (record Operation-Type
+      ((op Operation-Name)
+       (params (List Type))
+       (result Type)))
+
+    (define (effect-forms (form Syntax)) (→ (List Operation-Form))
+      (match (form-tail form)
+        ((Cons _ (Cons (Form operations _) (Nil)))
+         (when (null? operations) (compile-error (syntax-loc form) "an effect needs an operation"))
+         (map parse-operation operations))
+        (_ (compile-error (syntax-loc form) "expected (effect Name ((operation type) ...))"))))
+
+    (define (parse-operation (form Syntax)) (→ Operation-Form)
+      (match form
+        ((Form (Cons (Ident "ctl" _ _) (Cons n (Cons sig (Nil)))) _)
+         (new Operation-Form (name (expect-ident n "an operation")) (signature sig) (control #t)))
+        ((Form (Cons n (Cons sig (Nil))) _)
+         (new Operation-Form (name (expect-ident n "an operation")) (signature sig) (control #f)))
+        (_ (compile-error (syntax-loc form) "expected (name (Fn ...)) or (ctl name (Fn ...))"))))
+
+    (define (op-name (cx Context) (form Operation-Form)) (→ Operation-Name)
+      (let ((n (● form name)))
+        (new Operation-Name (global (unique-name cx n)) (source (ident-name n))
+             (control (● form control)))))
+
+    (define (scan-effect (cx Context) (env Env) (form Syntax)) (→ (Pair (List Pending) Context))
+      (let* ((name (expect-ident (declaration-head form) "an effect name"))
+             (ops (effect-forms form)) (names (map (lambda (op) (op-name cx op)) ops))
+             (cx (bind-top cx env name (Effect-Name (unique-name cx name) names))))
+        (Pair (list (Pending-Effect form))
+              (fold-left (lambda (cx op) (bind-member cx env (● op name))) cx ops))))
+
+    (define (operation-type (cx Context) (env Env) (op Operation-Form)) (→ Operation-Type)
+      (match (resolve-scheme cx env (● op signature))
+        ((Scheme (Nil) (Nil) (T-Arrow params result (T-Row (Nil) (None))))
+         (new Operation-Type (op (op-name cx op)) (params params) (result result)))
+        (_ (compile-error (syntax-loc (● op signature))
+                          "an operation needs a closed, monomorphic Fn signature"))))
+
+    (define (op-side (name String) (answer Bool)) (→ String)
+      (string-append name (if answer "%answer" "%request")))
+
+    (define (op-case (id String) (op Operation-Type) (tag I64) (answer Bool)) (→ Case)
+      (new Case (name (op-side (● op op global) answer)) (type (op-side id answer)) (tag tag)
+           (fields (map-indexed (lambda (i t) (new Field (name (i64->string i)) (type t)))
+                                (if answer (list (● op result)) (● op params))))))
+
+    (define (op-data (program Program) (id String) (ops (List Operation-Type)) (answer Bool))
+      (→ Program)
+      (let* ((cases (map-indexed (lambda (i op) (op-case id op i answer)) ops))
+             (data (new Data-Type (name (op-side id answer)) (params (Nil)) (cases cases))))
+        (fold-left (lambda (p c) (with-case-values p data c))
+                   (program-with-type program data)
+                   cases)))
+
+    (define (call-global (name String) (args (List Resolved)) (loc Loc)) (→ Resolved)
+      (expr (R-App (expr (R-Var name) loc) args) loc))
+
+    (define (declare-hidden (cx Context) (name String) (type Type) (body Resolved)) (→ Context)
+      (add-item (add-value cx name (Defined (mono-scheme type))) (Define name body)))
+
+    (define (declare-effect (cx Context) (env Env) (form Syntax)) (→ Context)
+      (let* ((id (unique-name cx (declaration-head form))) (loc (syntax-loc form))
+             (ops (map (lambda (op) (operation-type cx env op)) (effect-forms form)))
+             (data (op-data (op-data (● cx program) id ops #f) id ops #t))
+             (type (T-Con "Prompt" (map (lambda (a) (T-Con (op-side id a) (Nil))) (list #f #t))))
+             (cx (declare-hidden (Context-program-set cx data) (string-append id "%prompt")
+                                 (T-Fun (Nil) type)
+                                 (cached-thunk (call-global "prim:make-prompt" (Nil) loc)))))
+        (fold-left (lambda (cx op) (declare-effect-call cx id op ops loc)) cx ops)))
+
+    (define (effect-argument (i I64)) (→ String) (string-append "%arg." (i64->string i)))
+
+    (define (declare-effect-call (cx Context) (id String) (op Operation-Type)
+                                 (ops (List Operation-Type)) (loc Loc)) (→ Context)
+                                 (let* ((name (● op op global))
+                                        (args (map effect-argument (iota (length (● op params)))))
+                                        (request (call-global (op-side name #f)
+                                                              (map (lambda (n) (expr (R-Var n) loc))
+                                                                   args)
+                                                              loc))
+                                        (prompt
+                                         (call-global (string-append id "%prompt") (Nil) loc))
+                                        (answer
+                                         (call-global "prim:suspend" (list prompt request) loc))
+                                        (matched
+                                         (expr (R-Match answer (answer-clauses name ops loc)) loc)))
+                                   (declare-hidden cx
+                                                   name
+                                                   (T-Arrow (● op params)
+                                                            (● op result)
+                                                            (T-Row (list id) (None)))
+                                                   (expr (R-Lambda args matched) loc))))
+
+    ;; Each generated resumption injects precisely the case of its operation.
+    ;; Source code has no binding for these constructors.
+    (define (answer-clauses (name String) (ops (List Operation-Type)) (loc Loc))
+      (→ (List Resolved-Clause))
+      (map (lambda (other)
+             (let ((op (● other op global)))
+               (new Resolved-Clause
+                 (pattern
+                  (RP-Con (op-side op #t) (list (if (= name op) (RP-Var "%answer") (RP-Wild)))))
+                 (body (if (= name op) (expr (R-Var "%answer") loc)
+                           (call-global "prim:panic"
+                                        (list (expr (R-Lit (D-String "invalid effect answer")) loc))
+                                        loc)))))) ops))
+
+    (define (expand-handler (cx Context) (env Env) (args (List Syntax)) (loc Loc))
+      (→ (Pair Resolved Context))
+      (match args
+        ((Cons name (Cons (Form clauses _) body))
+         (match (resolve cx env (expect-ident name "an effect name"))
+           ((Some (Effect-Name id ops))
+            (threading cx ((arms (each (lambda (cx arm) (handler-arm cx env ops arm)) clauses))
+                           (body (expand-body env body loc))
+                           (request (fresh "%request")) (resume (fresh "%resume")))
+                       (Pair (handled id ops arms body request resume loc cx) cx)))
+           (_ (compile-error (syntax-loc name) "expected a declared effect"))))
+        (_
+         (compile-error loc "expected (handle Effect ((operation implementation) ...) body ...)"))))
+
+    (record Handler-Arm
+      ((op Operation-Name)
+       (binding String)
+       (value Resolved)))
+
+    (define (handler-arm (cx Context) (env Env) (ops (List Operation-Name)) (arm Syntax))
+      (→ (Pair Handler-Arm Context))
+      (match arm
+        ((Form (Cons ident (Cons impl (Nil))) loc)
+         (let ((name (expect-name ident "an operation")))
+           (match (find (lambda (op) (= (● op source) name)) ops)
+             ((Some op)
+              (threading cx ((value (expand-expr env impl)) (binding (fresh "%implementation")))
+                         (Pair (new Handler-Arm (op op) (binding binding) (value value)) cx)))
+             (_ (compile-error loc (string-append "unknown handler operation " name))))))
+        (_ (compile-error (syntax-loc arm) "expected (operation implementation)"))))
+
+    (define (handled (id String) (ops (List Operation-Name)) (arms (List Handler-Arm))
+                     (body Resolved) (request String) (resume String) (loc Loc) (cx Context))
+      (→ Resolved)
+      (let* ((clauses (map (lambda (op) (handler-clause cx op arms resume loc)) ops))
+             (dispatch (expr (R-Match (expr (R-Var request) loc) clauses) loc))
+             (handler (expr (R-Lambda (list request resume) dispatch) loc))
+             (prompt (call-global (string-append id "%prompt") (Nil) loc))
+             (run (call-global "prim:with-prompt"
+                               (list prompt (expr (R-Lambda (Nil) (expr (R-Under id body) loc)) loc)
+                                     handler) loc)))
+        (fold-right (lambda (arm next)
+                      (expr (R-Let (● arm binding) (● arm value) next) loc)) run arms)))
+
+    (define (handler-clause (cx Context) (op Operation-Name) (arms (List Handler-Arm))
+                            (resume String) (loc Loc)) (→ Resolved-Clause)
+                            (let ((matches
+                                   (filter (lambda (arm) (= (● arm op global) (● op global)))
+                                           arms)))
+                              (unless (= (length matches) 1)
+                                (compile-error loc
+                                               (string-append "expected one handler clause for "
+                                                              (● op source))))
+                              (match (program-value (● cx program) (● op global))
+                                ((Some (Defined (Scheme _ _ (T-Arrow params _ _))))
+                                 (let* ((args (map (lambda (i)
+                                                     (string-append resume
+                                                                    (● op global)
+                                                                    (effect-argument i)))
+                                                   (iota (length params))))
+                                        (result (string-append resume (● op global) "%answer"))
+                                        (impl (● (list-ref matches 0) binding))
+                                        (values (map (lambda (n) (expr (R-Var n) loc)) args))
+                                        (inject (lambda (value)
+                                                  (call-global resume
+                                                               (list (call-global
+                                                                      (op-side (● op global) #t)
+                                                                      (list value) loc)) loc)))
+                                        (k (expr (R-Lambda (list result)
+                                                           (inject (expr (R-Var result) loc)))
+                                                 loc)))
+                                   (new Resolved-Clause
+                                     (pattern (RP-Con (op-side (● op global) #f) (map RP-Var args)))
+                                     (body (if (● op control)
+                                               (call-global impl (append values (list k)) loc)
+                                               (inject (call-global impl values loc)))))))
+                                (_ (panic "internal error: missing operation type")))))
 
     ;; ---- Expressions ----
 
@@ -2478,6 +2716,7 @@
     (define (expand-core (cx Context) (env Env) (keyword String) (items (List Syntax)) (loc Loc))
       (→ (Pair Resolved Context))
       (case keyword
+        (("handle") (expand-handler cx env (list-drop items 1) loc))
         (("new") (expand-new cx env (list-drop items 1) loc))
         (("●") (expand-field-read cx env (list-drop items 1) loc))
         (("set!") (expand-field-write cx env (list-drop items 1) loc))

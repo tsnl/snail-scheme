@@ -528,7 +528,7 @@
       (match frames
         ((Cons (Frame _ _ _ (Some (Elements (Element (Named name) _ _ _) _ _ _)))
                (Cons parent rest))
-         (if (member? name (list "→" "∀" "⊨")) (Cons (clause-closed parent) rest)
+         (if (member? name (list "→" "∀" "⊨" "!")) (Cons (clause-closed parent) rest)
              (Cons parent rest)))
         (_ (list-drop frames 1))))
 

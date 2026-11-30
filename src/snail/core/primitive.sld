@@ -62,7 +62,7 @@
     ;; a read of `name` calls it. No program names it, so it is not
     ;; exported. The thunk takes nothing, so an initializer holds no
     ;; capability.
-    (primitive cached-thunk (∀ (A) (Fn (Fn → A) → (Fn → A))))
+    (primitive cached-thunk (∀ (A E) (Fn (Fn → A ! E) → (Fn → A ! E))))
 
     ;; ---- Prompts ----
 
@@ -88,8 +88,8 @@
     ;; every caller's, and one made in a function is its own.
     (primitive make-prompt (∀ (S R) (Fn → (Prompt S R))))
     (primitive with-prompt
-               (∀ (S R A)
-                  (Fn (Prompt S R) (Fn → A) (Fn S (Fn R → A) → A) → A)))
+               (∀ (S R A E)
+                  (Fn (Prompt S R) (Fn → A ! E) (Fn S (Fn R → A ! E) → A ! E) → A ! E)))
     (primitive suspend (∀ (S R) (Fn (Prompt S R) S → R)))
 
     ;; ---- Integers ----
