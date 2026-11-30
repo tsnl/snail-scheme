@@ -31,32 +31,48 @@ const instance = await instantiate(module, {...unused(module), ...wasi.getImport
 wasi.initialize(instance);
 api = constructors = instance.exports;
 memory = api.memory;
-assert.throws(() => api.echo(null), TypeError);
-assert.throws(() => api.value(null), TypeError);
-const checkpoint = api.create();
-const state = api.state(checkpoint);
-assert.equal(api.echo(state), state);
-assert.equal(api.value(state), 42n);
-assert.throws(() => api.echo(42), TypeError);
-assert.throws(() => api.discard(null), TypeError);
-api.discard(state);
-assert.throws(() => api.fail());
-assert.match(errors.join('\n'), /a deliberate boundary trap/);
-assert.equal(api.value(api.state(checkpoint)), 42n, 'a trap preserves the opaque checkpoint');
-assert.equal(api.binary(), 4);
-assert.equal(api.empty(), 0);
-assert.equal(api.updated(), 2);
-assert.deepEqual(seen, [['text', 2], ['bytes', 7, [0, 255, 128, 1]], ['bytes', 0, []], ['bytes', 9, [1, 2]]]);
-const result = api.managed();
-assert.equal(api['result-number'](result), 42);
-assert.equal(api['inspect-bytes'](api['result-bytes'](result)), 128);
-assert.throws(() => api['result-number']({}), TypeError);
-assert.throws(() => api['inspect-bytes'](new Uint8Array(4)), TypeError);
-number = -1;
-assert.equal(api['result-number'](api.managed()), -1);
-assert.equal(api.value(api.replace(checkpoint, 43n)), 43n, 'an entry writes the record the host holds');
-assert.equal(api.later(41n), 42n, "an exposed library function is handed the target's capabilities");
-console.log('host boundary: opaque values, typed managed results and staged bytes');
+// A snapshot remains readable while a runtime stream delivers replacements.
+if (api.updates) {
+  const feed = api.updates(), writer = api.writer(feed), changes = api.changes(feed);
+  const first = api.initial();
+  const second = api.publish(writer, first, 43n);
+  const third = api.publish(writer, second, 44n);
+  assert.equal(api.value(first), 42n);
+  assert.equal(api.value(second), 43n);
+  assert.equal(api.value(third), 44n);
+  assert.equal(api['take-update'](changes), second);
+  assert.equal(api['take-update'](changes), third);
+  console.log('The host retained two snapshots while their replacements arrived in order.');
+} else {
+  assert.throws(() => api.echo(null), TypeError);
+  assert.throws(() => api.value(null), TypeError);
+  const checkpoint = api.create();
+  const state = api.state(checkpoint);
+  assert.equal(api.echo(state), state);
+  assert.equal(api.value(state), 42n);
+  assert.throws(() => api.echo(42), TypeError);
+  assert.throws(() => api.discard(null), TypeError);
+  api.discard(state);
+  assert.throws(() => api.fail());
+  assert.match(errors.join('\n'), /a deliberate boundary trap/);
+  assert.equal(api.value(api.state(checkpoint)), 42n, 'a trap preserves the opaque checkpoint');
+  assert.equal(api.binary(), 4);
+  assert.equal(api.empty(), 0);
+  assert.equal(api.updated(), 2);
+  assert.deepEqual(seen, [['text', 2], ['bytes', 7, [0, 255, 128, 1]], ['bytes', 0, []], ['bytes', 9, [1, 2]]]);
+  const result = api.managed();
+  assert.equal(api['result-number'](result), 42);
+  assert.equal(api['inspect-bytes'](api['result-bytes'](result)), 128);
+  assert.throws(() => api['result-number']({}), TypeError);
+  assert.throws(() => api['inspect-bytes'](new Uint8Array(4)), TypeError);
+  number = -1;
+  assert.equal(api['result-number'](api.managed()), -1);
+  assert.equal(api.value(api.replace(checkpoint, 43n)), 43n, 'an entry writes the record the host holds');
+  assert.equal(api.value(api.state(checkpoint)), 43n, 'the retained live checkpoint sees the replacement');
+  assert.equal(api.value(state), 42n, 'the previously extracted state keeps its value');
+  assert.equal(api.later(41n), 42n, "an exposed library function is handed the target's capabilities");
+  console.log('host boundary: opaque values, typed managed results and staged bytes');
+}
 
 // The imports of the capabilities the target installs, each failing if it
 // is called.

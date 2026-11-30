@@ -374,6 +374,11 @@
                    "tests/host-boundary/check.mjs"
                    "node")
           (fixture suite
+                   "host snapshot stream"
+                   "tests/host-boundary/snapshots.scm"
+                   "tests/host-boundary/check.mjs"
+                   "node")
+          (fixture suite
                    "socket boundary"
                    "tests/socket-boundary/main.scm"
                    "tests/socket-boundary/check.mjs"

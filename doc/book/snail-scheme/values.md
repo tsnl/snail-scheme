@@ -27,6 +27,12 @@ this property. The backend may reuse an allocation after proving that an
 earlier version cannot be observed. The [release benchmarks](../../../benches/immutability/README.md)
 measure the cost for both private and retained values.
 
+A host can also retain an immutable checkpoint and subscribe to later
+versions. The producer publishes each replacement to a sender. The
+host's stream yields those same managed values in order, and earlier
+checkpoints still read as before. The [host fixture](../../../tests/host-boundary/snapshots.scm)
+exercises this interface alongside the existing live-checkpoint fixture.
+
 ## Mutable records
 
 During migration an entry script can declare `(legacy-mutation)` after its
