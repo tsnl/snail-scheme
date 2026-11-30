@@ -126,17 +126,21 @@
         (new Pair (first (● made first))
              (second (traced (● made second)
                              (if (string=? tag "#text")
-                                 (list "create-text" (show (● (● made first) handle)) (quoted text))
-                                 (list "create-element" (show (● (● made first) handle)) tag)))))))
+                                 (list "create-text"
+                                       (show (node-handle (● made first)))
+                                       (quoted text))
+                                 (list "create-element"
+                                       (show (node-handle (● made first)))
+                                       tag)))))))
 
     (define (made (document Document) (tag String) (text String)) (→ (Pair Node Document))
       (let ((handle (● document next)))
-        (new Pair (first (new Node (handle handle)))
+        (new Pair (first (unsafe-node handle))
              (second (Document-next-set (put document handle (new-entry tag text)) (+ handle 1))))))
 
     (define (attribute-set (document Document) (node Node) (name String) (value String))
       (→ Document)
-      (let* ((handle (● node handle)) (changed (entry document handle)))
+      (let* ((handle (node-handle node)) (changed (entry document handle)))
         (traced (put document
                      handle
                      (Entry-attributes-set changed
@@ -167,7 +171,7 @@
     ;; with one text node of its own.
 
     (define (text-set (document Document) (node Node) (text String)) (→ Document)
-      (let ((handle (● node handle)))
+      (let ((handle (node-handle node)))
         (traced (if (string=? (● (entry document handle) tag) "#text")
                     (put document handle (Entry-text-set (entry document handle) text))
                     (element-text-set document handle text))
@@ -176,7 +180,7 @@
     (define (element-text-set (document Document) (handle I32) (text String)) (→ Document)
       (let* ((cleared (fold-left freed document (● (entry document handle) children)))
              (child (made cleared "#text" text))
-             (text-handle (● (● child first) handle))
+             (text-handle (node-handle (● child first)))
              (document (● child second)))
         (put (put document text-handle (Entry-parent-set (entry document text-handle) handle))
              handle
@@ -186,7 +190,7 @@
       (→ Document)
       (commanded document
                  node
-                 (list "set-property" (show (● node handle)) name (property->string value))
+                 (list "set-property" (show (node-handle node)) name (property->string value))
                  (lambda (changed)
                    (Entry-properties-set changed
                                          (assigned (● changed properties) name (Some value))))))
@@ -198,7 +202,7 @@
         ((Flag value) (if value "true" "false"))))
 
     (define (property-of (document Document) (node Node) (name String)) (→ (Option Property))
-      (match (live document (● node handle))
+      (match (live document (node-handle node))
         ((Some found)
          (match (find (lambda (pair) (string=? (● pair first) name)) (● found properties))
            ((Some pair) (Some (● pair second)))
@@ -210,21 +214,21 @@
 
     (define (inserted (document Document) (parent Node) (child Node) (before (Option Node)))
       (→ Document)
-      (let ((into (● parent handle)) (moved (● child handle)))
+      (let ((into (node-handle parent)) (moved (node-handle child)))
         (when (or (= into moved) (under? document into moved))
           (panic (string-append "the node " (show moved) " cannot go inside itself")))
         (let* ((detached (detached document moved))
                (siblings (filter (lambda (sibling) (not (= sibling moved)))
                                  (● (entry detached into) children)))
                (placed (match before
-                         ((Some node) (insert-before siblings (● node handle) moved))
+                         ((Some node) (insert-before siblings (node-handle node) moved))
                          ((None) (append siblings (list moved))))))
           (traced (put (put detached into (Entry-children-set (entry detached into) placed))
                        moved
                        (Entry-parent-set (entry detached moved) into))
                   (append (list "insert" (show moved) "into" (show into))
                           (match before
-                            ((Some node) (list "before" (show (● node handle))))
+                            ((Some node) (list "before" (show (node-handle node))))
                             ((None) (Nil))))))))
 
     (define (insert-before (siblings (List I32)) (before I32) (moved I32)) (→ (List I32))
@@ -257,7 +261,7 @@
     ;; are freed.
 
     (define (removed (document Document) (node Node)) (→ Document)
-      (let ((handle (● node handle)))
+      (let ((handle (node-handle node)))
         (traced (freed (detached document handle) handle) (list "remove" (show handle)))))
 
     (define (freed (document Document) (handle I32)) (→ Document)
@@ -273,10 +277,10 @@
                       (captures (List Capture))
                       (prevent Prevent))
       (→ (Pair Listener Document))
-      (let* ((handle (● node handle))
+      (let* ((handle (node-handle node))
              (id (● document next-listener))
              (on (entry document handle)))
-        (new Pair (first (new Listener (id id)))
+        (new Pair (first (unsafe-listener id))
              (second (traced (Document-owners-set
                               (Document-next-listener-set
                                (put document
@@ -313,7 +317,7 @@
     ;; A listener goes with its node, so its node must be there.
 
     (define (unlistened (document Document) (listener Listener)) (→ Document)
-      (let* ((id (● listener id))
+      (let* ((id (listener-id listener))
              (handle (match (table-ref (● document owners) (show id))
                        ((Some handle) handle)
                        ((None) (panic (string-append "no listener has the id " (show id))))))
@@ -357,7 +361,7 @@
          (unless (hears? (● hearing prevent) data)
            (panic
             (string-append "the " event " listener on " target " does not hear " (● data key))))
-         (new Pair (first (Fired (new Listener (id (● hearing id))) data))
+         (new Pair (first (Fired (unsafe-listener (● hearing id)) data))
               (second (traced document
                               (list "fire"
                                     target
@@ -396,7 +400,7 @@
                        (words (List String))
                        (change (Fn Entry → Entry)))
       (→ Document)
-      (let ((handle (● node handle)))
+      (let ((handle (node-handle node)))
         (match (live document handle)
           ((Some found) (traced (put document handle (change found)) words))
           ((None) (traced document (append words (list "(removed)")))))))
@@ -418,7 +422,7 @@
     (define (selected (document Document) (node Node) (start I32) (end I32)) (→ Document)
       (commanded document
                  node
-                 (list "select" (show (● node handle)) (show start) (show end))
+                 (list "select" (show (node-handle node)) (show start) (show end))
                  (lambda (found) (selection-set found start end))))
 
     (define (selection-set (found Entry) (start I32) (end I32)) (→ Entry)
@@ -442,7 +446,7 @@
       (commanded document
                  node
                  (list "insert-text"
-                       (show (● node handle))
+                       (show (node-handle node))
                        (show start)
                        (show end)
                        (quoted text))
@@ -468,12 +472,12 @@
     ;; into it.
 
     (define (input-fired (document Document) (node Node)) (→ (Option Delivery))
-      (match (live document (● node handle))
+      (match (live document (node-handle node))
         ((Some found)
          (match (find (lambda (hearing) (string=? (● hearing event) "input"))
                       (● found listeners))
            ((Some hearing)
-            (Some (Fired (new Listener (id (● hearing id)))
+            (Some (Fired (unsafe-listener (● hearing id))
                          (Event-value-set no-event
                                           (match (property-of document node "value")
                                             ((Some (Text value)) value)
@@ -495,7 +499,7 @@
                  (line-height 0.0)))
         (second (commanded document
                            node
-                           (list "measure" (show (● node handle)))
+                           (list "measure" (show (node-handle node)))
                            (lambda (found) found)))))
 
     ;; ---- Handling ----
@@ -527,7 +531,7 @@
              (new Memory (document empty-document) (cues script) (woken #f) (inputs (Nil)))))
         (let ((value
                (work (new Dom
-                       (document-root (lambda () (new Node (handle 0))))
+                       (document-root (lambda () (unsafe-node 0)))
                        (create-element
                         (lambda (tag)
                           (change! state (lambda (document) (created document tag "")))))
@@ -587,12 +591,12 @@
                                   (lambda (document)
                                     (commanded document
                                                node
-                                               (list "focus" (show (● node handle)))
+                                               (list "focus" (show (node-handle node)))
                                                (lambda (found) found))))))
                        (element-by-id
                         (lambda (id)
                           (match (element-handle (● state document) id 0)
-                            ((Some handle) (Some (new Node (handle handle))))
+                            ((Some handle) (Some (unsafe-node handle)))
                             ((None) (None)))))
                        (select-range
                         (lambda (node start end)
@@ -604,7 +608,7 @@
                           (new Pair
                             (first (offset-property (● state document) node "selectionStart"))
                             (second (offset-property (● state document) node "selectionEnd")))))
-                       (window-node (lambda () (new Node (handle -1))))
+                       (window-node (lambda () (unsafe-node -1)))
                        (confirm
                         (lambda (question)
                           (alter! state
@@ -616,7 +620,7 @@
                        (set-fullscreen (lambda (enter) #f))
                        (insert-text
                         (lambda (node start end text)
-                          (let ((taken (match (live (● state document) (● node handle))
+                          (let ((taken (match (live (● state document) (node-handle node))
                                          ((Some _) #t)
                                          ((None) #f))))
                             (alter! state

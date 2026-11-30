@@ -42,7 +42,7 @@
                      " ["
                      ((● dom string-property) field "missing")
                      "] "
-                     (show (● keys id))))))
+                     (show (listener-id keys))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (define result (→ (Pair String Document)) (with-memory-dom (Nil) (lambda (dom) (build dom))))

@@ -37,7 +37,7 @@
                                                  (Sampler-Entry 1 (● c sampler))))))
                       (set! (● c bound) (Some (new Pair (first source) (second g)))) g))))
         (match (● c bound)
-          ((Some (Pair view group)) (if (= (● source id) (● view id)) group
+          ((Some (Pair view group)) (if (= (gpu-handle-id source) (gpu-handle-id view)) group
                                         (begin ((● gpu destroy) (Bind-Group-Object group)) (bind))))
           ((None) (bind)))))
     (define (composite! (gpu Gpu) (c Compositor) (encoder Gpu-Command-Encoder)

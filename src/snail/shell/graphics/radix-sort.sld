@@ -164,7 +164,8 @@
     ;; Whether two lanes share a buffer, so that a pass from one to the
     ;; other would write what it reads.
     (define (shares-a-buffer? (a Sort-Lane) (b Sort-Lane)) (→ Bool)
-      (let ((ids (lambda (lane) (list (● lane keys id) (● lane values id)))))
+      (let ((ids
+             (lambda (lane) (list (gpu-handle-id (● lane keys)) (gpu-handle-id (● lane values))))))
         (any? (lambda (id) (member? id (ids b))) (ids a))))
 
     (define (count-buffer (gpu Gpu) (label String) (count I64)) (→ Gpu-Buffer)

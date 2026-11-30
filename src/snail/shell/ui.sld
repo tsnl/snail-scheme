@@ -129,7 +129,7 @@
     ;; A shown node's handle as a table's key.
 
     (define (node-name (shown (Shown M))) (→ String) (∀ (M))
-      (show (● (shown-node shown) handle)))
+      (show (node-handle (shown-node shown))))
 
     (define (key-of (attributes (List (Attribute M)))) (→ String) (∀ (M))
       (match attributes
@@ -416,7 +416,7 @@
         ((Text _) "")))
 
     (define (same-node? (a (Shown M)) (b (Shown M))) (→ Bool) (∀ (M))
-      (= (● (shown-node a) handle) (● (shown-node b) handle)))
+      (= (node-handle (shown-node a)) (node-handle (shown-node b))))
 
     ;; From the last child to the first, each goes before the one after it
     ;; unless it already is there. The document holds the taken children
@@ -494,7 +494,7 @@
 
     (define (listener-table (trees (List (Shown M)))) (→ (Table (Fn Event → M))) (∀ (M))
       (fold-left (lambda (table pair)
-                   (table-set table (show (● (● pair second) id)) (● pair first)))
+                   (table-set table (show (listener-id (● pair second))) (● pair first)))
                  (empty-table)
                  (concatenate (map listener-functions trees))))
 
@@ -579,7 +579,7 @@
                 view
                 window
                 commit checkpoint
-                (match (table-ref (● running listeners) (show (● listener id)))
+                (match (table-ref (● running listeners) (show (listener-id listener)))
                   ((Some message) (updated dom box update view window running (message event)))
                   ((None) running))))
         ((Woken)

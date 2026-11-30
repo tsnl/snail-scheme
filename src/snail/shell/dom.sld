@@ -9,7 +9,11 @@
 (define-library (snail shell dom)
   (export
    Node
+   unsafe-node
+   node-handle
    Listener
+   unsafe-listener
+   listener-id
    Capture
    Value
    Key
@@ -57,11 +61,34 @@
     ;; A node of the document. The root is the page's container, which the
     ;; interface owns entirely; removing a node frees its handle and those
     ;; of the nodes under it.
-    (record Node
-      ((handle I32)))
+    ;;
+    ;; A node's handle and a listener's id are in cases this library does
+    ;; not export, so a program holds and passes them but neither reads,
+    ;; changes nor makes one. A `Dom`'s maker, the page's or the one in
+    ;; memory, makes them with `unsafe-node` and `unsafe-listener`, which
+    ;; trust it to name what it holds, and reads them with `node-handle` and
+    ;; `listener-id`.
+    (enum Node
+      (Node-Of
+       ((handle I32))))
 
-    (record Listener
-      ((id I32)))
+    (enum Listener
+      (Listener-Of
+       ((id I32))))
+
+    (define (unsafe-node (handle I32)) (→ Node)
+      (Node-Of handle))
+
+    (define (node-handle (node Node)) (→ I32)
+      (match node
+        ((Node-Of handle) handle)))
+
+    (define (unsafe-listener (id I32)) (→ Listener)
+      (Listener-Of id))
+
+    (define (listener-id (listener Listener)) (→ I32)
+      (match listener
+        ((Listener-Of id) id)))
 
     ;; ---- Listeners ----
 

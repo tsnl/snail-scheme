@@ -29,6 +29,9 @@
 (define-library (snail shell gpu)
   (export
    Gpu
+   Gpu-Handle
+   unsafe-gpu-handle
+   gpu-handle-id
    Gpu-Pipeline-Layout
    Pipeline-Layout-Object
    Binding-Kind
@@ -236,10 +239,27 @@
 
     ;; ---- Handles ----
 
-    ;; Each handle is the id of an object the host holds.
+    ;; Each handle is the id of an object the host holds, of the kind its
+    ;; type names. Its case is not exported, so a program holds and passes
+    ;; a handle but neither reads, changes nor makes one: a buffer reaches
+    ;; that buffer and no other. A `Gpu`'s maker, as `host-gpu` below and
+    ;; the recording one in (snail shell gpu record) are, makes them with
+    ;; `unsafe-gpu-handle`, which trusts its caller to name an object the
+    ;; host holds, and reads them with `gpu-handle-id`.
+    (enum (Gpu-Handle K)
+      (Handle-Of
+       ((id I32))))
 
-    (record Gpu-Pipeline-Layout
-      ((id I32)))
+    (define (unsafe-gpu-handle (id I32)) (→ (Gpu-Handle K)) (∀ (K))
+      (Handle-Of id))
+
+    (define (gpu-handle-id (handle (Gpu-Handle K))) (→ I32) (∀ (K))
+      (match handle
+        ((Handle-Of id) id)))
+
+
+    (enum Pipeline-Layout-Kind)
+    (type Gpu-Pipeline-Layout (Gpu-Handle Pipeline-Layout-Kind))
     ;; Groups list their bindings in numeric order. Uniform and read-only
     ;; storage buffers may be read by either graphics stage, as a vertex
     ;; stage reads an instance's bones. Sampled textures belong to fragments.
@@ -260,49 +280,49 @@
                                            (counted bindings
                                                     (lambda (binding)
                                                       (list (word (binding-code binding)))))))))
-    (record Gpu-Buffer
-      ((id I32)))
+    (enum Buffer-Kind)
+    (type Gpu-Buffer (Gpu-Handle Buffer-Kind))
 
-    (record Gpu-Texture
-      ((id I32)))
+    (enum Texture-Kind)
+    (type Gpu-Texture (Gpu-Handle Texture-Kind))
 
-    (record Gpu-Texture-View
-      ((id I32)))
+    (enum Texture-View-Kind)
+    (type Gpu-Texture-View (Gpu-Handle Texture-View-Kind))
 
-    (record Gpu-Sampler
-      ((id I32)))
+    (enum Sampler-Kind)
+    (type Gpu-Sampler (Gpu-Handle Sampler-Kind))
 
-    (record Gpu-Shader-Module
-      ((id I32)))
+    (enum Shader-Module-Kind)
+    (type Gpu-Shader-Module (Gpu-Handle Shader-Module-Kind))
 
-    (record Gpu-Render-Pipeline
-      ((id I32)))
+    (enum Render-Pipeline-Kind)
+    (type Gpu-Render-Pipeline (Gpu-Handle Render-Pipeline-Kind))
 
-    (record Gpu-Compute-Pipeline
-      ((id I32)))
+    (enum Compute-Pipeline-Kind)
+    (type Gpu-Compute-Pipeline (Gpu-Handle Compute-Pipeline-Kind))
 
     ;; A pipeline of either kind, whose layout a bind group takes.
     (enum Gpu-Pipeline
       (Render-Pipeline ((pipeline Gpu-Render-Pipeline)))
       (Compute-Pipeline ((pipeline Gpu-Compute-Pipeline))))
 
-    (record Gpu-Bind-Group
-      ((id I32)))
+    (enum Bind-Group-Kind)
+    (type Gpu-Bind-Group (Gpu-Handle Bind-Group-Kind))
 
-    (record Gpu-Command-Encoder
-      ((id I32)))
+    (enum Command-Encoder-Kind)
+    (type Gpu-Command-Encoder (Gpu-Handle Command-Encoder-Kind))
 
-    (record Gpu-Render-Pass
-      ((id I32)))
+    (enum Render-Pass-Kind)
+    (type Gpu-Render-Pass (Gpu-Handle Render-Pass-Kind))
 
-    (record Gpu-Compute-Pass
-      ((id I32)))
+    (enum Compute-Pass-Kind)
+    (type Gpu-Compute-Pass (Gpu-Handle Compute-Pass-Kind))
 
-    (record Gpu-Command-Buffer
-      ((id I32)))
+    (enum Command-Buffer-Kind)
+    (type Gpu-Command-Buffer (Gpu-Handle Command-Buffer-Kind))
 
-    (record Gpu-Query-Set
-      ((id I32)))
+    (enum Query-Set-Kind)
+    (type Gpu-Query-Set (Gpu-Handle Query-Set-Kind))
 
     ;; What `destroy` lets go.
     (enum Gpu-Object
@@ -1041,7 +1061,7 @@
     (define (pipeline-fields (descriptor Render-Pipeline-Descriptor)) (→ (List Field))
       (concatenate
        (list (list (Text (● descriptor label))
-                   (word (● (● descriptor module) id))
+                   (word (gpu-handle-id (● descriptor module)))
                    (Text (● descriptor vertex-entry)))
              (counted (● descriptor buffers) layout-fields)
              (match (● descriptor fragment)
@@ -1064,7 +1084,7 @@
 
     (define (compute-pipeline-fields (descriptor Compute-Pipeline-Descriptor)) (→ (List Field))
       (list (Text (● descriptor label))
-            (word (● (● descriptor module) id))
+            (word (gpu-handle-id (● descriptor module)))
             (Text (● descriptor entry))))
 
     (define (query-set-fields (descriptor Query-Set-Descriptor)) (→ (List Field))
@@ -1091,9 +1111,10 @@
     (define (entry-fields (entry Bind-Group-Entry)) (→ (List Field))
       (match entry
         ((Buffer-Entry binding buffer offset size)
-         (list (word binding) (word 0) (word (● buffer id)) (word offset) (word size)))
-        ((Texture-Entry binding view) (list (word binding) (word 1) (word (● view id))))
-        ((Sampler-Entry binding sampler) (list (word binding) (word 2) (word (● sampler id))))))
+         (list (word binding) (word 0) (word (gpu-handle-id buffer)) (word offset) (word size)))
+        ((Texture-Entry binding view) (list (word binding) (word 1) (word (gpu-handle-id view))))
+        ((Sampler-Entry binding sampler)
+         (list (word binding) (word 2) (word (gpu-handle-id sampler))))))
 
     ;; The pipeline whose layout it takes, the group's index, and its
     ;; entries.
@@ -1101,8 +1122,8 @@
     (define (bind-group-fields (descriptor Bind-Group-Descriptor)) (→ (List Field))
       (Cons (Text (● descriptor label))
             (Cons (word (match (● descriptor pipeline)
-                          ((Render-Pipeline pipeline) (● pipeline id))
-                          ((Compute-Pipeline pipeline) (● pipeline id))))
+                          ((Render-Pipeline pipeline) (gpu-handle-id pipeline))
+                          ((Compute-Pipeline pipeline) (gpu-handle-id pipeline))))
                   (Cons (word (● descriptor group))
                         (counted (● descriptor entries) entry-fields)))))
 
@@ -1123,30 +1144,29 @@
       (new Gpu
         (request-device requested)
         (create-buffer
-         (lambda (descriptor) (new Gpu-Buffer (id (made 0 (buffer-fields descriptor))))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 0 (buffer-fields descriptor)))))
         (write-buffer
-         (lambda (buffer offset bytes) (host-write-buffer (● buffer id) offset bytes)))
-        (read-buffer (lambda (buffer offset size) (read-bytes (● buffer id) offset size)))
+         (lambda (buffer offset bytes) (host-write-buffer (gpu-handle-id buffer) offset bytes)))
+        (read-buffer (lambda (buffer offset size) (read-bytes (gpu-handle-id buffer) offset size)))
         (create-multisample-texture (lambda (samples desc)
-                                      (new Gpu-Texture
-                                        (id (made 8 (Cons (word samples) (texture-fields desc)))))))
+                                      (unsafe-gpu-handle
+                                       (made 8 (Cons (word samples) (texture-fields desc))))))
         (create-layout (lambda (label groups)
-                         (new Gpu-Pipeline-Layout
-                           (id (made 9 (layout-binding-fields label groups))))))
+                         (unsafe-gpu-handle (made 9 (layout-binding-fields label groups)))))
         (create-raster-pipeline (lambda (layout samples desc)
-                                  (new Gpu-Render-Pipeline (id (made 10 (Cons (word (● layout id))
-                                                                              (Cons (word samples)
-                                                                                    (pipeline-fields
-                                                                                     desc))))))))
+                                  (unsafe-gpu-handle (made 10 (Cons (word (gpu-handle-id layout))
+                                                                    (Cons (word samples)
+                                                                          (pipeline-fields
+                                                                           desc)))))))
         (create-texture
-         (lambda (descriptor) (new Gpu-Texture (id (made 1 (texture-fields descriptor))))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 1 (texture-fields descriptor)))))
         (create-view
          (lambda (texture descriptor)
-           (new Gpu-Texture-View
-             (id (host-create-view (● texture id) (fields-bytes (view-fields descriptor)))))))
+           (unsafe-gpu-handle
+            (host-create-view (gpu-handle-id texture) (fields-bytes (view-fields descriptor))))))
         (write-texture
          (lambda (copy bytes-per-row width height bytes)
-           (host-write-texture (● (● copy texture) id)
+           (host-write-texture (gpu-handle-id (● copy texture))
                                (● copy mip)
                                (● copy x)
                                (● copy y)
@@ -1157,45 +1177,45 @@
                                bytes)))
         (decode-image decoded)
         (create-sampler
-         (lambda (descriptor) (new Gpu-Sampler (id (made 2 (sampler-fields descriptor))))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 2 (sampler-fields descriptor)))))
         (create-shader-module
-         (lambda (descriptor) (new Gpu-Shader-Module (id (made 3 (module-fields descriptor))))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 3 (module-fields descriptor)))))
         (create-render-pipeline
          (lambda (descriptor)
-           (new Gpu-Render-Pipeline (id (made 4 (pipeline-fields descriptor))))))
+           (unsafe-gpu-handle (made 4 (pipeline-fields descriptor)))))
         (create-bind-group
-         (lambda (descriptor) (new Gpu-Bind-Group (id (made 5 (bind-group-fields descriptor))))))
-        (create-command-encoder (lambda () (new Gpu-Command-Encoder (id (host-encoder)))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 5 (bind-group-fields descriptor)))))
+        (create-command-encoder (lambda () (unsafe-gpu-handle (host-encoder))))
         (copy-buffer-to-buffer
          (lambda (encoder source source-offset destination destination-offset size)
-           (host-copy-buffer (● encoder id)
-                             (● source id)
+           (host-copy-buffer (gpu-handle-id encoder)
+                             (gpu-handle-id source)
                              source-offset
-                             (● destination id)
+                             (gpu-handle-id destination)
                              destination-offset
                              size)))
         (copy-texture-to-buffer
          (lambda (encoder copy buffer offset bytes-per-row width height)
-           (host-copy-texture-to-buffer (● encoder id)
-                                        (● (● copy texture) id)
+           (host-copy-texture-to-buffer (gpu-handle-id encoder)
+                                        (gpu-handle-id (● copy texture))
                                         (● copy mip)
                                         (● copy x)
                                         (● copy y)
                                         (● copy layer)
-                                        (● buffer id)
+                                        (gpu-handle-id buffer)
                                         offset
                                         bytes-per-row
                                         width
                                         height)))
         (copy-texture-to-texture
          (lambda (encoder source destination width height)
-           (host-copy-texture (● encoder id)
-                              (● (● source texture) id)
+           (host-copy-texture (gpu-handle-id encoder)
+                              (gpu-handle-id (● source texture))
                               (● source mip)
                               (● source x)
                               (● source y)
                               (● source layer)
-                              (● (● destination texture) id)
+                              (gpu-handle-id (● destination texture))
                               (● destination mip)
                               (● destination x)
                               (● destination y)
@@ -1205,30 +1225,31 @@
         (begin-render-pass
          (lambda (encoder descriptor)
            (attachments descriptor)
-           (new Gpu-Render-Pass (id (host-begin-pass (● encoder id))))))
+           (unsafe-gpu-handle (host-begin-pass (gpu-handle-id encoder)))))
         (set-pipeline
-         (lambda (pass pipeline) (host-set-pipeline (● pass id) (● pipeline id))))
+         (lambda (pass pipeline) (host-set-pipeline (gpu-handle-id pass) (gpu-handle-id pipeline))))
         (set-bind-group
-         (lambda (pass index group) (host-set-bind-group (● pass id) index (● group id))))
+         (lambda (pass index group)
+           (host-set-bind-group (gpu-handle-id pass) index (gpu-handle-id group))))
         (set-vertex-buffer
          (lambda (pass slot buffer offset)
-           (host-set-vertex-buffer (● pass id) slot (● buffer id) offset)))
+           (host-set-vertex-buffer (gpu-handle-id pass) slot (gpu-handle-id buffer) offset)))
         (set-index-buffer
          (lambda (pass buffer format offset)
-           (host-set-index-buffer (● pass id)
-                                  (● buffer id)
+           (host-set-index-buffer (gpu-handle-id pass)
+                                  (gpu-handle-id buffer)
                                   (match format
                                     ((Uint16-Index) 0)
                                     ((Uint32-Index) 1))
                                   offset)))
         (set-scissor-rect
-         (lambda (pass x y width height) (host-set-scissor (● pass id) x y width height)))
+         (lambda (pass x y width height) (host-set-scissor (gpu-handle-id pass) x y width height)))
         (draw
          (lambda (pass vertices instances first-vertex first-instance)
-           (host-draw (● pass id) vertices instances first-vertex first-instance)))
+           (host-draw (gpu-handle-id pass) vertices instances first-vertex first-instance)))
         (draw-indexed
          (lambda (pass indices instances first-index base-vertex first-instance)
-           (host-draw-indexed (● pass id)
+           (host-draw-indexed (gpu-handle-id pass)
                               indices
                               instances
                               first-index
@@ -1236,50 +1257,52 @@
                               first-instance)))
         (draw-indexed-indirect
          (lambda (pass buffer offset)
-           (host-draw-indexed-indirect (● pass id) (● buffer id) offset)))
-        (end-pass (lambda (pass) (host-end-pass (● pass id))))
+           (host-draw-indexed-indirect (gpu-handle-id pass) (gpu-handle-id buffer) offset)))
+        (end-pass (lambda (pass) (host-end-pass (gpu-handle-id pass))))
         (create-compute-pipeline
          (lambda (descriptor)
-           (new Gpu-Compute-Pipeline (id (made 6 (compute-pipeline-fields descriptor))))))
+           (unsafe-gpu-handle (made 6 (compute-pipeline-fields descriptor)))))
         (begin-compute-pass
-         (lambda (encoder) (new Gpu-Compute-Pass (id (host-begin-compute (● encoder id))))))
+         (lambda (encoder) (unsafe-gpu-handle (host-begin-compute (gpu-handle-id encoder)))))
         (begin-timed-compute-pass
          (lambda (encoder writes)
            (timestamp-writes writes)
-           (new Gpu-Compute-Pass (id (host-begin-compute (● encoder id))))))
+           (unsafe-gpu-handle (host-begin-compute (gpu-handle-id encoder)))))
         (begin-timed-render-pass
          (lambda (encoder descriptor writes)
            (attachments descriptor)
            (timestamp-writes writes)
-           (new Gpu-Render-Pass (id (host-begin-pass (● encoder id))))))
+           (unsafe-gpu-handle (host-begin-pass (gpu-handle-id encoder)))))
         (create-query-set
-         (lambda (descriptor) (new Gpu-Query-Set (id (made 7 (query-set-fields descriptor))))))
+         (lambda (descriptor) (unsafe-gpu-handle (made 7 (query-set-fields descriptor)))))
         (resolve-query-set
          (lambda (encoder query-set first count buffer offset)
-           (host-resolve-queries (● encoder id)
-                                 (● query-set id)
+           (host-resolve-queries (gpu-handle-id encoder)
+                                 (gpu-handle-id query-set)
                                  first
                                  count
-                                 (● buffer id)
+                                 (gpu-handle-id buffer)
                                  offset)))
         (set-compute-pipeline
-         (lambda (pass pipeline) (host-set-compute-pipeline (● pass id) (● pipeline id))))
+         (lambda (pass pipeline)
+           (host-set-compute-pipeline (gpu-handle-id pass) (gpu-handle-id pipeline))))
         (set-compute-bind-group
          (lambda (pass index group)
-           (host-set-compute-bind-group (● pass id) index (● group id))))
-        (dispatch-workgroups (lambda (pass x y z) (host-dispatch (● pass id) x y z)))
+           (host-set-compute-bind-group (gpu-handle-id pass) index (gpu-handle-id group))))
+        (dispatch-workgroups (lambda (pass x y z) (host-dispatch (gpu-handle-id pass) x y z)))
         (dispatch-workgroups-indirect
-         (lambda (pass buffer offset) (host-dispatch-indirect (● pass id) (● buffer id) offset)))
-        (end-compute-pass (lambda (pass) (host-end-compute (● pass id))))
+         (lambda (pass buffer offset)
+           (host-dispatch-indirect (gpu-handle-id pass) (gpu-handle-id buffer) offset)))
+        (end-compute-pass (lambda (pass) (host-end-compute (gpu-handle-id pass))))
         (finish
-         (lambda (encoder) (new Gpu-Command-Buffer (id (host-finish (● encoder id))))))
+         (lambda (encoder) (unsafe-gpu-handle (host-finish (gpu-handle-id encoder)))))
         (submit submitted)
         (work-done (lambda () (through-host host-start-done host-finish-done) (unit)))
         (current-texture
          (lambda ()
            (let ((id (host-current-texture)))
              (new Image
-               (texture (new Gpu-Texture (id id)))
+               (texture (unsafe-gpu-handle id))
                (width (host-current-width))
                (height (host-current-height))))))
         (destroy (lambda (object) (host-destroy (object-id object))))))
@@ -1294,21 +1317,21 @@
 
     (define (object-id (object Gpu-Object)) (→ I32)
       (match object
-        ((Pipeline-Layout-Object layout) (● layout id))
-        ((Buffer-Object buffer) (● buffer id))
-        ((Texture-Object texture) (● texture id))
-        ((View-Object view) (● view id))
-        ((Sampler-Object sampler) (● sampler id))
-        ((Module-Object module) (● module id))
-        ((Pipeline-Object pipeline) (● pipeline id))
-        ((Compute-Pipeline-Object pipeline) (● pipeline id))
-        ((Bind-Group-Object group) (● group id))
-        ((Query-Set-Object query-set) (● query-set id))))
+        ((Pipeline-Layout-Object layout) (gpu-handle-id layout))
+        ((Buffer-Object buffer) (gpu-handle-id buffer))
+        ((Texture-Object texture) (gpu-handle-id texture))
+        ((View-Object view) (gpu-handle-id view))
+        ((Sampler-Object sampler) (gpu-handle-id sampler))
+        ((Module-Object module) (gpu-handle-id module))
+        ((Pipeline-Object pipeline) (gpu-handle-id pipeline))
+        ((Compute-Pipeline-Object pipeline) (gpu-handle-id pipeline))
+        ((Bind-Group-Object group) (gpu-handle-id group))
+        ((Query-Set-Object query-set) (gpu-handle-id query-set))))
 
     ;; Each command buffer is queued, then the queue submitted.
 
     (define (submitted (buffers (List Gpu-Command-Buffer))) (→ Unit)
-      (for-each (lambda (buffer) (host-queue-buffer (● buffer id))) buffers)
+      (for-each (lambda (buffer) (host-queue-buffer (gpu-handle-id buffer))) buffers)
       (host-submit))
 
     ;; ---- The host's passes ----
@@ -1326,8 +1349,8 @@
         ((None) (unit))))
 
     (define (color-attachment (attachment Color-Attachment)) (→ Unit)
-      (let ((view (● attachment view id)) (store (store-flag (● attachment store)))
-            (resolve (match (● attachment resolve) ((Some v) (● v id)) ((None) 0))))
+      (let ((view (gpu-handle-id (● attachment view))) (store (store-flag (● attachment store)))
+            (resolve (match (● attachment resolve) ((Some v) (gpu-handle-id v)) ((None) 0))))
         (match (● attachment load)
           ((Clear color)
            (host-pass-color view
@@ -1340,7 +1363,7 @@
           ((Keep) (host-pass-color view 0 0.0 0.0 0.0 0.0 store resolve)))))
 
     (define (depth-attachment (attachment Depth-Attachment)) (→ Unit)
-      (let ((view (● attachment view id)) (store (store-flag (● attachment store))))
+      (let ((view (gpu-handle-id (● attachment view))) (store (store-flag (● attachment store))))
         (match (● attachment load)
           ((Clear-Depth depth) (host-pass-depth view 1 depth store))
           ((Keep-Depth) (host-pass-depth view 0 0.0 store))
@@ -1350,7 +1373,9 @@
 
     ;; A pass's timestamp writes, in one call before it begins.
     (define (timestamp-writes (writes Timestamp-Writes)) (→ Unit)
-      (host-pass-timestamps (● writes query-set id) (● writes beginning) (● writes end)))
+      (host-pass-timestamps (gpu-handle-id (● writes query-set))
+                            (● writes beginning)
+                            (● writes end)))
 
     ;; ---- Requesting the device ----
 
@@ -1405,7 +1430,7 @@
             (None)
             (let ((height (host-decoded-height)))
               (Some (new Image
-                      (texture (new Gpu-Texture (id (host-keep-decoded))))
+                      (texture (unsafe-gpu-handle (host-keep-decoded)))
                       (width width)
                       (height height)))))))
 

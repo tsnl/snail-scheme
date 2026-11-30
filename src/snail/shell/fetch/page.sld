@@ -23,12 +23,11 @@
         (fetch-all-bytes page-fetch-all-bytes)
         (page-address (lambda () (host-page-address) (host-reply)))
         (stream-open (lambda (url kinds)
-                       (new Stream
-                         (id (host-stream-open (string->utf8 (string-join (Cons url kinds)
-                                                                          (make-string 1
-                                                                                       #\null))))))))
+                       (unsafe-stream (host-stream-open (string->utf8 (string-join (Cons url kinds)
+                                                                                   (make-string 1
+                                                                                                #\null)))))))
         (stream-next page-stream-next)
-        (stream-close (lambda (stream) (host-stream-close (● stream id))))))
+        (stream-close (lambda (stream) (host-stream-close (stream-id stream))))))
 
     ;; A request crosses in parts, each a string as UTF-8 Bytes, and starts
     ;; once they are all there: its method, its URL, each header as its
@@ -105,7 +104,7 @@
     ;; otherwise leaves the next event's kind and data, a NUL between them.
 
     (define (page-stream-next (stream Stream)) (→ (Option Stream-Event))
-      (let ((count (through-host (lambda (ticket) (host-stream-start ticket (● stream id)))
+      (let ((count (through-host (lambda (ticket) (host-stream-start ticket (stream-id stream)))
                                  host-stream-finish)))
         (if (< count 0) (None) (Some (stream-event (host-reply))))))
 
