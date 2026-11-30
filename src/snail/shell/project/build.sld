@@ -375,9 +375,9 @@
                         (fresh-scratch fs clock (string-append (● tools root) "/build/snail-run"))))
         ((Err failure) (Err failure))
         ((Ok scratch)
-         (let ((result (attempt (lambda ()
-                                  (work (workspace-builder fs tools workspace mode scratch))))))
-           (remove-tree fs scratch)
+         (let* ((result (attempt (lambda ()
+                                   (work (workspace-builder fs tools workspace mode scratch)))))
+                (_ (remove-tree fs scratch)))
            result))))
 
     (define (fresh-scratch (fs Fs) (clock Clock) (scratch String)) (→ String)
@@ -432,8 +432,8 @@
       (match (attempt work)
         ((Ok value) value)
         ((Err failure)
-         (remove-tree fs directory)
-         (stop-build failure))))
+         (let ((_ (remove-tree fs directory)))
+           (stop-build failure)))))
 
     ;; The target's program in its generation, compiled anew, with the
     ;; files it links; answers the libraries the program holds.
@@ -500,10 +500,10 @@
       (→ T)
       (∀ (T))
       (let ((working (in-scratch builder (string-append "target-" (base-name name)))))
-        (make-directories fs working)
-        (let ((result (work working)))
-          (remove-tree fs working)
-          result)))
+        (match (make-directories fs working)
+          ((Err error) (fail-build (string-append "cannot make " working ": " (show error))))
+          ((Ok _) (let* ((result (work working)) (_ (remove-tree fs working)))
+                    result)))))
 
     (define (in-scratch (builder Builder) (name String)) (→ String)
       (string-append (● builder scratch) "/" name))
@@ -1099,8 +1099,10 @@
                       ((Some (Symbolic-Link))
                        (fail-build (string-append "public files cannot be symbolic links: " from)))
                       ((Some (Directory))
-                       (make-directory fs to)
-                       (copy-public fs from to (Nil)))
+                       (match (make-directory fs to)
+                         ((Err error)
+                          (fail-build (string-append "cannot make " to ": " (show error))))
+                         ((Ok _) (copy-public fs from to (Nil)))))
                       ((Some (Regular-File))
                        (copy-into fs from to (string-append "cannot copy " from)))
                       (_ (fail-build (string-append
@@ -1184,8 +1186,8 @@
                            (string-append "cannot publish " (● output name)))))
           ((Ok _) (Ok (unit)))
           ((Err failure)
-           (remove-tree fs directory)
-           (Err (failure->string failure))))))
+           (let ((_ (remove-tree fs directory)))
+             (Err (failure->string failure)))))))
 
     ;; ---- Files ----
 

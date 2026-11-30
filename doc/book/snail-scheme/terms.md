@@ -74,7 +74,8 @@ hyphens become underscores.
 | `(define (name (param type) ...) (→ Result) [header ...] body ...)` | Typed function definition, shorthand for `(define name (lambda ((param type) ...) (→ Result) [header ...] body ...))`. Optional generic and constraint clauses precede the body. |
 | `(lambda (param ...) body ...)`, `(lambda ((param type) ...) (→ Result) [header ...] body ...)` | Function with a fixed number of parameters. It takes a definition's whole header, or annotates nothing and has its type inferred. |
 | `(if test then [else])` | `test` is `Bool`; without `else` the result is `Unit`. |
-| `(begin form ...)` | A body: definitions and expressions in order. |
+| `(begin form ...)` | A body: definitions and expressions in order. Every expression but the last may answer anything except a `Result`, which a body may not drop: it is matched, bound in `result-let*`, or passed to `ignore`. |
+| `(result-let* ((name value) ...) body ...)` | Binds each `Result` value's `Ok` in turn, and answers the first `Err`; the body answers a `Result` of its own. A binding named `_` keeps nothing. |
 | `(let ((name value) ...) body ...)`, `(let loop ((name value) ...) body ...)` | Local bindings and loops. |
 | `(match value (pattern body ...) ...)` | Pattern matching, checked for exhaustiveness and unreachable clauses. |
 | `(declare (name (param type) ...) (→ Result) [header ...])` | Bodyless method declaration in a typeclass, with the same header as a function definition. |

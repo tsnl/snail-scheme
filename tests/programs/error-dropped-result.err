@@ -1,0 +1,1 @@
+error-dropped-result.scm:9:3: a Result is dropped: match it, bind it in result-let*, or ignore it

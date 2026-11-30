@@ -36,7 +36,7 @@
 (define (main (arguments Arguments) (files file-Files) (fs Fs) (out Output-Port)) (→ Unit)
 
   (let ((directory (list-ref (command-line arguments) 1)))
-    (make-directories fs directory)
+    (ignore (make-directories fs directory))
     (write-file fs (string-append directory "/empty") "")
     (write-bytes fs (string-append directory "/bytes")
                  (list->array (list (i32->u8 97) (i32->u8 0) (i32->u8 98) (i32->u8 255))))
@@ -46,5 +46,5 @@
        (cases files out directory))
       ((Err (file-Unavailable)) (write-line out "SKIP: native async file provider unavailable"))
       (_ (panic "empty file read failed")))
-    (remove-tree fs directory))
+    (ignore (remove-tree fs directory)))
   (unit))

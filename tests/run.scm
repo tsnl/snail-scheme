@@ -40,6 +40,12 @@
 (define (path (suite Suite) (relative String)) (→ String)
   (string-append (● suite root) "/" relative))
 
+;; A directory the runner needs, made or there already.
+(define (made (result (Result Unit File-Error))) (→ Unit)
+  (match result
+    ((Ok _) (unit))
+    ((Err error) (panic (string-append "cannot make a test directory: " (show error))))))
+
 ;; `program` run in the root with `arguments`, given `input`. The host
 ;; keeps what a child writes, so its streams are read once it has exited.
 (define (command (suite Suite) (program String) (arguments (List String)) (input Bytes)) (→ Ran)
@@ -48,12 +54,14 @@
             (new Command (program program) (arguments arguments) (directory (● suite root))))
       ((Err error) (new Ran (stdout "") (stderr (● error code)) (status 127)))
       ((Ok child)
+       ;; A child may stop before it reads its input, so closing that input
+       ;; can fail; its status and output say what happened.
        (write-all processes child input)
-       ((● processes close-input) child)
-       (let* ((exit ((● processes wait-exit) child))
+       (let* ((_ ((● processes close-input) child))
+              (exit ((● processes wait-exit) child))
               (stdout (read-all processes child (Stdout)))
-              (stderr (read-all processes child (Stderr))))
-         ((● processes close-process) child)
+              (stderr (read-all processes child (Stderr)))
+              (_ ((● processes close-process) child)))
          (new Ran (stdout stdout) (stderr stderr) (status (exit-status exit))))))))
 
 (define (write-all (processes Processes) (child Process) (bytes Bytes)) (→ Unit)
@@ -245,7 +253,7 @@
 ;; cases keeps the enum's representation and gives it a new identity.
 (define (type-id (suite Suite) (name String) (cases String)) (→ (Option String))
   (let ((source (string-append "build/tests/type-ids/" name ".scm")))
-    (make-directories (● suite fs) (path suite "build/tests/type-ids"))
+    (made (make-directories (● suite fs) (path suite "build/tests/type-ids")))
     (write-file (● suite fs) (path suite source)
                 (string-append "(import (snail core base))\n(enum Phase " cases ")\n"
                                "(define (main) (→ Unit) (match (Any (Day)) (_ (unit))))\n"))
@@ -288,7 +296,7 @@
 (define (toolchain-assembler (suite Suite)) (→ Bool)
   (let ((directory "build/tests/toolchain")
         (wat (snail suite (list "wat" "--target" "node" "examples/fibonacci.scm"))))
-    (make-directories (● suite fs) (path suite directory))
+    (made (make-directories (● suite fs) (path suite directory)))
     (if (not (and (= (● wat status) 0) (some? (string-search (● wat stdout) "(func $main" 0))))
         (fail suite "toolchain assembler" "wat printed no module text" (● wat stderr))
         (begin

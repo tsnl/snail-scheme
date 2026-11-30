@@ -26,7 +26,7 @@
 
 (define (lay-out! (c Context) (a Area)) (→ Unit)
   (put! c (string-append (● a team) "/" manifest) (extends-path (● c root)))
-  (make-directories (● c fs) (string-append (● a team) "/child"))
+  (directories! c (string-append (● a team) "/child"))
   ;; Resolve a link before applying ..; the lexical parent is a different repo.
   (link! c (string-append (● a team) "/child")
          (string-append (● a area) "/alias"))
@@ -44,7 +44,7 @@
                        "(define (main (out Output-Port)) (→ Unit) (write-line out (message)))\n")))
 
 (define (bases (c Context) (a Area)) (→ Unit)
-  (make-directories (● c fs) (string-append (● a nested) "/src")) ; An incidental src/ below the declaration.
+  (directories! c (string-append (● a nested) "/src")) ; An incidental src/ below the declaration.
   (expect-text (● (succeeded (in c a "run") "run") stdout)
                "42\n"
                "a base's library reaches the script")
@@ -72,7 +72,7 @@
     (put! c theirs "base")
     (expect (both? (in c a "build")) "a file both workspaces hold is a conflict")
     (removed! c mine)
-    (make-directories (● c fs) mine)
+    (directories! c mine)
     (expect (both? (in c a "wat")) "and so is a directory under the same name")
     (removed! c mine))
   ;; A third layer can conflict with the app across a disjoint middle layer.
@@ -103,7 +103,7 @@
 ;; An older compiler checkout can be the terminal base without a manifest.
 (define (older (c Context) (a Area)) (→ Unit)
   (let ((old (string-append (● a area) "/older")))
-    (make-directories (● c fs) old)
+    (directories! c old)
     (link! c (string-append (● c root) "/src") (string-append old "/src"))
     (put! c (string-append (● a team) "/" manifest) (extends-path old))
     (put! c (string-append (● a app) "/" manifest) (extends-path "../shared/team"))

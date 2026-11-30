@@ -39,8 +39,8 @@
                       ((Err error) (string-append "error: " (show error))))))
 
 (define (main (fs Fs) (out Output-Port)) (→ Unit)
-  (remove-tree fs (root))
-  (make-directories fs (root))
+  (ignore (remove-tree fs (root)))
+  (ignore (make-directories fs (root)))
   (write-report fs out "write" "λ.txt" "one λ, two")
   (read-report fs out "read" "λ.txt" 64 as-is)
   (read-report fs out "read at its length" "λ.txt" 11 as-is)
@@ -51,7 +51,7 @@
   (read-report fs out "read a NUL" "nul.txt" 64 characters)
   (write-bytes fs (at "latin1.txt") (list->array (list (i32->u8 233))))
   (read-report fs out "read Latin-1" "latin1.txt" 64 as-is)
-  (make-symbolic-link fs "λ.txt" (at "link"))
+  (ignore (make-symbolic-link fs "λ.txt" (at "link")))
   (read-report fs out "read a link" "link" 64 as-is)
   (read-report fs out "read a directory" "" 64 as-is)
   (read-report fs out "read nothing" "missing" 64 as-is)
@@ -61,5 +61,5 @@
                 "write a path with a NUL"
                 (string-append "a" (make-string 1 #\null) "b")
                 "text")
-  (remove-tree fs (root))
+  (ignore (remove-tree fs (root)))
   (unit))
