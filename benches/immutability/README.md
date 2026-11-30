@@ -24,6 +24,30 @@ The shift benchmark runs the simulation without rendering or taking snapshots.
 Small shift differences are within the spread of these runs. Each variant
 was timed in a separate process, in baseline, value, then reuse order.
 
+## Routes on the Last Mile road network
+
+The route benchmark asks A* for a trip from the first cab stand to each of
+sixteen dispatch destinations and back. Each sample covers all 32 queries.
+Loading the map and finding the nearest junctions happen before the timer.
+The checksum folds every junction of every path in order. All 48 runs,
+including warmups, returned `202132003`.
+
+| Search storage | Median for 32 routes | Range of nine samples |
+| --- | ---: | ---: |
+| Original mutable arrays | 55.586 ms | 49.340–64.280 ms |
+| Persistent integer Patricia table | 226.374 ms | 202.868–242.062 ms |
+| Dense value arrays, reuse disabled in A* | 53,021.307 ms | 50,844.559–67,231.753 ms |
+| Same dense value arrays, reuse enabled | 48.919 ms | 45.009–50.870 ms |
+
+All four searches use the existing pairing heap. The trie copies one path
+per update and needs storage only for discovered junctions. The dense
+value search uses two arrays indexed by junction. Negative cost records
+a settled junction. A search returns its final predecessor array and
+never exposes an intermediate version. Without reuse every value update
+copies a map-sized array. With reuse the compiler emits indexed writes.
+The original and new dense algorithms differ in their bookkeeping, so
+the last two rows isolate the compiler's contribution.
+
 ## Reproduction
 
 Use a separate checkout for each revision.
@@ -47,3 +71,26 @@ Each kernel prints its name, elapsed nanoseconds and checksum. The shift prints
 elapsed nanoseconds. The Last Mile integration test separately checks movement,
 snapshot isolation and fare settlement. All recorded observations are in
 [samples.csv](samples.csv).
+
+For routes, use `ea829dec1` for the mutable baseline, `70760c934` for
+the trie and `9a3bfd00e` for dense value arrays. Run the variants in
+that order, then run the dense source with its search reuse disabled.
+
+```sh
+./snail-scheme build --release --target node benches/immutability/route.scm
+taskset -c 2 node build/benches/immutability/route/main.mjs
+```
+
+For the allocating control at `9a3bfd00e`, replace the call to
+`reuse-loop` in `emit-let` in `src/snail/shell/compiler/wasm.sld` with
+the expression below and rebuild. This disables the pass only inside
+`predecessors` and preserves the same resource loader, array builders,
+release optimizer and timed application source.
+
+```scheme
+(if (match (● fn entry)
+      ((Some entry) (= (● entry code) "$snail.shell.game:predecessors"))
+      (_ #f))
+    value
+    (reuse-loop (program-of (● fn module)) name value body))
+```
