@@ -10,11 +10,10 @@
 
 (define (increment (value I64)) (→ I64) (+ value 1))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (show (twice increment 10)))
-  (write-line out (show (consume increment 20)))
-  (write-line out (show (consume increment 30)))
-  (write-line out (show (consume increment 40)))
-  (write-line out (show (twice increment 50)))
-  (write-line out (repr (map increment (list 60 70))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out (show (twice increment 10))))
+                (_ (write-line out (show (consume increment 20))))
+                (_ (write-line out (show (consume increment 30))))
+                (_ (write-line out (show (consume increment 40))))
+                (_ (write-line out (show (twice increment 50)))))
+    (write-line out (repr (map increment (list 60 70))))))

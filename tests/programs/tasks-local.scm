@@ -6,13 +6,12 @@
 (record Task-Value
   ((value I64)))
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((cell (new Task-Value (value 0))))
     (dispatch
      (lambda ()
        (set! (● cell value) 42)
        (yield)
-       (display out (● cell value))
-       (newline out))))
-  (unit))
+       (ok-or-panic (display out (● cell value)))
+       (ok-or-panic (newline out)))))
+  (Ok (unit)))

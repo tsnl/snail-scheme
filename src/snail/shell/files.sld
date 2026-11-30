@@ -14,10 +14,11 @@
    Choice
    Some-Files
    Folder
-   File-Picker)
+   File-Picker
+   Download)
   (import
    (snail core base)
-   (only (snail core io) Output-Port))
+   (only (snail core io) Write-Port write-all Io-Error))
   (begin
 
     (record Chosen
@@ -32,6 +33,15 @@
     (record File-Picker
       ((open-picker (Fn Choice → Unit))
        (chosen-files (Fn → (List Chosen)))
-       (download-text (Fn String → Output-Port))))
+       (download-text (Fn String → Download))))
+
+    ;; A file offered for download, written a part at a time: a function
+    ;; that writes the next part, so a test's picker makes its own.
+    (record Download
+      ((write (Fn Bytes → (Result Unit Io-Error)))))
+
+    (instance (Write-Port Download)
+      (define (write-all (port Download) (bytes Bytes)) (→ (Result Unit Io-Error))
+        ((● port write) bytes)))
 
     ))

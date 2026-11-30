@@ -1476,7 +1476,11 @@
            ((T-Fun params (T-Con "Unit" (Nil)))
             (when (and (string=? name start) (not (null? params)))
               (compile-error loc "main asks for capabilities, and this build has no target")))
-           (_ (compile-error loc "main must be a function returning Unit"))))
+           ;; A target's `finish` takes what a main of this kind answers.
+           ((T-Fun _ (T-Con "snail.core.base:Result" (Cons (T-Con "Unit" (Nil)) _)))
+            (when (string=? name start)
+              (compile-error loc "main answers a Result, and this build has no target")))
+           (_ (compile-error loc "main must be a function returning Unit or a Result of Unit"))))
         (_ (compile-error loc "main must be a monomorphic function returning Unit"))))
 
     ;; The host may retain values, holding managed references opaquely. The

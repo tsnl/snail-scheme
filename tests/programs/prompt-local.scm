@@ -39,13 +39,16 @@
                    (None))
                  (lambda (item resume) (Some item)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (repr (collect (lambda (emit) (for-each emit (list "a" "b" "c"))))))
-  (write-line out (repr (nested)))
-  (write-line out
-              (repr (find-first (lambda (n)
-                                  (write-line out (string-append "looking at " (show n)))
-                                  (> n 2))
-                                (list 1 2 3 4 5))))
-  (write-line out (repr (find-first (lambda (n) (> n 9)) (list 1 2 3))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out
+                               (repr (collect (lambda (emit) (for-each emit (list "a" "b" "c")))))))
+                (_ (write-line out (repr (nested))))
+                (_ (write-line out
+                               (repr (find-first (lambda (n)
+                                                   (ok-or-panic (write-line out
+                                                                            (string-append
+                                                                             "looking at "
+                                                                             (show n))))
+                                                   (> n 2))
+                                                 (list 1 2 3 4 5))))))
+    (write-line out (repr (find-first (lambda (n) (> n 9)) (list 1 2 3))))))

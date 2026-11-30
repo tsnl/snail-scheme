@@ -20,7 +20,7 @@ Import sets may use `only`, `except`, `prefix` and `rename`.
 (define (fibonacci (n I64)) (→ I64)
   (if (< n 2) n (+ (fibonacci (- n 1)) (fibonacci (- n 2)))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (write-line out (show (fibonacci 30))))
 ```
 
@@ -56,7 +56,7 @@ those bytes as a byte literal in its generated library.
 ## Names
 
 Names are kebab-case. A type, record, enum case or class is
-Upper-Kebab-Case, each word capitalized: `Output-Port`, `Not-Found`,
+Upper-Kebab-Case, each word capitalized: `Standard-Output`, `Not-Found`,
 `Camera-3D`. Everything else, values, functions, fields, macros and
 libraries, is lower-kebab-case: `write-line`, `scene-time`,
 `(snail shell graphics raster)`. A record's derived names join the two:

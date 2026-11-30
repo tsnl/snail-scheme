@@ -13,16 +13,17 @@
 ;; Binding bodies dedent both on format and when the editor indents one line.
 (define (result-bindings) (→ String) "(result-let* ((a (Ok 1)))\n(Ok a))\n")
 
-(define (main (out Output-Port)) (→ Unit)
-  ((● out write-string) (format-source (source) format-width))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (ok-or-panic (write-string out (format-source (source) format-width)))
   ;; Reindenting only the second line leaves the third as it was.
-  ((● out write-string) (indent-lines "(foo bar\nbaz\n  qux)\n" 1 1))
-  ((● out write-string) (format-source (result-bindings) format-width))
-  ((● out write-string) (indent-lines (result-bindings) 1 1))
+  (ok-or-panic (write-string out (indent-lines "(foo bar\nbaz\n  qux)\n" 1 1)))
+  (ok-or-panic (write-string out (format-source (result-bindings) format-width)))
+  (ok-or-panic (write-string out (indent-lines (result-bindings) 1 1)))
   ;; The editor's line indentation uses the naming convention too, without
   ;; knowing these macros. Names that only contain `let` remain ordinary calls.
   (for-each (lambda (name)
-              ((● out write-string) (indent-lines (string-append "(" name " ((x 1))\n(x))\n") 1 1)))
+              (ok-or-panic
+               (write-string out (indent-lines (string-append "(" name " ((x 1))\n(x))\n") 1 1))))
             (list "let" "let*" "retry-let" "custom-let*" "def-let" "outlet" "custom-let-later"))
-  ((● out write-string) (indent-lines "(retry-let loop ((x 1))\n(loop x))\n" 1 1))
-  (unit))
+  (ok-or-panic (write-string out (indent-lines "(retry-let loop ((x 1))\n(loop x))\n" 1 1)))
+  (Ok (unit)))

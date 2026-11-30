@@ -9,21 +9,20 @@
 ;; and its ordinary call; neither path may enqueue an imported body.
 (expose fixed "fixed")
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; Source and emission order do not affect dependency forcing.
-  (write-line out (show (first)))
-  (write-line out (show (second)))
-  (write-line out (show (third)))
-  (write-line out (show (round-trip 17 100)))
-  (write-line out (round-trip "again" 99))
-  (write-line out (show (round-trip 23 2)))
-  (write-line out (show (fixed 41)))
-  ;; Generic constructors can use imported stateless templates.
-  (match (ann (nested-values) (List (List I64)))
-    ((Cons values _) (write-line out (show (length values))))
-    ((Nil) (panic "missing integer list")))
-  (match (ann (nested-values) (List (List String)))
-    ((Cons values _) (write-line out (show (length values))))
-    ((Nil) (panic "missing string list")))
-  (unit))
+  (result-let* ((_ (write-line out (show (first))))
+                (_ (write-line out (show (second))))
+                (_ (write-line out (show (third))))
+                (_ (write-line out (show (round-trip 17 100))))
+                (_ (write-line out (round-trip "again" 99)))
+                (_ (write-line out (show (round-trip 23 2))))
+                (_ (write-line out (show (fixed 41))))
+                ;; Generic constructors can use imported stateless templates.
+                (_ (match (ann (nested-values) (List (List I64)))
+                     ((Cons values _) (write-line out (show (length values))))
+                     ((Nil) (panic "missing integer list") (Ok (unit)))))
+                (_ (match (ann (nested-values) (List (List String)))
+                     ((Cons values _) (write-line out (show (length values))))
+                     ((Nil) (panic "missing string list") (Ok (unit))))))
+    (Ok (unit))))

@@ -37,10 +37,10 @@ it changes the values it is handed: that a function leaves its arguments
 as they were is a convention, which a name ending in `!` breaks out loud
 ([values](values.md#mutable-records)). Two things follow.
 
-- A capability that is a record is no exception. A function handed an
-  `Output-Port` can write its field, and so change what the port does for
-  everyone who holds it. Code that minds hands over a port it made for the
-  purpose.
+- A capability that is a record is no exception. A function handed a
+  `Clock` can write its field, and so change what the clock answers for
+  everyone who holds it. Code that minds hands over a clock it made for
+  the purpose.
 - A top-level value that is a mutable record is state every importer can
   change. A top-level value's initializer runs once, whenever the value is
   first read, so what it computes from such a record depends on when that
@@ -53,26 +53,33 @@ panic, loop forever, or stop at a `suspend`.
 
 ### A capability is a value
 
-`(snail core io)`'s output port is a record of the one function that
-writes it, and `write-line` takes the port it writes to:
+Most capabilities are records of their operations. `(snail core io)`'s
+clock is a record of the one function that reads it:
 
 ```scheme
-(record Output-Port
-  ((write-string (Fn String → Unit))))
-
-(define (write-line (out Output-Port) (text String)) (→ Unit)
-  ((● out write-string) (string-append text "\n")))
+(record Clock
+  ((monotonic-nanoseconds (Fn → I64))))
 ```
 
-`(● out write-string)` is the port's field, so `((● out write-string)
-text)` calls the port's own function, and `write-line` is an ordinary
-function built on it. Nothing stands between a caller and a capability's
-operations but the record: an operation is declared once, as a field.
+`(● clock monotonic-nanoseconds)` is the clock's field, so
+`((● clock monotonic-nanoseconds))` calls the clock's own function.
+Nothing stands between a caller and a capability's operations but the
+record: an operation is declared once, as a field.
 
-A function that should print takes an `Output-Port`. One that takes none
-cannot print, whatever it calls, unless something it is given can. A
-capability is kept in a record, captured by a closure, handed to a task
-and passed down like any other value.
+A port is a value of a type with an instance of `Write-Port` or
+`Read-Port`, and the functions that write take any such port:
+
+```scheme
+(define (write-line (out P) (text String)) (→ (Result Unit Io-Error))
+  (∀ (P))
+  (⊨ (Write-Port P))
+  (write-string out (string-append text "\n")))
+```
+
+A function that should print takes a port. One that takes none cannot
+print, whatever it calls, unless something it is given can. A capability
+is kept in a record, captured by a closure, handed to a task and passed
+down like any other value.
 
 The standard libraries' capabilities:
 
@@ -80,7 +87,7 @@ The standard libraries' capabilities:
 | --- | --- | --- |
 | `Host` | `(snail core io)` | making any of the host's capabilities |
 | `Arguments`, `Process-Environment` | `(snail core io)` | reading what the program was started with |
-| `Output-Port`, `Input-Port` | `(snail core io)` | writing text; reading it |
+| `Standard-Output`, `Standard-Error`, `Standard-Input` | `(snail core io)` | the standard streams, which are ports |
 | `Fs` | `(snail core io)` | the host's file system |
 | `Clock` | `(snail core io)` | the monotonic clock |
 | `Resources` | `(snail shell resource)` | reading the files a program links |
@@ -101,9 +108,10 @@ one is the permission.
 
 ### Making one's own
 
-A program makes a capability as it makes any record. A port that keeps
-what is written, and one that reads a text
-(`tests/programs/ports.scm`):
+A program makes a capability as it makes any record, and a port as it
+makes any type with an instance: a port over another, one that keeps
+nothing, and the readers and writers in memory that `(snail core io)`
+gives (`tests/programs/ports.scm`):
 
 ```scheme
 {{#include ../../../tests/programs/ports.scm:ports}}
@@ -123,7 +131,7 @@ A program's entry is its `main`, and the parameters of `main` are what the
 program asks for:
 
 ```scheme
-(define (main (out Output-Port) (fs Fs)) (→ Unit)
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (write-line out (read-file fs "greeting.txt")))
 ```
 
@@ -132,7 +140,7 @@ target is a library, `(snail target node)` for one. A target **provides**
 a type by exporting a function of no parameters that answers it:
 
 ```scheme
-(define (provide-output-port) (→ Output-Port)
+(define (provide-standard-output) (→ Standard-Output)
   (standard-output root))
 ```
 
@@ -142,11 +150,13 @@ the target does not provide is a build error naming it
 (`tests/programs/error-main-arguments.scm`), so a program that asks for
 `Tcp` fails to build for `browser` instead of trapping when it connects.
 A program names each thing it needs, and gets nothing it did not name.
+A `main` answers `Unit`, or a `(Result Unit E)`, whose `Err` the target's
+`finish` reports, failing the program.
 
 | Target | Provides |
 | --- | --- |
-| both | `Host`, `Arguments`, `Process-Environment`, `Output-Port`, `Clock`, `Resources` |
-| `node` | `Input-Port`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
+| both | `Host`, `Arguments`, `Process-Environment`, `Standard-Output`, `Standard-Error`, `Clock`, `Resources` |
+| `node` | `Standard-Input`, `Fs`, `Files`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
 | `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
@@ -163,7 +173,7 @@ A `Host` is the ability to make the host's capabilities. Every function
 that makes one takes it:
 
 ```scheme
-(standard-output host)     ; Output-Port
+(standard-output host)     ; Standard-Output
 (host-fs host)             ; Fs
 (host-gpu host)            ; Gpu
 (page-dom host events)     ; Dom
@@ -180,7 +190,7 @@ nothing links no device
 ([scripts](scripts.md#targets-and-capabilities)):
 
 ```scheme
-(define (main (host Host) (out Output-Port)) (→ Unit)
+(define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)))
     ...))
 ```

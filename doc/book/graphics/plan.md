@@ -357,11 +357,13 @@ CI is, the checks run on lavapipe. `host/native/gpu.mjs` hands Dawn to the same
 program on Node makes the `Gpu` itself, as `tests/gpu/node.scm` does:
 
 ```scheme
-(define (main (host Host) (out Output-Port)) (→ Unit)
+(define (main (host Host) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((gpu (host-gpu host)) (info ((● gpu request-device))))
-    (write-line out (string-append "format: " (texture-format-name (● info format))))
-    (device-checks gpu out)
-    ((● gpu work-done))))
+    (result-let* ((_ (write-line out
+                                 (string-append "format: " (texture-format-name (● info format)))))
+                  (_ (device-checks gpu out)))
+      ((● gpu work-done))
+      (Ok (unit)))))
 ```
 
 Node has no screen: there `current-texture` fails, so a program draws into

@@ -22,11 +22,12 @@
   (let ((r (/ (i64->f64 (f64->i64 (round (* x 1000.0)))) 1000.0)))
     (f64->string (if (= r 0.0) 0.0 r))))
 
-(define (show-values (out Output-Port) (label String) (values (Array F64))) (→ Unit)
+(define (show-values (out Standard-Output) (label String) (values (Array F64)))
+  (→ (Result Unit Io-Error))
   (write-line out
               (string-append label ": " (string-join (map rounded-text (array->list values)) " "))))
 
-(define (show-shape (out Output-Port) (label String) (view View)) (→ Unit)
+(define (show-shape (out Standard-Output) (label String) (view View)) (→ (Result Unit Io-Error))
   (write-line out (string-append label ": " (string-join (map show (shape-of view)) "x"))))
 
 ;; ---- Inputs ----
@@ -47,53 +48,66 @@
 ;; ---- Views and kinds ----
 
 ;; Reusing the caller's upload bytes and label must preserve both constants.
-(define (constants (out Output-Port)) (→ Unit)
+(define (constants (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((bytes (values->bytes (list->array (list 2.0)) (Signed)))
          (a (constant "weight" (Nil) (Signed) bytes)))
     (array-set! bytes 0 (i32->u8 5))
     (let ((b (constant "weight" (Nil) (Signed) bytes)))
       (show-values out "constants" (only-value (list (stack (list a b) 0)) (empty-table))))))
 
-(define (views (out Output-Port)) (→ Unit)
+(define (views (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))))))
-    (show-values out "x" (only-value (list x) inputs))
-    (show-values out "transpose" (only-value (list (transpose x)) inputs))
-    (show-values out "narrow" (only-value (list (narrow x 1 1 2)) inputs))
-    (show-values out "row sums" (only-value (list (sum x (list 1))) inputs))
-    (show-shape out "row sums" (sum x (list 1)))
-    (show-values out
-                 "broadcast add"
-                 (only-value (list (+ x (param "x" (list 2 3) (Float)))) inputs))
-    (show-values out "column add" (only-value (list (+ x (narrow x 0 0 1))) inputs))
-    (show-values out "matmul" (only-value (list (matmul x (transpose x))) inputs))
-    (show-values out "max" (only-value (list (amax x (list 0 1))) inputs))
-    (show-values out "where"
-                 (only-value (list (where (greater x (fill 2.5 (Nil) (Float))) x (negate x)))
-                             inputs))
-    (show-values out "concat" (only-value (list (concat (list x (narrow x 1 0 1)) 1)) inputs))
-    (show-shape out "stack" (stack (list x x x) 2))))
+    (result-let* ((_ (show-values out "x" (only-value (list x) inputs)))
+                  (_ (show-values out "transpose" (only-value (list (transpose x)) inputs)))
+                  (_ (show-values out "narrow" (only-value (list (narrow x 1 1 2)) inputs)))
+                  (_ (show-values out "row sums" (only-value (list (sum x (list 1))) inputs)))
+                  (_ (show-shape out "row sums" (sum x (list 1))))
+                  (_ (show-values out
+                                  "broadcast add"
+                                  (only-value (list (+ x (param "x" (list 2 3) (Float)))) inputs)))
+                  (_
+                   (show-values out "column add" (only-value (list (+ x (narrow x 0 0 1))) inputs)))
+                  (_ (show-values out "matmul" (only-value (list (matmul x (transpose x))) inputs)))
+                  (_ (show-values out "max" (only-value (list (amax x (list 0 1))) inputs)))
+                  (_ (show-values out "where"
+                                  (only-value
+                                   (list (where (greater x (fill 2.5 (Nil) (Float))) x (negate x)))
+                                   inputs)))
+                  (_ (show-values out
+                                  "concat"
+                                  (only-value (list (concat (list x (narrow x 1 0 1)) 1)) inputs))))
+      (show-shape out "stack" (stack (list x x x) 2)))))
 
-(define (rows (out Output-Port)) (→ Unit)
+(define (rows (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 1.0 0.0)))
                                   (new Pair
                                     (first "i")
                                     (second (list->array (list 2.0 0.0 2.0 1.0))))))))
-    (show-values out "gather" (only-value (list (gather x i)) inputs))
-    (show-values out "scatter-add" (only-value (list (scatter-add (gather x i) i 3)) inputs))
-    (show-values out "scan" (only-value (list (exclusive-scan i)) inputs))
-    (let ((sorted (sort-pairs i (convert (narrow (reshape x (list 6)) 0 0 4) (Unsigned)) 8)))
-      (show-values out "sorted keys" (only-value (list (● sorted first)) inputs))
-      (show-values out "sorted values" (only-value (list (● sorted second)) inputs)))
-    (show-values out "bytes"
-                 (bytes->values (values->bytes (list->array (list 1.5 -2.0)) (Float)) (Float)))))
+    (result-let* ((_ (show-values out "gather" (only-value (list (gather x i)) inputs)))
+                  (_ (show-values out
+                                  "scatter-add"
+                                  (only-value (list (scatter-add (gather x i) i 3)) inputs)))
+                  (_ (show-values out "scan" (only-value (list (exclusive-scan i)) inputs)))
+                  (_ (let ((sorted (sort-pairs i
+                                               (convert (narrow (reshape x (list 6)) 0 0 4)
+                                                        (Unsigned))
+                                               8)))
+                       (result-let* ((_ (show-values out
+                                                     "sorted keys"
+                                                     (only-value (list (● sorted first)) inputs))))
+                         (show-values out
+                                      "sorted values"
+                                      (only-value (list (● sorted second)) inputs))))))
+      (show-values out "bytes"
+                   (bytes->values (values->bytes (list->array (list 1.5 -2.0)) (Float)) (Float))))))
 
 ;; Floats rounded to binary16 two to a u32, low half first, and read back
 ;; by `halves`: rounding to even, the largest half, ties past it to
 ;; infinity, subnormals, and under half the smallest, zero.
-(define (halves-line (out Output-Port)) (→ Unit)
+(define (halves-line (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((floats (list 1.0
                        -2.0
                        0.1
@@ -124,7 +138,7 @@
 
 ;; Rows kept by a filter: their indices packed to the front, 1 for each
 ;; live row, the count, and the kept rows gathered, zero past the count.
-(define (filtered-rows (out Output-Port)) (→ Unit)
+(define (filtered-rows (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((keep (param "keep" (list 6) (Float)))
          (x (param "x" (list 6 2) (Float)))
          (inputs (inputs-of (list (new Pair
@@ -133,18 +147,22 @@
                                   (new Pair (first "x") (second (ramp 12 1.0 0.0))))))
          (f (filter-rows keep))
          (rows (kept-rows f x)))
-    (show-values out "kept ids" (only-value (list (● f ids)) inputs))
-    (show-values out "kept live" (only-value (list (● f live)) inputs))
-    (show-values out "kept count" (only-value (list (● f count)) inputs))
-    (show-values out "kept rows" (only-value (list rows) inputs))))
+    (result-let* ((_ (show-values out "kept ids" (only-value (list (● f ids)) inputs)))
+                  (_ (show-values out "kept live" (only-value (list (● f live)) inputs)))
+                  (_ (show-values out "kept count" (only-value (list (● f count)) inputs))))
+      (show-values out "kept rows" (only-value (list rows) inputs)))))
 
 ;; ---- Gradients ----
 
 ;; Each element of `x`'s gradient beside the central difference of the
 ;; loss, nudging that element.
 
-(define (check (out Output-Port) (label String) (loss View) (x View) (inputs (Table (Array F64))))
-  (→ Unit)
+(define (check (out Standard-Output)
+               (label String)
+               (loss View)
+               (x View)
+               (inputs (Table (Array F64))))
+  (→ (Result Unit Io-Error))
   (let* ((name (match (● x node kind)
                  ((Param name) name)
                  (_ (panic "check: x must be a param"))))
@@ -182,7 +200,7 @@
         (h 0.01))
     (/ (- (at h) (at (negate h))) (* 2.0 h))))
 
-(define (gradients (out Output-Port)) (→ Unit)
+(define (gradients (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 4 3) (Float)))
          (w (param "w" (list 3 2) (Float)))
          (b (param "b" (list 2) (Float)))
@@ -200,22 +218,26 @@
                                                  (* w (narrow w 1 1 1))
                                                  (transpose (narrow x 0 0 2)))
                                            1)))))
-    (check out "fit dw" fit w inputs)
-    (check out "fit db" fit b inputs)
-    (check out "fit dx" fit x inputs)
-    (check out "smooth dw" smooth w inputs)
-    (check out "smooth db" smooth b inputs)
-    (check out "sliced dw" sliced w inputs)
-    (check out "sliced dx" sliced x inputs)
-    (check out "picked dw" picked w inputs)
-    (check out "picked dy" picked y inputs)
-    (check out "stacked dw" stacked w inputs)
-    (check out "stacked dx" stacked x inputs)
-    (check out "tiled dx" (sum-all (square (gram (narrow x 0 0 2)))) x inputs)
-    (check out "filled dw" (sum-all (square (matmul (fill 0.5 (list 4 3) (Float)) w))) w inputs)
-    (show-shape out "fit dx" (list-ref (grad fit (list x)) 0))))
+    (result-let* ((_ (check out "fit dw" fit w inputs))
+                  (_ (check out "fit db" fit b inputs))
+                  (_ (check out "fit dx" fit x inputs))
+                  (_ (check out "smooth dw" smooth w inputs))
+                  (_ (check out "smooth db" smooth b inputs))
+                  (_ (check out "sliced dw" sliced w inputs))
+                  (_ (check out "sliced dx" sliced x inputs))
+                  (_ (check out "picked dw" picked w inputs))
+                  (_ (check out "picked dy" picked y inputs))
+                  (_ (check out "stacked dw" stacked w inputs))
+                  (_ (check out "stacked dx" stacked x inputs))
+                  (_ (check out "tiled dx" (sum-all (square (gram (narrow x 0 0 2)))) x inputs))
+                  (_ (check out
+                            "filled dw"
+                            (sum-all (square (matmul (fill 0.5 (list 4 3) (Float)) w)))
+                            w
+                            inputs)))
+      (show-shape out "fit dx" (list-ref (grad fit (list x)) 0)))))
 
-(define (rows-gradient (out Output-Port)) (→ Unit)
+(define (rows-gradient (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))
@@ -223,31 +245,33 @@
                                     (first "i")
                                     (second (list->array (list 2.0 0.0 2.0 1.0)))))))
          (loss (sum-all (square (gather x i)))))
-    (check out "gather dx" loss x inputs)
-    (show-values out "gather dx" (only-value (grad loss (list x)) inputs))))
+    (result-let* ((_ (check out "gather dx" loss x inputs)))
+      (show-values out "gather dx" (only-value (grad loss (list x)) inputs)))))
 
 ;; Views that read no elements hand back no share: an empty slice beside
 ;; a one-element one at the same offset, and a slice of an empty port.
-(define (empty-gradients (out Output-Port)) (→ Unit)
+(define (empty-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 3) (Float)))
          (e (param "e" (list 0 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 3 1.0 0.0)))
                                   (new Pair (first "e") (second (ramp 0 1.0 0.0))))))
          (beside (+ (sum-all (narrow x 0 0 0)) (sum-all (narrow x 0 0 1))))
          (de (list-ref (grad (sum-all (narrow e 1 1 1)) (list e)) 0)))
-    (show-values out "empty beside one dx" (only-value (grad beside (list x)) inputs))
-    (write-line out
-                (string-append "empty port dx: "
-                               (string-join (map show (shape-of de)) "x")
-                               ", "
-                               (show (array-length (only-value (list de) inputs)))
-                               " values"))))
+    (result-let* ((_ (show-values out
+                                  "empty beside one dx"
+                                  (only-value (grad beside (list x)) inputs))))
+      (write-line out
+                  (string-append "empty port dx: "
+                                 (string-join (map show (shape-of de)) "x")
+                                 ", "
+                                 (show (array-length (only-value (list de) inputs)))
+                                 " values")))))
 
 ;; A body of several operations differentiated as one expression: a
 ;; row's elements picked apart, combined, and packed again, whose gradient
 ;; is one map; and a map of two ports, the loss reading one of them, whose
 ;; other adds nothing, then both.
-(define (expression-gradients (out Output-Port)) (→ Unit)
+(define (expression-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 4 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 12 0.1 -0.5))))))
          (row (Load 0 (Float) (list 3)))
@@ -271,23 +295,27 @@
          (first-port (node-view two (map-port-name 0)))
          (second-port (node-view two (map-port-name 1)))
          (loss (sum-all (square one))))
-    (check out "one map dx" loss x inputs)
-    (check out "two ports, one read, dx" (sum-all (square first-port)) x inputs)
-    (check out "two ports dx" (+ (sum-all (square first-port)) (sum-all second-port)) x inputs)
-    (write-line out
-                (string-append "one map dx: "
-                               (show (length (toposort (grad loss (list x)))))
-                               " nodes, "
-                               (show (length (toposort (list loss))))
-                               " in the loss"))))
+    (result-let* ((_ (check out "one map dx" loss x inputs))
+                  (_ (check out "two ports, one read, dx" (sum-all (square first-port)) x inputs))
+                  (_ (check out
+                            "two ports dx"
+                            (+ (sum-all (square first-port)) (sum-all second-port))
+                            x
+                            inputs)))
+      (write-line out
+                  (string-append "one map dx: "
+                                 (show (length (toposort (grad loss (list x)))))
+                                 " nodes, "
+                                 (show (length (toposort (list loss))))
+                                 " in the loss")))))
 
 ;; ---- Fusion ----
 
 ;; A fused graph computes exactly what it fused, since the evaluator rounds
 ;; each operation as the GPU does, with the nodes it needs left.
 
-(define (fused-line (out Output-Port) (label String) (root View) (inputs (Table (Array F64))))
-  (→ Unit)
+(define (fused-line (out Standard-Output) (label String) (root View) (inputs (Table (Array F64))))
+  (→ (Result Unit Io-Error))
   (let* ((fused (list-ref (fuse (list root)) 0))
          (same (every? (lambda (pair) (= (● pair first) (● pair second)))
                        (zip (array->list (only-value (list root) inputs))
@@ -299,40 +327,54 @@
                                    (show (length (toposort (list fused))))
                                    (if same ", the same values" ", other values")))))
 
-(define (fusion (out Output-Port)) (→ Unit)
+(define (fusion (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (new Pair (first "x") (second (ramp 6 0.25 -0.5)))))))
-    (fused-line out "chain" (tensor-exp (+ (* x (scalar 2.0)) (scalar 1.0))) inputs)
-    (fused-line out "transposed" (+ (transpose (* x x)) (scalar 1.0)) inputs)
-    (fused-line out "narrowed" (* (narrow (tensor-exp x) 1 1 2) (scalar 3.0)) inputs)
-    (fused-line out
-                "broadcast"
-                (* x (broadcast-to (tensor-exp (narrow x 1 0 1)) (list 2 3)))
-                inputs)
-    (fused-line out "converted"
-                (convert
-                 (* (convert (greater x (scalar 0.0)) (Unsigned)) (fill 3.0 (Nil) (Unsigned)))
-                 (Float))
-                inputs)
-    (fused-line out "merged" (* (reshape (tensor-exp (transpose x)) (list 6)) (scalar 2.0)) inputs)
-    (fused-line out "reduced" (sum (tensor-exp x) (list 1)) inputs)
-    (fused-line out "across" (sum (tensor-exp x) (list 0)) inputs)
-    (fused-line out "product" (matmul (tensor-exp x) (transpose (* x x))) inputs)
-    (fused-line out "shared" (+ (tensor-exp x) (* (tensor-exp x) (tensor-exp x))) inputs)
-    (fused-line out "tiled" (gram x) inputs)
-    (fused-line out "picked"
-                (* (narrow (reshape (gram x) (list 2 9)) 1 4 1) (narrow (tensor-exp x) 1 0 1))
-                inputs)
-    (let ((wide (param "wide" (list 2 20) (Float))))
-      (fused-line out "kept"
-                  (kept-once wide)
-                  (inputs-of (list (new Pair (first "wide") (second (ramp 40 0.05 -1.0)))))))
-    (let ((a (param "a" (list 2 3 3) (Float)))
-          (b (param "b" (list 2 3 3) (Float))))
-      (fused-line out "picked thrice"
-                  (picked-thrice a b)
-                  (inputs-of (list (new Pair (first "a") (second (ramp 18 0.1 -0.9)))
-                                   (new Pair (first "b") (second (ramp 18 -0.05 0.4)))))))))
+    (result-let* ((_
+                   (fused-line out "chain" (tensor-exp (+ (* x (scalar 2.0)) (scalar 1.0))) inputs))
+                  (_ (fused-line out "transposed" (+ (transpose (* x x)) (scalar 1.0)) inputs))
+                  (_ (fused-line out
+                                 "narrowed"
+                                 (* (narrow (tensor-exp x) 1 1 2) (scalar 3.0))
+                                 inputs))
+                  (_ (fused-line out
+                                 "broadcast"
+                                 (* x (broadcast-to (tensor-exp (narrow x 1 0 1)) (list 2 3)))
+                                 inputs))
+                  (_ (fused-line out "converted"
+                                 (convert
+                                  (* (convert (greater x (scalar 0.0)) (Unsigned))
+                                     (fill 3.0 (Nil) (Unsigned)))
+                                  (Float))
+                                 inputs))
+                  (_ (fused-line out
+                                 "merged"
+                                 (* (reshape (tensor-exp (transpose x)) (list 6)) (scalar 2.0))
+                                 inputs))
+                  (_ (fused-line out "reduced" (sum (tensor-exp x) (list 1)) inputs))
+                  (_ (fused-line out "across" (sum (tensor-exp x) (list 0)) inputs))
+                  (_ (fused-line out "product" (matmul (tensor-exp x) (transpose (* x x))) inputs))
+                  (_ (fused-line out
+                                 "shared"
+                                 (+ (tensor-exp x) (* (tensor-exp x) (tensor-exp x)))
+                                 inputs))
+                  (_ (fused-line out "tiled" (gram x) inputs))
+                  (_ (fused-line out "picked"
+                                 (* (narrow (reshape (gram x) (list 2 9)) 1 4 1)
+                                    (narrow (tensor-exp x) 1 0 1))
+                                 inputs))
+                  (_ (let ((wide (param "wide" (list 2 20) (Float))))
+                       (fused-line out "kept"
+                                   (kept-once wide)
+                                   (inputs-of (list (new Pair
+                                                      (first "wide")
+                                                      (second (ramp 40 0.05 -1.0)))))))))
+      (let ((a (param "a" (list 2 3 3) (Float)))
+            (b (param "b" (list 2 3 3) (Float))))
+        (fused-line out "picked thrice"
+                    (picked-thrice a b)
+                    (inputs-of (list (new Pair (first "a") (second (ramp 18 0.1 -0.9)))
+                                     (new Pair (first "b") (second (ramp 18 -0.05 0.4))))))))))
 
 ;; Each row's tile of three packed rows, scaled by the row, times its
 ;; transpose: a pack, a map and a product of tiles, which fuse into one
@@ -364,7 +406,7 @@
 ;; last three times: as a tree its body triples each step, far past 256
 ;; expressions, but its distinct expressions, which lowering emits, are
 ;; two a step, so it is one kernel.
-(define (fusion-limits (out Output-Port)) (→ Unit)
+(define (fusion-limits (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((names (map (lambda (k) (string-append "p" (show k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
          (inputs (inputs-of (map-indexed (lambda (k name)
@@ -372,16 +414,19 @@
                                              (first name)
                                              (second (ramp 4 1.0 (i64->f64 k)))))
                                          names))))
-    (fused-line out "eight params" (fold-left + (list-ref ps 0) (list-drop ps 1)) inputs)
-    (fused-line out
-                "shared chain"
-                (fold-left (lambda (v _) (+ (* v v) v)) (* (scalar 0.1) (list-ref ps 0)) (iota 8))
-                inputs)))
+    (result-let* ((_ (fused-line out
+                                 "eight params"
+                                 (fold-left + (list-ref ps 0) (list-drop ps 1))
+                                 inputs)))
+      (fused-line out
+                  "shared chain"
+                  (fold-left (lambda (v _) (+ (* v v) v)) (* (scalar 0.1) (list-ref ps 0)) (iota 8))
+                  inputs))))
 
 ;; Updates whose maps read each other's values whole, as Adam's do, fused:
 ;; the map reading the others writes them too, so their ports are one
 ;; kernel's. Read in another order, a value keeps its own kernel.
-(define (written-ports (out Output-Port)) (→ Unit)
+(define (written-ports (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((names (list "p" "m" "v" "g"))
          (ps (map (lambda (name) (param name (list 4 3) (Float))) names))
          (p (list-ref ps 0))
@@ -397,21 +442,23 @@
          (v2 (+ (* (scalar 0.999) v) (* (scalar 0.001) (square g))))
          (p2 (- p (/ (* (scalar 0.01) m2) (+ (sqrt v2) (scalar 1e-8)))))
          (turned (concat (list (narrow m2 0 2 2) (narrow m2 0 0 2)) 0)))
-    (updates-line out
-                  "adam"
-                  (list (new Pair (first m) (second m2))
-                        (new Pair (first v) (second v2))
-                        (new Pair (first p) (second p2)))
-                  inputs)
-    (updates-line out
-                  "reordered"
-                  (list (new Pair (first m) (second m2)) (new Pair (first g) (second (- g turned))))
-                  inputs)
-    (later-line out m g inputs)))
+    (result-let* ((_ (updates-line out
+                                   "adam"
+                                   (list (new Pair (first m) (second m2))
+                                         (new Pair (first v) (second v2))
+                                         (new Pair (first p) (second p2)))
+                                   inputs))
+                  (_ (updates-line out
+                                   "reordered"
+                                   (list (new Pair (first m) (second m2))
+                                         (new Pair (first g) (second (- g turned))))
+                                   inputs)))
+      (later-line out m g inputs))))
 
 ;; A map reading a producer whole, which a gather after it reads too: the
 ;; map writes the producer's port, which the gather then reads.
-(define (later-line (out Output-Port) (m View) (g View) (inputs (Table (Array F64)))) (→ Unit)
+(define (later-line (out Standard-Output) (m View) (g View) (inputs (Table (Array F64))))
+  (→ (Result Unit Io-Error))
   (let* ((shared (+ (* m m) g))
          (sum (+ shared (scalar 1.0)))
          (rows (gather shared
@@ -436,11 +483,11 @@
 
 ;; How many nodes the updates' values need before and after fusing, the
 ;; ports of the node computing the last, and whether they agree.
-(define (updates-line (out Output-Port)
+(define (updates-line (out Standard-Output)
                       (label String)
                       (updates (List (Pair View View)))
                       (inputs (Table (Array F64))))
-  (→ Unit)
+  (→ (Result Unit Io-Error))
   (let* ((fused (● (fuse-program (Nil) updates) second))
          (values (lambda (us) (map (lambda (u) (● u second)) us)))
          (same (every? (lambda (pair)
@@ -458,17 +505,17 @@
                                    " ports"
                                    (if same ", the same values" ", other values")))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (constants out)
-  (views out)
-  (rows out)
-  (halves-line out)
-  (filtered-rows out)
-  (gradients out)
-  (rows-gradient out)
-  (empty-gradients out)
-  (expression-gradients out)
-  (fusion out)
-  (fusion-limits out)
-  (written-ports out)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (constants out))
+                (_ (views out))
+                (_ (rows out))
+                (_ (halves-line out))
+                (_ (filtered-rows out))
+                (_ (gradients out))
+                (_ (rows-gradient out))
+                (_ (empty-gradients out))
+                (_ (expression-gradients out))
+                (_ (fusion out))
+                (_ (fusion-limits out))
+                (_ (written-ports out)))
+    (Ok (unit))))

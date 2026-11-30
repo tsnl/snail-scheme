@@ -276,25 +276,32 @@
     ;; the device timed: the twelve slowest, with the seconds each took
     ;; and its kernel, and the step's twelve largest kinds of buffer. It
     ;; trains that step twice.
-    (define (profile (gpu Gpu) (out Output-Port) (p Programs)) (→ Unit)
+    (define (profile (gpu Gpu) (out Standard-Output) (p Programs)) (→ Unit)
       ((● gpu work-done))
       (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                               (profile-program gpu (● p step)))))
-        (write-line out (string-append (show (length times))
-                                       " steps, "
-                                       (f64->string
-                                        (fold-left + 0.0 (map (lambda (t) (● t second)) times)))
-                                       " seconds on the device"))
+        (ok-or-panic (write-line out (string-append (show (length times))
+                                                    " steps, "
+                                                    (f64->string
+                                                     (fold-left +
+                                                                0.0
+                                                                (map (lambda (t) (● t second))
+                                                                     times)))
+                                                    " seconds on the device")))
         (for-each
-         (lambda (t) (write-line out (string-append (f64->string (● t second)) " " (● t first))))
+         (lambda (t)
+           (ok-or-panic
+            (write-line out (string-append (f64->string (● t second)) " " (● t first)))))
          (take times 12))
         (for-each
-         (lambda (m) (write-line out (string-append (show (● m second)) " bytes: " (● m first))))
+         (lambda (m)
+           (ok-or-panic
+            (write-line out (string-append (show (● m second)) " bytes: " (● m first)))))
          (take (program-memory (● p step)) 12))
-        (write-line out (string-append (show (bytes-made (● p step)))
-                                       " bytes made for the step, "
-                                       (show (bytes-made (● p densify)))
-                                       " for densifying"))))
+        (ok-or-panic (write-line out (string-append (show (bytes-made (● p step)))
+                                                    " bytes made for the step, "
+                                                    (show (bytes-made (● p densify)))
+                                                    " for densifying")))))
 
     (define (bytes-made (program Program)) (→ I64)
       (fold-left + 0 (map (lambda (m) (● m second)) (program-memory program))))
@@ -449,7 +456,7 @@
     (define (train (photographs Photographs)
                    (gpu Gpu)
                    (clock Clock)
-                   (out Output-Port)
+                   (out Standard-Output)
                    (scene Scene)
                    (options Options)
                    (shown (Fn Programs → Unit)))
@@ -457,15 +464,15 @@
       (let* ((capacity (min (● options gaussians) (max 1048576 (* 2 (length (● scene points))))))
              (p (programs-for gpu scene capacity (* 4 capacity))))
         (start-cloud gpu p scene)
-        (write-line out (string-append "training "
-                                       (show (length (● scene training)))
-                                       " photographs of "
-                                       (show (● (● scene camera) width))
-                                       "x"
-                                       (show (● (● scene camera) height))
-                                       " from "
-                                       (show (length (● scene points)))
-                                       " points"))
+        (ok-or-panic (write-line out (string-append "training "
+                                                    (show (length (● scene training)))
+                                                    " photographs of "
+                                                    (show (● (● scene camera) width))
+                                                    "x"
+                                                    (show (● (● scene camera) height))
+                                                    " from "
+                                                    (show (length (● scene points)))
+                                                    " points")))
         (let ((done (trained photographs
                              gpu
                              clock
@@ -485,11 +492,12 @@
                              shown)))
           (shown (● done programs))
           (unless (null? (● scene held))
-            (write-line out (string-append "held-out PSNR "
-                                           (f64->string (held-out-psnr photographs
-                                                                       gpu
-                                                                       (● done programs)
-                                                                       scene)))))
+            (ok-or-panic (write-line out (string-append "held-out PSNR "
+                                                        (f64->string (held-out-psnr photographs
+                                                                                    gpu
+                                                                                    (● done
+                                                                                       programs)
+                                                                                    scene))))))
           (● done programs))))
 
     ;; The cloud the programs trained, its params read back from the
@@ -525,7 +533,7 @@
              (photographs Photographs)
              (gpu Gpu)
              (clock Clock)
-             (out Output-Port)
+             (out Standard-Output)
              (run Run)
              (scene Scene)
              (options Options)
@@ -553,7 +561,7 @@
     ;; One step, on the photograph that has arrived for it, and what its
     ;; number asks for after it: densifying, an opacity reset, another
     ;; degree of harmonics, a wait, the canvas, a report.
-    (define (stepped (gpu Gpu) (clock Clock) (out Output-Port) (run Run)
+    (define (stepped (gpu Gpu) (clock Clock) (out Standard-Output) (run Run)
                      (scene Scene)
                      (options Options)
                      (shown (Fn Programs → Unit))
@@ -587,17 +595,23 @@
 
     ;; The step's loss, the gaussians live and the entries they were
     ;; binned into, each against its capacity, and the seconds so far.
-    (define (report (gpu Gpu) (clock Clock) (out Output-Port) (run Run) (p Programs))
+    (define (report (gpu Gpu) (clock Clock) (out Standard-Output) (run Run) (p Programs))
       (→ Unit)
       (let ((loss (scalar-of (read-sink gpu (● p step) 0)))
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
             (seconds
              (/ (i64->f64 (- ((● clock monotonic-nanoseconds)) (● run started))) 1000000000.0)))
-        (write-line out (string-append "step " (show (● run step))
-                                       " loss " (f64->string loss)
-                                       " gaussians " (show (● run live)) "/" (show (● p capacity))
-                                       " entries " (show entries) "/" (show (● p sensor capacity))
-                                       " seconds " (f64->string seconds)))))
+        (ok-or-panic (write-line out (string-append "step " (show (● run step))
+                                                    " loss " (f64->string loss)
+                                                    " gaussians "
+                                                    (show (● run live))
+                                                    "/"
+                                                    (show (● p capacity))
+                                                    " entries "
+                                                    (show entries)
+                                                    "/"
+                                                    (show (● p sensor capacity))
+                                                    " seconds " (f64->string seconds))))))
 
     ;; ---- Judging ----
 

@@ -11,12 +11,11 @@
 (define (count-down (n I64) (total I64)) (→ I64)
   (if (= n 0) total (count-down (- n 1) (+ total (suspend ticking n)))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (display out
-           (with-prompt ticking
-                        (lambda () (count-down 100000 0))
-                        (lambda (n resume) (resume (* n 2)))))
-  (newline out)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (display out
+                            (with-prompt ticking
+                                         (lambda () (count-down 100000 0))
+                                         (lambda (n resume) (resume (* n 2)))))))
+    (newline out)))
 
 ;; ANCHOR_END: count-down

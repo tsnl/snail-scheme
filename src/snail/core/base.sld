@@ -16,7 +16,7 @@
    Prompt make-prompt with-prompt suspend
    u8->i32 i32->u8
    let* letrec cond case when unless and or do result-let* result-for-each
-   not unit panic ignore
+   not unit panic ignore ok-or-panic
    Num + - * negate abs
    Ord = < <= > >= min max
    Integral quotient remainder modulo
@@ -169,6 +169,15 @@
 
     (define (ignore (value T)) (→ Unit) (∀ (T))
       (unit))
+
+    ;; The value of a Result the program cannot go on without: an `Err`
+    ;; fails the program, saying what went wrong.
+    (define (ok-or-panic (result (Result T E))) (→ T)
+      (∀ (T E))
+      (⊨ (Show E))
+      (match result
+        ((Ok value) value)
+        ((Err error) (panic (show error)))))
 
     ;; ---- Numbers ----
 

@@ -7,7 +7,7 @@
 ;;
 ;; - Host, to make a capability later or not at all;
 ;; - Arguments and Process-Environment, what the program was started with;
-;; - Output-Port, the console;
+;; - Standard-Output and Standard-Error, the console;
 ;; - Clock, the monotonic clock;
 ;; - Resources, the files the program links;
 ;;
@@ -26,7 +26,9 @@
    provide-host
    provide-arguments
    provide-environment
-   provide-output-port
+   provide-standard-output
+   provide-standard-error
+   finish
    provide-clock
    provide-resources
    provide-events
@@ -58,6 +60,15 @@
 
     ;; ---- What every host has ----
 
+    ;; A main that answers a Result ends with what went wrong, if
+    ;; anything, as a failure of the program.
+    (define (finish (result (Result Unit E))) (→ Unit)
+      (∀ (E))
+      (⊨ (Show E))
+      (match result
+        ((Ok _) (unit))
+        ((Err error) (panic (show error)))))
+
     ;; The one `Host`: what makes every capability below.
     (define root (→ Host) (unsafe-host))
 
@@ -70,8 +81,11 @@
     (define (provide-environment) (→ Process-Environment)
       (host-environment root))
 
-    (define (provide-output-port) (→ Output-Port)
+    (define (provide-standard-output) (→ Standard-Output)
       (standard-output root))
+
+    (define (provide-standard-error) (→ Standard-Error)
+      (standard-error root))
 
     (define (provide-clock) (→ Clock)
       (host-clock root))

@@ -22,11 +22,11 @@
   (fold-left (lambda (value c) (+ (* value 10) (digit c))) 0 (string->list text)))
 
 ;; `text` as a number, or `default`, after saying why not.
-(define (parse-or (out Output-Port) (default I64) (text String)) (→ I64)
+(define (parse-or (out Standard-Output) (default I64) (text String)) (→ I64)
   (with-prompt failing
                (lambda () (number text))
                (lambda (why resume)
-                 (write-line out why)
+                 (ok-or-panic (write-line out why))
                  default)))
 
 ;; ANCHOR_END: exception
@@ -53,7 +53,7 @@
 
 ;; ANCHOR_END: collect
 
-(define (show-all (out Output-Port) (values (List I64))) (→ Unit)
+(define (show-all (out Standard-Output) (values (List I64))) (→ (Result Unit Io-Error))
   (write-line out (string-join (map show values) " ")))
 
 ;; ANCHOR: first-above
@@ -95,15 +95,17 @@
 
 ;; ANCHOR_END: step
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; ANCHOR: run-exception
-  (write-line out (show (parse-or out 0 "123")))
-  (write-line out (show (parse-or out 0 "12x")))
-  ;; ANCHOR_END: run-exception
-  ;; ANCHOR: run-collect
-  (show-all out (collect (lambda () (range 1 5))))
-  ;; ANCHOR_END: run-collect
-  (write-line out (repr (first-above 3 (lambda () (range 1 5)))))
-  (write-line out (repr (first-above 9 (lambda () (range 1 5)))))
-  (show-all out (interleave (start (lambda () (range 1 3))) (start (lambda () (range 10 14)))))
-  (unit))
+  (result-let* ((_ (write-line out (show (parse-or out 0 "123"))))
+                (_ (write-line out (show (parse-or out 0 "12x"))))
+                ;; ANCHOR_END: run-exception
+                ;; ANCHOR: run-collect
+                (_ (show-all out (collect (lambda () (range 1 5)))))
+                ;; ANCHOR_END: run-collect
+                (_ (write-line out (repr (first-above 3 (lambda () (range 1 5))))))
+                (_ (write-line out (repr (first-above 9 (lambda () (range 1 5))))))
+                (_ (show-all out
+                             (interleave (start (lambda () (range 1 3)))
+                                         (start (lambda () (range 10 14)))))))
+    (Ok (unit))))

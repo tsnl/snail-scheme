@@ -44,8 +44,7 @@
                      "] "
                      (show (● keys id))))))
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (define result (→ (Pair String Document)) (with-memory-dom (Nil) (lambda (dom) (build dom))))
   (define removed (→ Document)
     (● (with-memory-dom (Nil) (lambda (dom)
@@ -57,8 +56,8 @@
                                   ((● dom insert-node) ((● dom document-root))
                                    ((● dom create-text) "after")
                                    (None))))) second))
-  (write-line out (● result first))
-  (write-line out (document->html (● result second)))
-  (for-each (lambda (text) (write-line out text)) (document-trace (● result second)))
-  (write-line out (document->html removed))
-  (unit))
+  (result-let* ((_ (write-line out (● result first)))
+                (_ (write-line out (document->html (● result second))))
+                (_ (result-for-each (lambda (text)
+                                      (write-line out text)) (document-trace (● result second)))))
+    (write-line out (document->html removed))))

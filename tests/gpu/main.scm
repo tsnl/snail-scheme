@@ -181,20 +181,35 @@
                    ((Ok _) "found")
                    ((Err message) message))))
 
-(define (main (resources Resources) (gpu Gpu) (fetch Fetch) (events Events) (out Output-Port))
-  (→ Unit)
-  (let* ((info ((● gpu request-device))) (p (painting gpu info)))
-    (write-line out (string-append "format: " (texture-format-name (● info format))))
-    (let ((first-frame (frame gpu p)))
-      (write-line out (string-append "target: " (texels (● first-frame first))))
-      (write-line out (string-append "image: " (texels (● first-frame second)))))
-    (let ((second-frame (frame gpu p)))
-      (write-line out (string-append "again: " (texels (● second-frame first)))))
-    (write-line out (string-append "url: " (picture-url gpu)))
-    (device-checks gpu out resources)
-    (tensor-checks gpu out)
-    (splat-checks gpu out)
-    ((● gpu work-done))
-    (write-line out (string-append "fetched: " (fetched fetch)))
-    ((● events report-ready)))
-  (unit))
+(define (main (resources Resources) (gpu Gpu) (fetch Fetch) (events Events) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (result-let* ((_ (let* ((info ((● gpu request-device))) (p (painting gpu info)))
+                     (result-let* ((_ (write-line out
+                                                  (string-append "format: "
+                                                                 (texture-format-name
+                                                                  (● info format)))))
+                                   (_ (let ((first-frame (frame gpu p)))
+                                        (result-let* ((_ (write-line out
+                                                                     (string-append "target: "
+                                                                                    (texels
+                                                                                     (● first-frame
+                                                                                        first))))))
+                                          (write-line out
+                                                      (string-append "image: "
+                                                                     (texels
+                                                                      (● first-frame second)))))))
+                                   (_ (let ((second-frame (frame gpu p)))
+                                        (write-line out
+                                                    (string-append "again: "
+                                                                   (texels
+                                                                    (● second-frame first))))))
+                                   (_ (write-line out (string-append "url: " (picture-url gpu)))))
+                       (ok-or-panic (device-checks gpu out resources))
+                       (ok-or-panic (tensor-checks gpu out))
+                       (ok-or-panic (splat-checks gpu out))
+                       ((● gpu work-done))
+                       (result-let* ((_
+                                      (write-line out (string-append "fetched: " (fetched fetch)))))
+                         ((● events report-ready))
+                         (Ok (unit)))))))
+    (Ok (unit))))

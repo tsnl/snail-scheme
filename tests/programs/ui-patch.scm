@@ -51,7 +51,7 @@
 (define (item (name String)) (→ (Html Msg))
   (Element "li" (list (Keyed name)) (list (Text name))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch
    (lambda ()
      (let ((result (with-memory-dom (list (Fire "next" "click" no-event)
@@ -67,7 +67,8 @@
                                               (lambda (step) (Nil))
                                               (lambda (step) (unit))
                                               (lambda (step) (unit)))))))
-       (write-line out (string-append "step " (show (● result first))))
-       (write-line out (document->html (● result second)))
-       (for-each (lambda (text) (write-line out text)) (document-trace (● result second))))))
-  (unit))
+       (ok-or-panic (write-line out (string-append "step " (show (● result first)))))
+       (ok-or-panic (write-line out (document->html (● result second))))
+       (for-each (lambda (text) (ok-or-panic (write-line out text)))
+                 (document-trace (● result second))))))
+  (Ok (unit)))

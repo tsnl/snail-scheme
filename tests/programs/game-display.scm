@@ -34,7 +34,7 @@
            (expect (= (i32->i64 elapsed) (- time drawn)) "camera lost time between refreshes")
            (loop (+ i 1) time time))
           ((None) (expect (> (modulo i divisor) 0) "missing draw") (loop (+ i 1) time drawn)))))))
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((device (new Device (now 0) (divisor 1) (meter 1))) (d (panel device)))
     (define (at (ms I64)) (→ Unit) (set! (● device now) (* ms 1000000)) (presented! d))
     (for-each
@@ -58,7 +58,8 @@
     (at 50375)
     (for-each (lambda (i) (at (+ 50375 (* 10 (+ i 1))))) (iota 850))
     (expect (string=? (● d reading) "100 FPS · 10 ms max") "an old peak stayed in the graph")
-    (change-display! d (Show-Meter #f)) (at 90000)
+    (change-display! d (Show-Meter #f))
+    (at 90000)
     (let ((restored (panel device)))
       (expect (and (not (● restored visible)) (= (● restored divisor) 2147483647))
               "preferences lost"))

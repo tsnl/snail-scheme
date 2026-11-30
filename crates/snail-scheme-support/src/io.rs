@@ -1,5 +1,5 @@
-//! Scalar file services for the `snail-scheme` library: text by Unicode scalar, binary
-//! files by byte.
+//! File and standard-stream services for `(snail core io)`'s ports, which
+//! read and write bytes.
 //!
 //! Rust owns files, never managed values. IDs are issued once and never reused.
 //! `snail-scheme` closes explicitly; the invocation host calls close-all after a trap.
@@ -9,11 +9,13 @@
 use crate::{
     fail_message,
     host::{Port, flush_standard_output},
+    paths::{set_bytes_reply, set_reply},
 };
 use std::{cell::RefCell, collections::BTreeMap, path::Path};
 
 const STANDARD_OUTPUT: u32 = (-2_i32) as u32;
 const STANDARD_INPUT: u32 = (-3_i32) as u32;
+const STANDARD_ERROR: u32 = (-4_i32) as u32;
 
 // ---- Owned resources and synchronous pathname transfer ----
 
@@ -105,42 +107,62 @@ pub extern "C" fn open_input_file(count: u32) -> i32 {
     checked(staged_path(count).and_then(open_input))
 }
 
-// ---- Scalar reads and writes ----
+// ---- Reads and writes ----
 
-// Unicode scalars are nonnegative and fit in I32. Only EOF becomes -1;
-// malformed UTF-8 and read failures take the ordinary fatal cleanup path.
-#[unsafe(export_name = "snail:io/read-character")]
-pub extern "C" fn read_code(id: u32) -> i32 {
-    let result = if id == STANDARD_INPUT {
-        // A prompt written without a newline appears before input is awaited.
-        flush_standard_output().and_then(|()| INPUT.with_borrow_mut(Port::read_char))
-    } else {
-        FILES.with_borrow_mut(|files| files.get(id)?.read_char())
-    };
-    checked(result).map_or(-1, |character| character as i32)
+// A port's operation answers what went wrong rather than ending the
+// program: -1 - n, with the error's message of n bytes as the reply.
+fn answered(result: Result<i32, String>) -> i32 {
+    result.unwrap_or_else(|error| match set_reply(&error) {
+        Some(count) => -1 - count,
+        None => fail_message(&error),
+    })
 }
 
-// A byte of a binary file, from 0 to 255, or -1 at EOF. Standard input is
-// text only.
-#[unsafe(export_name = "snail:io/read-byte")]
-pub extern "C" fn read_byte(id: u32) -> i32 {
-    let result = FILES.with_borrow_mut(|files| files.get(id)?.read_byte());
-    checked(result).map_or(-1, i32::from)
+fn with_port<T>(
+    id: u32,
+    operation: impl FnOnce(&mut Port) -> Result<T, String>,
+) -> Result<T, String> {
+    match id {
+        STANDARD_INPUT => {
+            // A prompt written without a newline appears before input is awaited.
+            flush_standard_output()?;
+            INPUT.with_borrow_mut(operation)
+        }
+        STANDARD_OUTPUT => operation(&mut Port::Stdout),
+        STANDARD_ERROR => operation(&mut Port::Stderr),
+        _ => FILES.with_borrow_mut(|files| operation(files.get(id)?)),
+    }
 }
 
-// A byte of a binary file, from 0 to 255. Standard output is text only.
-#[unsafe(export_name = "snail:io/write-byte")]
-pub extern "C" fn write_byte(id: u32, byte: u32) {
-    let result = u8::try_from(byte)
-        .map_err(|_| "a byte is from 0 to 255".to_string())
-        .and_then(|byte| FILES.with_borrow_mut(|files| files.get(id)?.write_bytes(&[byte])));
-    checked(result);
+/// The next bytes the port holds, at most `maximum`, as the reply, and
+/// their count; 0 at the end of its input.
+#[unsafe(export_name = "snail:io/read-some")]
+pub extern "C" fn read_some(id: u32, maximum: i32) -> i32 {
+    answered(
+        with_port(id, |port| {
+            port.read_some(maximum.clamp(1, 1 << 20) as usize)
+        })
+        .and_then(|bytes| set_bytes_reply(bytes).ok_or_else(|| "a read too large".into())),
+    )
 }
 
-fn write_character(port: &mut Port, code: u32) -> Result<(), String> {
-    let character = char::from_u32(code).ok_or("invalid Unicode scalar")?;
-    let mut bytes = [0; 4];
-    port.write(character.encode_utf8(&mut bytes))
+/// The staged bytes, written whole: 0, or -1 with the reply saying why.
+///
+/// # Safety
+///
+/// `address` is the staged Bytes the compiler wrote just before the call:
+/// a little-endian u32 length, then that many bytes.
+#[unsafe(export_name = "snail:io/write-bytes")]
+pub unsafe extern "C" fn write_bytes(id: u32, address: *const u8) -> i32 {
+    let bytes = unsafe { staged_bytes(address) };
+    answered(with_port(id, |port| port.write_bytes(bytes)).map(|()| 0))
+}
+
+unsafe fn staged_bytes<'a>(address: *const u8) -> &'a [u8] {
+    let length = u32::from_le_bytes(unsafe {
+        [*address, *address.add(1), *address.add(2), *address.add(3)]
+    });
+    unsafe { std::slice::from_raw_parts(address.add(4), length as usize) }
 }
 
 // ---- Staged text ----
@@ -175,31 +197,6 @@ pub(crate) fn staged_text(count: u32) -> Result<String, String> {
         bytes.truncate(count as usize);
         String::from_utf8(bytes).map_err(|_| "staged text is not UTF-8".to_string())
     })
-}
-
-/// The staged text to a port, all at once.
-#[unsafe(export_name = "snail:io/write-string")]
-pub extern "C" fn write_string(id: u32, count: u32) {
-    let result = staged_text(count).and_then(|text| {
-        if id == STANDARD_OUTPUT {
-            Port::Stdout.write(&text)
-        } else {
-            FILES.with_borrow_mut(|files| files.get(id)?.write(&text))
-        }
-    });
-    checked(result);
-}
-
-/// The console effect's default: one scalar to buffered standard output.
-#[unsafe(export_name = "snail:io/console-write")]
-pub extern "C" fn console_write(code: u32) {
-    checked(write_character(&mut Port::Stdout, code));
-}
-
-/// The console effect's default: the next scalar of standard input, or -1.
-#[unsafe(export_name = "snail:io/console-read")]
-pub extern "C" fn console_read() -> i32 {
-    read_code(STANDARD_INPUT)
 }
 
 // ---- Command-line arguments ----
@@ -296,7 +293,7 @@ fn release_file(mut port: Port) -> Result<(), String> {
 pub extern "C" fn close(id: u32) {
     // Closing a borrowed stream is deliberately a no-op, including raw calls.
     // It never detaches an owned resource or closes the process descriptor.
-    if matches!(id, STANDARD_OUTPUT | STANDARD_INPUT) {
+    if matches!(id, STANDARD_OUTPUT | STANDARD_INPUT | STANDARD_ERROR) {
         return;
     }
     let result = FILES.with_borrow_mut(|files| files.take(id));
@@ -346,16 +343,18 @@ pub extern "C" fn close_all() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::reply_bytes;
 
     #[test]
     fn standard_input_is_borrowed_and_survives_close() {
         let next = FILES.with_borrow(|files| files.next);
-        INPUT.with_borrow_mut(|port| *port = Port::input_string("λ😀".into()));
+        INPUT.with_borrow_mut(|port| *port = Port::input_bytes("λ😀".as_bytes()));
         close(STANDARD_INPUT);
-        assert_eq!(read_code(STANDARD_INPUT), 'λ' as i32);
+        assert_eq!(read_some(STANDARD_INPUT, 2), 2);
+        assert_eq!(reply_bytes(), "λ".as_bytes());
         assert_eq!(close_all(), 0);
-        assert_eq!(read_code(STANDARD_INPUT), '😀' as i32);
-        assert_eq!(read_code(STANDARD_INPUT), -1);
+        assert_eq!(read_some(STANDARD_INPUT, 64), 4);
+        assert_eq!(read_some(STANDARD_INPUT, 64), 0);
         assert_eq!(FILES.with_borrow(|files| files.next), next);
     }
 
@@ -370,44 +369,40 @@ mod tests {
     }
 
     #[test]
-    fn unicode_characters_are_encoded_without_replacement() {
-        let mut port = Port::output_string();
-        for code in [0, 0x03bb, 0x1f600, 0x10ffff] {
-            write_character(&mut port, code).unwrap();
-        }
-        assert_eq!(port.captured_output().unwrap(), "\0λ😀\u{10ffff}");
-        for code in [0xd800, 0xdfff, 0x110000, u32::MAX] {
-            assert!(write_character(&mut port, code).is_err());
-        }
-        assert_eq!(port.captured_output().unwrap(), "\0λ😀\u{10ffff}");
+    fn a_failure_is_answered_with_its_message() {
+        assert_eq!(read_some(STANDARD_OUTPUT, 8), -23);
+        assert_eq!(reply_bytes(), b"expected an input port");
+        assert_eq!(read_some(u32::MAX - 100, 8), -28);
+        assert_eq!(reply_bytes(), b"unknown or closed file port");
     }
 
     #[test]
-    fn scalar_input_distinguishes_unicode_from_eof() {
+    fn files_read_and_write_bytes_whole() {
         let id = FILES.with_borrow_mut(|files| {
-            let id = files.reserve_id().unwrap();
-            files
-                .live
-                .insert(id as u32, Port::input_string("\0λ😀\u{10ffff}".into()));
-            id as u32
+            let id = files.reserve_id().unwrap() as u32;
+            files.live.insert(id, Port::input_bytes(&[0, 0xff, 0x80]));
+            id
         });
-        for code in [0, 0x03bb, 0x1f600, 0x10ffff, -1, -1] {
-            assert_eq!(read_code(id), code);
-        }
+        assert_eq!(read_some(id, 64), 3);
+        assert_eq!(reply_bytes(), vec![0, 0xff, 0x80]);
+        assert_eq!(read_some(id, 64), 0);
         close(id);
-        assert!(FILES.with_borrow_mut(|files| files.get(id).is_err()));
+        let mut port = Port::output_bytes();
+        port.write_bytes(&[0, 0xff]).unwrap();
+        port.write_bytes("λ".as_bytes()).unwrap();
+        assert_eq!(port.captured().unwrap(), [0, 0xff, 0xce, 0xbb]);
     }
 
     #[test]
     fn absent_and_stale_ids_never_alias_new_resources() {
         let mut files = Files::default();
         let first = files.reserve_id().unwrap() as u32;
-        files.live.insert(first, Port::output_string());
+        files.live.insert(first, Port::output_bytes());
         release_file(files.take(first).unwrap()).unwrap();
         assert!(files.get(first).is_err());
         assert!(files.take(first).is_err());
         let second = files.reserve_id().unwrap() as u32;
-        files.live.insert(second, Port::output_string());
+        files.live.insert(second, Port::output_bytes());
         assert_ne!(first, second);
         assert!(files.get(first).is_err());
         assert!(files.get(u32::MAX).is_err());
@@ -445,7 +440,7 @@ mod tests {
     fn cleanup_releases_live_ports() {
         FILES.with_borrow_mut(|files| {
             let id = files.reserve_id().unwrap();
-            files.live.insert(id as u32, Port::output_string());
+            files.live.insert(id as u32, Port::output_bytes());
         });
         assert_eq!(close_all(), 0);
         assert!(FILES.with_borrow(|files| files.live.is_empty()));

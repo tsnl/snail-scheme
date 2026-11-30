@@ -88,42 +88,69 @@
 (define (cell-text (cell Cell)) (→ String)
   (string-append (show (● cell x)) "." (show (● cell y))))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (let ()
-    (define start (new Played (world (new-world 3)) (journal (Nil))))
-    (define start
-      (give start (Build (Extractor) (● (● (● start world) land) starter) #f)))
-    (define played (play start 20))
-    (define world (● played world))
-    (define journal (reverse (● played journal)))
-    (write-line out (string-append "played to tick "
-                                   (show (● world tick))
-                                   " with "
-                                   (show (length journal))
-                                   " orders, "
-                                   (show (length (● world buildings)))
-                                   " buildings and "
-                                   (show (● (● world ledger) kills))
-                                   " kills"))
-    (write-line out (string-append "replay matches: "
-                                   (show (string=?
-                                          (fingerprint (● (replay 3 journal (● world tick)) first))
-                                          (fingerprint world)))))
-    (define stray
-      (Cons (new Entry (tick 0) (action (Build (Turret) (offset world 1 1) #f))) journal))
-    (write-line out (string-append "replay skipping a rejected order matches: "
-                                   (show (string=?
-                                          (fingerprint (● (replay 3 stray (● world tick)) first))
-                                          (fingerprint world)))))
-    (write-line out (string-append "and drops it from the journal: "
-                                   (show (= (length (● (replay 3 stray (● world tick)) second))
-                                            (length journal)))))
-    (define bytes (serialize journal))
-    (define decoded (ann (deserialize bytes) (List Entry)))
-    (write-line out (string-append "decoded journal matches: "
-                                   (show (string=?
-                                          (fingerprint (● (replay 3 decoded (● world tick)) first))
-                                          (fingerprint world)))))
-    (write-line out (string-append "journal of " (show (array-length bytes)) " bytes")))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (let ()
+                     (define start (new Played (world (new-world 3)) (journal (Nil))))
+                     (define start
+                       (give start (Build (Extractor) (● (● (● start world) land) starter) #f)))
+                     (define played (play start 20))
+                     (define world (● played world))
+                     (define journal (reverse (● played journal)))
+                     (result-let* ((_ (write-line out (string-append "played to tick "
+                                                                     (show (● world tick))
+                                                                     " with "
+                                                                     (show (length journal))
+                                                                     " orders, "
+                                                                     (show
+                                                                      (length (● world buildings)))
+                                                                     " buildings and "
+                                                                     (show
+                                                                      (● (● world ledger) kills))
+                                                                     " kills")))
+                                   (_ (write-line out (string-append "replay matches: "
+                                                                     (show (string=?
+                                                                            (fingerprint
+                                                                             (● (replay 3
+                                                                                        journal
+                                                                                        (● world
+                                                                                           tick))
+                                                                                first))
+                                                                            (fingerprint
+                                                                             world)))))))
+                       (define stray
+                         (Cons (new Entry (tick 0) (action (Build (Turret) (offset world 1 1) #f)))
+                               journal))
+                       (result-let* ((_ (write-line out
+                                                    (string-append
+                                                     "replay skipping a rejected order matches: "
+                                                     (show (string=?
+                                                            (fingerprint
+                                                             (● (replay 3 stray (● world tick))
+                                                                first))
+                                                            (fingerprint world))))))
+                                     (_ (write-line out
+                                                    (string-append "and drops it from the journal: "
+                                                                   (show (= (length (● (replay 3
+                                                                                               stray
+                                                                                               (●
+                                                                                                world
+                                                                                                tick))
+                                                                                       second))
+                                                                            (length journal)))))))
+                         (define bytes (serialize journal))
+                         (define decoded (ann (deserialize bytes) (List Entry)))
+                         (result-let* ((_ (write-line out (string-append "decoded journal matches: "
+                                                                         (show (string=?
+                                                                                (fingerprint
+                                                                                 (● (replay 3
+                                                                                            decoded
+                                                                                            (● world
+                                                                                               tick))
+                                                                                    first))
+                                                                                (fingerprint
+                                                                                 world)))))))
+                           (write-line out
+                                       (string-append "journal of "
+                                                      (show (array-length bytes))
+                                                      " bytes"))))))))
+    (Ok (unit))))

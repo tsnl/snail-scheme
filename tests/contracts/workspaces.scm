@@ -41,7 +41,7 @@
                        "  (begin (define (message) (→ String) (show (answer)))))\n"))
   (put! c (string-append (● a nested) "/main.scm")
         (string-append "(import (snail core base) (snail core io) (demo local))\n"
-                       "(define (main (out Output-Port)) (→ Unit) (write-line out (message)))\n")))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (message)))\n")))
 
 (define (bases (c Context) (a Area)) (→ Unit)
   (directories! c (string-append (● a nested) "/src")) ; An incidental src/ below the declaration.
@@ -114,8 +114,8 @@
               (fs Fs)
               (processes Processes)
               (environment Process-Environment)
-              (out Output-Port))
-  (→ Unit)
+              (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (let* ((c (context arguments fs processes environment))
          (area (scratch c "workspaces"))
          (a (new Area

@@ -13,11 +13,11 @@
 (define script
   (→ String)
   (string-append "(import (snail core base) (snail core io) (tools greeting))\n"
-                 "(define (main (arguments Arguments) (out Output-Port)) (→ Unit)\n"
-                 "  (write-line out (greeting))\n"
-                 "  (match (command-line arguments)\n"
-                 "    ((Cons _ rest) (for-each (lambda (argument) (write-line out argument)) rest))\n"
-                 "    ((Nil) (unit))))\n"))
+                 "(define (main (arguments Arguments) (out Standard-Output)) (→ (Result Unit Io-Error))\n"
+                 "  (result-let* ((_ (write-line out (greeting))))\n"
+                 "    (match (command-line arguments)\n"
+                 "      ((Cons _ rest) (result-for-each (lambda (argument) (write-line out argument)) rest))\n"
+                 "      ((Nil) (Ok (unit))))))\n"))
 
 ;; The visible names in a directory, sorted.
 (define (files (c Context) (directory String)) (→ (List String))
@@ -92,7 +92,7 @@
 (define (drawing (c Context) (workspace String)) (→ Unit)
   (put! c (string-append workspace "/apps/drawing/main.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell gpu)) "
-                       "(define (main (out Output-Port)) (→ Unit) (write-line out \"no device asked for\"))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out \"no device asked for\"))"))
   (succeeded (snail c (list "build" "--target" "node" "apps/drawing/main.scm") workspace)
              "build drawing")
   (let* ((output (string-append workspace "/build/apps/drawing/main"))
@@ -162,8 +162,8 @@
               (fs Fs)
               (processes Processes)
               (environment Process-Environment)
-              (out Output-Port))
-  (→ Unit)
+              (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (let* ((c (context arguments fs processes environment))
          (workspace (scratch c "scripts")))
     (put! c (string-append workspace "/src/tools/greeting.sld")

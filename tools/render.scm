@@ -171,37 +171,44 @@
             (panic "renderer recordings contain their own meshes and lighting"))
           (call-with-input-file fs
             replay
-            (lambda (in) (api:replay! r in (limit-of args)) (unit)))))))
+            (lambda (in) (api:replay! r (buffered-reader in) (limit-of args)) (unit)))))))
 
-(define (run-renderer (args Arguments) (fs Fs) (out Output-Port) (gpu Gpu) (clock Clock)
-                      (port (Option Output-Port))) (→ Unit)
-                      (let* ((r (api:make-renderer gpu port))
-                             (_ (drawn! args fs gpu clock r))
-                             (path (setting args "output" "render.png"))
-                             (linear (setting args "linear" ""))
-                             (timing (setting args "timing" ""))
-                             (size (api:renderer-size r))
-                             (w (● size first)) (h (● size second)))
-                        (when (and (> w 0) (string=? timing ""))
-                          (write-bytes fs
-                                       path
-                                       (rgba->png w h (read-rgba gpu (api:renderer-output r) w h))))
-                        (unless (string=? linear "")
-                          (write-bytes fs linear (read-linear gpu (api:renderer-forward r))))
-                        (api:release-renderer! r)
-                        (write-line out (if (= w 0) "Replay stopped before the first draw."
-                                            (string-append (if (string=? timing "")
-                                                               path
-                                                               (string-append timing ".json"))
-                                                           " · " (show w) "×" (show h))))))
+(define (run-renderer (args Arguments)
+                      (fs Fs)
+                      (out Standard-Output)
+                      (gpu Gpu)
+                      (clock Clock)
+                      (port (Option api:Recording)))
+  (→ (Result Unit Io-Error))
+  (let* ((r (api:make-renderer gpu port))
+         (_ (drawn! args fs gpu clock r))
+         (path (setting args "output" "render.png"))
+         (linear (setting args "linear" ""))
+         (timing (setting args "timing" ""))
+         (size (api:renderer-size r))
+         (w (● size first)) (h (● size second)))
+    (when (and (> w 0) (string=? timing ""))
+      (write-bytes fs
+                   path
+                   (rgba->png w h (read-rgba gpu (api:renderer-output r) w h))))
+    (unless (string=? linear "")
+      (write-bytes fs linear (read-linear gpu (api:renderer-forward r))))
+    (api:release-renderer! r)
+    (write-line out (if (= w 0) "Replay stopped before the first draw."
+                        (string-append (if (string=? timing "")
+                                           path
+                                           (string-append timing ".json"))
+                                       " · " (show w) "×" (show h))))))
 
-(define (main (args Arguments) (fs Fs) (out Output-Port) (host Host) (clock Clock)) (→ Unit)
+(define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Clock))
+  (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)) (record (setting args "record" "")))
     ((● gpu request-device))
-    (if (string=? record "") (run-renderer args fs out gpu clock (None))
-        (begin
-          (when (string=? record (setting args "replay" ""))
-            (panic "input and output trace must be different files"))
-          (call-with-output-file fs
-            record
-            (lambda (port) (run-renderer args fs out gpu clock (Some port))))))))
+    (cond ((string=? record "") (run-renderer args fs out gpu clock (None)))
+          ((string=? record (setting args "replay" ""))
+           (panic "input and output trace must be different files"))
+          (else
+           (call-with-output-file fs
+             record
+             (lambda (port)
+               (run-renderer args fs out gpu clock (Some (api:recording-to port)))))))))

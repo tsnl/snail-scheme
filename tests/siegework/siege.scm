@@ -27,7 +27,7 @@
     ((Lost) "lost")
     ((Resigned) "resigned")))
 
-(define (report (out Output-Port) (name String) (world World)) (→ Unit)
+(define (report (out Standard-Output) (name String) (world World)) (→ (Result Unit Io-Error))
   (write-line out (string-append name
                                  ": tick "
                                  (show (● world tick))
@@ -111,26 +111,39 @@
        ((None) "nothing")))
     ((None) "gone")))
 
-(define (watch (out Output-Port) (world World) (ticks I64)) (→ Unit)
-  (if (> ticks 0)
-      (let ((next (advance world)))
-        (for-each (lambda (shot)
-                    (write-line out (string-append "tick "
-                                                   (show (● next tick))
-                                                   ": the turret at x "
-                                                   (show (● (● shot from) x))
-                                                   " fires; the enemy has turned on "
-                                                   (aggro-text next))))
-                  (filter (lambda (shot) (= (● shot tick) (● next tick)))
-                          (● next shots)))
-        (watch out next (- ticks 1)))
-      (begin
-        (write-line out (string-append "at tick "
-                                       (show (● world tick))
-                                       " the enemy has turned on "
-                                       (aggro-text world)))
-        (write-line out (string-append "the guns stay on each turret's last shot: "
-                                       (string-join (map aim-text (● world buildings)) ", "))))))
+(define (watch (out Standard-Output) (world World) (ticks I64)) (→ (Result Unit Io-Error))
+  (if (> ticks 0) (let ((next (advance world)))
+                    (result-let* ((_ (result-for-each (lambda (shot)
+                                                        (write-line out (string-append "tick "
+                                                                                       (show (● next
+                                                                                                tick))
+                                                                                       ": the turret at x "
+                                                                                       (show
+                                                                                        (● (● shot
+                                                                                              from)
+                                                                                           x))
+                                                                                       " fires; the enemy has turned on "
+                                                                                       (aggro-text
+                                                                                        next))))
+                                                      (filter (lambda (shot)
+                                                                (= (● shot tick) (● next tick)))
+                                                              (● next shots)))))
+                      (watch out next (- ticks 1)))) (begin
+                                                       (result-let* ((_ (write-line out
+                                                                                    (string-append
+                                                                                     "at tick "
+                                                                                     (show (● world
+                                                                                              tick))
+                                                                                     " the enemy has turned on "
+                                                                                     (aggro-text
+                                                                                      world)))))
+                                                         (write-line out
+                                                                     (string-append
+                                                                      "the guns stay on each turret's last shot: "
+                                                                      (string-join (map aim-text
+                                                                                        (● world
+                                                                                           buildings))
+                                                                                   ", ")))))))
 
 (define (aim-text (b Building)) (→ String)
   (string-append (kind-name (● b kind)) " at x " (show (● (● b cell) x)) " "
@@ -139,27 +152,31 @@
                     (string-append "aims at " (show (● cell x)) "," (show (● cell y))))
                    ((None) "has not fired"))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (define lost (run (started (new-world 1)) 6000))
   (define defended (defend (started (new-world 1)) 1000))
-  (write-line out
-              (string-append "attacks: "
-                             (string-join (map attack-text (let loop ((tick 0) (found (Nil)))
-                                                             (if (= (length found) 12)
-                                                                 (reverse found)
-                                                                 (let ((next
-                                                                        (next-attack-tick tick)))
-                                                                   (loop next
-                                                                         (Cons next found))))))
-                                          ", ")))
-  (write-line out
-              (string-append "next attack after tick 5000: " (attack-text (next-attack-tick 5000))))
-  (report out "undefended" lost)
-  (write-line out (string-append "the lost colony's whole map is uncovered: "
-                                 (show (array-fold (lambda (all seen) (and all seen))
-                                                   #t
-                                                   (● lost explored)))))
-  (report out "defended" defended)
-  (report out "defended" (defend defended 2000))
-  (watch out (flanked (started (new-world 1))) 40)
-  (unit))
+  (result-let* ((_ (write-line out
+                               (string-append "attacks: "
+                                              (string-join
+                                               (map attack-text (let loop ((tick 0) (found (Nil)))
+                                                                  (if (= (length found) 12)
+                                                                      (reverse found)
+                                                                      (let ((next
+                                                                             (next-attack-tick
+                                                                              tick)))
+                                                                        (loop next
+                                                                              (Cons next found))))))
+                                               ", "))))
+                (_ (write-line out
+                               (string-append "next attack after tick 5000: "
+                                              (attack-text (next-attack-tick 5000)))))
+                (_ (report out "undefended" lost))
+                (_ (write-line out (string-append "the lost colony's whole map is uncovered: "
+                                                  (show
+                                                   (array-fold (lambda (all seen) (and all seen))
+                                                               #t
+                                                               (● lost explored))))))
+                (_ (report out "defended" defended))
+                (_ (report out "defended" (defend defended 2000)))
+                (_ (watch out (flanked (started (new-world 1))) 40)))
+    (Ok (unit))))

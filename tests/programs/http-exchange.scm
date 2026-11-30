@@ -103,8 +103,7 @@
 (define (request) (→ Bytes)
   (ascii "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbodyignored pipeline"))
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
@@ -127,7 +126,7 @@
              (assert (string=? (output state)
                                "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\n\r\nbody")))
            (loop (+ size 1))))
-       (write-line out "fragmented request and partial response")
+       (ok-or-panic (write-line out "fragmented request and partial response"))
        ;; serve-one's halves, with a decision between them: the request is read
        ;; before the server chooses how to answer it.
        (let* ((state (stream (request) 7 5 ""))
@@ -188,7 +187,7 @@
                                (body (ascii "bad"))))))
          (assert (string=? (output state)
                            "HTTP/1.1 400 \r\nConnection: close\r\nContent-Length: 3\r\n\r\nbad")))
-       (write-line out "read-request and respond")
+       (ok-or-panic (write-line out "read-request and respond"))
        (let ((state (stream (ascii "HEAD / HTTP/1.1\r\nHost: test\r\n\r\n") 100 100 "")))
          (assert (success? (run tcp state
                                 (lambda (_)
@@ -199,7 +198,7 @@
          (assert
           (string=? (output state)
                     "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 3\r\n\r\n")))
-       (write-line out "HEAD suppression")
+       (ok-or-panic (write-line out "HEAD suppression"))
        (let* ((prefix "GET / HTTP/1.1\r\nHost: test\r\nX-Pad: ")
               (head (ascii (string-append prefix
                                           (make-string
@@ -220,7 +219,7 @@
               (ascii "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 8388609\r\n\r\n")
               (ascii
                "POST / HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n")))
-       (write-line out "bounded heads and declared bodies")
+       (ok-or-panic (write-line out "bounded heads and declared bodies"))
        (let* ((body (array-generate 131073
                                     (lambda (index)
                                       (i32->u8 (i64->i32 (modulo index 251))))))
@@ -237,7 +236,7 @@
              (when (< index 131073)
                (assert (= (array-ref bytes (+ offset index)) (array-ref body index)))
                (loop (+ index 1))))))
-       (write-line out "binary body across transfer bounds")
+       (ok-or-panic (write-line out "binary body across transfer bounds"))
        (let ((state (stream (ascii "GET / HTTP/1.1\r\nHost: test\r\n\r\n") 100 1 "")))
          (assert
           (success?
@@ -248,7 +247,7 @@
                         (headers (Nil))
                         (body (make-array 10000 (i32->u8 7)))))))))
          (assert (<= (● state offered) (+ 131072 (* 2 10100)))))
-       (write-line out "tiny writes keep copying linear")
+       (ok-or-panic (write-line out "tiny writes keep copying linear"))
        (let ((state (stream (ascii "GET / HTTP/1.1\r\n") 100 100 "")))
          (assert (match (run tcp state echo) ((Err (Truncated-Head)) #t) (_ #f)))
          (assert (= (● state ended) 2)))
@@ -262,7 +261,7 @@
                     (and (= expected 4) (= received 2)))
                    (_ #f)))
          (assert (= (● state ended) 2)))
-       (write-line out "truncated input closes")
+       (ok-or-panic (write-line out "truncated input closes"))
        (let ((state (stream (request) 100 100 "")))
          (assert (match (run tcp state (lambda (_) (Err "application")))
                    ((Err (Application-Failure error)) (string=? error "application"))
@@ -281,7 +280,7 @@
             ((Err (Protocol-Failure _)) #t) (_ #f)))
          (assert (= (● state ended) 2))
          (assert (string=? (output state) "")))
-       (write-line out "returned failures preserve primary error")
+       (ok-or-panic (write-line out "returned failures preserve primary error"))
        (for-each
         (lambda (fault)
           (let ((state (stream (request) 100 100 fault)))
@@ -296,5 +295,5 @@
                       (_ #f)))
             (assert (= (● state ended) 2))))
         (list (new Pair (first 0) (second 100)) (new Pair (first 100) (second 0))))
-       (write-line out "transport failures and no progress close"))))
-  (unit))
+       (ok-or-panic (write-line out "transport failures and no progress close")))))
+  (Ok (unit)))

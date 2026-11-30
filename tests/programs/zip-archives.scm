@@ -63,7 +63,7 @@
                    ((Ok bytes) (contents bytes))
                    ((Err why) why))))
 
-(define (main (resources Resources) (out Output-Port)) (→ Unit)
+(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((bytes (read-resource resources (archive)))
          (size (array-length bytes))
          (directory (ok (zip-directory (subarray bytes (max 0 (- size end-bytes)) size))))
@@ -73,38 +73,56 @@
                   (match (find (lambda (entry) (string=? (● entry name) name)) entries)
                     ((Some entry) entry)
                     ((None) (panic name))))))
-    (write-line out
-                (string-append "the directory is at "
-                               (show start)
-                               ", "
-                               (show (● directory size))
-                               " bytes, of "
-                               (show (length entries))
-                               " members"))
-    (for-each
-     (lambda (entry) (write-line out (describe entry (entry-contents entry (span bytes entry)))))
-     entries)
-    (write-line out
-                (string-append "CRC-32 of 123456789: " (show (crc32 (string->utf8 "123456789")))))
-    (let* ((stored (named "notes/stored.txt"))
-           (damaged (array-copy (span bytes stored))))
-      (array-set! damaged 50 (i32->u8 88))
-      (write-line out (string-append "a damaged byte: " (told (entry-contents stored damaged)))))
-    (let ((dynamic (named "notes/dynamic.txt")))
+    (result-let* ((_ (write-line out
+                                 (string-append "the directory is at "
+                                                (show start)
+                                                ", "
+                                                (show (● directory size))
+                                                " bytes, of "
+                                                (show (length entries))
+                                                " members")))
+                  (_ (result-for-each (lambda (entry)
+                                        (write-line out
+                                                    (describe entry
+                                                              (entry-contents entry
+                                                                              (span bytes entry)))))
+                                      entries))
+                  (_ (write-line out
+                                 (string-append "CRC-32 of 123456789: "
+                                                (show (crc32 (string->utf8 "123456789"))))))
+                  (_ (let* ((stored (named "notes/stored.txt"))
+                            (damaged (array-copy (span bytes stored))))
+                       (array-set! damaged 50 (i32->u8 88))
+                       (write-line out
+                                   (string-append "a damaged byte: "
+                                                  (told (entry-contents stored damaged))))))
+                  (_ (let ((dynamic (named "notes/dynamic.txt")))
+                       (result-let* ((_ (write-line out
+                                                    (string-append "half a stream: "
+                                                                   (told
+                                                                    (inflate (subarray (span bytes
+                                                                                             dynamic)
+                                                                                       0
+                                                                                       120)
+                                                                             47
+                                                                             (● dynamic size))))))
+                                     (_ (write-line out
+                                                    (string-append "a byte too few: "
+                                                                   (told
+                                                                    (inflate (span bytes dynamic)
+                                                                             47
+                                                                             (- (● dynamic size)
+                                                                                1)))))))
+                         (write-line out
+                                     (string-append "a byte too many: "
+                                                    (told (inflate (span bytes dynamic)
+                                                                   47
+                                                                   (+ (● dynamic size) 1))))))))
+                  (_ (write-line out
+                                 (string-append "a block of type 3: "
+                                                (told (inflate #u8(7) 0 0))))))
       (write-line out
-                  (string-append "half a stream: "
-                                 (told (inflate (subarray (span bytes dynamic) 0 120)
-                                                47
-                                                (● dynamic size)))))
-      (write-line out
-                  (string-append "a byte too few: "
-                                 (told (inflate (span bytes dynamic) 47 (- (● dynamic size) 1)))))
-      (write-line out
-                  (string-append "a byte too many: "
-                                 (told (inflate (span bytes dynamic) 47 (+ (● dynamic size) 1))))))
-    (write-line out (string-append "a block of type 3: " (told (inflate #u8(7) 0 0))))
-    (write-line out
-                (string-append "no archive: "
-                               (match (zip-directory (make-array 100 (i32->u8 0)))
-                                 ((Ok _) "a directory")
-                                 ((Err why) why))))))
+                  (string-append "no archive: "
+                                 (match (zip-directory (make-array 100 (i32->u8 0)))
+                                   ((Ok _) "a directory")
+                                   ((Err why) why)))))))

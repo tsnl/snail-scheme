@@ -364,6 +364,14 @@ pub(crate) fn set_reply(text: &str) -> Option<i32> {
     Some(count)
 }
 
+/// Leave `bytes` as the reply and answer their count, or `None` when there
+/// are more than an `i32` counts.
+pub(crate) fn set_bytes_reply(bytes: Vec<u8>) -> Option<i32> {
+    let count = i32::try_from(bytes.len()).ok()?;
+    REPLY.set(bytes);
+    Some(count)
+}
+
 fn reply(text: &str) -> Result<i32, PathError> {
     set_reply(text).ok_or(PathError::Other)
 }
@@ -373,6 +381,12 @@ pub extern "C" fn reply_byte(index: u32) -> u32 {
     let byte = REPLY.with_borrow(|reply| reply.get(index as usize).copied());
     let found = byte.ok_or_else(|| "no reply byte at that index".to_string());
     u32::from(checked(found))
+}
+
+/// The reply as it is, for the tests of operations that leave one.
+#[cfg(test)]
+pub(crate) fn reply_bytes() -> Vec<u8> {
+    REPLY.with_borrow(Clone::clone)
 }
 
 // ---- Tests ----

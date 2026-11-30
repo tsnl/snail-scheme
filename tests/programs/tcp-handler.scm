@@ -20,8 +20,7 @@
 (record Buffer
   ((bytes Bytes)))
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   ;; Mutable test state travels in operation arguments, not the reusable
@@ -47,8 +46,8 @@
                   (close-listener (lambda (_) (Ok (unit))))
                   (finish-connection (lambda (connection grace)
                                        (sleep 1)
-                                       (display out grace)
-                                       (newline out)
+                                       (ok-or-panic (display out grace))
+                                       (ok-or-panic (newline out))
                                        (set!
                                         (● (fixture-convert (● connection token) Buffer) bytes)
                                         #u8())
@@ -58,10 +57,9 @@
          (dispatch
           (lambda ()
             (require ((● tcp write) connection #u8(7 8)))
-            (match (require ((● tcp read) connection 2))
-              ((Some bytes) (write-value out (array->list bytes)))
-              ((None) (panic "unexpected EOF")))
-            (newline out)
+            (ok-or-panic (match (require ((● tcp read) connection 2))
+                           ((Some bytes) (write-value out (array->list bytes)))
+                           ((None) (panic "unexpected EOF"))))
+            (ok-or-panic (newline out))
             (require ((● tcp finish-connection) connection 250))))))))
-  (write-line out "main returns")
-  (unit))
+  (write-line out "main returns"))

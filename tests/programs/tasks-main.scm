@@ -3,14 +3,13 @@
  (snail core io)
  (snail shell task))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program's statements run as its first task, so they may yield, sleep
   ;; and wait like any task's: a child dispatched first runs when the body
   ;; yields, and the body resumes after it.
-  (dispatch (lambda () (write-line out "the child runs when main yields")))
-  (write-line out "main starts")
-  (yield)
-  (write-line out "main resumes")
-  (sleep 1)
-  (write-line out "main ends")
-  (unit))
+  (dispatch (lambda () (ok-or-panic (write-line out "the child runs when main yields"))))
+  (result-let* ((_ (write-line out "main starts")))
+    (yield)
+    (result-let* ((_ (write-line out "main resumes")))
+      (sleep 1)
+      (write-line out "main ends"))))

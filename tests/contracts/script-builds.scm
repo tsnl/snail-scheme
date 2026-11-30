@@ -13,7 +13,7 @@
 (define source
   (→ String)
   (string-append "(import (snail core base) (snail core io) (greeting))\n"
-                 "(define (main (out Output-Port)) (→ Unit) (display out (greeting)))\n"))
+                 "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (display out (greeting)))\n"))
 
 (record Project
   ((c Context)
@@ -38,7 +38,7 @@
 (define (modes (p Project)) (→ Unit)
   (put! (● p c) (in p "mode.scm")
         (string-append "(import (snail core base) (snail core io) (snail shell build-mode))\n"
-                       "(define (main (out Output-Port)) (→ Unit) (write-line out (show debug-build?)))"))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (show debug-build?)))"))
   (for-each (lambda (mode)
               (let ((ran (snail (● p c)
                                 (append (Cons "run" (● mode first))
@@ -163,8 +163,8 @@
               (fs Fs)
               (processes Processes)
               (environment Process-Environment)
-              (out Output-Port))
-  (→ Unit)
+              (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (let* ((c (context arguments fs processes environment))
          (p (new Project (c c) (root (scratch c "workspace")))))
     (directories! c (in p "src"))

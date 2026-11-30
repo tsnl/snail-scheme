@@ -15,24 +15,23 @@
                  (Nil))
                (lambda (value resume) (Cons value (resume (unit))))))
 
-(define (worker (out Output-Port) (name String) (items (List I64))) (→ Unit)
+(define (worker (out Standard-Output) (name String) (items (List I64))) (→ (Result Unit Io-Error))
   ;; `for-each` knows nothing of tasks, and its callback sleeps.
-  (for-each (lambda (item)
-              (sleep item)
-              (write-line out (string-append name " slept " (show item))))
-            items)
-  ;; The generator's body yields to its collector and waits as a task
-  ;; between values: the collector is kept with the rest of the task.
-  (write-line out
-              (string-append name
-                             " collected "
-                             (repr (collect (lambda ()
-                                              (suspend yielding 1)
-                                              (yield)
-                                              (suspend yielding 2)))))))
+  (result-let* ((_ (result-for-each (lambda (item)
+                                      (sleep item)
+                                      (write-line out (string-append name " slept " (show item))))
+                                    items)))
+    ;; The generator's body yields to its collector and waits as a task
+    ;; between values: the collector is kept with the rest of the task.
+    (write-line out
+                (string-append name
+                               " collected "
+                               (repr (collect (lambda ()
+                                                (suspend yielding 1)
+                                                (yield)
+                                                (suspend yielding 2))))))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (dispatch (lambda () (worker out "first" (list 1 200))))
-  (dispatch (lambda () (worker out "second" (list 20 40))))
-  (write-line out "main returns")
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (dispatch (lambda () (ok-or-panic (worker out "first" (list 1 200)))))
+  (dispatch (lambda () (ok-or-panic (worker out "second" (list 20 40)))))
+  (write-line out "main returns"))

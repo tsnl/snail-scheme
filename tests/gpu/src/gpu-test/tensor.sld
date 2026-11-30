@@ -31,14 +31,14 @@
    (snail shell tensor adam))
   (begin
 
-    (define (tensor-checks (gpu Gpu) (out Output-Port)) (→ Unit)
-      (write-line out (string-append "tensor: " (tensor-agreement gpu)))
-      (write-line out (string-append "fused tensor: " (fused-agreement gpu)))
-      (write-line out (string-append "profiled: " (profiled-steps gpu)))
-      (write-line out (string-append "swapped: " (swapped-params gpu)))
-      (write-line out (string-append "assigned: " (assigned-param gpu)))
-      (write-line out (string-append "bound: " (bound-param gpu)))
-      (write-line out (string-append "fitted: " (fitted-line gpu))))
+    (define (tensor-checks (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+      (result-let* ((_ (write-line out (string-append "tensor: " (tensor-agreement gpu))))
+                    (_ (write-line out (string-append "fused tensor: " (fused-agreement gpu))))
+                    (_ (write-line out (string-append "profiled: " (profiled-steps gpu))))
+                    (_ (write-line out (string-append "swapped: " (swapped-params gpu))))
+                    (_ (write-line out (string-append "assigned: " (assigned-param gpu))))
+                    (_ (write-line out (string-append "bound: " (bound-param gpu)))))
+        (write-line out (string-append "fitted: " (fitted-line gpu)))))
 
     ;; ---- Inputs ----
 

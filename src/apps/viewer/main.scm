@@ -123,7 +123,7 @@
                    (picker File-Picker)
                    (events Events)
                    (fetch Fetch)
-                   (out Output-Port)
+                   (out Standard-Output)
                    (save (Fn Settings → Unit))
                    (view (Option View))
                    (fly Fly)
@@ -202,12 +202,13 @@
                           (● view cascade))
                          surface)))
 
-(define (timed (out Output-Port) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
+(define (timed (out Standard-Output) (timing (Pair I32 I32)) (elapsed I32)) (→ (Pair I32 I32))
   (let ((frames (+ 1 (● timing first))) (total (+ elapsed (● timing second))))
     (if (< total 2000)
         (new Pair (first frames) (second total))
         (begin
-          (write-line out (string-append "frames: " (show frames) " in " (show total) " ms"))
+          (ok-or-panic
+           (write-line out (string-append "frames: " (show frames) " in " (show total) " ms")))
           (new Pair (first 0) (second 0))))))
 
 ;; ---- The files chosen ----
@@ -220,7 +221,7 @@
 (define (opened (r api:Renderer)
                 (dom Dom)
                 (fetch Fetch)
-                (out Output-Port)
+                (out Standard-Output)
                 (settings Settings)
                 (view (Option View))
                 (fly Fly)
@@ -285,9 +286,9 @@
   (match view ((Some v) (string-append what " " (show (+ 1 (● v count))))) ((None) what)))
 
 ;; What the page says under the view, and the console with it.
-(define (say (dom Dom) (out Output-Port) (message String)) (→ Unit)
+(define (say (dom Dom) (out Standard-Output) (message String)) (→ Unit)
   ((● dom set-text) ((● dom document-root)) message)
-  (write-line out message))
+  (ok-or-panic (write-line out message)))
 
 ;; What the files replace: the scene, by the model among them, and the
 ;; light, by the HDR file among them. Files with neither refuse, as does
@@ -296,7 +297,7 @@
 ;; leave nothing on the device.
 (define (chosen (r api:Renderer)
                 (fetch Fetch)
-                (out Output-Port)
+                (out Standard-Output)
                 (view (Option View))
                 (files (List Chosen)))
   (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting)))
@@ -397,21 +398,21 @@
 
 
 ;; A scene, and a line saying how large it is.
-(define (loaded-scene (r api:Renderer) (name String) (out Output-Port)
+(define (loaded-scene (r api:Renderer) (name String) (out Standard-Output)
                       (read (Fn (List String) → (List Bytes))) (path String))
   (→ (api:Handle api:Mesh-Resource))
   (let* ((h (api:create-scene-mesh! r name read (Model-Node path)))
          (n (api:mesh-counts h))
          (bounds (api:mesh-bounds h)))
-    (write-line out
-                (string-append "scene: "
-                               (show (● n first))
-                               " vertices, "
-                               (show (● n second))
-                               " triangles, from "
-                               (string-join (map show (● bounds first)) " ")
-                               " to "
-                               (string-join (map show (● bounds second)) " ")))
+    (ok-or-panic (write-line out
+                             (string-append "scene: "
+                                            (show (● n first))
+                                            " vertices, "
+                                            (show (● n second))
+                                            " triangles, from "
+                                            (string-join (map show (● bounds first)) " ")
+                                            " to "
+                                            (string-join (map show (● bounds second)) " "))))
     h))
 
 ;; ---- The page ----
@@ -422,7 +423,7 @@
               (picker File-Picker)
               (events Events)
               (storage Page-Storage)
-              (out Output-Port))
+              (out Standard-Output))
   (→ Unit)
   (run-page events
             storage
@@ -440,7 +441,7 @@
                 (fetch Fetch)
                 (picker File-Picker)
                 (events Events)
-                (out Output-Port)
+                (out Standard-Output)
                 (settings Settings)
                 (save (Fn Settings → Unit)))
   (→ Unit)

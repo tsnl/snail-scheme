@@ -13,19 +13,18 @@
   (→ I64)
   (function 7))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (write-line out (repr (map (lambda (function) (function 5)) (handlers))))
-  (let ((function (lambda (value) (code value))))
-    (write-line out (show (function 5))))
-  (write-line out (show (consume (lambda (value) (code value)))))
-  ;; Procedures in a list are values like any other.
-  (let ((jobs (ann (list (lambda (value) (+ value 2))
-                         (lambda (value) (* value 3)))
-                   (List (Fn I64 → I64)))))
-    (match jobs
-      ((Cons first (Cons second (Nil)))
-       (write-line out (show (first 10)))
-       (write-line out (show (second 10))))
-      (other (panic "expected two jobs"))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out (repr (map (lambda (function) (function 5)) (handlers)))))
+                (_ (let ((function (lambda (value) (code value))))
+                     (write-line out (show (function 5)))))
+                (_ (write-line out (show (consume (lambda (value) (code value))))))
+                ;; Procedures in a list are values like any other.
+                (_ (let ((jobs (ann (list (lambda (value) (+ value 2))
+                                          (lambda (value) (* value 3)))
+                                    (List (Fn I64 → I64)))))
+                     (match jobs
+                       ((Cons first (Cons second (Nil)))
+                        (result-let* ((_ (write-line out (show (first 10)))))
+                          (write-line out (show (second 10)))))
+                       (other (panic "expected two jobs") (Ok (unit)))))))
+    (Ok (unit))))

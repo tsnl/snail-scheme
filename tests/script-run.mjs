@@ -12,11 +12,13 @@ const execute = promisify(execFile), root = process.argv[2];
 const project = await mkdtemp(join(tmpdir(), 'snail-run-workspace-'));
 const caller = await mkdtemp(join(tmpdir(), 'snail-run-caller-'));
 const source = finish => `(import (snail core base) (snail core io))
-  (define (main (arguments Arguments) (in Input-Port) (out Output-Port) (fs Fs)) (→ Unit)
-    (for-each (lambda (argument) (write-line out argument)) (command-line arguments))
-  (write-line out (match (read-line in) ((Some line) line) ((None) "EOF")))
-  (write-file fs "run-cwd.txt" "caller")
-  ${finish})`;
+  (define (main (arguments Arguments) (in Standard-Input) (out Standard-Output) (fs Fs))
+    (→ (Result Unit Io-Error))
+    (result-let* ((_ (result-for-each (lambda (argument) (write-line out argument)) (command-line arguments)))
+                  (line (read-line (buffered-reader in)))
+                  (_ (write-line out (match line ((Some line) line) ((None) "EOF")))))
+      (write-file fs "run-cwd.txt" "caller")
+      ${finish}))`;
 const run = (args = []) => execute(join(root, 'snail-scheme'), ['run', '--target', 'node', join(project, 'main.scm'), ...args],
   {cwd: caller, timeout: 120_000, killSignal: 'SIGKILL'});
 
@@ -31,7 +33,7 @@ async function ready(child, marker = 'ready\n') {
 
 try {
   await mkdir(join(project, 'src'));
-  await writeFile(join(project, 'main.scm'), source('(unit)'));
+  await writeFile(join(project, 'main.scm'), source('(Ok (unit))'));
   const execution = run(['', 'λ', '--flag', 'quote" with spaces', '$(shell-looking)']);
   execution.child.stdin.end('from stdin\n');
   const result = await execution, lines = result.stdout.split('\n');
@@ -42,17 +44,25 @@ try {
   assert.equal(result.stderr, '');
   assert.equal(await readFile(join(caller, 'run-cwd.txt'), 'utf8'), 'caller');
 
-  // A character read flushes an unterminated prompt, then shares stdin with lines.
+  // A read flushes an unterminated prompt, and one reader shares stdin
+  // between counts of bytes and lines.
   await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io))
-    (define (main (in Input-Port) (out Output-Port)) (→ Unit)
-      ((● out write-string) "prompt> ")
-    (write out ((● in read-char))) (newline out)
-    (write out (read-line in)) (newline out)
-    (write out ((● in read-char))) (newline out))`);
+    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
+      (let ((lines (buffered-reader in)))
+        (result-let* ((_ (write-string out "prompt> "))
+                      (first (read-exactly lines 2))
+                      (_ (write out (match (utf8->string first) ((Ok text) text) ((Err _) "?"))))
+                      (_ (newline out))
+                      (line (read-line lines))
+                      (_ (write out line))
+                      (_ (newline out))
+                      (rest (read-exactly lines 1))
+                      (_ (write out rest)))
+          (newline out))))`);
   const prompted = run();
   await ready(prompted.child, 'prompt> ');
   prompted.child.stdin.end('λ😀tail\n');
-  assert.equal((await prompted).stdout, 'prompt> (Some #\\λ)\n(Some "😀tail")\n(None)\n');
+  assert.equal((await prompted).stdout, 'prompt> "λ"\n(Some "😀tail")\n#()\n');
 
   await writeFile(join(project, 'main.scm'), source('(panic "run failure")'));
   const failure = run();
@@ -64,7 +74,7 @@ try {
   assert.equal(await realpath(join(project, 'build/main')), beforeFailure, 'failed rebuild never runs the preceding output');
 
   // The original CLI PID is now the application; no signal forwarding exists.
-  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Input-Port) (out Output-Port)) (→ Unit) (write-line out "ready") (read-line in) (unit))');
+  await writeFile(join(project, 'main.scm'), '(import (snail core base) (snail core io)) (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error)) (result-let* ((_ (write-line out "ready")) (_ (read-line (buffered-reader in)))) (Ok (unit))))');
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const waiting = run(), stopped = assert.rejects(waiting, {signal});
     await ready(waiting.child);

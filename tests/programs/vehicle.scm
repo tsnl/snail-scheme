@@ -183,7 +183,7 @@
                                 (xz 0.75 -0.75) (xz 2.0 1.0)))))
             (list (xz 8.0 0.0) (xz 20.0 -2.0) (xz 16.0 -3.5) (xz 0.0 0.0))))
 
-(define (main (out Output-Port) (fs Fs)) (→ Unit)
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (collisions)
   (boarding)
   (bicycles)

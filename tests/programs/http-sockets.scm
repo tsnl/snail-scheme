@@ -37,7 +37,7 @@
         (headers (list (new Header (name "Content-Type") (value "text/plain"))))
         (body (● request body)))))
 
-(define (main (tcp Tcp) (out Output-Port)) (→ Unit)
+(define (main (tcp Tcp) (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
@@ -61,6 +61,6 @@
          (unless (string=? (text response)
                            "HTTP/1.1 200 \r\nConnection: close\r\nContent-Length: 4\r\ncontent-type: text/plain\r\n\r\nbody")
            (panic "incomplete HTTP response")))
-       (write-line out
-                   "HTTP exchange: real sockets, suspended handler, unread input and graceful finish"))))
-  (unit))
+       (ok-or-panic (write-line out
+                                "HTTP exchange: real sockets, suspended handler, unread input and graceful finish")))))
+  (Ok (unit)))

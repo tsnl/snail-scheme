@@ -30,20 +30,28 @@
                                              (frames (list 0))))))
   (unit))
 
-(define (swapped (gpu Gpu) (out Output-Port)) (→ Unit)
+(define (swapped (gpu Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((r (api:make-renderer gpu (None)))
          (box (shape r "shape" (Box))))
     (api:create-sky! r "sky" furnace-bytes)
     (drawn r)
-    (write-line out (string-append "drew " (api:handle-name box) " " (show (api:handle-id box))))
-    (api:dispose! r box)
-    (let ((tile (shape r "shape" (Tile))))
-      (drawn r)
-      (write-line out (string-append "drew " (api:handle-name tile) " " (show (api:handle-id tile))
-                                     ", made after the box was disposed")))
-    (api:release-renderer! r)
-    (write-line out "the renderer's release disposed of the tile and the sky")))
+    (result-let* ((_ (write-line out
+                                 (string-append "drew "
+                                                (api:handle-name box)
+                                                " "
+                                                (show (api:handle-id box))))))
+      (api:dispose! r box)
+      (result-let* ((_ (let ((tile (shape r "shape" (Tile))))
+                         (drawn r)
+                         (write-line out
+                                     (string-append "drew "
+                                                    (api:handle-name tile)
+                                                    " "
+                                                    (show (api:handle-id tile))
+                                                    ", made after the box was disposed")))))
+        (api:release-renderer! r)
+        (write-line out "the renderer's release disposed of the tile and the sky")))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (with-recorded-gpu (lambda (gpu) (swapped gpu out)))
-  (unit))
+  (Ok (unit)))

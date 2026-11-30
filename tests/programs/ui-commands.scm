@@ -128,7 +128,7 @@
 (define (clicked (target String)) (→ Cue)
   (Fire target "click" no-event))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch
    (lambda ()
      (let ((result
@@ -149,14 +149,14 @@
                        window
                        (lambda (model) (unit))
                        (lambda (model) (unit)))))))
-       (write-line out (string-append "text: " (● (● result first) text)))
-       (for-each (lambda (text) (write-line out text)) (● (● result first) log))
-       (write-line out (document->html (● result second)))
-       (for-each (lambda (text) (write-line out text))
+       (ok-or-panic (write-line out (string-append "text: " (● (● result first) text))))
+       (for-each (lambda (text) (ok-or-panic (write-line out text))) (● (● result first) log))
+       (ok-or-panic (write-line out (document->html (● result second))))
+       (for-each (lambda (text) (ok-or-panic (write-line out text)))
                  (filter (lambda (line)
                            (not (or (string-prefix? "create" line)
                                     (string-prefix? "insert " line)
                                     (string-prefix? "listen" line)
                                     (string-prefix? "set-attribute" line))))
                          (document-trace (● result second)))))))
-  (unit))
+  (Ok (unit)))

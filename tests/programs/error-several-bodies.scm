@@ -10,6 +10,5 @@
 (define (fine (n I64)) (→ I64)
   (* n 2))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (show (fine (also-missing 1))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (write-line out (show (fine (also-missing 1)))))

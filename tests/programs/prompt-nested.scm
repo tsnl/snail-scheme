@@ -20,18 +20,18 @@
                  (resume (* n 2)))))
 
 ;; Every line the body tells `outer`, then its value.
-(define (told (out Output-Port) (body (Fn → I64))) (→ I64)
+(define (told (out Standard-Output) (body (Fn → I64))) (→ I64)
   (with-prompt outer
                body
                (lambda (line resume)
-                 (write-line out line)
+                 (ok-or-panic (write-line out line))
                  (resume (unit)))))
 
 ;; ANCHOR_END: nested
 
 ;; Of two `with-prompt`s of one prompt, the inner one catches, and a
 ;; suspension its handler makes goes to the outer one.
-(define (twice-told (out Output-Port)) (→ I64)
+(define (twice-told (out Standard-Output)) (→ I64)
   (told out
         (lambda ()
           (with-prompt outer
@@ -42,16 +42,15 @@
                          (suspend outer (string-append "inner heard: " line))
                          (+ 10 (resume (unit))))))))
 
-(define (main (out Output-Port)) (→ Unit)
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; ANCHOR: run-nested
-  (display out
-           (told out
-                 (lambda ()
-                   (doubling (lambda ()
-                               (suspend outer "asking")
-                               (+ (suspend inner 1) (suspend inner 20)))))))
-  (newline out)
-  ;; ANCHOR_END: run-nested
-  (display out (twice-told out))
-  (newline out)
-  (unit))
+  (result-let* ((_ (display out
+                            (told out
+                                  (lambda ()
+                                    (doubling (lambda ()
+                                                (suspend outer "asking")
+                                                (+ (suspend inner 1) (suspend inner 20))))))))
+                (_ (newline out))
+                ;; ANCHOR_END: run-nested
+                (_ (display out (twice-told out))))
+    (newline out)))

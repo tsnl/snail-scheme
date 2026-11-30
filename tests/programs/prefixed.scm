@@ -1,6 +1,6 @@
 (import
  (prefix (snail core base) b:)
- (only (snail core io) write-line Output-Port))
+ (only (snail core io) write-line Standard-Output Io-Error))
 
 ;; Methods are named within their class, whatever prefix imports it.
 (b:record Pair2
@@ -15,6 +15,5 @@
                                                  (b:show (b:● pair right))))))
 
 (b:define main
-          (b:lambda ((out Output-Port)) (→ b:Unit)
-                    (write-line out (b:show (b:new Pair2 (left 3) (right 4))))
-                    (b:unit)))
+          (b:lambda ((out Standard-Output)) (→ (b:Result b:Unit Io-Error))
+                    (write-line out (b:show (b:new Pair2 (left 3) (right 4))))))

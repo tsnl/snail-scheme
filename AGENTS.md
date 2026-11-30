@@ -66,9 +66,12 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
 - There are no effect declarations, no handlers and no effect rows
   ([#877](https://github.com/tsnl/snail-scheme/issues/877)). What a
   function may do to the world is in what it is handed. A **capability**
-  is an ordinary value, usually a record of functions (`Output-Port`,
-  `Gpu`) called through its fields, `((● out write-string) text)`, that a
-  function is handed, may keep and may pass on. `main` asks
+  is an ordinary value, usually a record of functions (`Gpu`, `Clock`)
+  called through its fields, `((● gpu submit) buffers)`, or a port, a value
+  of a type with a `Write-Port` or `Read-Port` instance (`Standard-Output`),
+  that a function is handed, may keep and may pass on. A port's operations
+  answer a `Result`, which a body may not drop: chain them with
+  `result-let*`. `main` asks
   for what it needs by its parameters' types, and its target provides each
   (`src/snail/target/`, "Entries" in `src/snail/shell/compiler/expand.sld`).
   The host's capabilities are made from the one `Host` a target holds
@@ -125,7 +128,7 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   Name pure field replacements `<accessor>-set`, without a trailing `!`;
   reserve `!` for mutation.
 - Name types, records, enum cases and classes in Upper-Kebab-Case
-  (`Output-Port`, `Not-Found`, `Camera-3D`), as everything else is in
+  (`Standard-Output`, `Not-Found`, `Camera-3D`), as everything else is in
   lower-kebab-case; never PascalCase. WGSL keeps its own spelling: a struct
   `Pod` derives drops the hyphens (`Splat-Camera` is `SplatCamera`).
 - Write section headers as `;; ---- Title ----` in Scheme,
@@ -233,8 +236,9 @@ time. What matters when writing code:
   pinned by digest, and the build links them into the program
   ([datasets](doc/book/libraries/datasets.md)).
 - A program's entry is its `main`, and the parameters of `main` are the
-  capabilities it asks its target for: `(define (main (out Output-Port)
-  (gpu Gpu)) ...)`. A top level holds definitions alone.
+  capabilities it asks its target for: `(define (main (out Standard-Output)
+  (gpu Gpu)) ...)`, which answers `Unit` or a `(Result Unit E)`. A top
+  level holds definitions alone.
 - Libraries are checked one at a time, so an importer's use never decides a
   definition's type: give exported functions typed headers.
 - A program runs with `./snail-scheme run --target node FILE`.

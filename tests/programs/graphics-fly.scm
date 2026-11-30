@@ -18,7 +18,7 @@
 (define (near? (a (List F64)) (b (List F64))) (→ Bool)
   (every? (lambda (k) (< (abs (- (list-ref a k) (list-ref b k))) 1e-6)) (iota 3)))
 
-(define (stands (out Output-Port) (up (List F64))) (→ Unit)
+(define (stands (out Standard-Output) (up (List F64))) (→ (Result Unit Io-Error))
   (write-line out (string-append "up "
                                  (string-join (map f64->string up) " ")
                                  (if (near? (turned (upright up) up) (list 0.0 1.0 0.0))
@@ -28,7 +28,7 @@
 (define (floats (v Vec3f)) (→ (List F64))
   (list (f32->f64 (● v x)) (f32->f64 (● v y)) (f32->f64 (● v z))))
 
-(define (looks (out Output-Port) (toward (List F64))) (→ Unit)
+(define (looks (out Standard-Output) (toward (List F64))) (→ (Result Unit Io-Error))
   (let* ((fly
           (fly-toward (fly-over (list 0.0 0.0 0.0) (list 1.0 1.0 1.0)) (list 3.0 4.0 5.0) toward))
          (eye (floats (fly-eye fly)))
@@ -43,14 +43,16 @@
                                        " it misses ")
                                    (string-join (map f64->string toward) " ")))))
 
-(define (main (out Output-Port)) (→ Unit)
-  (stands out (list 0.0 1.0 0.0))
-  (stands out (list 0.6 0.0 0.8))
-  (stands out (list -0.48 -0.6 0.64))
-  (stands out (list 0.0 -1.0 0.0))
-  (write-line out (string-append "half a turn: "
-                                 (string-join (map f64->string (upright (list 0.0 -1.0 0.0))) " ")))
-  (looks out (list 0.0 0.0 -1.0))
-  (looks out (list 0.48 0.6 -0.64))
-  (looks out (list -0.8 -0.6 0.0))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (stands out (list 0.0 1.0 0.0)))
+                (_ (stands out (list 0.6 0.0 0.8)))
+                (_ (stands out (list -0.48 -0.6 0.64)))
+                (_ (stands out (list 0.0 -1.0 0.0)))
+                (_ (write-line out (string-append "half a turn: "
+                                                  (string-join
+                                                   (map f64->string (upright (list 0.0 -1.0 0.0)))
+                                                   " "))))
+                (_ (looks out (list 0.0 0.0 -1.0)))
+                (_ (looks out (list 0.48 0.6 -0.64)))
+                (_ (looks out (list -0.8 -0.6 0.0))))
+    (Ok (unit))))

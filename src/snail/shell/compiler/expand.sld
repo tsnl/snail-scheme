@@ -684,6 +684,7 @@
                        (with-target-main cx
                                          library
                                          (target-function exports library "start" loc)
+                                         (main-finish cx exports library loc)
                                          provided)
                        provided))))
         (_ (with-plain-main cx))))
@@ -743,13 +744,14 @@
     (define (with-target-main (cx Context)
                               (library (List String))
                               (start String)
+                              (finish (Option String))
                               (provided Provided))
       (→ Context)
       (match (root-main cx)
         ((Some (Define name value))
          (check-main-parameters cx library provided name value)
          (threading cx ((arguments (entry-arguments provided name (● value loc))))
-                    (with-started-main cx name start arguments (● value loc))))
+                    (with-started-main cx name start finish arguments (● value loc))))
         (_ cx)))
 
     ;; Every parameter of main is a capability its target provides.
@@ -775,6 +777,14 @@
                                                      " does not provide")))))
                   asked)))
 
+    ;; The target's `finish`, for a main whose signature answers a Result.
+    (define (main-finish (cx Context) (exports Exports) (library (List String)) (loc Loc))
+      (→ (Option String))
+      (match (program-value (● cx program) "main:main")
+        ((Some (Defined (Some (Scheme _ _ (T-Fun _ (T-Con "snail.core.base:Result" _)))) _))
+         (Some (target-function exports library "finish" loc)))
+        (_ (None))))
+
     (define (takes-arguments? (value Expr)) (→ Bool)
       (match (● value term)
         ((Lambda params _) (not (null? params)))
@@ -784,15 +794,21 @@
     ;;    (start scheduler (lambda () (main argument ...) (unit))))`,
     ;; under a name no source can write. The thunk is Unit whatever main
     ;; returns, so the checker's entry check is what rejects a wrong main.
+    ;; A main that answers a Result hands it to the target's `finish`
+    ;; instead, which a body may not drop.
     (define (with-started-main (cx Context)
                                (main String)
                                (start String)
+                               (finish (Option String))
                                (arguments (List Supplied))
                                (loc Loc))
       (→ Context)
       (let* ((local (fresh cx "scheduler"))
              (var (lambda (name) (expr (Var name (Nil) (Nil)) loc)))
-             (run (expr (Seq (entry-call main arguments loc) (expr (Lit (D-Unit)) loc)) loc))
+             (called (entry-call main arguments loc))
+             (run (match finish
+                    ((Some finish) (expr (App (var finish) (list called)) loc))
+                    ((None) (expr (Seq called (expr (Lit (D-Unit)) loc)) loc))))
              (call (App (var start) (list (var (● local first)) (expr (Lambda (Nil) run) loc))))
              (started (string-append main " started")))
         (add-item (add-item (● local second)

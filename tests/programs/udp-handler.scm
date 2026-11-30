@@ -20,8 +20,7 @@
 (record Pending-Packet
   ((packet Datagram)))
 
-(define (main (out Output-Port)) (→ Unit)
-
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch
@@ -46,8 +45,7 @@
           (lambda ()
             (require ((● udp send) socket (require (endpoint "192.0.2.2" 8)) #u8(9 10)))
             (let ((packet (require ((● udp receive) socket 2))))
-              (write-line out (Endpoint-address (● packet peer)))
-              (write-value out (array->list (● packet bytes)))
-              (newline out))))))))
-  (write-line out "main returns")
-  (unit))
+              (ok-or-panic (write-line out (Endpoint-address (● packet peer))))
+              (ok-or-panic (write-value out (array->list (● packet bytes))))
+              (ok-or-panic (newline out)))))))))
+  (write-line out "main returns"))

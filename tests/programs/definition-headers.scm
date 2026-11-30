@@ -39,11 +39,9 @@
   (→ I64)
   42)
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (write-line out (i64->string (twice 21)))
-  (write-line out (i64->string (length (ann (empty) (List I64)))))
-  (write-line out (i64->string (apply-one (lambda (value) (+ value 1)) 41)))
-  (write-line out (i64->string (offset 7)))
-  (write-line out (i64->string (answer)))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out (i64->string (twice 21))))
+                (_ (write-line out (i64->string (length (ann (empty) (List I64))))))
+                (_ (write-line out (i64->string (apply-one (lambda (value) (+ value 1)) 41))))
+                (_ (write-line out (i64->string (offset 7)))))
+    (write-line out (i64->string (answer)))))

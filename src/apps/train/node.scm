@@ -13,7 +13,16 @@
 ;; while a step trains.
 (import
  (snail core base)
- (only (snail core io) Host Arguments Fs command-line write-bytes write-line Output-Port Clock)
+ (only (snail core io)
+       Host
+       Arguments
+       Fs
+       command-line
+       write-bytes
+       write-line
+       Standard-Output
+       Io-Error
+       Clock)
  (only (snail shell resource) Resources)
  (only (snail shell gpu) host-gpu)
  (only (snail shell graphics ply) write-ply)
@@ -26,8 +35,8 @@
               (resources Resources)
               (fs Fs)
               (clock Clock)
-              (out Output-Port))
-  (→ Unit)
+              (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)))
     ((● gpu request-device))
     (let* ((address (string-append "?" (string-join (list-tail (command-line arguments) 1) "&")))
@@ -48,5 +57,4 @@
           ((Some path)
            (write-bytes fs path (write-ply (trained-cloud gpu trained)))
            (write-line out (string-append "kept the cloud in " path)))
-          ((None) (unit))))))
-  (unit))
+          ((None) (Ok (unit))))))))

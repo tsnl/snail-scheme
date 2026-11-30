@@ -6,7 +6,7 @@
    page-file-picker)
   (import
    (snail core base)
-   (only (snail core io) Host Output-Port)
+   (only (snail core io) Host)
    (prefix (snail runtime browser files) host-)
    (snail shell files))
   (begin
@@ -22,9 +22,10 @@
         (chosen-files page-chosen)
         (download-text (lambda (name)
                          (let ((id (host-open-download (string->utf8 name))))
-                           (new Output-Port
-                             (write-string
-                              (lambda (text) (host-write-download id (string->utf8 text))))))))))
+                           (new Download
+                             (write (lambda (bytes)
+                                      (host-write-download id bytes)
+                                      (Ok (unit))))))))))
 
     ;; The listing is each file's path and address, a NUL after each,
     ;; read as fields from the last back to the first.

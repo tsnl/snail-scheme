@@ -59,7 +59,7 @@
   (match (attempt-reading (lambda () (read-rigged-gltf (string->utf8 text) "" (lambda (_) (Nil)))))
     ((Err why) (check (string=? why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
 
-(define (main (out Output-Port) (fs Fs)) (→ Unit)
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (hinge fs)
   (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
   (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}" "the rig's nodes form a loop")

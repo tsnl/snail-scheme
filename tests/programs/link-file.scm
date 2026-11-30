@@ -12,16 +12,17 @@
 
 (define (image) (→ Resource) (link-file "data/./pixel.png"))
 
-(define (main (resources Resources) (out Output-Port)) (→ Unit)
+(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (dispatch
    (lambda ()
-     (write-line out (greeting-text resources))
+     (ok-or-panic (write-line out (greeting-text resources)))
      (let ((bytes (read-resource resources (image))))
-       (display out (array-length bytes))
-       (newline out)
-       (display out
-                (string-join
-                 (map (lambda (index) (show (u8->i32 (array-ref bytes index)))) (iota 8))
-                 " "))
-       (newline out))))
-  (unit))
+       (ok-or-panic (display out (array-length bytes)))
+       (ok-or-panic (newline out))
+       (ok-or-panic (display out
+                             (string-join
+                              (map (lambda (index) (show (u8->i32 (array-ref bytes index))))
+                                   (iota 8))
+                              " ")))
+       (ok-or-panic (newline out)))))
+  (Ok (unit)))

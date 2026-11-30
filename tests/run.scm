@@ -28,7 +28,7 @@
   ((root String)
    (fs Fs)
    (processes Processes)
-   (out Output-Port)))
+   (out Standard-Output)))
 
 ;; What a command printed and how it ended: its exit status, or -1 when a
 ;; signal ended it.
@@ -154,8 +154,14 @@
 ;; ---- Reporting ----
 
 (define (fail (suite Suite) (name String) (problem String) (detail String)) (→ Bool)
-  (write-line (● suite out) (string-append "FAIL " name ": " problem "\n" detail))
+  (report! suite (string-append "FAIL " name ": " problem "\n" detail))
   #f)
+
+;; A line of the run's report. A runner that cannot report stops.
+(define (report! (suite Suite) (text String)) (→ Unit)
+  (match (write-line (● suite out) text)
+    ((Ok _) (unit))
+    ((Err error) (panic (string-append "the report cannot be written: " (show error))))))
 
 (define (read-text (suite Suite) (relative String)) (→ String)
   (read-file (● suite fs) (path suite relative)))
@@ -284,8 +290,7 @@
      (let ((output
             (printed (run-module suite module (list (path suite "build/tests/async-data")) #u8()))))
        (cond ((string=? output "SKIP: native async file provider unavailable\n")
-              (write-line (● suite out)
-                          "async files: io_uring unavailable; native integration skipped")
+              (report! suite "async files: io_uring unavailable; native integration skipped")
               #t)
              ((string=? output (read-text suite "tests/async-files/main.out")) #t)
              (else (fail suite "async files" "wrong output" output)))))))
@@ -438,12 +443,14 @@
     (for-each (lambda (job) (dispatch (lambda () (work! work done)))) (iota jobs))
     (for-each (lambda (job) (mailbox-receive done)) (iota jobs))
     (let ((summary (string-append (show (● work passed)) "/" (show (length cases)) " passed")))
-      (write-line (● suite out) summary)
+      (report! suite summary)
       (unless (= (● work passed) (length cases))
         (panic summary)))))
 
-(define (main (arguments Arguments) (fs Fs) (processes Processes) (out Output-Port)) (→ Unit)
+(define (main (arguments Arguments) (fs Fs) (processes Processes) (out Standard-Output))
+  (→ (Result Unit Io-Error))
   (match (command-line arguments)
     ((Cons _ (Cons root selected))
      (run! (new Suite (root root) (fs fs) (processes processes) (out out)) selected))
-    (_ (panic "usage: tests/run.scm ROOT [NAME ...]"))))
+    (_ (panic "usage: tests/run.scm ROOT [NAME ...]")))
+  (Ok (unit)))

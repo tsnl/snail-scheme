@@ -9,6 +9,5 @@
   (define (show (value Presented)) (→ String)
     "presentation"))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write out (new Presented))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (write out (new Presented)))

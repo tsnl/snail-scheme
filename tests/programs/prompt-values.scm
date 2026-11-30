@@ -47,25 +47,33 @@
 ;; A prompt carries whatever its type says: records out, strings back.
 (define naming (→ (Prompt Point String)) (make-prompt))
 
-(define (main (out Output-Port)) (→ Unit)
-  (write-line out (show (● (answered point) y)))
-  (write-line out (show (match (answered shape) ((Dot) 0) ((Box width) width))))
-  (write-line out (answered text))
-  (write-line out (show ((answered adder) 2)))
-  (write-line out (show (answered ratio)))
-  (write-line out (show (answered flag)))
-  (write-line out (answered (lambda () (two-reads (Some 3) (lambda (n sum) (show (+ n sum)))))))
-  (write-line out (answered (lambda ()
-                              (two-reads (Some "kept")
-                                         (lambda (s sum) (string-append s " " (show sum)))))))
-  ;; A handler that does not resume answers for the whole body.
-  (write-line out
-              (show (with-prompt asking (lambda () (● (point) x)) (lambda (n resume) (* n 1000)))))
-  (write-line out
-              (with-prompt naming
-                           (lambda ()
-                             (string-append "named "
-                                            (suspend naming (new Point (x 3) (y 4)))))
-                           (lambda (point resume)
-                             (resume (string-append (show (● point x)) "," (show (● point y)))))))
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (write-line out (show (● (answered point) y))))
+                (_ (write-line out (show (match (answered shape) ((Dot) 0) ((Box width) width)))))
+                (_ (write-line out (answered text)))
+                (_ (write-line out (show ((answered adder) 2))))
+                (_ (write-line out (show (answered ratio))))
+                (_ (write-line out (show (answered flag))))
+                (_ (write-line out
+                               (answered (lambda ()
+                                           (two-reads (Some 3)
+                                                      (lambda (n sum) (show (+ n sum))))))))
+                (_ (write-line out (answered (lambda ()
+                                               (two-reads (Some "kept")
+                                                          (lambda (s sum)
+                                                            (string-append s " " (show sum))))))))
+                ;; A handler that does not resume answers for the whole body.
+                (_ (write-line out
+                               (show (with-prompt asking
+                                                  (lambda () (● (point) x))
+                                                  (lambda (n resume) (* n 1000)))))))
+    (write-line out
+                (with-prompt naming
+                             (lambda ()
+                               (string-append "named "
+                                              (suspend naming
+                                                       (new Point (x 3) (y 4)))))
+                             (lambda (point resume)
+                               (resume (string-append (show (● point x))
+                                                      ","
+                                                      (show (● point y)))))))))

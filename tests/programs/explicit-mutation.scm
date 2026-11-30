@@ -10,11 +10,11 @@
   (fold-left + 0 items))
 
 ;; Other effects still need declaring.
-(define (noisy-sum (out Output-Port) (items (List I64))) (→ I64)
+(define (noisy-sum (out Standard-Output) (items (List I64))) (→ I64)
   (let ((total (new Total (value 0))))
     (for-each
      (lambda (item)
-       (write-line out (show item))
+       (ok-or-panic (write-line out (show item)))
        (set! (● total value) (+ (● total value) item)))
      items)
     (● total value)))
@@ -25,15 +25,13 @@
     ((Cons cell _) (Some cell))
     ((Nil) (None))))
 
-(define (main (out Output-Port)) (→ Unit)
-
-  (display out (sum (list 1 2 3 4)))
-  (newline out)
-  (display out (noisy-sum out (list 5 6)))
-  (newline out)
-  (display out
-           (match (first-total (list (new Total (value 7))))
-             ((Some cell) (● cell value))
-             ((None) 0)))
-  (newline out)
-  (unit))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (display out (sum (list 1 2 3 4))))
+                (_ (newline out))
+                (_ (display out (noisy-sum out (list 5 6))))
+                (_ (newline out))
+                (_ (display out
+                            (match (first-total (list (new Total (value 7))))
+                              ((Some cell) (● cell value))
+                              ((None) 0)))))
+    (newline out)))
