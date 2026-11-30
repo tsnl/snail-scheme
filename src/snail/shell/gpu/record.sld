@@ -34,6 +34,7 @@
                                   (format (Bgra8-Unorm))
                                   (features (Nil))
                                   (storage-binding-size 134217728))))
+                             (storage-binding-size (lambda () 134217728))
                              (create-buffer
                               (lambda (descriptor)
                                 (unsafe-gpu-handle
