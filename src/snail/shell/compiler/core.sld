@@ -29,7 +29,6 @@
    substitute
    substitute-constraint
    label-union
-   label-difference
    builtin-types
    core-keywords
    Evidence
@@ -352,9 +351,6 @@
 
     (define (label-union (a (List String)) (b (List String))) (→ (List String))
       (fold-left (lambda (labels label) (label-insert label labels)) a b))
-
-    (define (label-difference (a (List String)) (b (List String))) (→ (List String))
-      (filter (lambda (label) (not (member? label b))) a))
 
     ;; ---- Substitution ----
 

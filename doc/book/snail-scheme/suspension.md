@@ -253,10 +253,10 @@ and what a call of any other function value may, and tests for a
 suspension only after the calls that may have one
 ([the compiler tour](compilers.md#suspension-and-frames)). So a function
 that is handed one that suspends suspends at that call and no other. A
-prompt held by a top-level value is known by name, so a `with-prompt` of
-it is known to catch its suspensions, and code that only stops, as the
-compiler's passes do, pays for no frames. Code that never suspends is
-compiled as if suspension did not exist.
+prompt is known by its type alone: nothing resumes a suspension to one
+whose answer is `Never`, so code that only stops, as the compiler's passes
+do, pays for no frames. A program that never suspends is compiled as if
+suspension did not exist.
 
 Suspension is this translation, ordinary calls and explicit frames, and
 not stack switching, so any WasmGC engine runs it and both hosts agree.
