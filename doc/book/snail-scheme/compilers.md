@@ -227,6 +227,18 @@ a call changes a managed parameter. Record construction and list traversal
 were faster with that transfer in the WasmGC benchmarks. Tail calls to
 other functions use `return_call`, and indirect tail calls use `return_call_ref`.
 
+A named loop can carry a freshly allocated record or array through its
+iterations. Before emitting the loop, `reuse.sld` checks that its sole
+entry supplies the allocation, each recursive call is in tail position,
+and all intermediate uses of the accumulator are reads. Passing the
+accumulator to another function, capturing it, or crossing a suspended
+frame leaves its updates persistent. When the proof succeeds, the backend
+emits stores for a same-layout record replacement or a flat `array-set`
+and carries the allocation around the loop. The new fields are evaluated
+before the first store, so swapping two fields reads both old values.
+A later argument that uses the old version also keeps the update persistent.
+The GC needs no reference count or uniqueness test.
+
 A pure replacement creates a shallow copy of the record with one field
 replaced. A mutable update writes the field in place, after both its receiver
 and its value have run. Array copies support overlapping ranges. A String

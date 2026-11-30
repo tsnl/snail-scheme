@@ -1,0 +1,55 @@
+(import
+ (snail core base)
+ (snail core io))
+
+(record Coordinates
+  ((x I64)
+   (y I64)))
+
+;; Both fields must read the old coordinates before either store.
+(define (swapped) (→ Coordinates)
+  (let loop ((i 0) (p (Coordinates 7 19)))
+    (if (= i 3) p (loop (+ i 1) (Coordinates (● p y) (● p x))))))
+
+;; The initial array belongs to the caller.
+(define (shared (a (Array I64))) (→ I64)
+  (let loop ((i 0) (v a))
+    (if (= i 4) (array-ref v 0) (loop (+ i 1) (array-set v 0 i)))))
+
+;; The last argument reads the previous iteration's array.
+(define (later-operand) (→ I64)
+  (let loop ((i 1) (v (make-array 1 0)) (sum 0))
+    (if (= i 5) sum (loop (+ i 1) (array-set v 0 i) (+ sum (array-ref v 0))))))
+
+;; The callback returns a previous version after the loop has updated it.
+(define (saved-version) (→ I64)
+  (let loop ((i 0) (v (make-array 1 17)) (saved (lambda () -1)))
+    (if (= i 4) (saved)
+        (loop (+ i 1) (array-set v 0 (+ i 20))
+              (if (= i 0) (lambda () (array-ref v 0)) saved)))))
+
+(define handing-off (→ (Prompt (Array I64) Unit)) (make-prompt))
+
+;; The handler keeps a version while the loop runs to completion on resume.
+(define (suspended-version) (→ I64)
+  (with-prompt handing-off
+               (lambda ()
+                 (let loop ((i 0) (v (make-array 1 31)))
+                   (if (= i 3) (array-ref v 0)
+                       (begin
+                         (when (= i 0) (suspend handing-off v))
+                         (loop (+ i 1) (array-set v 0 i))))))
+               (lambda (previous resume) (+ (resume (unit)) (array-ref previous 0)))))
+
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+  (let* ((p (swapped)) (a (make-array 1 42)) (n (shared a)))
+    (write-line out (string-join
+                     (map repr
+                          (list (● p x)
+                                (● p y)
+                                n
+                                (array-ref a 0)
+                                (later-operand)
+                                (saved-version)
+                                (suspended-version)))
+                     " "))))

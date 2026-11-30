@@ -19,6 +19,7 @@
    (snail core table)
    (snail shell compiler read)
    (snail shell compiler core)
+   (snail shell compiler reuse)
    (only (snail shell compiler prepare)
          Prepared
          Declarations))
@@ -851,7 +852,9 @@
     (define (emit-let (fn Fn) (name String) (value Expr) (body Expr) (tail? Bool))
       (→ (List Wat))
       (let* ((code (if (and (lambda-expr? value) (member? name (expr-references value)))
-                       (closure fn value (Some name))
+                       (closure fn
+                                (reuse-loop (program-of (● fn module)) name value body)
+                                (Some name))
                        (emit-let-value fn value)))
              (local (declare-local! fn name (fn-rep fn (● value type)))))
         (Cons (wat "local.set" (id local) code)
