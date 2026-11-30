@@ -17,7 +17,7 @@
           (step-walk! w (reference-pose clip p) speed ground)
           (loop (+ tick 1) p)))))
 
-(define (main (out OutputPort) (resources Resources)) (→ Unit)
+(define (main (out Output-Port) (resources Resources)) (→ Unit)
   (let* ((clip (read-stride resources)) (pose (reference-pose clip 0.0))
          (wrap (reference-pose clip 1.0))
          (half (reference-pose clip (/ 0.5 (i64->f64 (● clip frames)))))

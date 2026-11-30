@@ -116,7 +116,7 @@
       (push-stride! 15.0 0.0 0.0)
       (steer w c phase 0.0 0.85 90)
       (check (> (stride-state 2) 2.0) "randomized walker follows its joystick through a push"))))
-(define (main (r Resources) (out OutputPort)) (→ Unit)
+(define (main (r Resources) (out Output-Port)) (→ Unit)
   (let* ((corpus (motion-corpus r)) (c (array-ref (● corpus cycles) (● corpus training)))
          (w (generalist-gains r)))
     (check (and (= (● corpus training) 20) (= (array-length (● corpus cycles)) 24)) "corpus split")

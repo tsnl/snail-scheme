@@ -66,7 +66,7 @@
           (let ((x (if (and (>= tick 90) (< tick 150)) 0.7 0.0))
                 (z (cond ((< tick 90) 1.0) ((< tick 150) 0.5) (else 0.0))))
             (let ((next (move! w c phase x z))) (measure! s c next) (loop (+ tick 1) next)))))))
-(define (main (r Resources) (out OutputPort)) (→ Unit)
+(define (main (r Resources) (out Output-Port)) (→ Unit)
   (let ((terrain (walking-ground r))
         (corpus (motion-corpus r))
         (base (generalist-gains r))

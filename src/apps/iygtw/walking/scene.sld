@@ -1,7 +1,8 @@
 (define-library (apps iygtw walking scene)
-  (export WalkingView walking-view activate-view! draw-walker! orbit! zoom! view-yaw reset-view!)
+  (export Walking-View walking-view activate-view! draw-walker! orbit! zoom! view-yaw reset-view!)
   (import
    (snail core base)
+   (only (snail core io) Output-Port)
    (snail shell math)
    (snail shell resource)
    (only (snail shell gpu) Gpu)
@@ -16,12 +17,10 @@
    (snail shell graphics gltf animation)
    (only (snail shell graphics animation) Rig skin-palette v4)
    (prefix (snail shell graphics renderer) api:)
-   (snail shell graphics compositor)
-   (only (snail shell graphics forward scene) pack-skin)
-   (only (snail shell graphics forward environment) daylight)
+   (only (snail shell graphics forward scene) pack-skin identity-bone)
+   (only (snail shell graphics forward environment) daylight daylight-bytes)
    (only (snail shell graphics passes) Photographic)
-   (only (snail shell graphics scene) scene-frame)
-   (only (snail shell graphics raster) camera-3d PinholeRange))
+   (only (snail shell graphics raster) camera-3d Pinhole-Range))
   (begin
 
     ;; ---- Graybox geometry in the collision frame ----
@@ -73,31 +72,51 @@
                      (material material)
                      (low (list -13.0 -12.0 -13.0))
                      (high (list 13.0 12.0 13.0))))))
-    (define (course-geometry (r api:Renderer) (heights (Array F64))) (→ api:GeometryHandle)
-      (define (squares (color I64)) (→ (List V3))
-        (concatenate (map (lambda (i) (tile heights i))
-                          (filter
-                           (lambda (i) (= color (modulo (+ (modulo i 24) (quotient i 24)) 2)))
-                           (iota 576)))))
-      (let* ((a (squares 0)) (b (squares 1)) (c (survey-posts heights))
-             (n (length a)) (vertices (append a (append b c))))
-        (api:create-static-geometry! r (list (range 0 n 0) (range n (length b) 1)
-                                             (range (+ n (length b)) (length c) 2))
-                                     (pack (ann (shape) (Shape Vec4f))
-                                           (map (lambda (p) (column p 1.0)) vertices)))))
+    (define (course-geometry (r api:Renderer) (palette (api:Handle api:Palette-Resource))
+                             (id I64) (heights (Array F64))) (→ String)
+                             (define (squares (color I64)) (→ (List V3))
+                               (concatenate (map (lambda (i) (tile heights i))
+                                                 (filter
+                                                  (lambda (i)
+                                                    (= color
+                                                       (modulo (+ (modulo i 24) (quotient i 24))
+                                                               2)))
+                                                  (iota 576)))))
+                             (let* ((a (squares 0)) (b (squares 1)) (c (survey-posts heights))
+                                    (n (length a)) (vertices (append a (append b c)))
+                                    (bytes (pack (ann (shape) (Shape Vec4f))
+                                                 (map (lambda (p) (column p 1.0)) vertices)))
+                                    (geometry (new Gltf
+                                                (buffers (list (new Buffer
+                                                                 (source (Data-Source bytes))
+                                                                 (start 0)
+                                                                 (length (array-length bytes)))))
+                                                (size (array-length bytes))
+                                                (images (Nil))
+                                                (materials (Nil))
+                                                (placed (list (range 0 n 0) (range n (length b) 1)
+                                                              (range (+ n (length b))
+                                                                     (length c)
+                                                                     2))))))
+                               (api:handle-name (api:create-mesh! r
+                                                                  (string-append "course-"
+                                                                                 (show id))
+                                                                  geometry
+                                                                  embedded
+                                                                  palette (None)))))
 
     ;; ---- Marker frames and vertex skinning ----
 
     (record Skin
-      ((model api:ModelHandle)
+      ((model String)
        (rig Rig)))
-    (define (skin (r api:Renderer) (bytes Bytes)) (→ Skin)
-      (define (embedded (paths (List String))) (→ (List Bytes))
-        (unless (null? paths) (panic "walking mesh must be self-contained")) (Nil))
-      (let* ((asset (read-rigged-gltf bytes "./" embedded))
-             (handle (api:create-model! r (● asset model) embedded (None)
-                                        (Some (pack-skin (list (● asset binding)))) (Nil) 0)))
-        (new Skin (model handle) (rig (● asset rig)))))
+    (define (embedded (paths (List String))) (→ (List Bytes))
+      (unless (null? paths) (panic "walking mesh must be self-contained")) (Nil))
+    (define (skin (r api:Renderer) (palette (api:Handle api:Palette-Resource))
+                  (name String) (asset Rigged)) (→ Skin)
+                  (let ((handle (api:create-mesh! r name (● asset model) embedded palette
+                                                  (Some (pack-skin (list (● asset binding)))))))
+                    (new Skin (model (api:handle-name handle)) (rig (● asset rig)))))
     ;; The bind and posed longitudinal columns both carry the full segment length.
     ;; Their ratio stretches the skin along the bone. Transverse axes keep their own scales.
     (define (bone-frame (a V3) (b V3) (side V3) (breadth F64)) (→ Mat4x4f)
@@ -124,12 +143,11 @@
 
     ;; ---- Third-person presentation ----
 
-    (record WalkingView
+    (record Walking-View
       ((gpu Gpu)
        (renderer api:Renderer)
-       (compositor Compositor)
        (skins (Array Skin))
-       (courses (Array api:GeometryHandle))
+       (courses (Array String))
        (body I64)
        (course I64)
        (chase (Option Chase))
@@ -137,41 +155,46 @@
        (pitch F64)
        (boom F64)))
     (define (walking-view (gpu Gpu)
-                          (config api:RendererConfig)
+                          (recording (Option Output-Port))
                           (resources Resources)
                           (ground Terrain))
-      (→ WalkingView)
-      (let* ((r (api:make-renderer gpu config))
-             (skins (list->array (list (skin r (read-resource resources (link-file "male.glb")))
-                                       (skin r
-                                             (read-resource resources (link-file "female.glb"))))))
-             (courses
-              (list->array (map (lambda (route) (course-geometry r (patch-heights ground route)))
-                                (list lantern-row mill-bridge high-meadow)))))
-        (api:set-sky! r (daylight gpu 0) (Photographic))
-        (new WalkingView
-          (gpu gpu)
-          (renderer r)
-          (compositor (make-compositor gpu (● ((● gpu request-device)) format)))
-          (skins skins) (courses courses) (body -1) (course -1) (chase (None))
+      (→ Walking-View)
+      (let* ((r (api:make-renderer gpu recording))
+             (male
+              (read-rigged-gltf (read-resource resources (link-file "male.glb")) "./" embedded))
+             (female
+              (read-rigged-gltf (read-resource resources (link-file "female.glb")) "./" embedded))
+             ;; The exported bodies and graybox use one authored material table.
+             (palette (api:create-gltf-palette! r (● male model) embedded (None)))
+             (skins
+              (list->array (list (skin r palette "male" male) (skin r palette "female" female))))
+             (routes (list lantern-row mill-bridge high-meadow))
+             (courses (array-generate (length routes)
+                                      (lambda (i)
+                                        (course-geometry r
+                                                         palette
+                                                         i
+                                                         (patch-heights ground
+                                                                        (list-ref routes i)))))))
+        (api:create-sky! r "morning" (daylight-bytes 0))
+        (api:create-directional-light! r "sun" (Some 1024))
+        (new Walking-View
+          (gpu gpu) (renderer r)
+          (skins skins) (courses courses) (body 0) (course 0) (chase (None))
           (yaw -0.6435011087932844) (pitch 0.20) (boom 3.5))))
-    (define (activate-view! (v WalkingView) (body I64) (course I64)) (→ Unit)
-      (unless (and (= body (● v body)) (= course (● v course)))
-        (let ((model (● (array-ref (● v skins) body) model)))
-          (api:use-model! (● v renderer) model)
-          (api:select-static-geometry! (● v renderer) model (list (array-ref (● v courses) course)))
-          (set! (● v body) body) (set! (● v course) course))))
-    (define (view-yaw (v WalkingView)) (→ F64) (● v yaw))
-    (define (reset-view! (v WalkingView)) (→ Unit) (set! (● v chase) (None)))
-    (define (orbit! (v WalkingView) (dx I32) (dy I32)) (→ Unit)
+    (define (activate-view! (v Walking-View) (body I64) (course I64)) (→ Unit)
+      (set! (● v body) body) (set! (● v course) course))
+    (define (view-yaw (v Walking-View)) (→ F64) (● v yaw))
+    (define (reset-view! (v Walking-View)) (→ Unit) (set! (● v chase) (None)))
+    (define (orbit! (v Walking-View) (dx I32) (dy I32)) (→ Unit)
       (set! (● v yaw) (+ (● v yaw) (* 0.005 (i32->f64 dx))))
       (set! (● v pitch) (min 1.0 (max 0.02 (+ (● v pitch) (* 0.004 (i32->f64 dy)))))))
-    (define (zoom! (v WalkingView) (pixels I32)) (→ Unit)
+    (define (zoom! (v Walking-View) (pixels I32)) (→ Unit)
       (set! (● v boom) (min 7.0 (max 2.2 (+ (● v boom) (* 0.006 (i32->f64 pixels)))))))
     (define (point (p V3))
       (→ Vec3f)
       (new Vec3f (x (f64->f32 (● p x))) (y (f64->f32 (● p y))) (z (f64->f32 (● p z)))))
-    (define (draw-walker! (v WalkingView) (p (Array V3)) (breadth F64) (dt F64)) (→ Unit)
+    (define (draw-walker! (v Walking-View) (p (Array V3)) (breadth F64) (dt F64)) (→ Unit)
       (let* ((skin (array-ref (● v skins) (● v body)))
              (c (follow (● v chase) (array-ref p 0) (● v yaw) dt (● v boom)))
              (at (● c focus)) (d (* (● v boom) (cos (● v pitch))))
@@ -180,13 +203,22 @@
              (image ((● (● v gpu) current-texture))) (w (● image width)) (h (● image height))
              (safe-eye
               (v3 (● eye x) (max (● eye y) (+ 0.3 (stride-height (● eye x) (● eye z)))) (● eye z)))
-             (camera (camera-3d (point safe-eye) (point at) (PinholeRange 0.82 0.08 100.0)
-                                (/ (i32->f64 w) (i32->f64 (max 1 h))) 1.0)))
+             (camera (camera-3d (point safe-eye) (point at) (Pinhole-Range 0.82 0.08 100.0)
+                                (/ (i32->f64 w) (i32->f64 (max 1 h)))))
+             (course (new api:Draw (mesh (array-ref (● v courses) (● v course)))
+                          (bones (list identity-bone)) (frames (list 0))))
+             (body (new api:Draw (mesh (● skin model))
+                        (bones (Cons identity-bone (skin-palette (● skin rig) (frames p breadth))))
+                        (frames (list 0))))
+             (sun (daylight 0))
+             (frame
+              (api:renderer-frame camera w h 1 1.05 (Photographic) "morning" (list course body))))
         (set! (● v chase) (Some c))
-        (api:pose-model! (● v renderer)
-                         (● skin model)
-                         (skin-palette (● skin rig) (frames p breadth)))
         (api:present-render! (● v renderer)
-                             (scene-frame camera w h 1 1.05)
-                             (● v compositor)
+                             (api:Renderer-Frame-shining-set frame
+                                                             (list (new api:Shining
+                                                                     (light "sun")
+                                                                     (direction (● sun direction))
+                                                                     (irradiance (● sun color))
+                                                                     (disc (● sun disc)))))
                              image)))))

@@ -73,24 +73,24 @@
     ;; with a centred stick. A moving character turns its torso toward travel.
     (define (move! (g (Array F64)) (c Cycle) (phase F64) (stick-x F64) (stick-z F64)) (→ F64)
       (steer! (None) g c phase stick-x stick-z))
-    (record HorizontalAction
+    (record Horizontal-Action
       ((foot-x F64)
        (foot-z F64)
        (accel-x F64)
        (accel-z F64)))
     (define (horizontal-action! (policy (Option Steering)) (g (Array F64)) (c Cycle) (phase F64)
                                 (dx F64) (dz F64) (sy F64) (cy F64))
-      (→ HorizontalAction)
+      (→ Horizontal-Action)
       (match policy
         ((Some model)
          (let ((a (steering-action! model c phase dx dz)))
            (define (x (i I64)) (→ F64) (+ (* cy (array-ref a i)) (* sy (array-ref a (+ i 1)))))
            (define (z (i I64)) (→ F64) (- (* cy (array-ref a (+ i 1))) (* sy (array-ref a i))))
-           (new HorizontalAction (foot-x (* 0.90 (x 0))) (foot-z (* 0.90 (z 0)))
+           (new Horizontal-Action (foot-x (* 0.90 (x 0))) (foot-z (* 0.90 (z 0)))
                 (accel-x (* 16.0 (x 2))) (accel-z (* 16.0 (z 2))))))
         ((None)
          (let ((vx (stride-state 3)) (vz (stride-state 5)))
-           (new HorizontalAction (foot-x (* (array-ref g 3) (- vx dx)))
+           (new Horizontal-Action (foot-x (* (array-ref g 3) (- vx dx)))
                 (foot-z (* (array-ref g 3) (- vz dz))) (accel-x (* (array-ref g 0) (- dx vx)))
                 (accel-z (* (array-ref g 0) (- dz vz))))))))
     (define (steer! (policy (Option Steering)) (g (Array F64)) (c Cycle) (phase F64)

@@ -6,14 +6,14 @@
  (only (snail shell dom page) fired-event)
  (only (snail shell app)
        next-event
-       FrameEvent
-       InputEvent
-       HudEvent
+       Frame-Event
+       Input-Event
+       Hud-Event
        Hidden
-       KeyDown
-       KeyUp
-       StickMove
-       PointerDelta
+       Key-Down
+       Key-Up
+       Stick-Move
+       Pointer-Delta
        Wheel)
  (only (snail shell page) Events)
  (snail shell game rigid-body)
@@ -27,7 +27,7 @@
  (apps iygtw walking scene)
  (only (snail shell gpu) Gpu)
  (only (snail shell fetch) Fetch)
- (only (snail shell files) FilePicker)
+ (only (snail shell files) File-Picker)
  (snail shell graphics renderer page))
 
 ;; ---- Studio controls ----
@@ -45,14 +45,14 @@
   (let ((m (element d parent "div" "meter"))) (label d m "dt" "" s) (label d m "dd" "" "—")))
 (define (num (v F64)) (→ String) (f64->string (/ (round (* 1000.0 v)) 1000.0)))
 (define (readout (v F64)) (→ String) (f64->string (/ (round (* 100.0 v)) 100.0)))
-(record BodyEditor
+(record Body-Editor
   ((sliders (Array Node))
    (outputs (Array Node))
    (input I32)
    (apply I32)
    (randomize I32)
    (standard I32)))
-(define (body-editor (d Dom) (root Node)) (→ BodyEditor)
+(define (body-editor (d Dom) (root Node)) (→ Body-Editor)
   (let* ((panel (element d root "details" "body-editor"))
          (title (label d panel "summary" "" "Body proportions"))
          (fields (element d panel "div" "body-fields")))
@@ -68,29 +68,29 @@
     (define (event (n Node) (kind String)) (→ I32) (● ((● d listen) n kind (Nil) (Allow)) id))
     (let* ((pairs (map field (list "Thigh" "Shin" "Torso" "Breadth" "Arms")))
            (buttons (element d panel "div" "body-buttons")))
-      (new BodyEditor (sliders (list->array (map (lambda (p) (● p first)) pairs)))
+      (new Body-Editor (sliders (list->array (map (lambda (p) (● p first)) pairs)))
            (outputs (list->array (map (lambda (p) (● p second)) pairs)))
            (input (event fields "input"))
            (apply (event (label d buttons "button" "apply-body" "Apply") "click"))
            (randomize (event (label d buttons "button" "random-body" "Randomize") "click"))
            (standard
             (event (label d buttons "button" "standard-body" "Restore standard") "click"))))))
-(define (show-ratios! (d Dom) (editor BodyEditor)) (→ Unit)
+(define (show-ratios! (d Dom) (editor Body-Editor)) (→ Unit)
   (for-each (lambda (i)
               (let ((v ((● d number-property) (array-ref (● editor sliders) i) "valueAsNumber")))
                 ((● d set-text)
                  (array-ref (● editor outputs) i)
                  (string-append (show (f64->i64 v)) "%"))))
             (iota 5)))
-(define (set-ratios! (d Dom) (editor BodyEditor) (b Proportions)) (→ Unit)
+(define (set-ratios! (d Dom) (editor Body-Editor) (b Proportions)) (→ Unit)
   (for-each (lambda (i) ((● d set-number-property) (array-ref (● editor sliders) i)
                          "valueAsNumber" (round (* 100.0 (body-ratio b i))))) (iota 5))
   (show-ratios! d editor))
-(define (read-ratios (d Dom) (editor BodyEditor)) (→ Proportions)
+(define (read-ratios (d Dom) (editor Body-Editor)) (→ Proportions)
   (define (ratio (i I64)) (→ F64)
     (/ ((● d number-property) (array-ref (● editor sliders) i) "valueAsNumber") 100.0))
   (make-body (ratio 0) (ratio 1) (ratio 2) (ratio 3) (ratio 4)))
-(record StudioEvents
+(record Studio-Events
   ((push I32)
    (restart I32)
    (press I32)
@@ -102,7 +102,7 @@
 (record Studio
   ((route Node)
    (gait Node)
-   (body BodyEditor)
+   (body Body-Editor)
    (stage Node)
    (model Node)
    (stick Node)
@@ -111,7 +111,7 @@
    (position Node)
    (balance Node)
    (demo Node)
-   (events StudioEvents)))
+   (events Studio-Events)))
 (define (studio (d Dom)) (→ Studio)
   (let* ((root ((● d document-root))) (bar (element d root "div" "toolbar"))
          (r (choice d bar "Terrain" (list "Lantern Row" "Mill Bridge" "High Meadow")))
@@ -138,7 +138,7 @@
       (knob knob)
       (speed (metric d meters "Speed")) (position (metric d meters "Position · X / Z"))
       (balance (metric d meters "Balance")) (demo demo)
-      (events (new StudioEvents
+      (events (new Studio-Events
                 (push (on push "click" (Nil))) (restart (on reset "click" (Nil)))
                 (press (on pad "pointerdown" (list (Pointer))))
                 (move (on window "pointermove" (list (Pointer))))
@@ -170,7 +170,7 @@
          (z (- 1.0 (/ (* 2.0 (- (● e y) (● m top))) (● m height)))))
     (stick! c x z)))
 
-(define (draw! (d Dom) (u Studio) (s Controls) (v3d WalkingView) (c Cycle) (phase F64) (dt F64))
+(define (draw! (d Dom) (u Studio) (s Controls) (v3d Walking-View) (c Cycle) (phase F64) (dt F64))
   (→ Unit)
   (let* ((x (stride-state 0)) (z (stride-state 2))
          (v (sqrt (+ (* (stride-state 3) (stride-state 3)) (* (stride-state 5) (stride-state 5)))))
@@ -211,10 +211,10 @@
               (resources Resources)
               (gpu Gpu)
               (fetch Fetch)
-              (picker FilePicker))
+              (picker File-Picker))
   (→ Unit)
   (let* ((u (studio d)) (terrain (walking-ground resources)) (corpus (motion-corpus resources))
-         (view (walking-view gpu (page-renderer-config fetch picker) resources terrain))
+         (view (walking-view gpu (page-recording fetch picker) resources terrain))
          (base (generalist-gains resources)) (weights (saved-joystick-weights resources))
          (response (saved-response resources))
          (editor (● u body))
@@ -233,7 +233,7 @@
         (set! (● s pushed) 0) (draw! d u s view c 0.0 0.0) ((● events report-ready))
         (let loop ((p 0.0) (tick 0) (carry 0))
           (match (next-event events)
-            ((FrameEvent ms)
+            ((Frame-Event ms)
              (if (or (not (= slot (selected (● u route)))) (not (= gait (selected (● u gait)))))
                  (restart (selected (● u route)) (selected (● u gait)) b seed)
                  (let step ((q p) (t tick) (debt (+ carry (* 30 (min 100 (i32->i64 ms))))))
@@ -244,15 +244,15 @@
                            (draw! d u s view c q (/ (i64->f64 (- t tick)) 30.0)))
                          (loop q t debt))
                        (step (driver! s c w policy q t (view-yaw view)) (+ t 1) (- debt 1000))))))
-            ((InputEvent input)
-             (match input ((KeyDown k shift) (key! s k #t)) ((KeyUp k) (key! s k #f))
-                    ((PointerDelta dx dy) (orbit! view dx dy)) ((Wheel pixels) (zoom! view pixels))
-                    ((StickMove x z)
+            ((Input-Event input)
+             (match input ((Key-Down k shift) (key! s k #t)) ((Key-Up k) (key! s k #f))
+                    ((Pointer-Delta dx dy) (orbit! view dx dy)) ((Wheel pixels) (zoom! view pixels))
+                    ((Stick-Move x z)
                      (stick! s
                              (/ (i64->f64 (i32->i64 x)) 1000.0)
                              (/ (i64->f64 (i32->i64 z)) 1000.0)))
                     (_ (unit))) (loop p tick carry))
-            ((HudEvent id)
+            ((Hud-Event id)
              (let ((ids (● u events)))
                (cond ((= id (● ids restart)) (restart slot gait b seed))
                      ((= id (● editor apply)) (restart slot gait (read-ratios d editor) seed))

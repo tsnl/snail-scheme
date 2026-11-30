@@ -9,7 +9,7 @@
  (snail shell game rigid-body)
  (snail shell game stride)
  (apps iygtw walking body)
- (only (apps iygtw walking network) TiltHistory tilt-history tilt-rates! dense-tanh
+ (only (apps iygtw walking network) Tilt-History tilt-history tilt-rates! dense-tanh
        Steering steering joystick-population joystick-weights)
  (apps iygtw walking control)
  (apps iygtw walking corpus)
@@ -70,7 +70,7 @@
           (else (set! (● e physical) (max (● e physical) d))))))
 (define (coordinates (v V3)) (→ (List String))
   (map f64->string (list (● v x) (● v y) (● v z))))
-(define (draw-point (out OutputPort) (tick I64) (j I64) (wanted V3) (actual V3) (contacts String))
+(define (draw-point (out Output-Port) (tick I64) (j I64) (wanted V3) (actual V3) (contacts String))
   (→ Unit)
   (write-line out (string-append (string-join (append (list (show tick) (show j))
                                                       (append (coordinates wanted)
@@ -78,7 +78,7 @@
                                               "\t")
                                  contacts)))
 
-(define (measure! (out OutputPort) (e Errors) (clip Cycle) (pose F64) (target Cycle)
+(define (measure! (out Output-Port) (e Errors) (clip Cycle) (pose F64) (target Cycle)
                   (at F64) (origin V3) (frame I64) (trace Bool) (contacts String) (archived Bool))
   (→ Unit)
   (let* ((points (compared-points clip pose archived))
@@ -96,11 +96,12 @@
 ;; Each contact label locks the sole to the ground through Rapier's existing
 ;; support model. After liftoff ease into the moving reference ankle over
 ;; three reference samples; only the swing limb follows a kinematic target.
-(enum Controller (Joystick) (RecordedContacts) (KeepSupport) (Residual ((weights (Array F64))))
+(enum Controller (Joystick) (Recorded-Contacts) (Keep-Support) (Residual ((weights (Array F64))))
       (Playable ((weights (Array F64)))))
 (define (controller (name String)) (→ Controller)
-  (cond ((string=? name "joystick") (Joystick)) ((string=? name "reference") (RecordedContacts))
-        ((string=? name "keep-support") (KeepSupport)) (else (panic "unknown walking controller"))))
+  (cond ((string=? name "joystick") (Joystick)) ((string=? name "reference") (Recorded-Contacts))
+        ((string=? name "keep-support") (Keep-Support))
+        (else (panic "unknown walking controller"))))
 
 (define weights-per-network (→ I64) 122)
 (define (residuals (data Bytes) (batch Bool)) (→ (List Controller))
@@ -119,7 +120,7 @@
 (define (bounded (v F64)) (→ F64) (max -2.0 (min 2.0 v)))
 ;; The last two control ticks estimate the horizontal tilt rates. The foot
 ;; separation and contact flags come from the current reference frame.
-(define (observations! (h TiltHistory) (c Cycle) (p F64) (labels Bytes) (off I64)
+(define (observations! (h Tilt-History) (c Cycle) (p F64) (labels Bytes) (off I64)
                        (speed F64) (x F64) (z F64))
   (→ (Array F64))
   (let* ((ux (stride-state 6)) (uz (stride-state 8)) (rates (tilt-rates! h))
@@ -158,7 +159,7 @@
     (reference-foot! c p 0 (if (= keep 0) 0 right) delta)
     (reference-foot! c p 1 (if (= keep 1) 0 left) delta)))
 (define (reference-step! (w (Array F64)) (c Cycle) (p F64) (labels Bytes) (offset I64)
-                         (mode Controller) (history TiltHistory) (velocity F64) (x F64) (z F64))
+                         (mode Controller) (history Tilt-History) (velocity F64) (x F64) (z F64))
   (→ Unit)
   (define (gain (i I64)) (→ F64) (array-ref w i))
   (let* ((kp (* 0.25 (* (gain 0) (gain 0))))
@@ -169,7 +170,7 @@
                    ((Residual net)
                     (landing-offset net (observations! history c p labels offset velocity x z)))
                    (_ (v3 0.0 0.0 0.0)))))
-      (reference-feet! c p labels offset (match mode ((RecordedContacts) #f) (_ #t)) delta))
+      (reference-feet! c p labels offset (match mode ((Recorded-Contacts) #f) (_ #t)) delta))
     (support-step! ax ay az (+ (* (gain 9) ax) (* (gain 11) (at-phase c p 3)))
                    (+ (* (gain 9) az) (* (gain 11) (at-phase c p 5))) 0.0 (gain 7) (gain 8))))
 
@@ -184,7 +185,7 @@
     (if (or (= tick warmup) (not (upright?))) (new Pair (first tick) (second phase))
         (loop (+ tick 1) (steer! actor base c phase 0.0 (● c speed))))))
 
-(define (result (out OutputPort)
+(define (result (out Output-Port)
                 (c Cycle)
                 (e Errors)
                 (warm I64)
@@ -206,7 +207,7 @@
   (new Errors (peak 0.0) (later 0.0) (joint 0.0) (tick 0) (marker 0)
        (physical 0.0) (root 0.0) (relative 0.0) (squares 0.0)))
 
-(define (walk (out OutputPort)
+(define (walk (out Output-Port)
               (c Cycle)
               (tracks Tracks)
               (slot I64)
@@ -286,7 +287,7 @@
                 (observe! e j frame (v- (physical-point j lift) want) origin)))
             (list 17 18 19)))
 
-(define (fit-result (out OutputPort) (c Cycle) (e Errors) (warm I64) (frames I64) (misses I64))
+(define (fit-result (out Output-Port) (c Cycle) (e Errors) (warm I64) (frames I64) (misses I64))
   (→ Unit)
   (write-line out
               (string-join (list (show (● c take)) (show warm) (show frames) (if (upright?) "0" "1")
@@ -295,7 +296,7 @@
                                  (show misses))
                            "\t")))
 
-(define (playable-walk (out OutputPort) (c Cycle) (tracks Tracks) (slot I64) (base (Array F64))
+(define (playable-walk (out Output-Port) (c Cycle) (tracks Tracks) (slot I64) (base (Array F64))
                        (weights (Array F64)) (fit Bool) (trace Bool))
   (→ Unit)
   (let* ((labels (● tracks labels))
@@ -325,7 +326,7 @@
                           (if trace (contact-columns labels offset) "") (● tracks archived)))
             (loop (+ frame 1) q (+ misses (missed-contacts labels offset))))))))
 
-(define (main (args Arguments) (r Resources) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (args Arguments) (r Resources) (fs Fs) (out Output-Port)) (→ Unit)
   (define (read (file String)) (→ Corpus) (decode-corpus (read-bytes fs file)))
   (match (list-tail (command-line args) 1)
     ((Cons bank

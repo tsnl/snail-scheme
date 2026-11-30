@@ -23,7 +23,7 @@
    (second F64)
    (phase F64)))
 
-(record ResultOfWalk
+(record Result-Of-Walk
   ((score F64)
    (ticks I64)
    (distance F64)
@@ -31,7 +31,7 @@
    (speed-error F64)
    (joint-rms F64)))
 
-(define (rollout (clip Stride) (w (Array F64)) (trial Trial) (limit I64)) (→ ResultOfWalk)
+(define (rollout (clip Stride) (w (Array F64)) (trial Trial) (limit I64)) (→ Result-Of-Walk)
   (let ((g (● trial ground)))
     (reset-walk! g clip (● trial phase))
     (let loop ((tick 0)
@@ -45,7 +45,7 @@
             (end-biped!)
             ;; A fallen walker covers no more distance. Its remaining commanded
             ;; speed counts in MAE, and its remaining score is zero.
-            (new ResultOfWalk
+            (new Result-Of-Walk
               (score (/ score n))
               (ticks tick)
               (distance x)
@@ -118,7 +118,7 @@
                     (iota offspring))))
     (take (list-sort (lambda (a b) (> (● a score) (● b score))) (append parents kids)) survivors)))
 
-(define (train (out OutputPort) (clip Stride) (trials (List Trial)) (steps I64) (seed I64))
+(define (train (out Output-Port) (clip Stride) (trials (List Trial)) (steps I64) (seed I64))
   (→ (Array F64))
   (let* ((graph (population-graph))
          (flat
@@ -158,7 +158,7 @@
         (course-trial g foxglove-farm 1.20 0.80 0.52)
         (course-trial g high-meadow 0.90 1.10 0.28)))
 
-(define (report (out OutputPort) (clip Stride) (weights (Array F64)) (trial Trial)) (→ Unit)
+(define (report (out Output-Port) (clip Stride) (weights (Array F64)) (trial Trial)) (→ Unit)
   (let ((r (rollout clip weights trial 240)))
     (write-line out (string-join (list (● trial name) (f64->string (● trial first))
                                        (f64->string (● trial second))
@@ -173,7 +173,7 @@
 
 (define (integer (s String)) (→ I64)
   (match (string->i64 s) ((Some n) n) (_ (panic "expected an integer"))))
-(define (run (args (List String)) (clip Stride) (g Terrain) (fs Fs) (out OutputPort)) (→ Unit)
+(define (run (args (List String)) (clip Stride) (g Terrain) (fs Fs) (out Output-Port)) (→ Unit)
   (let ((w (match args
              ((Cons "train" (Cons steps (Cons seed (Cons path (Nil)))))
               (let ((n (integer steps)))
@@ -191,7 +191,7 @@
                                                   (first v) (second v) (phase 0.0))))
               (list 0.8 1.2))))
 
-(define (main (args Arguments) (resources Resources) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (args Arguments) (resources Resources) (fs Fs) (out Output-Port)) (→ Unit)
   (let ((g (walking-ground resources)))
     (match (list-tail (command-line args) 1)
       ((Cons "--reference" (Cons path rest))

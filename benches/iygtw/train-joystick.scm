@@ -78,17 +78,17 @@
   (let ((missing (i64->f64 (- horizon steps))))
     (* 0.5 (+ (/ (+ (● a loss-sum) (* 2.0 missing)) (i64->f64 horizon))
               (if standing (● a largest-loss) 2.0)))))
-(define (write-tick (out OutputPort) (tick I64) (x F64) (z F64) (m F64) (standing Bool)) (→ Unit)
+(define (write-tick (out Output-Port) (tick I64) (x F64) (z F64) (m F64) (standing Bool)) (→ Unit)
   (write-line out (string-join (list (show tick) (f64->string x) (f64->string z)
                                      (f64->string (stride-state 3)) (f64->string (stride-state 5))
                                      (f64->string m) (if standing "1" "0")) "\t")))
 (enum Trace
   (Silent)
-  (VelocityTrace ((port OutputPort)))
-  (PoseTrace ((port OutputPort) (archived Bool)))
-  (TerrainTrace ((port OutputPort)))
-  (ActionLabels ((port OutputPort))))
-(define (write-body (out OutputPort)
+  (Velocity-Trace ((port Output-Port)))
+  (Pose-Trace ((port Output-Port) (archived Bool)))
+  (Terrain-Trace ((port Output-Port)))
+  (Action-Labels ((port Output-Port))))
+(define (write-body (out Output-Port)
                     (c Cycle)
                     (phase F64)
                     (tick I64)
@@ -112,7 +112,7 @@
                                                                                        (● v z))))))
                                                "\t"))))
               (iota 17))))
-(define (labelled-steering (v (Array F64)) (g (Array F64)) (out OutputPort)) (→ Steering)
+(define (labelled-steering (v (Array F64)) (g (Array F64)) (out Output-Port)) (→ Steering)
   (observed-steering v (lambda (features active side fore)
                          (let ((step (array-ref g 3)) (drive (negate (array-ref g 0))))
                            (write-line out (string-join
@@ -124,7 +124,7 @@
                                                                            (/ (* drive fore)
                                                                               16.0))))
                                             "\t"))))))
-(define (terrain-steering (v (Array F64)) (out OutputPort)) (→ Steering)
+(define (terrain-steering (v (Array F64)) (out Output-Port)) (→ Steering)
   (let ((indices (append (list 13 14) (map (lambda (i) (+ 22 i)) (iota 25)))))
     (observed-steering v (lambda (inputs active side fore)
                            (let ((pose (map stride-state (list 0 2 9 10)))
@@ -135,14 +135,18 @@
                                          (string-join
                                           (map f64->string (append pose (append request heights)))
                                           "\t")))))))
-(define (rollout (w (Array F64)) (t Trial) (n I64) (reverse-stick Bool) (trace (Option OutputPort)))
+(define (rollout (w (Array F64))
+                 (t Trial)
+                 (n I64)
+                 (reverse-stick Bool)
+                 (trace (Option Output-Port)))
   (→ Score)
   (policy-rollout (None)
                   w
                   t
                   n
                   reverse-stick
-                  (match trace ((Some out) (VelocityTrace out)) (_ (Silent)))))
+                  (match trace ((Some out) (Velocity-Trace out)) (_ (Silent)))))
 (define (policy-rollout (weights (Option (Array F64))) (w (Array F64)) (t Trial) (n I64)
                         (reverse-stick Bool) (trace Trace))
   (→ Score)
@@ -152,8 +156,8 @@
                        (velocity -1.0) (velocity-tick 0) (marker -1.0) (marker-tick 0))))
     (start! (● t patch) (● t mu) c (● t phase))
     (let ((model (match weights
-                   ((Some v) (Some (match trace ((ActionLabels out) (labelled-steering v w out))
-                                          ((TerrainTrace out) (terrain-steering v out))
+                   ((Some v) (Some (match trace ((Action-Labels out) (labelled-steering v w out))
+                                          ((Terrain-Trace out) (terrain-steering v out))
                                           (_ (steering v)))))
                    (_ (None)))))
       (let loop ((i 0) (p (● t phase)) (standing (upright?)) (reward 0.0) (error 0.0) (style 0.0)
@@ -179,18 +183,18 @@
                      (r (+ 0.12 (+ (* 0.52 pace) (+ (* 0.30 pose) (* 0.06 (stride-state 7)))))))
                 (observe! tracking (+ i 1) e marker balanced)
                 (match trace
-                  ((VelocityTrace out) (write-tick out (+ i 1) dx dz marker balanced))
-                  ((PoseTrace out archived) (write-body out c q (+ i 1) dx dz balanced archived))
+                  ((Velocity-Trace out) (write-tick out (+ i 1) dx dz marker balanced))
+                  ((Pose-Trace out archived) (write-body out c q (+ i 1) dx dz balanced archived))
                   (_ (unit)))
                 (loop (+ i 1) q balanced (+ reward r) (+ error e) (+ style m) steady
                       (if (and (< recovery 0) (= steady 6)) (- (+ i 1) kick) recovery) e))))))))
 (define (episode (w (Array F64)) (t Trial) (n I64)) (→ Score) (rollout w t n #f (None)))
 
-(enum Search (Nominal) (ObserveBody) (BlindBody))
+(enum Search (Nominal) (Observe-Body) (Blind-Body))
 (define (for-body (mode Search) (base (Array F64)) (v (Array F64)) (c Cycle)) (→ (Array F64))
   (match mode ((Nominal) v)
-         ((ObserveBody) (conditioned-gains base v (● c body) #f))
-         ((BlindBody) (conditioned-gains base v (● c body) #t))))
+         ((Observe-Body) (conditioned-gains base v (● c body) #f))
+         ((Blind-Body) (conditioned-gains base v (● c body) #t))))
 (define (fitness (mode Search) (base (Array F64)) (v (Array F64)) (batch (List Trial))) (→ F64)
   (define (reward (t Trial)) (→ F64)
     (● (episode (for-body mode base v (● t cycle)) t 144) reward))
@@ -258,7 +262,7 @@
 (record Ranked
   ((weights (Array F64))
    (score F64)))
-(define (train (out OutputPort)
+(define (train (out Output-Port)
                (c Corpus)
                (iterations I64)
                (seed I64)
@@ -347,7 +351,7 @@
          (adam-updates "adam"
                        (adam 0.90 0.999 1e-8)
                        (list (new Trained (param p) (grad g) (rate rate)))))))
-(define (gradient-train (out OutputPort)
+(define (gradient-train (out Output-Port)
                         (corpus Corpus)
                         (iterations I64)
                         (seed I64)
@@ -356,7 +360,7 @@
   (→ (Array F64))
   (let* ((pool (training-pool corpus)) (graph (response-adam)) (zero (make-array response-size 0.0))
          (check (shape-batch pool 32 (+ seed 7901)))
-         (blind (match mode ((BlindBody) #t) (_ #f))))
+         (blind (match mode ((Blind-Body) #t) (_ #f))))
     (let loop ((i 0) (w zero) (m zero) (v zero) (best zero) (high -1.0))
       (if (= i iterations) best
           (let* ((progress (/ (i64->f64 i) (i64->f64 iterations)))
@@ -391,15 +395,15 @@
 
 ;; ---- Held-out references, terrain and pushes ----
 
-(enum TrialReport (Published) (TurnAndStop) (BrakeAndReverse))
-(define (command-family (name String)) (→ TrialReport)
-  (cond ((string=? name "turn") (TurnAndStop)) ((string=? name "reverse") (BrakeAndReverse))
+(enum Trial-Report (Published) (Turn-And-Stop) (Brake-And-Reverse))
+(define (command-family (name String)) (→ Trial-Report)
+  (cond ((string=? name "turn") (Turn-And-Stop)) ((string=? name "reverse") (Brake-And-Reverse))
         (else (panic "expected turn or reverse command family"))))
 (define (clip-id (c Cycle)) (→ String) (string-append (show (● c subject)) "/" (show (● c take))))
-(define (write-trial (out OutputPort) (w (Array F64)) (c Cycle) (slot I64) (seed I64) (kick F64)
-                     (kind TrialReport))
+(define (write-trial (out Output-Port) (w (Array F64)) (c Cycle) (slot I64) (seed I64) (kick F64)
+                     (kind Trial-Report))
   (→ Unit)
-  (let* ((rev (match kind ((BrakeAndReverse) #t) (_ #f)))
+  (let* ((rev (match kind ((Brake-And-Reverse) #t) (_ #f)))
          (s (rollout w (trial c slot seed kick) 240 rev (None)))
          (fields (list (clip-id c) (show slot) (f64->string kick) (show (● s steps))
                        (f64->string (● s error))
@@ -413,7 +417,7 @@
                                 (f64->string (● s tracking marker))
                                 (show (● s tracking marker-tick)))))))
     (write-line out (string-join (append fields extra) "\t"))))
-(define (report (out OutputPort) (c Corpus) (w (Array F64)) (command-seed I64)) (→ Unit)
+(define (report (out Output-Port) (c Corpus) (w (Array F64)) (command-seed I64)) (→ Unit)
   (define (compare (j I64)) (→ Unit)
     (let* ((clip (array-ref (● c cycles) (+ (● c training) (quotient j 3))))
            (slot (+ 3 (modulo j 3))) (seed (+ command-seed (* 919 j))))
@@ -430,13 +434,13 @@
         (make-body 1.035 1.085 0.915 0.965 1.115) (make-body 0.80 0.86 1.15 1.20 0.90)
         (make-body 1.20 1.14 0.85 0.80 1.10) (make-body 0.86 1.18 0.81 1.13 1.20)
         (make-body 1.16 0.82 1.20 0.87 0.80)))
-(define (report-bodies (out OutputPort)
+(define (report-bodies (out Output-Port)
                        (c Corpus)
                        (base (Array F64))
                        (v (Array F64))
                        (mode Search)
                        (seed I64)
-                       (kind TrialReport))
+                       (kind Trial-Report))
   (→ Unit)
   (write-line out
               (string-append
@@ -463,7 +467,7 @@
                                                                    kick kind))
                                                     (list 0.0 18.0 32.0))) (iota 3))))
                           (iota (- (array-length (● c cycles)) (● c training)))))) (test-bodies)))
-(define (training-losses (out OutputPort)
+(define (training-losses (out Output-Port)
                          (c Corpus)
                          (base (Array F64))
                          (response (Array F64))
@@ -481,12 +485,12 @@
                                                (f64->string (● s markers))
                                                (if (● s fell) "1" "0") (show (● s steps))) "\t"))))
             (shape-batch (training-pool c) pairs seed)))
-(define (replay-case (out OutputPort)
+(define (replay-case (out Output-Port)
                      (c Corpus)
                      (base (Array F64))
                      (response (Array F64))
                      (mode Search)
-                     (kind TrialReport)
+                     (kind Trial-Report)
                      (shape I64)
                      (id String)
                      (patch I64)
@@ -500,9 +504,9 @@
     (unless (and (>= patch 3) (<= patch 5)) (panic "expected a held-out patch"))
     (write-line out "tick\tcommand_x\tcommand_z\tvelocity_x\tvelocity_z\tmarker_RMS_m\tupright")
     (rollout (for-body mode base response clip) (trial clip patch seed (i64->f64 kick)) 240
-             (match kind ((BrakeAndReverse) #t) (_ #f)) (Some out))
+             (match kind ((Brake-And-Reverse) #t) (_ #f)) (Some out))
     (unit)))
-(define (style-trial (out OutputPort) (c Cycle) (w (Array F64)) (command F64)) (→ Unit)
+(define (style-trial (out Output-Port) (c Cycle) (w (Array F64)) (command F64)) (→ Unit)
   (start! 6 0.75 c 0.0)
   (let loop ((i 0) (p 0.0) (velocity 0.0) (height 0.0) (markers 0.0))
     (if (or (= i 150) (not (upright?)))
@@ -520,7 +524,7 @@
                     (+ velocity (stride-state 5))
                     (+ height (- (stride-state 1) (stride-state 10)))
                     (+ markers (style-error c q))))))))
-(define (styles (out OutputPort) (c Corpus) (w (Array F64))) (→ Unit)
+(define (styles (out Output-Port) (c Corpus) (w (Array F64))) (→ Unit)
   (write-line out
               "subject/take\tcommand_m/s\tupright_ticks/150\tforward_velocity_m/s\tpelvis_height_m\tmarker_RMS_m")
   (for-each (lambda (i) (let ((clip (array-ref (● c cycles) i)))
@@ -528,7 +532,7 @@
             (iota (● c training))))
 (define (integer (s String)) (→ I64)
   (match (string->i64 s) ((Some n) n) (_ (panic "expected integer"))))
-(define (training-trace (out OutputPort) (c Corpus) (iterations I64) (seed I64)) (→ Unit)
+(define (training-trace (out Output-Port) (c Corpus) (iterations I64) (seed I64)) (→ Unit)
   (let ((pool (training-pool c)))
     (write-line out
                 "generation\tsubject\ttake\tthigh\tshin\ttorso\tbreadth\tarms\tpatch\tfriction\tphase")
@@ -576,7 +580,7 @@
         (trial clip slot (+ seed (* i 919)) kick))))
 (define (reverses? (stage I64) (i I64)) (→ Bool)
   (and (>= stage 2) (= (modulo (quotient i 2) 2) 1)))
-(define (neural-score (out OutputPort) (model (Option (Array F64))) (g (Array F64)) (t Trial)
+(define (neural-score (out Output-Port) (model (Option (Array F64))) (g (Array F64)) (t Trial)
                       (rev Bool) (i I64))
   (→ Unit)
   (let* ((s (policy-rollout model g t 240 rev (Silent)))
@@ -585,12 +589,12 @@
                        (f64->string (distance (● t jx) (● t jz))) (if rev "1" "0")
                        (show (● s steps)) (if (● s fell) "1" "0"))))
     (write-line out (string-join (append fields (map f64->string values)) "\t"))))
-(define (replay-trace (out OutputPort) (mode String) (model (Option (Array F64)))) (→ Trace)
+(define (replay-trace (out Output-Port) (mode String) (model (Option (Array F64)))) (→ Trace)
   (if (or (string=? mode "pose") (string=? mode "pose-v1"))
       (begin
         (write-line out
                     "tick\tupright\tcommand_x\tcommand_z\tvelocity_x\tvelocity_z\tjoint\tx\ty\tz\tground")
-        (PoseTrace out (string=? mode "pose-v1")))
+        (Pose-Trace out (string=? mode "pose-v1")))
       (let ((fields
              (list "x" "z" "yaw" "ground" "request_side_mps" "request_fore_mps" "right" "left")))
         (unless (match model ((Some v) (= (array-length v) 836)) (_ #f))
@@ -599,8 +603,8 @@
                     (string-join
                      (append fields (map (lambda (i) (string-append "h" (show i))) (iota 25)))
                      "\t"))
-        (TerrainTrace out))))
-(define (neural-trials (out OutputPort) (c Corpus) (families (List (Option (Array F64))))
+        (Terrain-Trace out))))
+(define (neural-trials (out Output-Port) (c Corpus) (families (List (Option (Array F64))))
                        (base (Array F64)) (response (Array F64)) (mode String)
                        (stage I64) (seed I64) (count I64))
   (→ Unit)
@@ -636,7 +640,7 @@
                                                           t
                                                           240
                                                           (reverses? stage i)
-                                                          (ActionLabels out))
+                                                          (Action-Labels out))
                                           (unit))
                                         (neural-score out
                                                       model
@@ -645,7 +649,7 @@
                                                       (reverses? stage i)
                                                       i))))
                                 (zip (iota count) cases))) families)))))
-(define (run (args (List String)) (c Corpus) (fs Fs) (out OutputPort) (base (Array F64))) (→ Unit)
+(define (run (args (List String)) (c Corpus) (fs Fs) (out Output-Port) (base (Array F64))) (→ Unit)
   (match args
     ((Cons "--base" (Cons file rest)) (run rest c fs out (decode-gains (read-bytes fs file))))
     ((Cons "train" (Cons steps (Cons seed (Cons file (Nil)))))
@@ -654,8 +658,8 @@
                        file
                        (values->bytes (train out c n (integer seed) (Nominal) base) (Float)))))
     ((Cons "proportions" (Cons observation rest))
-     (let ((mode (cond ((string=? observation "conditioned") (ObserveBody))
-                       ((string=? observation "blind") (BlindBody))
+     (let ((mode (cond ((string=? observation "conditioned") (Observe-Body))
+                       ((string=? observation "blind") (Blind-Body))
                        (else (panic "use conditioned or blind")))))
        (match rest
          ((Cons "paired" (Cons count (Cons seed (Cons file (Nil)))))
@@ -678,13 +682,13 @@
                                                   (shape-batch (training-pool c) 48 seed))))))
          ((Cons "bake" (Cons file (Cons destination (Nil))))
           (match mode
-            ((BlindBody) (write-bytes fs destination (values->bytes
-                                                      (conditioned-gains base
-                                                                         (decode-response
-                                                                          (read-bytes fs file))
-                                                                         standard-body
-                                                                         #t)
-                                                      (Float))))
+            ((Blind-Body) (write-bytes fs destination (values->bytes
+                                                       (conditioned-gains base
+                                                                          (decode-response
+                                                                           (read-bytes fs file))
+                                                                          standard-body
+                                                                          #t)
+                                                       (Float))))
             (_ (panic "bake takes the common gains from a blind policy"))))
          ((Cons "trace" (Cons count (Cons seed (Nil))))
           (training-trace out c (integer count) (integer seed)))
@@ -723,7 +727,7 @@
     (_
      (panic
       "use [--corpus FILE] train GENERATIONS SEED FILE, selection FILE, eval FILE [SEED], styles FILE or baseline [SEED]"))))
-(define (command-replay (out OutputPort) (bank Corpus) (g (Array F64)) (weights (Array F64))
+(define (command-replay (out Output-Port) (bank Corpus) (g (Array F64)) (weights (Array F64))
                         (held I64) (mm-s I64) (degrees I64))
   (→ Unit)
   (let* ((i (+ (● bank training) held)) (speed (/ (i64->f64 mm-s) 1000.0))
@@ -734,7 +738,7 @@
       (policy-rollout model g t 120 #f (replay-trace out "pose" model))
       (unit))))
 
-(define (main (args Arguments) (r Resources) (fs Fs) (out OutputPort)) (→ Unit)
+(define (main (args Arguments) (r Resources) (fs Fs) (out Output-Port)) (→ Unit)
   (let ((terrain (walking-ground r)))
     (for-each (lambda (i) (ground-sample! 6 i 0.0)) (iota 625))
     (for-each (lambda (p) (install-patch! terrain (● p first) (● p second)))

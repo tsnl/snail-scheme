@@ -1,5 +1,5 @@
 (define-library (apps iygtw walking network)
-  (export TiltHistory tilt-history tilt-rates! dense-tanh Steering steering
+  (export Tilt-History tilt-history tilt-rates! dense-tanh Steering steering
           observed-steering
           joystick-weights
           joystick-population
@@ -19,15 +19,15 @@
 
     ;; ---- Inference at the control clock ----
 
-    (record TiltHistory
+    (record Tilt-History
       ((last-x F64)
        (last-z F64)
        (older-x F64)
        (older-z F64)))
-    (define (tilt-history) (→ TiltHistory)
-      (new TiltHistory (last-x (stride-state 6)) (last-z (stride-state 8))
+    (define (tilt-history) (→ Tilt-History)
+      (new Tilt-History (last-x (stride-state 6)) (last-z (stride-state 8))
            (older-x (stride-state 6)) (older-z (stride-state 8))))
-    (define (tilt-rates! (h TiltHistory)) (→ V3)
+    (define (tilt-rates! (h Tilt-History)) (→ V3)
       (let* ((x (stride-state 6)) (z (stride-state 8))
              (v (v3 (* 15.0 (- x (● h older-x))) 0.0 (* 15.0 (- z (● h older-z))))))
         (set! (● h older-x) (● h last-x)) (set! (● h older-z) (● h last-z))
@@ -49,7 +49,7 @@
 
     (record Steering
       ((weights (Array F64))
-       (history TiltHistory)
+       (history Tilt-History)
        (observe (Option (Fn (Array F64) F64 F64 F64 → Unit)))))
     (define (steering (weights (Array F64))) (→ Steering)
       (new Steering (weights weights) (history (tilt-history)) (observe (None))))
