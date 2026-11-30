@@ -35,7 +35,14 @@
    (snail core base)
    (snail core io)
    (only (snail core task) dispatch)
-   (only (snail runtime channel) Stream make-channel send close-sender expect-item)
+   (only (snail runtime channel)
+         channel-sender
+         channel-stream
+         Stream
+         make-channel
+         send
+         close-sender
+         expect-item)
    (snail shell gpu)
    (only (snail shell math) log)
    (only (snail shell random) Random make-random random-next random-below)
@@ -128,11 +135,11 @@
        (photo (Stream Image))))
 
     (define (sent-for (photographs Photographs) (image Colmap-Image)) (→ Arriving)
-      (let* ((channel (make-channel)) (sender (● channel sender)))
+      (let* ((channel (make-channel)) (sender (channel-sender channel)))
         (dispatch (lambda ()
                     (ok-or-panic (send sender ((● photographs photograph) image)))
                     (close-sender sender)))
-        (new Arriving (image image) (photo (● channel stream)))))
+        (new Arriving (image image) (photo (channel-stream channel)))))
 
     ;; ---- Programs ----
 

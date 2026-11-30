@@ -164,9 +164,9 @@ result through a [channel](#channels-and-streams).
 ```scheme
 (let ((results (make-channel)))
   (dispatch (lambda ()
-              (ok-or-panic (send (● results sender) (read-binary-file fs "notes.txt" 1048576)))))
+              (ok-or-panic (send (channel-sender results) (read-binary-file fs "notes.txt" 1048576)))))
   ;; Other work can happen here; dispatch did not wait.
-  (consume-result (expect-item (● results stream))))
+  (consume-result (expect-item (channel-stream results))))
 ```
 
 The dispatched task closes over the `Fs` it was handed
@@ -185,7 +185,7 @@ also supply a stream. Consumers use the same read operations for both.
 
 | Operation | Result |
 | --- | --- |
-| `(make-channel)` | A fresh `(Channel T)` with fields `sender` and `stream`. |
+| `(make-channel)` | A fresh `(Channel T)` with endpoints obtained by `channel-sender` and `channel-stream`. |
 | `(send sender item)` | Enqueues an item and returns `Ok` immediately. A closed sender returns `Err`. |
 | `(close-sender sender)` | Closes the channel and wakes its readers. Repeated closes are safe. |
 | `(stream-next stream)` | Returns `Some` with the next item. On an empty open channel it waits. At the end it returns `None`. |
@@ -199,11 +199,11 @@ item reserved for one of its tasks. The queue has no size limit. A sender
 that needs the consumer to keep pace must arrange that in its protocol.
 
 ```scheme
-(let* ((channel (make-channel)) (sender (● channel sender)))
+(let* ((channel (make-channel)) (sender (channel-sender channel)))
   (dispatch (lambda ()
               (ok-or-panic (send sender "hello"))
               (close-sender sender)))
-  (expect-item (● channel stream)))
+  (expect-item (channel-stream channel)))
 ```
 
 An iterator is a repeatable producer. `(unfold-iterator state step)` takes

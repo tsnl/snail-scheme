@@ -22,8 +22,8 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (let ((channel (make-channel)))
-    (dispatch (lambda () (ok-or-panic (receive-one out (● channel stream) "first"))))
-    (dispatch (lambda () (ok-or-panic (receive-one out (● channel stream) "second"))))
-    (dispatch (lambda () (produce (● channel sender))))
-    (dispatch (lambda () (ok-or-panic (receive-one out (● channel stream) "third")))))
+    (dispatch (lambda () (ok-or-panic (receive-one out (channel-stream channel) "first"))))
+    (dispatch (lambda () (ok-or-panic (receive-one out (channel-stream channel) "second"))))
+    (dispatch (lambda () (produce (channel-sender channel))))
+    (dispatch (lambda () (ok-or-panic (receive-one out (channel-stream channel) "third")))))
   (Ok (unit)))

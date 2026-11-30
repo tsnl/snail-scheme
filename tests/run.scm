@@ -19,7 +19,14 @@
  (snail core base)
  (snail core io)
  (only (snail core task) dispatch)
- (only (snail runtime channel) Channel make-channel send expect-item Sender)
+ (only (snail runtime channel)
+       channel-sender
+       channel-stream
+       Channel
+       make-channel
+       send
+       expect-item
+       Sender)
  (snail shell process))
 
 ;; ---- Commands ----
@@ -74,9 +81,9 @@
 ;; waiting on the other.
 (define (outputs (child Process)) (→ (Pair String String))
   (let ((errors (ann (make-channel) (Channel String))))
-    (dispatch (lambda () (ok-or-panic (send (● errors sender) (output-text child (Stderr))))))
+    (dispatch (lambda () (ok-or-panic (send (channel-sender errors) (output-text child (Stderr))))))
     (let ((stdout (output-text child (Stdout))))
-      (Pair stdout (expect-item (● errors stream))))))
+      (Pair stdout (expect-item (channel-stream errors))))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.
@@ -420,8 +427,8 @@
          (work (new Work (cases cases) (passed 0)))
          (done (ann (make-channel) (Channel Unit)))
          (jobs 8))
-    (for-each (lambda (job) (dispatch (lambda () (work! work (● done sender))))) (iota jobs))
-    (for-each (lambda (job) (expect-item (● done stream))) (iota jobs))
+    (for-each (lambda (job) (dispatch (lambda () (work! work (channel-sender done))))) (iota jobs))
+    (for-each (lambda (job) (expect-item (channel-stream done))) (iota jobs))
     (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
       (report! suite summary)
       (unless (= (● work passed) (length cases))

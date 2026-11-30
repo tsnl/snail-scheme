@@ -31,7 +31,8 @@
   (result-let* ((_ (let ((steps (ann (make-channel) (Channel Step))))
                      (dispatch
                       (lambda ()
-                        (ok-or-panic (drain out "second task" (expect-item (● steps stream))))))
+                        (ok-or-panic
+                         (drain out "second task" (expect-item (channel-stream steps))))))
                      (match (start (lambda ()
                                      (suspend yielding 1)
                                      (ok-or-panic (write-line out "between values"))
@@ -40,6 +41,6 @@
                        ((Yielded value next)
                         (result-let* ((_ (write-line out
                                                      (string-append "first task: " (repr value)))))
-                          (ok-or-panic (send (● steps sender) (next (unit))))
+                          (ok-or-panic (send (channel-sender steps) (next (unit))))
                           (Ok (unit)))) ((Done) (Ok (unit)))))))
     (Ok (unit))))

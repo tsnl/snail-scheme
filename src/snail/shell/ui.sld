@@ -44,7 +44,7 @@
    (snail core base)
    (snail core table)
    (snail core task)
-   (only (snail runtime channel)
+   (only (snail runtime channel) channel-sender channel-stream
          Channel
          Sender
          make-channel
@@ -610,7 +610,7 @@
          (checkpoint (● running model))
          (serve dom answers update view window commit checkpoint running))
         ((Closed)
-         (close-sender (● answers sender))
+         (close-sender (channel-sender answers))
          (checkpoint (● running model))
          (● running model))))
 
@@ -625,7 +625,7 @@
                       (running (Running Model M)))
       (→ (Running Model M))
       (∀ (Model M D)) (⊨ (Dom D))
-      (match (stream-poll (● answers stream))
+      (match (stream-poll (channel-stream answers))
         ((Stream-Item message)
          (let ((next (updated dom answers update view window running message)))
            (commit (● next model))
@@ -645,7 +645,7 @@
       (∀ (Model M D)) (⊨ (Dom D))
       (match (update (● running model) message)
         ((Pair model commands)
-         (start-commands dom (● answers sender) commands)
+         (start-commands dom (channel-sender answers) commands)
          (showing model
                   (patch-root dom (● running shown) (view model))
                   (patch-window dom (● running window) (window model))))))

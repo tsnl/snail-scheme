@@ -47,12 +47,12 @@
                   (_ (let ((results (ann (make-channel) (Channel (Result Bytes File-Error)))))
                        (dispatch (lambda ()
                                    (ok-or-panic
-                                    (send (● results sender) (read-binary-file fs path 4)))))
-                       (match (stream-poll (● results stream))
+                                    (send (channel-sender results) (read-binary-file fs path 4)))))
+                       (match (stream-poll (channel-stream results))
                          ((Stream-Pending)
                           (result-let* ((_ (write-line out "dispatch returns before work")))
                             (check out
-                                   (sized? (expect-item (● results stream)) 4)
+                                   (sized? (expect-item (channel-stream results)) 4)
                                    "dispatched result")))
                          (_ (panic "expected an empty open channel") (Ok (unit)))))))
       (sleep 5)

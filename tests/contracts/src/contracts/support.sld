@@ -30,7 +30,13 @@
    (snail core base)
    (snail core io)
    (only (snail core task) dispatch)
-   (only (snail runtime channel) Channel make-channel send expect-item)
+   (only (snail runtime channel)
+         channel-sender
+         channel-stream
+         Channel
+         make-channel
+         send
+         expect-item)
    (snail shell process))
   (begin
 
@@ -89,9 +95,10 @@
     ;; waiting on the other.
     (define (outputs (child Process)) (→ (Pair String String))
       (let ((errors (ann (make-channel) (Channel String))))
-        (dispatch (lambda () (ok-or-panic (send (● errors sender) (output-text child (Stderr))))))
+        (dispatch
+         (lambda () (ok-or-panic (send (channel-sender errors) (output-text child (Stderr))))))
         (let ((stdout (output-text child (Stdout))))
-          (Pair stdout (expect-item (● errors stream))))))
+          (Pair stdout (expect-item (channel-stream errors))))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))

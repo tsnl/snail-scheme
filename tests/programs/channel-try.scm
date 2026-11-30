@@ -15,14 +15,15 @@
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (let ((channel (make-channel)))
-                     (result-let* ((_ (write-line out (tried (● channel stream)))))
-                       (ok-or-panic (send (● channel sender) "first"))
-                       (ok-or-panic (send (● channel sender) "second"))
-                       (result-let* ((_ (write-line out (tried (● channel stream)))))
+                     (result-let* ((_ (write-line out (tried (channel-stream channel)))))
+                       (ok-or-panic (send (channel-sender channel) "first"))
+                       (ok-or-panic (send (channel-sender channel) "second"))
+                       (result-let* ((_ (write-line out (tried (channel-stream channel)))))
                          (dispatch
                           (lambda ()
-                            (ok-or-panic (write-line out (expect-item (● channel stream))))))
+                            (ok-or-panic (write-line out (expect-item (channel-stream channel))))))
                          (dispatch
-                          (lambda () (ok-or-panic (write-line out (tried (● channel stream))))))
+                          (lambda ()
+                            (ok-or-panic (write-line out (tried (channel-stream channel))))))
                          (Ok (unit)))))))
     (Ok (unit))))

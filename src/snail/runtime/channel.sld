@@ -6,6 +6,8 @@
           Sender
           Stream
           make-channel
+          channel-sender
+          channel-stream
           send
           close-sender
           expect-item
@@ -57,9 +59,17 @@
       (Receiving ((pipe (Pipe T))))
       (Iterating ((position (Position T)))))
 
-    (record (Channel T)
-      ((sender (Sender T))
-       (stream (Stream T))))
+    ;; An endpoint pair is an immutable value. Its constructor and the
+    ;; mutable queue it connects are private to the runtime.
+    (enum (Channel T)
+      (Endpoints ((sender (Sender T))
+                  (stream (Stream T)))))
+
+    (define (channel-sender (channel (Channel T))) (→ (Sender T)) (∀ (T))
+      (match channel ((Endpoints sender _) sender)))
+
+    (define (channel-stream (channel (Channel T))) (→ (Stream T)) (∀ (T))
+      (match channel ((Endpoints _ stream) stream)))
 
     (enum (Stream-Poll T)
       (Stream-Item ((item T)))
@@ -68,7 +78,7 @@
 
     (define (make-channel) (→ (Channel T)) (∀ (T))
       (let ((pipe (new Pipe (front (Nil)) (back (Nil)) (readers (Nil)) (closed #f))))
-        (new Channel (sender (Sending pipe)) (stream (Receiving pipe)))))
+        (Endpoints (Sending pipe) (Receiving pipe))))
 
     (define (iterator->stream (iterator (Iterator T))) (→ (Stream T)) (∀ (T))
       (Iterating (new Position (remaining (Some iterator)))))
