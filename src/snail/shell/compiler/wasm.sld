@@ -348,7 +348,7 @@
            (("F64") (Scalar "f64"))
            (("String") (Reference (array-type m (Scalar "i8"))))
            (("Prompt") (Reference (prompt-type m)))
-           (("Array" "Constant-Array")
+           (("Array")
             (Reference (array-type m (element-rep m (first-type args)))))
            (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type m type))))))
         ((T-Fun params result)
@@ -786,7 +786,6 @@
         ((D-String text) (string-literal (● fn module) text))
         ((D-Bytes bytes) (bytes-literal (● fn module) bytes))
         ((D-Unit) (wat "i32.const" (int 0)))
-        ((D-Constants element values) (constant-array-literal (● fn module) element values))
         ((D-Int n) (wat (string-append (rep-key (fn-rep fn type)) ".const") (int n)))
         ((D-Float text)
          (wat (string-append (rep-key (fn-rep fn type)) ".const") (Word (float-text text))))))
@@ -835,76 +834,6 @@
              (id segment)
              (wat "i32.const" (int 0))
              (wat "i32.const" (int length)))))
-
-    ;; ---- Constant arrays ----
-
-    ;; A constant array is built once in a module, and every use shares it,
-    ;; since its type has no setter: it has an array's representation, and
-    ;; reads and copies are an array's. Its table is a passive data segment
-    ;; of its elements, little-endian at their width, read into an array the
-    ;; first time a use reaches it, so a table of any size costs its bytes.
-
-    (define (constant-array-literal (m Module) (element String) (values (List Datum)))
-      (→ Wat)
-      (integer-table m element (bytes-wat-string (table-bytes element values)) (length values)))
-
-    ;; The table of `count` elements whose bytes are `data`.
-
-    (define (integer-table (m Module) (element String) (data String) (count I64)) (→ Wat)
-      (let* ((array (array-type m (element-rep m (T-Con element (Nil)))))
-             (key (string-append element ":" data))
-             (segment (keyed-id "constants" key))
-             (global (keyed-id "table" key)))
-        (declare-once! m (string-append "table:" key)
-                       (lambda ()
-                         (push! (● m data) (wat "data" (id segment) (Word data)))
-                         (push! (● m globals)
-                                (wat "global"
-                                     (id global)
-                                     (wat "mut" (ref-wat array))
-                                     (wat "ref.null" (id array))))))
-        (wat "block"
-             (wat "result" (ref-wat array))
-             (wat "if" (wat "ref.is_null" (wat "global.get" (id global)))
-                  (wat "then"
-                       (wat "global.set" (id global)
-                            (wat "array.new_data" (id array) (id segment)
-                                 (wat "i32.const" (int 0))
-                                 (wat "i32.const" (int count))))))
-             (wat "global.get" (id global)))))
-
-    ;; Each element's bytes, least significant first, at its width in the
-    ;; array: one for U8, eight for I64, four otherwise. A negative value is
-    ;; its two's complement, taken a 32-bit word at a time, so no step
-    ;; leaves the range both hosts compute alike.
-
-    (define (table-bytes (element String) (values (List Datum))) (→ Bytes)
-      (let ((width (cond ((= element "U8") 1) ((= element "I64") 8) (else 4)))
-            (integers (list->array (map table-integer values))))
-        (array-generate (* width (array-length integers))
-                        (lambda (index)
-                          (let ((n (array-ref integers (quotient index width)))
-                                (byte (remainder index width)))
-                            (i32->u8
-                             (i64->i32 (word-byte (if (< byte 4) (low-word n) (high-word n))
-                                                  (remainder byte 4)))))))))
-
-    (define (table-integer (value Datum)) (→ I64)
-      (match value
-        ((D-Int n) n)
-        ((D-Bool b) (if b 1 0))
-        ((D-Char c) (char->integer c))
-        (_ (panic "internal error: an integer table holds integers"))))
-
-    (define (low-word (n I64)) (→ I64)
-      (modulo n 4294967296))
-
-    (define (high-word (n I64)) (→ I64)
-      (modulo (quotient (- n (low-word n)) 4294967296) 4294967296))
-
-    (define (word-byte (word I64) (index I64)) (→ I64)
-      (let loop ((word word) (index index))
-        (if (= index 0) (remainder word 256) (loop (quotient word 256) (- index 1)))))
 
     ;; Every byte is a two-digit escape, so the text is three characters per
     ;; byte, generated in one pass: images make literals of millions of
@@ -2467,13 +2396,13 @@
           (("bool->i32" "char->i32" "i32->char" "u8->i32") code)
           (("i32->u8") (list (wat "i32.and" (arg 0) (wat "i32.const" (int 255)))))
           (("i32->bool") (list (wat "i32.ne" (arg 0) (wat "i32.const" (int 0)))))
-          (("string->utf8" "trusted-utf8->string" "array-copy" "constant-array->array")
+          (("string->utf8" "trusted-utf8->string" "array-copy")
            (list (wat "call" (id (copy-helper m (sequence type))) (arg 0))))
-          (("string-length" "array-length" "constant-array-length")
+          (("string-length" "array-length")
            (list (wat "i64.extend_i32_u" (wat "array.len" (arg 0)))))
           (("string-byte")
            (list (wat "call" (id (array-read-helper m (T-Con "U8" (Nil)))) (arg 0) (arg 1))))
-          (("array-ref" "constant-array-ref")
+          (("array-ref")
            (list (wat "call"
                       (id (array-read-helper m (sequence-element (first-type types))))
                       (arg 0)
@@ -2481,7 +2410,7 @@
           (("array-set!")
            (list (wat "call" (id (array-write-helper m (sequence-element (first-type types))))
                       (arg 0) (arg 1) (arg 2))))
-          (("array") (list (wat "array.new_fixed" (id (sequence type)) (int 0))))
+          (("empty-array") (list (wat "array.new_fixed" (id (sequence type)) (int 0))))
           (("make-array")
            (list (wat "array.new" (id (sequence type)) (arg 1)
                       (wat "call" (id (size-helper m)) (arg 0)))))

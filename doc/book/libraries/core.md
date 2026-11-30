@@ -60,8 +60,8 @@ The prelude. Its exports, by kind:
   does; `string->utf32-array` and `utf32-array->string` for its scalars;
   and `string-index`, `string-index-right`, `string-search`,
   `string-prefix?` and `string-suffix?`, by byte.
-- **Collections**: lists and their operations, arrays, constant arrays and
-  `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
+- **Collections**: lists and their operations, arrays, written out with
+  `(array item ...)`, and `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
   write the one they are given.
 - **Control**: `panic`, and the prompts `make-prompt`, `with-prompt` and
   `suspend`
