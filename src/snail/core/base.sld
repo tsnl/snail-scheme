@@ -17,6 +17,7 @@
    enum
    effect
    handle
+   immutable-data
    type
    IO Suspend
    typeclass

@@ -73,7 +73,12 @@
     ;; the rest of the turn's batch; the timers, by deadline; or the
     ;; waiters. The running task is in none. Tickets and task ids count from 1 in each scheduler, and the
     ;; host addresses every wake to its own scheduler.
-    (record Scheduler
+    (enum Scheduler (Scheduled ((state Queues))))
+
+    (define (queues (scheduler Scheduler)) (→ Queues)
+      (match scheduler ((Scheduled state) state)))
+
+    (record Queues
       ((ready (List Runnable))
        (batch (List Runnable))
        (timers (List Pending))
@@ -84,17 +89,17 @@
        (closed Bool)))
 
     (define (make-scheduler) (→ Scheduler) (! IO)
-      (new Scheduler
-        (ready (Nil))
-        (batch (Nil))
-        (timers (Nil))
-        (waiters (Nil))
-        (running 0)
-        (last-task 0)
-        (last-ticket 0)
-        (closed #f)))
+      (Scheduled (new Queues
+                   (ready (Nil))
+                   (batch (Nil))
+                   (timers (Nil))
+                   (waiters (Nil))
+                   (running 0)
+                   (last-task 0)
+                   (last-ticket 0)
+                   (closed #f))))
 
-    (define (push-ready! (scheduler Scheduler) (task Runnable)) (→ Unit)
+    (define (push-ready! (scheduler Queues) (task Runnable)) (→ Unit)
       (set! (● scheduler ready) (Cons task (● scheduler ready))))
 
     ;; ---- The running scheduler ----
@@ -113,7 +118,7 @@
         ((None) (panic "no task is running"))))
 
     (define (ticket) (→ I64) (! IO)
-      (let* ((scheduler (current-scheduler)) (ticket (+ (● scheduler last-ticket) 1)))
+      (let* ((scheduler (queues (current-scheduler))) (ticket (+ (● scheduler last-ticket) 1)))
         (set! (● scheduler last-ticket) ticket)
         ticket))
 
@@ -141,13 +146,14 @@
       (dispatch-in! (current-scheduler) work)
       (unit))
 
-    (define (dispatch-in! (scheduler Scheduler) (work (Fn → Unit ! IO Suspend))) (→ I64) (! IO)
-      (when (● scheduler closed)
-        (panic "cannot dispatch to a closed scheduler"))
-      (let ((id (+ (● scheduler last-task) 1)))
-        (set! (● scheduler last-task) id)
-        (push-ready! scheduler (new Runnable (id id) (next (lambda () (start-task work)))))
-        id))
+    (define (dispatch-in! (owner Scheduler) (work (Fn → Unit ! IO Suspend))) (→ I64) (! IO)
+      (let ((scheduler (queues owner)))
+        (when (● scheduler closed)
+          (panic "cannot dispatch to a closed scheduler"))
+        (let ((id (+ (● scheduler last-task) 1)))
+          (set! (● scheduler last-task) id)
+          (push-ready! scheduler (new Runnable (id id) (next (lambda () (start-task work)))))
+          id)))
 
     ;; ---- Turns ----
 
@@ -157,18 +163,19 @@
     ;; or by a wake, runs in the next one, and tasks that yield to each
     ;; other cannot keep the host from its events. Waking merely queues a
     ;; task: it never invokes one synchronously.
-    (define (tasks-turn! (scheduler Scheduler) (now I64)) (→ I64) (! IO Suspend)
-      (if (● scheduler closed) -1
-          (let ((batch (reverse (● scheduler ready))))
-            (set! (● scheduler ready) (Nil))
-            (run-batch! scheduler now batch)
-            (set!
-             (● scheduler timers)
-             (wake-due! scheduler now (● scheduler timers)))
-            (outlook scheduler now))))
+    (define (tasks-turn! (owner Scheduler) (now I64)) (→ I64) (! IO Suspend)
+      (let ((scheduler (queues owner)))
+        (if (● scheduler closed) -1
+            (let ((batch (reverse (● scheduler ready))))
+              (set! (● scheduler ready) (Nil))
+              (run-batch! owner scheduler now batch)
+              (set!
+               (● scheduler timers)
+               (wake-due! scheduler now (● scheduler timers)))
+              (outlook scheduler now)))))
 
     ;; Once the scheduler closes, the rest of the batch is forgotten.
-    (define (run-batch! (scheduler Scheduler) (now I64) (batch (List Runnable)))
+    (define (run-batch! (owner Scheduler) (scheduler Queues) (now I64) (batch (List Runnable)))
       (→ Unit) (! IO Suspend)
       (match batch
         ((Nil) (unit))
@@ -176,13 +183,13 @@
          (unless (● scheduler closed)
            (set! (● scheduler batch) rest)
            (set! (● scheduler running) id)
-           (record! scheduler now id (stepped scheduler run))
+           (record! scheduler now id (stepped owner run))
            (set! (● scheduler running) 0)
-           (run-batch! scheduler now (● scheduler batch))))))
+           (run-batch! owner scheduler now (● scheduler batch))))))
 
     ;; A task that stops after its scheduler has closed is forgotten. A
     ;; sleeper's deadline counts from the turn it slept in.
-    (define (record! (scheduler Scheduler) (now I64) (id I64) (step Step)) (→ Unit)
+    (define (record! (scheduler Queues) (now I64) (id I64) (step Step)) (→ Unit)
       (unless (● scheduler closed)
         (match step
           ((Finished) (unit))
@@ -190,7 +197,7 @@
 
     ;; A stopped task goes in the one list its wait names. Awaiting no
     ;; tickets is a yield.
-    (define (park! (scheduler Scheduler) (now I64) (task Runnable) (wait Wait)) (→ Unit)
+    (define (park! (scheduler Queues) (now I64) (task Runnable) (wait Wait)) (→ Unit)
       (match wait
         ((Yield) (push-ready! scheduler task))
         ((Await (Nil)) (push-ready! scheduler task))
@@ -210,7 +217,7 @@
              (Cons timer (Cons first rest))
              (Cons first (insert-timer timer rest))))))
 
-    (define (wake-due! (scheduler Scheduler) (now I64) (timers (List Pending)))
+    (define (wake-due! (scheduler Queues) (now I64) (timers (List Pending)))
       (→ (List Pending))
       (match timers
         ((Nil) (Nil))
@@ -221,7 +228,7 @@
                (wake-due! scheduler now rest))
              (Cons first rest)))))
 
-    (define (outlook (scheduler Scheduler) (now I64)) (→ I64)
+    (define (outlook (scheduler Queues) (now I64)) (→ I64)
       (match (● scheduler ready)
         ((Cons _ _) 0)
         ((Nil)
@@ -234,20 +241,21 @@
     ;; A completion crosses its ticket off the waiter holding it, and a
     ;; waiter with none left is ready. A ticket no waiter holds, one woken
     ;; already or after a close, wakes nothing.
-    (define (tasks-wake! (scheduler Scheduler) (ticket I64)) (→ Bool) (! IO)
-      (if (● scheduler closed) #f
-          (match (holding ticket (● scheduler waiters))
-            ((Pair (Some waiter) others)
-             (let ((left (filter (lambda (held) (not (= held ticket))) (● waiter tickets))))
-               (if (null? left)
-                   (begin
-                     (set! (● scheduler waiters) others)
-                     (push-ready! scheduler (● waiter task)))
-                   (set!
-                    (● scheduler waiters)
-                    (Cons (Waiter-tickets-set waiter left) others))))
-             #t)
-            ((Pair (None) _) #f))))
+    (define (tasks-wake! (owner Scheduler) (ticket I64)) (→ Bool) (! IO)
+      (let ((scheduler (queues owner)))
+        (if (● scheduler closed) #f
+            (match (holding ticket (● scheduler waiters))
+              ((Pair (Some waiter) others)
+               (let ((left (filter (lambda (held) (not (= held ticket))) (● waiter tickets))))
+                 (if (null? left)
+                     (begin
+                       (set! (● scheduler waiters) others)
+                       (push-ready! scheduler (● waiter task)))
+                     (set!
+                      (● scheduler waiters)
+                      (Cons (Waiter-tickets-set waiter left) others))))
+               #t)
+              ((Pair (None) _) #f)))))
 
     ;; The waiter holding `ticket`, and the others.
     (define (holding (ticket I64) (waiters (List Waiter)))
@@ -262,21 +270,23 @@
 
     ;; Closing is idempotent. It forgets every stopped task, which nothing
     ;; then finishes, and a late wake sees closed.
-    (define (tasks-close! (scheduler Scheduler)) (→ Unit) (! IO)
-      (set! (● scheduler closed) #t)
-      (set! (● scheduler ready) (Nil))
-      (set! (● scheduler batch) (Nil))
-      (set! (● scheduler timers) (Nil))
-      (set! (● scheduler waiters) (Nil)))
+    (define (tasks-close! (owner Scheduler)) (→ Unit) (! IO)
+      (let ((scheduler (queues owner)))
+        (set! (● scheduler closed) #t)
+        (set! (● scheduler ready) (Nil))
+        (set! (● scheduler batch) (Nil))
+        (set! (● scheduler timers) (Nil))
+        (set! (● scheduler waiters) (Nil))))
 
-    (define (tasks-running (scheduler Scheduler)) (→ I64) (! IO)
-      (● scheduler running))
+    (define (tasks-running (owner Scheduler)) (→ I64) (! IO)
+      (● (queues owner) running))
 
     ;; The stopped tasks, which a closed scheduler has none of. Asked while
     ;; a task runs, 0 means no other task could run before it waits again.
-    (define (tasks-live (scheduler Scheduler)) (→ I64) (! IO)
-      (+ (+ (length (● scheduler ready)) (length (● scheduler batch)))
-         (+ (length (● scheduler timers)) (length (● scheduler waiters)))))
+    (define (tasks-live (owner Scheduler)) (→ I64) (! IO)
+      (let ((scheduler (queues owner)))
+        (+ (+ (length (● scheduler ready)) (length (● scheduler batch)))
+           (+ (length (● scheduler timers)) (length (● scheduler waiters))))))
 
     (expose make-scheduler "tasks:create")
     (expose tasks-turn! "tasks:turn")

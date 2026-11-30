@@ -8,7 +8,8 @@
 (define-library (snail shell compiler check)
   (export
    Typed
-   check-program)
+   check-program
+   check-data-writes)
   (import
    (snail core base)
    (snail core table)
@@ -1483,6 +1484,8 @@
                           (then (solve-wanted)) (then (solve-inclusions)))
                       (let ((typed (zonk-expr (solution ck) checked)))
                         (fail-if-found (dropped-results (Nil) typed))
+                        (when (and (● program immutable-data) (string-prefix? "main:" name))
+                          (check-data-writes program name typed))
                         typed))))
         ((None) (panic (string-append "internal error: no scheme for " name)))))
 
@@ -1592,6 +1595,40 @@
       (match checked
         ((Ok item) item)
         ((Err _) (panic "internal error: a failed item outlived its diagnostics"))))
+
+    ;; ---- Immutable programs ----
+
+    ;; Check source writes before introducing any private backend stores.
+    ;; An imported callback or method is a definition here too. Checking a
+    ;; primitive as a value also catches a renamed or first-class writer.
+    (define (check-data-writes (program Program) (owner String) (expr Expr)) (→ Unit) (! Suspend)
+      (match (● expr term)
+        ((Var name _ _)
+         (cond ((or (= name "prim:array-set!") (= name "prim:array-copy!"))
+                (compile-error (● expr loc) (string-append "immutable data: " owner
+                                                           " uses a destructive array operation")))
+               ((string-prefix? "%set:" name)
+                (match (program-value program name)
+                  ((Some (Writer case _ _))
+                   (unless (runtime-state? owner (● case type))
+                     (compile-error (● expr loc) (string-append "immutable data: " owner
+                                                                " writes " (● case type)))))
+                  (_ (panic "internal error: expected a field writer"))))
+               (else (unit))))
+        (_ (for-each (lambda (child) (check-data-writes program owner child))
+                     (expr-children expr)))))
+
+    ;; The runtime owns the state of its ports, schedulers and streams. A
+    ;; writer can touch only a record belonging to its own runtime library.
+    ;; The program updates ordinary records and arrays by replacement.
+    (define (runtime-state? (owner String) (type String)) (→ Bool)
+      (and (member? type (list "snail.core.task:Queues" "snail.core.task:Running"
+                               "snail.core.io:Input-Position" "snail.core.io:Output-Chunks"
+                               "snail.core.io:Read-Buffer"
+                               "snail.runtime.channel:Pipe" "snail.runtime.channel:Position"))
+           (match (string-index type #\:)
+             ((Some end) (string-prefix? (substring type 0 (+ end 1)) owner))
+             ((None) #f))))
 
     ;; ---- Dropped results ----
 

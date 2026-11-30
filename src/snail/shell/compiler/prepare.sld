@@ -53,6 +53,10 @@
              (specialized (specialize typed items))
              (definitions (● specialized definitions))
              (suspensions (program-suspensions (● specialized declarations) definitions)))
+        (when (● (● typed program) immutable-data)
+          (for-each (lambda (d)
+                      (check-data-writes (● typed program) (● d name) (● d value)))
+                    definitions))
         (new Prepared
           (declarations (● specialized declarations))
           (quiet (● suspensions quiet))

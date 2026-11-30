@@ -39,7 +39,7 @@
     (written-text writer)))
 
 ;; Lines of a text, read through a `Buffered-Reader` over its bytes.
-(define (lines-of (text String)) (→ (Buffered-Reader Byte-Reader))
+(define (lines-of (text String)) (→ (Buffered-Reader Byte-Reader)) (! IO)
   (buffered-reader (byte-reader (string->utf8 text))))
 ;; ANCHOR_END: ports
 

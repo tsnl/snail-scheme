@@ -7,9 +7,29 @@ the same object, and the Wasm engine's collector reclaims it once nothing
 reaches it. There are no linear types, reference counts, destructors or
 borrows, and the compiler inserts no ownership operations.
 
+## Programs with immutable data
+
+A script can declare `(immutable-data)` after its imports. Ordinary
+records and arrays in that program support value updates. The compiler
+rejects a field assignment, `array-set!` or `array-copy!`, including
+a renamed primitive passed as a function value. It checks the script's
+own definitions and the concrete imported functions and methods that can
+run from its entry points. An unused sibling function in an imported
+library may still use mutation during migration.
+
+The runtime privately owns its port buffers, scheduler queues and channel
+state. An application holds their opaque handles. Queuing an array sends
+its current value. A producer applying `array-set` obtains a new version
+while the consumer can still read the version it received.
+The [channel program](../../../tests/programs/channel-stream.scm) checks
+this property. The backend may reuse an allocation after proving that an
+earlier version cannot be observed. The [release benchmarks](../../../benches/immutability/README.md)
+measure the cost for both private and retained values.
+
 ## Mutable records
 
-Record fields are mutable by default. A field declaration is `(name Type)`;
+Programs that omit the declaration use the existing mutable records.
+A field declaration is `(name Type)`;
 there is no per-field mutability annotation and no separate `Ref` cell type. Local
 bindings themselves are not reassigned. Aliases of a record observe writes to
 that record, including writes through another enclosing record.

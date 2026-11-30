@@ -8,6 +8,8 @@
  (apps last-mile assets)
  (apps last-mile district))
 
+(immutable-data)
+
 (define (path-hash (seed I64) (path (List I64))) (→ I64)
   (fold-left (lambda (hash node) (i64-and (+ (* hash 31) node) 2147483647)) seed path))
 

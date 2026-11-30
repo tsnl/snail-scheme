@@ -8,6 +8,8 @@
  (apps siegework grid)
  (apps siegework terrain))
 
+(immutable-data)
+
 (define (cell-text (cell Cell)) (→ String)
   (string-append "(" (repr (● cell x)) "," (repr (● cell y)) ")"))
 

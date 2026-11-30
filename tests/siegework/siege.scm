@@ -12,6 +12,8 @@
  (apps siegework siege)
  (apps siegework simulation))
 
+(immutable-data)
+
 (define (run (world World) (ticks I64)) (→ World)
   (if (or (= ticks 0) (not (playing? world))) world (run (advance world) (- ticks 1))))
 

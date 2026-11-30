@@ -4,6 +4,8 @@
  (snail core task)
  (snail runtime channel))
 
+(immutable-data)
+
 (define (step (n I64)) (→ (Option (Pair I64 I64)))
   (if (< n 3) (Some (Pair n (+ n 1))) (None)))
 
@@ -44,8 +46,17 @@
     ((None) (ok-or-panic (write-line out "reader saw end")))
     (_ (panic "unexpected item"))))
 
+(define (check-snapshot) (→ Unit) (! IO Suspend)
+  (let* ((channel (make-channel)) (first (array 9))
+         (_ (ok-or-panic (send (channel-sender channel) first)))
+         (next (array-set first 0 12))
+         (queued (expect-item (channel-stream channel))))
+    (unless (and (= (array-ref queued 0) 9) (= (array-ref next 0) 12))
+      (panic "updating the producer array changed a queued value"))))
+
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (check-iterator)
+  (check-snapshot)
   (unless (= (expect-item (iterator->stream (unfold-iterator 0 only-first))) 7)
     (panic "wrong first item"))
   (check-buffer (make-channel))

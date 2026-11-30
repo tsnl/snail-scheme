@@ -124,6 +124,7 @@
    Definition-value-set
    Program
    Program-items-set
+   Program-immutable-data-set
    empty-program
    primitive-global
    program-value
@@ -209,6 +210,7 @@
             "new"
             "effect"
             "handle"
+            "immutable-data"
             "enum"
             "type"
             "typeclass"
@@ -959,6 +961,7 @@
        (instances (Table (List Instance)))
        (associated (Table String))
        (plain Bool)
+       (immutable-data Bool)
        (items (List (Item Resolved)))
        (libraries (List (Pair String I64)))))
 
@@ -970,6 +973,7 @@
         (instances (empty-table))
         (associated (empty-table))
         (plain #t)
+        (immutable-data #f)
         (items (Nil))
         (libraries (Nil))))
 

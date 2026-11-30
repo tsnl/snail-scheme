@@ -215,8 +215,8 @@ that needs the consumer to keep pace must arrange that in its protocol.
 a function returning `Some (Pair item next-state)` or `None`. `iterator-next`
 returns the item and the remaining iterator. Calling it twice on the original
 iterator runs the step twice with the same state. Both calls yield the same
-item when the step uses immutable data. A step can still observe changes to
-a captured legacy record or array.
+item when the step uses immutable data. In a program using legacy mutation,
+a step can still observe changes to a captured record or array.
 
 `iterator->stream` gives an iterator a private cursor. Reading or polling
 the stream asks for one step and remembers the rest. Multiple readers share
