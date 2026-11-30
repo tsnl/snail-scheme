@@ -24,7 +24,7 @@
    (only (snail core io) Host)
    (prefix (snail runtime browser events) host-)
    (prefix (snail runtime browser storage) host-)
-   (snail shell task))
+   (snail core task))
   (begin
 
     ;; ---- Events ----
@@ -34,7 +34,7 @@
     (define save-kind (→ I32) 16)
 
     ;; Waiting for an event, like loading and storing a save below, starts
-    ;; on the host and waits by ticket ((snail shell task)'s `through-host`).
+    ;; on the host and waits by ticket ((snail core task)'s `through-host`).
     (record Events
       ((poll-event (Fn → I32))
        (wait-event (Fn → Unit))

@@ -9,7 +9,7 @@
  (snail shell static-resource)
  (snail shell static-resource serve)
  (only (snail shell http) header-values)
- (snail shell task)
+ (snail core task)
  (snail shell resource))
 
 (define (text) (→ Resource) (link-file "linked-resource.txt"))

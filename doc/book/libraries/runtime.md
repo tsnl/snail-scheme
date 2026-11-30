@@ -11,7 +11,7 @@ not these ([what the host is trusted with](../snail-scheme/capabilities.md#what-
 Only scalars cross: a handle is an `I32` the host gives, a string crosses a
 character or a scalar at a time, and a descriptor as staged `Bytes`. An
 operation that waits starts with one call and finishes with another under
-the ticket its completion wakes, through `(snail shell task)`'s
+the ticket its completion wakes, through `(snail core task)`'s
 `through-host`.
 
 ## The page

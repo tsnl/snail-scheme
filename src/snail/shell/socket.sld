@@ -1,7 +1,7 @@
 ;; Concrete TCP and UDP operations, as the capabilities `Tcp` and `Udp`:
 ;; each is a record of its operations, so a test makes its own. The host's
 ;; start an operation that waits on the native host and wait for its
-;; completion as a task does, by ticket ((snail shell task)'s
+;; completion as a task does, by ticket ((snail core task)'s
 ;; `through-host`).
 ;;
 ;; An Endpoint is parsed once, by `endpoint`: the type is exported without
@@ -22,7 +22,7 @@
    (snail core base)
    (only (snail core io) Host)
    (prefix (snail runtime native socket) host-)
-   (only (snail shell task) through-host))
+   (only (snail core task) through-host))
   (begin
 
     ;; ---- Endpoints ----

@@ -84,7 +84,7 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
 - Suspension is three functions, `make-prompt`, `with-prompt` and `suspend`:
   one-shot, delimited by its `with-prompt`, and in no type. `resume` is an
   ordinary `Fn`, so it is first-class — a scheduler can hold it and call it
-  later as a thunk, which is how tasks wait (`src/snail/shell/task.sld`) —
+  later as a thunk, which is how tasks wait (`src/snail/core/task.sld`) —
   and its frames run at most once: a second call panics. A prompt that
   answers `Never` is an exception, which is how every pass reports a source
   error. Multi-shot continuations are out of scope, since they require every

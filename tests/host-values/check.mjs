@@ -20,5 +20,4 @@ for (const value of [20n, -1n]) {
   const optional = api.optional(value);
   for (let i = 0; i < 3; i++) assert.equal(api['optional-value'](optional), value < 0 ? -1n : value + 1n);
 }
-assert.equal(api['close-resources'](), 0);
 console.log('host values: repeated calls, aliased arguments and nullable Any');

@@ -1,31 +1,9 @@
 # Tasks, files, processes and networks
 
 The libraries that wait on the world. Each operation that waits suspends
-the task that called it, through `(snail shell task)`, while the host does
+the task that called it, through `(snail core task)`, while the host does
 the work; each capability is a record of its operations, so a test makes
 its own ([runtimes](../runtimes/index.md)).
-
-## `(snail shell task)`
-
-Cooperative tasks on a scheduler, written in `snail-scheme`. A host makes
-the scheduler, hands it to each turn and wake, and closes it; a program
-starts tasks with `dispatch` (or `dispatch-in` a scheduler) and waits with
-`yield`, `sleep` and `await`. Those stop the task wherever it is, however
-deep in its calls, and the scheduler keeps the rest of it to run later. No
-function between the wait and the task's start says so in its type, and
-none takes anything for it ([suspension](../snail-scheme/suspension.md)).
-`through-host` is how every host operation waits: it starts the operation
-under a `ticket` and suspends until the host wakes it. A `Mailbox`
-(`make-mailbox`, `mailbox-post`, `mailbox-receive`,
-`mailbox-try-receive`) carries values between tasks.
-
-A task runs until it finishes: nothing cancels one, and tasks that want to
-stop each other arrange it, through a mailbox. `tasks-turn`, `tasks-wake!`
-and `tasks-close!` are the host's side, which a program never calls.
-
-[Task operations](../runtimes/tasks.md) and [driving the
-scheduler](../runtimes/scheduling.md) describe the model in full.
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/task.sld)
 
 ## `(snail shell async-files)`
 

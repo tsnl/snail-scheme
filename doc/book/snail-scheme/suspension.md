@@ -239,7 +239,9 @@ can be left and resumed. Three places are the backend's own:
   built on it, such as `array-map` and `string-generate`) is
   called by a loop that cannot go on from the middle. A suspension nothing
   resumes passes through it; one that may be resumed panics there
-  (`tests/programs/prompt-generate.scm`).
+  (`tests/programs/prompt-generate.scm`). So such a function does not
+  read or write a port of the host's: each waits for the host as a task
+  does.
 - **A top-level value** keeps a result. An initializer that suspended
   kept none: the next read of the value runs it again
   (`tests/programs/prompt-kept.scm`).

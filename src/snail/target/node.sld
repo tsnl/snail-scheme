@@ -43,7 +43,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail shell task) Scheduler dispatch-in)
+   (only (snail core task) Scheduler dispatch-in)
    (only (snail shell async-files) Files host-files)
    (only (snail shell resource) Resources host-resources)
    (only (snail shell process) Processes Signals host-processes host-signals)

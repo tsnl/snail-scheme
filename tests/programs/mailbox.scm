@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 ;; Two producers post into one mailbox and one consumer receives. The
 ;; consumer starts first and parks; each producer's first post comes

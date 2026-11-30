@@ -44,8 +44,8 @@ try {
   assert.equal(result.stderr, '');
   assert.equal(await readFile(join(caller, 'run-cwd.txt'), 'utf8'), 'caller');
 
-  // A read flushes an unterminated prompt, and one reader shares stdin
-  // between counts of bytes and lines.
+  // An unterminated prompt is written before the read waits, and one
+  // reader shares stdin between counts of bytes and lines.
   await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io))
     (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
       (let ((lines (buffered-reader in)))
@@ -63,6 +63,18 @@ try {
   await ready(prompted.child, 'prompt> ');
   prompted.child.stdin.end('λ😀tail\n');
   assert.equal((await prompted).stdout, 'prompt> "λ"\n(Some "😀tail")\n#()\n');
+
+  // A task waiting on standard input holds up no other: main's sleep ends
+  // and it writes while the reader still waits.
+  await writeFile(join(project, 'main.scm'), `(import (snail core base) (snail core io) (snail core task))
+    (define (main (in Standard-Input) (out Standard-Output)) (→ (Result Unit Io-Error))
+      (dispatch (lambda () (ok-or-panic (result-let* ((line (read-line (buffered-reader in))) (_ (write out line))) (newline out)))))
+      (sleep 10)
+      (write-line out "tick"))`);
+  const waiting = run();
+  await ready(waiting.child, 'tick\n');
+  waiting.child.stdin.end('typed\n');
+  assert.equal((await waiting).stdout, 'tick\n(Some "typed")\n');
 
   await writeFile(join(project, 'main.scm'), source('(panic "run failure")'));
   const failure = run();

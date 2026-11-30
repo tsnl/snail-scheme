@@ -2,7 +2,7 @@
   (export notes)
   (import
    (snail core base)
-   (snail shell task)
+   (snail core task)
    (snail shell dom)
    (snail shell fetch)
    (snail shell ui)

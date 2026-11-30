@@ -279,9 +279,11 @@ implements, `snail.runtime.…` (#566): `snail.runtime.link`,
 and `snail.runtime.browser.events`, `.storage`, `.dom` and
 `.fetch` on the page. A `(snail runtime …)` library declares one of these
 interfaces as externs, and nothing else, so it has no items and emits no
-code: the program's module imports from the host itself.
-The Rust support module, built from `crates/snail-scheme-support`, is
-`snail.core.support`, which a build fuses into the program's module.
+code: the program's module imports from the host itself. Core's own are
+declared in `(snail core io)`: `snail.core.streams`, the host's files and
+standard streams, which every host provides, and the Rust support module,
+built from `crates/snail-scheme-support`, `snail.core.support`, which a
+build fuses into the program's module.
 
 ## Compiler inputs
 
@@ -385,7 +387,8 @@ for good.
 | `crates/snail-scheme-support/src/bin/snail-link.rs` | Stage 0's linker, the assembler and `wasm-fuse` as a native program, which links the command line for the bootstrap. See [the bootstrap](bootstrap.md#running-and-linking). |
 | `host/chez/snail/stage0/build.sld` | The bootstrap of the command line, and nothing else. Each compile has private scratch; rebuilding the command line holds `build/lock`. |
 | `host/chez/snail/stage0/process.sls` | Synchronous tool capture through private output files and a constant shell script with positional arguments. The parent reaps before reading or deleting files; stdin is EOF. The host boundary uses Chez process and file primitives. |
-| `crates/snail-scheme-support/` | Rust scalar services: math, Unicode, float text, console and file IO, directory and path operations, the monotonic clock, panics. External resources use explicit handles; managed references remain engine-traced. Its `assembler` feature builds the toolchain's runtime, which tools written in `snail-scheme` link (`build-toolchain-tool`), with in-process assembly and static linking for `(snail shell assembler)`, shared by the native executable. |
+| `crates/snail-scheme-support/` | Rust scalar services: math, Unicode, float text, directory and path operations, arguments and the environment, the monotonic clock, panics. Managed references remain engine-traced. Its `assembler` feature builds the toolchain's runtime, which tools written in `snail-scheme` link (`build-toolchain-tool`), with in-process assembly and static linking for `(snail shell assembler)`, shared by the native executable. |
+| `host/browser/streams.mjs`, `host/native/streams.mjs` | `(snail core io)`'s streams: the boundary both hosts share, and Node's files and standard streams, read and written as a task waits. |
 | `host/native/run-snail.mjs` | Node/WASI program execution, the compiled compiler's included, on Node's main thread, plus module loading; it drives the program's task scheduler through `host/browser/tasks.mjs`, as the page does. A trap is status 2 and a WASI exit its own, as on wasmtime. |
 | `src/`, `host/chez/` | Typed language libraries and the explicit Chez adapters. `host/chez/load.scm` permits only the compiler's source closure and stage-zero tools. |
 

@@ -1,6 +1,6 @@
 ;; The bytes of a linked file, as every host provides them, by the handle
 ;; the program was linked with. A host reads a file only when the program
-;; asks: `read` starts reading it under a ticket of (snail shell task) and
+;; asks: `read` starts reading it under a ticket of (snail core task) and
 ;; returns at once; once the ticket wakes, `finish` answers the file's
 ;; length and holds its bytes, which `byte` reads, until the next `finish`.
 ;; (snail shell resource)'s `host-resources` is made of these.

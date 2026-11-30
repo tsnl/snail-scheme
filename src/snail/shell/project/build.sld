@@ -894,11 +894,13 @@
             "native/process-imports.mjs"
             "native/process.mjs"
             "native/socket-imports.mjs"
+            "native/streams.mjs"
             "native/tcp.mjs"
             "native/udp.mjs"
             "native/web-imports.mjs"
             "browser/gpu.mjs"
             "browser/load.mjs"
+            "browser/streams.mjs"
             "browser/tasks.mjs"
             "browser/trace.mjs"))
 
@@ -996,6 +998,7 @@
             "gpu.mjs"
             "storage.mjs"
             "load.mjs"
+            "streams.mjs"
             "style.css"
             "ui.mjs"
             "dom.mjs"

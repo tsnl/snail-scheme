@@ -4,7 +4,7 @@
 ;; its port; a listener, connection or UDP socket as the host's handle,
 ;; which is never 0. An operation that waits is started by `start-NAME`,
 ;; which reads its arguments at once, and answered by `finish` with its
-;; ticket ((snail shell task)'s `through-host`); a close answers at once.
+;; ticket ((snail core task)'s `through-host`); a close answers at once.
 ;;
 ;; An answer is -1 for a failure, and otherwise the operation's own number.
 ;; The host holds what else an answer carries until it answers again, so

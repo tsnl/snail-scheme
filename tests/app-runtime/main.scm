@@ -4,7 +4,7 @@
 ;; the scene's state is, and the buttons the check clicks.
 (import
  (snail core base)
- (snail shell task)
+ (snail core task)
  (snail shell app)
  (snail shell wire)
  (only (snail core io) Clock)

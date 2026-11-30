@@ -34,7 +34,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail shell task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
+   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
    (snail shell gpu)
    (only (snail shell math) log)
    (only (snail shell random) Random make-random random-next random-below)

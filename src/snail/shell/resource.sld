@@ -22,7 +22,7 @@
    (only (snail core io) Host)
    (prefix (snail runtime resource) host-)
    (only (snail core forms) link-handle)
-   (only (snail shell task) ticket await))
+   (only (snail core task) ticket await))
   (begin
 
     ;; ---- Resources ----

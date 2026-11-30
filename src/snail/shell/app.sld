@@ -121,7 +121,7 @@
    run-scene)
   (import
    (except (snail core base) instance)
-   (snail shell task)
+   (snail core task)
    (snail shell math)
    (snail shell page)
    (snail core table)

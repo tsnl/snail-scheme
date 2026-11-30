@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 (define (child (out Standard-Output) (label String)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out (string-append label " starts"))))

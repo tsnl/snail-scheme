@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task)
+ (snail core task)
  (snail shell resource))
 
 (define (asset) (→ Resource) (link-file "linked-resource.txt"))

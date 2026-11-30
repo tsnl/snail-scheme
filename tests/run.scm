@@ -18,7 +18,7 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail shell task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
+ (only (snail core task) dispatch Mailbox make-mailbox mailbox-post mailbox-receive)
  (snail shell process))
 
 ;; ---- Commands ----

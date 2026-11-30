@@ -1,6 +1,6 @@
 # Task operations
 
-`(snail shell task)` defines tasks and the scheduler that runs them, both
+`(snail core task)` defines tasks and the scheduler that runs them, both
 in `snail-scheme`:
 
 | Operation | Meaning |
@@ -22,7 +22,7 @@ in `snail-scheme`:
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 (define (main (out Standard-Output)) (→ Unit)
   (dispatch
@@ -246,9 +246,17 @@ finishes by taking the result the host built for it:
     (finish id))))
 ```
 
-`(snail shell socket)`, `(snail shell process)` and the application's
-event and storage waits all wait through `through-host`, from whichever
-task called them. Waiting needs no lock,
+`(snail core io)`'s standard streams and files, `(snail shell socket)`,
+`(snail shell process)` and the application's event and storage waits
+all wait through `through-host`, from whichever task called them. So a
+program's reads and writes need a task, which every target's `main` is.
+On Node the streams are `host/native/streams.mjs`: files and the standard
+streams by their descriptors, read and written on libuv's threads, and
+standard input through Node's own stream. A file operation asked while no
+other task is live, as each of a compile's is, holds up none, so Node does
+it at once rather than on those threads; on a page,
+`host/browser/streams.mjs` prints standard output and error a line at a
+time and has no files. Waiting needs no lock,
 because a task runs until it waits: nothing else runs between taking a
 ticket and awaiting it, so neither a post nor a host completion can come
 first.
@@ -263,7 +271,7 @@ than one after another.
 ## The host boundary
 
 The host sees the scheduler only through five exports of
-`(snail shell task)`:
+`(snail core task)`:
 
 | Export | Meaning |
 | --- | --- |

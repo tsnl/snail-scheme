@@ -41,7 +41,7 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail shell task) Scheduler dispatch-in)
+   (only (snail core task) Scheduler dispatch-in)
    (only (snail shell resource) Resources host-resources)
    (only (snail shell page) Events Page-Storage host-events host-storage)
    (only (snail shell gpu) Gpu host-gpu)

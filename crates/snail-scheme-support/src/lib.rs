@@ -1,14 +1,13 @@
 //! Scalar host services linked into `snail-scheme`'s Wasm programs.
 //!
-//! Managed values remain in compiled `snail-scheme`. Rust owns streams behind scalar
-//! IDs and path-reply scratch; it never holds guest GC roots.
+//! Managed values remain in compiled `snail-scheme`. Rust owns path-reply
+//! scratch; it never holds guest GC roots.
 
 // Ordinary cargo tests exercise helpers independently of a Wasm engine.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 #[cfg(feature = "assembler")]
 pub mod assembler;
-mod host;
 mod io;
 mod paths;
 #[cfg(feature = "unicode")]
@@ -45,7 +44,6 @@ fn fail_message(message: &str) -> ! {
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     {
         eprintln!("snail: {message}");
-        io::close_all();
         std::process::exit(1)
     }
     #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -75,11 +73,10 @@ pub extern "C" fn panic_byte(byte: u32) {
     PANIC_MESSAGE.with_borrow_mut(|message| message.push(byte as u8));
 }
 
-/// Release files, flushing buffered output, then report the message and stop.
+/// Report the message and stop.
 #[unsafe(export_name = "snail:panic/raise")]
 pub extern "C" fn panic_raise() {
     let message = PANIC_MESSAGE.with_borrow_mut(std::mem::take);
-    io::close_all();
     fail_message(&String::from_utf8_lossy(&message))
 }
 

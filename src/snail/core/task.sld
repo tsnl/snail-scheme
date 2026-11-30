@@ -7,7 +7,7 @@
 ;; it is, however deep in its calls, and its scheduler keeps the rest of
 ;; it to run later. No function between the wait and the task's start says
 ;; so in its type, and none takes anything for it.
-(define-library (snail shell task)
+(define-library (snail core task)
   (export
    yield sleep await ticket current-scheduler
    Scheduler make-scheduler dispatch-in
@@ -92,11 +92,12 @@
     ;; ---- The scheduler ----
 
     ;; A stopped task is in exactly one list: the ready tasks, newest first;
-    ;; the timers, by deadline; or the waiters. The running task is in
-    ;; none. Tickets and task ids count from 1 in each scheduler, and the
+    ;; the rest of the turn's batch; the timers, by deadline; or the
+    ;; waiters. The running task is in none. Tickets and task ids count from 1 in each scheduler, and the
     ;; host addresses every wake to its own scheduler.
     (record Scheduler
       ((ready (List Runnable))
+       (batch (List Runnable))
        (timers (List Pending))
        (waiters (List Waiter))
        (running I64)
@@ -107,6 +108,7 @@
     (define (make-scheduler) (→ Scheduler)
       (new Scheduler
         (ready (Nil))
+        (batch (Nil))
         (timers (Nil))
         (waiters (Nil))
         (running 0)
@@ -194,10 +196,11 @@
         ((Nil) (unit))
         ((Cons (Runnable id run) rest)
          (unless (● scheduler closed)
+           (set! (● scheduler batch) rest)
            (set! (● scheduler running) id)
            (record! scheduler now id (stepped scheduler run))
            (set! (● scheduler running) 0)
-           (run-batch! scheduler now rest)))))
+           (run-batch! scheduler now (● scheduler batch))))))
 
     ;; A task that stops after its scheduler has closed is forgotten. A
     ;; sleeper's deadline counts from the turn it slept in.
@@ -284,15 +287,17 @@
     (define (tasks-close! (scheduler Scheduler)) (→ Unit)
       (set! (● scheduler closed) #t)
       (set! (● scheduler ready) (Nil))
+      (set! (● scheduler batch) (Nil))
       (set! (● scheduler timers) (Nil))
       (set! (● scheduler waiters) (Nil)))
 
     (define (tasks-running (scheduler Scheduler)) (→ I64)
       (● scheduler running))
 
-    ;; The stopped tasks, which a closed scheduler has none of.
+    ;; The stopped tasks, which a closed scheduler has none of. Asked while
+    ;; a task runs, 0 means no other task could run before it waits again.
     (define (tasks-live (scheduler Scheduler)) (→ I64)
-      (+ (length (● scheduler ready))
+      (+ (+ (length (● scheduler ready)) (length (● scheduler batch)))
          (+ (length (● scheduler timers)) (length (● scheduler waiters)))))
 
     (expose make-scheduler "tasks:create")

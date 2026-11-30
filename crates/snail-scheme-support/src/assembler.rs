@@ -24,9 +24,7 @@ pub fn assemble(text: &str) -> Result<Vec<u8>, String> {
 
 const ADAPTER: &str = r#"(module
   (import "snail.core.support" "snail:report-error" (func $report (param i32 i32)))
-  (import "snail.core.support" "snail:io/close-all" (func $close (result i32)))
-  (export "diagnostics/report-error" (func $report))
-  (export "close-resources" (func $close)))"#;
+  (export "diagnostics/report-error" (func $report)))"#;
 
 /// Resolve the scalar ABI, then prune from the public exports. Internal exports
 /// remain available until imports have been resolved, including re-export chains.
@@ -192,7 +190,6 @@ mod tests {
           (memory (export "memory") 1)
           (func (export "_initialize"))
           (func (export "snail:report-error") (param i32 i32))
-          (func (export "snail:io/close-all") (result i32) i32.const 0)
           (func (export "snail:answer") (result i32) i32.const 42))"#,
         )
         .unwrap();
@@ -221,14 +218,7 @@ mod tests {
         exports.sort_unstable();
         assert_eq!(
             exports,
-            [
-                "_initialize",
-                "close-resources",
-                "main",
-                "memory",
-                "user/function",
-                "yielding"
-            ]
+            ["_initialize", "main", "memory", "user/function", "yielding"]
         );
         assert_eq!(bytes, link(program, &runtime).unwrap());
     }

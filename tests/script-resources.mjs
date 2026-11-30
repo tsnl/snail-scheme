@@ -22,6 +22,7 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {blobPartSize, createWasi, linkModule, objectPath, partPath, runMain} from '../host/browser/load.mjs';
 import {createTasks, taskExports} from '../host/browser/tasks.mjs';
+import {pageStreams, streamImports} from '../host/browser/streams.mjs';
 
 const execute = promisify(execFile), root = process.argv[2];
 const project = await mkdtemp(join(tmpdir(), 'snail-workspace-resources-'));
@@ -52,10 +53,11 @@ async function pageOutput(directory, name) {
       if (!response.ok) throw new Error(`${response.status} fetching ${file}`);
       return response.arrayBuffer();
     };
-    const wasi = createWasi({print: (fd, line) => lines.push(line)});
+    const print = (fd, line) => lines.push(line), wasi = createWasi({print});
     let program;
     const tasks = createTasks(() => program && taskExports(program), {reportError(error) { throw error; }});
-    program = await linkModule(read, name, wasi, {}, () => tasks);
+    const streams = streamImports(() => program, () => tasks, pageStreams(print));
+    program = await linkModule(read, name, wasi, {'snail.core.streams': streams}, () => tasks);
     runMain(program.exports, tasks);
     try { await tasks.drive(); }
     finally { tasks.close(); }

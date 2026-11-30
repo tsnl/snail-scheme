@@ -230,7 +230,7 @@
   (import
    (snail core base)
    (only (snail core io) Host)
-   (only (snail shell task) through-host)
+   (only (snail core task) through-host)
    (prefix (snail runtime gpu) host-))
   (begin
 

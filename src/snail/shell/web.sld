@@ -18,7 +18,7 @@
    (snail core base)
    (only (snail core io) Host)
    (prefix (snail runtime native web) host-)
-   (only (snail shell task) ticket await))
+   (only (snail core task) ticket await))
   (begin
 
     ;; ---- The capability ----

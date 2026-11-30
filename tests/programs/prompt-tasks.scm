@@ -1,7 +1,7 @@
 (import
  (snail core base)
  (snail core io)
- (snail shell task))
+ (snail core task))
 
 ;; A task waits wherever it is: inside a callback an ordinary function
 ;; calls, inside a generator's body, inside a handler. Nothing between the

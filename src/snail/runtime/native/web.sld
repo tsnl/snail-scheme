@@ -2,7 +2,7 @@
 ;; the file at a URL, and parts of it. A URL is sent first, a character at
 ;; a time and ended by `argument-end`; `start-size` and `start-part` take
 ;; the URL sent last, and `finish` answers each with its ticket
-;; ((snail shell task)'s `through-host`), as (snail runtime native socket)
+;; ((snail core task)'s `through-host`), as (snail runtime native socket)
 ;; answers.
 ;;
 ;; An answer is -1 for a failure and 0 otherwise. The host holds what an

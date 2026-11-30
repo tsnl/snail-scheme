@@ -2,6 +2,7 @@
 // and reset their presentation before each run.
 import {readLinkedFile} from './storage.mjs';
 import {createWasi, linkModule, readStoredBlob} from './load.mjs';
+import {pageStreams, streamImports} from './streams.mjs';
 import {applicationEntry, HIDDEN} from './runtime.mjs';
 
 export const running = [];
@@ -22,9 +23,11 @@ export async function startPage(application, url) {
 }
 
 async function linkApplication(application, program, read) {
-  const wasi = createWasi({print: printer(application)});
-  application.program = await linkModule(read, program, wasi, application.imports,
-                                         () => application.runtime.execution.tasks,
+  const print = printer(application), wasi = createWasi({print});
+  const tasks = () => application.runtime.execution.tasks;
+  const streams = streamImports(() => application.program, tasks, pageStreams(print));
+  application.program = await linkModule(read, program, wasi, {...application.imports, 'snail.core.streams': streams},
+                                         tasks,
                                          (digest, size, width) => readLinkedFile(digest, () => readStoredBlob(read, digest, size, width)));
 }
 

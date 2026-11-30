@@ -1,4 +1,4 @@
-// The host side of (snail shell task). The scheduler is `snail-scheme`'s; a
+// The host side of (snail core task). The scheduler is `snail-scheme`'s; a
 // host drives it a turn at a time and completes the host operations its
 // tasks wait on. A task takes a ticket, starts the operation through a
 // synchronous import that returns at once, awaits the ticket, and then
@@ -9,7 +9,7 @@
 
 import {traced} from './trace.mjs';
 
-// The program's exports, which hold (snail shell task)'s, or null when the
+// The program's exports, which hold (snail core task)'s, or null when the
 // program does not link it and has no tasks to drive. A program is a
 // loaded program or its bare instance, as `programEntry` takes them.
 export function taskExports(program) {
