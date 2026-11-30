@@ -34,9 +34,9 @@
     ;; The length of the file at a URL, and the bytes of each span of it,
     ;; asked for together.
     (typeclass (Web W)
-      (declare (web-size (web W) (url String)) (→ (Result I64 String)))
+      (declare (web-size (web W) (url String)) (→ (Result I64 String)) (! IO Suspend))
       (declare (web-parts (web W) (url String) (spans (List Span)))
-        (→ (List (Result Bytes String)))))
+        (→ (List (Result Bytes String))) (! IO Suspend)))
 
     ;; Node's web, which only a Host makes.
     (enum Host-Web
@@ -46,10 +46,10 @@
       (The-Web))
 
     (instance (Web Host-Web)
-      (define (web-size (web Host-Web) (url String)) (→ (Result I64 String))
+      (define (web-size (web Host-Web) (url String)) (→ (Result I64 String)) (! IO Suspend)
         (native-size url))
       (define (web-parts (web Host-Web) (url String) (spans (List Span)))
-        (→ (List (Result Bytes String)))
+        (→ (List (Result Bytes String))) (! IO Suspend)
         (native-parts url spans)))
 
     ;; ---- Requests ----
@@ -57,11 +57,11 @@
     ;; A URL is sent just before the request that takes it starts, and
     ;; nothing between the two lets another task run.
 
-    (define (send-url (url String)) (→ Unit)
+    (define (send-url (url String)) (→ Unit) (! IO)
       (for-each host-argument-character (string->list url))
       (host-argument-end))
 
-    (define (native-size (url String)) (→ (Result I64 String))
+    (define (native-size (url String)) (→ (Result I64 String)) (! IO Suspend)
       (let ((id (ticket)))
         (send-url url)
         (host-start-size id)
@@ -72,7 +72,9 @@
     ;; once, for all of them; then each is finished in turn, and its bytes
     ;; read before the next is. An empty span asks for nothing.
 
-    (define (native-parts (url String) (spans (List Span))) (→ (List (Result Bytes String)))
+    (define (native-parts (url String) (spans (List Span)))
+      (→ (List (Result Bytes String)))
+      (! IO Suspend)
       (let ((ids (map (lambda (span)
                         (if (= (● span count) 0)
                             (None)
@@ -94,7 +96,10 @@
 
     ;; ---- Answers ----
 
-    (define (answered (url String) (answer I32) (success (Fn → T))) (→ (Result T String)) (∀ (T))
+    (define (answered (url String) (answer I32) (success (Fn → T ! IO)))
+      (→ (Result T String))
+      (! IO)
+      (∀ (T))
       (if (< answer 0)
           (Err (string-append "cannot read " url ": " (reason (held-text 0))))
           (Ok (success))))
@@ -109,12 +114,12 @@
                             (substring code 5 (string-length code))))
             (else code)))
 
-    (define (held-bytes (position I32)) (→ Bytes)
+    (define (held-bytes (position I32)) (→ Bytes) (! IO)
       (array-generate (i32->i64 (host-held-length position))
                       (lambda (index) (i32->u8 (host-held-byte position (i64->i32 index))))))
 
     ;; Codes are ASCII.
 
-    (define (held-text (position I32)) (→ String)
+    (define (held-text (position I32)) (→ String) (! IO)
       (string-generate (i32->i64 (host-held-length position))
                        (lambda (index) (i32->char (host-held-byte position (i64->i32 index))))))))

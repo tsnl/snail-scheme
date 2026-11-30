@@ -45,7 +45,7 @@
          (< (axial-depth m 20000.0) 1.0)
          (> (axial-depth m 64000.0) 1.0))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out
                                (string-append "20 km horizon in range: "
                                               (repr (horizon-in-range?)))))

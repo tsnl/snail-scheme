@@ -134,7 +134,7 @@
       ((image Colmap-Image)
        (photo (Stream Image))))
 
-    (define (sent-for (photographs Photographs) (image Colmap-Image)) (→ Arriving)
+    (define (sent-for (photographs Photographs) (image Colmap-Image)) (→ Arriving) (! IO)
       (let* ((channel (make-channel)) (sender (channel-sender channel)))
         (dispatch (lambda ()
                     (ok-or-panic (send sender ((● photographs photograph) image)))
@@ -159,7 +159,9 @@
         (height (● (● scene camera) height))
         (capacity entries)))
 
-    (define (programs-for (gpu Host-Gpu) (scene Scene) (capacity I64) (entries I64)) (→ Programs)
+    (define (programs-for (gpu Host-Gpu) (scene Scene) (capacity I64) (entries I64))
+      (→ Programs)
+      (! IO Suspend)
       (let* ((cloud (splat-params capacity))
              (sensor (sensor-of scene entries))
              (training (training-step cloud sensor))
@@ -179,7 +181,7 @@
                              (● (fuse-program (Nil) (opacity-reset cloud)) second)
                              (given-by step))))))
 
-    (define (release-programs (gpu Host-Gpu) (p Programs)) (→ Unit)
+    (define (release-programs (gpu Host-Gpu) (p Programs)) (→ Unit) (! IO)
       (release-program gpu (● p reset))
       (release-program gpu (● p densify))
       (release-program gpu (● p step)))
@@ -197,7 +199,7 @@
     ;; point's, its scale the root of the mean squared distance to its
     ;; three nearest neighbours, unrotated, with opacity 0.1, and only
     ;; degree 0 shading, as the reference starts.
-    (define (start-cloud (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Unit)
+    (define (start-cloud (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Unit) (! IO Suspend)
       (let* ((points (list->array (● scene points)))
              (count (array-length points))
              (capacity (● p capacity))
@@ -233,7 +235,9 @@
 
     ;; log(sqrt(d)) of each point's mean squared distance to its three
     ;; nearest, at least 1e-7.
-    (define (initial-scales (gpu Host-Gpu) (points (Array Colmap-Point))) (→ (Array F64))
+    (define (initial-scales (gpu Host-Gpu) (points (Array Colmap-Point)))
+      (→ (Array F64))
+      (! IO Suspend)
       (let* ((count (array-length points))
              (view (param "points" (list count 3) (Float)))
              (program (lower gpu "nearest" (fuse (list (nearest-distances view))) (Nil))))
@@ -256,7 +260,7 @@
                      (image Colmap-Image)
                      (photo Image)
                      (rate F64))
-      (→ Unit)
+      (→ Unit) (! IO)
       (aim gpu (● p step) (● p sensor) scene image photo)
       (write-param gpu (● p step) "rate" (floats (list rate)))
       (run-program gpu (● p step)))
@@ -271,7 +275,7 @@
                  (scene Scene)
                  (image Colmap-Image)
                  (photo Image))
-      (→ Unit)
+      (→ Unit) (! IO)
       (unless (and (= (i32->i64 (● photo width)) (● sensor width))
                    (= (i32->i64 (● photo height)) (● sensor height)))
         (panic (string-append (● image name) " is not the size of the scene's camera")))
@@ -292,7 +296,7 @@
     ;; the device timed: the twelve slowest, with the seconds each took
     ;; and its kernel, and the step's twelve largest kinds of buffer. It
     ;; trains that step twice.
-    (define (profile (gpu Host-Gpu) (out Standard-Output) (p Programs)) (→ Unit)
+    (define (profile (gpu Host-Gpu) (out Standard-Output) (p Programs)) (→ Unit) (! IO Suspend)
       (work-done gpu)
       (let ((times (list-sort (lambda (a b) (> (● a second) (● b second)))
                               (profile-program gpu (● p step)))))
@@ -328,7 +332,7 @@
     ;; half of it is live, up to `most` gaussians, with at least eight
     ;; entries a gaussian. A full cloud densifies only as far as its room.
     (define (densified (gpu Host-Gpu) (p Programs) (scene Scene) (step I64) (most I64))
-      (→ (Pair Programs I64))
+      (→ (Pair Programs I64)) (! IO Suspend)
       (write-param gpu (● p densify) "prune-big" (floats (list (if (> step 3000) 1.0 0.0))))
       (write-param gpu (● p densify)
                    "seed"
@@ -344,7 +348,7 @@
 
     ;; Programs twice as roomy for entries once the last step's binning
     ;; asked for more than three quarters of them, up to 2^27.
-    (define (roomy (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Programs)
+    (define (roomy (gpu Host-Gpu) (p Programs) (scene Scene)) (→ Programs) (! IO Suspend)
       (let ((entries (scalar-of (read-sink gpu (● p step) 2))) (room (● p sensor capacity)))
         (if (and (> (* 4.0 entries) (* 3.0 (i64->f64 room))) (< room 134217728))
             (grown gpu p scene (● p capacity) (* 2 room))
@@ -354,7 +358,7 @@
     ;; released, and given back, so only one set of scratch is ever held.
     ;; Densification's own params are written as it runs, but the extent.
     (define (grown (gpu Host-Gpu) (p Programs) (scene Scene) (capacity I64) (entries I64))
-      (→ Programs)
+      (→ Programs) (! IO Suspend)
       (let ((stash (stash-params gpu (● p step))))
         (release-programs gpu p)
         (let ((bigger (programs-for gpu scene capacity entries)))
@@ -368,7 +372,7 @@
       ((pipeline Gpu-Render-Pipeline)
        (sizes Gpu-Buffer)))
 
-    (define (make-presenter (gpu Host-Gpu) (format Texture-Format)) (→ Presenter)
+    (define (make-presenter (gpu Host-Gpu) (format Texture-Format)) (→ Presenter) (! IO)
       (new Presenter
         (pipeline (create-render-pipeline gpu
                                           (new Render-Pipeline-Descriptor
@@ -397,13 +401,13 @@
     ;; How a page shows a step: its image on the canvas, whose format is
     ;; `format`. And how a host without a screen does.
     (define (shown-on-canvas (gpu Host-Gpu) (format Texture-Format))
-      (→ (Fn Programs → Unit))
+      (→ (Fn Programs → Unit ! IO)) (! IO)
       (let ((presenter (make-presenter gpu format)))
-        (lambda ((p Programs)) (→ Unit) (present gpu presenter p))))
+        (lambda ((p Programs)) (→ Unit) (! IO) (present gpu presenter p))))
 
     (define (shown-nowhere (p Programs)) (→ Unit) (unit))
 
-    (define (present (gpu Host-Gpu) (presenter Presenter) (p Programs)) (→ Unit)
+    (define (present (gpu Host-Gpu) (presenter Presenter) (p Programs)) (→ Unit) (! IO)
       (let* ((canvas (current-texture gpu))
              (sensor (● p sensor))
              (group (create-bind-group gpu (new Bind-Group-Descriptor
@@ -474,7 +478,7 @@
                    (scene Scene)
                    (options Options)
                    (shown (Fn Programs → Unit)))
-      (→ Programs)
+      (→ Programs) (! IO Suspend)
       (let* ((capacity (min (● options gaussians) (max 1048576 (* 2 (length (● scene points))))))
              (p (programs-for gpu scene capacity (* 4 capacity))))
         (start-cloud gpu p scene)
@@ -516,7 +520,7 @@
 
     ;; The cloud the programs trained, its params read back from the
     ;; device as they are.
-    (define (trained-cloud (gpu Host-Gpu) (p Programs)) (→ Trained)
+    (define (trained-cloud (gpu Host-Gpu) (p Programs)) (→ Trained) (! IO Suspend)
       (let ((param (lambda (name) (read-param gpu (● p step) name))))
         (new Trained
           (live (param "live"))
@@ -532,7 +536,7 @@
     ;; The run with one more photograph sent for: one not yet sent for
     ;; this round, picked at random, from a new round once every one has
     ;; been.
-    (define (sending (photographs Photographs) (run Run) (scene Scene)) (→ Run)
+    (define (sending (photographs Photographs) (run Run) (scene Scene)) (→ Run) (! IO)
       (let* ((round (if (null? (● run round)) (● scene training) (● run round)))
              (random (random-next (● run random)))
              (pick (random-below random (length round))))
@@ -552,7 +556,7 @@
              (scene Scene)
              (options Options)
              (shown (Fn Programs → Unit)))
-      (→ Run)
+      (→ Run) (! IO Suspend)
       (match (● run arriving)
         ((Cons next rest)
          (let ((sent (Run-arriving-set run rest)))
@@ -580,7 +584,7 @@
                      (options Options)
                      (shown (Fn Programs → Unit))
                      (next Arriving))
-      (→ Run)
+      (→ Run) (! IO Suspend)
       (let ((step (● run step)) (p (● run programs)) (photo (expect-item (● next photo))))
         (step-on gpu p
                  scene
@@ -610,7 +614,7 @@
     ;; The step's loss, the gaussians live and the entries they were
     ;; binned into, each against its capacity, and the seconds so far.
     (define (report (gpu Host-Gpu) (clock Host-Clock) (out Standard-Output) (run Run) (p Programs))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (let ((loss (scalar-of (read-sink gpu (● p step) 0)))
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
             (seconds
@@ -633,7 +637,7 @@
     ;; camera by a program on the trained params and clamped to 1, as the
     ;; reference measures.
     (define (held-out-psnr (photographs Photographs) (gpu Host-Gpu) (p Programs) (scene Scene))
-      (→ F64)
+      (→ F64) (! IO Suspend)
       (let* ((cloud (splat-params (● p capacity)))
              (sensor (● p sensor))
              (target (rgba8-image (param "target"

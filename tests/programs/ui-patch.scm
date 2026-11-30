@@ -17,7 +17,7 @@
 (enum Msg
   (Next ((from I64))))
 
-(define (update (step I64) (message Msg)) (→ (Pair I64 (List (Fn → Msg))))
+(define (update (step I64) (message Msg)) (→ (Pair I64 (List (Fn → Msg ! IO Suspend))))
   (match message ((Next from)
                   (unless (= from step) (panic "listener captured a stale model"))
                   (Pair (+ from 1) (Nil)))))
@@ -50,7 +50,7 @@
 (define (item (name String)) (→ (Html Msg))
   (Element "li" (list (Keyed name)) (list (Text name))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   (dispatch
    (lambda ()
      (let ((result (with-memory-dom (list (Fire "next" "click" no-event)

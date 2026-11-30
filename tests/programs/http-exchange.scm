@@ -79,11 +79,11 @@
   (define (close-connection (connection Stream)) (→ (Result Unit Io-Error))
     (close-stream! connection)))
 
-(define (run (state Stream) (handler (Fn Request → (Result Response String))))
-  (→ (Result Unit (Exchange-Error String)))
+(define (run (state Stream) (handler (Fn Request → (Result Response String) ! Suspend)))
+  (→ (Result Unit (Exchange-Error String))) (! IO Suspend)
   (serve-one state 250 handler))
 
-(define (echo (request Request)) (→ (Result Response String))
+(define (echo (request Request)) (→ (Result Response String)) (! Suspend)
   (sleep 1)
   (Ok (new Response (status 200) (headers (Nil)) (body (● request body)))))
 
@@ -98,7 +98,7 @@
 (define (request) (→ Bytes)
   (ascii "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nbodyignored pipeline"))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

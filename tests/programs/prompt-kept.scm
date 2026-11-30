@@ -18,16 +18,16 @@
 
 ;; A value that fails the first time it is read.
 (define fragile
-  (→ I64)
+  (→ I64) (! Suspend)
   (let ((attempt (attempt!)))
     (if (< attempt 2) (absurd (suspend failing "not yet")) (* attempt 21))))
 
-(define (read-fragile (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (read-fragile (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out
               (with-prompt failing
                            (lambda () (repr fragile))
                            (lambda (why resume) (string-append "failed: " why)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (read-fragile out)) (_ (read-fragile out)) (_ (read-fragile out)))
     (write-line out (string-append "attempts: " (repr (● attempts value))))))

@@ -13,7 +13,9 @@
     ((Pinch ratio) (string-append "pinch " (repr ratio)))))
 
 ;; Feeds the inputs in order and prints what each one meant.
-(define (play (out Standard-Output) (name String) (inputs (List Input))) (→ (Result Unit Io-Error))
+(define (play (out Standard-Output) (name String) (inputs (List Input)))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (string-append name ": "
                                  (string-join (● (fold-left (lambda (state input)
                                                               (match (recognize
@@ -29,7 +31,7 @@
                                                  second)
                                               "; "))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (play out "pointing" (list (Pointer-Move 1 10 10) (Pointer-Move 1 12 11))))
                 (_ (play out
                          "tap"

@@ -7,10 +7,10 @@
 ;; resumed: `array-generate` is written in the language.
 (define pausing (→ (Prompt I64 I64)) (make-prompt))
 
-(define (doubled) (→ (Array I64))
+(define (doubled) (→ (Array I64)) (! Suspend)
   (with-prompt pausing
                (lambda () (array-generate 3 (lambda (index) (suspend pausing index))))
                (lambda (index resume) (resume (* index 2)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-join (map repr (array->list (doubled))) " ")))

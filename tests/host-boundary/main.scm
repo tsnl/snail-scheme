@@ -2,9 +2,9 @@
  (snail core base)
  (boundary value))
 
-(extern note-text "snail.test" "text" (Fn String → I32))
-(extern note-bytes "snail.test" "bytes" (Fn I32 Bytes → I32))
-(extern receive-managed "snail.test" "managed" (Fn → (Result Payload String)))
+(extern note-text "snail.test" "text" (Fn String → I32 ! IO))
+(extern note-bytes "snail.test" "bytes" (Fn I32 Bytes → I32 ! IO))
+(extern receive-managed "snail.test" "managed" (Fn → (Result Payload String) ! IO))
 
 ;; The host holds a reference it cannot open, and hands it back.
 (record State
@@ -25,13 +25,13 @@
 (define (value (handover State)) (→ I64)
   (● handover value))
 
-(define (binary) (→ I32)
+(define (binary) (→ I32) (! IO)
   (note-bytes (note-text "λ") #u8(0 255 128 1)))
 
-(define (empty) (→ I32)
+(define (empty) (→ I32) (! IO)
   (note-bytes 0 #u8()))
 
-(define (updated) (→ I32)
+(define (updated) (→ I32) (! IO)
   (let ((bytes #u8(1 0)))
     (array-set! bytes 1 (ann 2 U8))
     (note-bytes 9 bytes)))
@@ -51,7 +51,7 @@
 (expose discard "discard")
 (expose fail "fail")
 
-(define (managed) (→ (Result Payload String))
+(define (managed) (→ (Result Payload String)) (! IO)
   (receive-managed))
 
 (define (result-number (value (Result Payload String))) (→ I32)

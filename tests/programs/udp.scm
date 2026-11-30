@@ -9,7 +9,7 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (main (udp Host-Udp) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (udp Host-Udp) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

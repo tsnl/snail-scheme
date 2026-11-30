@@ -13,7 +13,7 @@
 ;; Binding bodies dedent both on format and when the editor indents one line.
 (define (result-bindings) (→ String) "(result-let* ((a (Ok 1)))\n(Ok a))\n")
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (ok-or-panic (write-string out (format-source (source) format-width)))
   ;; Reindenting only the second line leaves the third as it was.
   (ok-or-panic (write-string out (indent-lines "(foo bar\nbaz\n  qux)\n" 1 1)))

@@ -7,7 +7,7 @@
  (sample table)
  (sample blob))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define bytes (pixel))
   (result-let* ((_ (write out (squares)))
                 (_ (newline out))

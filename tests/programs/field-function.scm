@@ -9,5 +9,5 @@
 (define (Point-x (point Point)) (→ I64)
   (● point x))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (repr (Point-x (new Point (x 1))))))

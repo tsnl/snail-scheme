@@ -11,7 +11,9 @@
 (define (at (name String)) (→ String)
   (string-append (root) "/" name))
 
-(define (report (out Standard-Output) (label String) (text String)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (label String) (text String))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (string-append label " -> " text)))
 
 ;; What a read answered, the text described by `describe`.
@@ -21,7 +23,7 @@
                      (name String)
                      (limit I64)
                      (describe (Fn String → String)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (report out label (match (read-text-file fs (at name) limit)
                       ((Ok text) (string-append "ok " (describe text)))
                       ((Err error) (string-append "error: " (file-error-message error))))))
@@ -33,12 +35,12 @@
   (string-append (repr (string-length text)) " characters"))
 
 (define (write-report (fs Fs) (out Standard-Output) (label String) (name String) (text String))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (report out label (match (write-text-file fs (at name) text (Create-Or-Replace))
                       ((Ok _) "ok")
                       ((Err error) (string-append "error: " (file-error-message error))))))
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (ignore (remove-tree fs (root)))
   (ignore (make-directories fs (root)))
   (result-let* ((_ (write-report fs out "write" "λ.txt" "one λ, two"))

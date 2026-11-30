@@ -62,7 +62,9 @@
                    ((Ok bytes) (contents bytes))
                    ((Err why) why))))
 
-(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let* ((bytes (read-resource resources (archive)))
          (size (array-length bytes))
          (directory (ok (zip-directory (subarray bytes (max 0 (- size end-bytes)) size))))

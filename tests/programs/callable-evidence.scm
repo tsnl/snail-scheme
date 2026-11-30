@@ -10,7 +10,7 @@
 
 (define (increment (value I64)) (→ I64) (+ value 1))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (twice increment 10))))
                 (_ (write-line out (repr (consume increment 20))))
                 (_ (write-line out (repr (consume increment 30))))

@@ -1211,7 +1211,9 @@
     ;; write to something the function made itself changes nothing its
     ;; caller holds. Text that does not read has nothing to report.
 
-    (define (unmarked-writers (text String) (file String)) (→ (List Source-Diagnostic))
+    (define (unmarked-writers (text String) (file String))
+      (→ (List Source-Diagnostic))
+      (! IO Suspend)
       (match (compiling (lambda () (read-text text file)))
         ((Ok forms) (concatenate (map definition-writers (top-level-forms forms))))
         ((Err _) (Nil))))

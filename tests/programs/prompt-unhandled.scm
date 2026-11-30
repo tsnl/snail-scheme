@@ -8,12 +8,12 @@
 ;; called.
 (define pausing (→ (Prompt Unit Unit)) (make-prompt))
 
-(define (later) (→ (Fn → Unit))
+(define (later) (→ (Fn → Unit ! Suspend))
   (with-prompt pausing
                (lambda () (lambda () (suspend pausing (unit))))
                (lambda (value resume) (lambda () (unit)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out "made")))
     ((later))
     (write-line out "not reached")))

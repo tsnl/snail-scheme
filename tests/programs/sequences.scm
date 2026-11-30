@@ -6,7 +6,7 @@
 
 (define (s) (→ String) "hello")
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define a (make-array 3 0))
   (result-let* ((_ (write out (array-ref (v) 3)))
                 (_ (newline out))

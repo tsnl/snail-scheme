@@ -32,9 +32,9 @@
   (list (Circle (new Point (x 1) (y 2)) 0.5)
         (Polygon (list (new Point (x 0) (y 0)) (new Point (x 10) (y -4))))))
 
-(define (copy) (→ (List Shape)) (ann (deserialize (serialize (shapes))) (List Shape)))
+(define (copy) (→ (List Shape)) (! Suspend) (ann (deserialize (serialize (shapes))) (List Shape)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (array-length (bytes))))
                 (_ (newline out))
                 (_ (write out (tree-sum (ann (deserialize (bytes)) (Tree I64)))))

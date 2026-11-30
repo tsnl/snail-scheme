@@ -31,7 +31,7 @@
 (define handing-off (→ (Prompt (Array I64) Unit)) (make-prompt))
 
 ;; The handler keeps a version while the loop runs to completion on resume.
-(define (suspended-version) (→ I64)
+(define (suspended-version) (→ I64) (! Suspend)
   (with-prompt handing-off
                (lambda ()
                  (let loop ((i 0) (v (make-array 1 31)))
@@ -46,7 +46,7 @@
          (moved (array-replace-range original 1 original 0 3)))
     (+ (* 10 (array-ref original 3)) (array-ref moved 3))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((p (swapped)) (a (make-array 1 42)) (n (shared a)))
     (write-line out (string-join
                      (map repr

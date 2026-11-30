@@ -12,7 +12,7 @@
 (define (odd (n I64)) (→ Bool) (if (= n 0) #f (even (- n 1))))
 ;; A definition's stated type types a lambda that annotates nothing.
 (define annotated (→ (Fn I64 → I64)) (lambda (n) (+ n 1)))
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((first (make-cell))
                           (second (make-cell))
                           (alias first)

@@ -99,7 +99,7 @@
                                  (Pressed "" 0)))))
             (else (Pair model (Nil)))))
 
-    (define (clear (dom Page-Dom)) (→ Message)
+    (define (clear (dom Page-Dom)) (→ Message) (! IO)
       (if (confirm dom "Remove every note?") (Cleared) (Pressed "" 0)))
 
     (define (heard (model Notes) (text String)) (→ Notes)
@@ -109,11 +109,11 @@
 
     ;; ---- The server ----
 
-    (define (load (fetch Page-Fetch)) (→ Message)
+    (define (load (fetch Page-Fetch)) (→ Message) (! IO Suspend)
       (Loaded (replied (fetch-request fetch "GET" "/api/greeting" (Nil) ""))))
 
     ;; The notes, a line each, sent with the next id the server should expect.
-    (define (share (fetch Page-Fetch) (notes (List Note)) (next I64)) (→ Message)
+    (define (share (fetch Page-Fetch) (notes (List Note)) (next I64)) (→ Message) (! IO Suspend)
       (Shared (replied (fetch-request fetch "POST"
                                       "/api/notes"
                                       (list (new Header (name "Content-Type") (value "text/plain"))
@@ -127,7 +127,7 @@
         ((Err why) (string-append "failed: " why))))
 
     ;; The next event, which the update that hears it waits past.
-    (define (hear (fetch Page-Fetch) (stream Stream)) (→ Message)
+    (define (hear (fetch Page-Fetch) (stream Stream)) (→ Message) (! IO Suspend)
       (match (stream-next fetch stream)
         ((Some event)
          (Heard stream (string-append (● event kind) ":" (● event data))))
@@ -153,14 +153,14 @@
                                                        (Added count)))))))
 
     ;; Does `act` to the draft field, if the view still shows it.
-    (define (with-draft (dom Page-Dom) (act (Fn Node → Unit))) (→ Unit)
+    (define (with-draft (dom Page-Dom) (act (Fn Node → Unit ! IO))) (→ Unit) (! IO)
       (match (element-by-id dom "draft")
         ((Some node) (act node))
         ((None) (unit))))
 
     ;; The field's input event, which inserting fires, carries the new draft;
     ;; the command's own answer leaves it as it is.
-    (define (bullet (dom Page-Dom)) (→ Message)
+    (define (bullet (dom Page-Dom)) (→ Message) (! IO)
       (with-draft dom (lambda (node) (insert-text dom node 0 0 "- ") (unit)))
       (Pressed "" 0))
 

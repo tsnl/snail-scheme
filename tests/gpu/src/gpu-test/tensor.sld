@@ -36,7 +36,9 @@
    (snail shell tensor lower))
   (begin
 
-    (define (tensor-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))
+    (define (tensor-checks (gpu Host-Gpu) (out Standard-Output))
+      (→ (Result Unit Io-Error))
+      (! IO Suspend)
       (result-let* ((_ (write-line out (string-append "tensor: " (tensor-agreement gpu))))
                     (_ (write-line out (string-append "fused tensor: " (fused-agreement gpu))))
                     (_ (write-line out (string-append "matmul: " (matmul-agreement gpu))))
@@ -162,14 +164,14 @@
 
     ;; Integer sinks agree exactly. Float sinks agree to a part in a thousand.
 
-    (define (tensor-agreement (gpu Host-Gpu)) (→ String)
+    (define (tensor-agreement (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (agreement gpu "agreement" (sinks)))
 
     ;; The same sinks fused, against the unfused graph's evaluation.
-    (define (fused-agreement (gpu Host-Gpu)) (→ String)
+    (define (fused-agreement (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (agreement gpu "fused agreement" (fuse (sinks))))
 
-    (define (agreement (gpu Host-Gpu) (label String) (roots (List View))) (→ String)
+    (define (agreement (gpu Host-Gpu) (label String) (roots (List View))) (→ String) (! IO Suspend)
       (let* ((program (lower gpu label roots (Nil)))
              (expected (evaluate (sinks) inputs)))
         (for-each (lambda (p)
@@ -219,7 +221,7 @@
     ;; Each candidate blocking of every product (a product of halves on
     ;; cooperative matrices has four, any other five), then the ones a
     ;; sweep chooses.
-    (define (matmul-agreement (gpu Host-Gpu)) (→ String)
+    (define (matmul-agreement (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((roots (matrix-products))
              (expected (evaluate roots (empty-table)))
              (givens
@@ -258,7 +260,7 @@
                           (roots (List View))
                           (expected (List (Array F64)))
                           (k I64))
-      (→ String)
+      (→ String) (! IO Suspend)
       (match (Pair roots expected)
         ((Pair (Cons root more) (Cons want rest))
          (let* ((got (bytes->values (read-sink gpu program k) (etype-of root)))
@@ -280,7 +282,7 @@
     ;; A time for each step of the agreement program, each at least none
     ;; and under a second, as a time on the device need only plausibly be:
     ;; bytes read wrongly make a time of centuries, or one before its start.
-    (define (profiled-steps (gpu Host-Gpu)) (→ String)
+    (define (profiled-steps (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((program (lower gpu "profiled" (sinks) (Nil)))
              (times (map (lambda (pair) (● pair second)) (profile-program gpu program)))
              (steps (length (● program steps))))
@@ -299,7 +301,7 @@
                    " "))
 
     ;; A takes B transposed, B takes A, and the sink keeps A before the swap.
-    (define (swapped-params (gpu Host-Gpu)) (→ String)
+    (define (swapped-params (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((a (param "a" (list 2 2) (Signed)))
              (b (param "b" (list 2 2) (Signed)))
              (program (lower gpu "swap" (list a)
@@ -316,7 +318,7 @@
           report)))
 
     ;; An assignment can be the only reference to the destination.
-    (define (assigned-param (gpu Host-Gpu)) (→ String)
+    (define (assigned-param (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((a (param "a" (Nil) (Signed)))
              (program (lower gpu "assign" (Nil)
                              (list
@@ -330,7 +332,7 @@
     ;; sink and adds one to it, its steps encoded into the caller's own
     ;; pass. Released, it leaves the buffer, which a second program bound
     ;; to it reads back.
-    (define (bound-param (gpu Host-Gpu)) (→ String)
+    (define (bound-param (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((a (param "a" (list 4) (Signed)))
              (buffer (create-buffer gpu (new Buffer-Descriptor
                                           (label "caller's a")
@@ -363,7 +365,7 @@
 
     ;; y = 2 x0 - 3 x1 + 0.5 x2 + 1 over 256 points, fitted from zeros.
 
-    (define (fitted-line (gpu Host-Gpu)) (→ String)
+    (define (fitted-line (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((x (param "points" (list 256 3) (Float)))
              (y (param "targets" (list 256 1) (Float)))
              (w (param "w" (list 3 1) (Float)))

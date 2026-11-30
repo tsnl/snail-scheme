@@ -30,7 +30,7 @@
       (if (> (● log digits) 12) (● log digits)
           (begin (mark! log 1 0) (self))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((log (new Log (digits 0))))
                      (result-let* ((_ (write-line out (repr (swap log 3 2 7)))))
                        (write-line out (repr (● log digits))))))

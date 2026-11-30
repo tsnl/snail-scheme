@@ -8,7 +8,10 @@
 
 ;; ANCHOR: local
 ;; Every value `body` hands the function it is given, in order.
-(define (collect (body (Fn (Fn A → Unit) → Unit))) (→ (List A)) (∀ (A))
+(define (collect (body (Fn (Fn A → Unit ! Suspend) → Unit ! Suspend)))
+  (→ (List A))
+  (! Suspend)
+  (∀ (A))
   (let ((prompt (ann (make-prompt) (Prompt A Unit))))
     (with-prompt prompt
                  (lambda ()
@@ -18,7 +21,7 @@
 
 ;; The collection inside sees only its own values, and the one outside
 ;; the rest, though both prompts carry an I64.
-(define (nested) (→ (List I64))
+(define (nested) (→ (List I64)) (! Suspend)
   (collect (lambda (emit)
              (emit 1)
              (for-each emit (collect (lambda (inner) (inner 10) (emit 2) (inner 20))))
@@ -28,7 +31,10 @@
 
 ;; A prompt of its own is an early exit no caller can intercept: the first
 ;; item `matches?` accepts, without looking at the rest.
-(define (find-first (matches? (Fn A → Bool)) (items (List A))) (→ (Option A)) (∀ (A))
+(define (find-first (matches? (Fn A → Bool ! IO Suspend)) (items (List A)))
+  (→ (Option A))
+  (! IO Suspend)
+  (∀ (A))
   (let ((found (ann (make-prompt) (Prompt A Never))))
     (with-prompt found
                  (lambda ()
@@ -39,7 +45,7 @@
                    (None))
                  (lambda (item resume) (Some item)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out
                                (repr (collect (lambda (emit) (for-each emit (list "a" "b" "c")))))))
                 (_ (write-line out (repr (nested))))

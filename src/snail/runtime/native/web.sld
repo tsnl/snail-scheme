@@ -30,11 +30,14 @@
   (import
    (snail core base))
   (begin
-    (extern argument-character "snail.runtime.native.web" "argument-character" (Fn Char → Unit))
-    (extern argument-end "snail.runtime.native.web" "argument-end" (Fn → Unit))
-    (extern start-size "snail.runtime.native.web" "start-size" (Fn I64 → Unit))
-    (extern start-part "snail.runtime.native.web" "start-part" (Fn I64 I64 I64 → Unit))
-    (extern finish "snail.runtime.native.web" "finish" (Fn I64 → I32))
-    (extern held-number "snail.runtime.native.web" "held-number" (Fn → I64))
-    (extern held-length "snail.runtime.native.web" "held-length" (Fn I32 → I32))
-    (extern held-byte "snail.runtime.native.web" "held-byte" (Fn I32 I32 → I32))))
+    (extern argument-character
+            "snail.runtime.native.web"
+            "argument-character"
+            (Fn Char → Unit ! IO))
+    (extern argument-end "snail.runtime.native.web" "argument-end" (Fn → Unit ! IO))
+    (extern start-size "snail.runtime.native.web" "start-size" (Fn I64 → Unit ! IO))
+    (extern start-part "snail.runtime.native.web" "start-part" (Fn I64 I64 I64 → Unit ! IO))
+    (extern finish "snail.runtime.native.web" "finish" (Fn I64 → I32 ! IO))
+    (extern held-number "snail.runtime.native.web" "held-number" (Fn → I64 ! IO))
+    (extern held-length "snail.runtime.native.web" "held-length" (Fn I32 → I32 ! IO))
+    (extern held-byte "snail.runtime.native.web" "held-byte" (Fn I32 I32 → I32 ! IO))))

@@ -2,7 +2,7 @@
  (snail core base)
  (snail core io))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (text)
                                       (result-let* ((_ (write out (string->i64 text))))
                                         (newline out))) (list "0"

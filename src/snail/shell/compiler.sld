@@ -41,7 +41,7 @@
                              (generate Generate)
                              (target (Option (List String)))
                              (known (List Linked-File)))
-      (→ Checked)
+      (→ Checked) (! IO Suspend)
       (let ((expanded (expand-program fs directories generate target known source)))
         (new Checked (expanded expanded) (typed (check-program (● expanded program))))))
 
@@ -58,10 +58,10 @@
                          (generate Generate)
                          (target (Option (List String)))
                          (known (List Linked-File)))
-      (→ Whole-Program)
+      (→ Whole-Program) (! IO Suspend)
       (checked->wat (source->checked fs directories source generate target known)))
 
-    (define (checked->wat (checked Checked)) (→ Whole-Program)
+    (define (checked->wat (checked Checked)) (→ Whole-Program) (! Suspend)
       (let ((expanded (● checked expanded)))
         (new Whole-Program
           (text (wat->string (emit-module (prepare-program (● checked typed)))))
@@ -81,7 +81,7 @@
     ;; project build)). A compile that fails prints its diagnostic and exits
     ;; with status 1.
 
-    (define (compile-arguments (fs Fs) (arguments (List String))) (→ Unit)
+    (define (compile-arguments (fs Fs) (arguments (List String))) (→ Unit) (! IO Suspend)
       (match arguments
         ((Cons target (Cons source (Cons output directories)))
          (match (compiling (lambda ()

@@ -6,7 +6,7 @@
   ((key I64)
    (index I64)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((sorted (list-sort < (reverse (iota 30000)))))
                      (result-let* ((_ (write-line out (repr (length sorted))))
                                    (_ (write-line out (repr (fold-left + 0 sorted)))))

@@ -11,7 +11,7 @@
 
 (define counting (→ String) "@compute @workgroup_size(64) fn c() {}")
 
-(define (frame (gpu Recorded-Gpu)) (→ Unit)
+(define (frame (gpu Recorded-Gpu)) (→ Unit) (! IO Suspend)
   (request-device gpu)
   (let* ((buffer (create-buffer gpu
                                 (new Buffer-Descriptor
@@ -69,7 +69,7 @@
     (submit gpu (list (finish gpu encoder)))
     (destroy gpu (Buffer-Object buffer))))
 
-(define (compute (gpu Recorded-Gpu)) (→ Unit)
+(define (compute (gpu Recorded-Gpu)) (→ Unit) (! IO)
   (let* ((module
           (create-shader-module gpu
                                 (new Shader-Module-Descriptor (label "count") (code counting))))
@@ -96,7 +96,7 @@
     (end-compute-pass gpu pass)
     (submit gpu (list (finish gpu encoder)))))
 
-(define (timed (gpu Recorded-Gpu)) (→ F64)
+(define (timed (gpu Recorded-Gpu)) (→ F64) (! IO Suspend)
   (let* ((queries (create-query-set gpu (new Query-Set-Descriptor (label "times") (count 2))))
          (encoder (create-command-encoder gpu))
          (pass (begin-timed-compute-pass gpu encoder
@@ -107,7 +107,7 @@
     (end-compute-pass gpu pass)
     (elapsed-seconds (submit-timed gpu encoder queries 2) 0 1)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (text)
                                       (write-line out text))
                                     (● (with-recorded-gpu (lambda (gpu) (frame gpu))) second)))

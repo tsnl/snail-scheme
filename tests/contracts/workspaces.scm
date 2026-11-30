@@ -21,10 +21,10 @@
    (team String)
    (nested String)))
 
-(define (in (c Context) (a Area) (action String)) (→ Ran)
+(define (in (c Context) (a Area) (action String)) (→ Ran) (! IO Suspend)
   (snail c (list action "--target" "node" "main.scm") (● a nested)))
 
-(define (lay-out! (c Context) (a Area)) (→ Unit)
+(define (lay-out! (c Context) (a Area)) (→ Unit) (! IO Suspend)
   (put! c (string-append (● a team) "/" manifest) (extends-path (● c root)))
   (directories! c (string-append (● a team) "/child"))
   ;; Resolve a link before applying ..; the lexical parent is a different repo.
@@ -41,9 +41,9 @@
                        "  (begin (define (message) (→ String) (repr (answer)))))\n"))
   (put! c (string-append (● a nested) "/main.scm")
         (string-append "(import (snail core base) (snail core io) (demo local))\n"
-                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (write-line out (message)))\n")))
+                       "(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend) (write-line out (message)))\n")))
 
-(define (bases (c Context) (a Area)) (→ Unit)
+(define (bases (c Context) (a Area)) (→ Unit) (! IO Suspend)
   (directories! c (string-append (● a nested) "/src")) ; An incidental src/ below the declaration.
   (expect-text (● (succeeded (in c a "run") "run") stdout)
                "42\n"
@@ -59,7 +59,7 @@
                "a nearer declaration selects its own root")
   (removed! c (string-append (● a nested) "/" manifest)))
 
-(define (conflicts (c Context) (a Area)) (→ Unit)
+(define (conflicts (c Context) (a Area)) (→ Unit) (! IO Suspend)
   (let* ((asset "src/demo/unused.txt")
          (mine (string-append (● a app) "/" asset))
          (theirs (string-append (● a team) "/" asset))
@@ -83,7 +83,7 @@
             "the repository's own libraries conflict with an app's"))
   (removed! c (string-append (● a app) "/src/snail")))
 
-(define (refusals (c Context) (a Area)) (→ Unit)
+(define (refusals (c Context) (a Area)) (→ Unit) (! IO Suspend)
   (link! c (● a app) (string-append (● a team) "/back"))
   (put! c (string-append (● a team) "/" manifest) (extends-path "back"))
   (let ((ran (in c a "wat")))
@@ -101,7 +101,7 @@
   (failed-with (in c a "wat") "library not found" "a workspace without the base"))
 
 ;; An older compiler checkout can be the terminal base without a manifest.
-(define (older (c Context) (a Area)) (→ Unit)
+(define (older (c Context) (a Area)) (→ Unit) (! IO Suspend)
   (let ((old (string-append (● a area) "/older")))
     (directories! c old)
     (link! c (string-append (● c root) "/src") (string-append old "/src"))
@@ -115,7 +115,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((c (context arguments fs processes environment))
          (area (scratch c "workspaces"))
          (a (new Area

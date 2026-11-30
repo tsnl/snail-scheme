@@ -10,17 +10,17 @@
 ;; either runs and takes it. The woken receivers find nothing and wait
 ;; again, still in the order they began to wait.
 (define (receive-one (out Standard-Output) (stream (Stream String)) (name String))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append name " received " (expect-item stream))))
 
-(define (produce (sender (Sender String))) (→ Unit)
+(define (produce (sender (Sender String))) (→ Unit) (! IO Suspend)
   (ok-or-panic (send sender "one"))
   (yield)
   (ok-or-panic (send sender "two"))
   (yield)
   (ok-or-panic (send sender "three")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   (let ((channel (make-channel)))
     (dispatch (lambda () (ok-or-panic (receive-one out (channel-stream channel) "first"))))
     (dispatch (lambda () (ok-or-panic (receive-one out (channel-stream channel) "second"))))

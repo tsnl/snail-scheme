@@ -6,14 +6,13 @@ arguments lets it: an output port, the file system, a clock, a device.
 Such a value is a **capability**, and code that was handed none can reach
 none.
 
-There are no effect declarations, no handlers and no effect rows: a
-function's type says what it takes and what it returns, and nothing about
-what calling it does. What a program does to the world it does through
-ordinary values, passed as ordinary arguments, and a program that wants a
-different world, a port that keeps what is written or a clock that stands
-still, makes a different value. [Suspension](suspension.md), the one way a
-computation stops short of its result, is had the same way: a function
-suspends to a prompt it can name.
+A capability grants access to a particular service. A function's effect
+row describes what calling it can do, including through a captured
+capability. For example, a closure that writes to a particular output
+port can have type `(Fn → Unit ! IO Suspend)`. Constructing that closure
+can be pure. Calling it requires both effects. A callback with fewer
+effects can be used wherever a wider allowance is expected.
+[Declared effects](suspension.md#declared-effects) follow the same rule.
 
 Every example is part of a program under `tests/programs/`, which
 `make test` runs, and the output shown is that program's. Run one with
@@ -48,8 +47,7 @@ holds a function's own writes to. Two things follow.
   first read, so what it computes from such a record depends on when that
   is.
 
-A type leaves out the rest of what a call may do as well: any function may
-panic, loop forever, or stop at a `suspend`.
+A function with an empty row can still panic or diverge.
 
 ## Capabilities
 

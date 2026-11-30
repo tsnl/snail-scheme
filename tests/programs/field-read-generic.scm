@@ -10,6 +10,6 @@
   (∀ (T))
   (● b value))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (contents (new Box (value 1)))))))
     (write-line out (contents (new Box (value "two"))))))

@@ -90,7 +90,7 @@
     (primitive with-prompt
                (∀ (S R A E)
                   (Fn (Prompt S R) (Fn → A ! E) (Fn S (Fn R → A ! E) → A ! E) → A ! E)))
-    (primitive suspend (∀ (S R) (Fn (Prompt S R) S → R)))
+    (primitive suspend (∀ (S R) (Fn (Prompt S R) S → R ! Suspend)))
 
     ;; ---- Integers ----
 

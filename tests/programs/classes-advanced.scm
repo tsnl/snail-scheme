@@ -32,7 +32,7 @@
 (define (describe-all (collection C)) (→ (List String)) (∀ (C)) (⊨ (Collection C))
   (collect collection (lambda (n) (ann (convert n) String))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (ann (convert 5) String)))
                 (_ (write out (* 2.0 (ann (convert 5) F64))))
                 (_ (newline out))

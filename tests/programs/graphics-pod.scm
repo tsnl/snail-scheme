@@ -40,7 +40,7 @@
                     (● layout fields))
                " "))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (ok-or-panic (write-string out (declarations scene-shape)))
   (result-let* ((_ (write-line out (string-append "scene: size "
                                                   (repr (● scene-shape layout size))

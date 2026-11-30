@@ -23,7 +23,7 @@
         (Json-Object (list (Pair "a" (Json-Bool #t))
                            (Pair "a" (Json-Bool #f))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (unless (and (match (string->json-values " {} {\"x\":\"} {\"}[]  ")
                  ((Some xs) (= (length xs) 3))
                  (_ #f))

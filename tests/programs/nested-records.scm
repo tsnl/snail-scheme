@@ -31,7 +31,7 @@
 ;; replacement expression can inspect the record's fields.
 (record Job
   ((at Point)
-   (work (Fn → Unit))))
+   (work (Fn → Unit ! IO Suspend))))
 
 (define (flip (job Job)) (→ Job)
   (Job-at-set job (new Point (x (● (● job at) y)) (y (● (● job at) x)))))
@@ -65,13 +65,13 @@
 ;; Segment, before the frames resume.
 (define asking (→ (Prompt Unit I64)) (make-prompt))
 
-(define (ask) (→ I64)
+(define (ask) (→ I64) (! Suspend)
   (suspend asking (unit)))
 
-(define (build) (→ Segment)
+(define (build) (→ Segment) (! Suspend)
   (new Segment (from (new Point (x (ask)) (y 0))) (to (new Point (x 0) (y (ask)))) (label "asked")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; Nested construction, a chain of accessors, and a nested pattern.
   (result-let* ((_ (let ((segment (new Segment
                                     (from (new Point (x 1) (y 2)))

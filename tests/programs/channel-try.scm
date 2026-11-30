@@ -7,13 +7,13 @@
 ;; Receiving without waiting: an empty channel answers none at once, and
 ;; one with messages gives the oldest, leaving the rest for a receiver
 ;; that waits.
-(define (tried (stream (Stream String))) (→ String)
+(define (tried (stream (Stream String))) (→ String) (! IO)
   (match (stream-poll stream)
     ((Stream-Item message) message)
     ((Stream-Pending) "none")
     ((Stream-End) "end")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((channel (make-channel)))
                      (result-let* ((_ (write-line out (tried (channel-stream channel)))))
                        (ok-or-panic (send (channel-sender channel) "first"))

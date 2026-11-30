@@ -23,7 +23,7 @@
   (let ((select (lambda (record) (● record x))))
     (select point)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; Both child fields refer to independently mutable objects.
   (result-let* ((_ (let ((scene (new Scene
                                   (position (new Point (x 1) (y 2)))

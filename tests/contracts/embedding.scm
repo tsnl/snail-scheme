@@ -12,7 +12,7 @@
  (snail shell process)
  (contracts support))
 
-(define (served (c Context) (workspace String)) (→ (List String))
+(define (served (c Context) (workspace String)) (→ (List String)) (! IO Suspend)
   (filter (lambda (line) (not (= line "")))
           (lines (● (succeeded (snail c (list "run" "--target" "node" "server.scm") workspace)
                                "the server")
@@ -32,7 +32,7 @@
          (string-suffix? suffix line)
          (= (string-length line) (+ 80 (string-length suffix))))))
 
-(define (embedding (c Context)) (→ Unit)
+(define (embedding (c Context)) (→ Unit) (! IO Suspend)
   (let ((workspace (scratch c "embedding")))
     (succeeded
      (command c "cp" (list "-R" (string-append (● c root) "/tests/embedding/.") workspace) "/" "")
@@ -102,16 +102,16 @@
                    "            (form \"→\" (list (Symbol-Syntax \"String\")))\n"
                    "            (String-Syntax \"" (string-join parts "/") "\")))))))")))
 
-(define (producer-cycles (c Context)) (→ Unit)
+(define (producer-cycles (c Context)) (→ Unit) (! IO Suspend)
   (let* ((workspace (scratch c "producer-cycles"))
          (write (lambda ((name String) (text String))
-                  (→ Unit)
+                  (→ Unit) (! IO)
                   (put! c (string-append workspace "/" name) text)))
          (ran? (lambda ((name String))
-                 (→ Bool)
+                 (→ Bool) (! IO)
                  (file-exists? (● c fs) (string-append workspace "/" name ".ran"))))
          (build (lambda ((name String))
-                  (→ Ran)
+                  (→ Ran) (! IO Suspend)
                   (snail c (list "build" "--target" "node" name) workspace))))
     (write "knot.scm" "(import (snail core base) (sample knot)) (define (main) (→ Unit) (unit))")
     (write "src/sample/knot.sld"
@@ -133,7 +133,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((c (context arguments fs processes environment)))
     (producer-cycles c)
     (embedding c)

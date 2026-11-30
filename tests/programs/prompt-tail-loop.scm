@@ -8,10 +8,10 @@
 ;; ANCHOR: count-down
 (define ticking (→ (Prompt I64 I64)) (make-prompt))
 
-(define (count-down (n I64) (total I64)) (→ I64)
+(define (count-down (n I64) (total I64)) (→ I64) (! Suspend)
   (if (= n 0) total (count-down (- n 1) (+ total (suspend ticking n)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (with-prompt ticking
                                            (lambda () (count-down 100000 0))
                                            (lambda (n resume) (resume (* n 2)))))))

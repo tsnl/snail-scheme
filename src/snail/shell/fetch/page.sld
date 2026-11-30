@@ -32,20 +32,22 @@
                              (url String)
                              (headers (List Header))
                              (body String))
-        (→ (Result Reply String))
+        (→ (Result Reply String)) (! IO Suspend)
         (page-request method url headers body))
       (define (fetch-all-bytes (fetch Page-Fetch) (urls (List String)))
-        (→ (List (Result Bytes String)))
+        (→ (List (Result Bytes String))) (! IO Suspend)
         (page-fetch-all-bytes urls))
-      (define (page-address (fetch Page-Fetch)) (→ String)
+      (define (page-address (fetch Page-Fetch)) (→ String) (! IO)
         (host-page-address)
         (host-reply))
-      (define (stream-open (fetch Page-Fetch) (url String) (kinds (List String))) (→ Stream)
+      (define (stream-open (fetch Page-Fetch) (url String) (kinds (List String))) (→ Stream) (! IO)
         (unsafe-stream (host-stream-open (string->utf8 (string-join (Cons url kinds)
                                                                     (make-string 1 #\null))))))
-      (define (stream-next (fetch Page-Fetch) (stream Stream)) (→ (Option Stream-Event))
+      (define (stream-next (fetch Page-Fetch) (stream Stream))
+        (→ (Option Stream-Event))
+        (! IO Suspend)
         (page-stream-next stream))
-      (define (stream-close (fetch Page-Fetch) (stream Stream)) (→ Unit)
+      (define (stream-close (fetch Page-Fetch) (stream Stream)) (→ Unit) (! IO)
         (host-stream-close (stream-id stream))))
 
     ;; A request crosses in parts, each a string as UTF-8 Bytes, and starts
@@ -56,7 +58,7 @@
     ;; none, a scalar at a time.
 
     (define (page-request (method String) (url String) (headers (List Header)) (body String))
-      (→ (Result Reply String))
+      (→ (Result Reply String)) (! IO Suspend)
       (host-request-method (string->utf8 method))
       (host-request-url (string->utf8 url))
       (for-each (lambda (header)
@@ -73,7 +75,9 @@
     ;; length, or -1 with why there is none, and the host holds that body
     ;; until the next is finished.
 
-    (define (page-fetch-all-bytes (urls (List String))) (→ (List (Result Bytes String)))
+    (define (page-fetch-all-bytes (urls (List String)))
+      (→ (List (Result Bytes String)))
+      (! IO Suspend)
       (let ((ids (map (lambda (url)
                         (let ((id (ticket)))
                           (host-request-url (string->utf8 url))
@@ -102,12 +106,14 @@
       (define (read-static-file (store Page-Static-Resources)
                                 (catalog String)
                                 (file Static-File)
-                                (progress (Fn I64 → Unit)))
-        (→ (Result Static-Body String))
+                                (progress (Fn I64 → Unit ! IO Suspend)))
+        (→ (Result Static-Body String)) (! IO Suspend)
         (page-static-file catalog file progress)))
 
-    (define (page-static-file (catalog String) (file Static-File) (progress (Fn I64 → Unit)))
-      (→ (Result Static-Body String))
+    (define (page-static-file (catalog String)
+                              (file Static-File)
+                              (progress (Fn I64 → Unit ! IO Suspend)))
+      (→ (Result Static-Body String)) (! IO Suspend)
       (let ((id (ticket)))
         (host-request-url (string->utf8 catalog))
         (host-start-static id (i64->i32 (● file size)) (string->utf8 (● file digest)))
@@ -122,7 +128,7 @@
 
     ;; Paint at most ten progress changes per second. A completed ticket
     ;; disappears, so a late observer cannot report bytes for the next file.
-    (define (observe-bytes (id I64) (progress (Fn I64 → Unit))) (→ Unit)
+    (define (observe-bytes (id I64) (progress (Fn I64 → Unit ! IO Suspend))) (→ Unit) (! IO Suspend)
       (let loop ((previous (ann 0 I32)))
         (let ((n (host-static-received id)))
           (when (>= n 0)
@@ -134,7 +140,7 @@
     ;; NUL between each. The wait answers -1 once the stream is closed, and
     ;; otherwise leaves the next event's kind and data, a NUL between them.
 
-    (define (page-stream-next (stream Stream)) (→ (Option Stream-Event))
+    (define (page-stream-next (stream Stream)) (→ (Option Stream-Event)) (! IO Suspend)
       (let ((count (through-host (lambda (ticket) (host-stream-start ticket (stream-id stream)))
                                  host-stream-finish)))
         (if (< count 0) (None) (Some (stream-event (host-reply))))))
@@ -151,7 +157,7 @@
 
     ;; The text the last finished wait left.
 
-    (define (host-reply) (→ String)
+    (define (host-reply) (→ String) (! IO)
       (string-generate (i32->i64 (host-reply-count))
                        (lambda (index)
                          (integer->char (i32->i64 (host-reply-scalar (i64->i32 index)))))))))

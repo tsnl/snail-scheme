@@ -55,9 +55,9 @@
 
     ;; The table with `key` holding what `change` makes of what it held.
 
-    (define (int-table-update (table (Int-Table V)) (key I64) (change (Fn (Option V) → V)))
+    (define (int-table-update (table (Int-Table V)) (key I64) (change (Fn (Option V) → V ! Eff)))
       (→ (Int-Table V))
-      (∀ (V))
+      (∀ (V Eff)) (! Eff)
       (match table
         ((Empty) (Leaf key (change (None))))
         ((Leaf found value)
@@ -103,7 +103,10 @@
 
     ;; Values in trie order, which depends only on the keys.
 
-    (define (int-table-fold (f (Fn A V → A)) (initial A) (table (Int-Table V))) (→ A) (∀ (V A))
+    (define (int-table-fold (f (Fn A V → A ! Eff)) (initial A) (table (Int-Table V)))
+      (→ A)
+      (∀ (V A Eff))
+      (! Eff)
       (match table
         ((Empty) initial)
         ((Leaf _ value) (f initial value))
@@ -165,8 +168,8 @@
 
     ;; Entries in trie order, which depends only on the keys.
 
-    (define (table-fold (f (Fn A (Pair String V) → A)) (initial A) (table (Table V))) (→ A)
-      (∀ (V A))
+    (define (table-fold (f (Fn A (Pair String V) → A ! Eff)) (initial A) (table (Table V))) (→ A)
+      (∀ (V A Eff)) (! Eff)
       (int-table-fold (lambda (found entries) (fold-left f found entries)) initial (buckets table)))
 
     (define (table-count (table (Table V))) (→ I64) (∀ (V))

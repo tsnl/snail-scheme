@@ -29,7 +29,7 @@
          "      (let ((out (make-array 4 (i32->u8 0)))) (array-copy! out 0 from 0 4) out))))")
    "\n"))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (found) (write-line out (diagnostic->string found)))
                                     (unmarked-writers (source) "sample.sld")))
                 (_ (write-line out

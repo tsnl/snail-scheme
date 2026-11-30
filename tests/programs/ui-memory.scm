@@ -31,7 +31,7 @@
   (Saved ((count I64))))
 
 (define (update (model Model) (message Msg))
-  (→ (Pair Model (List (Fn → Msg))))
+  (→ (Pair Model (List (Fn → Msg ! IO Suspend))))
   (match message
     ((Typed text) (Pair (Model-draft-set model text) (Nil)))
     ((Add)
@@ -80,7 +80,7 @@
                                 (On "click" (Nil) (Allow) (lambda (event) (Remove (● item id)))))
                           (list (Text "x"))))))
 
-(define (checkpoint (out Standard-Output) (model Model)) (→ (Result Unit Io-Error))
+(define (checkpoint (out Standard-Output) (model Model)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (string-append "checkpoint: "
                                  (string-join
                                   (map (lambda (record) (● record text)) (● model items))
@@ -105,7 +105,7 @@
         (clicked "reverse")
         (clicked "remove-1")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   (dispatch
    (lambda ()
      (let ((result

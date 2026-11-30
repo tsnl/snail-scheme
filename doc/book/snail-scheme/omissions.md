@@ -20,17 +20,9 @@ because they would cost more than they give the programs `snail-scheme` runs tod
   The language omits `FnOnce`, `Rc`, `WeakRc`, `Drop`, `Copy` and
   finalizers. A resource has an explicit close operation. A second call of
   `resume` panics at run time. [One-shot suspension (#767)](https://github.com/tsnl/snail-scheme/issues/767)
-- **Algebraic effects and effect rows.** Effect declarations, handlers
-  and rows are gone
-  ([#877](https://github.com/tsnl/snail-scheme/issues/877)). What they
-  gave is had with less: a [capability](capabilities.md#capabilities) is a
-  value a function is given, and [suspension](suspension.md) is three
-  functions. What went with them: no type says whether a call writes,
-  reaches the host or suspends. Reaching the host is in what a function is
-  handed; [writing is not tracked at all](capabilities.md#what-a-signature-does-not-say),
-  so that a function leaves its arguments unchanged is a convention.
-  Divergence was never tracked; a row is the one way it could be, since
-  nothing can be handed to a function to let it loop.
+- **Multi-shot effect handlers.** A control operation receives a one-shot,
+  delimited resumption. Effect operations in this prototype have monomorphic
+  signatures. [Declared effects](suspension.md#declared-effects)
 - **Incremental compiler state.** Every build expands, checks and emits its
   complete dependency closure. There is no retained compiler Session,
   interface hashing or checked-code/Wasm reuse.

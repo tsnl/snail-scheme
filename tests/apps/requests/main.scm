@@ -8,6 +8,6 @@
  (only (snail shell page) Host-Events Host-Storage))
 
 (define (main (dom Page-Dom) (fetch Page-Fetch) (events Host-Events) (storage Host-Storage))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (run-requests dom fetch events storage)
   (unit))

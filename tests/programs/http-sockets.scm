@@ -16,14 +16,14 @@
                    (lambda (index) (i32->char (u8->i32 (array-ref bytes index))))))
 
 
-(define (echo (request Request)) (→ (Result Response String))
+(define (echo (request Request)) (→ (Result Response String)) (! Suspend)
   (sleep 1)
   (Ok (new Response
         (status 200)
         (headers (list (new Header (name "Content-Type") (value "text/plain"))))
         (body (● request body)))))
 
-(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

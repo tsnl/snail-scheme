@@ -37,7 +37,7 @@
     ;; "sparse/0/cameras.bin", and `photographs` names the folder of
     ;; photographs in it.
     (record Dataset
-      ((read (Fn String → Bytes))
+      ((read (Fn String → Bytes ! IO Suspend))
        (photographs String)))
 
     ;; The dataset of `files`, each a linked file by its path, read when the
@@ -98,7 +98,7 @@
     ;; name, every eighth held out, and its sparse points. The first
     ;; photograph is decoded for the size they share, which the camera is
     ;; scaled to.
-    (define (dataset-scene (gpu Host-Gpu) (dataset Dataset)) (→ Scene)
+    (define (dataset-scene (gpu Host-Gpu) (dataset Dataset)) (→ Scene) (! IO Suspend)
       (let* ((sparse (lambda (file) ((● dataset read) (string-append "sparse/0/" file))))
              (camera (list-ref (parsed (read-cameras (sparse "cameras.bin"))) 0))
              (images (list-sort (lambda (a b) (< (● a name) (● b name)))
@@ -122,7 +122,9 @@
            (filter (lambda (pair) (keep (● pair first))) (zip (iota (length items)) items))))
 
     ;; An image's photograph, read and decoded onto the device.
-    (define (dataset-photograph (gpu Host-Gpu) (dataset Dataset) (image Colmap-Image)) (→ Image)
+    (define (dataset-photograph (gpu Host-Gpu) (dataset Dataset) (image Colmap-Image))
+      (→ Image)
+      (! IO Suspend)
       (let ((path (string-append (● dataset photographs) "/" (● image name))))
         (match (decode-image gpu ((● dataset read) path))
           ((Some photo) photo)

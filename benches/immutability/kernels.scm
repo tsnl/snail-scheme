@@ -46,7 +46,7 @@
 
 (define (sample (clock Host-Clock) (out Standard-Output) (name String)
                 (run (Fn I64 → I64)) (count I64))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let loop ((i 0))
     (if (= i 12) (Ok (unit))
         (let* ((start (monotonic-nanoseconds clock)) (answer (run count))
@@ -56,7 +56,7 @@
                                            (string-join (list name (repr ns) (repr answer)) " ")))))
             (loop (+ i 1)))))))
 
-(define (main (clock Host-Clock) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (clock Host-Clock) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (sample clock out "settlements" settlements 2000000))
                 (_ (sample clock out "histogram" histogram 65536))
                 (_ (sample clock out "trie-histogram" trie-histogram 65536)))

@@ -46,32 +46,32 @@
     (extern argument-character
             "snail.runtime.native.process"
             "argument-character"
-            (Fn Char → Unit))
-    (extern argument-end "snail.runtime.native.process" "argument-end" (Fn → Unit))
-    (extern executable "snail.runtime.native.process" "executable" (Fn → I32))
-    (extern start-spawn "snail.runtime.native.process" "start-spawn" (Fn I64 → Unit))
+            (Fn Char → Unit ! IO))
+    (extern argument-end "snail.runtime.native.process" "argument-end" (Fn → Unit ! IO))
+    (extern executable "snail.runtime.native.process" "executable" (Fn → I32 ! IO))
+    (extern start-spawn "snail.runtime.native.process" "start-spawn" (Fn I64 → Unit ! IO))
     (extern start-read-output
             "snail.runtime.native.process"
             "start-read-output"
-            (Fn I64 I32 I32 I32 → Unit))
+            (Fn I64 I32 I32 I32 → Unit ! IO))
     (extern start-write-input
             "snail.runtime.native.process"
             "start-write-input"
-            (Fn I64 I32 Bytes → Unit))
+            (Fn I64 I32 Bytes → Unit ! IO))
     (extern start-wait-exit
             "snail.runtime.native.process"
             "start-wait-exit"
-            (Fn I64 I32 → Unit))
+            (Fn I64 I32 → Unit ! IO))
     (extern start-termination
             "snail.runtime.native.process"
             "start-termination"
-            (Fn I64 → Unit))
-    (extern finish "snail.runtime.native.process" "finish" (Fn I64 → I32))
-    (extern close-input "snail.runtime.native.process" "close-input" (Fn I32 → I32))
-    (extern send-signal "snail.runtime.native.process" "send-signal" (Fn I32 I32 → I32))
-    (extern close-process "snail.runtime.native.process" "close-process" (Fn I32 → I32))
-    (extern run "snail.runtime.native.process" "run" (Fn Bytes → I32))
-    (extern exec "snail.runtime.native.process" "exec" (Fn → I32))
-    (extern held-number "snail.runtime.native.process" "held-number" (Fn → I32))
-    (extern held-length "snail.runtime.native.process" "held-length" (Fn I32 → I32))
-    (extern held-byte "snail.runtime.native.process" "held-byte" (Fn I32 I32 → I32))))
+            (Fn I64 → Unit ! IO))
+    (extern finish "snail.runtime.native.process" "finish" (Fn I64 → I32 ! IO))
+    (extern close-input "snail.runtime.native.process" "close-input" (Fn I32 → I32 ! IO))
+    (extern send-signal "snail.runtime.native.process" "send-signal" (Fn I32 I32 → I32 ! IO))
+    (extern close-process "snail.runtime.native.process" "close-process" (Fn I32 → I32 ! IO))
+    (extern run "snail.runtime.native.process" "run" (Fn Bytes → I32 ! IO))
+    (extern exec "snail.runtime.native.process" "exec" (Fn → I32 ! IO))
+    (extern held-number "snail.runtime.native.process" "held-number" (Fn → I32 ! IO))
+    (extern held-length "snail.runtime.native.process" "held-length" (Fn I32 → I32 ! IO))
+    (extern held-byte "snail.runtime.native.process" "held-byte" (Fn I32 I32 → I32 ! IO))))

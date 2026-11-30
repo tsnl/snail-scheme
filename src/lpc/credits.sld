@@ -80,7 +80,7 @@
        (hair (List (List String)))
        (bases (List String))))
 
-    (define (read-packs (fs Fs)) (→ Packs)
+    (define (read-packs (fs Fs)) (→ Packs) (! IO)
       (new Packs
         (clothing (filter (lambda (row) (not (= (list-ref row 0) "")))
                           (map csv-fields
@@ -92,7 +92,7 @@
                    (filter table-row? (file-lines fs "src/lpc/lpc-hair/CREDITS-hair.txt"))))
         (bases (file-lines fs "src/lpc/lpc-character-bases-v3_1/CREDITS.txt"))))
 
-    (define (file-lines (fs Fs) (path String)) (→ (List String))
+    (define (file-lines (fs Fs) (path String)) (→ (List String)) (! IO)
       (map trim-end (split (expect-file (read-text-file fs path any-length) path) #\newline)))
 
     ;; ---- Clothing ----
@@ -314,7 +314,7 @@
 
     ;; The library `name` exporting `credits`, the credit of each part the
     ;; sheets at `paths` come from, read from the packs now.
-    (define (credits-library (fs Fs) (name (List String)) (paths (List String))) (→ Syntax)
+    (define (credits-library (fs Fs) (name (List String)) (paths (List String))) (→ Syntax) (! IO)
       (let ((packs (read-packs fs)))
         (library-syntax name
                         (list "credits")

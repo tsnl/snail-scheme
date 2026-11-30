@@ -54,7 +54,7 @@
    (only (snail shell files page) page-file-picker Page-File-Picker))
   (begin
 
-    (define (start (scheduler Scheduler) (main (Fn → Unit))) (→ Unit)
+    (define (start (scheduler Scheduler) (main (Fn → Unit ! IO Suspend))) (→ Unit) (! IO)
       (dispatch-in! scheduler main)
       (unit))
 
@@ -73,7 +73,7 @@
     (define (provide-host) (→ Host)
       root)
 
-    (define (provide-arguments) (→ Arguments)
+    (define (provide-arguments) (→ Arguments) (! IO)
       (host-arguments root))
 
     (define (provide-environment) (→ Host-Environment)

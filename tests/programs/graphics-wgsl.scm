@@ -37,13 +37,13 @@
   (let p (address-of (at counts 0)))
   (if ((< (get id x) (arrayLength (address-of counts))) (+= (deref p) 1u))))")
 
-(define (printed (text String)) (→ String)
+(define (printed (text String)) (→ String) (! IO Suspend)
   (match (compiling (lambda () (wgsl-text (read-text text "shader"))))
     ((Ok wgsl) wgsl)
     ((Err (Failed diagnostics)) (diagnostics->string diagnostics))
     ((Err _) "requested")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (ok-or-panic (write-string out (printed shader)))
   (result-let* ((_ (write-line out (printed "(fn main (x) (return x))")))
                 (_ (write-line out (printed "(struct S (x))"))))

@@ -52,7 +52,7 @@
     (_ counter)))
 
 ;; A frame clears the canvas: the check counts the frames the page submits.
-(define (cleared (gpu Host-Gpu)) (→ Unit)
+(define (cleared (gpu Host-Gpu)) (→ Unit) (! IO Suspend)
   (request-device gpu)
   (let* ((canvas (current-texture gpu))
          (encoder (create-command-encoder gpu))
@@ -91,7 +91,7 @@
     (restore (lambda (bytes) (counting (● (ann (deserialize bytes) Save) count))))))
 
 (define (main (gpu Host-Gpu) (dom Page-Dom) (events Host-Events) (storage Host-Storage))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   ;; A task keeps what it closed over across its waits.
   (let ((marker 17))
     (dispatch (lambda ()

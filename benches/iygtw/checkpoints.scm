@@ -6,13 +6,13 @@
  (snail shell game)
  (apps iygtw ride))
 
-(define (main (fs Fs)) (→ Unit)
+(define (main (fs Fs)) (→ Unit) (! IO Suspend)
   (let* ((read
           (lambda (name)
             (let ((file (string-append "src/apps/iygtw/main.resources/" name)))
               (expect-file (read-binary-file fs file any-length) file))))
          (v (read-valley (read "ground.bin") (read "surfaces.bin") (read "waymarks.bin"))))
-    (define (save (name String) (p XZ) (yaw F64) (light I64)) (→ Unit)
+    (define (save (name String) (p XZ) (yaw F64) (light I64)) (→ Unit) (! IO Suspend)
       (let ((ride (Ride-light-set (start-ride v) light)))
         (set! (● ride bike) (body p yaw))
         (set! (● ride dog) (body (offset p (forward (+ yaw 1.5708)) 1.2) yaw))

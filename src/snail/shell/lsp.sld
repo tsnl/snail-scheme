@@ -78,7 +78,7 @@
       (Malformed)
       (Ended))
 
-    (define (read-message (in (Buffered-Reader P))) (→ (Result Incoming Io-Error))
+    (define (read-message (in (Buffered-Reader P))) (→ (Result Incoming Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (result-let* ((length (read-headers in (None))))
@@ -96,7 +96,7 @@
     ;; or None if the input ends first. Each header line ends in CR LF.
 
     (define (read-headers (in (Buffered-Reader P)) (length (Option I64)))
-      (→ (Result (Option I64) Io-Error))
+      (→ (Result (Option I64) Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
       (result-let* ((line (read-line! in)))
@@ -122,7 +122,7 @@
                                char))
                          (string->list text))))
 
-    (define (write-message (out P) (json Json)) (→ (Result Unit Io-Error))
+    (define (write-message (out P) (json Json)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (let ((text (json->string json)))
@@ -131,14 +131,16 @@
                                          "\r\n\r\n"
                                          text))))
 
-    (define (respond (out P) (id Json) (result Json)) (→ (Result Unit Io-Error))
+    (define (respond (out P) (id Json) (result Json)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
                                        (field "id" id)
                                        (field "result" result)))))
 
-    (define (refuse (out P) (id Json) (code I64) (message String)) (→ (Result Unit Io-Error))
+    (define (refuse (out P) (id Json) (code I64) (message String))
+      (→ (Result Unit Io-Error))
+      (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-message out
@@ -148,7 +150,7 @@
                                                                 (field "message"
                                                                        (Json-String message)))))))))
 
-    (define (notify (out P) (method String) (params Json)) (→ (Result Unit Io-Error))
+    (define (notify (out P) (method String) (params Json)) (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (write-message out (object (list (field "jsonrpc" (Json-String "2.0"))
@@ -249,7 +251,7 @@
         (substring "0123456789ABCDEF" digit (+ digit 1))))
 
     (define (document-text (fs Fs) (documents (List Document)) (path String))
-      (→ (Option String))
+      (→ (Option String)) (! IO)
       (match (find (lambda (document) (= (● document path) path)) documents)
         ((Some document) (Some (● document text)))
         ((None)
@@ -325,7 +327,7 @@
     ;; of the check's own work, shows on the document checked. One in line 0
     ;; is about its file as a whole.
 
-    (define (failure-reports (fs Fs) (document String) (failure Failure)) (→ (List Report))
+    (define (failure-reports (fs Fs) (document String) (failure Failure)) (→ (List Report)) (! IO)
       (match failure
         ((Compile-Failure diagnostics)
          (map (lambda (diagnostic) (diagnostic-report fs document diagnostic))
@@ -333,7 +335,7 @@
         ((Build-Failure message) (list (whole-report document message)))))
 
     (define (diagnostic-report (fs Fs) (document String) (diagnostic Source-Diagnostic))
-      (→ Report)
+      (→ Report) (! IO)
       (let* ((loc (● diagnostic loc)) (file (● loc file)))
         (cond ((or (= (string-length file) 0) (not (file-exists? fs file)))
                (whole-report document (diagnostic->string diagnostic)))
@@ -363,7 +365,7 @@
                      (documents (List Document))
                      (before (List String))
                      (reports (List Report)))
-      (→ (Result (List String) Io-Error))
+      (→ (Result (List String) Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (let ((files (delete-duplicates = (map (lambda (report) (● report file)) reports))))
@@ -382,7 +384,7 @@
                           (documents (List Document))
                           (file String)
                           (reports (List Report)))
-      (→ (Result Unit Io-Error))
+      (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
       (let ((text (match (document-text fs documents file) ((Some text) text) ((None) ""))))
@@ -494,7 +496,7 @@
                             (in Q)
                             (out P)
                             (tools Tools))
-      (→ (Result Unit Io-Error))
+      (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (Q P C R))
       (⊨ (Read-Port Q) (Write-Port P) (Clock C) (Processes R))
       (serve processes
@@ -511,7 +513,7 @@
                    (in (Buffered-Reader Q))
                    (out P)
                    (server Server))
-      (→ (Result Unit Io-Error))
+      (→ (Result Unit Io-Error)) (! IO Suspend)
       (∀ (Q P C R))
       (⊨ (Read-Port Q) (Write-Port P) (Clock C) (Processes R))
       (result-let* ((incoming (read-message in)))
@@ -534,7 +536,7 @@
               (out P)
               (server Server)
               (json Json))
-      (→ (Result Server Io-Error))
+      (→ (Result Server Io-Error)) (! IO Suspend)
       (∀ (P C Q))
       (⊨ (Write-Port P) (Clock C) (Processes Q))
       (let ((params
@@ -550,11 +552,12 @@
                      (id Json)
                      (method String)
                      (params Json))
-      (→ (Result Server Io-Error))
+      (→ (Result Server Io-Error)) (! IO Suspend)
       (∀ (P))
       (⊨ (Write-Port P))
-      (let ((answered (lambda ((result Json) (next Server)) (→ (Result Server Io-Error))
-                        (result-let* ((_ (respond out id result))) (Ok next)))))
+      (let ((answered
+             (lambda ((result Json) (next Server)) (→ (Result Server Io-Error)) (! IO Suspend)
+               (result-let* ((_ (respond out id result))) (Ok next)))))
         (cond ((= method "initialize")
                (answered capabilities (Server-workspace-set server (opened-folder params))))
               ((= method "shutdown") (answered (Json-Null) server))
@@ -578,7 +581,7 @@
                       (server Server)
                       (method String)
                       (params Json))
-      (→ (Result Server Io-Error))
+      (→ (Result Server Io-Error)) (! IO Suspend)
       (∀ (P C Q))
       (⊨ (Write-Port P) (Clock C) (Processes Q))
       (cond ((= method "initialized") (checked processes fs clock out server))
@@ -668,14 +671,14 @@
     ;; an .sld file under its workspace's src/ is the library its path
     ;; there names. A document uses the same workspace discovery as a build.
 
-    (define (document-check (fs Fs) (workspace String) (path String)) (→ (Option Check))
+    (define (document-check (fs Fs) (workspace String) (path String)) (→ (Option Check)) (! IO)
       (if (and (string-prefix? (string-append workspace "/") path) (file-exists? fs path))
           (match (find-script fs path)
             ((Some script) (check-in-workspace fs script))
             ((None) (None)))
           (None)))
 
-    (define (check-in-workspace (fs Fs) (script Script)) (→ (Option Check))
+    (define (check-in-workspace (fs Fs) (script Script)) (→ (Option Check)) (! IO)
       (let* ((path (● script file)) (root (● script workspace)) (src (string-append root "/src/")))
         (cond ((string-suffix? ".scm" path) (Some (Script-Check script (platform-beside fs path))))
               ((and (string-suffix? ".sld" path) (string-prefix? src path))
@@ -683,7 +686,7 @@
                                                                 (- (string-length path) 4))))))
               (else (None)))))
 
-    (define (platform-beside (fs Fs) (path String)) (→ Platform)
+    (define (platform-beside (fs Fs) (path String)) (→ Platform) (! IO)
       (if (file-exists? fs (string-append (parent path) "/public")) (Browser) (Node)))
 
     (define (parent (path String)) (→ String)
@@ -707,7 +710,7 @@
                             (tools Tools)
                             (workspace String)
                             (path String))
-      (→ (Pair (List Report) (Option Typed))) (∀ (C P)) (⊨ (Clock C) (Processes P))
+      (→ (Pair (List Report) (Option Typed))) (! IO Suspend) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (match (document-check fs workspace path)
         ((None) (Pair (Nil) (None)))
         ((Some check)
@@ -729,7 +732,7 @@
              (clock C)
              (out P)
              (server Server))
-      (→ (Result Server Io-Error))
+      (→ (Result Server Io-Error)) (! IO Suspend)
       (∀ (P C Q))
       (⊨ (Write-Port P) (Clock C) (Processes Q))
       (match (● server workspace)
@@ -818,7 +821,7 @@
                                                                                  "`"))))))))))))
         ((None) (Json-Null))))
 
-    (define (definition (fs Fs) (server Server) (params Json)) (→ Json)
+    (define (definition (fs Fs) (server Server) (params Json)) (→ Json) (! IO)
       (match (requested-use server params)
         ((Some use)
          (match (table-ref (● (● server names) bindings) (● use name))

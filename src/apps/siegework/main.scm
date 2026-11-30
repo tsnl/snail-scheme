@@ -24,7 +24,7 @@
               (dom Page-Dom)
               (events Host-Events)
               (storage Host-Storage))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (run-scene dom events storage (new Scene-Handler
                                   (initialize new-game)
                                   (update update-game)

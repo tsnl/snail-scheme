@@ -208,7 +208,7 @@
     ;; it takes the diagnostic, and either hands it to its caller or goes
     ;; on to the pass's next item.
 
-    (define (compile-error (loc Loc) (message String)) (→ A) (∀ (A))
+    (define (compile-error (loc Loc) (message String)) (→ A) (! Suspend) (∀ (A))
       (stop (Failed (new Diagnostics
                       (first (new Source-Diagnostic (loc loc) (message message)))
                       (more (Nil))))))
@@ -230,12 +230,12 @@
     ;; saves no frames: it only unwinds.
     (define stopping (→ (Prompt Stop Never)) (make-prompt))
 
-    (define (stop (reason Stop)) (→ A) (∀ (A))
+    (define (stop (reason Stop)) (→ A) (! Suspend) (∀ (A))
       (absurd (suspend stopping reason)))
 
     ;; A compile as a Result: each entry point's boundary.
 
-    (define (compiling (work (Fn → T))) (→ (Result T Stop)) (∀ (T))
+    (define (compiling (work (Fn → T ! IO Suspend))) (→ (Result T Stop)) (! IO Suspend) (∀ (T))
       (with-prompt stopping (lambda () (Ok (work))) (lambda (reason resume) (Err reason))))
 
     ;; `work`'s value, or what it found wrong, so a pass can check the
@@ -243,7 +243,7 @@
     ;; an input is no failure of the item: the request goes on to the
     ;; compile's boundary, since a handler runs outside its `with-prompt`.
 
-    (define (recovering (work (Fn → T))) (→ (Result T Diagnostics)) (∀ (T))
+    (define (recovering (work (Fn → T ! Suspend))) (→ (Result T Diagnostics)) (! Suspend) (∀ (T))
       (with-prompt stopping
                    (lambda () (Ok (work)))
                    (lambda (reason resume)
@@ -253,7 +253,7 @@
 
     ;; Fails the compile with `found`, unless it is empty.
 
-    (define (fail-if-found (found (List Source-Diagnostic))) (→ Unit)
+    (define (fail-if-found (found (List Source-Diagnostic))) (→ Unit) (! Suspend)
       (match found
         ((Nil) (unit))
         ((Cons first more) (stop (Failed (new Diagnostics (first first) (more more)))))))
@@ -432,7 +432,7 @@
 
     ;; Skips whitespace, comments, and the data that `#;` comments out.
 
-    (define (skip-atmosphere (source Source) (index I64)) (→ I64)
+    (define (skip-atmosphere (source Source) (index I64)) (→ I64) (! Suspend)
       (match (atmosphere-at source index)
         ((Some (Pair (Block-Comment #f) end))
          (compile-error (source-loc source end) "unterminated block comment"))
@@ -443,14 +443,14 @@
 
     ;; The datum starting at `index`, and the index after it.
 
-    (define (read-datum (source Source) (index I64)) (→ (Pair Syntax I64))
+    (define (read-datum (source Source) (index I64)) (→ (Pair Syntax I64)) (! Suspend)
       (let ((start (skip-atmosphere source index)))
         (read-lexeme source start (lexeme-at source start))))
 
     ;; The datum that the lexeme at `start` begins, and the index after it.
 
     (define (read-lexeme (source Source) (start I64) (lexeme (Pair Lexeme I64)))
-      (→ (Pair Syntax I64))
+      (→ (Pair Syntax I64)) (! Suspend)
       (let ((loc (source-loc source start)) (end (● lexeme second)))
         (match (● lexeme first)
           ((End-Of-Text) (compile-error loc "expected a datum before the end of the file"))
@@ -472,7 +472,7 @@
     ;; packed arrays, which are joined at the closing parenthesis.
 
     (define (read-bytes (source Source) (index I64) (loc Loc) (chunks (List Bytes)))
-      (→ (Pair Syntax I64))
+      (→ (Pair Syntax I64)) (! Suspend)
       (let* ((chunk (read-byte-chunk source index loc))
              (bytes (● chunk first))
              (next (● chunk second)))
@@ -485,7 +485,7 @@
     ;; Up to `byte-chunk` bytes, and the index after them: past the closing
     ;; parenthesis when fewer remain.
 
-    (define (read-byte-chunk (source Source) (index I64) (loc Loc)) (→ (Pair Bytes I64))
+    (define (read-byte-chunk (source Source) (index I64) (loc Loc)) (→ (Pair Bytes I64)) (! Suspend)
       (let loop ((index index) (bytes (Nil)) (count 0))
         (let ((start (skip-atmosphere source index)))
           (cond
@@ -496,7 +496,7 @@
            (else (let ((end (token-end source start)))
                    (loop end (Cons (byte-token source start end) bytes) (+ count 1))))))))
 
-    (define (byte-token (source Source) (start I64) (end I64)) (→ U8)
+    (define (byte-token (source Source) (start I64) (end I64)) (→ U8) (! Suspend)
       (let loop ((index start) (value 0))
         (cond ((and (= index end) (< start end) (<= value 255)) (i32->u8 (i64->i32 value)))
               ((or (= index end)
@@ -507,12 +507,12 @@
                           (+ (* value 10)
                              (digit-value (array-ref (● source chars) index))))))))
 
-    (define (read-quote (source Source) (index I64) (loc Loc)) (→ (Pair Syntax I64))
+    (define (read-quote (source Source) (index I64) (loc Loc)) (→ (Pair Syntax I64)) (! Suspend)
       (let ((quoted (read-datum source index)))
         (Pair (Form (list (Ident "quote" (None) loc) (● quoted first)) loc) (● quoted second))))
 
     (define (read-list (source Source) (index I64) (close Char) (loc Loc) (items (List Syntax)))
-      (→ (Pair Syntax I64))
+      (→ (Pair Syntax I64)) (! Suspend)
       (let* ((start (skip-atmosphere source index)) (lexeme (lexeme-at source start)))
         (match (● lexeme first)
           ((End-Of-Text) (compile-error loc "unclosed list"))
@@ -529,7 +529,7 @@
     ;; quote at `close`. A backslash there always has a character after it,
     ;; which the string's lexeme skipped.
 
-    (define (string-value (source Source) (start I64) (close I64) (loc Loc)) (→ String)
+    (define (string-value (source Source) (start I64) (close I64) (loc Loc)) (→ String) (! Suspend)
       (let loop ((index start) (chars (Nil)))
         (cond ((= index close) (list->string (reverse chars)))
               ((char-is? source index #\\)
@@ -538,7 +538,7 @@
               (else (loop (+ index 1) (Cons (peek source index) chars))))))
 
     (define (read-escape (source Source) (index I64) (close I64) (loc Loc))
-      (→ (Pair Char I64))
+      (→ (Pair Char I64)) (! Suspend)
       (let ((c (peek source index)))
         (cond ((= c #\n) (Pair #\newline (+ index 1)))
               ((= c #\t) (Pair #\tab (+ index 1)))
@@ -552,7 +552,7 @@
     ;; `\x41;`: hexadecimal digits and a semicolon, inside the string.
 
     (define (hex-escape (source Source) (index I64) (close I64) (loc Loc))
-      (→ (Pair Char I64))
+      (→ (Pair Char I64)) (! Suspend)
       (let ((end (scan-until source index close #\;)))
         (if (= end close)
             (compile-error loc "invalid hexadecimal escape")
@@ -563,7 +563,7 @@
           index
           (scan-until source (+ index 1) end stop)))
 
-    (define (hex-char (source Source) (start I64) (end I64) (loc Loc)) (→ Char)
+    (define (hex-char (source Source) (start I64) (end I64) (loc Loc)) (→ Char) (! Suspend)
       (let loop ((index start) (value 0))
         (cond ((and (= index end) (= start end)) (compile-error loc "invalid hexadecimal escape"))
               ((= index end) (integer->char value))
@@ -593,7 +593,7 @@
     ;; The character `#\` names from `start` to `end`: one character, `x` and
     ;; hexadecimal digits, or a name.
 
-    (define (character-value (source Source) (start I64) (end I64) (loc Loc)) (→ Char)
+    (define (character-value (source Source) (start I64) (end I64) (loc Loc)) (→ Char) (! Suspend)
       (let ((name (source-text source start end)))
         (cond ((= start end) (compile-error loc "expected a character after #\\"))
               ((= (+ start 1) end) (array-ref (● source chars) start))
@@ -620,7 +620,7 @@
             ((string-prefix? "#" text) (Invalid-Token (string-append "unsupported syntax " text)))
             (else (number-kind text))))
 
-    (define (token-syntax (text String) (loc Loc)) (→ Syntax)
+    (define (token-syntax (text String) (loc Loc)) (→ Syntax) (! Suspend)
       (match (token-kind text)
         ((Boolean-Token value) (Atom (D-Bool value) loc))
         ((Integer-Token) (Atom (integer-datum text loc) loc))
@@ -646,7 +646,7 @@
 
     ;; An integer must fit in 64 bits.
 
-    (define (integer-datum (text String) (loc Loc)) (→ Datum)
+    (define (integer-datum (text String) (loc Loc)) (→ Datum) (! Suspend)
       (match (string->i64 text)
         ((Some value) (D-Int value))
         ((None) (compile-error loc (string-append "the literal " text " does not fit I64")))))
@@ -683,14 +683,14 @@
     ;; ---- Files ----
 
     (define (read-all (source Source) (index I64) (items (List Syntax)))
-      (→ (List Syntax))
+      (→ (List Syntax)) (! Suspend)
       (let ((start (skip-atmosphere source index)))
         (if (at-end? source start)
             (reverse items)
             (let ((item (read-datum source start)))
               (read-all source (● item second) (Cons (● item first) items))))))
 
-    (define (read-text (text String) (file String)) (→ (List Syntax))
+    (define (read-text (text String) (file String)) (→ (List Syntax)) (! Suspend)
       (read-all (make-source file text) 0 (Nil)))
 
     ;; ---- Generated syntax ----
@@ -700,13 +700,13 @@
     ;; from the bytes as they are, and a number must read as it would in
     ;; text.
 
-    (define (decode-syntax (bytes Bytes) (loc Loc)) (→ Syntax)
+    (define (decode-syntax (bytes Bytes) (loc Loc)) (→ Syntax) (! Suspend)
       (let ((decoded (decode-form bytes 0 loc)))
         (if (= (● decoded second) (array-length bytes))
             (● decoded first)
             (malformed loc "bytes follow the library"))))
 
-    (define (decode-form (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64))
+    (define (decode-form (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64)) (! Suspend)
       (let ((tag (byte-at bytes index loc)) (next (+ index 1)))
         (case tag
           ((0) (decode-list bytes next loc))
@@ -721,7 +721,7 @@
           ((7) (decode-bytes bytes next loc))
           (else (malformed loc "an unknown tag")))))
 
-    (define (decode-list (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64))
+    (define (decode-list (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64)) (! Suspend)
       (let ((count (decode-count bytes index loc)))
         (let loop ((left (● count first)) (index (● count second)) (items (Nil)))
           (if (= left 0)
@@ -731,7 +731,7 @@
 
     ;; A text, its count of bytes then its UTF-8, and the index after it.
 
-    (define (decode-text (bytes Bytes) (index I64) (loc Loc)) (→ (Pair String I64))
+    (define (decode-text (bytes Bytes) (index I64) (loc Loc)) (→ (Pair String I64)) (! Suspend)
       (let* ((count (decode-count bytes index loc))
              (start (● count second))
              (end (+ start (● count first))))
@@ -743,13 +743,13 @@
 
     ;; A symbol, a number or a string, as tags 1, 2 and 3 mark them.
 
-    (define (text-syntax (tag I64) (text String) (loc Loc)) (→ Syntax)
+    (define (text-syntax (tag I64) (text String) (loc Loc)) (→ Syntax) (! Suspend)
       (case tag
         ((1) (Ident text (None) loc))
         ((2) (Atom (generated-number text loc) loc))
         (else (Atom (D-String text) loc))))
 
-    (define (decode-bytes (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64))
+    (define (decode-bytes (bytes Bytes) (index I64) (loc Loc)) (→ (Pair Syntax I64)) (! Suspend)
       (let* ((count (decode-count bytes index loc))
              (start (● count second))
              (end (+ start (● count first))))
@@ -760,30 +760,30 @@
     ;; Seven bits to a byte, low bits first. Five bytes bound a count well
     ;; inside I64 on every host.
 
-    (define (decode-count (bytes Bytes) (index I64) (loc Loc)) (→ (Pair I64 I64))
+    (define (decode-count (bytes Bytes) (index I64) (loc Loc)) (→ (Pair I64 I64)) (! Suspend)
       (let loop ((index index) (value 0) (scale 1))
         (let ((byte (byte-at bytes index loc)))
           (cond ((< byte 128) (Pair (+ value (* byte scale)) (+ index 1)))
                 ((= scale 268435456) (malformed loc "a count is too large"))
                 (else (loop (+ index 1) (+ value (* (- byte 128) scale)) (* scale 128)))))))
 
-    (define (byte-at (bytes Bytes) (index I64) (loc Loc)) (→ I64)
+    (define (byte-at (bytes Bytes) (index I64) (loc Loc)) (→ I64) (! Suspend)
       (if (< index (array-length bytes))
           (i32->i64 (u8->i32 (array-ref bytes index)))
           (malformed loc "it ends early")))
 
-    (define (scalar (code I64) (loc Loc)) (→ Char)
+    (define (scalar (code I64) (loc Loc)) (→ Char) (! Suspend)
       (if (or (< code 55296) (and (> code 57343) (< code 1114112)))
           (integer->char code)
           (malformed loc "a code is not a Unicode scalar")))
 
-    (define (generated-number (text String) (loc Loc)) (→ Datum)
+    (define (generated-number (text String) (loc Loc)) (→ Datum) (! Suspend)
       (match (if (= (string-length text) 0) (Name-Token) (number-kind text))
         ((Integer-Token) (integer-datum text loc))
         ((Float-Token) (D-Float text))
         (_ (malformed loc (string-append "the number " text " does not read as one")))))
 
-    (define (malformed (loc Loc) (problem String)) (→ A) (∀ (A))
+    (define (malformed (loc Loc) (problem String)) (→ A) (! Suspend) (∀ (A))
       (compile-error loc (string-append "malformed generated syntax: " problem)))
 
     )

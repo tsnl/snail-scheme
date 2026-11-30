@@ -12,7 +12,7 @@
 (define (run (world World) (ticks I64)) (→ World)
   (if (= ticks 0) world (run (advance world) (- ticks 1))))
 
-(define (order (out Standard-Output) (world World) (action Action)) (→ World)
+(define (order (out Standard-Output) (world World) (action Action)) (→ World) (! IO Suspend)
   (match (act world action)
     ((Ok world) world)
     ((Err rejection)
@@ -39,14 +39,14 @@
                    (repr (● work duration))
                    (if (● task active) " active" ""))))
 
-(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out
               (string-append "tick " (repr (● world tick)) ", energy " (repr (● world energy))
                              ", slots " (repr (● (● world hub) slots)) ": "
                              (string-join (map (lambda (task) (task-text world task)) (tasks world))
                                           "; "))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ()
                      (define world (new-world 3))
                      (define world (order out world (Build (Pylon) (new Cell (x 39) (y 46)) #f)))

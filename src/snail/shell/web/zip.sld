@@ -53,13 +53,13 @@
 
     ;; ---- The cache ----
 
-    (define (machine-cache (environment E)) (→ String) (∀ (E)) (⊨ (Process-Environment E))
+    (define (machine-cache (environment E)) (→ String) (! IO) (∀ (E)) (⊨ (Process-Environment E))
       (match (environment-variable environment "XDG_CACHE_HOME")
         ((Some home)
          (if (= home "") (home-cache environment) (string-append home "/snail-scheme")))
         ((None) (home-cache environment))))
 
-    (define (home-cache (environment E)) (→ String) (∀ (E)) (⊨ (Process-Environment E))
+    (define (home-cache (environment E)) (→ String) (! IO) (∀ (E)) (⊨ (Process-Environment E))
       (match (environment-variable environment "HOME")
         ((Some home) (string-append home "/.cache/snail-scheme"))
         ((None) (panic "there is no HOME to keep the machine's cache in"))))
@@ -69,7 +69,7 @@
     ;; one; a writer that stopped midway leaves its folder, and the next
     ;; takes the next name.
 
-    (define (keep! (fs Fs) (path String) (bytes Bytes)) (→ Unit)
+    (define (keep! (fs Fs) (path String) (bytes Bytes)) (→ Unit) (! IO Suspend)
       (expect-done (make-directories fs (parent path))
                    (string-append "cannot make the folder of " path))
       (let* ((folder (fresh-folder fs (string-append path ".writing-") 0))
@@ -78,7 +78,7 @@
         (expect-done (rename-file fs writing path) (string-append "cannot keep " path))
         (expect-done (remove-directory fs folder) (string-append "cannot remove " folder))))
 
-    (define (fresh-folder (fs Fs) (stem String) (n I64)) (→ String)
+    (define (fresh-folder (fs Fs) (stem String) (n I64)) (→ String) (! IO)
       (let ((folder (string-append stem (repr n))))
         (match (make-directory fs folder)
           ((Ok _) folder)
@@ -102,7 +102,7 @@
     ;; else the web's, which must.
 
     (define (archive-end (fs Fs) (web W) (archive Web-Zip) (path String))
-      (→ Bytes)
+      (→ Bytes) (! IO Suspend)
       (∀ (W))
       (⊨ (Web W))
       (let ((store (string-append (parent path) "/store")))
@@ -117,7 +117,9 @@
                                              ", not the pinned "
                                              (● archive end))))))))))
 
-    (define (cached-end (fs Fs) (archive Web-Zip) (path String) (store String)) (→ (Option Bytes))
+    (define (cached-end (fs Fs) (archive Web-Zip) (path String) (store String))
+      (→ (Option Bytes))
+      (! IO Suspend)
       (match (match (read-text-file fs (string-append path ".size") 32)
                ((Ok text) (match (string->i64 text)
                             ((Some n) (read-blob fs store (● archive end) n)) ((None) (None))))
@@ -132,7 +134,7 @@
                ((None) (None)))
              (None)))))
 
-    (define (keep-end! (fs Fs) (path String) (store String) (end Bytes)) (→ Unit)
+    (define (keep-end! (fs Fs) (path String) (store String) (end Bytes)) (→ Unit) (! IO Suspend)
       (if (<= (array-length end) blob-part-size) (keep! fs path end)
           (begin
             (parsed (put-blob! fs store end))
@@ -148,19 +150,23 @@
     ;; The archive's last bytes say where its directory starts, and its
     ;; end runs from there.
 
-    (define (fetched-end (web W) (archive Web-Zip)) (→ Bytes) (∀ (W)) (⊨ (Web W))
+    (define (fetched-end (web W) (archive Web-Zip)) (→ Bytes) (! IO Suspend) (∀ (W)) (⊨ (Web W))
       (let* ((url (● archive url))
              (size (parsed (web-size web url)))
              (tail (one-part web url (max 0 (- size end-bytes)) (min size end-bytes)))
              (start (● (parsed (zip-directory tail)) start)))
         (one-part web url start (- size start))))
 
-    (define (one-part (web W) (url String) (start I64) (count I64)) (→ Bytes) (∀ (W)) (⊨ (Web W))
+    (define (one-part (web W) (url String) (start I64) (count I64))
+      (→ Bytes)
+      (! IO Suspend)
+      (∀ (W))
+      (⊨ (Web W))
       (parsed (list-ref (web-parts web url (list (new Span (start start) (count count)))) 0)))
 
     ;; The members the end's directory holds.
 
-    (define (archive-entries (end Bytes)) (→ (List Zip-Entry))
+    (define (archive-entries (end Bytes)) (→ (List Zip-Entry)) (! Suspend)
       (let ((directory (parsed (zip-directory end))))
         (parsed (zip-entries (subarray end 0 (● directory size)) (● directory start)))))
 
@@ -174,7 +180,7 @@
                          (cache String)
                          (archive Web-Zip)
                          (wanted (Fn String → Bool)))
-      (→ (List (Pair String String))) (∀ (W)) (⊨ (Web W))
+      (→ (List (Pair String String))) (! IO Suspend) (∀ (W)) (⊨ (Web W))
       (let* ((root (string-append cache "/zip/" (● archive end)))
              (entries (filter (lambda (entry) (and (not (folder? entry)) (wanted (● entry name))))
                               (archive-entries
@@ -211,7 +217,7 @@
     ;; A member is kept once its file has the member's length: it is
     ;; written whole or not at all.
 
-    (define (kept? (fs Fs) (root String) (entry Zip-Entry)) (→ Bool)
+    (define (kept? (fs Fs) (root String) (entry Zip-Entry)) (→ Bool) (! IO)
       (match (file-status fs (member-path root entry))
         ((Ok status) (= (● status size) (● entry size)))
         ((Err _) #f)))
@@ -220,7 +226,7 @@
                            (archive Web-Zip)
                            (root String)
                            (entries (List Zip-Entry)))
-      (→ Unit) (∀ (W)) (⊨ (Web W))
+      (→ Unit) (! IO Suspend) (∀ (W)) (⊨ (Web W))
       (unless (null? entries)
         (let ((batch (take entries 8)))
           (for-each (lambda (read)

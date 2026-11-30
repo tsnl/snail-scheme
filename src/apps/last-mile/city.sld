@@ -25,7 +25,7 @@
     (define (make-streets (r (api:Renderer Host-Gpu))
                           (read (Fn (List String) → (List Bytes)))
                           (horizon Gltf))
-      (→ Streets)
+      (→ Streets) (! IO Suspend)
       (let* ((g (append-gltf (city-materials) horizon))
              (palette (api:create-gltf-palette! r g read (None))))
         (new Streets
@@ -151,7 +151,7 @@
                          (name String)
                          (parts (List Placed))
                          (bytes Bytes))
-      (→ (api:Handle api:Mesh-Resource))
+      (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
       (api:create-mesh! r name
                         (new Gltf
                           (buffers (list (new Buffer
@@ -166,7 +166,7 @@
                         (● streets palette)
                         (None)))
     (define (load-streets! (streets Streets) (r (api:Renderer Host-Gpu)) (files (List Bytes))
-                           (progress (Fn I64 I64 → Unit))) (→ Atlas)
+                           (progress (Fn I64 I64 → Unit ! IO Suspend))) (→ Atlas) (! IO Suspend)
                            (read-atlas-with-meshes files
                                                    (lambda (sector bytes total)
                                                      (let ((parts (sector-parts sector bytes))

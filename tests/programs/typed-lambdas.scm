@@ -10,14 +10,14 @@
 (define identity (lambda ((value T)) (→ T) (∀ (T)) value))
 
 (define report
-  (lambda ((out Standard-Output) (label String) (n I64)) (→ Unit)
+  (lambda ((out Standard-Output) (label String) (n I64)) (→ Unit) (! IO Suspend)
     (ok-or-panic (write-line out (string-append label " " (repr n))))))
 
 (define (apply-twice (f (Fn I64 → I64)) (n I64)) (→ I64)
   (f (f n)))
 ;; ANCHOR_END: lambdas
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (report out "double" (double 21))
   (result-let* ((_ (write-line out (identity "generic"))))
     (report out "identity" (identity 5))

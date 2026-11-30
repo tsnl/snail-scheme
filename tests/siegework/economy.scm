@@ -19,7 +19,7 @@
     ((Ok world) world)
     ((Err rejection) (panic (rejection-text rejection)))))
 
-(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (world World)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((ledger (● world ledger)))
     (write-line out (string-join (list (string-append "tick " (repr (● world tick)))
                                        (string-append "energy " (repr (● world energy)))
@@ -37,7 +37,7 @@
     ((Some crystal) (● crystal reserve))
     ((None) 0)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ()
                      (define world (new-world 3))
                      (define starter (● (● world land) starter))

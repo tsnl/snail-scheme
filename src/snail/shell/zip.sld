@@ -63,28 +63,28 @@
     ;; its Result.
     (define malformed (→ (Prompt String Never)) (make-prompt))
 
-    (define (fail (why String)) (→ A) (∀ (A))
+    (define (fail (why String)) (→ A) (! Suspend) (∀ (A))
       (absurd (suspend malformed why)))
 
-    (define (reading (work (Fn → T))) (→ (Result T String)) (∀ (T))
+    (define (reading (work (Fn → T ! Suspend))) (→ (Result T String)) (! Suspend) (∀ (T))
       (with-prompt malformed (lambda () (Ok (work))) (lambda (why resume) (Err why))))
 
     ;; ---- Numbers ----
 
     ;; Each number is little-endian.
 
-    (define (byte-at (bytes Bytes) (at I64)) (→ I64)
+    (define (byte-at (bytes Bytes) (at I64)) (→ I64) (! Suspend)
       (if (and (>= at 0) (< at (array-length bytes)))
           (i32->i64 (u8->i32 (array-ref bytes at)))
           (fail "the archive's records run past the bytes read")))
 
-    (define (u16 (bytes Bytes) (at I64)) (→ I64)
+    (define (u16 (bytes Bytes) (at I64)) (→ I64) (! Suspend)
       (i64-or (byte-at bytes at) (i64-shift-left (byte-at bytes (+ at 1)) 8)))
 
-    (define (u32 (bytes Bytes) (at I64)) (→ I64)
+    (define (u32 (bytes Bytes) (at I64)) (→ I64) (! Suspend)
       (i64-or (u16 bytes at) (i64-shift-left (u16 bytes (+ at 2)) 16)))
 
-    (define (u64 (bytes Bytes) (at I64)) (→ I64)
+    (define (u64 (bytes Bytes) (at I64)) (→ I64) (! Suspend)
       (i64-or (u32 bytes at) (i64-shift-left (u32 bytes (+ at 4)) 32)))
 
     ;; A field whose number is too wide holds all ones.
@@ -102,7 +102,7 @@
     ;; record is the last that its comment's length carries to the end, as
     ;; a comment may hold its signature too.
 
-    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String))
+    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String)) (! Suspend)
       (reading (lambda ()
                  (let* ((end (end-record tail))
                         (size (u32 tail (+ end 12)))
@@ -111,7 +111,7 @@
                        (zip64-directory tail end)
                        (new Zip-Directory (start start) (size size)))))))
 
-    (define (end-record (tail Bytes)) (→ I64)
+    (define (end-record (tail Bytes)) (→ I64) (! Suspend)
       (let loop ((at (- (array-length tail) 22)))
         (cond ((< at 0) (fail "the bytes read hold no archive's end record"))
               ((and (= (u32 tail at) 101010256)
@@ -123,7 +123,7 @@
     ;; 56 bytes when it carries nothing more, just before the locator, as
     ;; archivers write them; the locator's own pointer to it is not needed.
 
-    (define (zip64-directory (tail Bytes) (end I64)) (→ Zip-Directory)
+    (define (zip64-directory (tail Bytes) (end I64)) (→ Zip-Directory) (! Suspend)
       (let* ((locator (- end 20)) (record (- locator 56)))
         (unless (and (>= locator 0) (= (u32 tail locator) 117853008))
           (fail "the archive's end record has numbers too wide for it, and no Zip64 locator"))
@@ -136,7 +136,9 @@
     ;; The members the directory at `start` of the archive holds, in the
     ;; archive's order, each with its span.
 
-    (define (zip-entries (directory Bytes) (start I64)) (→ (Result (List Zip-Entry) String))
+    (define (zip-entries (directory Bytes) (start I64))
+      (→ (Result (List Zip-Entry) String))
+      (! Suspend)
       (reading (lambda ()
                  (spanned (list-sort (lambda (a b) (< (● a start) (● b start)))
                                      (directory-headers directory))
@@ -145,7 +147,7 @@
     ;; A header is 46 bytes, then the name, the extra fields and the
     ;; comment, whose lengths it gives.
 
-    (define (directory-headers (directory Bytes)) (→ (List Zip-Entry))
+    (define (directory-headers (directory Bytes)) (→ (List Zip-Entry)) (! Suspend)
       (let loop ((at 0) (found (Nil)))
         (if (>= at (array-length directory))
             (reverse found)
@@ -158,7 +160,7 @@
     ;; header is, are each read from Zip64's field when the header's own
     ;; is all ones.
 
-    (define (directory-header (directory Bytes) (at I64)) (→ Zip-Entry)
+    (define (directory-header (directory Bytes) (at I64)) (→ Zip-Entry) (! Suspend)
       (unless (= (u32 directory at) 33639248) (fail "the directory holds something not a header"))
       (let* ((name-length (u16 directory (+ at 28)))
              (extra (+ at (+ 46 name-length)))
@@ -178,7 +180,7 @@
 
     ;; Where the data of the extra field with id 1, Zip64's, begins.
 
-    (define (zip64-field (bytes Bytes) (at I64) (end I64)) (→ (Option I64))
+    (define (zip64-field (bytes Bytes) (at I64) (end I64)) (→ (Option I64)) (! Suspend)
       (cond ((> (+ at 4) end) (None))
             ((= (u16 bytes at) 1) (Some (+ at 4)))
             (else (zip64-field bytes (+ at (+ 4 (u16 bytes (+ at 2)))) end))))
@@ -186,7 +188,9 @@
     ;; Zip64's field holds, in order, eight bytes for each number that was
     ;; too wide, and nothing for the others.
 
-    (define (widened (bytes Bytes) (field (Option I64)) (numbers (List I64))) (→ (List I64))
+    (define (widened (bytes Bytes) (field (Option I64)) (numbers (List I64)))
+      (→ (List I64))
+      (! Suspend)
       (match numbers
         ((Nil) (Nil))
         ((Cons number rest)
@@ -197,7 +201,7 @@
                   ((None)
                    (fail "a member's header has numbers too wide for it, and no Zip64 field"))))))))
 
-    (define (entry-name (bytes Bytes)) (→ String)
+    (define (entry-name (bytes Bytes)) (→ String) (! Suspend)
       (match (utf8->string bytes)
         ((Ok name) name)
         ((Err _) (fail "a member's name is not UTF-8"))))
@@ -224,7 +228,7 @@
     ;; header of 30 bytes, then the name and extra fields again, which may
     ;; differ from the directory's, then the bytes as kept.
 
-    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String))
+    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String)) (! Suspend)
       (reading (lambda ()
                  (unless (= (u32 span 0) 67324752)
                    (fail (string-append (● entry name) " has no local header where it should")))
@@ -235,7 +239,7 @@
                      (fail (string-append (● entry name) " does not match its CRC-32")))
                    contents))))
 
-    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes)
+    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes) (! Suspend)
       (when (> (+ data (● entry compressed)) (array-length span))
         (fail (string-append (● entry name) " runs past its span")))
       (cond ((= (● entry method) 0)
@@ -327,7 +331,7 @@
     ;; Result.
     (define corrupt (→ (Prompt String Never)) (make-prompt))
 
-    (define (fail-stream (why String)) (→ A) (∀ (A))
+    (define (fail-stream (why String)) (→ A) (! Suspend) (∀ (A))
       (absurd (suspend corrupt why)))
 
     ;; ---- Codes ----
@@ -353,7 +357,7 @@
     ;; Lengths that ask for more codes than there are fail; fewer are
     ;; allowed, as a block with a single distance sends.
 
-    (define (make-code (lengths (Array I64))) (→ Code)
+    (define (make-code (lengths (Array I64))) (→ Code) (! Suspend)
       (let ((counts (length-counts lengths)))
         (when (oversubscribed? counts)
           (fail-stream "a block's code lengths ask for more codes than there are"))
@@ -444,7 +448,7 @@
     ;; The symbol whose code begins at bit `at`, and the code's length, as
     ;; symbol × 16 + length.
 
-    (define (decode (code Code) (input Bytes) (at I64)) (→ I64)
+    (define (decode (code Code) (input Bytes) (at I64)) (→ I64) (! Suspend)
       (let ((entry (array-ref (● code fast) (bits input at fast-bits))))
         (if (> entry 0) entry (decode-slowly code input at))))
 
@@ -452,7 +456,7 @@
     ;; length run on from that length's first, so a value fewer than the
     ;; length's count past its first is one of its codes.
 
-    (define (decode-slowly (code Code) (input Bytes) (at I64)) (→ I64)
+    (define (decode-slowly (code Code) (input Bytes) (at I64)) (→ I64) (! Suspend)
       (let loop ((length 1) (value (bits input at 1)) (first 0) (index 0))
         (let ((count (array-ref (● code counts) length)))
           (cond ((< (- value first) count)
@@ -467,7 +471,7 @@
     ;; bits, 144 to 255 in 9, 256 to 279 in 7 and 280 to 287 in 8; every
     ;; distance in 5.
 
-    (define fixed-literals (→ Code)
+    (define fixed-literals (→ Code) (! Suspend)
       (make-code (array-generate 288
                                  (lambda (symbol)
                                    (cond ((< symbol 144) 8)
@@ -475,7 +479,7 @@
                                          ((< symbol 280) 7)
                                          (else 8))))))
 
-    (define fixed-distances (→ Code)
+    (define fixed-distances (→ Code) (! Suspend)
       (make-code (make-array 30 5)))
 
     ;; ---- Copies ----
@@ -522,7 +526,7 @@
     ;; writes repeats it, so it goes a byte at a time; one that does not is
     ;; one move.
 
-    (define (copy! (output Bytes) (written I64) (distance I64) (length I64)) (→ Unit)
+    (define (copy! (output Bytes) (written I64) (distance I64) (length I64)) (→ Unit) (! Suspend)
       (when (> distance written) (fail-stream "a copy reaches back before the stream's start"))
       (when (> (+ written length) (array-length output)) (too-long))
       (if (>= distance length)
@@ -532,7 +536,7 @@
               (array-set! output (+ written k) (array-ref output (+ (- written distance) k)))
               (loop (+ k 1))))))
 
-    (define (too-long) (→ A) (∀ (A))
+    (define (too-long) (→ A) (! Suspend) (∀ (A))
       (fail-stream "the stream makes more bytes than it should"))
 
     ;; ---- Blocks ----
@@ -550,7 +554,7 @@
     ;; ended within it before it is used.
 
     (define (symbols! (input Bytes) (output Bytes) (literals Code) (distances Code) (place Place))
-      (→ Place)
+      (→ Place) (! Suspend)
       (let loop ((at (● place at)) (written (● place written)))
         (let* ((entry (decode literals input at))
                (symbol (i64-shift-right/logical entry 4))
@@ -573,13 +577,13 @@
                    (copy! output written distance length)
                    (loop at (+ written length))))))))
 
-    (define (within (input Bytes) (at I64)) (→ I64)
+    (define (within (input Bytes) (at I64)) (→ I64) (! Suspend)
       (if (> at (* (array-length input) 8)) (fail-stream "the stream ends inside a block") at))
 
     ;; A stored block starts at the next byte: its length in two bytes,
     ;; their complement, then that many bytes as they are.
 
-    (define (stored! (input Bytes) (output Bytes) (place Place)) (→ Place)
+    (define (stored! (input Bytes) (output Bytes) (place Place)) (→ Place) (! Suspend)
       (let* ((from (+ (quotient (+ (● place at) 7) 8) 4))
              (length (bits input (* (- from 4) 8) 16))
              (written (● place written)))
@@ -597,7 +601,7 @@
     ;; bits each in a fixed order; then every literal's and distance's
     ;; code length, coded by that code.
 
-    (define (dynamic! (input Bytes) (output Bytes) (place Place)) (→ Place)
+    (define (dynamic! (input Bytes) (output Bytes) (place Place)) (→ Place) (! Suspend)
       (let* ((at (● place at))
              (literals (+ (bits input at 5) 257))
              (distances (+ (bits input (+ at 5) 5) 1))
@@ -619,7 +623,7 @@
     (define length-order (→ (Array I64))
       (array 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15))
 
-    (define (length-code (input Bytes) (at I64) (sent I64)) (→ Code)
+    (define (length-code (input Bytes) (at I64) (sent I64)) (→ Code) (! Suspend)
       (let ((lengths (make-array 19 0)))
         (let loop ((k 0))
           (when (< k sent)
@@ -634,7 +638,7 @@
       ((lengths (Array I64))
        (at I64)))
 
-    (define (code-lengths (input Bytes) (code Code) (count I64) (at I64)) (→ Lengths)
+    (define (code-lengths (input Bytes) (code Code) (count I64) (at I64)) (→ Lengths) (! Suspend)
       (let ((lengths (make-array count 0)))
         (let loop ((k 0) (at at))
           (if (>= k count)
@@ -664,7 +668,7 @@
     ;; Type 0 is stored, 1 coded by the fixed codes, 2 by codes the block
     ;; sends; 3 is no type.
 
-    (define (block! (input Bytes) (output Bytes) (type I64) (place Place)) (→ Place)
+    (define (block! (input Bytes) (output Bytes) (type I64) (place Place)) (→ Place) (! Suspend)
       (cond ((= type 0) (stored! input output place))
             ((= type 1) (symbols! input output fixed-literals fixed-distances place))
             ((= type 2) (dynamic! input output place))
@@ -673,7 +677,7 @@
     ;; Each block begins with a bit that says whether it is the last, and
     ;; two that give its type.
 
-    (define (inflated (input Bytes) (start I64) (size I64)) (→ Bytes)
+    (define (inflated (input Bytes) (start I64) (size I64)) (→ Bytes) (! Suspend)
       (let ((output (make-array size (i32->u8 0))))
         (let loop ((place (new Place (at (* start 8)) (written 0))))
           (let* ((at (● place at))
@@ -690,7 +694,7 @@
 
     ;; The `size` bytes the stream at byte `start` of `input` makes.
 
-    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String))
+    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String)) (! Suspend)
       (with-prompt corrupt
                    (lambda () (Ok (inflated input start size)))
                    (lambda (why resume) (Err why))))

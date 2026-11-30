@@ -18,7 +18,7 @@
     ((Ok n) (string-append "ok " (repr n)))
     ((Err why) (string-append "err " why))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((_ (checked -1)))
                      (write-line out "ignored on purpose")))
                 (_ (write-line out (described (sum 2 3))))

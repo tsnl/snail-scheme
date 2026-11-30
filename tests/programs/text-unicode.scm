@@ -10,12 +10,12 @@
 (define (yes (flag Bool)) (→ String)
   (if flag "#t" "#f"))
 
-(define (digit (char Char)) (→ String)
+(define (digit (char Char)) (→ String) (! IO)
   (match (char-digit-value char)
     ((Some value) (repr value))
     ((None) "none")))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (list->string (map char-upcase (string->list "λßᾳa")))))
                 (_ (write-line out (list->string (map char-downcase (string->list "İΛA")))))
                 ;; U+017F, the long s, is written by number: the editors' grammar does not

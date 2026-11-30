@@ -9,13 +9,13 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (shell (processes Host-Processes) (script String)) (→ Process)
+(define (shell (processes Host-Processes) (script String)) (→ Process) (! IO Suspend)
   (require
    (spawn processes
           (new Command (program "/bin/sh") (arguments (list "-c" script)) (directory ".")))))
 
 ;; A stream's bytes up to its end, as text.
-(define (output-text (child Process) (stream Stream)) (→ String)
+(define (output-text (child Process) (stream Stream)) (→ String) (! IO Suspend)
   (match (utf8->string (require (read-all (child-output child stream))))
     ((Ok text) text)
     ((Err _) (panic "the output is not UTF-8"))))
@@ -26,13 +26,13 @@
     ((Signaled name) (string-append "signaled " name))))
 
 (define (report-error (out Standard-Output) (result (Result T Io-Error)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (∀ (T))
   (match result
     ((Err error) (write-line out (● error code)))
     ((Ok _) (panic "the operation succeeded") (Ok (unit)))))
 
-(define (main (processes Host-Processes) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (processes Host-Processes) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   ;; A program waits on processes from a task, which the scheduler runs once
   ;; main returns.
   ;; Both output streams, and the exit status, with output read after exit.

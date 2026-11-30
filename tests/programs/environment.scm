@@ -5,13 +5,13 @@
 ;; The environment and the working directory, read through the
 ;; `Process-Environment` main asks for. The suite runs with PATH set; the host's
 ;; own channel for the working directory is hidden.
-(define (set? (environment Host-Environment) (name String)) (→ String)
+(define (set? (environment Host-Environment) (name String)) (→ String) (! IO)
   (match (environment-variable environment name)
     ((Some value) (if (= value "") "set, empty" "set"))
     ((None) "unset")))
 
 (define (main (environment Host-Environment) (fs Fs) (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (string-append "PATH: " (set? environment "PATH"))))
                 (_ (write-line out (string-append "SNAIL_CWD: " (set? environment "SNAIL_CWD"))))
                 (_ (write-line out

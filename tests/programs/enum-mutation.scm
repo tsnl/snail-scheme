@@ -15,7 +15,7 @@
     (set! (● data next) (Some link))
     link))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((circle (Circle (new Radius (value 4)))) (alias circle))
                      (match alias
                        ((Circle radius) (set! (● radius value) 9))

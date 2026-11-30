@@ -16,9 +16,9 @@
                  (new Stop (label "yard") (shape (Rectangle 2 5)))))
     (length 7)))
 
-(define (copy) (→ Route) (ann (deserialize (serialize (route))) Route))
+(define (copy) (→ Route) (! Suspend) (ann (deserialize (serialize (route))) Route))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (result-for-each (lambda (stop)
                                       (result-let* ((_ (write-string out (● stop label)))
                                                     (_ (write-string out " "))

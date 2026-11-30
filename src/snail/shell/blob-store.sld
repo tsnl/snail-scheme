@@ -18,21 +18,23 @@
 
     ;; ---- Publishing ----
 
-    (define (stored-part? (fs Fs) (root String) (part Blob-Part)) (→ Bool)
+    (define (stored-part? (fs Fs) (root String) (part Blob-Part)) (→ Bool) (! IO)
       (match (file-status fs (string-append root "/" (● part path)))
         ((Ok status) (match (● status kind)
                        ((Regular-File) (= (● status size) (● part size))) (_ #f)))
         ((Err _) #f)))
 
-    (define (scratch-directory (fs Fs) (root String) (n I64)) (→ (Result String String))
+    (define (scratch-directory (fs Fs) (root String) (n I64)) (→ (Result String String)) (! IO)
       (let ((path (string-append root "/.writing-" (repr n))))
         (match (make-directory fs path)
           ((Ok _) (Ok path))
           ((Err (Already-Exists)) (scratch-directory fs root (+ n 1)))
           ((Err why) (Err (string-append "cannot make " path ": " (file-error-message why)))))))
 
-    (define (with-scratch (fs Fs) (root String) (write (Fn String → (Result String String))))
-      (→ (Result String String))
+    (define (with-scratch (fs Fs)
+                          (root String)
+                          (write (Fn String → (Result String String) ! IO Suspend)))
+      (→ (Result String String)) (! IO Suspend)
       (match (make-directories fs root)
         ((Err why) (Err (string-append root ": " (file-error-message why))))
         ((Ok _) (match (scratch-directory fs root 0)
@@ -48,7 +50,7 @@
                                             (file-error-message why)))))))))))
 
     (define (publish-parts! (fs Fs) (root String) (scratch String) (parts (List Blob-Part)))
-      (→ (Result Unit String))
+      (→ (Result Unit String)) (! IO)
       (match parts
         ((Nil) (Ok (unit)))
         ((Cons part rest)
@@ -60,7 +62,7 @@
 
     (define (publish! (fs Fs) (root String) (scratch String)
                       (digest String) (size I64) (replace? Bool))
-      (→ (Result String String))
+      (→ (Result String String)) (! IO)
       (let* ((folder (string-append root "/" (blob-parent digest size)))
              (parts (blob-parts digest size))
              (needed
@@ -72,14 +74,14 @@
 
     ;; ---- Files and in-memory bytes ----
 
-    (define (stage! (fs Fs) (scratch String) (offset I64) (bytes Bytes)) (→ Unit)
+    (define (stage! (fs Fs) (scratch String) (offset I64) (bytes Bytes)) (→ Unit) (! IO Suspend)
       (let ((file (string-append scratch "/" (repr offset))))
         (expect-file (write-binary-file fs file bytes) file)))
 
     ;; Offsets identify each staged piece even before its full digest is known.
     (define (ingest-file! (fs Fs) (root String) (scratch String) (path String)
                           (size I64) (expected (Option String)))
-      (→ (Result String String))
+      (→ (Result String String)) (! IO Suspend)
       (let* ((step (lambda (state bytes)
                      (stage! fs scratch (● state size) bytes)
                      (sha256-update state bytes)))
@@ -97,7 +99,7 @@
                            (path String)
                            (size I64)
                            (expected (Option String)))
-      (→ (Result String String))
+      (→ (Result String String)) (! IO Suspend)
       (match (followed-status fs path)
         ((Err why) (Err (string-append path ": " (file-error-message why))))
         ((Ok status)
@@ -108,7 +110,7 @@
 
     ;; Supplying an observed digest lets a complete store hit skip the source.
     (define (store-file! (fs Fs) (root String) (path String) (size I64) (expected (Option String)))
-      (→ (Result String String))
+      (→ (Result String String)) (! IO Suspend)
       (if (< size 0) (Err "invalid blob length")
           (match expected
             ((None) (store-source! fs root path size expected))
@@ -118,14 +120,18 @@
                     (Ok digest))
                    (else (store-source! fs root path size expected)))))))
 
-    (define (stage-bytes! (fs Fs) (scratch String) (bytes Bytes) (part Blob-Part)) (→ Unit)
+    (define (stage-bytes! (fs Fs) (scratch String) (bytes Bytes) (part Blob-Part))
+      (→ Unit)
+      (! IO Suspend)
       (let ((offset (● part offset)) (n (● part size)))
         (stage! fs
                 scratch
                 offset
                 (if (= n (array-length bytes)) bytes (subarray bytes offset (+ offset n))))))
 
-    (define (put-blob! (fs Fs) (root String) (bytes Bytes)) (→ (Result String String))
+    (define (put-blob! (fs Fs) (root String) (bytes Bytes))
+      (→ (Result String String))
+      (! IO Suspend)
       (let ((size (array-length bytes)) (digest (bytes->hex (sha256 bytes))))
         (with-scratch fs root
                       (lambda (scratch)
@@ -134,7 +140,9 @@
                         (publish! fs root scratch digest size #t)))))
 
     ;; Reading into a single Bytes obeys the runtime's array length limit.
-    (define (read-blob (fs Fs) (root String) (digest String) (size I64)) (→ (Option Bytes))
+    (define (read-blob (fs Fs) (root String) (digest String) (size I64))
+      (→ (Option Bytes))
+      (! IO Suspend)
       (if (or (< size 0) (> size 2147483647) (not (blob-digest? digest))) (None)
           (let ((parts (blob-parts digest size)))
             (if (every? (lambda (p) (stored-part? fs root p)) parts)

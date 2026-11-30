@@ -15,7 +15,7 @@
   (Start)
   (Finished ((text String))))
 
-(define (update (model Model) (message Msg)) (→ (Pair Model (List (Fn → Msg))))
+(define (update (model Model) (message Msg)) (→ (Pair Model (List (Fn → Msg ! IO Suspend))))
   (match message
     ((Start)
      (Pair (new Model (text "working")) (list (lambda () (yield) (Finished "finished")))))
@@ -27,10 +27,10 @@
 (define (window (model Model)) (→ (List (Attribute Msg)))
   (Nil))
 
-(define (checkpoint (model Model)) (→ Unit)
+(define (checkpoint (model Model)) (→ Unit) (! Suspend)
   (yield))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (match (with-memory-dom (list (Hide) (Hide))
                                            (lambda (dom)
                                              (run-ui dom (new Model (text "idle"))

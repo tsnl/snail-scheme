@@ -7,7 +7,7 @@
 
 (define (bytes) (→ (Array U8)) (array-generate 300 (lambda (i) (i32->u8 (i64->i32 i)))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (array-ref (bytes) 255)))
                 (_ (newline out))
                 (_ (write out (array-ref (bytes) 256)))

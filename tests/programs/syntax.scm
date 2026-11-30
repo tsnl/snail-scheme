@@ -22,7 +22,7 @@
   (define g (lambda (z) (+ y z)))
   (g 1))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((counter (new Counter (count 0))))
     (result-let* ((_ (write out (my-or #f (t))))
                   (_ (newline out)))

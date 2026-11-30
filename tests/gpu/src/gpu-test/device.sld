@@ -46,7 +46,7 @@
     ;; ---- Checks ----
 
     (define (device-checks (gpu Host-Gpu) (out Standard-Output) (resources Host-Resources))
-      (→ (Result Unit Io-Error))
+      (→ (Result Unit Io-Error)) (! IO Suspend)
       (result-let* ((_ (write-line out (forward-material-check gpu resources)))
                     (_ (write-line out (string-append "decoded: " (texels (decoded-texels gpu)))))
                     (_ (write-line out
@@ -85,10 +85,12 @@
     ;; ---- Objects ----
 
     (define (buffer-named (gpu Host-Gpu) (name String) (size I32) (usage (List Buffer-Usage)))
-      (→ Gpu-Buffer)
+      (→ Gpu-Buffer) (! IO)
       (create-buffer gpu (new Buffer-Descriptor (label name) (size size) (usage usage))))
 
-    (define (texture-named (gpu Host-Gpu) (name String) (width I32) (height I32)) (→ Gpu-Texture)
+    (define (texture-named (gpu Host-Gpu) (name String) (width I32) (height I32))
+      (→ Gpu-Texture)
+      (! IO)
       (create-texture gpu (new Texture-Descriptor
                             (label name)
                             (width width)
@@ -172,7 +174,7 @@
 
     ;; The PNG's texels as the host decodes them: the browser, or
     ;; @napi-rs/canvas on Node.
-    (define (decoded-texels (gpu Host-Gpu)) (→ Bytes)
+    (define (decoded-texels (gpu Host-Gpu)) (→ Bytes) (! IO Suspend)
       (match (decode-image gpu two-texels)
         ((Some image)
          (let ((readback (buffer-named gpu "image-readback" 256 (list (Map-Read) (Copy-Dst))))
@@ -222,7 +224,7 @@
                  (Parallel 2.0)
                  1.0))
 
-    (define (scene-frame (gpu Host-Gpu) (curve Tone)) (→ Bytes)
+    (define (scene-frame (gpu Host-Gpu) (curve Tone)) (→ Bytes) (! IO Suspend)
       (let* ((r (api:make-renderer gpu (None)))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (tile (shape-gltf (Tile) (list default-material) 0))
@@ -245,12 +247,12 @@
     ;; 1 to 100, squared by 64-wide workgroups, two of them, and the first
     ;; four and the last read back.
 
-    (define (squares (gpu Host-Gpu)) (→ Bytes)
+    (define (squares (gpu Host-Gpu)) (→ Bytes) (! IO Suspend)
       (let ((bytes (compute-words gpu square "square_main" 100 2)))
         (array-append (subarray bytes 0 16) (subarray bytes 396 400))))
 
     (define (compute-words (gpu Host-Gpu) (source String) (entry String) (count I64) (groups I32))
-      (→ Bytes)
+      (→ Bytes) (! IO Suspend)
       (let* ((module (create-shader-module gpu
                                            (new Shader-Module-Descriptor
                                              (label entry)
@@ -290,12 +292,12 @@
 
     ;; ---- Scans, sorts and splats ----
 
-    (define (storage-buffer (gpu Host-Gpu) (name String) (count I64)) (→ Gpu-Buffer)
+    (define (storage-buffer (gpu Host-Gpu) (name String) (count I64)) (→ Gpu-Buffer) (! IO)
       (buffer-named gpu name (i64->i32 (* 4 count)) (list (Storage) (Copy-Src) (Copy-Dst))))
 
     ;; The buffer's first `count` numbers, read back.
 
-    (define (read-numbers (gpu Host-Gpu) (buffer Gpu-Buffer) (count I64)) (→ Bytes)
+    (define (read-numbers (gpu Host-Gpu) (buffer Gpu-Buffer) (count I64)) (→ Bytes) (! IO Suspend)
       (let ((readback
              (buffer-named gpu
                            "numbers-readback"
@@ -323,7 +325,7 @@
     (define (scanned-before (index I64)) (→ I64)
       (+ (* 3 (quotient index 3)) (if (= (remainder index 3) 2) 1 0)))
 
-    (define (scan-frame (gpu Host-Gpu)) (→ String)
+    (define (scan-frame (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((count 300000)
              (numbers (storage-buffer gpu "scanned" count))
              (scan (make-scan gpu "test" numbers count))
@@ -355,7 +357,7 @@
     (define (as-i32 (value I64)) (→ I32)
       (i64->i32 (if (>= value 2147483648) (- value 4294967296) value)))
 
-    (define (sort-frame (gpu Host-Gpu)) (→ String)
+    (define (sort-frame (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((count 5000)
              (keys (storage-buffer gpu "sort-keys" count))
              (values (storage-buffer gpu "sort-values" count))
@@ -439,7 +441,7 @@
                     16))
 
     (define (splat-texels (gpu Host-Gpu) (splats Splats) (target Gpu-Texture) (readback Gpu-Buffer))
-      (→ Bytes)
+      (→ Bytes) (! IO Suspend)
       (let ((encoder (create-command-encoder gpu)))
         (let ((pass (begin-compute-pass gpu encoder)))
           (sort-splats gpu pass splats splats-camera)
@@ -454,7 +456,7 @@
                          (encoder Gpu-Command-Encoder)
                          (target Gpu-Texture)
                          (readback Gpu-Buffer))
-      (→ Bytes)
+      (→ Bytes) (! IO Suspend)
       (copy-texture-to-buffer gpu encoder (whole-texture target) readback 0 256 16 16)
       (submit gpu (list (finish gpu encoder)))
       (let ((bytes (read-buffer gpu readback 0 4096)))
@@ -468,7 +470,7 @@
                                       (Pair 12 8)
                                       (Pair 8 4))))))
 
-    (define (three-splats (gpu Host-Gpu)) (→ Splats)
+    (define (three-splats (gpu Host-Gpu)) (→ Splats) (! IO)
       ;; Straddle the projection's 256-wide workgroup boundary. Dropping the
       ;; final partial group changes the green and blue pixels.
       (let ((splats (make-splats gpu "test" (Rgba8-Unorm) 258 3)))
@@ -483,12 +485,14 @@
 
     ;; Each frame drawn by `draw`, under the transforms, then with the red
     ;; one's turned.
-    (define (posed-frames (gpu Host-Gpu) (splats Splats) (draw (Fn → Bytes))) (→ (Pair Bytes Bytes))
+    (define (posed-frames (gpu Host-Gpu) (splats Splats) (draw (Fn → Bytes ! IO Suspend)))
+      (→ (Pair Bytes Bytes))
+      (! IO Suspend)
       (let ((level (draw)))
         (write-transforms gpu splats (list quarter-turn))
         (Pair level (draw))))
 
-    (define (splat-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
+    (define (splat-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes)) (! IO Suspend)
       (let ((splats (three-splats gpu))
             (target (texture-named gpu "splats" 16 16))
             (readback (buffer-named gpu "splats-readback" 4096 (list (Map-Read) (Copy-Dst)))))
@@ -496,7 +500,7 @@
 
     ;; The same, drawn by the training renderer.
 
-    (define (viewed-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes))
+    (define (viewed-frames (gpu Host-Gpu)) (→ (Pair Bytes Bytes)) (! IO Suspend)
       (let* ((splats (three-splats gpu))
              (view (make-splat-view gpu splats (Rgba8-Unorm) 16 16 64))
              (target (texture-named gpu "viewed" 16 16))
@@ -510,7 +514,7 @@
                            (view Splat-View)
                            (target Gpu-Texture)
                            (readback Gpu-Buffer))
-      (→ Bytes)
+      (→ Bytes) (! IO Suspend)
       (let ((encoder (create-command-encoder gpu)))
         (write-view-camera gpu view splats-camera)
         (let ((pass (begin-compute-pass gpu encoder)))
@@ -526,7 +530,7 @@
     ;; A render pass that clears a texture, timed as it begins and as it
     ;; ends. A time on the device need only be plausible here: at least
     ;; none and under a second.
-    (define (timed-pass (gpu Host-Gpu)) (→ String)
+    (define (timed-pass (gpu Host-Gpu)) (→ String) (! IO Suspend)
       (let* ((target (texture-named gpu "timed" 4 4))
              (queries
               (create-query-set gpu (new Query-Set-Descriptor (label "timed") (count 2))))

@@ -52,7 +52,7 @@
                                 (table-set sizes (● file digest) (● file size)))))))))))
 
     (define (fetch-catalog (fetch F) (url String))
-      (→ (Result (List Static-File) String))
+      (→ (Result (List Static-File) String)) (! IO Suspend)
       (∀ (F))
       (⊨ (Fetch F))
       (match (fetch-request fetch "GET" url (Nil) "")
@@ -76,8 +76,8 @@
       (declare (read-static-file (store S)
                                  (catalog String)
                                  (file Static-File)
-                                 (progress (Fn I64 → Unit)))
-        (→ (Result Static-Body String))))
+                                 (progress (Fn I64 → Unit ! IO Suspend)))
+        (→ (Result Static-Body String)) (! IO Suspend)))
 
     (record Static-Progress
       ((downloaded I64)
@@ -103,8 +103,8 @@
                  (empty-table) files))
 
     (define (acquire-files (store S) (catalog String) (files (List Static-File))
-                           (progress (Fn Static-Progress → Unit)))
-      (→ (Result (Table Bytes) String)) (∀ (S)) (⊨ (Static-Resources S))
+                           (progress (Fn Static-Progress → Unit ! IO Suspend)))
+      (→ (Result (Table Bytes) String)) (! IO Suspend) (∀ (S)) (⊨ (Static-Resources S))
       (let* ((unique (distinct-files files))
              (total (fold-left (lambda (n f) (+ n (● f size))) 0 unique))
              (report (lambda (net local)

@@ -9,7 +9,7 @@
 ;; and its ordinary call; neither path may enqueue an imported body.
 (expose fixed "fixed")
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; Source and emission order do not affect dependency forcing.
   (result-let* ((_ (write-line out (repr (first))))
                 (_ (write-line out (repr (second))))

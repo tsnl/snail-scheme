@@ -19,7 +19,9 @@
 (define (done (value Unit)) (→ String)
   "")
 
-(define (report (out Standard-Output) (label String) (text String)) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (label String) (text String))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (string-append label " -> " text)))
 
 (define (kind-name (kind File-Kind)) (→ String)
@@ -46,7 +48,9 @@
   (define (monotonic-nanoseconds (clock Fixed-Clock)) (→ I64)
     (● clock nanoseconds)))
 
-(define (main (fs Fs) (clock Host-Clock) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (clock Host-Clock) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   ;; A run removes what an earlier one may have left.
   (ignore (remove-tree fs (root)))
   ;; ---- Making directories ----

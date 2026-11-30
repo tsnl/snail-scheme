@@ -49,7 +49,7 @@
 
 (define (f32-text (x F32)) (→ String) (f64->string (f32->f64 x)))
 
-(define (show-cloud (out Standard-Output) (cloud Cloud)) (→ (Result Unit Io-Error))
+(define (show-cloud (out Standard-Output) (cloud Cloud)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((g (cloud-gaussian cloud 1))
                          (text (lambda (xs) (string-join (map f32-text xs) " "))))
                      (result-let* ((_ (write-line out
@@ -127,7 +127,7 @@
 
 ;; The file written, by its size and its header's first lines, and read
 ;; back: the second of its two gaussians is the third row.
-(define (written (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (written (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((file (write-ply (trained))))
     (result-let* ((_ (write-line out
                                  (string-append "written: " (repr (array-length file)) " bytes"))))
@@ -145,7 +145,7 @@
                                                                              " ")))))
              ((Err message) (write-line out message))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (match (read-ply file 3)
                      ((Ok cloud) (show-cloud out cloud))
                      ((Err message) (write-line out message)))) (_ (written out)) (_ (write-line out

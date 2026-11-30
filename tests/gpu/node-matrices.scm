@@ -85,14 +85,14 @@ var<workgroup> y: array<array<f32, 16>, 16>;
 }
 "))
 
-(define (storage-buffer (gpu Host-Gpu) (label String) (bytes I32)) (→ Gpu-Buffer)
+(define (storage-buffer (gpu Host-Gpu) (label String) (bytes I32)) (→ Gpu-Buffer) (! IO)
   (create-buffer gpu (new Buffer-Descriptor
                        (label label)
                        (size bytes)
                        (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
 (define (pipeline (gpu Host-Gpu) (label String) (code String) (entry String))
-  (→ Gpu-Compute-Pipeline)
+  (→ Gpu-Compute-Pipeline) (! IO)
   (create-compute-pipeline gpu
                            (new Compute-Pipeline-Descriptor
                              (label label)
@@ -103,7 +103,7 @@ var<workgroup> y: array<array<f32, 16>, 16>;
                              (entry entry))))
 
 (define (group (gpu Host-Gpu) (pipeline Gpu-Compute-Pipeline) (buffers (List Gpu-Buffer)))
-  (→ Gpu-Bind-Group)
+  (→ Gpu-Bind-Group) (! IO)
   (create-bind-group gpu
                      (new Bind-Group-Descriptor
                        (label "matrices")
@@ -118,7 +118,7 @@ var<workgroup> y: array<array<f32, 16>, 16>;
 ;; `first` and `first` + 1 when `timed` holds a query set.
 (define (run (gpu Host-Gpu) (encoder Gpu-Command-Encoder) (timed (Option Gpu-Query-Set)) (first I32)
              (pipeline Gpu-Compute-Pipeline) (buffers (List Gpu-Buffer)) (x I32) (y I32))
-  (→ Unit)
+  (→ Unit) (! IO)
   (let ((pass (match timed
                 ((Some queries) (begin-timed-compute-pass gpu encoder
                                                           (new Timestamp-Writes
@@ -140,7 +140,9 @@ var<workgroup> y: array<array<f32, 16>, 16>;
               0
               (iota 4)))
 
-(define (products (gpu Host-Gpu) (out Standard-Output) (size I32)) (→ (Result Unit Io-Error))
+(define (products (gpu Host-Gpu) (out Standard-Output) (size I32))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let* ((elements (* size size))
          (a (storage-buffer gpu "a" (* 2 elements)))
          (b (storage-buffer gpu "b" (* 2 elements)))
@@ -198,7 +200,9 @@ var<workgroup> y: array<array<f32, 16>, 16>;
                                                   " TFLOPS"))))
         (write-line out (string-append "elements that differ: " (i64->string count)))))))
 
-(define (main (host Host) (arguments Arguments) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (host Host) (arguments Arguments) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (let* ((gpu (host-gpu host))
          (size (match (list-tail (command-line arguments) 1)
                  ((Cons given _)

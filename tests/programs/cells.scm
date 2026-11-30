@@ -22,7 +22,7 @@
   ((home Point)
    (last Point)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; ANCHOR_END: counter
   ;; Two names for one object see the same writes.
   (result-let* ((_ (let* ((counter (new Counter (name "clicks") (count 0)))

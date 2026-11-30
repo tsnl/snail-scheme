@@ -19,9 +19,8 @@ body: `(resume answer)` goes on from the `suspend`, whose value is
 `answer`, to the body's end, and answers the body's value.
 
 A `Prompt S R` is what ties the two together: a suspension carries an `S`
-out and is resumed with an `R`. Nothing between the `suspend` and its
-`with-prompt` takes part: no function on the way says in its type that it
-may be suspended, takes anything for it, or is written differently.
+out and is resumed with an `R`. Calling the raw primitive requires `Suspend` in the function’s row. The
+same requirement propagates through calls and callback types.
 
 Every example is part of a program under `tests/programs/`, which
 `make test` runs, and the output shown is that program's.
@@ -246,7 +245,8 @@ places are the backend's own:
 
 ## How the compiler knows
 
-No type says which calls may suspend, so the compiler finds out. After
+An effect row gives an upper bound. To identify the precise frames a
+resumption needs, the backend also analyzes specialized calls. After
 specialization, when every function is concrete, it computes what each
 definition's call may suspend to, given the functions that call hands it,
 and what a call of any other function value may, and tests for a
@@ -295,6 +295,6 @@ These rules are exercised together in
 Each declared family lowers to one private prompt. Requests and answers
 are private sum types with one case per operation. This lets different
 operations in a family take and return different types while sharing a
-delimiter. The prototype accepts monomorphic operation signatures. The
-underlying prompt primitives and capability-based host interfaces retain
-their existing contracts.
+delimiter. The prototype accepts monomorphic operation signatures. Foreign calls carry `IO` and raw suspension carries `Suspend`. A host
+entry accepts those two effects. Programs handle each declared effect before
+crossing that boundary.

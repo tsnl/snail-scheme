@@ -533,7 +533,7 @@
     ;; separate so the head and body readers report their own truncation facts.
 
     (define (read-chunk (connection C) (maximum I64))
-      (→ (Result (Option Bytes) (Exchange-Error E)))
+      (→ (Result (Option Bytes) (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C))
       (match (read-some connection maximum)
@@ -571,7 +571,7 @@
            ((None) (panic "HTTP delimiter did not complete the head"))))))
 
     (define (read-head (connection C))
-      (→ (Result Request-Prefix (Exchange-Error E)))
+      (→ (Result Request-Prefix (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C))
       (let loop ((chunks (ann (Nil) (List Bytes))) (total 0) (state (ann 0 I32)))
@@ -590,7 +590,7 @@
                      (loop (Cons bytes chunks) (+ total count) (● scanned second)))))))))
 
     (define (read-body (connection C) (prefix Request-Prefix))
-      (→ (Result Request (Exchange-Error E)))
+      (→ (Result Request (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C))
       (let* ((head (● prefix head)) (expected (● head body-length))
@@ -605,7 +605,7 @@
                  (loop (Cons bytes chunks) (+ received (array-length bytes)))))))))
 
     (define (read-request (connection C))
-      (→ (Result Request (Exchange-Error E)))
+      (→ (Result Request (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C))
       (match (read-head connection)
@@ -615,7 +615,7 @@
     ;; ---- Complete response output ----
 
     (define (write-response (connection C) (grace I32) (parts Response-Parts))
-      (→ (Result Unit (Exchange-Error E)))
+      (→ (Result Unit (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Write-Port C) (Connection C))
       (match (result-let* ((_ (write-all connection (● parts head)))
@@ -634,7 +634,7 @@
                      (grace I32)
                      (method (Option String))
                      (response Response))
-      (→ (Result Unit (Exchange-Error E)))
+      (→ (Result Unit (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Write-Port C) (Connection C))
       (match (encode-response (match method ((Some name) name) ((None) "GET"))
@@ -646,8 +646,8 @@
 
     (define (exchange (connection C)
                       (grace I32)
-                      (handler (Fn Request → (Result Response E))))
-      (→ (Result Unit (Exchange-Error E)))
+                      (handler (Fn Request → (Result Response E) ! Suspend)))
+      (→ (Result Unit (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C) (Write-Port C) (Connection C))
       (match (read-request connection)
@@ -668,8 +668,8 @@
 
     (define (serve-one (connection C)
                        (grace I32)
-                       (handler (Fn Request → (Result Response E))))
-      (→ (Result Unit (Exchange-Error E)))
+                       (handler (Fn Request → (Result Response E) ! Suspend)))
+      (→ (Result Unit (Exchange-Error E))) (! IO Suspend)
       (∀ (C E))
       (⊨ (Read-Port C) (Write-Port C) (Connection C))
       (let ((result (exchange connection grace handler)))

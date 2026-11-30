@@ -12,7 +12,7 @@
 (define (current) (→ (Prompt I64 I64))
   (● holder prompt))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((first (current)))
     (result-let* ((_ (write out (with-prompt first
                                              (lambda ()

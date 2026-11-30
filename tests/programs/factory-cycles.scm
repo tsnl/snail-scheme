@@ -20,7 +20,7 @@
     (array-set! (● node children) 0 (Some node))
     node))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((first (ring)) (second (ring)))
                      (set! (● first value) 9)
                      (result-let* ((_ (match (● first next)

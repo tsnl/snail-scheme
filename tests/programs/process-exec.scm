@@ -3,7 +3,9 @@
  (snail core io)
  (snail shell process))
 
-(define (main (processes Host-Processes) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (processes Host-Processes) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   ;; `exec` replaces the program with a command. One that cannot start leaves
   ;; the program running, with why; one that can takes over its process and
   ;; its output, and nothing after it runs.

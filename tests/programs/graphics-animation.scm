@@ -6,7 +6,7 @@
 
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (near (a F32) (b F32)) (→ Bool) (< (abs (- a b)) 0.0001))
-(define (model-at (fs Fs) (path String)) (→ Rigged)
+(define (model-at (fs Fs) (path String)) (→ Rigged) (! IO Suspend)
   (read-rigged-gltf (expect-file (read-binary-file fs path any-length) path)
                     "./"
                     (lambda (paths)
@@ -14,7 +14,7 @@
 
 ;; The hinge pivots at (1,0,0). Its inverse bind also cancels the stand's
 ;; z translation. The mesh node's separate translation must never reach it.
-(define (hinge (fs Fs)) (→ Unit)
+(define (hinge (fs Fs)) (→ Unit) (! IO Suspend)
   (let* ((model (model-at fs "tests/programs/data/hinge.gltf")) (rig (● model rig))
          (clip (named-clip model "fold")) (rest (sample-pose rig clip 0.0))
          (half (sample-pose rig clip 0.5)) (tip (list-ref (joint-palette rig half unit-matrix) 1))
@@ -54,11 +54,11 @@
     (check (and (= (clip-time clip -0.25 #t) 0.75) (= (clip-time clip 1.0 #t) 0.0)
                 (= (clip-time clip 2.0 #f) 1.0)) "loop and clamp")))
 
-(define (refused (text String) (reason String)) (→ Unit)
+(define (refused (text String) (reason String)) (→ Unit) (! IO Suspend)
   (match (attempt-reading (lambda () (read-rigged-gltf (string->utf8 text) "" (lambda (_) (Nil)))))
     ((Err why) (check (= why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
 
-(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (hinge fs)
   (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
   (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}" "the rig's nodes form a loop")

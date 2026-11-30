@@ -28,7 +28,7 @@
   (deriving Counted))
 ;; ANCHOR_END: own
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (field-count (new Point (x 1) (y 2))))))
                 (_ (write-line out (repr (field-count (Circle 1.0))))))
     (write-line out (repr (field-count (Empty))))))

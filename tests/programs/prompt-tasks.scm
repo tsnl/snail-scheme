@@ -8,14 +8,16 @@
 ;; wait and the task says so in its type.
 (define yielding (→ (Prompt I64 Unit)) (make-prompt))
 
-(define (collect (body (Fn → Unit))) (→ (List I64))
+(define (collect (body (Fn → Unit ! Suspend))) (→ (List I64)) (! Suspend)
   (with-prompt yielding
                (lambda ()
                  (body)
                  (Nil))
                (lambda (value resume) (Cons value (resume (unit))))))
 
-(define (worker (out Standard-Output) (name String) (items (List I64))) (→ (Result Unit Io-Error))
+(define (worker (out Standard-Output) (name String) (items (List I64)))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   ;; `for-each` knows nothing of tasks, and its callback sleeps.
   (result-let* ((_ (result-for-each (lambda (item)
                                       (sleep item)
@@ -31,7 +33,7 @@
                                                 (yield)
                                                 (suspend yielding 2))))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (dispatch (lambda () (ok-or-panic (worker out "first" (list 1 200)))))
   (dispatch (lambda () (ok-or-panic (worker out "second" (list 20 40)))))
   (write-line out "main returns"))

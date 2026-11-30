@@ -16,13 +16,15 @@
     ((Signaled name) (string-append "signaled " name))))
 
 (define (report (out Standard-Output) (result (Result Captured Io-Error)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match result ((Ok captured) (result-let* ((_ (write-line out (exit-text (● captured exit)))))
                                  (ok-or-panic (write-string out (text (● captured stdout))))
                                  (ok-or-panic (write-string out (text (● captured stderr))))
                                  (Ok (unit)))) ((Err error) (write-line out (● error code)))))
 
-(define (main (processes Host-Processes) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (processes Host-Processes) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (result-let* ((_ (report out (run-command processes (new Command
                                                         (program "/bin/sh")
                                                         (arguments

@@ -24,7 +24,7 @@
    0
    (● land ground)))
 
-(define (describe (out Standard-Output) (seed I64)) (→ (Result Unit Io-Error))
+(define (describe (out Standard-Output) (seed I64)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((land (new-land seed)))
     (result-let* ((_ (write-line out (string-append "seed "
                                                     (repr seed)
@@ -93,7 +93,7 @@
                                             (biome-name biome)))
                                        lands)))))
 
-(define (show-map (out Standard-Output) (land Land)) (→ (Result Unit Io-Error))
+(define (show-map (out Standard-Output) (land Land)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out
                                (string-append (biome-name (● land biome))
                                               ", seed "
@@ -125,7 +125,7 @@
       (unless (array-fold (lambda (ok n) (and ok (= n 0))) #t all)
         (panic "the queue did not fit every goal")))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (check-paths)
   (result-let* ((_ (result-for-each (lambda (seed)
                                       (describe out seed)) (list 1 2 3 4 5 6 7 8)))

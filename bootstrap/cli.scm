@@ -54,7 +54,7 @@
                  (tools Tools)
                  (action String)
                  (arguments (List String)))
-  (→ Script-Job)
+  (→ Script-Job) (! IO)
   (let ((run? (cond ((= action "build") #f)
                     ((= action "run") #t)
                     (else (panic (usage))))))
@@ -66,7 +66,7 @@
                   (root String)
                   (runtime String)
                   (toolchain String))
-  (→ Tools)
+  (→ Tools) (! IO)
   (new Tools
     (root root)
     (runtime runtime)
@@ -114,7 +114,7 @@
                         (run? Bool)
                         (flags Build-Flags)
                         (arguments (List String)))
-  (→ Script-Job)
+  (→ Script-Job) (! IO)
   (match arguments
     ((Cons file rest)
      (new Script-Job
@@ -126,7 +126,7 @@
     ((Nil) (panic (usage)))))
 
 (define (build-job (processes Host-Processes) (fs Fs) (clock Host-Clock) (job Script-Job))
-  (→ String)
+  (→ String) (! IO Suspend)
   (build-script processes
                 fs
                 clock
@@ -140,7 +140,9 @@
 ;; its package holds. A page has nothing to run here, so it is refused
 ;; before it is built.
 
-(define (run-script (processes Host-Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ Unit)
+(define (run-script (processes Host-Processes) (fs Fs) (clock Host-Clock) (job Script-Job))
+  (→ Unit)
+  (! IO Suspend)
   (let ((tools (● job tools)))
     (match (● (● job flags) platform)
       ((Node) (become processes (● tools node)
@@ -149,7 +151,9 @@
                                   (● job arguments)))))
       ((Browser) (panic "a page is not run here: build it, then serve its output")))))
 
-(define (become (processes Host-Processes) (program String) (arguments (List String))) (→ Unit)
+(define (become (processes Host-Processes) (program String) (arguments (List String)))
+  (→ Unit)
+  (! IO)
   (let ((error
          (exec-command processes
                        (new Command (program program) (arguments arguments) (directory ".")))))
@@ -164,7 +168,7 @@
          (out Standard-Output)
          (tools Tools)
          (arguments (List String)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match (build-flags arguments (None) (Debug))
     ((Pair (Some flags) (Cons file (Nil)))
      (print-script-wat fs environment out tools flags file))
@@ -177,7 +181,7 @@
          (tools Tools)
          (flags Build-Flags)
          (file String))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let ((script (script-at fs environment file)))
     (match (compiling (lambda ()
                         (source->wat fs
@@ -225,7 +229,7 @@
 
 ;; Bytes, not lines, so the end of input invents no final newline.
 
-(define (read-input (in Standard-Input)) (→ (Result String Io-Error))
+(define (read-input (in Standard-Input)) (→ (Result String Io-Error)) (! IO Suspend)
   (result-let* ((bytes (read-all in)))
     (match (utf8->string bytes)
       ((Ok text) (Ok text))
@@ -235,7 +239,7 @@
 ;; leaves formatted files alone, timestamps and all.
 
 (define (format-files (fs Fs) (width I64) (write? Bool) (paths (List String)))
-  (→ (List String))
+  (→ (List String)) (! IO)
   (let loop ((paths paths) (changed (Nil)))
     (match paths
       ((Nil) (reverse changed))
@@ -252,14 +256,14 @@
 ;; every function that writes what it is handed under a name without a
 ;; `!`, and then the command fails as any does, with status 1.
 
-(define (check-files (fs Fs) (width I64) (paths (List String))) (→ Unit)
+(define (check-files (fs Fs) (width I64) (paths (List String))) (→ Unit) (! IO Suspend)
   (match (append (map (lambda (path) (string-append path ": needs formatting"))
                       (format-files fs width #f paths))
                  (concatenate (map (lambda (path) (unmarked-in fs path)) paths)))
     ((Nil) (unit))
     (found (panic (string-join found "\n")))))
 
-(define (unmarked-in (fs Fs) (path String)) (→ (List String))
+(define (unmarked-in (fs Fs) (path String)) (→ (List String)) (! IO Suspend)
   (map diagnostic->string
        (unmarked-writers (expect-file (read-text-file fs path any-length) path) path)))
 
@@ -267,7 +271,7 @@
                         (in Standard-Input)
                         (out Standard-Output)
                         (request Format-Request))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match (● request input)
     ((Formats-Standard-Input)
      (result-let* ((text (read-input in)))
@@ -285,7 +289,7 @@
          (clock Host-Clock)
          (out Standard-Output)
          (job Script-Job))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (if (● job run?)
       (begin
         (run-script processes fs clock job)
@@ -305,7 +309,7 @@
          (clock Host-Clock)
          (in Standard-Input)
          (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (match (command-line invoked)
     ((Cons _ (Cons _ (Cons _ (Cons _ (Cons "compile" arguments)))))
      (compile-arguments fs arguments)

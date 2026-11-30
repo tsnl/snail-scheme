@@ -27,7 +27,7 @@
       " "))
     ((Err error) (string-append "error at " (repr (● error offset))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; Each width's first and last scalar, the surrogates around them, the
   ;; byte order mark, and a code beyond U+10FFFF.
   (result-let* ((_ (result-for-each (lambda (code)

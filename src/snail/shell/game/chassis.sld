@@ -87,20 +87,23 @@
     ;; A tick passes only scalars to Rust. Body indices live from begin through
     ;; end. The ordered results are copied into the same managed objects that
     ;; the game holds and serializes.
-    (extern begin-traffic "snail.core.support" "snail:traffic/begin" (Fn F64 F64 F64 F64 → Unit))
+    (extern begin-traffic
+            "snail.core.support"
+            "snail:traffic/begin"
+            (Fn F64 F64 F64 F64 → Unit ! IO))
     (extern add-body "snail.core.support" "snail:traffic/body"
-            (Fn F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 → I64))
-    (extern add-wall "snail.core.support" "snail:traffic/wall" (Fn F64 F64 F64 F64 → Unit))
+            (Fn F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 F64 → I64 ! IO))
+    (extern add-wall "snail.core.support" "snail:traffic/wall" (Fn F64 F64 F64 F64 → Unit ! IO))
     (extern add-car "snail.core.support" "snail:traffic/car"
-            (Fn I64 F64 F64 F64 F64 F64 F64 F64 F64 I32 → Unit))
+            (Fn I64 F64 F64 F64 F64 F64 F64 F64 F64 I32 → Unit ! IO))
     (extern add-walker "snail.core.support" "snail:traffic/walker"
-            (Fn I64 F64 F64 F64 F64 F64 F64 I32 → Unit))
-    (extern simulate "snail.core.support" "snail:traffic/step" (Fn F64 → Unit))
-    (extern body-value "snail.core.support" "snail:traffic/value" (Fn I64 I64 → F64))
-    (extern walker-active "snail.core.support" "snail:traffic/walker-active" (Fn I64 → I32))
-    (extern end-traffic "snail.core.support" "snail:traffic/end" (Fn → Unit))
+            (Fn I64 F64 F64 F64 F64 F64 F64 I32 → Unit ! IO))
+    (extern simulate "snail.core.support" "snail:traffic/step" (Fn F64 → Unit ! IO))
+    (extern body-value "snail.core.support" "snail:traffic/value" (Fn I64 I64 → F64 ! IO))
+    (extern walker-active "snail.core.support" "snail:traffic/walker-active" (Fn I64 → I32 ! IO))
+    (extern end-traffic "snail.core.support" "snail:traffic/end" (Fn → Unit ! IO))
 
-    (define (stage-body (b Rigid-Body) (road Road-Patch)) (→ I64)
+    (define (stage-body (b Rigid-Body) (road Road-Patch)) (→ I64) (! IO)
       (for-each (lambda (w) (add-wall (● w west) (● w north) (● w east) (● w south)))
                 (● road walls))
       (let ((c (● b center)) (q (● b orientation)) (p (● b momentum)) (l (● b angular))
@@ -109,15 +112,15 @@
                   (● p x) (● p y) (● p z) (● l x) (● l y) (● l z) (● b inverse-mass)
                   (● i x) (● i y) (● i z))))
 
-    (define (body-vector (id I64) (i I64)) (→ V3)
+    (define (body-vector (id I64) (i I64)) (→ V3) (! IO)
       (v3 (body-value id i) (body-value id (+ i 1)) (body-value id (+ i 2))))
-    (define (read-body! (id I64) (b Rigid-Body)) (→ Unit)
+    (define (read-body! (id I64) (b Rigid-Body)) (→ Unit) (! IO)
       (set! (● b center) (body-vector id 0))
       (set! (● b orientation) (new Rotation (axis (body-vector id 3)) (w (body-value id 6))))
       (set! (● b momentum) (body-vector id 7))
       (set! (● b angular) (body-vector id 10)))
 
-    (define (stage-car (size Car-Dimensions) (s Car-Step) (dt F64)) (→ (Fn → Unit))
+    (define (stage-car (size Car-Dimensions) (s Car-Step) (dt F64)) (→ (Fn → Unit ! IO)) (! IO)
       (let* ((b (● s body)) (road (● s road)) (p (● road point)) (n (● road normal))
              (id (stage-body b road)) (control (● s drive)) (nose-axis (nose b))
              (f (unit-vector (v- nose-axis (scaled n (dot nose-axis n)))))
@@ -131,7 +134,7 @@
                  (i64->i32 (if (or (● control brake) (= (● control pedal) 0.0)) 1 0)))
         (lambda () (read-body! id b))))
 
-    (define (stage-walker! (index I64) (s Walker-Step)) (→ (Fn → Unit))
+    (define (stage-walker! (index I64) (s Walker-Step)) (→ (Fn → Unit ! IO)) (! IO)
       (let* ((b (● s body)) (road (● s road)) (p (● road point)) (n (● road normal))
              (id (stage-body b road)))
         (add-walker id (● p x) (● p y) (● p z) (● n x) (● n y) (● n z)
@@ -143,15 +146,15 @@
 
     ;; Exercise the first vehicle/pedestrian contact while the level loads.
     ;; Both bodies are disposable, including when the real cab came from a save.
-    (define (warm-traffic! (g Area) (size Car-Dimensions) (cab Rigid-Body)) (→ Unit)
+    (define (warm-traffic! (g Area) (size Car-Dimensions) (cab Rigid-Body)) (→ Unit) (! IO)
       (let ((car (car-step g (copy-rigid cab) (drive 1.0 0.0 #f) (Nil)))
             (walker (walker-step g (chassis-body cab) (None))))
         (step-traffic! size (list car) (list walker) 0.05)))
 
-    (define (step-cars! (size Car-Dimensions) (cars (List Car-Step)) (seconds F64)) (→ Unit)
+    (define (step-cars! (size Car-Dimensions) (cars (List Car-Step)) (seconds F64)) (→ Unit) (! IO)
       (step-traffic! size cars (Nil) seconds))
     (define (step-traffic! (size Car-Dimensions) (cars (List Car-Step)) (people (List Walker-Step))
-                           (seconds F64)) (→ Unit)
+                           (seconds F64)) (→ Unit) (! IO)
                            (when (> seconds 0.0)
                              (begin-traffic (● size width)
                                             (● size length)

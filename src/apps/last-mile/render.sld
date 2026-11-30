@@ -103,7 +103,7 @@
           (w (rgba (f64->f32 (● p x)) (f64->f32 height) (f64->f32 (● p z)) 1.0)))))
 
 
-    (define (crew (model Rigged)) (→ Humanoid)
+    (define (crew (model Rigged)) (→ Humanoid) (! Suspend)
       (new Humanoid
         (rig (● model rig))
         (idle (named-clip model "idle"))
@@ -280,7 +280,7 @@
                           (read (Fn (List String) → (List Bytes)))
                           (models (List Bytes))
                           (people Rigged))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (api:create-gltf-mesh! r "taxi" (lit-car (read-gltf (list-ref models 0) "./") #t) read (None))
       (api:create-gltf-mesh! r "car" (lit-car (read-gltf (list-ref models 1) "./") #f) read (None))
       (api:create-gltf-mesh! r "brake" (brake-model blank-model) read (None))
@@ -298,8 +298,8 @@
       (unit))
     ;; Each kind of car's lamps where the car stands at the origin, brake
     ;; off and on, and the city's fixtures.
-    (define (lamp-sets! (r (api:Renderer Host-Gpu)) (streets Streets)) (→ Unit)
-      (let ((lamps (lambda ((name String) (taxi Bool) (brake Bool)) (→ Unit)
+    (define (lamp-sets! (r (api:Renderer Host-Gpu)) (streets Streets)) (→ Unit) (! IO Suspend)
+      (let ((lamps (lambda ((name String) (taxi Bool) (brake Bool)) (→ Unit) (! IO Suspend)
                      (api:create-light-set! r name (api:Moving (car-lights unit-matrix taxi brake)))
                      (unit))))
         (lamps "taxi" #t #f)
@@ -316,30 +316,32 @@
                    (read (Fn (List String) → (List Bytes)))
                    (models (List Bytes))
                    (streets Streets) (people Rigged))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (cast-meshes! r read models people)
       (lamp-sets! r streets)
       (api:create-directional-light! r "sun" (Some 1024))
       (for-each (lambda (p) (api:create-sky! r (sky-name p) (daylight-bytes p)) (unit)) (iota 4)))
     (define (make-renderer (r (api:Renderer Host-Gpu))
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
-                           (streets Streets) (g Area) (s Shift)) (→ (Renderer Host-Gpu))
-                           (let* ((w (● s game))
-                                  (people (read-rigged-gltf (list-ref models 2) "./" read))
-                                  (actor (crew people))
-                                  (marked (zone-stand w)) (marks (zone-poses g marked)))
-                             (cast! r read models streets people)
-                             (new Renderer
-                               (ground g)
-                               (streets streets)
-                               (marks marks)
-                               (marked-stand marked)
-                               (sector (● g center))
-                               (actor actor)
-                               (poses (world-poses g actor marks s s 1.0 0.0))
-                               (time -1.0)
-                               (rig (None))
-                               (forward-renderer r))))
+                           (streets Streets) (g Area) (s Shift))
+      (→ (Renderer Host-Gpu))
+      (! IO Suspend)
+      (let* ((w (● s game))
+             (people (read-rigged-gltf (list-ref models 2) "./" read))
+             (actor (crew people))
+             (marked (zone-stand w)) (marks (zone-poses g marked)))
+        (cast! r read models streets people)
+        (new Renderer
+          (ground g)
+          (streets streets)
+          (marks marks)
+          (marked-stand marked)
+          (sector (● g center))
+          (actor actor)
+          (poses (world-poses g actor marks s s 1.0 0.0))
+          (time -1.0)
+          (rig (None))
+          (forward-renderer r))))
     ;; A new stand's marks, or the stand's in a new area, whose sectors are
     ;; the ones it marks.
     (define (refresh! (r (Renderer Host-Gpu)) (w Game)) (→ Unit)
@@ -440,7 +442,7 @@
                    (yaw F64)
                    (pitch F64)
                    (elapsed I32))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       ;; The last frame's work finishes before this one's is queued, so at
       ;; most one frame waits on the device, and the simulation of this frame
       ;; ran while the device drew the last.

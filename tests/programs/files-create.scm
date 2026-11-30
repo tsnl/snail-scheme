@@ -4,10 +4,12 @@
 
 (define (root) (→ String) "build/tests/files-create")
 
-(define (report (out Standard-Output) (result (Result Unit File-Error))) (→ (Result Unit Io-Error))
+(define (report (out Standard-Output) (result (Result Unit File-Error)))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (match result ((Ok _) "created") ((Err (Already-Exists)) "exists") (_ "failed"))))
 
-(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (ignore (remove-tree fs (root)))
   (ignore (make-directories fs (root)))
   (result-let* ((_ (report out

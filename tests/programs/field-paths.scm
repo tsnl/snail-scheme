@@ -36,7 +36,7 @@
 (define (diameter (circle Circle)) (→ I64)
   (* 2 (● circle radius)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; ANCHOR_END: paths
   (result-let* ((_ (write-line out (describe (new Segment
                                                (from (new Point (x 1) (y 2)))

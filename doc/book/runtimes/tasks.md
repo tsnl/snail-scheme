@@ -29,9 +29,8 @@ in `snail-scheme`:
 
 A task waits by [suspending](../snail-scheme/suspension.md): `yield`,
 `sleep` and `await` stop it where it is, however deep in its calls, and
-the scheduler keeps the rest of it. Waiting needs no capability and is in
-no type, so an ordinary function may call a callback that waits, and a
-function that waits is written like any other.
+the scheduler keeps the rest of it. Waiting needs no capability. The `Suspend` effect is checked even when
+a task waits through a callback.
 
 The host creates one explicit `Scheduler` for a program and passes it to
 the program's `main` export, turns, wakes and closure. That export is the
@@ -191,6 +190,12 @@ also supply a stream. Consumers use the same read operations for both.
 | `(stream-next stream)` | Returns `Some` with the next item. On an empty open channel it waits. At the end it returns `None`. |
 | `(stream-poll stream)` | Returns `Stream-Item`, `Stream-Pending` or `Stream-End` immediately. |
 | `(expect-item stream)` | Reads one item, trapping if the stream ends early. |
+
+The shared runtime owns the queue and each cursor. Creating a channel or
+a cursor, sending, closing, and polling require `IO`. `stream-next` and
+`expect-item` also allow `Suspend` because a channel read can wait. An
+iterator's step has an empty effect row. The checker enforces that
+contract even when the step captures a capability.
 
 Queued items are consumed in send order, including items buffered before
 close. Each goes to one reader. A send wakes waiting readers, and the first

@@ -63,7 +63,7 @@
   (define (map-items (container Numbers) (change (Fn I64 → B))) (→ (List B)) (∀ (B))
     (map change (● container items))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (repr (first-item (Numbers (list 1 2))))))
                 (_ (write-line out (repr (● (doubled (Words (list "a" "b"))) items))))
                 (_ (write-line out (repr (● (doubled (Numbers (Nil))) items))))

@@ -6,7 +6,7 @@
  (snail core io)
  (snail shell graphics renderer))
 
-(define (recorded) (→ Bytes)
+(define (recorded) (→ Bytes) (! IO Suspend)
   (let ((sink (byte-writer))
         (bytes (array-generate 24579 (lambda (i) (i32->u8 (i64->i32 (remainder i 251)))))))
     (ok-or-panic (write-entry! sink "resource" bytes))
@@ -14,9 +14,9 @@
     (written-bytes sink)))
 
 ;; One reader for every read, so each continues where the last stopped.
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((in (buffered-reader (byte-reader (recorded))))
-         (each (lambda ((e Entry)) (→ Unit)
+         (each (lambda ((e Entry)) (→ Unit) (! IO Suspend)
                  (ok-or-panic (write-line out
                                           (string-append (● e kind)
                                                          " "

@@ -31,7 +31,7 @@
 
 (define (temporary) (→ I64) 10)
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write out (pairs (1 2 3) (4) 5)))
                 (_ (newline out))
                 (_ (write-line out (pick else)))

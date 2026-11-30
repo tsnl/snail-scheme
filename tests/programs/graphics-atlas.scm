@@ -127,7 +127,9 @@
      (Cons (substring text 0 at) (words-of (substring text (+ at 1) (string-length text)))))
     ((None) (list text))))
 
-(define (compose (gpu Recorded-Gpu) (atlas Atlas) (pictures (List Picture))) (→ Atlas)
+(define (compose (gpu Recorded-Gpu) (atlas Atlas) (pictures (List Picture)))
+  (→ Atlas)
+  (! IO Suspend)
   (let* ((encoder (create-command-encoder gpu))
          (next (atlas-pictures gpu atlas encoder pictures)))
     (submit gpu (list (finish gpu encoder)))
@@ -135,10 +137,10 @@
 
 ;; Composed a call at a time, `calls` times.
 (define (settled (gpu Recorded-Gpu) (atlas Atlas) (pictures (List Picture)) (calls I64))
-  (→ Atlas)
+  (→ Atlas) (! IO Suspend)
   (if (= calls 0) atlas (settled gpu (compose gpu atlas pictures) pictures (- calls 1))))
 
-(define (frames (gpu Recorded-Gpu)) (→ (List Atlas))
+(define (frames (gpu Recorded-Gpu)) (→ (List Atlas)) (! IO Suspend)
   (request-device gpu)
   (let* ((first (settled gpu (make-atlas gpu "test" 64 2)
                          (list (picture 1 1 30 20) (picture 2 1 30 20) (picture 3 1 30 40))
@@ -148,7 +150,7 @@
          (full (compose gpu fourth (list (picture 4 1 60 60) (picture 5 1 60 60)))))
     (list first again fourth full)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((recorded (with-recorded-gpu (lambda (gpu) (frames gpu)))))
                      (result-let* ((_ (result-for-each (lambda (atlas)
                                                          (write-line out

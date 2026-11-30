@@ -39,23 +39,23 @@
 (define (at (l Launcher) (name String)) (→ String)
   (string-append (● l root) "/" name))
 
-(define (calls (l Launcher) (name String)) (→ (List String))
+(define (calls (l Launcher) (name String)) (→ (List String)) (! IO)
   (if (file-exists? (● (● l c) fs) (at l name))
       (filter (lambda (line) (not (= line ""))) (lines (text-of (● l c) (at l name))))
       (Nil)))
 
-(define (touch! (l Launcher) (name String)) (→ Unit)
+(define (touch! (l Launcher) (name String)) (→ Unit) (! IO Suspend)
   (succeeded (command (● l c) "touch" (list (at l name)) "/" "") "touch")
   (unit))
 
 ;; The launcher run with Node replaced.
-(define (launch (l Launcher) (arguments (List String))) (→ Ran)
+(define (launch (l Launcher) (arguments (List String))) (→ Ran) (! IO Suspend)
   (command (● l c) "env"
            (Cons (string-append "NODE=" (at l "node")) (Cons (at l "snail-scheme") arguments))
            (● l root) ""))
 
 ;; A build through the launcher, and how often stage 0 has been asked.
-(define (build (l Launcher)) (→ I64)
+(define (build (l Launcher)) (→ I64) (! IO Suspend)
   (succeeded (launch l (list "build" "project" "target")) "build")
   (length (calls l "stage0.calls")))
 
@@ -66,12 +66,12 @@
                      (at l "build/toolchain.wasm"))
                " "))
 
-(define (last-node-call (l Launcher)) (→ String)
+(define (last-node-call (l Launcher)) (→ String) (! IO)
   (match (reverse (calls l "node.calls"))
     ((Cons call _) call)
     ((Nil) "")))
 
-(define (lay-out! (l Launcher)) (→ Unit)
+(define (lay-out! (l Launcher)) (→ Unit) (! IO Suspend)
   (let ((c (● l c)))
     (succeeded
      (command c "cp" (list (string-append (● c root) "/snail-scheme") (at l "snail-scheme")) "/" "")
@@ -89,7 +89,7 @@
                     "rust-toolchain.toml" "crates/snail-scheme-support/Cargo.toml"
                     "crates/snail-scheme-support/src/lib.rs"))))
 
-(define (caching (l Launcher)) (→ Unit)
+(define (caching (l Launcher)) (→ Unit) (! IO Suspend)
   (expect (= (build l) 1) "the first call asks stage 0")
   (expect (string-suffix? (string-append (tools l) " build project target") (last-node-call l))
           "and hands Node the tools and the command")
@@ -111,7 +111,7 @@
   (expect (= (build l) 7) "a missing tool asks again")
   (expect (file-exists? (● (● l c) fs) (at l "build/cli.wasm")) "and stage 0 made it"))
 
-(define (edits-and-failures (l Launcher)) (→ Unit)
+(define (edits-and-failures (l Launcher)) (→ Unit) (! IO Suspend)
   (let ((c (● l c)))
     (put! c (at l "stage0.edits") "")
     (touch! l "src/a.sld")
@@ -128,7 +128,7 @@
     (removed! c (at l "stage0.fails"))
     (expect (= (build l) 11) "a failure keeps no answer")))
 
-(define (commands (l Launcher)) (→ Unit)
+(define (commands (l Launcher)) (→ Unit) (! IO Suspend)
   (for-each (lambda (arguments)
               (succeeded (launch l arguments) (string-join arguments " "))
               (expect (string-suffix? (string-append (tools l) " " (string-join arguments " "))
@@ -146,7 +146,7 @@
               (processes Host-Processes)
               (environment Host-Environment)
               (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((c (context arguments fs processes environment))
          (l (new Launcher (c c) (root (scratch c "launcher")))))
     (lay-out! l)

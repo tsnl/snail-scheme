@@ -19,7 +19,7 @@
   (define (socket-port (socket Pending-Packet)) (→ I32)
     (● socket port))
   (define (send-datagram (socket Pending-Packet) (peer Endpoint) (bytes Bytes))
-    (→ (Result I32 Io-Error))
+    (→ (Result I32 Io-Error)) (! Suspend)
     (sleep 1)
     (set! (● socket packet) (new Datagram (peer peer) (bytes bytes)))
     (Ok (i64->i32 (array-length bytes))))
@@ -40,7 +40,7 @@
           (packet (new Datagram (peer endpoint) (bytes #u8())))
           (port (Endpoint-port endpoint))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; A program waits on a socket from a task, which the scheduler runs once
   ;; main returns. The network and its socket are types of the test's own.
   (dispatch

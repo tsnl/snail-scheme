@@ -12,7 +12,7 @@
     ((Some (Pair n _)) n)
     ((None) (panic "expected a nonempty iterator"))))
 
-(define (check-iterator) (→ Unit)
+(define (check-iterator) (→ Unit) (! IO Suspend)
   (let* ((iterator (unfold-iterator 1 step))
          (stream (iterator->stream iterator)))
     (unless (= (first-value iterator) 1) (panic "iterator moved"))
@@ -27,7 +27,7 @@
 (define (only-first (n I64)) (→ (Option (Pair I64 I64)))
   (if (= n 0) (Some (Pair 7 1)) (panic "advanced beyond demand")))
 
-(define (check-buffer (channel (Channel I64))) (→ Unit)
+(define (check-buffer (channel (Channel I64))) (→ Unit) (! IO Suspend)
   (let ((sender (channel-sender channel)) (stream (channel-stream channel)))
     (ok-or-panic (send sender 3))
     (ok-or-panic (send sender 4))
@@ -39,12 +39,12 @@
     (match (stream-next stream) ((None) (unit)) (_ (panic "expected end")))
     (match (stream-poll stream) ((Stream-End) (unit)) (_ (panic "end changed")))))
 
-(define (wait-for-end (stream (Stream I64)) (out Standard-Output)) (→ Unit)
+(define (wait-for-end (stream (Stream I64)) (out Standard-Output)) (→ Unit) (! IO Suspend)
   (match (stream-next stream)
     ((None) (ok-or-panic (write-line out "reader saw end")))
     (_ (panic "unexpected item"))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (check-iterator)
   (unless (= (expect-item (iterator->stream (unfold-iterator 0 only-first))) 7)
     (panic "wrong first item"))

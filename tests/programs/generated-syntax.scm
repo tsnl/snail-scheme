@@ -19,6 +19,6 @@
               (Boolean-Syntax #t)
               (Bytes-Syntax (list->array (list (i32->u8 0) (i32->u8 200)))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (bytes-text (syntax->bytes (example))))))
     (write-line out (bytes-text (syntax->bytes (Float-Syntax "2.0"))))))

@@ -12,5 +12,5 @@
  (datasets mipnerf360))
 
 (define (main (fs Fs) (web Host-Web) (environment Host-Environment) (out Standard-Output))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out (scene-folder fs web environment "bicycle" (list "images" "images_4"))))

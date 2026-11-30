@@ -17,7 +17,7 @@
   (∀ (T))
   (string-join (map text (array->list items)) " "))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (write-line out (numbers powers repr)))
                 (_ (write-line out (numbers (bytes) repr)))
                 (_ (write-line out (repr (array-length (none)))))

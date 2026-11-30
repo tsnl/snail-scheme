@@ -12,7 +12,7 @@
 (record Work
   ((run (Fn I64 → I64))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let* ((counter (new Counter (value 0)))
                           (advance (ann (lambda (amount)
                                           (set! (● counter value) (+ (● counter value) amount))

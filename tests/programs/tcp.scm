@@ -9,7 +9,7 @@
     ((Ok value) value)
     ((Err error) (panic (● error code)))))
 
-(define (receive-four (connection Tcp-Connection)) (→ Bytes)
+(define (receive-four (connection Tcp-Connection)) (→ Bytes) (! IO Suspend)
   (let loop ((bytes #u8()))
     (if (= (array-length bytes) 4)
         bytes
@@ -17,7 +17,7 @@
           ((Some chunk) (loop (array-append bytes chunk)))
           ((None) (panic "unexpected EOF"))))))
 
-(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (tcp Host-Tcp) (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   ;; A program waits on sockets from a task, which the scheduler runs once
   ;; main returns.
   (dispatch

@@ -40,7 +40,7 @@
                (result (Result String String)))))
 
     (define (update (fetch Page-Fetch) (model Model) (message Msg))
-      (→ (Pair Model (List (Fn → Msg))))
+      (→ (Pair Model (List (Fn → Msg ! IO Suspend))))
       (match message
         ((Load)
          (let ((request (+ (● model request) 1)))
@@ -56,10 +56,10 @@
                                       (Showing (match result ((Ok text) text) ((Err why) why))))
                    model)))))
 
-    (define (stay (model Model)) (→ (Pair Model (List (Fn → Msg))))
+    (define (stay (model Model)) (→ (Pair Model (List (Fn → Msg ! IO Suspend))))
       (Pair model (Nil)))
 
-    (define (load-text (fetch Page-Fetch)) (→ (Result String String))
+    (define (load-text (fetch Page-Fetch)) (→ (Result String String)) (! IO Suspend)
       (match (fetch-request fetch "GET" "/api/text" (Nil) "")
         ((Ok reply) (Ok (● reply body)))
         ((Err why) (Err why))))
@@ -109,7 +109,7 @@
                           (fetch Page-Fetch)
                           (events Host-Events)
                           (storage Host-Storage))
-      (→ Unit)
+      (→ Unit) (! IO Suspend)
       (run-page events storage (lambda () (new Save (display (Showing "idle")) (clicks 0)))
                 serialize
                 deserialize
@@ -122,8 +122,8 @@
              (events Host-Events)
              (storage Host-Storage)
              (saved Save)
-             (checkpoint (Fn Save → Unit)))
-      (→ Unit)
+             (checkpoint (Fn Save → Unit ! IO Suspend)))
+      (→ Unit) (! IO Suspend)
       (run-ui dom (restore saved) (Nil)
               (lambda (model message) (update fetch model message))
               (lambda (model) (view model))

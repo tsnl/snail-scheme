@@ -6,7 +6,7 @@
 (record Task-Value
   ((value I64)))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO)
   (let ((cell (new Task-Value (value 0))))
     (dispatch
      (lambda ()

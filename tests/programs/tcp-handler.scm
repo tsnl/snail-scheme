@@ -21,13 +21,15 @@
     (Ok (Some (● port bytes)))))
 
 (instance (Write-Port Buffer)
-  (define (write-all (port Buffer) (bytes Bytes)) (→ (Result Unit Io-Error))
+  (define (write-all (port Buffer) (bytes Bytes)) (→ (Result Unit Io-Error)) (! Suspend)
     (sleep 1)
     (set! (● port bytes) bytes)
     (Ok (unit))))
 
 (instance (Connection Buffer)
-  (define (finish-connection (connection Buffer) (grace I32)) (→ (Result Unit Io-Error))
+  (define (finish-connection (connection Buffer) (grace I32))
+    (→ (Result Unit Io-Error))
+    (! IO Suspend)
     (sleep 1)
     (ok-or-panic (write (● connection out) grace))
     (ok-or-panic (newline (● connection out)))
@@ -58,7 +60,7 @@
 ;; Written over any network: connect, write, read what comes back, and
 ;; finish. Its connection is `(Connection-Of T)`, whatever the network
 ;; says that is.
-(define (round-trip (tcp T) (out Standard-Output)) (→ Unit)
+(define (round-trip (tcp T) (out Standard-Output)) (→ Unit) (! IO Suspend)
   (∀ (T))
   (⊨ (Tcp T)
      (Read-Port (Connection-Of T))
@@ -72,7 +74,7 @@
     (ok-or-panic (newline out))
     (require (finish-connection connection 250))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; A program waits on a connection from a task, which the scheduler runs
   ;; once main returns. The network is a type of the test's own, with the
   ;; instance Node's has.

@@ -22,11 +22,13 @@
     (f64->string (if (= r 0.0) 0.0 r))))
 
 (define (show-values (out Standard-Output) (label String) (values (Array F64)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out
               (string-append label ": " (string-join (map rounded-text (array->list values)) " "))))
 
-(define (show-shape (out Standard-Output) (label String) (view View)) (→ (Result Unit Io-Error))
+(define (show-shape (out Standard-Output) (label String) (view View))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (write-line out (string-append label ": " (string-join (map repr (shape-of view)) "x"))))
 
 ;; ---- Inputs ----
@@ -47,14 +49,14 @@
 ;; ---- Views and kinds ----
 
 ;; Reusing the caller's upload bytes and label must preserve both constants.
-(define (constants (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (constants (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((bytes (values->bytes (list->array (list 2.0)) (Signed)))
          (a (constant "weight" (Nil) (Signed) bytes)))
     (array-set! bytes 0 (i32->u8 5))
     (let ((b (constant "weight" (Nil) (Signed) bytes)))
       (show-values out "constants" (only-value (list (stack (list a b) 0)) (empty-table))))))
 
-(define (views (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (views (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))))))
     (result-let* ((_ (show-values out "x" (only-value (list x) inputs)))
@@ -78,7 +80,7 @@
                                   (only-value (list (concat (list x (narrow x 1 0 1)) 1)) inputs))))
       (show-shape out "stack" (stack (list x x x) 2)))))
 
-(define (rows (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (rows (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))
@@ -103,7 +105,7 @@
 
 ;; Indices of any shape, read in order: a gather by a 2 x 2 view and by a
 ;; column of a wider view, which takes no copy, and a scatter by a 2 x 2.
-(define (index-shapes (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (index-shapes (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 2 3) (Unsigned)))
          (inputs (inputs-of (list (Pair "x" (ramp 6 1.0 0.0))
@@ -129,7 +131,7 @@
 ;; float saturates into an integer type, at the bounds a float holds; an
 ;; integer quotient by zero is the dividend; a tie rounds to even; and a
 ;; shift takes its amount's low five bits.
-(define (as-wgsl (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (as-wgsl (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 5) (Float)))
          (n (param "n" (list 3) (Signed)))
          (d (param "d" (list 3) (Signed)))
@@ -159,7 +161,7 @@
 ;; Floats rounded to binary16 two to a u32, low half first, and read back
 ;; by `halves`: rounding to even, the largest half, ties past it to
 ;; infinity, subnormals, and under half the smallest, zero.
-(define (halves-line (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (halves-line (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((floats (list 1.0
                        -2.0
                        0.1
@@ -190,7 +192,7 @@
 
 ;; Rows kept by a filter: their indices packed to the front, 1 for each
 ;; live row, the count, and the kept rows gathered, zero past the count.
-(define (filtered-rows (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (filtered-rows (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((keep (param "keep" (list 6) (Float)))
          (x (param "x" (list 6 2) (Float)))
          (inputs (inputs-of (list (Pair "keep" (list->array (list 0.0 1.0 2.0 0.0 -1.0 0.0)))
@@ -209,7 +211,7 @@
 ;; Floats rounded to halves, as `half-round` and `matmul/f16` round them,
 ;; saturating at 65504 where packing them makes an infinity (halves-line);
 ;; a product of halves, and of the same floats.
-(define (half-rounding (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (half-rounding (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 7) (Float)))
          (a (param "a" (list 1 2) (Float)))
          (b (param "b" (list 2 1) (Float)))
@@ -227,13 +229,13 @@
                     (list->array (map (lambda (r) (array-ref r 0)) (list-tail results 1)))))))
 
 (define (exact-values (out Standard-Output) (label String) (values (Array F64)))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out
               (string-append label ": " (string-join (map f64->string (array->list values)) " "))))
 
 ;; A product large enough to be a matrix product node, against the same
 ;; sum of products written out.
-(define (large-product (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (large-product (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((a (param "a" (list 40 37) (Float)))
          (b (param "b" (list 37 50) (Float)))
          (wave (lambda (n s)
@@ -250,7 +252,7 @@
                                                        (_ "another node"))
                                    (if same ", the same values" ", other values")))))
 
-(define (precision (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (precision (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 17) (Float)))
          (values
           (list->array (append (list 16777217.0 1.0 -16777216.0) (map (lambda (_) 0.0) (iota 14)))))
@@ -261,7 +263,7 @@
                  "f32 input, sum, scatter"
                  (list->array (map (lambda (a) (array-ref a 0)) results)))))
 
-(define (discrete-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (discrete-gradients (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 2) (Float)))
          (inputs (table-set (empty-table) "x" (list->array (list 0.0 3.0))))
          (power-loss (sum-all (power x (scalar 0.0))))
@@ -277,7 +279,7 @@
                (loss View)
                (x View)
                (inputs (Table (Array F64))))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((name (match (● x node kind)
                  ((Param name) name)
                  (_ (panic "check: x must be a param"))))
@@ -315,7 +317,7 @@
         (h 0.01))
     (/ (- (at h) (at (negate h))) (* 2.0 h))))
 
-(define (gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (gradients (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 4 3) (Float)))
          (w (param "w" (list 3 2) (Float)))
          (b (param "b" (list 2) (Float)))
@@ -352,7 +354,7 @@
                             inputs)))
       (show-shape out "fit dx" (list-ref (grad fit (list x)) 0)))))
 
-(define (rows-gradient (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (rows-gradient (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 3 2) (Float)))
          (i (param "i" (list 4) (Unsigned)))
          (inputs (inputs-of (list (Pair "x" (ramp 6 0.25 -0.5))
@@ -363,7 +365,7 @@
 
 ;; Views that read no elements hand back no share: an empty slice beside
 ;; a one-element one at the same offset, and a slice of an empty port.
-(define (empty-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (empty-gradients (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 3) (Float)))
          (e (param "e" (list 0 3) (Float)))
          (inputs (inputs-of (list (Pair "x" (ramp 3 1.0 0.0))
@@ -384,7 +386,7 @@
 ;; row's elements picked apart, combined, and packed again, whose gradient
 ;; is one map; and a map of two ports, the loss reading one of them, whose
 ;; other adds nothing, then both.
-(define (expression-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (expression-gradients (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 4 3) (Float)))
          (inputs (inputs-of (list (Pair "x" (ramp 12 0.1 -0.5)))))
          (row (Load 0 (Float) (list 3)))
@@ -426,7 +428,7 @@
 ;; tied elements, folded and reduced, whose gradient they share; a body
 ;; of one pick, and of one pack into a 2 x 2 tile; and a matrix product
 ;; inside a body, of tiles and of a row.
-(define (body-gradients (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (body-gradients (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 4 3) (Float)))
          (p (param "p" (list 2 4) (Float)))
          (q (param "q" (list 4 2 2) (Float)))
@@ -482,7 +484,7 @@
 ;; each operation as the GPU does, with the nodes it needs left.
 
 (define (fused-line (out Standard-Output) (label String) (root View) (inputs (Table (Array F64))))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((fused (list-ref (fuse (list root)) 0))
          (same (every? (lambda (pair) (= (● pair first) (● pair second)))
                        (zip (array->list (only-value (list root) inputs))
@@ -494,7 +496,7 @@
                                    (repr (length (toposort (list fused))))
                                    (if same ", the same values" ", other values")))))
 
-(define (fusion (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (fusion (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((x (param "x" (list 2 3) (Float)))
          (inputs (inputs-of (list (Pair "x" (ramp 6 0.25 -0.5))))))
     (result-let* ((_
@@ -572,7 +574,7 @@
 ;; expressions, but its distinct expressions, which lowering emits, are
 ;; two a step, so it is one kernel. Fourteen steps pass the largest tree
 ;; a body may be, and fuse into a few kernels, quickly.
-(define (fusion-limits (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (fusion-limits (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((names (map (lambda (k) (string-append "p" (repr k))) (iota 8)))
          (ps (map (lambda (name) (param name (list 4) (Float))) names))
          (inputs (inputs-of (map-indexed (lambda (k name)
@@ -598,7 +600,7 @@
 ;; Updates whose maps read each other's values whole, as Adam's do, fused:
 ;; the map reading the others writes them too, so their ports are one
 ;; kernel's. Read in another order, a value keeps its own kernel.
-(define (written-ports (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (written-ports (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((names (list "p" "m" "v" "g"))
          (ps (map (lambda (name) (param name (list 4 3) (Float))) names))
          (p (list-ref ps 0))
@@ -628,7 +630,7 @@
 ;; A map reading a producer whole, which a gather after it reads too: the
 ;; map writes the producer's port, which the gather then reads.
 (define (later-line (out Standard-Output) (m View) (g View) (inputs (Table (Array F64))))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((shared (+ (* m m) g))
          (sum (+ shared (scalar 1.0)))
          (rows (gather shared
@@ -657,7 +659,7 @@
                       (label String)
                       (updates (List (Pair View View)))
                       (inputs (Table (Array F64))))
-  (→ (Result Unit Io-Error))
+  (→ (Result Unit Io-Error)) (! IO Suspend)
   (let* ((fused (● (fuse-program (Nil) updates) second))
          (values (lambda (us) (map (lambda (u) (● u second)) us)))
          (same (every? (lambda (pair)
@@ -675,7 +677,7 @@
                                    " ports"
                                    (if same ", the same values" ", other values")))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (constants out))
                 (_ (views out))
                 (_ (rows out))

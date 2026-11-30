@@ -5,7 +5,7 @@
  (snail shell tensor)
  (snail shell tensor lower))
 
-(define (main) (→ Unit)
+(define (main) (→ Unit) (! IO Suspend)
   (with-recorded-gpu
    (lambda (gpu)
      (lower gpu

@@ -8,7 +8,7 @@
 ;; properties read back, listeners made and dropped, and removing a
 ;; subtree. The trace has a line per operation; the tree prints as HTML.
 
-(define (build (dom Memory-Dom)) (→ String)
+(define (build (dom Memory-Dom)) (→ String) (! IO)
   (let* ((root (document-root dom))
          (list-node (create-element dom "ul"))
          (first (create-element dom "li"))
@@ -43,7 +43,7 @@
                      "] "
                      (repr (listener-id keys))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (define result
     (→ (Pair String Memory-Document))
     (with-memory-dom (Nil) (lambda (dom) (build dom))))

@@ -47,10 +47,10 @@
                           (ui:Element "span"
                                       (list (ui:Attr "class" "download-size"))
                                       (list (ui:Text detail)))))))
-    (define (loading-screen (d Page-Dom)) (→ (Fn Static-Progress → Unit))
+    (define (loading-screen (d Page-Dom)) (→ (Fn Static-Progress → Unit ! IO)) (! IO)
       (let ((root (ui:render-root d (document-root d))))
         (define (progress (state Static-Progress))
-          (→ Unit)
+          (→ Unit) (! IO)
           (ui:render! root (list (download-view state))))
         (progress (new Static-Progress (downloaded 0) (cached 0) (total 0))) progress))
 
@@ -75,7 +75,7 @@
                       (storage Host-Storage)
                       (hub Bytes)
                       (bell Bytes))
-      (→ Hud)
+      (→ Hud) (! IO)
       (new Hud
         (view (ui:render-root d (document-root d)))
         (display (game-display clock storage))
@@ -85,7 +85,7 @@
 
     ;; ---- Pause menu ----
 
-    (define (focus-control! (d Page-Dom) (id String)) (→ Unit)
+    (define (focus-control! (d Page-Dom) (id String)) (→ Unit) (! IO)
       (match (element-by-id d id) ((Some node) (focus-node d node)) (_ (unit))))
     (define (chord (key String) (mods I32)) (→ Chord) (new Chord (key key) (modifiers mods)))
     (define (sample-picker (samples I32)) (→ (ui:Html Hud-Action))
@@ -203,7 +203,7 @@
                           (button "pause" (Ride-Key 112) (if paused "Resume" "Pause")
                                   (list (ui:Attr "id" "ride-pause")
                                         (ui:Attr "aria-haspopup" "dialog")))))))
-    (define (show! (d Page-Dom) (h Hud) (v Valley) (s Ride) (paused Bool)) (→ Unit)
+    (define (show! (d Page-Dom) (h Hud) (v Valley) (s Ride) (paused Bool)) (→ Unit) (! IO)
       (ui:render! (● h view)
                   (list (waymark v s)
                         (ride-buttons v s paused)
@@ -215,17 +215,17 @@
         (focus-control! d (if paused "ride-resume" "ride-pause"))))
     ;; Use standard audio elements. A rider's first input starts the freewheel;
     ;; its playback rate follows wheel speed and the ratchet is silent under load.
-    (define (sound (d Page-Dom) (url String) (looping Bool) (volume F64)) (→ Node)
+    (define (sound (d Page-Dom) (url String) (looping Bool) (volume F64)) (→ Node) (! IO)
       (let ((n (create-element d "audio")))
         (set-string-property d n "src" url) (set-flag-property d n "loop" looping)
         (set-number-property d n "volume" volume) (set-flag-property d n "autoplay" #t)
         (insert-node d (document-root d) n (None)) n))
-    (define (start-sound! (d Page-Dom) (h Hud)) (→ Unit)
+    (define (start-sound! (d Page-Dom) (h Hud)) (→ Unit) (! IO)
       (match (● h hub) ((None) (set! (● h hub) (Some (sound d (● h hub-url) #t 0.0)))) (_ (unit))))
-    (define (bell! (d Page-Dom) (h Hud)) (→ Unit)
+    (define (bell! (d Page-Dom) (h Hud)) (→ Unit) (! IO)
       (match (● h bell) ((Some n) (remove-node d n)) (_ (unit)))
       (set! (● h bell) (Some (sound d (● h bell-url) #f 0.32))))
-    (define (coast! (d Page-Dom) (h Hud) (speed F64) (free Bool)) (→ Unit)
+    (define (coast! (d Page-Dom) (h Hud) (speed F64) (free Bool)) (→ Unit) (! IO)
       (match (● h hub)
         ((Some n) (set-number-property d n "playbackRate" (max 0.4 (min 2.6 (/ speed 4.0))))
          (set-number-property d n "volume" (if free (min 0.22 (* speed 0.04)) 0.0)))

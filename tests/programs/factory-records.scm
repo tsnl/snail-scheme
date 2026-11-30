@@ -18,11 +18,11 @@
     (set! (● cell value) 9)
     (new Shared (left cell) (right cell) (previous previous))))
 
-(define (folded) (→ String) (string-foldcase "Straße Σςİ ﬃ"))
-(define (upper) (→ String) (string-upcase "λß"))
-(define (digit) (→ (Option I64)) (char-digit-value #\٣))
+(define (folded) (→ String) (! IO) (string-foldcase "Straße Σςİ ﬃ"))
+(define (upper) (→ String) (! IO) (string-upcase "λß"))
+(define (digit) (→ (Option I64)) (! IO) (char-digit-value #\٣))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((_ (let ((first (prepared)) (second (prepared)))
                      (set! (● first left value) 12)
                      (result-let* ((_ (write-line out (repr (● first right value))))

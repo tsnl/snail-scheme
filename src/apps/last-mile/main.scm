@@ -116,7 +116,7 @@
                (max -0.32 (min 1.16 (+ (● c pitch) (* gain (* 0.003 (i32->f64 dy))))))))))
     (_ (unit))))
 
-(define (elapsed! (g Area) (roads Roads) (c Controls) (s Shift) (ms I32)) (→ Unit)
+(define (elapsed! (g Area) (roads Roads) (c Controls) (s Shift) (ms I32)) (→ Unit) (! IO)
   (unless (● c paused)
     (let loop ((carry (+ (● c carry) (min 250 (i32->i64 ms)))))
       (if (< carry tick-ms) (set! (● c carry) carry)
@@ -149,7 +149,7 @@
                (g Area)
                (r Roads)
                (renderer (Renderer Host-Gpu))
-               (c Controls) (s Shift) (storage Host-Storage)) (→ Shift)
+               (c Controls) (s Shift) (storage Host-Storage)) (→ Shift) (! IO Suspend)
                (match action
                  ((Pause) (pause! c #t) s)
                  (_ (if (not (● c paused)) s
@@ -192,7 +192,7 @@
               (dom Page-Dom)
               (renderer (Renderer Host-Gpu))
               (hud Hud)
-              (g Area) (roads Roads) (world Shift) (storage Host-Storage)) (→ Unit)
+              (g Area) (roads Roads) (world Shift) (storage Host-Storage)) (→ Unit) (! IO Suspend)
               (let ((c (controls world)))
                 (let loop ((s world) (since 100))
                   (let ((w (● s game)))
@@ -237,7 +237,7 @@
                       (_ (loop s since)))))))
 
 (define (city-files (fetch Page-Fetch) (store Page-Static-Resources) (loading Loading))
-  (→ (Result (Table Bytes) String))
+  (→ (Result (Table Bytes) String)) (! IO Suspend)
   (let ((url "resources.json"))
     (match (fetch-catalog fetch url)
       ((Err why) (Err why))
@@ -256,7 +256,7 @@
                     (dom Page-Dom)
                     (storage Host-Storage)
                     (out Standard-Output) (loading Loading) (files (Table Bytes)))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let* ((bands (map (lambda (i) (string-append "sf-" (repr i) ".bin")) (iota 6)))
          (assets (fold-left table-remove files bands))
          (file (lambda (name) (city-file assets name)))
@@ -288,7 +288,7 @@
               (fetch Page-Fetch)
               (picker Page-File-Picker)
               (store Page-Static-Resources) (storage Host-Storage) (out Standard-Output))
-  (→ Unit)
+  (→ Unit) (! IO Suspend)
   (let ((loading (loading-screen dom)))
     (match (city-files fetch store loading)
       ((Ok files)

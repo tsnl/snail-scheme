@@ -117,9 +117,12 @@
     (define (restart-shift (old Driving-Shift)) (→ Driving-Shift)
       (fresh-shift (initial-game) (● old graphics) (● old sensitivity)))
     (define (save-game (s Driving-Shift)) (→ Bytes) (serialize s))
-    (define (restore-game (data Bytes)) (→ Driving-Shift)
+    (define (restore-game (data Bytes)) (→ Driving-Shift) (! Suspend)
       (match (read-shift data) ((Ok s) s) ((Err why) (panic why))))
-    (define (read-shift (data Bytes)) (→ (Result Driving-Shift String)) (read-wire data decode))
+    (define (read-shift (data Bytes))
+      (→ (Result Driving-Shift String))
+      (! Suspend)
+      (read-wire data decode))
 
     ;; ---- Dispatch and street life ----
 
@@ -362,7 +365,7 @@
                                    (_ r))
                                  r))
              (_ r)))
-    (define (move-cars! (g Area) (roads Roads) (s Driving-Shift) (order Order)) (→ Unit)
+    (define (move-cars! (g Area) (roads Roads) (s Driving-Shift) (order Order)) (→ Unit) (! IO)
       (ensure-cars! g roads s)
       (let* ((w (● s game)) (cab (list-ref (● s cars) 0)) (others (list-drop (● s cars) 1))
              (positions (map (lambda (c) (● (chassis-body c) position)) others))
@@ -485,7 +488,7 @@
            (set! (● w driver) (Aboard)) (set! (● w gait) (Gait-seat-set resting 1.0))
            (match (● w fare) ((Waiting) (set! (● w passenger) (waiting-rider (current-pickup w))))
                   ((Hired) (set! (● w passenger) (Aboard))) (_ (unit))) #t))))
-    (define (step! (g Area) (roads Roads) (s Driving-Shift) (order Order)) (→ Unit)
+    (define (step! (g Area) (roads Roads) (s Driving-Shift) (order Order)) (→ Unit) (! IO)
       (let* ((w (● s game)) (cab (● w cab position))
              (p (● (driver-body w) position))
              (q (● (passenger-body w) position)))

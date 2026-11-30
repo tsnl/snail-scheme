@@ -12,7 +12,7 @@
 
 ;; Doubles what its body asks `inner` for, and tells `outer` about it
 ;; first: that suspension passes this `with-prompt` on its way out.
-(define (doubling (body (Fn → I64))) (→ I64)
+(define (doubling (body (Fn → I64 ! Suspend))) (→ I64) (! Suspend)
   (with-prompt inner
                body
                (lambda (n resume)
@@ -20,7 +20,7 @@
                  (resume (* n 2)))))
 
 ;; Every line the body tells `outer`, then its value.
-(define (told (out Standard-Output) (body (Fn → I64))) (→ I64)
+(define (told (out Standard-Output) (body (Fn → I64 ! Suspend))) (→ I64) (! IO Suspend)
   (with-prompt outer
                body
                (lambda (line resume)
@@ -31,7 +31,7 @@
 
 ;; Of two `with-prompt`s of one prompt, the inner one catches, and a
 ;; suspension its handler makes goes to the outer one.
-(define (twice-told (out Standard-Output)) (→ I64)
+(define (twice-told (out Standard-Output)) (→ I64) (! IO Suspend)
   (told out
         (lambda ()
           (with-prompt outer
@@ -42,7 +42,7 @@
                          (suspend outer (string-append "inner heard: " line))
                          (+ 10 (resume (unit))))))))
 
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   ;; ANCHOR: run-nested
   (result-let* ((_ (write out (told out
                                     (lambda ()

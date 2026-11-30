@@ -6,7 +6,7 @@
 
 ;; Any port will do: one with a `Write-Port` instance. A write that fails
 ;; is the answer.
-(define (total-cost (log P) (prices (List I64))) (→ (Result I64 Io-Error))
+(define (total-cost (log P) (prices (List I64))) (→ (Result I64 Io-Error)) (! IO Suspend)
   (∀ (P))
   (⊨ (Write-Port P))
   (match prices
@@ -26,7 +26,7 @@
     (Ok (unit))))
 
 ;; The same function, quiet or verbose, depending only on the port.
-(define (main (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (result-let* ((quiet (total-cost (new Nowhere) (list 3 4 5)))
                 (_ (write out quiet))
                 (_ (newline out))

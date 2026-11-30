@@ -16,7 +16,9 @@
     ((Some _) #t)
     ((None) #f)))
 
-(define (main (arguments Arguments) (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (arguments Arguments) (fs Fs) (out Standard-Output))
+  (→ (Result Unit Io-Error))
+  (! IO Suspend)
   (result-let* ((_ (match (command-line arguments)
                      ((Cons _ (Cons text (Cons module (Cons runtime (Cons linked (Nil))))))
                       (let ((text (expect-file (read-text-file fs text any-length) text)))
