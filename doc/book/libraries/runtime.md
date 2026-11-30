@@ -64,10 +64,10 @@ The Node target, a program run by `host/native/run-snail.mjs`. `start` runs
 the program's `main` as the first task of the host's scheduler, and `main`
 asks for what it needs by its parameters' types; a function here of no
 parameters provides each, made from the one `Host` the target holds. Every
-host gives `Host`, `Arguments`, `Process-Environment`, `Standard-Output`,
-`Standard-Error`, `Clock` and `Resources`. Node adds
-`Standard-Input`, `Fs`, `Processes`, `Signals`, `Tcp`,
-`Udp` and `Web`. A program that draws asks for `Host` and makes its `Gpu` with
+host gives `Host`, `Arguments`, `Host-Environment`, `Standard-Output`,
+`Standard-Error`, `Host-Clock` and `Host-Resources`. Node adds
+`Standard-Input`, `Fs`, `Processes`, `Host-Signals`, `Tcp`,
+`Udp` and `Host-Web`. A program that draws asks for `Host` and makes its `Gpu` with
 `host-gpu` ([capabilities](../snail-scheme/capabilities.md)).
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/target/node.sld)

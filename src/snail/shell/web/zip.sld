@@ -53,14 +53,14 @@
 
     ;; ---- The cache ----
 
-    (define (machine-cache (environment Process-Environment)) (→ String)
-      (match ((● environment variable) "XDG_CACHE_HOME")
+    (define (machine-cache (environment E)) (→ String) (∀ (E)) (⊨ (Process-Environment E))
+      (match (environment-variable environment "XDG_CACHE_HOME")
         ((Some home)
          (if (= home "") (home-cache environment) (string-append home "/snail-scheme")))
         ((None) (home-cache environment))))
 
-    (define (home-cache (environment Process-Environment)) (→ String)
-      (match ((● environment variable) "HOME")
+    (define (home-cache (environment E)) (→ String) (∀ (E)) (⊨ (Process-Environment E))
+      (match (environment-variable environment "HOME")
         ((Some home) (string-append home "/.cache/snail-scheme"))
         ((None) (panic "there is no HOME to keep the machine's cache in"))))
 
@@ -101,7 +101,10 @@
     ;; The archive's end, the cache's while it has the pinned digest, or
     ;; else the web's, which must.
 
-    (define (archive-end (fs Fs) (web Web) (archive Web-Zip) (path String)) (→ Bytes)
+    (define (archive-end (fs Fs) (web W) (archive Web-Zip) (path String))
+      (→ Bytes)
+      (∀ (W))
+      (⊨ (Web W))
       (let ((store (string-append (parent path) "/store")))
         (match (cached-end fs archive path store)
           ((Some end) end)
@@ -145,15 +148,15 @@
     ;; The archive's last bytes say where its directory starts, and its
     ;; end runs from there.
 
-    (define (fetched-end (web Web) (archive Web-Zip)) (→ Bytes)
+    (define (fetched-end (web W) (archive Web-Zip)) (→ Bytes) (∀ (W)) (⊨ (Web W))
       (let* ((url (● archive url))
-             (size (parsed ((● web size) url)))
+             (size (parsed (web-size web url)))
              (tail (one-part web url (max 0 (- size end-bytes)) (min size end-bytes)))
              (start (● (parsed (zip-directory tail)) start)))
         (one-part web url start (- size start))))
 
-    (define (one-part (web Web) (url String) (start I64) (count I64)) (→ Bytes)
-      (parsed (list-ref ((● web parts) url (list (new Span (start start) (count count)))) 0)))
+    (define (one-part (web W) (url String) (start I64) (count I64)) (→ Bytes) (∀ (W)) (⊨ (Web W))
+      (parsed (list-ref (web-parts web url (list (new Span (start start) (count count)))) 0)))
 
     ;; The members the end's directory holds.
 
@@ -167,11 +170,11 @@
     ;; folders, each with the path of its file in the cache `cache`: kept
     ;; there already, or read from the web now, eight at a time.
 
-    (define (zip-members (fs Fs) (web Web)
+    (define (zip-members (fs Fs) (web W)
                          (cache String)
                          (archive Web-Zip)
                          (wanted (Fn String → Bool)))
-      (→ (List (Pair String String)))
+      (→ (List (Pair String String))) (∀ (W)) (⊨ (Web W))
       (let* ((root (string-append cache "/zip/" (● archive end)))
              (entries (filter (lambda (entry) (and (not (folder? entry)) (wanted (● entry name))))
                               (archive-entries
@@ -213,11 +216,11 @@
         ((Ok status) (= (● status size) (● entry size)))
         ((Err _) #f)))
 
-    (define (keep-members! (fs Fs) (web Web)
+    (define (keep-members! (fs Fs) (web W)
                            (archive Web-Zip)
                            (root String)
                            (entries (List Zip-Entry)))
-      (→ Unit)
+      (→ Unit) (∀ (W)) (⊨ (Web W))
       (unless (null? entries)
         (let ((batch (take entries 8)))
           (for-each (lambda (read)
@@ -225,12 +228,12 @@
                         (keep! fs (member-path root entry)
                                (parsed (entry-contents entry (parsed (● read second)))))))
                     (zip batch
-                         ((● web parts) (● archive url)
-                          (map (lambda (entry)
-                                 (new Span
-                                   (start (● entry start))
-                                   (count (- (● entry end) (● entry start)))))
-                               batch))))
+                         (web-parts web (● archive url)
+                                    (map (lambda (entry)
+                                           (new Span
+                                             (start (● entry start))
+                                             (count (- (● entry end) (● entry start)))))
+                                         batch))))
           (keep-members! fs web archive root (list-drop entries 8)))))
 
     ))

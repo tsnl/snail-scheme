@@ -38,9 +38,10 @@ as they were is a convention, which a name ending in `!` breaks out loud
 ([values](values.md#mutable-records)). Two things follow.
 
 - A capability that is a record is no exception. A function handed a
-  `Clock` can write its field, and so change what the clock answers for
-  everyone who holds it. Code that minds hands over a clock it made for
-  the purpose.
+  record with an instance of `Clock` can write its fields, and so change
+  what the clock answers for everyone who holds it. The host's own
+  capabilities are enums whose one case is not exported, which have no
+  field to write.
 - A top-level value that is a mutable record is state every importer can
   change. A top-level value's initializer runs once, whenever the value is
   first read, so what it computes from such a record depends on when that
@@ -53,20 +54,34 @@ panic, loop forever, or stop at a `suspend`.
 
 ### A capability is a value
 
-Most capabilities are records of their operations. `(snail core io)`'s
-clock is a record of the one function that reads it:
+A capability is a value of a type with an instance of the capability's
+class, and the class's functions are its operations. `(snail core io)`'s
+clock is a class of the one function that reads it, and the host's clock
+is a type with an instance:
 
 ```scheme
-(record Clock
-  ((monotonic-nanoseconds (Fn → I64))))
+(typeclass (Clock C)
+  (declare (monotonic-nanoseconds (clock C)) (→ I64)))
+
+(enum Host-Clock
+  (The-Clock))
+
+(instance (Clock Host-Clock)
+  (define (monotonic-nanoseconds (clock Host-Clock)) (→ I64)
+    (support-monotonic-nanoseconds)))
 ```
 
-`(● clock monotonic-nanoseconds)` is the clock's field, so
-`((● clock monotonic-nanoseconds))` calls the clock's own function.
-Nothing stands between a caller and a capability's operations but the
-record: an operation is declared once, as a field.
+`(monotonic-nanoseconds clock)` reads whichever clock it is handed. A
+library's function takes any type with the instance, so it runs as well on
+a clock a test made:
 
-A port is a value of a type with an instance of `Write-Port` or
+```scheme
+(define (fresh-scratch (fs Fs) (clock C) (scratch String)) (→ String) (∀ (C)) (⊨ (Clock C))
+  (expect-done (make-directories fs scratch) (string-append "cannot make " scratch))
+  (fresh-directory fs (string-append scratch "/build-") "" (monotonic-nanoseconds clock)))
+```
+
+A port is the same: a value of a type with an instance of `Write-Port` or
 `Read-Port`, and the functions that write take any such port:
 
 ```scheme
@@ -79,45 +94,54 @@ A port is a value of a type with an instance of `Write-Port` or
 A function that should print takes a port. One that takes none cannot
 print, whatever it calls, unless something it is given can. A capability
 is kept in a record, captured by a closure, handed to a task and passed
-down like any other value.
+down like any other value. A program names the host's types, as its
+`main` does; a library names the class, and each use is compiled for the
+type it is given, so a call of an operation is a direct call.
 
 The standard libraries' capabilities:
 
+| Class | The host's type | Library | What holding one allows |
+| --- | --- | --- | --- |
+| `Write-Port`, `Read-Port` | `Standard-Output`, `Standard-Error`, `Standard-Input` | `(snail core io)` | the standard streams |
+| `Process-Environment` | `Host-Environment` | `(snail core io)` | reading the variables and working directory the program started with |
+| `Clock` | `Host-Clock` | `(snail core io)` | the monotonic clock |
+| `Resources` | `Host-Resources` | `(snail shell resource)` | reading the files a program links |
+| `Signals` | `Host-Signals` | `(snail shell process)` | termination signals |
+| `Web` | `Host-Web` | `(snail shell web)` | the files at URLs, a part at a time |
+
+Three are plain types, with no class: `Host`, which makes any of the
+host's capabilities; `Arguments`, the command line, which is data; and
+`Fs`, which holds nothing: it is the host's file system whole, and having
+one is the permission.
+
+The rest are still records of their operations, each a field holding a
+function and called through it, `((● gpu submit) buffers)`, so that
+another implementation is another record. They are becoming classes as
+the ones above did:
+
 | Capability | Library | What holding one allows |
 | --- | --- | --- |
-| `Host` | `(snail core io)` | making any of the host's capabilities |
-| `Arguments`, `Process-Environment` | `(snail core io)` | reading what the program was started with |
-| `Standard-Output`, `Standard-Error`, `Standard-Input` | `(snail core io)` | the standard streams, which are ports |
-| `Fs` | `(snail core io)` | the host's file system |
-| `Clock` | `(snail core io)` | the monotonic clock |
-| `Resources` | `(snail shell resource)` | reading the files a program links |
-| `Processes`, `Signals` | `(snail shell process)` | child processes; termination signals |
+| `Processes` | `(snail shell process)` | child processes |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
-| `Web` | `(snail shell web)` | the files at URLs, a part at a time |
 | `Events`, `Page-Storage` | `(snail shell page)` | a page's input; its saved state |
 | `Gpu` | `(snail shell gpu)` | the WebGPU device |
 | `Dom` | `(snail shell dom)` | a document |
 | `Fetch` | `(snail shell fetch)` | requests to a server |
 | `File-Picker` | `(snail shell files)` | the files a user chooses |
 
-Each library decides what its capability is. Most are records of their
-operations, each a function, so that another implementation is another
-record. `Fs` holds nothing: it is the host's file system whole, and having
-one is the permission.
-
 ### Making one's own
 
-A program makes a capability as it makes any record, and a port as it
-makes any type with an instance: a port over another, one that keeps
-nothing, and the readers and writers in memory that `(snail core io)`
-gives (`tests/programs/ports.scm`):
+A program makes a capability by giving a type of its own an instance: a
+port over another, one that keeps nothing, and the readers and writers in
+memory that `(snail core io)` gives (`tests/programs/ports.scm`):
 
 ```scheme
 {{#include ../../../tests/programs/ports.scm:ports}}
 ```
 
-So a test double is a value the test makes and passes: a `Clock` that
-answers a fixed time, a `Tcp` whose connections are buffers
+So a test double is a value the test makes and passes: a clock that
+answers a fixed time (`tests/programs/directories.scm`), a `Tcp` whose
+connections are buffers
 (`tests/programs/tcp-handler.scm`), the `Gpu` of
 `with-recorded-gpu`, which records each command instead of running
 it, or the `Dom` of `with-memory-dom`, a document in memory. Two
@@ -154,8 +178,8 @@ target's `finish` reports by its message, failing the program.
 
 | Target | Provides |
 | --- | --- |
-| both | `Host`, `Arguments`, `Process-Environment`, `Standard-Output`, `Standard-Error`, `Clock`, `Resources` |
-| `node` | `Standard-Input`, `Fs`, `Processes`, `Signals`, `Tcp`, `Udp`, `Web` |
+| both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
+| `node` | `Standard-Input`, `Fs`, `Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
 | `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose

@@ -25,7 +25,7 @@
    dataset-photograph)
   (import
    (snail core base)
-   (only (snail shell resource) Resource Resources read-resource)
+   (only (snail shell resource) Resource Host-Resources read-resource)
    (only (snail shell gpu) Gpu Image Texture-Object)
    (snail shell graphics splat-train)
    (only (apps train trainer) Scene make-scene Options))
@@ -42,7 +42,7 @@
 
     ;; The dataset of `files`, each a linked file by its path, read when the
     ;; trainer asks for it.
-    (define (linked-dataset (resources Resources)
+    (define (linked-dataset (resources Host-Resources)
                             (files (List (Pair String Resource)))
                             (photographs String))
       (→ Dataset)

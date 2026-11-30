@@ -162,7 +162,7 @@
 (define (main (arguments Arguments)
               (fs Fs)
               (processes Processes)
-              (environment Process-Environment)
+              (environment Host-Environment)
               (out Standard-Output))
   (→ (Result Unit Io-Error))
   (let* ((c (context arguments fs processes environment))

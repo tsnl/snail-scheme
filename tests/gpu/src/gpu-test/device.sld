@@ -45,7 +45,7 @@
 
     ;; ---- Checks ----
 
-    (define (device-checks (gpu Gpu) (out Standard-Output) (resources Resources))
+    (define (device-checks (gpu Gpu) (out Standard-Output) (resources Host-Resources))
       (→ (Result Unit Io-Error))
       (result-let* ((_ (write-line out (forward-material-check gpu resources)))
                     (_ (write-line out (string-append "decoded: " (texels (decoded-texels gpu)))))

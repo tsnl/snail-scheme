@@ -24,9 +24,9 @@
    scene-folder)
   (import
    (snail core base)
-   (only (snail core io) Fs Process-Environment)
+   (only (snail core io) Fs Host-Environment)
    (snail shell syntax)
-   (only (snail shell web) Web)
+   (only (snail shell web) Host-Web)
    (snail shell web zip))
   (begin
 
@@ -56,8 +56,8 @@
     ;; The scene's reconstruction and the folders of photographs named,
     ;; each file by its path in the scene, with where the cache keeps it.
 
-    (define (scene-files (fs Fs) (web Web)
-                         (environment Process-Environment)
+    (define (scene-files (fs Fs) (web Host-Web)
+                         (environment Host-Environment)
                          (scene String)
                          (folders (List String)))
       (→ (List (Pair String String)))
@@ -74,8 +74,8 @@
 
     ;; Where the cache keeps the scene's files, once they are there.
 
-    (define (scene-folder (fs Fs) (web Web)
-                          (environment Process-Environment)
+    (define (scene-folder (fs Fs) (web Host-Web)
+                          (environment Host-Environment)
                           (scene String)
                           (folders (List String)))
       (→ String)
@@ -90,8 +90,8 @@
     ;; photographs `photographs`, exporting `files` ((snail shell syntax)'s
     ;; `linked-files`) and `photographs`, the folder's name.
 
-    (define (scene-library (fs Fs) (web Web)
-                           (environment Process-Environment)
+    (define (scene-library (fs Fs) (web Host-Web)
+                           (environment Host-Environment)
                            (name (List String))
                            (scene String)
                            (photographs String))

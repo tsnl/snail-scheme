@@ -7,19 +7,19 @@
 ;;
 ;; - Host, to make a capability later or not at all, as a program that
 ;;   draws makes its `Gpu` ((snail shell gpu));
-;; - Arguments and Process-Environment, what the program was started with;
+;; - Arguments and Host-Environment, what the program was started with;
 ;; - Standard-Output and Standard-Error;
-;; - Clock, the monotonic clock;
-;; - Resources, the files the program links;
+;; - Host-Clock, the monotonic clock;
+;; - Host-Resources, the files the program links;
 ;;
 ;; and the local machine's:
 ;;
 ;; - Standard-Input;
 ;; - Fs, the file system;
 ;; - Processes, child processes;
-;; - Signals, the termination signals sent to the program;
+;; - Host-Signals, the termination signals sent to the program;
 ;; - Tcp and Udp, sockets;
-;; - Web, the files at URLs, a part at a time.
+;; - Host-Web, the files at URLs, a part at a time.
 (define-library (snail target node)
   (export
    start
@@ -42,10 +42,10 @@
    (snail core base)
    (snail core io)
    (only (snail core task) Scheduler dispatch-in)
-   (only (snail shell resource) Resources host-resources)
-   (only (snail shell process) Processes Signals host-processes host-signals)
+   (only (snail shell resource) Host-Resources host-resources)
+   (only (snail shell process) Processes Host-Signals host-processes host-signals)
    (only (snail shell socket) Tcp Udp Listener Connection Udp-Socket host-tcp host-udp)
-   (only (snail shell web) Web host-web))
+   (only (snail shell web) Host-Web host-web))
   (begin
 
     (define (start (scheduler Scheduler) (main (Fn → Unit))) (→ Unit)
@@ -70,7 +70,7 @@
     (define (provide-arguments) (→ Arguments)
       (host-arguments root))
 
-    (define (provide-environment) (→ Process-Environment)
+    (define (provide-environment) (→ Host-Environment)
       (host-environment root))
 
     (define (provide-standard-output) (→ Standard-Output)
@@ -79,10 +79,10 @@
     (define (provide-standard-error) (→ Standard-Error)
       (standard-error root))
 
-    (define (provide-clock) (→ Clock)
+    (define (provide-clock) (→ Host-Clock)
       (host-clock root))
 
-    (define (provide-resources) (→ Resources)
+    (define (provide-resources) (→ Host-Resources)
       (host-resources root))
 
 
@@ -97,7 +97,7 @@
     (define (provide-processes) (→ Processes)
       (host-processes root))
 
-    (define (provide-signals) (→ Signals)
+    (define (provide-signals) (→ Host-Signals)
       (host-signals root))
 
     (define (provide-tcp) (→ (Tcp Listener Connection))
@@ -106,7 +106,7 @@
     (define (provide-udp) (→ (Udp Udp-Socket))
       (host-udp root))
 
-    (define (provide-web) (→ Web)
+    (define (provide-web) (→ Host-Web)
       (host-web root))
 
     ))

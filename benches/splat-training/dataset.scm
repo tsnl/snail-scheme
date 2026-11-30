@@ -7,10 +7,10 @@
 ;;   ./snail-scheme run --target node benches/splat-training/dataset.scm
 (import
  (snail core base)
- (only (snail core io) Fs Process-Environment Standard-Output Io-Error write-line)
- (only (snail shell web) Web)
+ (only (snail core io) Fs Host-Environment Standard-Output Io-Error write-line)
+ (only (snail shell web) Host-Web)
  (datasets mipnerf360))
 
-(define (main (fs Fs) (web Web) (environment Process-Environment) (out Standard-Output))
+(define (main (fs Fs) (web Host-Web) (environment Host-Environment) (out Standard-Output))
   (→ (Result Unit Io-Error))
   (write-line out (scene-folder fs web environment "bicycle" (list "images" "images_4"))))

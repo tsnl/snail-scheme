@@ -40,12 +40,12 @@
       ((root String)
        (fs Fs)
        (processes Processes)
-       (environment Process-Environment)))
+       (environment Host-Environment)))
 
     (define (context (arguments Arguments)
                      (fs Fs)
                      (processes Processes)
-                     (environment Process-Environment))
+                     (environment Host-Environment))
       (→ Context)
       (match (command-line arguments)
         ((Cons _ (Cons root _))
@@ -135,7 +135,7 @@
     ;; A fresh directory of the test's own, outside the repository, so no
     ;; workspace declaration above it applies.
     (define (scratch (c Context) (name String)) (→ String)
-      (let* ((temporary (match ((● (● c environment) variable) "TMPDIR")
+      (let* ((temporary (match (environment-variable (● c environment) "TMPDIR")
                           ((Some directory) directory)
                           ((None) "/tmp")))
              (made

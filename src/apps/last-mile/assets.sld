@@ -25,7 +25,7 @@
     (define taxi-model (→ Resource) (link-file "main.resources/taxi.glb"))
     (define other-model (→ Resource) (link-file "main.resources/sedan.glb"))
     (define people-model (→ Resource) (link-file "main.resources/crew.glb"))
-    (define (art-reader (r Resources) (paths (List String))) (→ (List Bytes))
+    (define (art-reader (r Host-Resources) (paths (List String))) (→ (List Bytes))
       (read-resources r (map (lambda (path)
                                (cond ((or (= path "Textures/colormap.png")
                                           (= path "./Textures/colormap.png"))

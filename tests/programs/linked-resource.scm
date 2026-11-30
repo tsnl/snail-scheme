@@ -6,7 +6,7 @@
 
 (define (asset) (→ Resource) (link-file "linked-resource.txt"))
 
-(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out "before"))
                 (_ (let ((bytes (read-resource resources (asset))))
                      (result-let* ((_ (write out (array-length bytes)))

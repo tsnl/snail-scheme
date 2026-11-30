@@ -160,7 +160,7 @@
 
 ;; ---- One-time village download ----
 
-(define (open-valley (recording (Option api:Recording)) (clock Clock)
+(define (open-valley (recording (Option api:Recording)) (clock Host-Clock)
                      (events Events)
                      (gpu Gpu)
                      (dom Dom)
@@ -189,7 +189,7 @@
                                                          s)))
                          ((Ok r) (play events gpu dom h v r s storage))
                          ((Err why) (ignore (write-line out why)) (panic why)))))
-(define (main (clock Clock) (events Events)
+(define (main (clock Host-Clock) (events Events)
               (gpu Gpu)
               (dom Dom)
               (fetch Fetch)

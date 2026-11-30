@@ -6,7 +6,7 @@
                    (snail core base)
                    (snail shell resource)
                    (snail shell graphics wgsl))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (shader-library resources (list "gpu-test" "shaders")
                                     (list (Pair "paint" (link-file "paint.wgsl.scm"))
                                           (Pair "water-probe" (link-file "water.wgsl.scm"))

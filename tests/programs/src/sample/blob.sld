@@ -8,7 +8,7 @@
                    (snail core base)
                    (snail shell resource)
                    (snail shell syntax))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (library-syntax
                      (list "sample" "blob")
                      (list "pixel" "greeting-length")

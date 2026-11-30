@@ -66,10 +66,10 @@
     ;; The library `name`, defining each shader's text by its name: the
     ;; shader is read from its linked file now.
 
-    (define (shader-library (resources Resources)
+    (define (shader-library (resources R)
                             (name (List String))
                             (shaders (List (Pair String Resource))))
-      (→ Syntax)
+      (→ Syntax) (∀ (R)) (⊨ (Resources R))
       (library-syntax name
                       (map (lambda (shader) (● shader first)) shaders)
                       (list (list "snail" "core" "base"))

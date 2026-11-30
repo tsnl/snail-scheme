@@ -1,8 +1,8 @@
 ;; Input and output ports, files, directories, the clock, and what a
 ;; program was started with, each a capability: a value a function is
-;; given, and so may use. A port, a clock and an environment are records of
-;; functions, which a program may make for itself, to keep what is written
-;; or to fix the time. `Fs` is the host's file system whole, and holds
+;; given, and so may use. A port, a clock and an environment are each a
+;; class, which a program may give a type of its own an instance of, to
+;; keep what is written or to fix the time. `Fs` is the host's file system whole, and holds
 ;; nothing: having it is the permission. The host's own are made from a
 ;; `Host`, which a target holds and gives to the program's `main`
 ;; (src/snail/target).
@@ -72,11 +72,16 @@
    read-symbolic-link
    make-hard-link
    Clock
+   monotonic-nanoseconds
+   Host-Clock
    host-clock
    Arguments
    host-arguments
    command-line
    Process-Environment
+   environment-variable
+   working-directory
+   Host-Environment
    host-environment)
   (import
    (snail core base)
@@ -836,12 +841,21 @@
 
     ;; Nanoseconds since an origin the clock chooses, which only ever grow:
     ;; the difference between two readings is the time between them. A
-    ;; program makes its own to fix the time a test sees.
-    (record Clock
-      ((monotonic-nanoseconds (Fn → I64))))
+    ;; program gives a type of its own an instance to fix the time a test
+    ;; sees.
+    (typeclass (Clock C)
+      (declare (monotonic-nanoseconds (clock C)) (→ I64)))
 
-    (define (host-clock (host Host)) (→ Clock)
-      (new Clock (monotonic-nanoseconds support-monotonic-nanoseconds)))
+    ;; The host's clock, which only a Host makes.
+    (enum Host-Clock
+      (The-Clock))
+
+    (define (host-clock (host Host)) (→ Host-Clock)
+      (The-Clock))
+
+    (instance (Clock Host-Clock)
+      (define (monotonic-nanoseconds (clock Host-Clock)) (→ I64)
+        (support-monotonic-nanoseconds)))
 
     (extern support-monotonic-nanoseconds
             "snail.core.support"
@@ -881,14 +895,25 @@
     ;; The environment a program started with: its variables, and the
     ;; working directory, the one relative paths resolve against; a host
     ;; with no filesystem, such as a page, has none. It never changes
-    ;; while the program runs. A record of the two functions that read it,
-    ;; so a test makes its own.
-    (record Process-Environment
-      ((variable (Fn String → (Option String)))
-       (directory (Fn → (Option String)))))
+    ;; while the program runs. A class of the two functions that read it,
+    ;; so a test gives a type of its own an instance.
+    (typeclass (Process-Environment E)
+      (declare (environment-variable (environment E) (name String)) (→ (Option String)))
+      (declare (working-directory (environment E)) (→ (Option String))))
 
-    (define (host-environment (host Host)) (→ Process-Environment)
-      (new Process-Environment (variable host-variable) (directory host-directory)))
+    ;; The host's environment, which only a Host makes.
+    (enum Host-Environment
+      (The-Environment))
+
+    (define (host-environment (host Host)) (→ Host-Environment)
+      (The-Environment))
+
+    (instance (Process-Environment Host-Environment)
+      (define (environment-variable (environment Host-Environment) (name String))
+        (→ (Option String))
+        (host-variable name))
+      (define (working-directory (environment Host-Environment)) (→ (Option String))
+        (host-directory)))
 
     (extern variable-length
             "snail.core.support"

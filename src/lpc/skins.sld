@@ -7,7 +7,7 @@
                    (snail core base)
                    (lpc embed)
                    (snail shell resource))
-                  (lambda ((resources Resources))
+                  (lambda ((resources Host-Resources))
                     (ramps-library (list "lpc" "skins")
                                    (read-resource resources
                                                   (link-file

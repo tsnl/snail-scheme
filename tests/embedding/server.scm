@@ -8,7 +8,7 @@
  (only (snail shell http) parse-target header-values Target Response)
  (embedded client))
 
-(define (main (out Standard-Output) (resources Resources)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error))
   (result-let* ((_ (let* ((files (client-files)) (serve (static-resource-service resources files)))
                      (result-for-each (lambda (file)
                                         (let* ((path (● file first))

@@ -30,7 +30,7 @@
       ((Err why) (panic why) (Ok (unit)))
       ((Ok files) (write-line out (string-append (repr (table-count files)) " names"))))))
 
-(define (serve-parts (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (serve-parts (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (let* ((digest (make-string 64 #\a))
          (tail (list "aa" digest))
          (old (append (list "store" "chunks") tail))
@@ -49,7 +49,7 @@
                          ((None) (write-line out "no part"))))
                      paths)))
 
-(define (main (resources Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
+(define (main (resources Host-Resources) (out Standard-Output)) (→ (Result Unit Io-Error))
   (result-let* ((_ (result-for-each (lambda (bytes)
                                       (write-line out (string-append (repr (array-length bytes))
                                                                      " bytes, starting "

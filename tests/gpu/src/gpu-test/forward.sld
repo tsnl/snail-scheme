@@ -201,7 +201,7 @@
           (coverage (read-linear gpu (api:renderer-forward replay)))
           (cutout-depths gpu replay)
           (api:release-renderer! replay))))
-    (define (forward-material-check (gpu Gpu) (resources Resources)) (→ String)
+    (define (forward-material-check (gpu Gpu) (resources Host-Resources)) (→ String)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
              (r (parts-renderer gpu (None) model))
              (parts (iota (length (● model placed))))

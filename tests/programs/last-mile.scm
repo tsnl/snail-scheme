@@ -445,7 +445,7 @@
     (check (= (● g center) start) "changed scene while straddling a sector boundary")
     (focus-area! g (xz -145.0 -40.0))
     (check (not (= (● g center) start)) "kept the old scene after leaving its margin")))
-(define (main (out Standard-Output) (resources Resources)) (→ (Result Unit Io-Error))
+(define (main (out Standard-Output) (resources Host-Resources)) (→ (Result Unit Io-Error))
   (let* ((atlas (read-atlas (read-resources resources city-bands)))
          (r (read-roads (read-resource resources streets-model)))
          (w (new-world)) (g (open-area atlas (● w game cab position))))

@@ -15,7 +15,7 @@
           coast!)
   (import
    (snail core base)
-   (only (snail core io) Clock)
+   (only (snail core io) Host-Clock)
    (only (snail shell page) Page-Storage)
    (only (snail shell app) Game-Display game-display meter-view Display-Change display-settings)
    (snail shell dom)
@@ -62,14 +62,15 @@
       (Focus-Control ((id String))))
     (record Hud
       ((view (ui:Root Hud-Action))
-       (display Game-Display)
+       (display (Game-Display Host-Clock))
        (paused Bool)
        (save-status String)
        (hub-url String)
        (bell-url String)
        (hub (Option Node))
        (bell (Option Node))))
-    (define (make-hud (d Dom) (clock Clock) (storage Page-Storage) (hub Bytes) (bell Bytes)) (→ Hud)
+    (define (make-hud (d Dom) (clock Host-Clock) (storage Page-Storage) (hub Bytes) (bell Bytes))
+      (→ Hud)
       (new Hud
         (view (ui:render-root d ((● d document-root))))
         (display (game-display clock storage))
@@ -111,7 +112,10 @@
                                   (Ride-Key 114)
                                   "Reset to Lantern Row"
                                   (list (ui:Attr "id" "ride-reset") wrap))))))
-    (define (pause-panel (samples I32) (paused Bool) (display Game-Display) (status String))
+    (define (pause-panel (samples I32)
+                         (paused Bool)
+                         (display (Game-Display Host-Clock))
+                         (status String))
       (→ (ui:Html Hud-Action))
       (let* ((dialog (list (ui:Attr "class" "pause-screen")
                            (ui:Attr "role" "dialog")

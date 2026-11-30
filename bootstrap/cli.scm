@@ -45,7 +45,7 @@
   "usage: snail-scheme build|run --target node|browser [--release] FILE [ARGUMENT ...]")
 
 (define (request (fs Fs)
-                 (environment Process-Environment)
+                 (environment Host-Environment)
                  (tools Tools)
                  (action String)
                  (arguments (List String)))
@@ -57,7 +57,7 @@
       ((Pair (Some flags) rest) (script-request fs environment tools run? flags rest))
       ((Pair (None) _) (panic (usage))))))
 
-(define (tools-of (environment Process-Environment)
+(define (tools-of (environment Host-Environment)
                   (root String)
                   (runtime String)
                   (toolchain String))
@@ -66,7 +66,7 @@
     (root root)
     (runtime runtime)
     (toolchain toolchain)
-    (node (match ((● environment variable) "NODE")
+    (node (match (environment-variable environment "NODE")
             ((Some node) node)
             ((None) "node")))
     (building (Nil))))
@@ -104,7 +104,7 @@
         (else (panic (string-append "unknown target " name ": expected node or browser")))))
 
 (define (script-request (fs Fs)
-                        (environment Process-Environment)
+                        (environment Host-Environment)
                         (tools Tools)
                         (run? Bool)
                         (flags Build-Flags)
@@ -120,7 +120,7 @@
        (arguments rest)))
     ((Nil) (panic (usage)))))
 
-(define (build-job (processes Processes) (fs Fs) (clock Clock) (job Script-Job)) (→ String)
+(define (build-job (processes Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ String)
   (build-script processes
                 fs
                 clock
@@ -134,7 +134,7 @@
 ;; its package holds. A page has nothing to run here, so it is refused
 ;; before it is built.
 
-(define (run-script (processes Processes) (fs Fs) (clock Clock) (job Script-Job)) (→ Unit)
+(define (run-script (processes Processes) (fs Fs) (clock Host-Clock) (job Script-Job)) (→ Unit)
   (let ((tools (● job tools)))
     (match (● (● job flags) platform)
       ((Node) (become processes (● tools node)
@@ -154,7 +154,7 @@
 
 (define (print-wat
          (fs Fs)
-         (environment Process-Environment)
+         (environment Host-Environment)
          (out Standard-Output)
          (tools Tools)
          (arguments (List String)))
@@ -166,7 +166,7 @@
 
 (define (print-script-wat
          (fs Fs)
-         (environment Process-Environment)
+         (environment Host-Environment)
          (out Standard-Output)
          (tools Tools)
          (flags Build-Flags)
@@ -270,7 +270,7 @@
 (define (invoke
          (processes Processes)
          (fs Fs)
-         (clock Clock)
+         (clock Host-Clock)
          (out Standard-Output)
          (job Script-Job))
   (→ (Result Unit Io-Error))
@@ -287,10 +287,10 @@
 
 (define (main
          (invoked Arguments)
-         (environment Process-Environment)
+         (environment Host-Environment)
          (processes Processes)
          (fs Fs)
-         (clock Clock)
+         (clock Host-Clock)
          (in Standard-Input)
          (out Standard-Output))
   (→ (Result Unit Io-Error))

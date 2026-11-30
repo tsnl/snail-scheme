@@ -9,8 +9,8 @@
 ;; "ready": a signal after that is the waiter's to observe. Run without it,
 ;; no task waits, and a signal ends the program as it always has; with
 ;; `busy`, it does so while the task after "ready" computes without end.
-(define (observe (signals Signals) (out Standard-Output)) (→ (Result Unit Io-Error))
-  (match ((● signals termination))
+(define (observe (signals Host-Signals) (out Standard-Output)) (→ (Result Unit Io-Error))
+  (match (termination signals)
     ((Terminate) (write-line out "observed Terminate"))
     ((Interrupt) (write-line out "observed Interrupt"))
     ((Kill) (panic "SIGKILL cannot be observed") (Ok (unit)))))
@@ -18,7 +18,7 @@
 (define (spin) (→ Unit)
   (spin))
 
-(define (main (arguments Arguments) (signals Signals) (out Standard-Output))
+(define (main (arguments Arguments) (signals Host-Signals) (out Standard-Output))
   (→ (Result Unit Io-Error))
   (if (member? "wait" (command-line arguments))
       (dispatch (lambda () (ok-or-panic (observe signals out))))

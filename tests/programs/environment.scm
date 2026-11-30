@@ -5,12 +5,12 @@
 ;; The environment and the working directory, read through the
 ;; `Process-Environment` main asks for. The suite runs with PATH set; the host's
 ;; own channel for the working directory is hidden.
-(define (set? (environment Process-Environment) (name String)) (→ String)
-  (match ((● environment variable) name)
+(define (set? (environment Host-Environment) (name String)) (→ String)
+  (match (environment-variable environment name)
     ((Some value) (if (= value "") "set, empty" "set"))
     ((None) "unset")))
 
-(define (main (environment Process-Environment) (fs Fs) (out Standard-Output))
+(define (main (environment Host-Environment) (fs Fs) (out Standard-Output))
   (→ (Result Unit Io-Error))
   (result-let* ((_ (write-line out (string-append "PATH: " (set? environment "PATH"))))
                 (_ (write-line out (string-append "SNAIL_CWD: " (set? environment "SNAIL_CWD"))))
@@ -18,7 +18,7 @@
                                (string-append "an unset variable: "
                                               (set? environment "SNAIL_TEST_SURELY_UNSET"))))
                 ;; A relative path resolves against the working directory.
-                (_ (match ((● environment directory))
+                (_ (match (working-directory environment)
                      ((Some directory)
                       (result-let* ((_ (write-line out
                                                    (if (string-prefix? "/" directory)

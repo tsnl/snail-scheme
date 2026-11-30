@@ -6,10 +6,10 @@
 (generate-library (datasets mipnerf360 bonsai)
                   (import
                    (snail core base)
-                   (only (snail core io) Fs Process-Environment)
-                   (only (snail shell web) Web)
+                   (only (snail core io) Fs Host-Environment)
+                   (only (snail shell web) Host-Web)
                    (datasets mipnerf360))
-                  (lambda ((fs Fs) (web Web) (environment Process-Environment))
+                  (lambda ((fs Fs) (web Host-Web) (environment Host-Environment))
                     (scene-library fs web environment
                                    (list "datasets" "mipnerf360" "bonsai")
                                    "bonsai"

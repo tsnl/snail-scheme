@@ -38,7 +38,15 @@
 (define (names (entries (List String))) (→ String)
   (string-append "(" (string-join entries " ") ")"))
 
-(define (main (fs Fs) (clock Clock) (out Standard-Output)) (→ (Result Unit Io-Error))
+;; A clock of the program's own, which always reads the same time.
+(record Fixed-Clock
+  ((nanoseconds I64)))
+
+(instance (Clock Fixed-Clock)
+  (define (monotonic-nanoseconds (clock Fixed-Clock)) (→ I64)
+    (● clock nanoseconds)))
+
+(define (main (fs Fs) (clock Host-Clock) (out Standard-Output)) (→ (Result Unit Io-Error))
   ;; A run removes what an earlier one may have left.
   (ignore (remove-tree fs (root)))
   ;; ---- Making directories ----
@@ -184,10 +192,9 @@
                         (_
                          (report out "remove the tree again" (answer done (remove-tree fs (root)))))
                         ;; ---- Clock ----
-                        (_ (let* ((first ((● clock monotonic-nanoseconds)))
-                                  (second ((● clock monotonic-nanoseconds))))
+                        (_ (let* ((first (monotonic-nanoseconds clock))
+                                  (second (monotonic-nanoseconds clock)))
                              (report out "clock never runs back" (repr (>= second first)))))
                         (_ (report out "a clock of the program's own"
-                                   (repr ((● (new Clock (monotonic-nanoseconds (lambda () 42)))
-                                             monotonic-nanoseconds))))))
+                                   (repr (monotonic-nanoseconds (Fixed-Clock 42))))))
             (Ok (unit))))))))

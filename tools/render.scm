@@ -74,8 +74,8 @@
 ;; Each duration ends when the last submitted draw finishes. Readback and
 ;; encoding are separate from timing. All iterations reuse the same scene.
 (define (benchmark (gpu Gpu) (r api:Renderer) (view api:Renderer-Frame)
-                   (clock Clock) (started I64) (fs Fs) (path String)) (→ Unit)
-                   (let* ((now (● clock monotonic-nanoseconds))
+                   (clock Host-Clock) (started I64) (fs Fs) (path String)) (→ Unit)
+                   (let* ((now (lambda () (monotonic-nanoseconds clock)))
                           (frame (lambda () (let ((start (now)))
                                               (api:render! r view)
                                               ((● gpu work-done))
@@ -141,10 +141,10 @@
       (Some (number args "commands" 0 0 2147483647))))
 
 ;; The arguments' scene drawn, or the recording made and drawn again.
-(define (drawn! (args Arguments) (fs Fs) (gpu Gpu) (clock Clock) (r api:Renderer)) (→ Unit)
+(define (drawn! (args Arguments) (fs Fs) (gpu Gpu) (clock Host-Clock) (r api:Renderer)) (→ Unit)
   (let ((replay (setting args "replay" ""))
         (timing (setting args "timing" ""))
-        (started ((● clock monotonic-nanoseconds))))
+        (started (monotonic-nanoseconds clock)))
     (if (= replay "")
         (let* ((model (setting args "scene" ""))
                (_ (when (= model "") (panic "supply scene=PATH or replay=TRACE")))
@@ -169,7 +169,7 @@
                       (fs Fs)
                       (out Standard-Output)
                       (gpu Gpu)
-                      (clock Clock)
+                      (clock Host-Clock)
                       (port (Option api:Recording)))
   (→ (Result Unit Io-Error))
   (let* ((r (api:make-renderer gpu port))
@@ -192,7 +192,7 @@
                                            (string-append timing ".json"))
                                        " · " (repr w) "×" (repr h))))))
 
-(define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Clock))
+(define (main (args Arguments) (fs Fs) (out Standard-Output) (host Host) (clock Host-Clock))
   (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)) (record (setting args "record" "")))
     ((● gpu request-device))

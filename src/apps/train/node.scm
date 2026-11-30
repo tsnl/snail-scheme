@@ -22,8 +22,8 @@
        write-line
        Standard-Output
        Io-Error
-       Clock)
- (only (snail shell resource) Resources)
+       Host-Clock)
+ (only (snail shell resource) Host-Resources)
  (only (snail shell gpu) host-gpu)
  (only (snail shell graphics splat) write-ply)
  (apps train dataset)
@@ -32,9 +32,9 @@
 
 (define (main (host Host)
               (arguments Arguments)
-              (resources Resources)
+              (resources Host-Resources)
               (fs Fs)
-              (clock Clock)
+              (clock Host-Clock)
               (out Standard-Output))
   (→ (Result Unit Io-Error))
   (let ((gpu (host-gpu host)))

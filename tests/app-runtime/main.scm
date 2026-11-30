@@ -7,7 +7,7 @@
  (snail core task)
  (snail shell app)
  (snail shell wire)
- (only (snail core io) Clock)
+ (only (snail core io) Host-Clock)
  (only (snail shell dom) Dom)
  (only (snail shell gpu) Gpu Render-Pass-Descriptor Color-Attachment Clear Color view-of)
  (only (snail shell page) Events Page-Storage))

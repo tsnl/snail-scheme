@@ -451,7 +451,7 @@
     ;; it trained, whose cloud `trained-cloud` reads.
     (define (train (photographs Photographs)
                    (gpu Gpu)
-                   (clock Clock)
+                   (clock Host-Clock)
                    (out Standard-Output)
                    (scene Scene)
                    (options Options)
@@ -481,7 +481,7 @@
                                           (arriving (Nil))
                                           (step 1)
                                           (live (length (● scene points)))
-                                          (started ((● clock monotonic-nanoseconds))))
+                                          (started (monotonic-nanoseconds clock)))
                                         (iota (min ahead (● options steps))))
                              scene
                              options
@@ -528,7 +528,7 @@
     (define (trained
              (photographs Photographs)
              (gpu Gpu)
-             (clock Clock)
+             (clock Host-Clock)
              (out Standard-Output)
              (run Run)
              (scene Scene)
@@ -557,7 +557,7 @@
     ;; One step, on the photograph that has arrived for it, and what its
     ;; number asks for after it: densifying, an opacity reset, another
     ;; degree of harmonics, a wait, the canvas, a report.
-    (define (stepped (gpu Gpu) (clock Clock) (out Standard-Output) (run Run)
+    (define (stepped (gpu Gpu) (clock Host-Clock) (out Standard-Output) (run Run)
                      (scene Scene)
                      (options Options)
                      (shown (Fn Programs → Unit))
@@ -591,12 +591,12 @@
 
     ;; The step's loss, the gaussians live and the entries they were
     ;; binned into, each against its capacity, and the seconds so far.
-    (define (report (gpu Gpu) (clock Clock) (out Standard-Output) (run Run) (p Programs))
+    (define (report (gpu Gpu) (clock Host-Clock) (out Standard-Output) (run Run) (p Programs))
       (→ Unit)
       (let ((loss (scalar-of (read-sink gpu (● p step) 0)))
             (entries (f64->i64 (scalar-of (read-sink gpu (● p step) 2))))
             (seconds
-             (/ (i64->f64 (- ((● clock monotonic-nanoseconds)) (● run started))) 1000000000.0)))
+             (/ (i64->f64 (- (monotonic-nanoseconds clock) (● run started))) 1000000000.0)))
         (ok-or-panic (write-line out (string-append "step " (repr (● run step))
                                                     " loss " (f64->string loss)
                                                     " gaussians "

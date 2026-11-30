@@ -100,10 +100,10 @@ library that asks only for these runs anywhere.
 | Portable capability | Library | On Node | In a page |
 | --- | --- | --- | --- |
 | `Host` | `(snail core io)` | makes any capability below | makes any capability below |
-| `Arguments`, `Process-Environment` | `(snail core io)` | the command line, variables and working directory | none, and no working directory |
+| `Arguments`, `Host-Environment` | `(snail core io)` | the command line, variables and working directory | none, and no working directory |
 | `Standard-Output`, `Standard-Error` | `(snail core io)` | standard output and error | the console |
-| `Clock` | `(snail core io)` | the monotonic clock | the monotonic clock |
-| `Resources` | `(snail shell resource)` | files beside the module | files fetched beside the module |
+| `Host-Clock` | `(snail core io)` | the monotonic clock | the monotonic clock |
+| `Host-Resources` | `(snail shell resource)` | files beside the module | files fetched beside the module |
 
 Tasks need no capability: any code may wait
 ([suspension](suspension.md), [tasks](../runtimes/tasks.md)).
@@ -114,9 +114,9 @@ Node adds the local machine:
 | --- | --- |
 | `Standard-Input` | `(snail core io)` |
 | `Fs` | `(snail core io)` |
-| `Processes`, `Signals` | `(snail shell process)` |
+| `Processes`, `Host-Signals` | `(snail shell process)` |
 | `Tcp`, `Udp` | `(snail shell socket)` |
-| `Web` | `(snail shell web)` |
+| `Host-Web` | `(snail shell web)` |
 
 A page adds itself:
 

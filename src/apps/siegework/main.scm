@@ -13,7 +13,7 @@
  (only (snail shell gpu) Gpu)
  (only (snail shell dom) Dom)
  (only (snail shell page) Events Page-Storage)
- (only (snail core io) Clock))
+ (only (snail core io) Host-Clock))
 
 (define (main (fetch Fetch)
               (picker File-Picker)

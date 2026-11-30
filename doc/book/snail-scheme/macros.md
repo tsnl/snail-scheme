@@ -74,7 +74,7 @@ producer's `main` asks its target for each
 ```scheme
 (generate-library (lpc skins)
   (import (snail core base) (lpc embed) (snail shell resource))
-  (lambda ((resources Resources))
+  (lambda ((resources Host-Resources))
     (ramps-library (list "lpc" "skins")
                    (read-resource resources (link-file "palettes/skin.json")))))
 ```
@@ -116,10 +116,10 @@ a dataset's recipe is one call of it
 (generate-library (datasets mipnerf360 bicycle)
                   (import
                    (snail core base)
-                   (only (snail core io) Fs Process-Environment)
-                   (only (snail shell web) Web)
+                   (only (snail core io) Fs Host-Environment)
+                   (only (snail shell web) Host-Web)
                    (datasets mipnerf360))
-                  (lambda ((fs Fs) (web Web) (environment Process-Environment))
+                  (lambda ((fs Fs) (web Host-Web) (environment Host-Environment))
                     (scene-library fs web environment
                                    (list "datasets" "mipnerf360" "bicycle")
                                    "bicycle"
