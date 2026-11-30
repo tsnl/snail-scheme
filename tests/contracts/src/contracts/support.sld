@@ -132,8 +132,7 @@
 
     ;; ---- Files ----
 
-    ;; A fresh directory of the test's own, outside the repository, so no
-    ;; workspace declaration above it applies.
+    ;; A fresh directory of the test's own, outside the repository's source tree.
     (define (scratch (c Context) (name String)) (→ String)
       (let* ((temporary (match (environment-variable (● c environment) "TMPDIR")
                           ((Some directory) directory)

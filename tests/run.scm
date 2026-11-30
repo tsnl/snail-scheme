@@ -364,7 +364,7 @@
                    "tests/app-runtime/check.mjs"
                    "browser"))
     (map (lambda (name) (contract suite name))
-         (list "scripts" "workspaces" "launcher" "script-failures" "script-builds" "embedding"))
+         (list "scripts" "launcher" "script-failures" "script-builds" "embedding"))
     (map (lambda (name) (script suite name (Nil)))
          (list "script-run" "script-resources" "web-zip" "lsp" "tree-sitter"
                "vscode" "tcp" "udp" "sf-relief" "format-scheme" "siegework/headless"))

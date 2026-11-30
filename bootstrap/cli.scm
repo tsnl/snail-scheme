@@ -181,7 +181,7 @@
   (let ((script (script-at fs environment file)))
     (match (compiling (lambda ()
                         (source->wat fs
-                                     (workspace-directories fs (● script workspace) (● tools root))
+                                     (workspace-directories (● script workspace) (● tools root))
                                      (● script file)
                                      (lambda (loading forms)
                                        (panic "wat does not run producers: build the script"))
