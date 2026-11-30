@@ -1,0 +1,6 @@
+numpy==2.5.5
+numba==0.68.1
+pillow==13.0.0
+ezc3d==1.7.2
+pypdf==7.2.0
+pyarrow==26.0.1

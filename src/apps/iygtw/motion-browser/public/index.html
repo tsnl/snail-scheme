@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#152924"><title>Motion atlas · IYGTW</title><link rel="stylesheet" href="./atlas.css"></head>
+<body><header class="mast"><div class="wordmark"><span class="mark" aria-hidden="true">∿</span> IYGTW <span class="divider"></span> <span>Animation research</span></div><span class="mast-label">Reference library</span></header>
+<main><div class="intro"><div><h1>Motion atlas</h1><p>Captured and generated reference motion</p></div><a class="jump" href="#library">Browse clips ↓</a></div><div id="atlas" aria-label="Motion browser">Opening the local motion catalog…</div></main>
+<canvas id="host" hidden></canvas><script type="module">
+import {startApplication} from './host.mjs';
+const overlay = document.querySelector('#atlas');
+try {
+  await startApplication({canvas: document.querySelector('#host'), overlay});
+  document.body.dataset.ready = 'true';
+} catch (error) { overlay.textContent = String(error); document.body.dataset.error = String(error); }
+</script></body></html>

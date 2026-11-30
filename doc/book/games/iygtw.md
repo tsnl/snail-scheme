@@ -511,3 +511,19 @@ The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pi
 ./snail-scheme run --target node benches/iygtw/train-walk.scm train 224 3271 build/sagittal.bin
 ./snail-scheme run --target node benches/iygtw/train-walk.scm eval build/sagittal.bin
 ```
+
+## Motion atlas
+
+The local motion atlas opens the source inventories under `/mnt/Data/Datasets/iygtw`. Search a caption, joint-motion label, review flag, or clip ID. The source, movement and review filters combine. **Source inventory** includes unreviewed, rejected and duplicate takes where a source lists them. Its total is the sum of listed playback times. **Game release** becomes available when `motion-bank/releases/game-v1/manifest.jsonl` exists and uses the selected frame intervals and split.
+
+Pick a clip to play its native joint motion over a one-metre reference grid. Space toggles playback. The arrow keys and step buttons advance by one preview sample. Previews sample up to 30 Hz and show the corresponding original frame number. The time slider concatenates valid intervals, so source frame numbers can jump over excluded data. Fixed world holds the opening camera transform throughout the clip. Follow root keeps travelling motion in view. Frame window fits the current eight-second block. The yellow line traces the root on the reference plane. For reconstructed or uncalibrated sources, the plane is a visual estimate. Source-specific marker groupings and approximate preview skeletons are identified under Clip details. DeCIMo trials include a shortcut to the synchronized peak contact force. Link to this clip opens the same record on another visit.
+
+The Wasm browser app implements projection, skeletal drawing, playback and all controls in Snail Scheme. A loopback Python service indexes the local inventories, reads the native files and returns joint coordinates. It does not write to the data drive. Set up the reader environment once, then run the app from this worktree.
+
+```sh
+uv venv --python 3.12 build/atlas-venv
+uv pip install --python build/atlas-venv/bin/python -r benches/iygtw/motion-browser/requirements.txt
+make iygtw-motion-atlas ATLAS_PYTHON=build/atlas-venv/bin/python
+```
+
+Open [the motion atlas](http://127.0.0.1:8796/). Set `MOTION_DATA` to use another data directory or `ATLAS_PORT` for another port. With the service running, `node tests/browser/iygtw-motion-atlas.mjs` exercises the local library in Chromium and saves desktop, impact and mobile playback views under `build/motion-browser/`.

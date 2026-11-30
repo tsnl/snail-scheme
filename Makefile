@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: format check check-scheme test test-toolchain test-pages test-browser test-gpu bootstrap site last-mile siegework viewer splats furnace iygtw iygtw-art pages
+.PHONY: format check check-scheme test test-toolchain test-pages test-browser test-gpu bootstrap site last-mile siegework viewer splats furnace iygtw iygtw-art iygtw-motion-atlas pages
 
 CHEZ ?= scheme
 export CHEZ
@@ -69,6 +69,14 @@ iygtw-art:
 
 iygtw:
 	./snail-scheme build --release --target browser src/apps/iygtw/main.scm
+
+MOTION_DATA ?= /mnt/Data/Datasets/iygtw
+ATLAS_PYTHON ?= python3
+ATLAS_PORT ?= 8796
+
+iygtw-motion-atlas:
+	./snail-scheme build --target browser src/apps/iygtw/motion-browser/main.scm
+	OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1 $(ATLAS_PYTHON) -B benches/iygtw/motion-browser/serve.py --dataset "$(MOTION_DATA)" --port "$(ATLAS_PORT)" --static build/src/apps/iygtw/motion-browser/main
 
 last-mile:
 	./snail-scheme build --release --target browser src/apps/last-mile/main.scm
