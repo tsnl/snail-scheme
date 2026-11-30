@@ -1,4 +1,4 @@
-;; A second library that derives without importing (snail shell wire),
+;; A second library that derives with only the wire's deriving macros, and
 ;; whose instances use those (sample shape) derives.
 (define-library (sample route)
   (export
@@ -6,6 +6,7 @@
    Route)
   (import
    (snail core base)
+   (only (snail shell wire) derive-serialize derive-deserialize)
    (sample shape))
   (begin
 

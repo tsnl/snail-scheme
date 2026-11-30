@@ -1,1 +1,1 @@
-only Repr, Serialize, Deserialize and Pod can be derived
+cannot derive Named: no macro derive-named is in scope; import it with the class

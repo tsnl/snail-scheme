@@ -1,5 +1,5 @@
-;; Derives wire instances without importing (snail shell wire): deriving
-;; loads it.
+;; Derives wire instances importing only the wire's deriving macros: what
+;; they expand to resolves in the wire, whatever this library imports.
 (define-library (sample shape)
   (export
    Shape
@@ -7,7 +7,8 @@
    Rectangle
    shape-area)
   (import
-   (snail core base))
+   (snail core base)
+   (only (snail shell wire) derive-serialize derive-deserialize))
   (begin
 
     (enum Shape

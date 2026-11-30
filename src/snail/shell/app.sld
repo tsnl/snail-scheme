@@ -125,6 +125,7 @@
    (snail shell math)
    (snail shell page)
    (snail core table)
+   (only (snail shell wire) derive-serialize derive-deserialize)
    (only (snail shell dom) Dom no-event Allow)
    (only (snail core io) Clock)
    (rename (snail shell gpu) (Image Gpu-Image))
