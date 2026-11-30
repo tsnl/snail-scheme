@@ -36,7 +36,7 @@
    (snail shell web)
    (snail shell zip)
    (only (snail shell blob-store) blob-part-size put-blob! read-blob)
-   (only (snail shell compiler sha256) sha256 bytes->hex))
+   (only (snail shell compiler digest) sha256 bytes->hex))
   (begin
 
     ;; ---- Archives ----
@@ -74,7 +74,7 @@
                    (string-append "cannot make the folder of " path))
       (let* ((folder (fresh-folder fs (string-append path ".writing-") 0))
              (writing (string-append folder "/bytes")))
-        (write-bytes fs writing bytes)
+        (expect-file (write-binary-file fs writing bytes) writing)
         (expect-done (rename-file fs writing path) (string-append "cannot keep " path))
         (expect-done (remove-directory fs folder) (string-append "cannot remove " folder))))
 
@@ -125,7 +125,7 @@
         ((Some end) (Some end))
         ((None)
          (if (file-exists? fs path)
-             (match (pinned archive (read-bytes fs path))
+             (match (pinned archive (expect-file (read-binary-file fs path any-length) path))
                ((Some end)
                 (when (> (array-length end) blob-part-size) (keep-end! fs path store end))
                 (Some end))

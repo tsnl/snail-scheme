@@ -43,7 +43,7 @@
   (→ (api:Handle api:Mesh-Resource))
   (let ((read (lambda ((paths (List String)))
                 (→ (List Bytes))
-                (map (lambda (p) (read-bytes fs p)) paths))))
+                (map (lambda (p) (expect-file (read-binary-file fs p any-length) p)) paths))))
     (match (attempt-reading (lambda () (api:create-scene-mesh! r "scene" read (Model-Node path))))
       ((Ok h) h) ((Err why) (panic why)))))
 
@@ -56,7 +56,9 @@
   (match sky
     ((Baked-Sky p) (daylight-bytes p))
     ((Panorama path)
-     (match (read-hdr (read-bytes fs path)) ((Ok hdr) (hdr-bytes hdr)) ((Err why) (panic why))))))
+     (match (read-hdr (expect-file (read-binary-file fs path any-length) path))
+       ((Ok hdr) (hdr-bytes hdr))
+       ((Err why) (panic why))))))
 ;; A baked sky's time of day shines its key light; a panorama has none.
 (define (sky-light (sky Sky-Source)) (→ (List api:Shining))
   (match sky
@@ -84,14 +86,17 @@
                      (work-done gpu)
                      (let* ((setup (/ (i64->f64 (- (now) started)) 1e9))
                             (warmup (frame)) (times (map (lambda (_) (repr (frame))) (iota 5))))
-                       (write-file fs (string-append path ".json")
-                                   (string-append "{\"setupSeconds\":"
-                                                  (repr setup)
-                                                  ",\"warmupSeconds\":"
-                                                  (repr warmup)
-                                                  ",\"renderSeconds\":["
-                                                  (string-join times ",")
-                                                  "]}")))))
+                       (let ((file (string-append path ".json")))
+                         (expect-file (write-text-file fs file (string-append "{\"setupSeconds\":"
+                                                                              (repr setup)
+                                                                              ",\"warmupSeconds\":"
+                                                                              (repr warmup)
+                                                                              ",\"renderSeconds\":["
+                                                                              (string-join times
+                                                                                           ",")
+                                                                              "]}")
+                                                       (Create-Or-Replace))
+                                      file)))))
 
 ;; One instance of the mesh under the sky, as the arguments frame it.
 (define (configured-frame (args Arguments) (bounds (Pair (List F64) (List F64))) (sky Sky-Source))
@@ -187,11 +192,11 @@
          (size (api:renderer-size r))
          (w (● size first)) (h (● size second)))
     (when (and (> w 0) (= timing ""))
-      (write-bytes fs
-                   path
-                   (rgba->png w h (read-rgba gpu (api:renderer-output r) w h))))
+      (expect-file
+       (write-binary-file fs path (rgba->png w h (read-rgba gpu (api:renderer-output r) w h)))
+       path))
     (unless (= linear "")
-      (write-bytes fs linear (read-linear gpu (api:renderer-forward r))))
+      (expect-file (write-binary-file fs linear (read-linear gpu (api:renderer-forward r))) linear))
     (api:release-renderer! r)
     (write-line out (if (= w 0) "Replay stopped before the first draw."
                         (string-append (if (= timing "")

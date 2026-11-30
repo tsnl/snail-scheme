@@ -153,7 +153,8 @@
     (define (write-generated-library (fs Fs) (arguments Arguments) (library (Fn → Syntax)))
       (→ Unit)
       (match (command-line arguments)
-        ((Cons _ (Cons path _)) (write-bytes fs path (syntax->bytes (library))))
+        ((Cons _ (Cons path _))
+         (expect-file (write-binary-file fs path (syntax->bytes (library))) path))
         (_ (panic "a producer writes its library to the path given as its argument"))))
 
     ;; ---- Embedding a build ----

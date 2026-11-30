@@ -170,7 +170,8 @@
     ((Err error) (panic (string-append "the report cannot be written: " (● error message))))))
 
 (define (read-text (suite Suite) (relative String)) (→ String)
-  (read-file (● suite fs) (path suite relative)))
+  (let ((file (path suite relative)))
+    (expect-file (read-text-file (● suite fs) file any-length) file)))
 
 (define (exists? (suite Suite) (relative String)) (→ Bool)
   (file-exists? (● suite fs) (path suite relative)))
@@ -198,7 +199,8 @@
   (if (not (exists? suite (string-append base ".out")))
       (fail suite name "no expected output" "")
       (let* ((input (if (exists? suite (string-append base ".in"))
-                        (read-bytes (● suite fs) (path suite (string-append base ".in")))
+                        (let ((file (path suite (string-append base ".in"))))
+                          (expect-file (read-binary-file (● suite fs) file any-length) file))
                         #u8()))
              (output (printed (run-module suite module (Nil) input)))
              (wanted (read-text suite (string-append base ".out"))))
@@ -283,9 +285,9 @@
     (if (not (and (= (● wat status) 0) (some? (string-search (● wat stdout) "(func $main" 0))))
         (fail suite "toolchain assembler" "wat printed no module text" (● wat stderr))
         (begin
-          (write-file (● suite fs)
-                      (path suite "build/tests/toolchain/fibonacci.wat")
-                      (● wat stdout))
+          (let ((file (path suite "build/tests/toolchain/fibonacci.wat")))
+            (expect-file (write-text-file (● suite fs) file (● wat stdout) (Create-Or-Replace))
+                         file))
           (match (build suite "tests/toolchain/assemble.scm" "node")
             ((Err failure) (fail suite "toolchain assembler" "compile failed" failure))
             ((Ok tool) (assembled suite tool)))))))

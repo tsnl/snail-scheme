@@ -4,7 +4,9 @@
  (snail core io))
 
 (define (main (fs Fs) (out Standard-Output)) (→ (Result Unit Io-Error))
-  (define image (read-bytes fs "tests/programs/data/pixel.png"))
+  (define image
+    (expect-file (read-binary-file fs "tests/programs/data/pixel.png" any-length)
+                 "tests/programs/data/pixel.png"))
   (result-let* ((_ (write out (array-length image)))
                 (_ (newline out))
                 (_ (write-string out (string-join

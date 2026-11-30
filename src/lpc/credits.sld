@@ -93,7 +93,7 @@
         (bases (file-lines fs "src/lpc/lpc-character-bases-v3_1/CREDITS.txt"))))
 
     (define (file-lines (fs Fs) (path String)) (→ (List String))
-      (map trim-end (split (read-file fs path) #\newline)))
+      (map trim-end (split (expect-file (read-text-file fs path any-length) path) #\newline)))
 
     ;; ---- Clothing ----
 

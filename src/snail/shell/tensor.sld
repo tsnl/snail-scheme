@@ -1,12 +1,12 @@
 ;; Tensors as a graph, built lazily and lowered explicitly, in the shape of
 ;; Resin's DSL: a program composes nodes, each writing one dense buffer a
 ;; port, and works with views of those ports. Symbolic passes rewrite the
-;; graph: (snail shell tensor grad) builds the gradient as more nodes, and
-;; (snail shell tensor adam) builds an optimizer's update the same way.
+;; graph: `grad` builds the gradient as more nodes ("Gradients"), and
+;; `adam-updates` an optimizer's update the same way ("Adam").
 ;; (snail shell tensor lower) lowers the nodes a program asks for to
 ;; buffers and WebGPU dispatches the caller owns, once, to run as often as
-;; it likes; (snail shell tensor eval) evaluates the same graph on the CPU,
-;; as the specification the kernels are tested against.
+;; it likes; `evaluate` runs the same graph on the CPU ("Evaluation on the
+;; CPU"), as the specification the kernels are tested against.
 ;;
 ;;   (let* ((x (param "x" (list 64 3) (Float)))
 ;;          (w (param "w" (list 3 1) (Float)))
@@ -186,11 +186,51 @@
    custom
    node-view
    with-args
-   toposort)
+   toposort
+   grad
+   Adam
+   adam
+   Trained
+   adam-updates
+   moment-names
+   evaluate
+   bytes->values
+   values->bytes)
   (import
    (snail core base)
-   (snail core table))
+   (snail core table)
+   (prefix (only (snail shell math) exp log sin cos) math:)
+   (only (snail shell math) expt half-bits half-value))
   (begin
+
+    ;; ---- The graph ----
+
+    ;; Tensors as a graph, built lazily and lowered explicitly, in the shape of
+    ;; Resin's DSL: a program composes nodes, each writing one dense buffer a
+    ;; port, and works with views of those ports. Symbolic passes rewrite the
+    ;; graph: (snail shell tensor) builds the gradient as more nodes, and
+    ;; (snail shell tensor) builds an optimizer's update the same way.
+    ;; (snail shell tensor lower) lowers the nodes a program asks for to
+    ;; buffers and WebGPU dispatches the caller owns, once, to run as often as
+    ;; it likes; (snail shell tensor) evaluates the same graph on the CPU,
+    ;; as the specification the kernels are tested against.
+    ;;
+    ;;   (let* ((x (param "x" (list 64 3) (Float)))
+    ;;          (w (param "w" (list 3 1) (Float)))
+    ;;          (loss (mean (square (- (matmul x w) (param "y" (list 64 1) (Float)))))))
+    ;;     (grad loss (list w)))                       ; one view: dloss/dw
+    ;;
+    ;; A view is an accessor over a port: an offset, a shape, and a pitch per
+    ;; axis in elements, so slicing, transposing and broadcasting (pitch 0)
+    ;; make no node. An operation on views makes a node whose arguments are
+    ;; those views; one that needs dense input, such as a sort, densifies a
+    ;; view with a copy first.
+    ;;
+    ;; A node is known by its key, a hash of what it computes: its kind and
+    ;; parameters and its arguments' keys and accessors. Building the same
+    ;; computation twice builds the same node, so a graph shares its common
+    ;; parts; a param is known by its name. Keys are 64-bit, so two different
+    ;; nodes collide with odds of about 2^-64 a pair.
 
     ;; ---- Element types ----
 
@@ -1430,5 +1470,1484 @@
                                     (Pair (● seen first) (table-set (● seen second) (● n key) #t))
                                     (● n args))))
               (Pair (Cons n (● after first)) (● after second))))))
+
+    ;; ---- Gradients ----
+
+    ;; Reverse-mode gradients as more graph: `grad` walks the nodes a scalar
+    ;; depends on from the last to the first, and builds, for each port, the
+    ;; gradient of the scalar with respect to that port's buffer, as views of
+    ;; new nodes. Nothing runs: the gradient is lowered with everything else.
+    ;;
+    ;;   (grad loss (list w b))   ; dloss/dw and dloss/db, shaped as w and b
+    ;;
+    ;; Each kind of node answers the gradient of each argument given the
+    ;; gradient of each port, none for a port nothing the loss depends on
+    ;; reads (`adjoints` below): a map back through each of its bodies, a body
+    ;; of several operations as one expression, so that its gradient is one
+    ;; map for each argument; a reduction over its span and then back through
+    ;; its body; a custom node answers its own.
+    ;; A view's gradient reaches its port through the view's accessor: summed
+    ;; over the axes it broadcasts, then a view of the port when the view
+    ;; reads all of it in some order of its axes, and a part, with the
+    ;; addresses it reads, otherwise. Once every reader has handed back its
+    ;; share, parts that split one axis of the port between them are joined
+    ;; along it, zeros where none reads, as a concat; any other part is placed
+    ;; among zeros and added.
+
+    ;; ---- Walking back ----
+
+    ;; The gradient of `loss`, a scalar, with respect to each view.
+
+    (define (grad (loss View) (wrt (List View))) (→ (List View))
+      (unless (null? (shape-of loss)) (panic "grad: the loss must be a scalar"))
+      (unless (same-etype? (etype-of loss) (Float)) (panic "grad: the loss must be floating point"))
+      (let ((shares (fold-left backward
+                               (accumulate (empty-table) loss (ones-like loss))
+                               (reverse (toposort (list loss))))))
+        (map (lambda (w) (gradient-of shares w)) wrt)))
+
+    (define (port-key (n Node) (port String)) (→ String) (string-append (● n key) "." port))
+
+    ;; Each argument's share of a node's port gradients, handed back. Every
+    ;; node reading a port comes later, so its port's shares are all in.
+
+    (define (backward (shares (Table Shares)) (n Node)) (→ (Table Shares))
+      (let ((outs (map (lambda (port) (port-gradient shares n port)) (● n ports))))
+        (if (every? none? outs)
+            shares
+            (fold-left (lambda (shares pair)
+                         (match (● pair second)
+                           ((Some g) (accumulate shares (● pair first) g))
+                           ((None) shares)))
+                       shares
+                       (zip (● n args) (adjoints n outs))))))
+
+    (define (none? (value (Option View))) (→ Bool)
+      (match value
+        ((Some _) #f)
+        ((None) #t)))
+
+    ;; ---- Shares ----
+
+    ;; What a port's readers have handed back: the sum of the shares of
+    ;; those that read all of it, and the shares of those that read part of
+    ;; it, each with the addresses it read. The port's gradient is made
+    ;; from them once all are in, so that parts splitting the port between
+    ;; them are joined, where each placed among zeros and the places added
+    ;; would write and read the whole port once a part.
+    (record Shares
+      ((whole (Option View))
+       (parts (List Part))))
+
+    (record Part
+      ((g View)
+       (seen Accessor)))
+
+    ;; The gradient `g` of a view, as its port sees it, among the port's
+    ;; shares. A view reading no elements hands back nothing: the loss
+    ;; depends on none of the port through it. So every share below reads
+    ;; at least one element, and every port it reads has no empty axis.
+    (define (accumulate (shares (Table Shares)) (view View) (g View)) (→ (Table Shares))
+      (if (= (product (● view accessor shape)) 0)
+          shares
+          (let ((key (port-key (● view node) (● view port))))
+            (table-set shares
+                       key
+                       (with-share (match (table-ref shares key)
+                                     ((Some s) s)
+                                     ((None) (new Shares (whole (None)) (parts (Nil)))))
+                                   view
+                                   g)))))
+
+    ;; A view's gradient as its port sees it: summed over the axes the view
+    ;; broadcasts, then the port's shape. A view that reads its whole port,
+    ;; in its port's order or another order of its axes, passes the
+    ;; gradient back as a view, its axes put back in the port's order; any
+    ;; other hands back a part.
+
+    (define (with-share (s Shares) (view View) (g View)) (→ Shares)
+      (let* ((a (● view accessor))
+             (spread (filter (lambda (k)
+                               (and (= (list-ref (● a pitch) k) 0) (> (list-ref (● a shape) k) 1)))
+                             (iota (length (● a shape)))))
+             (summed (if (null? spread) g (sum g spread)))
+             (seen
+              (new Accessor (offset (● a offset)) (shape (shape-of summed)) (pitch (● a pitch))))
+             (shape (● (port-of (● view node) (● view port)) shape)))
+        (match (port-order seen shape)
+          ((Some order)
+           (let ((share (shaped (permute summed order) shape)))
+             (Shares-whole-set s
+                               (Some (match (● s whole)
+                                       ((Some total) (+ total share))
+                                       ((None) share))))))
+          ((None) (Shares-parts-set s (Cons (new Part (g summed) (seen seen)) (● s parts)))))))
+
+    ;; A port's gradient, when any reader handed back a share.
+    (define (port-gradient (shares (Table Shares)) (n Node) (port Port)) (→ (Option View))
+      (match (table-ref shares (port-key n (● port name)))
+        ((Some s) (Some (gathered s (● port shape))))
+        ((None) (None))))
+
+    (define (gathered (s Shares) (shape (List I64))) (→ View)
+      (match (● s parts)
+        ((Nil) (match (● s whole)
+                 ((Some whole) whole)
+                 ((None) (panic "grad: a port with no shares"))))
+        (_ (let ((joined (parts-joined (by-addresses (● s parts)) shape)))
+             (match (● s whole)
+               ((Some whole) (+ whole joined))
+               ((None) joined))))))
+
+    ;; Parts at the same addresses as one, their gradients added, in the
+    ;; order each first appears: in the first's shape, since a view may
+    ;; hold axes of 1 another lacks. A part finds its group by its
+    ;; addresses without those axes, so a port read in many parts costs
+    ;; one lookup a part.
+    (define (by-addresses (parts (List Part))) (→ (List Part))
+      (let ((groups (fold-left grouped (new Groups (order (Nil)) (found (empty-table))) parts)))
+        (map (lambda (key) (group-of groups key)) (reverse (● groups order)))))
+
+    ;; The groups so far: each one's key, the newest first, and its part.
+    (record Groups
+      ((order (List String))
+       (found (Table Part))))
+
+    (define (grouped (groups Groups) (part Part)) (→ Groups)
+      (let ((key (addresses-key (accessor-without-ones (● part seen)))))
+        (match (table-ref (● groups found) key)
+          ((Some k)
+           (Groups-found-set
+            groups
+            (table-set (● groups found)
+                       key
+                       (Part-g-set k (+ (● k g) (shaped (● part g) (shape-of (● k g))))))))
+          ((None)
+           (new Groups
+             (order (Cons key (● groups order)))
+             (found (table-set (● groups found) key part)))))))
+
+    (define (group-of (groups Groups) (key String)) (→ Part)
+      (match (table-ref (● groups found) key)
+        ((Some part) part)
+        ((None) (panic "grad: a group with no part"))))
+
+    (define (addresses-key (a Accessor)) (→ String)
+      (string-append (repr (● a offset))
+                     " "
+                     (string-join (map repr (● a shape)) ",")
+                     " "
+                     (string-join (map repr (● a pitch)) ",")))
+
+    (define (same-addresses? (a Accessor) (b Accessor)) (→ Bool)
+      (and (= (● a offset) (● b offset))
+           (equal-lists? (● a shape) (● b shape))
+           (equal-lists? (● a pitch) (● b pitch))))
+
+    ;; Parts that split one axis of the port between them, joined along it
+    ;; in order with zeros where none reads: a concat, which a kernel reading
+    ;; the gradient takes in when the axis is the last and narrow. Any
+    ;; others are each placed among zeros and added.
+    (define (parts-joined (parts (List Part)) (shape (List I64))) (→ View)
+      (match (find (lambda (c) (split-along? parts (● c first) (● c second)))
+                   (concatenate (map (lambda (s)
+                                       (map (lambda (axis) (Pair s axis))
+                                            (iota (length s))))
+                                     (merged-shapes shape))))
+        ((Some c) (shaped (joined-runs (runs-along parts (● c first) (● c second))
+                                       (● c second)
+                                       (● c first))
+                          shape))
+        ((None)
+         (let ((placed (map (lambda (p) (place (● p g) (● p seen) shape)) parts)))
+           (fold-left (lambda (total v) (+ total v)) (list-ref placed 0) (list-tail placed 1))))))
+
+    ;; A port's shape, then with its last two axes as one, its last three,
+    ;; and on: a dense port read through a reshape, as the columns of
+    ;; (n, 4) read a port of (n, 2, 2), splits a merged axis between them.
+    (define (merged-shapes (shape (List I64))) (→ (List (List I64)))
+      (map (lambda (k)
+             (let ((lead (- (length shape) (+ k 1))))
+               (append (take shape lead) (list (product (list-drop shape lead))))))
+           (iota (length shape))))
+
+    ;; A part's run of a port along one axis: where it starts on the axis,
+    ;; how far it goes, and its gradient.
+    (record Run
+      ((start I64)
+       (size I64)
+       (g View)))
+
+    (define (split-along? (parts (List Part)) (shape (List I64)) (axis I64)) (→ Bool)
+      (and (every? (lambda (p) (some-span? (span-of (● p seen) shape axis))) parts)
+           (apart? (runs-along parts shape axis))))
+
+    (define (some-span? (span (Option (Pair I64 I64)))) (→ Bool)
+      (match span
+        ((Some _) #t)
+        ((None) #f)))
+
+    ;; Where the run along `axis` that an accessor reads of a port of
+    ;; `shape` starts on the axis and how far it goes, when it reads one:
+    ;; all of every other axis, in the port's order. Axes of 1 address
+    ;; nothing, so they are left out of the comparison: a view may hold
+    ;; more of them than the port, unsqueezed or summed.
+    (define (span-of (a Accessor) (shape (List I64)) (axis I64)) (→ (Option (Pair I64 I64)))
+      (let* ((pitch (contiguous-pitch shape))
+             (start (quotient (● a offset) (list-ref pitch axis)))
+             (size
+              (quotient (product (● a shape)) (quotient (product shape) (list-ref shape axis))))
+             (run (new Accessor
+                    (offset (* start (list-ref pitch axis)))
+                    (shape (run-shape shape axis size))
+                    (pitch pitch))))
+        (if (and (> size 0)
+                 (<= (+ start size) (list-ref shape axis))
+                 (same-addresses? (accessor-without-ones run) (accessor-without-ones a)))
+            (Some (Pair start size))
+            (None))))
+
+    (define (run-shape (shape (List I64)) (axis I64) (size I64)) (→ (List I64))
+      (map-indexed (lambda (k n) (if (= k axis) size n)) shape))
+
+    ;; An accessor without its axes of 1.
+    (define (accessor-without-ones (a Accessor)) (→ Accessor)
+      (let ((kept (filter (lambda (k) (> (list-ref (● a shape) k) 1)) (iota (length (● a shape))))))
+        (new Accessor
+          (offset (● a offset))
+          (shape (map (lambda (k) (list-ref (● a shape) k)) kept))
+          (pitch (map (lambda (k) (list-ref (● a pitch) k)) kept)))))
+
+    ;; Each part's run along `axis`, first to last, its gradient in the
+    ;; shape of the port's run.
+    (define (runs-along (parts (List Part)) (shape (List I64)) (axis I64)) (→ (List Run))
+      (list-sort (lambda (x y) (< (● x start) (● y start)))
+                 (map (lambda (p)
+                        (match (span-of (● p seen) shape axis)
+                          ((Some span)
+                           (new Run
+                             (start (● span first))
+                             (size (● span second))
+                             (g (shaped (● p g) (run-shape shape axis (● span second))))))
+                          ((None) (panic "grad: a part with no run"))))
+                      parts)))
+
+    ;; Whether each run ends before the next starts.
+    (define (apart? (runs (List Run))) (→ Bool)
+      (match runs
+        ((Cons x (Cons y rest))
+         (and (<= (+ (● x start) (● x size)) (● y start)) (apart? (Cons y rest))))
+        (_ #t)))
+
+    ;; The runs along `axis`, zeros before, between and after them. The
+    ;; pieces gather last first, and are put in order once.
+    (define (joined-runs (runs (List Run)) (axis I64) (shape (List I64))) (→ View)
+      (let* ((etype (etype-of (● (list-ref runs 0) g)))
+             (gap (lambda (size) (fill 0.0 (run-shape shape axis size) etype)))
+             (end (fold-left (lambda (state run)
+                               (Pair (Cons (● run g)
+                                           (if (> (● run start) (● state second))
+                                               (Cons (gap (- (● run start) (● state second)))
+                                                     (● state first))
+                                               (● state first))) (+ (● run start) (● run size))))
+                             (Pair (Nil) 0)
+                             runs))
+             (pieces (if (< (● end second) (list-ref shape axis))
+                         (Cons (gap (- (list-ref shape axis) (● end second))) (● end first))
+                         (● end first))))
+        (concat (reverse pieces) axis)))
+
+    ;; The order of an accessor's axes, largest pitch first, when in that
+    ;; order it reads every element of a port of `shape` in order.
+    (define (port-order (a Accessor) (shape (List I64))) (→ (Option (List I64)))
+      (let* ((order (list-sort (lambda (j k) (> (list-ref (● a pitch) j) (list-ref (● a pitch) k)))
+                               (iota (length (● a shape)))))
+             (pick (lambda (items) (map (lambda (k) (list-ref items k)) order))))
+        (if (whole? (new Accessor
+                      (offset (● a offset))
+                      (shape (pick (● a shape)))
+                      (pitch (pick (● a pitch))))
+                    shape)
+            (Some order)
+            (None))))
+
+    ;; A view in `shape`, reshaped only when its own shape is another.
+    (define (shaped (v View) (shape (List I64))) (→ View)
+      (if (and (= (length (shape-of v)) (length shape))
+               (every? (lambda (pair) (= (● pair first) (● pair second))) (zip (shape-of v) shape)))
+          v
+          (reshape v shape)))
+
+    ;; Whether an accessor reads every element of a port of `shape` in
+    ;; order, apart from axes of 1.
+    (define (whole? (a Accessor) (shape (List I64))) (→ Bool)
+      (let* ((kept (filter (lambda (k) (not (= (list-ref (● a shape) k) 1)))
+                           (iota (length (● a shape)))))
+             (sizes (map (lambda (k) (list-ref (● a shape) k)) kept))
+             (pitches (map (lambda (k) (list-ref (● a pitch) k)) kept)))
+        (and (= (● a offset) 0)
+             (= (product sizes) (product shape))
+             (every? (lambda (pair) (= (● pair first) (● pair second)))
+                     (zip pitches (contiguous-pitch sizes))))))
+
+    ;; A port's gradient seen through a view of it: the view's own
+    ;; accessor over the gradient made dense; zeros when the loss does not
+    ;; depend on it.
+    (define (gradient-of (shares (Table Shares)) (w View)) (→ View)
+      (match (port-gradient shares (● w node) (port-of (● w node) (● w port)))
+        ((Some g)
+         (let ((dense (if (identity? g) g (copy g))))
+           (if (identity? w) dense (View-accessor-set dense (● w accessor)))))
+        ((None) (zeros-like w))))
+
+    ;; ---- Adjoints ----
+
+    ;; The gradient of each argument of a node, given the gradient of each
+    ;; port, or None where an argument has none.
+
+    (define (adjoints (n Node) (outs (List (Option View)))) (→ (List (Option View)))
+      (let ((args (● n args)) (g (lambda () (first-gradient outs))))
+        (match (● n kind)
+          ((Param _) (Nil))
+          ((Constant _ _) (Nil))
+          ((Fill _) (Nil))
+          ((Sort _) (map (lambda (_) (None)) args))
+          ((Compact) (list (None) (None)))
+          ((Prefix-Sum) (list (None)))
+          ((Custom-Kind c) (custom-adjoints c args outs))
+          ((Map bodies) (map-node-adjoints n bodies outs))
+          ((Reduce op span body) (reduce-adjoints op span body args (node-view n default-port) (g)))
+          ((Place accessor)
+           (let ((v (g))) (list (Some (View-accessor-set (if (identity? v) v (copy v)) accessor)))))
+          ((Gather)
+           (list
+            (Some (scatter-add (g) (list-ref args 1) (list-ref (shape-of (list-ref args 0)) 0)))
+            (None)))
+          ((Scatter-Add _) (list (Some (gather (g) (list-ref args 1))) (None)))
+          ((Concat axis) (concat-adjoints args axis (g)))
+          ((Matrix-Product half) (matrix-adjoints (list-ref args 0) (list-ref args 1) half (g))))))
+
+    ;; d/da = g b^T and d/db = a^T g, products again, of halves when the
+    ;; product's operands were rounded to them, as mixed-precision training
+    ;; computes gradients in the precision of the forward pass.
+    (define (matrix-adjoints (a View) (b View) (half Bool) (g View)) (→ (List (Option View)))
+      (let ((product (lambda (x y) (if half (matmul/f16 x y) (matmul x y)))))
+        (list (Some (product g (transpose b))) (Some (product (transpose a) g)))))
+
+    ;; A custom rule must account for each argument, including the ones
+    ;; it marks discrete. Dropping a share here would silently produce zero.
+    (define (custom-adjoints (c Custom) (args (List View)) (outs (List (Option View))))
+      (→ (List (Option View)))
+      (let ((shares ((● c adjoint) args outs)))
+        (unless (= (length shares) (length args))
+          (panic (string-append "grad: wrong number of argument gradients from " (● c name))))
+        (for-each (lambda (pair)
+                    (match (● pair second)
+                      ((None) (unit))
+                      ((Some g)
+                       (unless (and (equal-lists? (shape-of g) (shape-of (● pair first)))
+                                    (same-etype? (etype-of g) (etype-of (● pair first))))
+                         (panic
+                          (string-append "grad: wrong gradient shape or type from " (● c name)))))))
+                  (zip args shares))
+        shares))
+
+    ;; Each argument's span of the joined axis.
+    (define (concat-adjoints (args (List View)) (axis I64) (g View)) (→ (List (Option View)))
+      (reverse (● (fold-left (lambda (state a)
+                               (let ((size (list-ref (shape-of a) axis)))
+                                 (Pair (Cons (Some (narrow g axis (● state second) size))
+                                             (● state first)) (+ (● state second) size))))
+                             (Pair (Nil) 0)
+                             args)
+                  first)))
+
+    (define (first-gradient (outs (List (Option View)))) (→ View)
+      (match (find (lambda (out) (not (none? out))) outs)
+        ((Some (Some g)) g)
+        (_ (panic "grad: a node with no port gradient"))))
+
+    ;; A reduction's gradient reaches each element of its span: all of g
+    ;; for a sum, or an equal share for each extremum. It goes on back
+    ;; through the body, as a map's does.
+    (define (reduce-adjoints (op Reduction)
+                             (span (List I64))
+                             (body Expr)
+                             (args (List View))
+                             (y View)
+                             (g View))
+      (→ (List (Option View)))
+      (let* ((shape (append (shape-of y) span))
+             (value (expr-view body args shape))
+             (share (reduction-share op value y g shape)))
+        (map-adjoints body args value share)))
+
+    (define (reduction-share (op Reduction) (a View) (y View) (g View) (shape (List I64))) (→ View)
+      (let ((upstream (spread g shape)))
+        (match op
+          ((Sum) upstream)
+          (_ (let ((winners (equal a (spread y shape)))
+                   (axes (list-drop (iota (length shape)) (rank y))))
+               (* winners (/ upstream (sum winners axes))))))))
+
+    ;; `v` at each element of the trailing axes of `shape` it lacks.
+    (define (spread (v View) (shape (List I64))) (→ View)
+      (broadcast-to (fold-left (lambda (v _) (unsqueeze v (rank v))) v (list-drop shape (rank v)))
+                    shape))
+
+    ;; ---- Maps ----
+
+    ;; Each argument's gradient from every port of a map: each port's body
+    ;; carries the port's gradient back, and the shares add up. A port with
+    ;; no gradient, which nothing the loss depends on reads, adds nothing,
+    ;; as a gradient of zeros would.
+    (define (map-node-adjoints (n Node) (bodies (List Expr)) (outs (List (Option View))))
+      (→ (List (Option View)))
+      (fold-left (lambda (sums p)
+                   (match (list-ref outs p)
+                     ((Some g)
+                      (let ((y (node-view n (map-port-name p))))
+                        (map (lambda (pair) (added (● pair first) (● pair second)))
+                             (zip sums (map-adjoints (list-ref bodies p) (● n args) y g)))))
+                     ((None) sums)))
+                 (map (lambda (_) (None)) (● n args))
+                 (iota (length bodies))))
+
+    (define (added (a (Option View)) (b (Option View))) (→ (Option View))
+      (match a
+        ((Some x)
+         (match b
+           ((Some y) (Some (+ x y)))
+           ((None) a)))
+        ((None) b)))
+
+    ;; The rules on views can reuse a scalar operation's output and turn
+    ;; a matrix product into two matmuls. Elementwise tile broadcasting,
+    ;; picks, and the rules shared with compound bodies use expressions.
+    (define (view-rule? (body Expr)) (→ Bool)
+      (match body
+        ((Apply op operands _ tile)
+         (and (every? (lambda (o) (not (computed? o))) operands)
+              (match op
+                ((Product) #t)
+                ((Pack) (= (length tile) 1))
+                ((Pick _) #f)
+                ((Max) #f)
+                ((Min) #f)
+                ((Pow) #f)
+                (_ (null? tile)))))
+        (_ #t)))
+
+    ;; Whether an expression is an operation of something loaded.
+    (define (computed? (e Expr)) (→ Bool)
+      (match e
+        ((Apply _ operands _ _) (any? loads? operands))
+        (_ #f)))
+
+    (define (loads? (e Expr)) (→ Bool)
+      (match e
+        ((Load _ _ _) #t)
+        ((Literal _ _) #f)
+        ((Apply _ operands _ _) (any? loads? operands))))
+
+    ;; The gradient of each argument of a map whose port's gradient is g,
+    ;; back through its body from the top, whose value is the port's, y:
+    ;; each operation hands each operand its share of the operation's
+    ;; gradient, and each load adds its share to its argument's. An
+    ;; operand that is itself an operation is built again as a node of its
+    ;; own, for the rules that need its value. Each expression's value,
+    ;; and its gradient, is a view of the map's leading axes followed by
+    ;; the expression's tile.
+
+    (define (map-adjoints (body Expr) (args (List View)) (y View) (g View)) (→ (List (Option View)))
+      (let ((lead (take (shape-of g) (- (rank g) (length (expr-tile body))))))
+        (if (view-rule? body)
+            (let ((shares (expr-adjoints body y g args lead (empty-table))))
+              (map (lambda (k) (table-ref shares (repr k))) (iota (length args))))
+            (expression-adjoints body args lead g))))
+
+    (define (expr-adjoints (e Expr)
+                           (value View)
+                           (g View)
+                           (args (List View))
+                           (lead (List I64))
+                           (shares (Table View)))
+      (→ (Table View))
+      (match e
+        ((Load k _ _)
+         (table-set shares
+                    (repr k)
+                    (match (table-ref shares (repr k))
+                      ((Some share) (+ share g))
+                      ((None) g))))
+        ((Literal _ _) shares)
+        ((Apply op operands _ _)
+         (if (not (any? loads? operands))
+             shares
+             (let ((values (map (lambda (o) (expr-view o args lead)) operands)))
+               (fold-left (lambda (shares pair)
+                            (match (● pair second)
+                              ((Some share)
+                               (expr-adjoints (list-ref operands (● pair first))
+                                              (list-ref values (● pair first))
+                                              share
+                                              args
+                                              lead
+                                              shares))
+                              ((None) shares)))
+                          shares
+                          (zip (iota (length operands))
+                               (operation-adjoints op operands values value g))))))))
+
+    ;; What an expression of a map's body computes, as a view of `lead`
+    ;; followed by its tile: an argument itself for a load.
+    (define (expr-view (e Expr) (args (List View)) (lead (List I64))) (→ View)
+      (match e
+        ((Load k _ _) (list-ref args k))
+        ((Literal value etype) (fill value (Nil) etype))
+        ((Apply op operands etype tile)
+         (mapped (Apply op
+                        (map-indexed (lambda (k o) (Load k (expr-etype o) (expr-tile o))) operands)
+                        etype
+                        tile)
+                 (map (lambda (o) (expr-view o args lead)) operands)
+                 lead))))
+
+    ;; ---- Tiles ----
+
+    ;; The share of each operand of a tile's own operation, then of the
+    ;; elementwise ones. Fusing makes picks, after gradients are built.
+    (define (operation-adjoints (op Op)
+                                (operands (List Expr))
+                                (values (List View))
+                                (y View)
+                                (g View))
+      (→ (List (Option View)))
+      (match op
+        ((Pack) (pack-adjoints operands g))
+        ((Product) (product-adjoints (list-ref values 0) (list-ref values 1) g))
+        ((Fold combining)
+         (let ((a (list-ref values 0)))
+           (list (Some (reduction-share combining a y g (shape-of a))))))
+        (_ (op-adjoints op values y g))))
+
+    ;; Each operand's elements of g, in order along its tile's one axis. A
+    ;; literal takes none, so a fill's tile of literals, which may have
+    ;; more axes, is never narrowed.
+    (define (pack-adjoints (operands (List Expr)) (g View)) (→ (List (Option View)))
+      (let ((axis (- (rank g) 1)))
+        (reverse (● (fold-left (lambda (state o)
+                                 (let ((size (product (expr-tile o))) (at (● state second)))
+                                   (Pair (Cons (match o
+                                                 ((Literal _ _) (None))
+                                                 (_ (Some (shaped (narrow g axis at size)
+                                                                  (append
+                                                                   (take (shape-of g) axis)
+                                                                   (expr-tile o))))))
+                                               (● state first)) (+ at size))))
+                               (Pair (Nil) 0)
+                               operands)
+                    first))))
+
+    ;; d/da = g b^T and d/db = a^T g, for a of (m, k) and b of (k, c); for
+    ;; a row of k, d/db is the row's outer product with g. Each is a
+    ;; product of tiles again.
+    (define (product-adjoints (a View) (b View) (g View)) (→ (List (Option View)))
+      (if (= (rank a) (rank b))
+          (list (Some (matmul g (transpose b))) (Some (matmul (transpose a) g)))
+          (list (Some (squeeze (matmul (unsqueeze g (- (rank g) 1)) (transpose b)) (- (rank g) 1)))
+                (Some (matmul (unsqueeze a (rank a)) (unsqueeze g (- (rank g) 1)))))))
+
+    ;; ---- Operations ----
+
+    ;; d/da and d/db of y = op(a, b), each times g; operations that are
+    ;; flat or not continuous pass no gradient.
+
+    (define (op-adjoints (op Op) (args (List View)) (y View) (g View))
+      (→ (List (Option View)))
+      (let ((a (list-ref args 0))
+            (b (if (> (length args) 1) (list-ref args 1) y))
+            (two (scalar 2.0)))
+        (match op
+          ((Neg) (list (Some (negate g))))
+          ((Exp) (list (Some (* g y))))
+          ((Sigmoid) (list (Some (* g (* y (- (ones-like y) y))))))
+          ((Log) (list (Some (/ g a))))
+          ((Sqrt) (list (Some (/ g (* two y)))))
+          ((Sin) (list (Some (* g (cos a)))))
+          ((Cos) (list (Some (negate (* g (sin a))))))
+          ((Abs) (list (Some (* g (sign a)))))
+          ((Add) (list (Some g) (Some g)))
+          ((Sub) (list (Some g) (Some (negate g))))
+          ((Mul) (list (Some (* g b)) (Some (* g a))))
+          ((Div) (list (Some (/ g b)) (Some (negate (/ (* g y) b)))))
+          ((Select)
+           (let ((zero (zeros-like g)))
+             (list (None) (Some (where a g zero)) (Some (where a zero g)))))
+          ((Convert _)
+           (list (match (etype-of a)
+                   ((Float) (Some g))
+                   (_ (None)))))
+          ((Half-Round) (list (Some g)))
+          (_ (flat-shares op args)))))
+
+    ;; Only explicitly discrete or locally constant operations stop the
+    ;; gradient. A missing rule for a new operation must be observable.
+    (define (flat-shares (op Op) (operands (List T))) (→ (List (Option T))) (∀ (T))
+      (let ((none (map (lambda (_) (None)) operands)))
+        (match op
+          ((Floor) none)
+          ((Round) none)
+          ((Sign) none)
+          ((Less) none)
+          ((Less-Equal) none)
+          ((Greater) none)
+          ((Greater-Equal) none)
+          ((Equal) none)
+          ((Not-Equal) none)
+          ((Bit-And) none)
+          ((Bit-Or) none)
+          ((Bit-Xor) none)
+          ((Shift-Left) none)
+          ((Shift-Right) none)
+          ((Bitcast _) none)
+          ((Halves) none)
+          (_ (panic (string-append "grad: missing rule for " (op-text op)))))))
+
+    ;; ---- Bodies of several operations ----
+
+    ;; A body of several operations is differentiated as one expression,
+    ;; so that its gradient is one map for each argument, where a body of
+    ;; one operation gets a node for each share. The port's gradient,
+    ;; loaded after the arguments, is carried back through each operation
+    ;; to the loads, and each argument's gradient is the sum of its loads'
+    ;; shares. A rule that needs an operand's value uses the operand's own
+    ;; expression, which the map computes again; lowering computes each
+    ;; distinct value once, however many shares use it. A load picked
+    ;; apart, as a row's elements, takes each element's share at its place.
+    (define (expression-adjoints (body Expr) (args (List View)) (lead (List I64)) (g View))
+      (→ (List (Option View)))
+      (let ((shares (carried body
+                             (Load (length args) (expr-etype body) (expr-tile body))
+                             (empty-table)))
+            (tiles (load-tiles body (empty-table)))
+            (operands (append args (list g))))
+        (map (lambda (k)
+               (match (load-share shares k (tile-of tiles k) (etype-of (list-ref args k)))
+                 ((Some e) (Some (body-map e operands lead)))
+                 ((None) (None))))
+             (iota (length args)))))
+
+    ;; `shares` with those of the loads in `e`, whose gradient is `g`.
+    (define (carried (e Expr) (g Expr) (shares (Table Expr))) (→ (Table Expr))
+      (match e
+        ((Load k _ _) (share-added shares (repr k) g))
+        ((Literal _ _) shares)
+        ((Apply _ (Nil) _ _) shares)
+        ((Apply (Pick indices) (Cons (Load k _ _) (Nil)) _ _)
+         (fold-left (lambda (shares pair)
+                      (share-added shares
+                                   (element-key k (● pair second))
+                                   (element-of g (● pair first))))
+                    shares
+                    (zip (iota (length indices)) indices)))
+        ((Apply op operands _ _)
+         (fold-left (lambda (shares pair)
+                      (match (● pair second)
+                        ((Some share) (carried (list-ref operands (● pair first)) share shares))
+                        ((None) shares)))
+                    shares
+                    (zip (iota (length operands)) (expression-shares op operands e g))))))
+
+    (define (share-added (shares (Table Expr)) (key String) (g Expr)) (→ (Table Expr))
+      (table-set shares
+                 key
+                 (match (table-ref shares key)
+                   ((Some share) (operation (Add) (list share g)))
+                   ((None) g))))
+
+    (define (element-key (k I64) (place I64)) (→ String)
+      (string-append (repr k) "." (repr place)))
+
+    ;; Element i of a tile, or a value itself.
+    (define (element-of (e Expr) (i I64)) (→ Expr)
+      (if (null? (expr-tile e))
+          e
+          (Apply (Pick (list i)) (list e) (expr-etype e) (Nil))))
+
+    ;; Argument k's gradient: its whole loads' shares, and its elements'
+    ;; at their places in its tile, zero where none was picked.
+    (define (load-share (shares (Table Expr)) (k I64) (tile (List I64)) (etype Etype))
+      (→ (Option Expr))
+      (let ((picked (map (lambda (p) (table-ref shares (element-key k p))) (iota (product tile))))
+            (whole (table-ref shares (repr k))))
+        (if (every? none-share? picked)
+            whole
+            (let ((elements (Apply (Pack)
+                                   (map (lambda (share)
+                                          (match share
+                                            ((Some e) e)
+                                            ((None) (Literal 0.0 etype))))
+                                        picked)
+                                   etype
+                                   tile)))
+              (match whole
+                ((Some e) (Some (operation (Add) (list e elements))))
+                ((None) (Some elements)))))))
+
+    (define (none-share? (share (Option Expr))) (→ Bool)
+      (match share
+        ((Some _) #f)
+        ((None) #t)))
+
+    ;; The tile each argument is loaded at, by its number.
+    (define (load-tiles (e Expr) (tiles (Table (List I64)))) (→ (Table (List I64)))
+      (match e
+        ((Load k _ tile) (table-set tiles (repr k) tile))
+        ((Literal _ _) tiles)
+        ((Apply _ operands _ _)
+         (fold-left (lambda (tiles o) (load-tiles o tiles)) tiles operands))))
+
+    (define (tile-of (tiles (Table (List I64))) (k I64)) (→ (List I64))
+      (match (table-ref tiles (repr k))
+        ((Some tile) tile)
+        ((None) (Nil))))
+
+    ;; A map of `e` over the operands it loads, in their order.
+    (define (body-map (e Expr) (operands (List View)) (lead (List I64))) (→ View)
+      (let* ((loaded (loads-of e (Nil)))
+             (kept (filter (lambda (k) (member? k loaded)) (iota (length operands)))))
+        (mapped (map-loads e (lambda (k etype tile) (Load (position-in kept k) etype tile)))
+                (map (lambda (k) (list-ref operands k)) kept)
+                lead)))
+
+    (define (loads-of (e Expr) (found (List I64))) (→ (List I64))
+      (match e
+        ((Load k _ _) (Cons k found))
+        ((Literal _ _) found)
+        ((Apply _ operands _ _) (fold-left (lambda (found o) (loads-of o found)) found operands))))
+
+    (define (position-in (items (List I64)) (k I64)) (→ I64)
+      (match (list-index (lambda (j) (= j k)) items)
+        ((Some at) at)
+        ((None) (panic "grad: a load of no operand"))))
+
+    ;; An operation on expressions, a value broadcasting against a tile:
+    ;; its type its operands', a choice's that of what it chooses, and its
+    ;; tile the widest of theirs.
+    (define (operation (op Op) (operands (List Expr))) (→ Expr)
+      (Apply op
+             operands
+             (expr-etype (list-ref operands
+                                   (match op
+                                     ((Select) 1)
+                                     (_ 0))))
+             (fold-left (lambda (tile o)
+                          (if (> (length (expr-tile o)) (length tile)) (expr-tile o) tile))
+                        (Nil)
+                        operands)))
+
+    ;; The share of each operand of an operation, given the operation's
+    ;; value `y` and gradient `g`, by the rules a body of one operation's
+    ;; shares follow (`op-adjoints`); a share wider than its operand, a
+    ;; value broadcast against a tile, is summed over the tile. A tile's
+    ;; own operations hand each operand its elements of g, put back at the
+    ;; places a pick took, or g at each element a fold combined.
+    (define (expression-shares (op Op) (operands (List Expr)) (y Expr) (g Expr))
+      (→ (List (Option Expr)))
+      (let* ((a (list-ref operands 0))
+             (b (if (> (length operands) 1) (list-ref operands 1) y))
+             (times (lambda (u v) (operation (Mul) (list u v))))
+             (over (lambda (u v) (operation (Div) (list u v))))
+             (minus (lambda (u) (operation (Neg) (list u))))
+             (of (lambda (o u) (operation o (list u))))
+             (both (lambda (o u v) (operation o (list u v))))
+             (fit (lambda (shares) (fitted-shares operands shares))))
+        (match op
+          ((Neg) (fit (list (minus g))))
+          ((Exp) (fit (list (times g y))))
+          ((Sigmoid) (fit (list (times g (times y (both (Sub) (Literal 1.0 (expr-etype y)) y))))))
+          ((Log) (fit (list (over g a))))
+          ((Sqrt) (fit (list (over g (times (Literal 2.0 (expr-etype y)) y)))))
+          ((Sin) (fit (list (times g (of (Cos) a)))))
+          ((Cos) (fit (list (minus (times g (of (Sin) a))))))
+          ((Abs) (fit (list (times g (of (Sign) a)))))
+          ((Add) (fit (list g g)))
+          ((Sub) (fit (list g (minus g))))
+          ((Mul) (fit (list (times g b) (times g a))))
+          ((Div) (fit (list (over g b) (minus (over (times g y) b)))))
+          ((Pow)
+           (let* ((zero (Literal 0.0 (expr-etype y)))
+                  (one (Literal 1.0 (expr-etype y)))
+                  (da (times b (both (Pow) a (both (Sub) b one))))
+                  (db (times (of (Log) a) y)))
+             (fit (list (times g (operation (Select) (list (both (Equal) b zero) zero da)))
+                        (times g (operation (Select)
+                                            (list (times (both (Equal) a zero)
+                                                         (both (Greater-Equal) b zero))
+                                                  zero db)))))))
+          ((Max) (fit (extremum-shares (Greater) a b g)))
+          ((Min) (fit (extremum-shares (Less) a b g)))
+          ((Select)
+           (let ((zero (Literal 0.0 (expr-etype g))) (condition a))
+             (list (None)
+                   (Some
+                    (fitted (operation (Select) (list condition g zero)) (list-ref operands 1)))
+                   (Some
+                    (fitted (operation (Select) (list condition zero g)) (list-ref operands 2))))))
+          ((Convert _)
+           (list (match (expr-etype a)
+                   ((Float) (Some g))
+                   (_ (None)))))
+          ((Half-Round) (list (Some g)))
+          ((Pack) (pack-shares operands g))
+          ((Pick indices) (list (Some (scattered g indices a))))
+          ((Fold combining) (list (Some (folded-share combining a y g))))
+          ((Product) (product-shares a b g))
+          (_ (flat-shares op operands)))))
+
+    (define (fitted-shares (operands (List Expr)) (shares (List Expr))) (→ (List (Option Expr)))
+      (map (lambda (pair) (Some (fitted (● pair second) (● pair first)))) (zip operands shares)))
+
+    (define (extremum-shares (wins Op) (a Expr) (b Expr) (g Expr)) (→ (List Expr))
+      (let* ((half (Literal 0.5 (expr-etype g)))
+             (tie (operation (Equal) (list a b)))
+             (share (lambda (x y)
+                      (operation (Mul) (list g (operation (Select)
+                                                          (list tie
+                                                                half
+                                                                (operation wins (list x y)))))))))
+        (list (share a b) (share b a))))
+
+    ;; Within a compound body the same two matrix products use picks to
+    ;; transpose tiles. A row of k is a 1 by k matrix for the outer product.
+    (define (product-shares (a Expr) (b Expr) (g Expr)) (→ (List (Option Expr)))
+      (let* ((ta (expr-tile a))
+             (tb (expr-tile b))
+             (m (if (= (length ta) 1) 1 (list-ref ta 0)))
+             (k (list-ref tb 0))
+             (c (list-ref tb 1))
+             (matrix-g (if (= (length ta) 1) (Apply (Pack) (list g) (expr-etype g) (list 1 c)) g)))
+        (list (Some (Apply (Product) (list g (transposed-tile b k c)) (expr-etype a) ta))
+              (Some (Apply (Product) (list (transposed-tile a m k) matrix-g) (expr-etype b) tb)))))
+
+    (define (transposed-tile (e Expr) (rows I64) (cols I64)) (→ Expr)
+      (let ((places (map (lambda (i) (+ (* (remainder i rows) cols) (quotient i rows)))
+                         (iota (* rows cols)))))
+        (Apply (Pick places) (list e) (expr-etype e) (list cols rows))))
+
+    ;; A share as wide as its operand: a value's share of a tile, summed.
+    (define (fitted (share Expr) (o Expr)) (→ Expr)
+      (cond ((= (length (expr-tile share)) (length (expr-tile o))) share)
+            ((null? (expr-tile o)) (Apply (Fold (Sum)) (list share) (expr-etype share) (Nil)))
+            (else (panic "grad: a share wider than its operand's tile"))))
+
+    ;; Each operand's elements of g, in order, but a literal's, which takes
+    ;; none.
+    (define (pack-shares (operands (List Expr)) (g Expr)) (→ (List (Option Expr)))
+      (reverse
+       (● (fold-left (lambda (state o)
+                       (let ((size (product (expr-tile o))) (at (● state second)))
+                         (Pair (Cons (match o
+                                       ((Literal _ _) (None))
+                                       (_ (Some
+                                           (Apply (Pick (map (lambda (j) (+ at j)) (iota size)))
+                                                  (list g)
+                                                  (expr-etype g)
+                                                  (expr-tile o)))))
+                                     (● state first)) (+ at size))))
+                     (Pair (Nil) 0)
+                     operands)
+          first)))
+
+    ;; g put back at the places `indices` took from a's tile: summed where
+    ;; a place was taken twice, zero where none took it.
+    (define (scattered (g Expr) (indices (List I64)) (a Expr)) (→ Expr)
+      (let ((etype (expr-etype g)))
+        (Apply (Pack)
+               (map (lambda (p)
+                      (fold-left (lambda (sum i) (operation (Add) (list sum (element-of g i))))
+                                 (Literal 0.0 etype)
+                                 (filter (lambda (i) (= (list-ref indices i) p))
+                                         (iota (length indices)))))
+                    (iota (product (expr-tile a))))
+               etype
+               (expr-tile a))))
+
+    ;; g at each element a fold combined: all of them for a sum, the chosen
+    ;; ones for the largest or smallest.
+    (define (folded-share (combining Reduction) (a Expr) (y Expr) (g Expr)) (→ Expr)
+      (let ((spread (lambda (v)
+                      (Apply (Pack)
+                             (map (lambda (_) v) (iota (product (expr-tile a))))
+                             (expr-etype v)
+                             (expr-tile a)))))
+        (match combining
+          ((Sum) (spread g))
+          (_ (let* ((winners (operation (Equal) (list a (spread y))))
+                    (count (Apply (Fold (Sum)) (list winners) (expr-etype a) (Nil))))
+               (operation (Mul) (list winners (operation (Div) (list g count)))))))))
+
+    ;; ---- Adam ----
+
+    ;; Adam (Kingma and Ba, 2015) as more graph: the update of each trained
+    ;; param, and of the moments Adam keeps for it, built as views a program
+    ;; commits after each run. Nothing here runs or holds state; the moments
+    ;; and the step count are params of the program, which start at zeros as
+    ;; every buffer does, and which a host may write, as densification does
+    ;; when it changes how many gaussians a param holds.
+    ;;
+    ;;   (adam-updates "adam" (adam 0.9 0.999 1e-15)
+    ;;                 (list (new Trained (param w) (grad dw) (rate (scalar 0.01)))))
+    ;;
+    ;; A learning rate is a view, so a schedule is a param the host writes
+    ;; each step. For each param p with gradient g, at step t from 1:
+    ;;
+    ;;   m := b1 m + (1 - b1) g            v := b2 v + (1 - b2) g^2
+    ;;   p := p - rate (m / (1 - b1^t)) / (sqrt(v / (1 - b2^t)) + epsilon)
+
+    ;; ---- Settings ----
+
+    (record Adam
+      ((beta1 F64)
+       (beta2 F64)
+       (epsilon F64)))
+
+    (define (adam (beta1 F64) (beta2 F64) (epsilon F64)) (→ Adam)
+      (new Adam (beta1 beta1) (beta2 beta2) (epsilon epsilon)))
+
+    ;; A param trained with its gradient at its rate.
+    (record Trained
+      ((param View)
+       (grad View)
+       (rate View)))
+
+    ;; ---- Updates ----
+
+    ;; The names of a param's first and second moments under `prefix`.
+    (define (moment-names (prefix String) (param View)) (→ (Pair String String))
+      (let ((name (param-name param)))
+        (Pair (string-append prefix "/m/" name) (string-append prefix "/v/" name))))
+
+    (define (param-name (view View)) (→ String)
+      (match (● view node kind)
+        ((Param name) name)
+        (_ (panic "adam: a trained view must be a param"))))
+
+    ;; The step count's update, then each param's and its moments'.
+    (define (adam-updates (prefix String) (settings Adam) (trained (List Trained)))
+      (→ (List (Pair View View)))
+      (let* ((step (param (string-append prefix "/step") (Nil) (Float)))
+             (t (+ step (scalar 1.0))))
+        (Cons (Pair step t)
+              (concatenate
+               (map (lambda (each) (param-updates prefix settings t each)) trained)))))
+
+    (define (param-updates (prefix String) (settings Adam) (t View) (each Trained))
+      (→ (List (Pair View View)))
+      (unless (equal-lists? (shape-of (● each grad)) (shape-of (● each param)))
+        (panic "adam: the gradient must have its parameter's shape"))
+      (let* ((p (● each param))
+             (g (● each grad))
+             (names (moment-names prefix p))
+             (m (param (● names first) (shape-of p) (Float)))
+             (v (param (● names second) (shape-of p) (Float)))
+             (b1 (● settings beta1))
+             (b2 (● settings beta2))
+             (m2 (+ (* (scalar b1) m) (* (scalar (- 1.0 b1)) g)))
+             (v2 (+ (* (scalar b2) v) (* (scalar (- 1.0 b2)) (square g))))
+             (step (/ (* (broadcast-to (● each rate) (shape-of p)) (corrected m2 b1 t))
+                      (+ (sqrt (corrected v2 b2 t)) (scalar (● settings epsilon))))))
+        (list (Pair m m2)
+              (Pair v v2)
+              (Pair p (- p step)))))
+
+
+    ;; A moment over its bias correction, m / (1 - beta^t), as one map of
+    ;; the moment and the step. As three maps, the correction a map of its
+    ;; own, a kernel taking the quotient in would bind the correction as one
+    ;; buffer more before taking it in too; at its eight, fusing declines
+    ;; that, and the harmonics' updates split into two kernels each, which
+    ;; computed their gradient twice: 1.6 ms of a step on an RTX 5090 at
+    ;; 4,194,304 gaussians. In one map the step is bound already.
+    (define (corrected (moment View) (beta F64) (t View)) (→ View)
+      (mapped (Apply (Div)
+                     (list (Load 0 (Float) (Nil))
+                           (Apply (Sub)
+                                  (list (Literal 1.0 (Float))
+                                        (Apply (Pow)
+                                               (list (Literal beta (Float)) (Load 1 (Float) (Nil)))
+                                               (Float)
+                                               (Nil)))
+                                  (Float)
+                                  (Nil)))
+                     (Float)
+                     (Nil))
+              (list moment (broadcast-to t (shape-of moment)))
+              (shape-of moment)))
+
+    ;; ---- Evaluation on the CPU ----
+
+    ;; Evaluating a tensor graph on the CPU: the executable specification of
+    ;; each kind of node, which the GPU's kernels are tested against and which
+    ;; checks gradients by finite differences without a device. Every port is
+    ;; an array of F64, row-major; an F32 result is rounded to single
+    ;; precision and a U32 or I32 one wrapped to 32 bits, as the GPU computes
+    ;; them. A custom node has no CPU form, so a graph with one is not
+    ;; evaluated here.
+    ;;
+    ;;   (evaluate (list loss) inputs)   ; inputs: each param's array, by name
+
+    ;; ---- Evaluating ----
+
+    ;; Each root's elements, in order, given each param's by name.
+
+    (define (evaluate (roots (List View)) (inputs (Table (Array F64)))) (→ (List (Array F64)))
+      (let ((ports (fold-left (lambda (ports n) (evaluated n ports inputs))
+                              (empty-table)
+                              (toposort roots))))
+        (map (lambda (root)
+               (array-generate (element-count root)
+                               (lambda (i) (element ports root (unflatten i (shape-of root))))))
+             roots)))
+
+    ;; The ports with this node's added, each by node key and port.
+
+    (define (evaluated (n Node) (ports (Table (Array F64))) (inputs (Table (Array F64))))
+      (→ (Table (Array F64)))
+      (fold-left (lambda (ports pair)
+                   (table-set ports (port-key n (● (● pair first) name)) (● pair second)))
+                 ports
+                 (zip (● n ports) (computed n ports inputs))))
+
+    ;; Element `index` of a view, read through its accessor.
+    (define (element (ports (Table (Array F64))) (view View) (index (List I64))) (→ F64)
+      (match (table-ref ports (port-key (● view node) (● view port)))
+        ((Some values)
+         (array-ref values
+                    (fold-left +
+                               (● view accessor offset)
+                               (map (lambda (pair) (* (● pair first) (● pair second)))
+                                    (zip index (● view accessor pitch))))))
+        ((None) (panic "eval: a port read before its node"))))
+
+    ;; Flat index i as an index into `shape`, row-major.
+    (define (unflatten (i I64) (shape (List I64))) (→ (List I64))
+      (map (lambda (pair) (remainder (quotient i (● pair second)) (● pair first)))
+           (zip shape (contiguous-pitch shape))))
+
+    (define (dense-of (n Node) (port String) (f (Fn (List I64) → F64))) (→ (Array F64))
+      (let ((shape (● (port-of n port) shape)))
+        (array-generate (product shape) (lambda (i) (f (unflatten i shape))))))
+
+    ;; ---- Kinds ----
+
+    ;; Each port's values, in the node's port order.
+
+    (define (computed (n Node) (ports (Table (Array F64))) (inputs (Table (Array F64))))
+      (→ (List (Array F64)))
+      (let ((arg (lambda (k) (list-ref (● n args) k)))
+            (out (● (car-of (● n ports)) etype)))
+        (match (● n kind)
+          ((Param name) (list (input-of inputs name (car-of (● n ports)))))
+          ((Constant _ data) (list (bytes->values data out)))
+          ((Fill value) (list (dense-of n default-port (lambda (_) (rounded out value)))))
+          ((Map bodies)
+           (map-indexed (lambda (k body)
+                          (dense-of n
+                                    (map-port-name k)
+                                    (lambda (index) (mapped-at body ports (● n args) index))))
+                        bodies))
+          ((Reduce op span body)
+           (list (dense-of n
+                           default-port
+                           (lambda (index) (reduced-at ports op span body (● n args) index)))))
+          ((Place accessor)
+           (list (placed ports (arg 0) accessor (product (● (car-of (● n ports)) shape)))))
+          ((Gather)
+           (list (dense-of n default-port
+                           (lambda (index)
+                             (element ports (arg 0)
+                                      (Cons (f64->i64 (element ports (arg 1) (list (car-of index))))
+                                            (cdr-of index)))))))
+          ((Scatter-Add _)
+           (list
+            (dense-of n
+                      default-port
+                      (lambda (index) (scattered-value ports (arg 0) (arg 1) index)))))
+          ((Concat axis)
+           (list
+            (dense-of n default-port (lambda (index) (joined-value ports (● n args) axis index)))))
+          ((Sort bits) (sorted ports (arg 0) (arg 1) (sort-count ports n) bits))
+          ((Prefix-Sum) (list (scanned ports (arg 0))))
+          ((Compact) (compacted ports (arg 0)))
+          ((Matrix-Product half)
+           (list (dense-of n
+                           default-port
+                           (lambda (index) (product-at ports (arg 0) (arg 1) half index)))))
+          ((Custom-Kind c)
+           (panic (string-append "eval: custom node " (● c name) " has no CPU form"))))))
+
+    (define (input-of (inputs (Table (Array F64))) (name String) (port Port)) (→ (Array F64))
+      (match (table-ref inputs name)
+        ((Some values)
+         (unless (= (array-length values) (product (● port shape)))
+           (panic (string-append "eval: wrong number of elements for param " name)))
+         (array-map (lambda (x) (rounded (● port etype) x)) values))
+        ((None) (panic (string-append "eval: no input for param " name)))))
+
+    (define (car-of (items (List T))) (→ T) (∀ (T))
+      (match items
+        ((Cons item _) item)
+        ((Nil) (panic "eval: empty list"))))
+
+    (define (cdr-of (items (List T))) (→ (List T)) (∀ (T))
+      (match items
+        ((Cons _ rest) rest)
+        ((Nil) (Nil))))
+
+    ;; A reduction's body at each element of the span that follows
+    ;; `index`, combined.
+    (define (reduced-at (ports (Table (Array F64)))
+                        (op Reduction)
+                        (span (List I64))
+                        (body Expr)
+                        (args (List View))
+                        (index (List I64)))
+      (→ F64)
+      (let ((values (map (lambda (j)
+                           (car-of (body-at body ports args (append index (unflatten j span)))))
+                         (iota (product span)))))
+        (folded op (expr-etype body) values)))
+
+    ;; Row `index[0]` gathers every source row whose index names it.
+    (define (scattered-value (ports (Table (Array F64)))
+                             (source View)
+                             (indices View)
+                             (index (List I64)))
+      (→ F64)
+      (fold-left (lambda (sum i)
+                   (if (= (f64->i64 (element ports indices (list i))) (car-of index))
+                       (rounded (etype-of source)
+                                (+ sum (element ports source (Cons i (cdr-of index)))))
+                       sum))
+                 0.0
+                 (iota (car-of (shape-of source)))))
+
+    ;; The argument whose span of `axis` holds the index, at the index
+    ;; within its span.
+    (define (joined-value (ports (Table (Array F64)))
+                          (args (List View))
+                          (axis I64)
+                          (index (List I64)))
+      (→ F64)
+      (let ((at (list-ref index axis)))
+        (match args
+          ((Cons a rest)
+           (let ((size (list-ref (shape-of a) axis)))
+             (if (< at size)
+                 (element ports a index)
+                 (joined-value ports
+                               rest
+                               axis
+                               (map-indexed (lambda (k i) (if (= k axis) (- i size) i)) index)))))
+          ((Nil) (panic "eval: an index past a concat")))))
+
+    ;; The first `count` pairs in order of their keys' low bits, equal keys
+    ;; in their order, and the rest as they are.
+    (define (sorted (ports (Table (Array F64))) (keys View) (values View) (count I64) (bits I64))
+      (→ (List (Array F64)))
+      (let* ((low (lambda (key)
+                    (if (= bits 32) key (i64->f64 (remainder (f64->i64 key) (expt-i 2 bits))))))
+             (pair-at (lambda (i)
+                        (Pair (element ports keys (unflatten i (shape-of keys)))
+                              (element ports values (unflatten i (shape-of values))))))
+             (all (iota (element-count keys)))
+             (pairs (append (list-sort (lambda (a b) (< (low (● a first)) (low (● b first))))
+                                       (map pair-at (take all count)))
+                            (map pair-at (list-tail all count)))))
+        (list (list->array (map (lambda (pair) (● pair first)) pairs))
+              (list->array (map (lambda (pair) (● pair second)) pairs)))))
+
+    ;; How many pairs a sort sorts: as many as its count, at most all.
+    (define (sort-count (ports (Table (Array F64))) (n Node)) (→ I64)
+      (let ((all (element-count (list-ref (● n args) 0))))
+        (match (list-tail (● n args) 2)
+          ((Cons count _)
+           (min all (f64->i64 (element ports count (map (lambda (_) 0) (shape-of count))))))
+          ((Nil) all))))
+
+    ;; Zeros, with each element of `g` at its address under `accessor`.
+    (define (placed (ports (Table (Array F64))) (g View) (accessor Accessor) (count I64))
+      (→ (Array F64))
+      (let ((out (make-array count 0.0)))
+        (for-each (lambda (i)
+                    (let ((index (unflatten i (shape-of g))))
+                      (array-set! out
+                                  (fold-left + (● accessor offset)
+                                             (map
+                                              (lambda (pair)
+                                                (* (● pair first)
+                                                   (● pair second)))
+                                              (zip index
+                                                   (● accessor pitch))))
+                                  (element ports g index))))
+                  (iota (element-count g)))
+        out))
+
+    (define (expt-i (base I64) (power I64)) (→ I64)
+      (if (= power 0) 1 (* base (expt-i base (- power 1)))))
+
+    (define (scanned (ports (Table (Array F64))) (a View)) (→ (Array F64))
+      (list->array (reverse (● (fold-left (lambda (state i)
+                                            (Pair (Cons (● state second) (● state first))
+                                                  (rounded (Unsigned)
+                                                           (+ (● state second)
+                                                              (element ports
+                                                                a
+                                                                (unflatten i (shape-of a)))))))
+                                          (Pair (Nil) 0.0)
+                                          (iota (element-count a)))
+                               first))))
+
+    ;; The rows whose flag is not 0: their indices, then 0; 1 below their
+    ;; count and 0 from it; and the count.
+    (define (compacted (ports (Table (Array F64))) (flags View)) (→ (List (Array F64)))
+      (let* ((rows (element-count flags))
+             (kept (list->array (filter (lambda (i) (not (= (element ports flags (list i)) 0.0)))
+                                        (iota rows))))
+             (count (array-length kept)))
+        (list (array-generate rows
+                              (lambda (i) (if (< i count) (i64->f64 (array-ref kept i)) 0.0)))
+              (array-generate rows (lambda (i) (if (< i count) 1.0 0.0)))
+              (list->array (list (i64->f64 count))))))
+
+    ;; ---- Elements ----
+
+    ;; Element `index` of a map's port: its body's tile at the port's
+    ;; leading axes, at its place in the tile.
+    (define (mapped-at (body Expr)
+                       (ports (Table (Array F64)))
+                       (args (List View))
+                       (index (List I64)))
+      (→ F64)
+      (let* ((tile (expr-tile body)) (lead (- (length index) (length tile))))
+        (list-ref (body-at body ports args (take index lead))
+                  (fold-left + 0
+                             (map (lambda (pair) (* (● pair first) (● pair second)))
+                                  (zip (list-drop index lead) (contiguous-pitch tile)))))))
+
+    ;; A body's tile at one index of its leading axes, row-major: each
+    ;; load its argument's elements there, and each operation's values
+    ;; rounded to its type, as the GPU rounds each.
+    (define (body-at (e Expr) (ports (Table (Array F64))) (args (List View)) (index (List I64)))
+      (→ (List F64))
+      (match e
+        ((Load k _ tile)
+         (map (lambda (t) (element ports (list-ref args k) (append index t))) (tile-indices tile)))
+        ((Literal value etype) (list (rounded etype value)))
+        ((Apply op operands etype tile)
+         (tiled op operands etype tile (map (lambda (o) (body-at o ports args index)) operands)))))
+
+    ;; An operation's tile from its operands': a tile's own operations
+    ;; rearrange or combine their operands' elements; any other applies to
+    ;; each element, a value standing for every element.
+    (define (tiled (op Op)
+                   (operands (List Expr))
+                   (to Etype)
+                   (tile (List I64))
+                   (values (List (List F64))))
+      (→ (List F64))
+      (let ((from (expr-etype (car-of operands)))
+            (at (lambda (xs j) (if (null? (cdr-of xs)) (car-of xs) (list-ref xs j)))))
+        (match op
+          ((Pack) (concatenate values))
+          ((Pick indices) (map (lambda (j) (list-ref (car-of values) j)) indices))
+          ((Halves)
+           (concatenate (map (lambda (value)
+                               (let ((word (f64->i64 value)))
+                                 (list (half-value (i64-and word 65535))
+                                       (half-value
+                                        (i64-and (i64-shift-right/logical word 16) 65535)))))
+                             (car-of values))))
+          ((Product)
+           (multiplied-value to
+                             (car-of values)
+                             (list-ref values 1)
+                             (expr-tile (list-ref operands 1))))
+          ((Fold combining) (list (folded combining to (car-of values))))
+          (_ (map (lambda (j) (operated op from to (map (lambda (xs) (at xs j)) values)))
+                  (iota (product tile)))))))
+
+    ;; Each element of a's tile, (m, k) or a row of k, by b's, (k, c): its
+    ;; products summed in order, each product and sum rounded, as a kernel
+    ;; computes them.
+    (define (multiplied-value (etype Etype) (a (List F64)) (b (List F64)) (tb (List I64)))
+      (→ (List F64))
+      (let ((k (list-ref tb 0)) (c (list-ref tb 1)))
+        (map (lambda (at)
+               (folded (Sum)
+                       etype
+                       (map (lambda (j)
+                              (rounded etype
+                                       (* (list-ref a (+ (* (quotient at c) k) j))
+                                          (list-ref b (+ (* j c) (remainder at c))))))
+                            (iota k))))
+             (iota (* (quotient (length a) k) c)))))
+
+    ;; Values combined in order, each step rounded.
+    (define (folded (op Reduction) (etype Etype) (xs (List F64))) (→ F64)
+      (fold-left (lambda (acc x)
+                   (rounded etype
+                            (match op
+                              ((Sum) (+ acc x))
+                              ((Largest) (max acc x))
+                              ((Smallest) (min acc x)))))
+                 (car-of xs)
+                 (cdr-of xs)))
+
+    ;; An operation on its operands' values, of type `from`, answering
+    ;; type `to`.
+
+    (define (operated (op Op) (from Etype) (to Etype) (xs (List F64))) (→ F64)
+      (let ((a (car-of xs))
+            (b (if (null? (cdr-of xs)) 0.0 (car-of (cdr-of xs))))
+            (float (float? from)))
+        (rounded to
+                 (match op
+                   ((Neg) (negate a))
+                   ((Exp) (math:exp a))
+                   ((Sigmoid)
+                    (let ((z (math:exp (negate (abs a)))))
+                      (/ (if (< a 0.0) z 1.0) (+ 1.0 z))))
+                   ((Log) (math:log a))
+                   ((Sqrt) (sqrt a))
+                   ((Sin) (math:sin a))
+                   ((Cos) (math:cos a))
+                   ((Abs) (abs a))
+                   ((Floor) (floor a))
+                   ((Round) (round a))
+                   ((Half-Round) (half-rounded a))
+                   ((Sign) (cond ((> a 0.0) 1.0) ((< a 0.0) -1.0) (else 0.0)))
+                   ((Add) (+ a b))
+                   ((Sub) (- a b))
+                   ((Mul) (* a b))
+                   ((Div) (divided float a b))
+                   ((Pow) (expt a b))
+                   ((Max) (max a b))
+                   ((Min) (min a b))
+                   ((Less) (truth (< a b)))
+                   ((Less-Equal) (truth (<= a b)))
+                   ((Greater) (truth (> a b)))
+                   ((Greater-Equal) (truth (>= a b)))
+                   ((Equal) (truth (= a b)))
+                   ((Not-Equal) (truth (not (= a b))))
+                   ((Bit-And) (i64->f64 (i64-and (f64->i64 a) (f64->i64 b))))
+                   ((Bit-Or) (i64->f64 (i64-or (f64->i64 a) (f64->i64 b))))
+                   ((Bit-Xor) (i64->f64 (i64-xor (f64->i64 a) (f64->i64 b))))
+                   ((Shift-Left) (i64->f64 (i64-shift-left (f64->i64 a) (shift-amount b))))
+                   ((Shift-Right) (i64->f64 (i64-shift-right (f64->i64 a) (shift-amount b))))
+                   ((Select) (if (= a 0.0) (list-ref xs 2) b))
+                   ((Convert _) (converted from to a))
+                   ((Bitcast _) (bitcast-value from to a))
+                   (_ (panic "eval: a tile's own operation applied to each element"))))))
+
+    (define (truth (value Bool)) (→ F64) (if value 1.0 0.0))
+
+    ;; A shift's amount as WGSL takes it: its low five bits.
+    (define (shift-amount (b F64)) (→ I64) (i64-and (f64->i64 b) 31))
+
+    ;; A quotient as WGSL's: an integer one rounds toward zero, and by zero
+    ;; answers the dividend.
+    (define (divided (float Bool) (a F64) (b F64)) (→ F64)
+      (cond (float (/ a b))
+            ((= b 0.0) a)
+            (else (i64->f64 (quotient (f64->i64 a) (f64->i64 b))))))
+
+    ;; A conversion as WGSL's: a float to an integer rounds toward zero and
+    ;; saturates at the type's bounds that a float holds, NaN at 0; an
+    ;; integer to another wraps (`rounded`).
+    (define (converted (from Etype) (to Etype) (a F64)) (→ F64)
+      (cond ((float? to) a)
+            ((not (float? from)) a)
+            ((not (= a a)) 0.0)
+            (else (match to
+                    ((Unsigned) (max 0.0 (min 4294967040.0 (truncate a))))
+                    (_ (max -2147483648.0 (min 2147483520.0 (truncate a))))))))
+
+    (define (float? (etype Etype)) (→ Bool)
+      (match etype
+        ((Float) #t)
+        (_ #f)))
+
+    ;; A value as its type holds it: single precision, or wrapped to 32
+    ;; bits.
+    ;; Element (..., i, j) of a's matrix product by b: the sum over k of
+    ;; a's (..., i, k) times b's (..., k, j), each rounded to binary16
+    ;; first when `half`, summed exactly and rounded to a float once.
+    (define (product-at (ports (Table (Array F64)))
+                        (a View)
+                        (b View)
+                        (half Bool)
+                        (index (List I64)))
+      (→ F64)
+      (let* ((n (length index))
+             (lead (take index (- n 2)))
+             (i (list-ref index (- n 2)))
+             (j (list-ref index (- n 1)))
+             (operand (lambda (x) (if half (half-rounded x) x)))
+             (k (list-ref (shape-of a) (- n 1))))
+        (rounded (Float)
+                 (fold-left (lambda (total kk)
+                              (+ total
+                                 (* (operand (element ports a (append lead (list i kk))))
+                                    (operand (element ports b (append lead (list kk j)))))))
+                            0.0
+                            (iota k)))))
+
+    ;; A float rounded to the nearest binary16, as `Half-Round` does,
+    ;; saturating at 65504.
+    (define (half-rounded (x F64)) (→ F64)
+      (half-value (half-bits (f64->f32 (max -65504.0 (min 65504.0 x))))))
+
+    (define (rounded (etype Etype) (value F64)) (→ F64)
+      (match etype
+        ((Float) (f32->f64 (f64->f32 value)))
+        ((Unsigned) (i64->f64 (modulo (f64->i64 value) 4294967296)))
+        ((Signed) (i64->f64 (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648)))))
+
+    ;; The same 32 bits read as another type.
+    (define (bitcast-value (from Etype) (to Etype) (value F64)) (→ F64)
+      (let ((bits (match from
+                    ((Float) (i32->i64 (f32->bits (f64->f32 value))))
+                    (_ (f64->i64 value)))))
+        (match to
+          ((Float)
+           (f32->f64 (bits->f32 (i64->i32 (- (modulo (+ bits 2147483648) 4294967296) 2147483648)))))
+          (_ (rounded to (i64->f64 bits))))))
+
+    ;; ---- Bytes ----
+
+    ;; 32-bit little-endian words, as a buffer holds them.
+
+    (define (bytes->values (data Bytes) (etype Etype)) (→ (Array F64))
+      (array-generate (quotient (array-length data) 4)
+                      (lambda (i)
+                        (let ((word (fold-left (lambda (word k)
+                                                 (+ (* word 256)
+                                                    (i32->i64
+                                                     (u8->i32 (array-ref data (+ (* 4 i) k))))))
+                                               0
+                                               (list 3 2 1 0))))
+                          (bitcast-value (Unsigned) etype (i64->f64 word))))))
+
+    (define (values->bytes (values (Array F64)) (etype Etype)) (→ Bytes)
+      (array-generate (* 4 (array-length values))
+                      (lambda (b)
+                        (let ((word (f64->i64 (bitcast-value etype
+                                                             (Unsigned)
+                                                             (array-ref values (quotient b 4))))))
+                          (i32->u8 (i64->i32 (remainder (quotient word (expt-i 256 (remainder b 4)))
+                                                        256)))))))
 
     ))

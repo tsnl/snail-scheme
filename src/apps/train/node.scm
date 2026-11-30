@@ -18,11 +18,12 @@
        Arguments
        Fs
        command-line
-       write-bytes
        write-line
        Standard-Output
        Io-Error
-       Host-Clock)
+       Host-Clock
+       expect-file
+       write-binary-file)
  (only (snail shell resource) Host-Resources)
  (only (snail shell gpu) host-gpu request-device)
  (only (snail shell graphics splat) write-ply)
@@ -43,7 +44,7 @@
            (dataset (linked-dataset resources files photographs))
            (cloud (setting address "cloud")))
       (match cloud
-        ((Some path) (write-bytes fs path (make-array 0 (i32->u8 0))))
+        ((Some path) (expect-file (write-binary-file fs path (make-array 0 (i32->u8 0))) path))
         ((None) (unit)))
       (let ((trained (train (new Photographs
                               (photograph (lambda (image) (dataset-photograph gpu dataset image))))
@@ -55,6 +56,6 @@
                             shown-nowhere)))
         (match cloud
           ((Some path)
-           (write-bytes fs path (write-ply (trained-cloud gpu trained)))
+           (expect-file (write-binary-file fs path (write-ply (trained-cloud gpu trained))) path)
            (write-line out (string-append "kept the cloud in " path)))
           ((None) (Ok (unit))))))))

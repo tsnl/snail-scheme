@@ -5,8 +5,8 @@
 nodes, rewrites it symbolically for gradients and optimizer steps, and
 lowers it explicitly to plain WebGPU objects the caller owns, which run as
 often as a training loop likes, on the page or on Node ([WebGPU on
-Node](plan.md#webgpu-on-node)). Its six libraries, from `(snail shell
-tensor)` to `(snail shell tensor eval)`, are listed with their entry points
+Node](plan.md#webgpu-on-node)). Its two libraries, `(snail shell
+tensor)` and `(snail shell tensor lower)`, are listed with their entry points
 in the [library reference](../libraries/tensors.md); this chapter explains
 how they work, and how 3D Gaussian Splatting trains on them.
 

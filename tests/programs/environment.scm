@@ -25,11 +25,17 @@
                                                        "absolute"
                                                        "relative"))))
                         (ignore (make-directories fs "build/tests"))
-                        (write-file fs "build/tests/environment-probe.txt" "resolved")
+                        (expect-file (write-text-file fs
+                                                      "build/tests/environment-probe.txt"
+                                                      "resolved"
+                                                      (Create-Or-Replace))
+                                     "build/tests/environment-probe.txt")
                         (result-let* ((_ (write-line out
-                                                     (read-file fs
-                                                                (string-append directory
-                                                                               "/build/tests/environment-probe.txt")))))
+                                                     (let ((file (string-append directory
+                                                                                "/build/tests/environment-probe.txt")))
+                                                       (expect-file
+                                                        (read-text-file fs file any-length)
+                                                        file)))))
                           (ignore (remove-file fs "build/tests/environment-probe.txt"))
                           (Ok (unit))))) ((None) (write-line out "no working directory")))))
     (Ok (unit))))

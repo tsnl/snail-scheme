@@ -19,10 +19,9 @@
    (snail core table)
    (snail shell compiler read)
    (snail shell compiler core)
-   (only (snail shell compiler specialize)
-         Declarations)
    (only (snail shell compiler prepare)
-         Prepared))
+         Prepared
+         Declarations))
   (begin
 
     ;; ---- Text ----

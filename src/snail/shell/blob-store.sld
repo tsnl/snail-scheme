@@ -13,8 +13,7 @@
   (import
    (snail core base)
    (snail core io)
-   (snail shell compiler blob)
-   (snail shell compiler sha256))
+   (snail shell compiler digest))
   (begin
 
     ;; ---- Publishing ----
@@ -74,7 +73,8 @@
     ;; ---- Files and in-memory bytes ----
 
     (define (stage! (fs Fs) (scratch String) (offset I64) (bytes Bytes)) (→ Unit)
-      (write-bytes fs (string-append scratch "/" (repr offset)) bytes))
+      (let ((file (string-append scratch "/" (repr offset))))
+        (expect-file (write-binary-file fs file bytes) file)))
 
     ;; Offsets identify each staged piece even before its full digest is known.
     (define (ingest-file! (fs Fs) (root String) (scratch String) (path String)
@@ -139,7 +139,9 @@
           (let ((parts (blob-parts digest size)))
             (if (every? (lambda (p) (stored-part? fs root p)) parts)
                 (let ((bytes (array-concatenate
-                              (map (lambda (p) (read-bytes fs (string-append root "/" (● p path))))
+                              (map (lambda (p)
+                                     (let ((file (string-append root "/" (● p path))))
+                                       (expect-file (read-binary-file fs file any-length) file)))
                                    parts))))
                   (if (= digest (bytes->hex (sha256 bytes))) (Some bytes) (None)))
                 (None)))))))

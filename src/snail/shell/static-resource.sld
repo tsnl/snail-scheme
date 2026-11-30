@@ -11,7 +11,7 @@
           acquire-files)
   (import
    (snail core base)
-   (only (snail shell compiler blob) blob-digest?)
+   (only (snail shell compiler digest) blob-digest?)
    (snail core table)
    (snail shell fetch)
    (snail shell json))

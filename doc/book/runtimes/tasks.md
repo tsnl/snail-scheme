@@ -158,8 +158,9 @@ The scheduler does not preempt a CPU loop.
 ## Whole files a task waits for
 
 `(snail core io)`'s `read-binary-file` reads an entire file up to a byte
-limit and answers each failure as an `Io-Error`: `ENOENT`, `EACCES`,
-`EFBIG` for a file past the limit, `EINVAL` for a negative limit. It
+limit and answers each failure as a `File-Error`: `Not-Found`,
+`Permission-Denied`, `Too-Long` for a file past the limit, `Other-Error`
+for a negative limit. It
 suspends the calling task while the host reads, so other tasks run. A
 task that has other work meanwhile dispatches the read and receives its
 result through a [mailbox](#mailboxes):

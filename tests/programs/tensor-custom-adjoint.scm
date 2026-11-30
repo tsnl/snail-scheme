@@ -1,8 +1,7 @@
 ;; A custom adjoint that omits an argument must fail before zip drops it.
 (import
  (snail core base)
- (snail shell tensor)
- (snail shell tensor grad))
+ (snail shell tensor))
 
 (define (main) (→ Unit)
   (let* ((x (param "x" (Nil) (Float)))

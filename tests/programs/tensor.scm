@@ -12,9 +12,8 @@
          (log tensor-log)
          (sin tensor-sin)
          (cos tensor-cos))
- (snail shell tensor eval)
- (snail shell tensor grad)
- (snail shell tensor fuse))
+ (snail shell tensor)
+ (snail shell tensor lower))
 
 ;; ---- Printing ----
 

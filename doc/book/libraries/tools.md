@@ -21,16 +21,16 @@ Its passes and supporting modules, each `(snail shell compiler NAME)`:
 | Module | Does |
 | --- | --- |
 | `read` | Text to located syntax, by recursive descent; its lexical rules are exported for highlighting; how any pass stops a compile with a diagnostic |
-| `library` | Where a library's file is, and what it declares before it is expanded: a `define-library`, or a `generate-library`'s producer |
-| `inputs` | The requests a compile makes for what it was not given, such as a producer's output |
+| `inputs` | Where a library's file is, and what it declares before it is expanded: a `define-library`, or a `generate-library`'s producer; and the requests a compile makes for what it was not given, such as a producer's output |
 | `expand` | Located syntax to the core program: libraries loaded, every identifier resolved, macros run, entities recorded |
 | `core` | The core language every pass after expansion shares: types, expressions and the program's tables |
 | `check` | Hindley-Milner checking with typeclass evidence, each expression rebuilt with its type |
-| `specialize` | Each definition reached copied once for each set of types it is used at |
-| `prepare` | Fixed declarations and normalized items, with what each call may suspend to |
+| `prepare` | Each definition reached copied once for each set of types it is used at; then fixed declarations and normalized items, with each call a suspension may return through marked |
 | `wasm` | Prepared code to WasmGC: representations, closures, tail calls and the frames a suspension saves |
-| `driver` | One invocation, shared by stage 0's entry and the command line's `compile` |
-| `sha256` | The digest linked files are named by ([text and data](data.md#snail-shell-compiler-sha256)) |
+| `digest` | The digest linked files are named by, and the layout of the objects it names ([text and data](data.md#snail-shell-compiler-digest)) |
+
+`(snail shell compiler)` itself runs them in order, and holds the one
+invocation stage 0's entry and the command line's `compile` share.
 
 The [compiler tour](../snail-scheme/compilers.md#the-passes) follows a
 program through them.

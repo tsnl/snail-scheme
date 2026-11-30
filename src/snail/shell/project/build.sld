@@ -53,20 +53,27 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail shell compiler read) Loc Syntax Form Ident Atom D-String compile-error read-text)
-   (snail shell json)
-   (snail core table)
-   (snail shell compiler)
    (only (snail shell compiler read)
+         Loc
+         Syntax
+         Form
+         Ident
+         Atom
+         D-String
+         compile-error
+         read-text
          compiling
          Failed
          Requested
          Generate-Input
          Diagnostics
          diagnostics->string)
+   (snail shell json)
+   (snail core table)
+   (snail shell compiler)
    (only (snail shell compiler expand) digested-file)
    (only (snail shell blob-store) store-file! blob-parts)
-   (only (snail shell compiler blob) blob-part-size blob-parts-prefix)
+   (only (snail shell compiler digest) blob-part-size blob-parts-prefix)
    (snail shell compiler inputs)
    (only (snail shell compiler check) Typed)
    (snail shell process)
@@ -136,11 +143,11 @@
 
     (define (read-base (fs Fs) (root String) (path String)) (→ (Option String))
       (match (read-text-file fs path 1048576)
-        ((Err (Read-Failed (Not-Found)))
+        ((Err (Not-Found))
          (match (source-directory fs root)
            ((Some _) (None))
            ((None) (compile-error (file-loc path) "base workspace needs a manifest or src/"))))
-        ((Err error) (compile-error (file-loc path) (text-error-message error)))
+        ((Err error) (compile-error (file-loc path) (file-error-message error)))
         ((Ok text)
          (match (read-text text path)
            ((Cons (Form (Cons (Ident "workspace" _ _) clauses) loc) (Nil))
@@ -620,7 +627,13 @@
                 workspace
                 (lambda (working)
                   (let ((entry (string-append working "/check.scm")))
-                    (write-file fs entry (string-append "(import (" (string-join name " ") "))\n"))
+                    (expect-file (write-text-file fs
+                                                  entry
+                                                  (string-append "(import ("
+                                                                 (string-join name " ")
+                                                                 "))\n")
+                                                  (Create-Or-Replace))
+                                 entry)
                     (new Target
                       (name "check")
                       (browser? #f)
@@ -823,10 +836,16 @@
              (dir (string-append root "/snail/shell"))
              (directories (Cons root (● builder directories))))
         (expect-done (make-directories fs dir) dir)
-        (write-file fs (string-append dir "/build-mode.sld")
-                    (string-append "(define-library (snail shell build-mode) (export debug-build?) "
-                                   "(import (snail core base)) (begin (define debug-build? (→ Bool) "
-                                   (match (● builder mode) ((Debug) "#t") ((Release) "#f")) ")))"))
+        (let ((file (string-append dir "/build-mode.sld")))
+          (expect-file (write-text-file fs
+                                        file
+                                        (string-append
+                                         "(define-library (snail shell build-mode) (export debug-build?) "
+                                         "(import (snail core base)) (begin (define debug-build? (→ Bool) "
+                                         (match (● builder mode) ((Debug) "#t") ((Release) "#f"))
+                                         ")))")
+                                        (Create-Or-Replace))
+                       file))
         (producing processes fs builder working directories
                    (lambda ()
                      (source->checked fs directories
@@ -849,10 +868,14 @@
       (let* ((program (compiled (lambda () (checked->wat checked))))
              (output (string-append directory "/" (program-name (● target name)))))
         (match (● builder mode)
-          ((Debug) (write-bytes fs output (linked-program processes fs builder program)))
+          ((Debug)
+           (expect-file (write-binary-file fs output (linked-program processes fs builder program))
+                        output))
           ((Release)
            (let ((linked (string-append working "/linked.wasm")))
-             (write-bytes fs linked (linked-program processes fs builder program))
+             (expect-file
+              (write-binary-file fs linked (linked-program processes fs builder program))
+              linked)
              (optimize processes linked output))))
         (place-links fs builder directory
                      (append (● program links) (publish-resources fs builder target directory)))
@@ -929,7 +952,8 @@
                                                                    forms))
                                                (Some (list "snail" "target" "node"))
                                                (known-digests fs builder))))))
-        (write-bytes fs output (linked-program processes fs builder program))
+        (expect-file (write-binary-file fs output (linked-program processes fs builder program))
+                     output)
         (● program links)))
 
     ;; The whole program fused with its runtime into one module.
@@ -937,7 +961,8 @@
     (define (linked-program (processes P) (fs Fs) (builder Builder) (program Whole-Program))
       (→ Bytes) (∀ (P)) (⊨ (Processes P))
       (match (link (● program text)
-                   (read-bytes fs (program-runtime processes builder (● program libraries))))
+                   (let ((file (program-runtime processes builder (● program libraries))))
+                     (expect-file (read-binary-file fs file any-length) file)))
         ((Ok bytes) bytes)
         ((Err message) (fail-build (string-append "cannot link program: " message)))))
 
@@ -1022,9 +1047,10 @@
            (let* ((known (by-path (empty-table) (known-digests fs builder)))
                   (files (catalog-files fs known root))
                   (members (map (lambda (file) (catalog-member root file)) files)))
-             (write-file fs
-                         (string-append output "/resources.json")
-                         (json->string (Json-Object members)))
+             (let ((file (string-append output "/resources.json")))
+               (expect-file
+                (write-text-file fs file (json->string (Json-Object members)) (Create-Or-Replace))
+                file))
              files))
           (_ (fail-build (string-append "resource catalog must be a directory: " root))))))
 
@@ -1117,7 +1143,9 @@
         (unless (null? fresh)
           (let ((path (digests-path builder))
                 (writing (string-append (digests-path builder) ".writing." token)))
-            (write-file fs writing (digests-text (by-path table fresh)))
+            (expect-file
+             (write-text-file fs writing (digests-text (by-path table fresh)) (Create-Or-Replace))
+             writing)
             (expect-done (rename-file fs writing path) (string-append "cannot write " path))))))
 
     (define (by-path (table (Table Linked-File)) (files (List Linked-File))) (→ (Table Linked-File))
@@ -1290,12 +1318,17 @@
                                             (string-append directory
                                                            "/host/native/snail-scheme-gpu.node"))
                             (Nil))))
-          (write-file fs
-                      (string-append directory "/host/browser/blob-format.mjs")
-                      (blob-host-format))
-          (write-file fs (string-append directory "/main.mjs") (node-main name))
-          (write-file fs (string-append directory "/package.json")
-                      (json->string (node-manifest fs root name libraries platform))))))
+          (let ((file (string-append directory "/host/browser/blob-format.mjs")))
+            (expect-file (write-text-file fs file (blob-host-format) (Create-Or-Replace)) file))
+          (let ((file (string-append directory "/main.mjs")))
+            (expect-file (write-text-file fs file (node-main name) (Create-Or-Replace)) file))
+          (let ((file (string-append directory "/package.json")))
+            (expect-file (write-text-file fs
+                                          file
+                                          (json->string
+                                           (node-manifest fs root name libraries platform))
+                                          (Create-Or-Replace))
+                         file)))))
 
     ;; The GPU host's addon, built for this machine in a Cargo target of
     ;; its own, which Cargo then keeps up to date, and copied to
@@ -1439,9 +1472,10 @@
     ;; The standalone source host carries an identical bootstrap copy. Every
     ;; packaged host gets these declarations directly from its compiler.
     (define (blob-host-format) (→ String)
-      (string-append "// Generated by the Snail Scheme builder from (snail shell compiler blob).\n"
-                     "export const blobPartSize = " (repr blob-part-size) ";\n"
-                     "export const blobPartsPrefix = '" blob-parts-prefix "';\n"))
+      (string-append
+       "// Generated by the Snail Scheme builder from (snail shell compiler digest).\n"
+       "export const blobPartSize = " (repr blob-part-size) ";\n"
+       "export const blobPartsPrefix = '" blob-parts-prefix "';\n"))
 
     ;; The browser host's files, then the target's public tree, if it has
     ;; one. The page is the public folder's index.html; none is generated.
@@ -1463,18 +1497,23 @@
     (define (ensure-web-manifest (fs Fs) (name String) (directory String)) (→ Unit)
       (let ((path (string-append directory "/manifest.webmanifest")))
         (unless (file-exists? fs path)
-          (write-file fs path (json->string (web-app-manifest name))))))
+          (expect-file
+           (write-text-file fs path (json->string (web-app-manifest name)) (Create-Or-Replace))
+           path))))
 
     (define (prepare-browser-page (fs Fs) (directory String) (program String)) (→ Unit)
       (let ((path (string-append directory "/index.html")))
         (when (kind-is? fs path (Regular-File))
-          (match (utf8->string (read-bytes fs path))
+          (match (utf8->string (expect-file (read-binary-file fs path any-length) path))
             ((Err _) (unit))
-            ((Ok text) (write-file fs path (with-web-app text program)))))))
+            ((Ok text)
+             (expect-file (write-text-file fs path (with-web-app text program) (Create-Or-Replace))
+                          path))))))
 
     (define (copy-browser-assets (fs Fs) (builder Builder) (target Target) (directory String))
       (→ Unit)
-      (write-file fs (string-append directory "/blob-format.mjs") (blob-host-format))
+      (let ((file (string-append directory "/blob-format.mjs")))
+        (expect-file (write-text-file fs file (blob-host-format) (Create-Or-Replace)) file))
       (for-each (lambda (file)
                   (copy-into fs
                              (string-append (● (● builder tools) root) "/host/browser/" file)
@@ -1556,7 +1595,8 @@
         (let ((directory (fresh-directory fs (string-append beside "/.snail-")
                                           (string-append "-" (base-name name))
                                           (monotonic-nanoseconds clock))))
-          (write-file fs (string-append directory "/.snail-target") name)
+          (let ((file (string-append directory "/.snail-target")))
+            (expect-file (write-text-file fs file name (Create-Or-Replace)) file))
           directory)))
 
     ;; A directory `STEM N SUFFIX` that no other build has made, as mkdtemp
@@ -1586,7 +1626,7 @@
                                             ((None) #t))))
                           ((Err _) #f))
                         (kind-is? fs marker (Regular-File))
-                        (= (read-file fs marker) name))
+                        (= (expect-file (read-text-file fs marker any-length) marker) name))
              (unmanaged output))))
         ((Some _) (unmanaged output))))
 
@@ -1652,7 +1692,9 @@
       (unless (kind-is? fs from (Regular-File))
         (fail-build (string-append failure ": there is no file at " from)))
       (expect-done (make-directories fs (directory-part to)) failure)
-      (write-bytes fs to (read-bytes fs from)))
+      (expect-file
+       (write-binary-file fs to (expect-file (read-binary-file fs from any-length) from))
+       to))
 
     (define (expect-done (result (Result T File-Error)) (failure String))
       (→ Unit)

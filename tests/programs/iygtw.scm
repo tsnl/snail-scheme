@@ -282,7 +282,9 @@
 
 (define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
   (let ((file
-         (lambda (name) (read-bytes fs (string-append "src/apps/iygtw/main.resources/" name)))))
+         (lambda (name)
+           (let ((file (string-append "src/apps/iygtw/main.resources/" name)))
+             (expect-file (read-binary-file fs file any-length) file)))))
     (let ((v (Valley-basins-set
               (read-valley (file "ground.bin") (file "surfaces.bin") (file "waymarks.bin"))
               (read-basins (file "basins.bin")))))

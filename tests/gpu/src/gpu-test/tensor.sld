@@ -33,11 +33,7 @@
    (rename (snail shell tensor)
            (exp tensor-exp)
            (sin tensor-sin))
-   (snail shell tensor eval)
-   (snail shell tensor grad)
-   (snail shell tensor fuse)
-   (snail shell tensor lower)
-   (snail shell tensor adam))
+   (snail shell tensor lower))
   (begin
 
     (define (tensor-checks (gpu Host-Gpu) (out Standard-Output)) (→ (Result Unit Io-Error))

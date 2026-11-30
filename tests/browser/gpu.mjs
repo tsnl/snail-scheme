@@ -30,7 +30,10 @@ const server = await serve(built);
 const browser = await openBrowser();
 try {
   await browser.navigate(`http://127.0.0.1:${server.address().port}/`);
-  const state = await until(() => browser.evaluate('document.body.dataset.ready || document.body.dataset.error'), 'the program');
+  // On SwiftShader the checks take most of half a minute, the matrix
+  // products in each of their blockings among them, so the program has a
+  // minute, which a loaded machine needs.
+  const state = await until(() => browser.evaluate('document.body.dataset.ready || document.body.dataset.error'), 'the program', 60);
   const lines = await browser.evaluate('window.lines');
   assert.equal(state, 'true', lines.join('\n'));
   assert.deepEqual(lines.filter(line => line.startsWith('error:') || line.startsWith('warn:')), [], 'WebGPU reported nothing');

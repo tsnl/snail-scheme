@@ -156,7 +156,7 @@ program asks for:
 
 ```scheme
 (define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error))
-  (write-line out (read-file fs "greeting.txt")))
+  (write-line out (expect-file (read-text-file fs "greeting.txt" any-length) "greeting.txt")))
 ```
 
 Each build names a target, `--target node` or `--target browser`, and a

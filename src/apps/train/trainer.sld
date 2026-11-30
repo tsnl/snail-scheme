@@ -38,9 +38,17 @@
    (snail shell gpu)
    (only (snail shell math) log)
    (only (snail shell random) Random make-random random-next random-below)
-   (only (snail shell tensor) View Float Unsigned param scalar minimum mean square)
-   (only (snail shell tensor eval) values->bytes bytes->values)
-   (snail shell tensor fuse)
+   (only (snail shell tensor)
+         View
+         Float
+         Unsigned
+         param
+         scalar
+         minimum
+         mean
+         square
+         values->bytes
+         bytes->values)
    (snail shell tensor lower)
    (snail shell graphics pod)
    (snail shell graphics splat-train)

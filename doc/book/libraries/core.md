@@ -216,14 +216,15 @@ notation.
 
 ### Files and directories
 
-Every file operation takes an `Fs` first, `(read-file fs path)`, which the
-Node target provides; the table below leaves it out. Each path operation
-answers a `Result`, so a failure a program can act on is a value: `(Err
-(Not-Found))` for a missing path, `(Err (Already-Exists))` for a name already
-taken. `read-file`, `write-file`, `read-bytes` and `write-bytes` fail the
-program instead, and wait as a task does, each one operation of the
-host's; `read-text-file`, `read-binary-file` and `write-text-file` are the
-counterparts for a service, which must answer each failure.
+Every file operation takes an `Fs` first, `(read-text-file fs path limit)`,
+which the Node target provides; the table below leaves it out. Each path
+operation answers a `Result`, so a failure a program can act on is a value:
+`(Err (Not-Found))` for a missing path, `(Err (Already-Exists))` for a name
+already taken. A whole file is read and written the same way, and a read
+takes a limit in bytes, `any-length` for a file however long. A program
+that cannot go on without a file says so where it reads it:
+`(expect-file (read-text-file fs path any-length) path)` ends the program,
+naming the path and what went wrong.
 
 | Operation | Result |
 | --- | --- |
@@ -237,14 +238,16 @@ counterparts for a service, which must answer each failure.
 | `(followed-status path)` | The `File-Status` of what a read of `path` finds, following each link, so never `Symbolic-Link`; a link to nothing is `Not-Found`. |
 | `(make-symbolic-link target path)`, `(read-symbolic-link path)` | A link and its target, kept as given. |
 | `(make-hard-link existing path)` | Another name for a file, which is not copied; it fails across file systems. |
-| `(read-text-file path limit)` | The text of the regular file at `path`, if it holds at most `limit` bytes of UTF-8, as one version of the file: its length and modification time stayed the same while it was read. A link is not followed. Else a `Text-Error`: `Read-Failed` with a `File-Error`, `Not-Regular-File`, `Too-Long`, `Not-Text` or `Changed-While-Read`. |
-| `(read-binary-file path limit)` | The bytes of the file at `path`, if it holds at most `limit`, read as a task waits ([whole files](../runtimes/tasks.md#whole-files-a-task-waits-for)). Else an `Io-Error`: `ENOENT`, `EACCES`, `EFBIG` past the limit, `EINVAL` for a negative limit. |
+| `(read-text-file path limit)` | The text of the regular file at `path`, if it holds at most `limit` bytes of UTF-8, as one version of the file: its length and modification time stayed the same while it was read. A link is not followed. Else `Not-Regular-File`, `Too-Long`, `Not-Text`, `Changed-While-Read`, or the path's own failure. |
+| `(read-binary-file path limit)` | The bytes of the file at `path`, a link followed, if it holds at most `limit`, read as a task waits ([whole files](../runtimes/tasks.md#whole-files-a-task-waits-for)). Else `Not-Found`, `Permission-Denied`, `Too-Long` past the limit, or `Other-Error`, as for a negative limit. |
 | `(write-text-file path text mode)` | The whole text, by a `Write-Mode`: `Create-New` refuses an existing leaf, even a dangling link; `Replace-Existing` refuses a missing file; `Create-Or-Replace` takes either. |
+| `(write-binary-file path bytes)` | The whole bytes, the file made or replaced, written as a task waits. |
 
 A `File-Error` is `Not-Found`, `Already-Exists`, `Not-A-Directory` (a path
-through a file), `Permission-Denied` or `Other-Error`, and
-`file-error-message` describes it, as `text-error-message` does a
-`Text-Error`. Each kind is one some program acts on; every other failure, such as
+through a file), `Permission-Denied`, one of the four a whole file's read
+adds (`Not-Regular-File`, `Too-Long`, `Not-Text`, `Changed-While-Read`) or
+`Other-Error`, and `file-error-message` describes it. Each kind is one some
+program acts on; every other failure, such as
 removing a directory that is not empty, is `Other-Error`. The runtime does
 each operation through WASI preview1
 (`crates/snail-scheme-support/src/paths.rs`). WASI has no file modes or

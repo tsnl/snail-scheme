@@ -4,14 +4,27 @@
 ;; must agree on every word: a word is an I64 holding an unsigned 32-bit
 ;; value, and each sum and left shift is masked back to 32 bits, where Wasm's
 ;; i32 arithmetic would wrap and Chez's integers would grow.
-(define-library (snail shell compiler sha256)
+;;
+;; "Objects" is the physical representation of what one digest names: the
+;; compiler encodes this layout in links, and builders, producers and
+;; hosts use the same contract.
+(define-library (snail shell compiler digest)
   (export
    sha256
    Sha256
    sha256-start
    sha256-update
    sha256-finish
-   bytes->hex)
+   bytes->hex
+   blob-part-size
+   blob-parts-prefix
+   blob-raw-path
+   blob-directory
+   blob-link-symbol
+   blob-parent
+   blob-digest?
+   Blob-Part
+   blob-parts)
   (import
    (snail core base))
   (begin
@@ -223,13 +236,59 @@
     (define (hex-digit (value I64)) (→ Char)
       (integer->char (if (< value 10) (+ value 48) (+ value 87))))
 
+    ;; ---- Objects ----
+
+    (define blob-part-size (→ I64) (* 25 1048576))
+
+    ;; The width is part of the address. An immutable part URL always names
+    ;; the same bytes, including alongside older generations in one store.
+    (define blob-parts-prefix (→ String)
+      (string-append "chunks/" (i64->string blob-part-size)))
+
+    (define (blob-key (digest String)) (→ String)
+      (string-append (substring digest 0 2) "/" digest))
+
+    (define (blob-raw-path (digest String)) (→ String)
+      (string-append "sha256/" (blob-key digest)))
+
+    (define (blob-directory (digest String)) (→ String)
+      (string-append blob-parts-prefix "/" (blob-key digest)))
+
+    (define (blob-parent (digest String) (size I64)) (→ String)
+      (if (> size blob-part-size) (blob-directory digest)
+          (string-append "sha256/" (substring digest 0 2))))
+
+    (define (blob-digest? (digest String)) (→ Bool)
+      (and (= (string-length digest) 64)
+           (every? (lambda (c) (or (and (>= c #\0) (<= c #\9))
+                                   (and (>= c #\a) (<= c #\f)))) (string->list digest))))
+
+    (define (blob-link-symbol (digest String) (size I64)) (→ String)
+      (if (<= size blob-part-size) digest
+          (string-append digest ":" (i64->string size) ":" (i64->string blob-part-size))))
+
+    (record Blob-Part
+      ((path String)
+       (offset I64)
+       (size I64)))
+
+    (define (blob-parts (digest String) (size I64)) (→ (List Blob-Part))
+      (if (<= size blob-part-size)
+          (list (new Blob-Part (path (blob-raw-path digest)) (offset 0) (size size)))
+          (let ((directory (blob-directory digest)))
+            (map (lambda (i)
+                   (let ((offset (* i blob-part-size)))
+                     (new Blob-Part (path (string-append directory "/" (i64->string i)))
+                          (offset offset) (size (min blob-part-size (- size offset))))))
+                 (iota (+ 1 (quotient (- size 1) blob-part-size)))))))
+
     )
 
   ;; ---- Tests ----
 
   (cond-expand
    (snail-tests
-    (export test-sha256)
+    (export test-digest)
     (import
      (snail stage0 testing))
     (begin
@@ -244,7 +303,7 @@
       ;; The FIPS 180-2 examples, and lengths on either side of the
       ;; padding's block boundaries, where the length moves to a second
       ;; tail block or the message fills a block of its own.
-      (define test-sha256
+      (define test-digest
         (lambda () (expect (streamed-hex)
                            "7ce100971f64e7001e8fe5a51973ecdfe1ced42befe7ee8d5fd6219506b5393c")
                 (expect (hex "")
