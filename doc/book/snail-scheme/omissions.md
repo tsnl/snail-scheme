@@ -34,8 +34,8 @@ because they would cost more than they give the programs `snail-scheme` runs tod
 - **Incremental compiler state.** Every build expands, checks and emits its
   complete dependency closure. There is no retained compiler Session,
   interface hashing or checked-code/Wasm reuse.
-- **Actor destinations.** Tasks schedule one-shot closures and share
-  `Mailbox` queues, which are values, not addresses of tasks. Request/reply
+- **Actor destinations.** Tasks schedule one-shot closures. Programs pass channel
+  endpoints to the tasks that send or consume a stream. Request/reply
   protocols and network transports are application concerns.
 
 ## Simplifications made on the way

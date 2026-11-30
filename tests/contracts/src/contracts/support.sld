@@ -29,7 +29,8 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
+   (only (snail core task) dispatch)
+   (only (snail runtime channel) Channel make-channel send expect-item)
    (snail shell process))
   (begin
 
@@ -87,10 +88,10 @@
     ;; task of its own, so a child that fills either pipe is never left
     ;; waiting on the other.
     (define (outputs (child Process)) (→ (Pair String String))
-      (let ((errors (ann (make-mailbox) (Mailbox String))))
-        (dispatch (lambda () (mailbox-post! errors (output-text child (Stderr)))))
+      (let ((errors (ann (make-channel) (Channel String))))
+        (dispatch (lambda () (ok-or-panic (send (● errors sender) (output-text child (Stderr))))))
         (let ((stdout (output-text child (Stdout))))
-          (Pair stdout (mailbox-receive! errors)))))
+          (Pair stdout (expect-item (● errors stream))))))
 
     (define (snail (c Context) (arguments (List String)) (directory String)) (→ Ran)
       (command c (string-append (● c root) "/snail-scheme") arguments directory ""))

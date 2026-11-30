@@ -621,8 +621,8 @@ gaussian at each sparse point, its scale the root of the mean squared
 distance to its three nearest neighbours (`splat-knn`, on the device), its
 opacity 0.1. Each step trains on a photograph not yet visited in this
 round, copied on the device into the target param. A photograph is asked
-for four steps ahead, in a task of its own that posts it to a
-mailbox, and let go after its step, so the device holds five photographs
+for four steps ahead, in a task of its own that sends it through a
+channel, and let go after its step, so the device holds five photographs
 and not the scene's: bicycle's 194 at full resolution would take 12.6 GB
 as textures. It raises the
 harmonics' degree every 1,000 steps, densifies every 100 steps from 500 to

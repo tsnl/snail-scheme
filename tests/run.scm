@@ -18,7 +18,8 @@
 (import
  (snail core base)
  (snail core io)
- (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
+ (only (snail core task) dispatch)
+ (only (snail runtime channel) Channel make-channel send expect-item Sender)
  (snail shell process))
 
 ;; ---- Commands ----
@@ -72,10 +73,10 @@
 ;; task of its own, so a child that fills either pipe is never left
 ;; waiting on the other.
 (define (outputs (child Process)) (→ (Pair String String))
-  (let ((errors (ann (make-mailbox) (Mailbox String))))
-    (dispatch (lambda () (mailbox-post! errors (output-text child (Stderr)))))
+  (let ((errors (ann (make-channel) (Channel String))))
+    (dispatch (lambda () (ok-or-panic (send (● errors sender) (output-text child (Stderr))))))
     (let ((stdout (output-text child (Stdout))))
-      (Pair stdout (mailbox-receive! errors)))))
+      (Pair stdout (expect-item (● errors stream))))))
 
 ;; A stream's bytes up to its end, as text; bytes that are not UTF-8 are
 ;; reported as such, which no expected output contains.
@@ -378,9 +379,9 @@
    (passed I64)))
 
 ;; Each case in turn until none is left, then a word to `done`.
-(define (work! (work Work) (done (Mailbox Unit))) (→ Unit)
+(define (work! (work Work) (done (Sender Unit))) (→ Unit)
   (match (● work cases)
-    ((Nil) (mailbox-post! done (unit)))
+    ((Nil) (ok-or-panic (send done (unit))))
     ((Cons next rest)
      (set! (● work cases) rest)
      (when (next) (set! (● work passed) (+ (● work passed) 1)))
@@ -417,10 +418,10 @@
                                           (list "examples" "tests/programs" "tests/siegework")))
                         (if (null? selected) (checks suite) (Nil))))
          (work (new Work (cases cases) (passed 0)))
-         (done (ann (make-mailbox) (Mailbox Unit)))
+         (done (ann (make-channel) (Channel Unit)))
          (jobs 8))
-    (for-each (lambda (job) (dispatch (lambda () (work! work done)))) (iota jobs))
-    (for-each (lambda (job) (mailbox-receive! done)) (iota jobs))
+    (for-each (lambda (job) (dispatch (lambda () (work! work (● done sender))))) (iota jobs))
+    (for-each (lambda (job) (expect-item (● done stream))) (iota jobs))
     (let ((summary (string-append (repr (● work passed)) "/" (repr (length cases)) " passed")))
       (report! suite summary)
       (unless (= (● work passed) (length cases))

@@ -13,10 +13,6 @@ in `snail-scheme`:
 | `(tasks-wake! scheduler ticket)` | Cross the ticket off the task waiting on it, readying the task once none is left; a stale ticket does nothing. |
 | `(tasks-close! scheduler)` | Forget every queued, sleeping and waiting task; none runs again. |
 | `(through-host start finish)` | Wait on a host operation by ticket ([below](#waiting-on-the-host)). |
-| `(make-mailbox)` | A new, empty `(Mailbox T)`: a queue of messages between tasks. |
-| `(mailbox-post! mailbox message)` | Add a message at the back. Posting never waits. |
-| `(mailbox-receive! mailbox)` | Take the message at the front, waiting until one is posted. |
-| `(mailbox-try-receive! mailbox)` | Take the message at the front, or answer `None` at once when there is none. |
 
 ```scheme
 (import
@@ -45,7 +41,7 @@ runs as the scheduler's first task and may
 yield, sleep or await like any other task. A child starts when
 the parent yields or returns. Every task runs until it finishes: nothing
 cancels one. Tasks that should stop early agree on it between themselves,
-for example through a mailbox or a flag in a record they share. A trap
+for example by closing a channel. A trap
 fails the run. The host reports it and closes the
 scheduler, which forgets its queued work; Wasm traps do not unwind, so
 nothing more runs in the trapping frame.
@@ -99,7 +95,7 @@ in the resumption ([resuming](../snail-scheme/suspension.md#resuming)).
 
 A task asks for tickets and dispatches children without being handed its
 scheduler: a turn notes the scheduler it runs each step for, and `ticket`,
-`dispatch` and a mailbox's wait read that. It is the library's one piece
+`dispatch` and a channel reader read that. It is the library's one piece
 of state outside a scheduler, set and restored around each step.
 
 ## Scheduling
@@ -163,14 +159,14 @@ limit and answers each failure as a `File-Error`: `Not-Found`,
 for a negative limit. It
 suspends the calling task while the host reads, so other tasks run. A
 task that has other work meanwhile dispatches the read and receives its
-result through a [mailbox](#mailboxes):
+result through a [channel](#channels-and-streams).
 
 ```scheme
-(let ((results (make-mailbox)))
+(let ((results (make-channel)))
   (dispatch (lambda ()
-              (mailbox-post! results (read-binary-file fs "notes.txt" 1048576))))
+              (ok-or-panic (send (● results sender) (read-binary-file fs "notes.txt" 1048576)))))
   ;; Other work can happen here; dispatch did not wait.
-  (consume-result (mailbox-receive! results)))
+  (consume-result (expect-item (● results stream))))
 ```
 
 The dispatched task closes over the `Fs` it was handed
@@ -181,37 +177,52 @@ the program's other tasks run. A read asked while no other task is live
 holds up none, and is done at once. Reads of a changing file are not
 snapshots. A page has no files to read.
 
-## Mailboxes
+## Channels and streams
 
-A `Mailbox` is how tasks hand each other values. Messages are received in
-the order they were posted. Its queue of messages and the wakers of the
-tasks waiting for one are `snail-scheme` data in its fields: tasks share a
-mailbox, so its contents are the one piece of state this library cannot
-thread through a single task. A post queues its message and wakes every
-waiting task, and each takes a message for itself when it runs; one that
-finds none waits again. Each message, such as a work item, goes to exactly
-one receiver, and no message is handed to a task that may never run, as
-one whose scheduler closed. The price is fairness: a task that asks while
-a message waits takes it, even ahead of receivers woken for it that have
-not run yet (`tests/programs/mailbox-order.scm`). The name is `mailbox-receive!`,
-not `receive`, because `(snail shell socket)` exports UDP's `receive`, and a
-program importing both libraries would have conflicting imports.
+`(snail runtime channel)` connects a producer to a consumer. A channel gives
+its producer a `(Sender T)` and its consumer a `(Stream T)`. An iterator can
+also supply a stream. Consumers use the same read operations for both.
+
+| Operation | Result |
+| --- | --- |
+| `(make-channel)` | A fresh `(Channel T)` with fields `sender` and `stream`. |
+| `(send sender item)` | Enqueues an item and returns `Ok` immediately. A closed sender returns `Err`. |
+| `(close-sender sender)` | Closes the channel and wakes its readers. Repeated closes are safe. |
+| `(stream-next stream)` | Returns `Some` with the next item. On an empty open channel it waits. At the end it returns `None`. |
+| `(stream-poll stream)` | Returns `Stream-Item`, `Stream-Pending` or `Stream-End` immediately. |
+| `(expect-item stream)` | Reads one item, trapping if the stream ends early. |
+
+Queued items are consumed in send order, including items buffered before
+close. Each goes to one reader. A send wakes waiting readers, and the first
+reader to run can take the item. A closed scheduler therefore cannot lose an
+item reserved for one of its tasks. The queue has no size limit. A sender
+that needs the consumer to keep pace must arrange that in its protocol.
 
 ```scheme
-(let ((mailbox (make-mailbox)))
-  (dispatch (lambda () (write-line out (mailbox-receive! mailbox))))
-  (dispatch (lambda () (mailbox-post! mailbox "hello"))))
+(let* ((channel (make-channel)) (sender (● channel sender)))
+  (dispatch (lambda ()
+              (ok-or-panic (send sender "hello"))
+              (close-sender sender)))
+  (expect-item (● channel stream)))
 ```
 
-A receiver that finds the queue empty takes a ticket, keeps in the
-mailbox a waker, `(Fn → Unit)`, closed over its scheduler and that
-ticket, and awaits the ticket. A waker only moves its task to the ready
-list, so any code may call it: another task, or code between turns. A
-call after the task was woken, or once its scheduler has closed, wakes
-nothing. A waiting task does not run again until it is woken, so waiting
-costs nothing while nothing is posted, where a loop of `yield`s would run
-every turn. `tests/programs/mailbox.scm` has two tasks posting and one
-receiving.
+An iterator is a repeatable producer. `(unfold-iterator state step)` takes
+a step function that returns `Some (Pair item next-state)` or `None`.
+`iterator-next` returns the item and the remaining iterator. The original
+iterator still denotes its original position. `iterator->stream` gives that
+iterator a private cursor. Reading or polling the stream asks for one step
+and remembers the rest. Multiple readers share the cursor, and converting
+the original iterator again starts an independent stream.
+
+```scheme
+(define (countdown (n I64)) (→ (Option (Pair I64 I64)))
+  (if (> n 0) (Some (Pair n (- n 1))) (None)))
+
+(let ((stream (iterator->stream (unfold-iterator 2 countdown))))
+  (let* ((first (stream-next stream)) (second (stream-next stream)))
+    (list first second (stream-next stream))))
+;; (Some 2), (Some 1), (None)
+```
 
 ## Waiting on the host
 
@@ -284,7 +295,7 @@ accepted connection is closed.
 Tickets count from 1 in each scheduler. Every wake names its scheduler as
 well as its ticket: a host's through the scheduler it created, and a
 waker's through the scheduler it closes over. A restarted run has a new
-scheduler, so a waker that a `Mailbox` in the application's state kept
+scheduler, so a waker that a channel in the application's state kept
 from the old one finds that scheduler closed and wakes nothing in the
 new one.
 

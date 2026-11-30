@@ -1,10 +1,11 @@
 (import
  (snail core base)
  (snail core io)
- (snail core task))
+ (snail core task)
+ (snail runtime channel))
 
 ;; `resume` is a value: a generator started by one task is finished by
-;; another, which is handed the rest of it through a mailbox.
+;; another, which is handed the rest of it through a channel.
 (define yielding (→ (Prompt I64 Unit)) (make-prompt))
 
 (enum Step
@@ -27,9 +28,10 @@
                             (drain out name (next (unit)))))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (let ((box (ann (make-mailbox) (Mailbox Step))))
+  (result-let* ((_ (let ((steps (ann (make-channel) (Channel Step))))
                      (dispatch
-                      (lambda () (ok-or-panic (drain out "second task" (mailbox-receive! box)))))
+                      (lambda ()
+                        (ok-or-panic (drain out "second task" (expect-item (● steps stream))))))
                      (match (start (lambda ()
                                      (suspend yielding 1)
                                      (ok-or-panic (write-line out "between values"))
@@ -38,6 +40,6 @@
                        ((Yielded value next)
                         (result-let* ((_ (write-line out
                                                      (string-append "first task: " (repr value)))))
-                          (mailbox-post! box (next (unit)))
+                          (ok-or-panic (send (● steps sender) (next (unit))))
                           (Ok (unit)))) ((Done) (Ok (unit)))))))
     (Ok (unit))))

@@ -8,7 +8,7 @@
 ;; Events come back as messages: a listener holds a function from what its
 ;; event carried to a message, which stays in `snail-scheme`, as the host sees
 ;; only the listener's id. A command is work, run as a task, whose
-;; answer is a message: it posts the answer to the interface's mailbox and
+;; answer is a message: it sends the answer to the interface's stream and
 ;; wakes the interface's task, the only one that waits on the document.
 ;; The window is no node of the tree, so the listeners on it, for what
 ;; reaches the whole page, are a list of their own the model gives; and an
@@ -44,6 +44,14 @@
    (snail core base)
    (snail core table)
    (snail core task)
+   (only (snail runtime channel)
+         Channel
+         Sender
+         make-channel
+         send
+         close-sender
+         stream-poll
+         Stream-Item)
    (snail shell dom))
   (begin
 
@@ -555,19 +563,19 @@
                     (checkpoint (Fn Model → Unit)))
       (→ Model)
       (∀ (Model M D)) (⊨ (Dom D))
-      (let ((box (make-mailbox)) (shown (create dom (view model))))
+      (let ((answers (make-channel)) (shown (create dom (view model))))
         (insert-node dom (document-root dom) (shown-node shown) (None))
-        (serve dom box
+        (serve dom answers
                update
                view
                window
                commit checkpoint
                (fold-left (lambda (running message)
-                            (updated dom box update view window running message))
+                            (updated dom answers update view window running message))
                           (showing model shown (window-shown dom (window model)))
                           start))))
 
-    (define (serve (dom D) (box (Mailbox M))
+    (define (serve (dom D) (answers (Channel M))
                    (update (Fn Model M → (Pair Model (List (Fn → M)))))
                    (view (Fn Model → (Html M)))
                    (window (Fn Model → (List (Attribute M))))
@@ -579,35 +587,36 @@
       (commit (● running model))
       (match (next-event dom)
         ((Fired listener event)
-         (serve dom box
+         (serve dom answers
                 update
                 view
                 window
                 commit checkpoint
                 (match (table-ref (● running listeners) (repr (listener-id listener)))
-                  ((Some message) (updated dom box update view window running (message event)))
-                  ((None) running))))
+                  ((Some message) (updated dom answers update view window running (message event)))
+                  (_ running))))
         ((Woken)
-         (serve dom box
+         (serve dom answers
                 update
                 view
                 window
                 commit
                 checkpoint
-                (answered dom box update view window commit running)))
+                (answered dom answers update view window commit running)))
         ((Hidden)
          (checkpoint (● running model))
-         (serve dom box update view window commit checkpoint running))
+         (serve dom answers update view window commit checkpoint running))
         ((Save-Requested)
          (checkpoint (● running model))
-         (serve dom box update view window commit checkpoint running))
+         (serve dom answers update view window commit checkpoint running))
         ((Closed)
+         (close-sender (● answers sender))
          (checkpoint (● running model))
          (● running model))))
 
-    ;; The interface after every answer the mailbox holds.
+    ;; The interface after every answer the stream holds.
 
-    (define (answered (dom D) (box (Mailbox M))
+    (define (answered (dom D) (answers (Channel M))
                       (update
                        (Fn Model M → (Pair Model (List (Fn → M)))))
                       (view (Fn Model → (Html M)))
@@ -616,17 +625,17 @@
                       (running (Running Model M)))
       (→ (Running Model M))
       (∀ (Model M D)) (⊨ (Dom D))
-      (match (mailbox-try-receive! box)
-        ((Some message)
-         (let ((next (updated dom box update view window running message)))
+      (match (stream-poll (● answers stream))
+        ((Stream-Item message)
+         (let ((next (updated dom answers update view window running message)))
            (commit (● next model))
-           (answered dom box update view window commit next)))
-        ((None) running)))
+           (answered dom answers update view window commit next)))
+        (_ running)))
 
     ;; The update for one message, the commands it started dispatched, and
     ;; the view and window of the next model shown.
 
-    (define (updated (dom D) (box (Mailbox M))
+    (define (updated (dom D) (answers (Channel M))
                      (update (Fn Model M → (Pair Model (List (Fn → M)))))
                      (view (Fn Model → (Html M)))
                      (window (Fn Model → (List (Attribute M))))
@@ -636,25 +645,26 @@
       (∀ (Model M D)) (⊨ (Dom D))
       (match (update (● running model) message)
         ((Pair model commands)
-         (start-commands dom box commands)
+         (start-commands dom (● answers sender) commands)
          (showing model
                   (patch-root dom (● running shown) (view model))
                   (patch-window dom (● running window) (window model))))))
 
-    (define (start-commands (dom D) (box (Mailbox M)) (commands (List (Fn → M))))
+    (define (start-commands (dom D) (sender (Sender M)) (commands (List (Fn → M))))
       (→ Unit)
       (∀ (M D)) (⊨ (Dom D))
       (match commands
         ((Cons command rest)
-         (dispatch (lambda () (answer dom box command)))
-         (start-commands dom box rest))
+         (dispatch (lambda () (answer dom sender command)))
+         (start-commands dom sender rest))
         ((Nil) (unit))))
 
-    (define (answer (dom D) (box (Mailbox M)) (command (Fn → M)))
+    (define (answer (dom D) (sender (Sender M)) (command (Fn → M)))
       (→ Unit)
       (∀ (M D)) (⊨ (Dom D))
-      (mailbox-post! box (command))
-      (wake dom))
+      (match (send sender (command))
+        ((Ok _) (wake dom))
+        ((Err _) (unit))))
 
     ;; The root's one child, patched, or replaced by a new one.
 

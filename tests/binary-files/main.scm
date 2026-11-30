@@ -1,7 +1,8 @@
 (import
  (snail core base)
  (snail core io)
- (snail core task))
+ (snail core task)
+ (snail runtime channel))
 
 ;; `read-binary-file` answers a file's bytes up to a limit, and each
 ;; failure as a value. A read while another task is live waits on the host
@@ -43,14 +44,17 @@
                   (_ (check out
                             (failed? (read-binary-file fs path -1) "(Other-Error)")
                             "invalid bound"))
-                  (_ (let ((results (ann (make-mailbox) (Mailbox (Result Bytes File-Error)))))
-                       (dispatch (lambda () (mailbox-post! results (read-binary-file fs path 4))))
-                       (match (mailbox-try-receive! results)
-                         ((None) (result-let* ((_ (write-line out "dispatch returns before work")))
-                                   (check out
-                                          (sized? (mailbox-receive! results) 4)
-                                          "dispatched result")))
-                         ((Some _) (panic "dispatch ran inline") (Ok (unit)))))))
+                  (_ (let ((results (ann (make-channel) (Channel (Result Bytes File-Error)))))
+                       (dispatch (lambda ()
+                                   (ok-or-panic
+                                    (send (● results sender) (read-binary-file fs path 4)))))
+                       (match (stream-poll (● results stream))
+                         ((Stream-Pending)
+                          (result-let* ((_ (write-line out "dispatch returns before work")))
+                            (check out
+                                   (sized? (expect-item (● results stream)) 4)
+                                   "dispatched result")))
+                         (_ (panic "expected an empty open channel") (Ok (unit)))))))
       (sleep 5)
       (write-line out "timer progresses"))))
 

@@ -7,9 +7,8 @@ execution agent. A second backend is future research.
 ## Computations
 
 A **task** is a single execution of a zero-argument closure. A **runtime**
-holds tasks and the platform operations they await. Dispatch turns a
-closure into a task; it does not create an actor instance, mailbox or
-request/reply protocol. A task finishes by returning or failing. There is
+holds tasks and the platform operations they await. Dispatch schedules a closure as a task. A task can share a channel
+endpoint with another task. A task finishes by returning or failing. There is
 no terminate operation and no supervisor hierarchy.
 
 Tasks may overlap in lifetime. The language permits a runtime to execute

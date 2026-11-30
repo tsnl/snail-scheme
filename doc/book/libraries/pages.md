@@ -58,7 +58,7 @@ identity, and the focus, selection and scroll the page gave it, as long as
 the view keeps it. A listener holds a function from what its event carried
 to a message, which stays in `snail-scheme`; the host sees only the
 listener's id. A command is work run as a task, whose answer is a message
-posted to the interface's mailbox. The window's listeners are a list the
+sent to the interface's command stream. The window's listeners are a list the
 model gives, since the window is no node of the tree.
 
 A game can own its frame loop and use the same reconciler. Create a root once with `(render-root dom parent)`, a `(Root D M)` for the document's type and the messages', then call `(render! root children)` with the current view. The root remembers the children it mounted. To unmount them, render an empty list. `(root-message root id event)` dispatches through the current view’s handler for that listener.

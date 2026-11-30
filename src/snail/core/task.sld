@@ -1,7 +1,7 @@
 ;; Cooperative tasks run on a scheduler that the host creates, passes to
 ;; each turn or wake, and closes. A task runs until it finishes: nothing
 ;; cancels one, and tasks that want to stop each other arrange it between
-;; themselves, as through a mailbox.
+;; themselves, as through a channel.
 ;;
 ;; A task waits by suspending: `yield`, `sleep` and `await` stop it where
 ;; it is, however deep in its calls, and its scheduler keeps the rest of
@@ -12,8 +12,7 @@
    yield sleep await ticket current-scheduler
    Scheduler make-scheduler dispatch-in!
    dispatch through-host
-   tasks-turn! tasks-wake! tasks-close! tasks-running tasks-live
-   Mailbox make-mailbox mailbox-post! mailbox-receive! mailbox-try-receive!)
+   tasks-turn! tasks-wake! tasks-close! tasks-running tasks-live)
   (import
    (snail core base))
   (begin
@@ -40,27 +39,6 @@
 
     (define (await (tickets (List I64))) (→ Unit)
       (suspend waiting (Await tickets)))
-
-    ;; ---- Queues ----
-
-    ;; A mailbox's messages join the back and leave the front.
-    (record (Queue T)
-      ((front (List T))
-       (back (List T))))
-
-    (define (empty-queue) (→ (Queue T)) (∀ (T))
-      (new Queue (front (Nil)) (back (Nil))))
-
-    (define (enqueue (queue (Queue T)) (item T)) (→ (Queue T)) (∀ (T))
-      (match queue
-        ((Queue front back) (new Queue (front front) (back (Cons item back))))))
-
-    (define (dequeue (queue (Queue T))) (→ (Option (Pair T (Queue T)))) (∀ (T))
-      (match queue
-        ((Queue (Cons item rest) back)
-         (Some (Pair item (new Queue (front rest) (back back)))))
-        ((Queue (Nil) (Nil)) (None))
-        ((Queue (Nil) back) (dequeue (new Queue (front (reverse back)) (back (Nil)))))))
 
     ;; ---- Steps ----
 
@@ -319,51 +297,4 @@
         (await (list id))
         (finish id)))
 
-    ;; ---- Mailboxes ----
-
-    ;; A mailbox queues messages and keeps the wakers of the tasks waiting
-    ;; for one, newest first. A post wakes every waiting task, and each
-    ;; takes a message for itself when it runs; one that finds none waits
-    ;; again. A message is never handed to a task that may not run, as on a
-    ;; closed scheduler, so none is lost. The price is fairness: a task
-    ;; that asks before a woken one runs takes the message first.
-
-    ;; A waker only queues its task, so any code may call it at any time:
-    ;; another task, a sender, or code between turns. A call after its task
-    ;; was woken, or once its scheduler has closed, wakes nothing.
-    (type Waker (Fn → Unit))
-
-    (record (Mailbox T)
-      ((messages (Queue T))
-       (receivers (List Waker))))
-
-    (define (make-mailbox) (→ (Mailbox T)) (∀ (T))
-      (new Mailbox (messages (empty-queue)) (receivers (Nil))))
-
-    (define (mailbox-post! (mailbox (Mailbox T)) (message T))
-      (→ Unit) (∀ (T))
-      (let ((receivers (reverse (● mailbox receivers))))
-        (set! (● mailbox messages) (enqueue (● mailbox messages) message))
-        (set! (● mailbox receivers) (Nil))
-        (for-each (lambda (wake) (wake)) receivers)))
-
-    ;; Taking a ticket does not suspend, so no post comes between finding
-    ;; the queue empty and waiting.
-    (define (mailbox-receive! (mailbox (Mailbox T)))
-      (→ T) (∀ (T))
-      (match (mailbox-try-receive! mailbox)
-        ((Some message) message)
-        ((None)
-         (let ((id (ticket)) (scheduler (current-scheduler)))
-           (set! (● mailbox receivers)
-                 (Cons (lambda () (tasks-wake! scheduler id) (unit)) (● mailbox receivers)))
-           (await (list id)))
-         (mailbox-receive! mailbox))))
-
-    (define (mailbox-try-receive! (mailbox (Mailbox T)))
-      (→ (Option T)) (∀ (T))
-      (match (dequeue (● mailbox messages))
-        ((None) (None))
-        ((Some (Pair message rest))
-         (set! (● mailbox messages) rest)
-         (Some message))))))
+    ))

@@ -34,7 +34,8 @@
   (import
    (snail core base)
    (snail core io)
-   (only (snail core task) dispatch Mailbox make-mailbox mailbox-post! mailbox-receive!)
+   (only (snail core task) dispatch)
+   (only (snail runtime channel) Stream make-channel send close-sender expect-item)
    (snail shell gpu)
    (only (snail shell math) log)
    (only (snail shell random) Random make-random random-next random-below)
@@ -121,15 +122,17 @@
     ;; the device holds that many and the step's.
     (define ahead (→ I64) 4)
 
-    ;; A photograph on its way: its view, and where its task posts it.
+    ;; A photograph on its way: its view, and the stream that delivers it.
     (record Arriving
       ((image Colmap-Image)
-       (photo (Mailbox Image))))
+       (photo (Stream Image))))
 
     (define (sent-for (photographs Photographs) (image Colmap-Image)) (→ Arriving)
-      (let ((arriving (new Arriving (image image) (photo (make-mailbox)))))
-        (dispatch (lambda () (mailbox-post! (● arriving photo) ((● photographs photograph) image))))
-        arriving))
+      (let* ((channel (make-channel)) (sender (● channel sender)))
+        (dispatch (lambda ()
+                    (ok-or-panic (send sender ((● photographs photograph) image)))
+                    (close-sender sender)))
+        (new Arriving (image image) (photo (● channel stream)))))
 
     ;; ---- Programs ----
 
@@ -571,7 +574,7 @@
                      (shown (Fn Programs → Unit))
                      (next Arriving))
       (→ Run)
-      (let ((step (● run step)) (p (● run programs)) (photo (mailbox-receive! (● next photo))))
+      (let ((step (● run step)) (p (● run programs)) (photo (expect-item (● next photo))))
         (step-on gpu p
                  scene
                  (● next image)

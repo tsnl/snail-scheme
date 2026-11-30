@@ -84,12 +84,11 @@ deep in its calls, and the scheduler keeps the rest of it to run later. No
 function between the wait and the task's start says so in its type, and
 none takes anything for it ([suspension](../snail-scheme/suspension.md)).
 `through-host` is how every host operation waits: it starts the operation
-under a `ticket` and suspends until the host wakes it. A `Mailbox`
-(`make-mailbox`, `mailbox-post!`, `mailbox-receive!`,
-`mailbox-try-receive!`) carries values between tasks.
+under a `ticket` and suspends until the host wakes it. Tasks exchange values through
+[runtime channels](../runtimes/tasks.md#channels-and-streams).
 
 A task runs until it finishes: nothing cancels one, and tasks that want to
-stop each other arrange it, through a mailbox. `tasks-turn!`, `tasks-wake!`
+stop each other can close a shared channel. `tasks-turn!`, `tasks-wake!`
 and `tasks-close!` are the host's side, which a program never calls.
 
 [Task operations](../runtimes/tasks.md) and [driving the

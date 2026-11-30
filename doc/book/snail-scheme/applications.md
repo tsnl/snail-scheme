@@ -127,8 +127,8 @@ going back online, and they are patched as an element's are.
 hidden, or the document closed. `commit` receives each successfully presented
 model; `checkpoint` persists it on a save request, hiding, and close.
 Only the interface's own task waits on the document,
-so a command posts its answer to the interface's mailbox and wakes the
-document, and the interface drains the mailbox when it is woken; a command
+so a command sends its answer to the interface's channel and wakes the
+document, and the interface reads pending answers when it wakes. A command
 still running when the document closes never answers. After each update
 the interface changes only what differs from the tree it showed before. An element keeps its node while its tag and key stay the
 same, so the page keeps its focus, selection and scroll; a child with a
