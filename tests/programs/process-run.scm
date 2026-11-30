@@ -22,55 +22,56 @@
                                  (ok-or-panic (write-string out (text (● captured stderr))))
                                  (Ok (unit)))) ((Err error) (write-line out (● error code)))))
 
-(define (main (processes Processes) (out Standard-Output)) (→ (Result Unit Io-Error))
-  (result-let* ((_ (report out ((● processes run) (new Command
-                                                    (program "/bin/sh")
-                                                    (arguments
-                                                     (list "-c" "cat; echo err >&2; exit 3"))
-                                                    (directory "."))
-                                (string->utf8 "from input\n"))))
+(define (main (processes Host-Processes) (out Standard-Output)) (→ (Result Unit Io-Error))
+  (result-let* ((_ (report out (run-command processes (new Command
+                                                        (program "/bin/sh")
+                                                        (arguments
+                                                         (list "-c" "cat; echo err >&2; exit 3"))
+                                                        (directory "."))
+                                            (string->utf8 "from input\n"))))
                 ;; A program with no slash is found on PATH, and runs as the name it was
                 ;; given, in its directory.
                 (_ (report out
-                           ((● processes run)
-                            (new Command
-                              (program "sh")
-                              (arguments (list "-c" "echo $0; pwd"))
-                              (directory "/"))
-                            #u8())))
+                           (run-command processes
+                                        (new Command
+                                          (program "sh")
+                                          (arguments (list "-c" "echo $0; pwd"))
+                                          (directory "/"))
+                                        #u8())))
                 (_ (report out
-                           ((● processes run)
-                            (new Command
-                              (program "/bin/sh")
-                              (arguments (list "-c" "kill -TERM $$"))
-                              (directory "."))
-                            #u8())))
+                           (run-command processes
+                                        (new Command
+                                          (program "/bin/sh")
+                                          (arguments (list "-c" "kill -TERM $$"))
+                                          (directory "."))
+                                        #u8())))
                 ;; A missing executable or directory is an error, as for spawn.
                 (_ (report out
-                           ((● processes run)
-                            (new Command
-                              (program "/nonexistent/program")
-                              (arguments (Nil))
-                              (directory "."))
-                            #u8())))
-                (_ (report out ((● processes run) (new Command
-                                                    (program "/bin/sh")
-                                                    (arguments (list "-c" "true"))
-                                                    (directory "/nonexistent/directory"))
-                                #u8())))
+                           (run-command processes
+                                        (new Command
+                                          (program "/nonexistent/program")
+                                          (arguments (Nil))
+                                          (directory "."))
+                                        #u8())))
+                (_ (report out (run-command processes (new Command
+                                                        (program "/bin/sh")
+                                                        (arguments (list "-c" "true"))
+                                                        (directory "/nonexistent/directory"))
+                                            #u8())))
                 (_ (report out
-                           ((● processes run)
-                            (new Command
-                              (program "no-such-program-on-path")
-                              (arguments (Nil))
-                              (directory "."))
-                            #u8())))
+                           (run-command processes
+                                        (new Command
+                                          (program "no-such-program-on-path")
+                                          (arguments (Nil))
+                                          (directory "."))
+                                        #u8())))
                 ;; More output than a pipe holds, which nothing reads until the child exits.
-                (_ (match ((● processes run) (new Command
-                                               (program "/bin/sh")
-                                               (arguments (list "-c" "head -c 200000 /dev/zero"))
-                                               (directory "."))
-                           #u8())
+                (_ (match (run-command processes (new Command
+                                                   (program "/bin/sh")
+                                                   (arguments
+                                                    (list "-c" "head -c 200000 /dev/zero"))
+                                                   (directory "."))
+                                       #u8())
                      ((Ok captured)
                       (write-line out
                                   (string-append (repr (array-length (● captured stdout)))

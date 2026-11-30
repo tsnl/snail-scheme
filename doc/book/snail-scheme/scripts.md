@@ -114,7 +114,7 @@ Node adds the local machine:
 | --- | --- |
 | `Standard-Input` | `(snail core io)` |
 | `Fs` | `(snail core io)` |
-| `Processes`, `Host-Signals` | `(snail shell process)` |
+| `Host-Processes`, `Host-Signals` | `(snail shell process)` |
 | `Tcp`, `Udp` | `(snail shell socket)` |
 | `Host-Web` | `(snail shell web)` |
 

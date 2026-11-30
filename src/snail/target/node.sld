@@ -16,7 +16,7 @@
 ;;
 ;; - Standard-Input;
 ;; - Fs, the file system;
-;; - Processes, child processes;
+;; - Host-Processes, child processes;
 ;; - Host-Signals, the termination signals sent to the program;
 ;; - Tcp and Udp, sockets;
 ;; - Host-Web, the files at URLs, a part at a time.
@@ -43,7 +43,7 @@
    (snail core io)
    (only (snail core task) Scheduler dispatch-in)
    (only (snail shell resource) Host-Resources host-resources)
-   (only (snail shell process) Processes Host-Signals host-processes host-signals)
+   (only (snail shell process) Host-Processes Host-Signals host-processes host-signals)
    (only (snail shell socket) Tcp Udp Listener Connection Udp-Socket host-tcp host-udp)
    (only (snail shell web) Host-Web host-web))
   (begin
@@ -94,7 +94,7 @@
     (define (provide-fs) (→ Fs)
       (host-fs root))
 
-    (define (provide-processes) (→ Processes)
+    (define (provide-processes) (→ Host-Processes)
       (host-processes root))
 
     (define (provide-signals) (→ Host-Signals)

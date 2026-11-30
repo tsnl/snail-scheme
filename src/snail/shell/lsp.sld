@@ -488,15 +488,15 @@
        (names Index)
        (exiting Bool)))
 
-    (define (serve-language (processes Processes)
+    (define (serve-language (processes R)
                             (fs Fs)
                             (clock C)
                             (in Q)
                             (out P)
                             (tools Tools))
       (→ (Result Unit Io-Error))
-      (∀ (Q P C))
-      (⊨ (Read-Port Q) (Write-Port P) (Clock C))
+      (∀ (Q P C R))
+      (⊨ (Read-Port Q) (Write-Port P) (Clock C) (Processes R))
       (serve processes
              fs
              clock
@@ -505,15 +505,15 @@
              (new Server (tools tools) (workspace (None)) (documents (Nil)) (reported (Nil))
                   (names empty-index) (exiting #f))))
 
-    (define (serve (processes Processes)
+    (define (serve (processes R)
                    (fs Fs)
                    (clock C)
                    (in (Buffered-Reader Q))
                    (out P)
                    (server Server))
       (→ (Result Unit Io-Error))
-      (∀ (Q P C))
-      (⊨ (Read-Port Q) (Write-Port P) (Clock C))
+      (∀ (Q P C R))
+      (⊨ (Read-Port Q) (Write-Port P) (Clock C) (Processes R))
       (result-let* ((incoming (read-message in)))
         (match incoming
           ((Ended) (Ok (unit)))
@@ -528,15 +528,15 @@
     ;; notification. A reply to a request of the server's has no method,
     ;; and the server sends none.
 
-    (define (receive (processes Processes)
+    (define (receive (processes Q)
                 (fs Fs)
               (clock C)
               (out P)
               (server Server)
               (json Json))
       (→ (Result Server Io-Error))
-      (∀ (P C))
-      (⊨ (Write-Port P) (Clock C))
+      (∀ (P C Q))
+      (⊨ (Write-Port P) (Clock C) (Processes Q))
       (let ((params
              (match (json-member json "params") ((Some params) params) ((None) (Json-Null)))))
         (match (Pair (json-member json "id") (text-at json (list "method")))
@@ -571,7 +571,7 @@
                                                        method))))
                  (Ok server))))))
 
-    (define (notified (processes Processes)
+    (define (notified (processes Q)
                       (fs Fs)
                       (clock C)
                       (out P)
@@ -579,8 +579,8 @@
                       (method String)
                       (params Json))
       (→ (Result Server Io-Error))
-      (∀ (P C))
-      (⊨ (Write-Port P) (Clock C))
+      (∀ (P C Q))
+      (⊨ (Write-Port P) (Clock C) (Processes Q))
       (cond ((= method "initialized") (checked processes fs clock out server))
             ((= method "textDocument/didOpen")
              (checked processes fs clock out (opened server
@@ -701,13 +701,13 @@
     ;; A document's check: what failed, at its places, or the program as
     ;; the checker typed it.
 
-    (define (check-document (processes Processes)
+    (define (check-document (processes P)
                             (fs Fs)
                             (clock C)
                             (tools Tools)
                             (workspace String)
                             (path String))
-      (→ (Pair (List Report) (Option Typed))) (∀ (C)) (⊨ (Clock C))
+      (→ (Pair (List Report) (Option Typed))) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (match (document-check fs workspace path)
         ((None) (Pair (Nil) (None)))
         ((Some check)
@@ -724,14 +724,14 @@
     ;; that did not stay.
 
     (define (checked
-             (processes Processes)
+             (processes Q)
              (fs Fs)
              (clock C)
              (out P)
              (server Server))
       (→ (Result Server Io-Error))
-      (∀ (P C))
-      (⊨ (Write-Port P) (Clock C))
+      (∀ (P C Q))
+      (⊨ (Write-Port P) (Clock C) (Processes Q))
       (match (● server workspace)
         ((None) (Ok server))
         ((Some workspace)

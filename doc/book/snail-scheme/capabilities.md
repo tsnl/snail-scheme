@@ -106,7 +106,7 @@ The standard libraries' capabilities:
 | `Process-Environment` | `Host-Environment` | `(snail core io)` | reading the variables and working directory the program started with |
 | `Clock` | `Host-Clock` | `(snail core io)` | the monotonic clock |
 | `Resources` | `Host-Resources` | `(snail shell resource)` | reading the files a program links |
-| `Signals` | `Host-Signals` | `(snail shell process)` | termination signals |
+| `Processes`, `Signals` | `Host-Processes`, `Host-Signals` | `(snail shell process)` | child processes; termination signals |
 | `Web` | `Host-Web` | `(snail shell web)` | the files at URLs, a part at a time |
 
 Three are plain types, with no class: `Host`, which makes any of the
@@ -121,7 +121,6 @@ the ones above did:
 
 | Capability | Library | What holding one allows |
 | --- | --- | --- |
-| `Processes` | `(snail shell process)` | child processes |
 | `Tcp`, `Udp` | `(snail shell socket)` | sockets |
 | `Events`, `Page-Storage` | `(snail shell page)` | a page's input; its saved state |
 | `Gpu` | `(snail shell gpu)` | the WebGPU device |
@@ -179,7 +178,7 @@ target's `finish` reports by its message, failing the program.
 | Target | Provides |
 | --- | --- |
 | both | `Host`, `Arguments`, `Host-Environment`, `Standard-Output`, `Standard-Error`, `Host-Clock`, `Host-Resources` |
-| `node` | `Standard-Input`, `Fs`, `Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
+| `node` | `Standard-Input`, `Fs`, `Host-Processes`, `Host-Signals`, `Tcp`, `Udp`, `Host-Web` |
 | `browser` | `Events`, `Page-Storage`, `Gpu`, `Dom`, `Fetch`, `File-Picker` |
 
 An exposed function of the program asks the same way: each parameter whose
