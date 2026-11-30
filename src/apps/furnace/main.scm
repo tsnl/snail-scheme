@@ -32,10 +32,12 @@
 ;; The sphere, its material as asked, which the run disposes of after it.
 (define (probe (r (api:Renderer Host-Gpu)) (model Gltf) (metal F64) (rough F64))
   (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
-  (let ((material (list-ref (● model materials) 0)))
-    (set! (● material metallic) metal)
-    (set! (● material roughness) rough)
-    (api:create-gltf-mesh! r "sphere" model (lambda (_) (Nil)) (None))))
+  (match (● model materials)
+    ((Cons material rest)
+     (let* ((surface (Material-roughness-set (Material-metallic-set material metal) rough))
+            (scene (Gltf-materials-set model (Cons surface rest))))
+       (api:create-gltf-mesh! r "sphere" scene (lambda (_) (Nil)) (None))))
+    ((Nil) (panic "the furnace sphere requires a material"))))
 ;; The furnace: the sphere alone in the white sky, unshadowed.
 (define (furnace (samples I32)) (→ api:Renderer-Frame)
   (api:renderer-frame camera side side samples 1.0 (Photographic) "sky"
@@ -65,28 +67,32 @@
 (define (display-channel (light F64)) (→ U8)
   (let ((v (* 0.5 light)))
     (byte (* 255.0 (if (<= v 0.0031308) (* 12.92 v) (- (* 1.055 (expt v (/ 1.0 2.4))) 0.055))))))
-(define (write-rgb! (pixels Bytes) (i I64) (r U8) (g U8) (b U8)) (→ Unit)
-  (array-set! pixels i r)
-  (array-set! pixels (+ i 1) g)
-  (array-set! pixels (+ i 2) b))
+(define (rgba-word (r U8) (g U8) (b U8)) (→ I32)
+  (i32-or (i32-or (u8->i32 r) (i32-shift-left (u8->i32 g) 8))
+          (i32-or (i32-shift-left (u8->i32 b) 16) (i32-shift-left 255 24))))
 
-;; Both views come from the same unclipped film. White is zero signed error.
-;; The blue and orange ends of the scale are reached at -1 and +1.
+(define (preview-word (film Bytes) (p I64)) (→ I32)
+  (let ((at (* 16 p)))
+    (rgba-word (display-channel (channel film at)) (display-channel (channel film (+ at 4)))
+               (display-channel (channel film (+ at 8))))))
+
+;; White is zero signed error. The blue and orange ends of the scale are
+;; reached at -1 and +1.
+(define (error-word (film Bytes) (p I64)) (→ I32)
+  (let* ((at (* 16 p))
+         (v (/ (+ (channel film at) (+ (channel film (+ at 4)) (channel film (+ at 8)))) 3.0))
+         (d (min 1.0 (abs (- v 1.0)))))
+    (rgba-word (byte (- 255.0 (* d (if (< v 1.0) 222.0 47.0))))
+               (byte (- 255.0 (* d (if (< v 1.0) 161.0 175.0))))
+               (byte (- 255.0 (* d (if (< v 1.0) 91.0 224.0)))))))
+
+(define (preview-url (film Bytes) (pixel (Fn Bytes I64 → I32))) (→ String)
+  (let ((count (* (i32->i64 side) (i32->i64 side))))
+    (png-data-url (rgba->png side side
+                             (words->bytes (array-generate count (lambda (p) (pixel film p))))))))
+
 (define (previews (film Bytes)) (→ (Pair String String))
-  (let* ((count (* (i32->i64 side) (i32->i64 side)))
-         (image (make-array (* 4 count) (i32->u8 255)))
-         (error (make-array (* 4 count) (i32->u8 255))))
-    (let loop ((p 0))
-      (when (< p count)
-        (let* ((offset (* 16 p)) (red (channel film offset)) (green (channel film (+ offset 4)))
-               (blue (channel film (+ offset 8))) (v (/ (+ red (+ green blue)) 3.0)) (i (* p 4))
-               (d (min 1.0 (abs (- v 1.0)))))
-          (write-rgb! image i (display-channel red) (display-channel green) (display-channel blue))
-          (write-rgb! error i (byte (- 255.0 (* d (if (< v 1.0) 222.0 47.0))))
-                      (byte (- 255.0 (* d (if (< v 1.0) 161.0 175.0))))
-                      (byte (- 255.0 (* d (if (< v 1.0) 91.0 224.0)))))
-          (loop (+ p 1)))))
-    (Pair (png-data-url (rgba->png side side image)) (png-data-url (rgba->png side side error)))))
+  (Pair (preview-url film preview-word) (preview-url film error-word)))
 
 ;; ---- Instrument panel ----
 

@@ -230,7 +230,9 @@ were faster with that transfer in the WasmGC benchmarks. Tail calls to
 other functions use `return_call`, and indirect tail calls use `return_call_ref`.
 
 A named loop can carry a freshly allocated record or array through its
-iterations. Before emitting the loop, `reuse.sld` checks that its sole
+iterations. Copying an input array before entering the loop also provides
+fresh storage, so an animation can edit its next pose while the rest pose
+stays available to other tracks. Before emitting the loop, `reuse.sld` checks that its sole
 entry supplies the allocation, each recursive call is in tail position,
 and all intermediate uses of the accumulator are reads. Passing the
 accumulator to another function, capturing it, or crossing a suspended

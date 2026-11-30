@@ -148,16 +148,13 @@
        (open-picker picker (if shift (Folder) (Some-Files)))
        (loop view fly settings timing))
       ((Input-Event (Key-Down 118 _))
-       (match view ((Some current)
-                    (let ((next (- (remainder (+ (● current cascade) 2) 4) 1)))
-                      (set! (● current cascade) next)
-                      (say dom
-                           out
-                           (if (< next 0)
-                               (described settings)
-                               (string-append "Shadow cascade " (repr (+ next 1)) " / 3")))))
-              (_ (unit)))
-       (loop view fly settings timing))
+       (match view
+         ((Some current)
+          (let ((next (- (remainder (+ (● current cascade) 2) 4) 1)))
+            (say dom out (if (< next 0) (described settings)
+                             (string-append "Shadow cascade " (repr (+ next 1)) " / 3")))
+            (loop (Some (View-cascade-set current next)) fly settings timing)))
+         ((None) (loop view fly settings timing))))
       ((Input-Event input)
        (match (adjusted input)
          ((Some changed)

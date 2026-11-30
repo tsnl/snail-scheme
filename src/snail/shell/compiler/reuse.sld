@@ -26,6 +26,7 @@
       (match (● initial term)
         ((App f _) (match (● f term)
                      ((Var "prim:make-array" _ _) (Some (Flat-Array)))
+                     ((Var "prim:array-copy" _ _) (Some (Flat-Array)))
                      ((Var n _ _) (fresh-record program n))
                      (_ (None))))
         (_ (None))))

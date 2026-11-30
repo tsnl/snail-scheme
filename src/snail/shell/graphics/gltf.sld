@@ -17,6 +17,9 @@
    Primitive
    Primitive-material-set
    Gltf-buffers-set
+   Gltf-materials-set
+   Material-metallic-set
+   Material-roughness-set
    Buffer-source-set
    Placed-matrix-set
    Gltf-placed-set
@@ -39,6 +42,7 @@
    gltf-numbers
    source-bytes
    buffer-bytes
+   assemble-buffers
    scene-materials
    drawable-materials
    placed-center
@@ -109,6 +113,7 @@
    Panorama)
   (import
    (snail core base)
+   (only (snail core table) empty-int-table int-table-ref int-table-set)
    (only (snail shell little-endian) uint-le u32)
    (snail shell wire)
    (snail shell json)
@@ -1025,17 +1030,19 @@
                            ((match (● track property) ((Rotation) slerp) (_ lerp))
                             a (array-ref vs (+ i 1)) f)))))))))
 
-    ;; The asset is shared. Only the new pose's array is written.
+    ;; Each track replaces one property in the current pose. A later track
+    ;; for that node sees its other properties, including earlier replacements.
     (define (sample-pose (rig Rig) (clip Clip) (t F64)) (→ (Array Transform))
-      (let ((pose (array-copy (● rig rest))))
-        (for-each (lambda (track)
-                    (let* ((i (● track node)) (local (array-ref pose i)) (v (sample-track track t)))
-                      (array-set! pose i
-                                  (match (● track property)
-                                    ((Translation) (Transform-translation-set local v))
-                                    ((Rotation) (Transform-rotation-set local v))
-                                    ((Scale) (Transform-scale-set local v)))))) (● clip tracks))
-        pose))
+      (let apply-tracks ((tracks (● clip tracks)) (pose (array-copy (● rig rest))))
+        (match tracks
+          ((Nil) pose)
+          ((Cons track rest)
+           (let* ((i (● track node)) (local (array-ref pose i)) (v (sample-track track t))
+                  (next (match (● track property)
+                          ((Translation) (Transform-translation-set local v))
+                          ((Rotation) (Transform-rotation-set local v))
+                          ((Scale) (Transform-scale-set local v)))))
+             (apply-tracks rest (array-set pose i next)))))))
     (define (blend-local (u Transform) (v Transform) (t F32)) (→ Transform)
       (cond ((<= t 0.0) u) ((>= t 1.0) v)
             (else (new Transform (translation (lerp (● u translation) (● v translation) t))
@@ -1049,36 +1056,37 @@
       (match (find (lambda (link) (= (● link name) name)) (● rig hierarchy))
         ((Some link) (Some (● link node))) (_ (None))))
     (define (named-branch (rig Rig) (name String)) (→ (List I64))
-      (let ((selected (make-array (array-length (● rig rest)) #f)))
-        (reverse (fold-left (lambda (found link)
-                              (let ((p (● link parent)) (i (● link node)))
-                                (if (or (= (● link name) name)
-                                        (and (>= p 0) (array-ref selected p)))
-                                    (begin (array-set! selected i #t) (Cons i found)) found)))
-                            (Nil)
-                            (● rig hierarchy)))))
+      (let walk ((links (● rig hierarchy)) (found (Nil))
+                 (selected (make-array (array-length (● rig rest)) #f)))
+        (match links
+          ((Nil) (reverse found))
+          ((Cons link rest)
+           (let ((p (● link parent)) (i (● link node)))
+             (if (or (= (● link name) name) (and (>= p 0) (array-ref selected p)))
+                 (walk rest (Cons i found) (array-set selected i #t))
+                 (walk rest found selected)))))))
     (define (blend-branch (a (Array Transform)) (b (Array Transform)) (t F32) (branch (List I64)))
       (→ (Array Transform))
-      (let ((pose (array-copy a)))
-        (for-each (lambda (i) (array-set! pose i (blend-local (array-ref a i) (array-ref b i) t)))
-                  branch)
-        pose))
+      (let blend ((indices branch) (pose (array-copy a)))
+        (match indices
+          ((Nil) pose)
+          ((Cons i rest)
+           (blend rest (array-set pose i (blend-local (array-ref a i) (array-ref b i) t)))))))
 
     ;; ---- Skinning ----
 
     ;; Parents precede children, including ancestors which are not joints.
     ;; Applying the instance at each root keeps inverse binds in model space.
     (define (posed-nodes (rig Rig) (pose (Array Transform)) (instance Mat4x4f)) (→ (Array Mat4x4f))
-      (let ((world (make-array (array-length pose) unit-matrix)))
-        (for-each (lambda (link)
-                    (let ((parent (● link parent)) (i (● link node)))
-                      (array-set! world i (matrix-product
-                                           (if (< parent 0) instance (array-ref world parent))
-                                           (match (● link fixed)
-                                             ((Some m) m)
-                                             ((None) (matrix-of (array-ref pose i))))))))
-                  (● rig hierarchy))
-        world))
+      (let place ((links (● rig hierarchy)) (world (make-array (array-length pose) unit-matrix)))
+        (match links
+          ((Nil) world)
+          ((Cons link rest)
+           (let* ((parent (● link parent)) (i (● link node))
+                  (base (if (< parent 0) instance (array-ref world parent)))
+                  (local
+                   (match (● link fixed) ((Some m) m) ((None) (matrix-of (array-ref pose i))))))
+             (place rest (array-set world i (matrix-product base local))))))))
     (define (skin-palette (rig Rig) (world (Array Mat4x4f))) (→ (List Mat4x4f))
       (map
        (lambda (joint) (matrix-product (array-ref world (● joint node)) (● joint inverse-bind)))
@@ -1183,17 +1191,21 @@
               (concatenate (map (lambda (child) (descendants nodes (int child) i))
                                 (gltf-items n "children"))))))
     (define (hierarchy (nodes (Array Json))) (→ (List Rig-Node)) (! Suspend)
-      (let* ((n (array-length nodes)) (ids (iota n)) (child? (make-array n #f)))
-        (for-each (lambda (i)
-                    (for-each (lambda (child)
-                                (let ((j (int child)))
-                                  (when (gltf-ref child? j "node")
-                                    (unreadable "a node has multiple parents"))
-                                  (array-set! child? j #t)))
-                              (gltf-items (array-ref nodes i) "children")))
-                  ids)
-        (let ((links (concatenate (map (lambda (i) (descendants nodes i -1))
-                                       (filter (lambda (i) (not (array-ref child? i))) ids)))))
+      (let* ((n (array-length nodes)) (ids (iota n))
+             (parents (fold-left
+                       (lambda (parents i)
+                         (fold-left (lambda (parents child)
+                                      (let ((j (int child)))
+                                        (when (or (< j 0) (>= j n))
+                                          (unreadable
+                                           (string-append "the scene has no node " (repr j))))
+                                        (match (int-table-ref parents j)
+                                          ((Some _) (unreadable "a node has multiple parents"))
+                                          ((None) (int-table-set parents j i)))))
+                                    parents (gltf-items (array-ref nodes i) "children")))
+                       (empty-int-table) ids))
+             (roots (filter (lambda (i) (match (int-table-ref parents i) ((None) #t) (_ #f))) ids)))
+        (let ((links (concatenate (map (lambda (i) (descendants nodes i -1)) roots))))
           (unless (= (length links) n) (unreadable "the rig's nodes form a loop"))
           links)))
     (define (skin-joints (data Data) (skin Json)) (→ (List Joint)) (! Suspend)
@@ -1309,19 +1321,20 @@
           (_ (unit)))
         (new Track (node node) (property property) (times times) (rule rule)
              (values (key-values data s property (array-length times))))))
+    (define (distinct-targets? (tracks (List Track)) (nodes I64)) (→ Bool)
+      (let check ((tracks tracks) (seen (make-array (* 3 nodes) #f)))
+        (match tracks
+          ((Nil) #t)
+          ((Cons track rest)
+           (let* ((property (match (● track property) ((Translation) 0) ((Rotation) 1) ((Scale) 2)))
+                  (k (+ (* 3 (● track node)) property)))
+             (if (array-ref seen k) #f (check rest (array-set seen k #t))))))))
     (define (clip-of (data Data) (animation Json)) (→ Clip) (! Suspend)
       (let* ((samplers (list->array (gltf-items animation "samplers")))
              (tracks (map (lambda (channel) (track-of data samplers channel))
-                          (gltf-items animation "channels")))
-             (seen (make-array (* 3 (array-length (● data nodes))) #f)))
-        (for-each (lambda (track)
-                    (let ((k (+ (* 3 (● track node))
-                                (match (● track property)
-                                  ((Translation) 0)
-                                  ((Rotation) 1)
-                                  ((Scale) 2)))))
-                      (when (array-ref seen k) (unreadable "repeated animation target"))
-                      (array-set! seen k #t))) tracks)
+                          (gltf-items animation "channels"))))
+        (unless (distinct-targets? tracks (array-length (● data nodes)))
+          (unreadable "repeated animation target"))
         (new Clip (name (gltf-text animation "name" ""))
              (duration (fold-left (lambda (d track) (let ((keys (● track times)))
                                                       (max d
@@ -1359,6 +1372,15 @@
              (files (zip paths (read paths))))
         (map (lambda (b) (buffer-bytes b files)) buffers)))
 
+    ;; Align each buffer at its declared offset. The gaps in the fresh
+    ;; array remain zero, as they do in the GPU upload.
+    (define (assemble-buffers (size I64) (loaded (List (Pair Buffer Bytes)))) (→ Bytes)
+      (let fill ((parts loaded) (bytes (make-array size (i32->u8 0))))
+        (match parts
+          ((Nil) bytes)
+          ((Cons (Pair buffer source) rest)
+           (fill rest (array-replace-range bytes (● buffer start) source 0 (● buffer length)))))))
+
     ;; Keep resolved sources for geometry upload. The CPU reads the same byte
     ;; offsets as the GPU, including the alignment gaps between buffers.
     (define (read-rigged-gltf (file Bytes)
@@ -1368,10 +1390,10 @@
       (let* ((doc (read-document file base)) (g (● doc scene)) (json (● doc json)))
         (supported-layout! json)
         (let* ((loaded (zip (● g buffers) (load-buffers (● g buffers) read)))
-               (bytes (make-array (● g size) (i32->u8 0)))
-               (buffers (map (lambda (pair) (let ((b (● pair first)) (src (● pair second)))
-                                              (array-copy! bytes (● b start) src 0 (● b length))
-                                              (Buffer-source-set b (Data-Source src)))) loaded))
+               (bytes (assemble-buffers (● g size) loaded))
+               (buffers (map (lambda (pair) (Buffer-source-set (● pair first)
+                                                               (Data-Source (● pair second))))
+                             loaded))
                (data (new Data
                        (document doc)
                        (bytes bytes)

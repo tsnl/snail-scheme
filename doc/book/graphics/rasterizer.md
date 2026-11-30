@@ -13,6 +13,13 @@ The renderer draws into its own textures. A browser compositor samples the finis
 
 Every draw is of instances. A mesh has n ≥ 1 bones: bone 0 is its root, even for a mesh with no skin, and a skinned mesh's joint j is bone 1 + j. A scene draws k instances of a mesh by giving its k·n bones, each instance's in turn, and k material frame IDs. Each instance's record, a per-instance vertex attribute, names its first bone, its frame, its mesh's first skin influence and how many of the mesh's vertices come before the skinned ones. The vertex stage places a rigid vertex by the root and blends a skinned one's four joints by their weights, then turns its normal and tangent with the signed cofactors. A material frame is a tint, whose alpha scales the opacity, the region of the material's images the instance shows, and a glow that mixes toward the surface's own color, unlit. Each material has a table of frames; an instance's frame ID chooses from its materials' tables, so a sprite's cells, a fade or a color are frames, not renderer features. Bones, frames and skin influences are read-only storage beside the camera.
 
+The glTF sampler returns a new pose for each animation sample. It carries
+updated transforms and world matrices through the hierarchy in parent-first
+order. For transparent meshes the checker welds equal positions, pairs
+directed triangle edges and walks neighboring faces to verify connectivity
+before checking convexity. These operations can share the input mesh with a
+second animation or view.
+
 | glTF material | Depth and shadow maps | Forward color |
 | --- | --- | --- |
 | OPAQUE | Vertex-only for single-sided or two-sided geometry | Material group |
