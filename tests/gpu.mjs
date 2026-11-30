@@ -21,17 +21,70 @@ async function buildPackage(name) {
   return directory.trim();
 }
 
-async function checkPackage(name, expected) {
+async function packageDirectory(name) {
   const built = packages ? join(packages, name) : await buildPackage(name);
   const manifest = JSON.parse(await readFile(join(built, 'package.json'), 'utf8'));
   assert.ok(manifest.dependencies.webgpu && manifest.dependencies['@napi-rs/canvas'], `GPU dependencies in ${name}`);
-  console.time(`Run ${name}`);
-  const {stdout, stderr} = await execute(process.execPath, [join(built, 'main.mjs')], {cwd: root});
-  console.timeEnd(`Run ${name}`);
-  assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('WebGPU')), [], `WebGPU errors in ${name}`);
-  assertLines(stdout.trimEnd().split('\n'), expected);
+  return built;
+}
+
+async function runPackage(built, args = []) {
+  const label = [built, ...args].join(' ');
+  console.time(label);
+  const {stdout, stderr} = await execute(process.execPath, [join(built, 'main.mjs'), ...args], {cwd: root});
+  console.timeEnd(label);
+  assert.deepEqual(stderr.split('\n').filter(line => line.startsWith('WebGPU')), [], `WebGPU errors in ${label}`);
+  return stdout.trimEnd().split('\n');
+}
+
+async function checkPackage(name, expected) {
+  assertLines(await runPackage(await packageDirectory(name)), expected);
+}
+
+// Shapes are part of each label. Check the length too, including empty
+// readbacks, then compare every component within f32 tolerance.
+async function checkTensorReference() {
+  const built = await packageDirectory('node-tensor-reference');
+  const expected = (await readFile(join(root, 'tests/gpu/tensor-reference.out'), 'utf8')).trimEnd().split('\n');
+  for (const args of [[], ['fused'], ['gpu'], ['gpu', 'fused']]) {
+    const lines = await runPackage(built, args);
+    assert.equal(lines.length, expected.length);
+    expected.forEach((row, i) => {
+      const [label, ...want] = row.split(' ');
+      const [name, ...got] = lines[i].split(' ');
+      assert.equal(name, label);
+      assert.equal(got.length, want.length, label);
+      want.forEach((v, j) => assert.ok(Math.abs(Number(got[j]) - Number(v)) <= 1e-6 + 1e-5 * Math.abs(Number(v)),
+        `${args.join(' ')} ${label} element ${j}: got ${got[j]}, expected ${v}`));
+    });
+  }
+  await checkAxes(built);
+}
+
+async function checkAxes(built) {
+  const run = (op, axis) => execute(process.execPath, [join(built, 'main.mjs'), 'axis', op, String(axis)], {cwd: root});
+  const fails = (op, axis, reason) => assert.rejects(run(op, axis), error => {
+    assert.equal(error.stderr.trim(), `snail: tensor: ${reason}`, `${op}(${axis})`);
+    return true;
+  });
+  for (const [count, ops] of [
+    [2, ['sum', 'amax', 'amin', 'permute', 'squeeze', 'narrow', 'concat']],
+    [3, ['stack', 'unsqueeze']],
+    [0, ['scalar-sum']],
+  ]) {
+    const range = count ? `valid range ${-count} through ${count - 1}` : 'no axes';
+    for (const op of ops) {
+      for (const axis of [-count - 1, count]) {
+        await fails(op, axis, `axis ${axis} out of bounds (${range})`);
+      }
+    }
+  }
+  await fails('permute', -1, 'repeated axis 1');
+  assert.equal((await run('stack', -3)).stdout.trim(), '2,1,2');
+  assert.equal((await run('unsqueeze', 2)).stdout.trim(), '1,2,1');
 }
 
 await checkPackage('node', ['format: rgba8unorm', ...deviceLines]);
 await checkPackage('node-tensors', tensorLines);
+await checkTensorReference();
 await checkPackage('node-splat-training', [...splatLines, ...trainingLines]);
