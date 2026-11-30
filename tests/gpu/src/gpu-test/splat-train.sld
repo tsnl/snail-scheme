@@ -16,10 +16,7 @@
            (exp tensor-exp)
            (log tensor-log)
            (sin tensor-sin))
-   (only (snail shell tensor eval) bytes->values values->bytes)
-   (snail shell tensor grad)
    (snail shell tensor lower)
-   (snail shell tensor adam)
    (snail shell graphics splat-train)
    (gpu-test splat-fit))
   (begin

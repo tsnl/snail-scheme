@@ -1,8 +1,7 @@
 (import
  (snail core base)
  (only (snail shell graphics splat-train) ssim)
- (snail shell tensor)
- (snail shell tensor grad))
+ (snail shell tensor))
 
 (define (main) (→ Unit)
   (let* ((x (param "x" (list 2 2 1) (Float)))

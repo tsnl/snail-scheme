@@ -76,7 +76,7 @@ runtime slot.
 
 For a workspace build, `(snail shell project build)` ("Workspaces") follows `extends`,
 checks the layers for path conflicts and supplies their `src/` directories
-in order, starting with the script's layer. `library.sld` searches those
+in order, starting with the script's layer. `inputs.sld` searches those
 directories for each import. Before expansion it reads a `define-library`'s
 sections through its `cond-expand`s or a `generate-library`'s producer
 program. It knows no binding and holds no state.
@@ -150,7 +150,7 @@ refuses one that quantifies anything.
 
 ### Specialization and preparation
 
-`specialize.sld` is one call, `specialize`: from the program's entry and
+`prepare.sld` starts with one call, `specialize`: from the program's entry and
 exposures it copies each definition reached once for each set of types it is
 used at, and answers the copies with their declarations, each copy's type. It
 reserves a copy's name, with its type, before copying the body, which
@@ -378,7 +378,7 @@ failure stops the build with its diagnostics, and a request runs the printed
 producer, which writes its output into the scratch, and compiles again. No
 request file is written or parsed, and nothing traps.
 
-The command-line driver, `(snail shell compiler driver)`, which stage 0 runs
+The command-line driver, `compile-arguments` of `(snail shell compiler)`, which stage 0 runs
 to bootstrap the command line, runs no producer: a program that reaches a
 generated library fails there, and is built by `snail-scheme build`.
 
@@ -388,7 +388,7 @@ A linked file's bytes are an input of the compile, as their digest: the
 module imports its handle under that name, adding `:SIZE:26214400` for files larger
 than 25 MiB. The size and part width tell the host exactly which bytes to read.
 Older two-field imports encode the historical 25,000,000-byte width implicitly.
-The shared layout lives in `(snail shell compiler blob)`. Each build binds the current linked
+The shared layout lives in `(snail shell compiler digest)`. Each build binds the current linked
 files during expansion. A missing file fails with the library and path;
 changed bytes bind a new digest. The store remembers each digest a build
 read, with the file's size and modification time, in
@@ -407,7 +407,7 @@ for good.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/snail/shell/compiler/driver.sld` | Typed source invocation shared by both hosts, `compile-arguments`: a compile that fails, or that needs an input after publishing its request, exits with status 1. The command line's `compile` action and Chez's `compile` mode call it; the command line's `wat` uses the same compiler. |
+| `src/snail/shell/compiler.sld` | The passes in order, and the typed source invocation shared by both hosts, `compile-arguments`: a compile that fails, or that needs an input after publishing its request, exits with status 1. The command line's `compile` action and Chez's `compile` mode call it; the command line's `wat` uses the same compiler. |
 | `host/chez/load.scm` | Chez's unwind boundary, which turns a failure into the same status. |
 | `crates/snail-scheme-support/src/bin/snail-link.rs` | Stage 0's linker, the assembler and `wasm-fuse` as a native program, which links the command line for the bootstrap. See [the bootstrap](bootstrap.md#running-and-linking). |
 | `host/chez/snail/stage0/build.sld` | The bootstrap of the command line, and nothing else. Each compile has private scratch; rebuilding the command line holds `build/lock`. |

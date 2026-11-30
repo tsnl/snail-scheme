@@ -7,16 +7,18 @@ WebGPU objects the caller owns, which run as often as a training loop likes,
 on the page or on Node. Splat training is its main user
 ([tensors and training](../graphics/tensors.md)).
 
-A program uses them in this order:
+Two libraries hold it: the graph, with its gradients, Adam's update and
+the evaluator on the CPU, and its lowering to the GPU, with fusing. A
+program uses them in this order:
 
 ```scheme
 (let* ((loss ...)                                    ; (snail shell tensor)
-       (dw (list-ref (grad loss (list w)) 0))        ; (snail shell tensor grad)
+       (dw (list-ref (grad loss (list w)) 0))
        (updates (adam-updates "adam" (adam 0.9 0.999 1e-15)
                               (list (new Trained (param w) (grad dw) (rate (scalar 0.01))))))
-       (fused (fuse-program (list loss) updates))     ; (snail shell tensor fuse)
+       (fused (fuse-program (list loss) updates))     ; (snail shell tensor lower)
        (program (lower gpu "fit" (● fused first) (● fused second))))
-  (run-program gpu program))                         ; (snail shell tensor lower)
+  (run-program gpu program))
 ```
 
 ## `(snail shell tensor)`
@@ -80,9 +82,7 @@ computation twice builds the same node, so a graph shares its common parts,
 and a custom node's adjoint can rebuild its forward node and get the same
 one back ([graphs and views](../graphics/tensors.md#graphs-and-views)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor.sld)
-
-## `(snail shell tensor grad)`
+### Gradients
 
 `(grad loss views)` builds the gradient of a floating-point scalar.
 Each requested view reads its port's accumulated gradient through its
@@ -115,9 +115,7 @@ Joining took bicycle's training step from 35.6 ms to 27.6 ms on an RTX 5090,
 since placing wrote and read the whole port once a share
 ([gradients and Adam](../graphics/tensors.md#gradients-and-adam)).
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/grad.sld)
-
-## `(snail shell tensor adam)`
+### Adam
 
 Adam (Kingma and Ba, 2015) as more graph. `adam-updates` builds the update
 of each `Trained` param and of the two moments Adam keeps for it, as
@@ -130,30 +128,16 @@ the update divides the first moment by `1 - beta1^t` and the second by
 `1 - beta2^t`. Epsilon is added to the square root of the corrected
 second moment.
 
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/adam.sld)
+### Evaluation on the CPU
 
-## `(snail shell tensor fuse)`
+`(evaluate sinks inputs)` evaluates the same graph on the CPU, each port an
+array of `F64` rounded, wrapped or saturated as the GPU computes it: the executable
+specification each kind of node's kernels are tested against, and the way
+gradients are checked by finite differences without a device. A custom
+node has no CPU form, so a graph with one is not evaluated here.
+`bytes->values` and `values->bytes` convert a port's buffer.
 
-`fuse-program` rewrites a program's sinks and updates into fewer nodes
-computing the same values: a map whose argument another map computes takes
-that map's body in place of the load, so one kernel computes both and the
-producer's buffer is written only if something else reads it. A
-reduction's body takes in maps the same way, so a summed product computes
-its products as it sums them; nothing takes in a reduction, a gather, a
-concat that is not a pack, a sort, a matrix product or a custom kernel.
-
-Two limits shape it: a body stays within 256 distinct expressions, each
-counted once however many times it is inlined, and within 65,536 counted
-as a tree, which passes walk; and a kernel
-within the eight storage buffers every device allows, its ports among them.
-A producer read by several kernels is computed in each, so it is taken in
-only where that holds no more memory, for no longer, than its own buffer
-would. A producer whose port is kept anyway, such as an update's value or
-a buffer a later kernel reads, is written by the map reading it whole, as
-a port of its own, so Adam's three updates of a param are one kernel
-([fusing](../graphics/tensors.md#fusing)).
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/fuse.sld)
+[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor.sld)
 
 ## `(snail shell tensor lower)`
 
@@ -189,15 +173,25 @@ the caller's, as often as it likes; `write-param`, `read-param` and
   `profile-program` times each step alone, and `program-memory` totals the
   bytes its buffers take, by use.
 
+### Fusing maps
+
+`fuse-program` rewrites a program's sinks and updates into fewer nodes
+computing the same values: a map whose argument another map computes takes
+that map's body in place of the load, so one kernel computes both and the
+producer's buffer is written only if something else reads it. A
+reduction's body takes in maps the same way, so a summed product computes
+its products as it sums them; nothing takes in a reduction, a gather, a
+concat that is not a pack, a sort, a matrix product or a custom kernel.
+
+Two limits shape it: a body stays within 256 distinct expressions, each
+counted once however many times it is inlined, and within 65,536 counted
+as a tree, which passes walk; and a kernel
+within the eight storage buffers every device allows, its ports among them.
+A producer read by several kernels is computed in each, so it is taken in
+only where that holds no more memory, for no longer, than its own buffer
+would. A producer whose port is kept anyway, such as an update's value or
+a buffer a later kernel reads, is written by the map reading it whole, as
+a port of its own, so Adam's three updates of a param are one kernel
+([fusing](../graphics/tensors.md#fusing)).
+
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/lower.sld)
-
-## `(snail shell tensor eval)`
-
-`(evaluate sinks inputs)` evaluates the same graph on the CPU, each port an
-array of `F64` rounded, wrapped or saturated as the GPU computes it: the executable
-specification each kind of node's kernels are tested against, and the way
-gradients are checked by finite differences without a device. A custom
-node has no CPU form, so a graph with one is not evaluated here.
-`bytes->values` and `values->bytes` convert a port's buffer.
-
-[Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/tensor/eval.sld)

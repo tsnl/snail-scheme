@@ -6,10 +6,6 @@
  (snail core table)
  (only (snail shell gpu) Host-Gpu host-gpu request-device work-done)
  (snail shell tensor)
- (snail shell tensor adam)
- (snail shell tensor eval)
- (snail shell tensor fuse)
- (snail shell tensor grad)
  (snail shell tensor lower))
 
 (define (tensor (shape (List I64)) (xs (List F64))) (→ View)

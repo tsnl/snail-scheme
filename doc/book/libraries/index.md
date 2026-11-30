@@ -70,7 +70,7 @@ Three conventions run through the shell:
 | [`(snail shell wire)`](data.md#snail-shell-wire) | Values to bytes and back, checked against their schema |
 | [`(snail shell syntax)`](data.md#snail-shell-syntax) | The syntax a `generate-library` recipe returns |
 | [`(snail shell zip)`](data.md#snail-shell-zip) | Zip archives, read a member at a time from the bytes given, and DEFLATE streams, decompressed |
-| [`(snail shell compiler sha256)`](data.md#snail-shell-compiler-sha256) | SHA-256, the same on both hosts |
+| [`(snail shell compiler digest)`](data.md#snail-shell-compiler-digest) | SHA-256, the same on both hosts, and the layout of the objects a digest names |
 
 ### Tasks, files, processes and networks
 
@@ -134,12 +134,8 @@ Three conventions run through the shell:
 
 | Library | For |
 | --- | --- |
-| [`(snail shell tensor)`](tensors.md#snail-shell-tensor) | Tensor graphs of nodes and views |
-| [`(snail shell tensor grad)`](tensors.md#snail-shell-tensor-grad) | Reverse-mode gradients, as more graph |
-| [`(snail shell tensor adam)`](tensors.md#snail-shell-tensor-adam) | Adam's update, as more graph |
-| [`(snail shell tensor fuse)`](tensors.md#snail-shell-tensor-fuse) | Fusing maps into fewer kernels |
-| [`(snail shell tensor lower)`](tensors.md#snail-shell-tensor-lower) | A graph lowered to WebGPU buffers and dispatches |
-| [`(snail shell tensor eval)`](tensors.md#snail-shell-tensor-eval) | A graph evaluated on the CPU, the kernels' specification |
+| [`(snail shell tensor)`](tensors.md#snail-shell-tensor) | Tensor graphs of nodes and views, their gradients and Adam's update as more graph, and the graph evaluated on the CPU, the kernels' specification |
+| [`(snail shell tensor lower)`](tensors.md#snail-shell-tensor-lower) | A graph lowered to WebGPU buffers and dispatches, its maps fused into fewer kernels first |
 
 ### Tools
 
