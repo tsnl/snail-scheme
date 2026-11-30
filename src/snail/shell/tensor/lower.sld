@@ -213,6 +213,10 @@
       (→ Program)
       (let* ((targets (map (lambda (u) (● u first)) updates))
              (written (pinned-keys targets))
+             (_ (unless (= (length
+                            (delete-duplicates (lambda (a b) (= a b)) (map param-label targets)))
+                           (length targets))
+                  (panic "tensor lower: two updates of one param")))
              (assignments (map (lambda (u) (prepare-update u written)) updates))
              (roots (append targets (append sinks (map (lambda (u) (● u second)) assignments))))
              (order (toposort roots))
@@ -254,6 +258,13 @@
           (objects (● done objects)))))
 
     (define (port-key (n Node) (port String)) (→ String) (string-append (● n key) "." port))
+
+    ;; An update's param's name, or a node's key when it is no param, which
+    ;; `prepare-update` refuses.
+    (define (param-label (view View)) (→ String)
+      (match (● view node kind)
+        ((Param name) name)
+        (_ (● view node key))))
 
     (define (fill? (view View)) (→ Bool)
       (match (● view node kind)
@@ -452,12 +463,13 @@
                                                  0
                                                  0))
                                  entries)))))
-                 (x (min workgroups 65535)))
+                 (y (quotient (+ workgroups 65534) 65535))
+                 (x (quotient (+ workgroups (- y 1)) y)))
             (Build-steps-set (owned (● with first) (Bind-Group-Object group))
                              (Cons (Dispatch pipeline
                                              group
                                              x
-                                             (quotient (+ workgroups (- x 1)) x)
+                                             y
                                              code
                                              entry)
                                    (● with first steps))))))
@@ -1203,11 +1215,23 @@
                  (string-append (● a port) "[" at "]")
                  (string-append "a" (repr (arg-binding n k)) "[" at "]"))))))
 
+    ;; A value as its type holds it, as the evaluator rounds it: a float
+    ;; rounded to single precision, an integer wrapped to 32 bits. WGSL
+    ;; refuses a literal its type cannot hold, an infinity or NaN among
+    ;; them, and a module refused makes the whole pass invalid, so that
+    ;; every sink reads zeros: a fill and a body refuse one where they are
+    ;; built (`finite-in?`).
     (define (literal (etype Etype) (value F64)) (→ String)
       (match etype
-        ((Float) (string-append "f32(" (f64->string value) ")"))
+        ((Float)
+         (unless (finite-in? etype value)
+           (panic (string-append "tensor lower: no f32 literal for " (f64->string value))))
+         (string-append "f32(" (f64->string (f32->f64 (f64->f32 value))) ")"))
         ((Unsigned) (u (modulo (f64->i64 value) 4294967296)))
-        ((Signed) (string-append "i32(" (repr (f64->i64 value)) ")"))))
+        ((Signed)
+         (string-append "i32("
+                        (repr (- (modulo (+ (f64->i64 value) 2147483648) 4294967296) 2147483648))
+                        ")"))))
 
     ;; A copy of a view, dense, from binding 0 to binding 1.
     (define (copy-code (view View)) (→ String)
@@ -1527,7 +1551,8 @@
       (string-append "!(" a " == " b ")"))
 
     ;; An operation on its operands' text, of type `from-etype`, answering
-    ;; `to-etype`.
+    ;; `to-etype`. A shift takes its amount's low five bits, as WGSL does
+    ;; at run time; WGSL refuses a constant amount of 32 or more.
     (define (applied-text (op Op) (operands (List String)) (from-etype Etype) (to-etype Etype))
       (→ String)
       (let* ((a (list-ref operands 0))
@@ -1549,6 +1574,7 @@
           ((Cos) (call "cos"))
           ((Abs) (call "abs"))
           ((Floor) (call "floor"))
+          ((Round) (call "round"))
           ((Sign) (call "sign"))
           ((Add) (infix "+"))
           ((Sub) (infix "-"))
@@ -1566,8 +1592,8 @@
           ((Bit-And) (infix "&"))
           ((Bit-Or) (infix "|"))
           ((Bit-Xor) (infix "^"))
-          ((Shift-Left) (string-append "(" a " << u32(" b "))"))
-          ((Shift-Right) (string-append "(" a " >> u32(" b "))"))
+          ((Shift-Left) (string-append "(" a " << (u32(" b ") & 31u))"))
+          ((Shift-Right) (string-append "(" a " >> (u32(" b ") & 31u))"))
           ((Select)
            (string-append "select(" (list-ref operands 2) ", " b ", "
                           (unequal-text a (string-append from "(0)")) ")"))

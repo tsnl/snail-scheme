@@ -44,8 +44,8 @@ export const deviceLines = [
 // Each tensor sink against the CPU, with and without fusion, and Adam
 // fitting a line in 1,000 steps.
 export const tensorLines = [
-  'tensor: 28 sinks agree',
-  'fused tensor: 28 sinks agree',
+  'tensor: 36 sinks agree',
+  'fused tensor: 36 sinks agree',
   'profiled: a time for each step, between 0 and 1 seconds',
   'swapped: 5 7 6 8 / 1 2 3 4 / 1 2 3 4',
   'assigned: 9',
