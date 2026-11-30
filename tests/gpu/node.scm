@@ -1,4 +1,4 @@
-;; Render and read back textures and buffers on the device from Dawn.
+;; Render and read back textures and buffers on Node's device, wgpu's.
 (import
  (snail core base)
  (snail core io)

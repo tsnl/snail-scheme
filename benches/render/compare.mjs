@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
 import {join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createCanvas, GlobalFonts} from '@napi-rs/canvas';
@@ -26,16 +27,16 @@ const cameraArgs = ['scene=' + shot.scene, 'environment=' + join(out, 'studio.hd
   'eye=' + shot.eye, 'target=' + shot.target, 'width=' + width, 'height=' + height,
   'msaa=4', 'exposure=1'];
 if (timing) {
-  const {create} = await import('webgpu');
-  const dawn = create(['disable-dawn-features=timestamp_quantization']);
-  const adapter = await dawn.requestAdapter() ?? await dawn.requestAdapter({powerPreference: 'high-performance'});
-  assert.ok(adapter, 'No WebGPU adapter');
-  const {vendor, device, description, architecture, isFallbackAdapter} = adapter.info;
-  if (timing !== 'CPU') assert.ok(!isFallbackAdapter, 'WebGPU selected a software adapter');
+  // The adapter the program's device is on, from the same addon its
+  // package ships (host/native/gpu.mjs).
+  execFileSync('scripts/build-gpu', ['build/native-gpu', 'build/snail-scheme-gpu.node'], {stdio: 'inherit'});
+  const host = await createRequire(import.meta.url)(resolve('build/snail-scheme-gpu.node')).open(false);
+  const {name, vendor, device, kind, driver, backend} = host.adapter();
+  if (timing !== 'CPU') assert.ok(kind !== 'Cpu', 'wgpu selected a software adapter');
   const prefix = join(out, 'snail-timing');
   execFileSync('./snail-scheme', ['run', '--release', '--target', 'node', 'tools/render.scm',
     ...cameraArgs, 'timing=' + prefix, 'linear=' + prefix + '.rgba32f'], {stdio: 'inherit'});
-  const snail = {...JSON.parse(readFileSync(prefix + '.json')), device: {vendor, device, description, architecture, isFallbackAdapter}};
+  const snail = {...JSON.parse(readFileSync(prefix + '.json')), device: {name, vendor, device, kind, driver, backend}};
   const cycles = shot.timing;
   function summarize(result) {
     assert.equal(result.renderSeconds.length, 5);

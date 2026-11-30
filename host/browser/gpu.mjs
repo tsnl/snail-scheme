@@ -1,7 +1,7 @@
-// The `Gpu` capability's host, as (snail shell gpu) calls it: the page's
-// WebGPU device, or Dawn's on Node (host/native/gpu.mjs), and the objects
-// the program made on it, each by the id this file gave it when it made
-// it. The program keeps an object as long
+// The `Gpu` capability's host on a page, as (snail shell gpu) calls it: the
+// page's WebGPU device, and the objects the program made on it, each by the id this file gave it when it made
+// it; on Node, host/native/gpu.mjs answers the same imports over wgpu.
+// The program keeps an object as long
 // as it likes and lets it go with `destroy`, which takes effect at the next
 // submit, after the commands that use it; an encoder, a pass and a command
 // buffer go once used, and the canvas's texture and its views at the next
@@ -50,11 +50,11 @@ async function pageImage(device, encoded) {
     write(texture) { device.queue.copyExternalImageToTexture({source: bitmap}, {texture}, [bitmap.width, bitmap.height]); bitmap.close(); }};
 }
 
-// A device of `gpu`, the page's or Node's, with the baseline features and
+// A device of `gpu`, the page's, with the baseline features and
 // the optional ones its adapter has. Buffers and storage bindings up to 1
 // GiB, 16384-texel textures, 64 bytes of color attachments per sample and
 // 32 KiB of workgroup memory, or as much as the adapter has.
-export async function requestDevice(gpu) {
+async function requestDevice(gpu) {
   const adapter = await gpu.requestAdapter() ?? await gpu.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) throw new Error('this host offers no WebGPU adapter');
   const missing = REQUIRED.filter(name => !adapter.features.has(name));

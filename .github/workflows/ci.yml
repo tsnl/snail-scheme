@@ -33,7 +33,9 @@ jobs:
       - uses: ./.github/actions/ci-shell
       - name: Check Rust formatting
         shell: nix-shell --arg withBlender false --run "bash -euo pipefail {0}"
-        run: cargo fmt --manifest-path crates/snail-scheme-support/Cargo.toml --all -- --check
+        run: |
+          cargo fmt --manifest-path crates/snail-scheme-support/Cargo.toml --all -- --check
+          cargo fmt --manifest-path crates/snail-scheme-gpu/Cargo.toml --all -- --check
       - name: Test Rust support
         shell: nix-shell --arg withBlender false --run "bash -euo pipefail {0}"
         run: cargo test --manifest-path crates/snail-scheme-support/Cargo.toml --all-features

@@ -17,9 +17,10 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   `(snail core base)`, `(snail core table)` and `(snail core io)`, so it
   compiles itself.
   Host-specific code lives only under `host/`: `chez/` for stage 0,
-  `native/` for Node, `browser/` for the page. Editor support lives under
-  `editors/`: the tree-sitter grammar and the Zed extension. Rust
-  crates live in `crates/`. Comparisons with other implementations live
+  `native/` for Node, `browser/` for the page, but for Node's GPU host,
+  a Rust addon over wgpu in `crates/snail-scheme-gpu`. Editor support
+  lives under `editors/`: the tree-sitter grammar and the Zed extension.
+  Rust crates live in `crates/`. Comparisons with other implementations live
   under `benches/`, each in an environment of its own. No program or
   library may depend on JavaScript: hosts beyond Node and the page, such
   as workerd, are the long-term direction
@@ -204,7 +205,9 @@ and keep it.
 
 Relevant checks are `make test`, `make check`,
 `cargo test --manifest-path crates/snail-scheme-support/Cargo.toml`, and
-`cargo fmt --manifest-path crates/snail-scheme-support/Cargo.toml --all -- --check`.
+`cargo fmt --all -- --check` with the `--manifest-path` of each crate,
+`crates/snail-scheme-support/Cargo.toml` and
+`crates/snail-scheme-gpu/Cargo.toml`.
 Stage 0 rebuilds the command line whenever its
 source changes; compiler changes must also pass `make bootstrap`, which
 rebuilds from Chez alone and checks that Chez and the compiled compiler
@@ -221,7 +224,7 @@ GitHub attachment and prints the image's Markdown, for the body or a
 comment. It uses a browser's GitHub session on the machine, and GitHub
 shows the file's name, so name the file for what it shows.
 GPU changes should run on a device: `make test-gpu` runs the GPU checks on
-Node's, through Dawn on Vulkan (lavapipe on a machine without a GPU, as
+Node's, through wgpu on Vulkan (lavapipe on a machine without a GPU, as
 CI is), and `make test-browser` on the page's, SwiftShader in headless
 Chromium.
 
