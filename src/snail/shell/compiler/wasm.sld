@@ -1785,8 +1785,6 @@
              (Cons (wat "local.set" (id temp) field)
                    (pattern-code fn arg (wat "local.get" (id temp)) fail))))))
 
-    ;; ---- Dynamic values ----
-
     ;; ---- Control ----
 
     ;; `suspend` records a yield in one global: the prompt it is aimed at,

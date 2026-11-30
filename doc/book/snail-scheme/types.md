@@ -304,12 +304,11 @@ references. JavaScript can retain those references and pass them to synchronous
 Wasm constructors/projectors, but cannot inspect their fields or substitute a
 JavaScript object, string or typed array. Exposed `String` and `Bytes` are opaque
 managed references; the staging convention above applies to calls into foreign imports.
-Affine values, including records that contain them, cannot cross this unrestricted
-boundary. Exposed signatures remain monomorphic; a parameter whose type the
+Exposed signatures remain monomorphic; a parameter whose type the
 target provides is a capability the build supplies, and the rest are the host's.
 A generic function has no one entry, so it cannot be exposed.
 The host must respect the declared `snail-scheme` types: Wasm representation checks do not
-prove nominal identity or permit treating a `String` as an `Array Char`.
+prove nominal identity or permit treating a `String` as its `Bytes`.
 
 An exposed function's parameters and result cross as the references they
 are, never null: an `Option` crosses as its enum, which the host holds
@@ -330,7 +329,6 @@ package's data, and the library reads it when it needs it:
 ```scheme
 (import
  (snail core base)
- (only (snail core task) tasks)
  (snail shell resource))
 
 
