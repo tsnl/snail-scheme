@@ -10,9 +10,8 @@
 // views of its memory, keeps the strings and bytes a program reads a
 // scalar at a time, waits in the program's tasks (`settle`), and draws the
 // device's timeline into a trace. The addon loads at the program's first
-// `request-device`, so a program that never asks needs none. A release
-// build's device runs its shaders unchecked (doc/book/graphics/plan.md,
-// "WebGPU on Node").
+// `request-device`, so a program that never asks needs none
+// (doc/book/graphics/plan.md, "WebGPU on Node").
 //
 // A browser decodes images and Node does not, so `decode-image` is npm's
 // @napi-rs/canvas package (github.com/Brooooooklyn/canvas), a 2D canvas
@@ -28,10 +27,10 @@ import {byteSnapshot, byteView} from '../browser/load.mjs';
 import {span, spansLater, traced, tracing} from '../browser/trace.mjs';
 
 // `program` gives the running program, whose memory holds staged Bytes;
-// `tasks` are its tasks; `release` is whether its package is a release
-// build's. Node has no canvas, so the program has no screen, and its own
-// targets are rgba8unorm, which reads back as a PNG's bytes.
-export function nodeGpu(program, tasks, {release = false} = {}) {
+// `tasks` are its tasks. Node has no canvas, so the program has no
+// screen, and its own targets are rgba8unorm, which reads back as a PNG's
+// bytes.
+export function nodeGpu(program, tasks) {
   const memory = () => program().exports.memory;
   const view = address => byteView(memory(), address);
   let host = null, waiter = null, reply = [], held = new Uint8Array(), decoded = null;
@@ -72,7 +71,7 @@ export function nodeGpu(program, tasks, {release = false} = {}) {
 
   async function opened() {
     try {
-      host = await createRequire(import.meta.url)('./snail-scheme-gpu.node').open(release);
+      host = await createRequire(import.meta.url)('./snail-scheme-gpu.node').open();
     } catch (error) {
       console.error(`no WebGPU device: ${error.message}`);
       return 1;

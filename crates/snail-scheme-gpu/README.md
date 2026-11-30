@@ -17,9 +17,7 @@ copies it into the program's package as
 scripts/build-gpu build/native-gpu build/snail-scheme-gpu.node
 ```
 
-A release build's package opens the device unchecked: its shaders run
-without bounds checks or loop bounds, and its workgroup memory is not
-zeroed. Beyond the features `host/browser/gpu.mjs` asks for, the device
+Beyond the features `host/browser/gpu.mjs` asks for, the device
 has two of wgpu's own when the adapter does, which a program sees in
 `device-features`: `wgpu-cooperative-matrix`, WGSL's
 `enable wgpu_cooperative_matrix;` with `coop_mat16x16` and its
