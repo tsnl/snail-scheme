@@ -13,6 +13,7 @@ import motion
 import policy
 
 PANEL = Path(__file__).with_name("references.tsv")
+ROW = struct.Struct("<14f")
 
 
 def prepare(store, row):
@@ -23,7 +24,7 @@ def prepare(store, row):
     data, ticks, _ = policy.planar_target(points)
     if ticks < 135:
         raise ValueError(f"{entry.uid} has only {ticks} planar ticks")
-    data = struct.pack("<4sI", b"WPT1", 136) + data[8:8 + 56 * 136]
+    data = struct.pack("<4sI", b"WPT1", 136) + data[8:8 + ROW.size * 136]
     receipt = dict(row, member=clip.meta["source_record"]["member"], start_s=stamp,
                    source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                    sha256=hashlib.sha256(data).hexdigest())

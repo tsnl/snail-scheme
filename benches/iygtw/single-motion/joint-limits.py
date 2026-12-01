@@ -4,9 +4,8 @@ from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
 
+from references import ROW
 from study import HORIZON, archive, run
-
-ROW = struct.Struct("<14f")
 
 
 def controls(path):

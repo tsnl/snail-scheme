@@ -2,7 +2,7 @@
 
 The [experiment book](../../../doc/book/games/iygtw-experiments/index.md) records the questions and gates. Every cell uses the same Snail Scheme sampler and tensor optimizer. Python prepares Atlas references, coordinates processes and renders traces. The research clips, checkpoints and renders live in the local AMASS area.
 
-Build both programs from the revision being tested. The commands below run in the project development environment with a WebGPU device, Node, NumPy and Pillow.
+Build both programs from the revision being tested. The commands below run in the project development environment with a WebGPU device and Node. The Python dependencies are pinned in [the Atlas requirements](../motion-browser/requirements.txt).
 
 ```sh
 ./snail-scheme build --target node benches/iygtw/closed-loop-walk.scm
@@ -33,3 +33,5 @@ The standing feasibility control uses the same physics binary and trace renderer
 ```sh
 python3 -B "$experiment/joint-limits.py" "$bank/references/e07ee5f8138121911d0791b3.wpt" "$bank/feasibility"
 ```
+
+For a separate physical feasibility check, `planner-control.py REFERENCE OUT` applies the existing short-horizon planner at the same three start frames and saves an overlay against the zero-residual servo. This check never supplies PPO rollouts or labels.
