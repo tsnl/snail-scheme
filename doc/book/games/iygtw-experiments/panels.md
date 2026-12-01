@@ -35,3 +35,16 @@ The two numeric error and survival columns describe the training clips. The full
 ## Does the 100-clip policy improve with eight times the training budget?
 
 Repeat the absolute-angle run with seed 307 for 256 rounds, starting from the same initialization. Keep the same 100 fitted references, six held-out references, reward, reset sampler, action rate and network. Compare full 300-start training panels at rounds 32, 64, 128 and 256. Compare the 18 held-out starts at the final checkpoint to the original 32-round result. The primary outcomes are three-second completions, worst survival time and largest link error. Review the earliest fall and largest-error replays for each final split. The added evaluation passes use deterministic actions and supply no data to training.
+
+The first 32 policy checkpoints, Adam states and training receipts reproduced the earlier run, as did the score rows for all 300 round-32 evaluations. The longer run sampled 84,724 decisions. Every fit capture supplied 10 or 11 reset groups of six trajectories.
+
+| Round | Completed on 100 clips | Earliest fall | Longest trial | Worst link error |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0 / 300 | 16 ticks | 44 ticks | 1.54 m |
+| 64 | 0 / 300 | 15 ticks | 52 ticks | 1.57 m |
+| 128 | 0 / 300 | 17 ticks | 87 ticks | 2.57 m |
+| 256 | 0 / 300 | 17 ticks | 90 ticks | 2.69 m |
+
+The 90-tick trial fell on its final tick. On the six held-out clips, completions remained 0 / 18. The earliest held-out fall moved from 17 to 22 ticks and worst link error rose from 1.22 to 1.55 m. Compared on identical starts, 281 of the 300 fit trials and all 18 held-out trials stayed upright longer at round 256. Eleven fit trials fell earlier and eight tied.
+
+In the largest-error fit replay, the final character stayed near the starting location while the target walked ahead, then tipped forward. On the earliest fit failure, both checkpoints tipped backward with the legs extended forward. Longer survival gives a failed run more time to accumulate spatial error. This seed learned to delay many falls but missed the three-second tracking gate on every start.
