@@ -26,6 +26,7 @@
    types->string
    type-key
    require-type-capacity
+   never-type?
    local-name
    bytes-type?
    buffer-type?
@@ -56,7 +57,7 @@
    R-Seq
    R-Match
    R-Ann
-   R-Under R-Implementation
+   R-Under
    Resolved-Clause
    Resolved-Pattern
    RP-Wild
@@ -245,9 +246,8 @@
             (Pair "Array" 1)
             (Pair "Mut-Array" 1)
             (Pair "Ref" 1)
-            (Pair "Resume" 1)
+            (Pair "Prompt" 2)
             (Pair "Never" 0)
-            (Pair "%Bindings" 0)
             (Pair "Fn" 0)))
 
     ;; Unique names look like `snail.core.base:map`; diagnostics show the source
@@ -301,6 +301,14 @@
         ((T-Row more (Some tail)) (row-parts tail (label-union labels more)))
         ((T-Row more (None)) (new Pair (first (label-union labels more)) (second (None))))
         (_ (new Pair (first labels) (second (Some row))))))
+
+    ;; The type with no values: an operation that answers it is never
+    ;; resumed, so performing it only unwinds.
+
+    (define (never-type? (type Type)) (→ Bool)
+      (match type
+        ((T-Con "Never" (Nil)) #t)
+        (_ #f)))
 
     (define (string-type? (type Type)) (→ Bool)
       (match type
@@ -532,8 +540,11 @@
       (R-Match
        ((scrutinee Resolved)
         (clauses (List Resolved-Clause))))
-      (R-Under ((effect String) (body Resolved)))
-      (R-Implementation ((params (List Type)) (result Type) (value Resolved)))
+      ;; The body may perform `label` besides what its context may, as
+      ;; the body of a `with-prompt` that handles it does.
+      (R-Under
+       ((label Type)
+        (body Resolved)))
       (R-Ann
        ((expr Resolved)
         (type Type))))

@@ -40,9 +40,9 @@
           2)))
 
 (define (handled (f (Fn → I64 ! Ask Tell))) (→ I64)
-  (handle Tell
-          ((tell (lambda (x) (unit))))
-          (handle Ask ((ask (lambda (x) (+ x 10)))) (f))))
+  (handle Tell ((tell (lambda (x resume) (resume (unit)))))
+    (handle Ask ((ask (lambda (x resume) (resume (+ x 10)))))
+      (f))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out

@@ -249,7 +249,8 @@
     ;; A call's arguments line up; a definition's body goes in by two
     ;; columns; a special form's first `distinguished` arguments go in by
     ;; four and its body by two. `let` has two distinguished arguments when
-    ;; it names a loop.
+    ;; it names a loop, and `handle`, which names its label as a named
+    ;; `let` names its loop, is laid out as one.
     (enum Rule
       (Call)
       (Definition)
@@ -345,7 +346,7 @@
     ;; rule that starts with `def` (case insensitive) is a definition.
 
     (define (indent-rule (name String)) (→ Rule)
-      (cond ((binding-name? name "let") (Let-Rule))
+      (cond ((or (binding-name? name "let") (= name "handle")) (Let-Rule))
             ((binding-name? name "let*") (Special 1))
             (else
              (match (known-rule name)

@@ -1,6 +1,5 @@
 (import
  (snail core base)
- (only (snail runtime channel) generator next)
  (snail core io))
 
 (record Coordinates
@@ -29,17 +28,18 @@
         (loop (+ i 1) (array-set v 0 (+ i 20))
               (if (= i 0) (lambda () (array-ref v 0)) saved)))))
 
-(define (suspended-version) (→ I64) (! IO Suspend)
-  (let ((versions (generator (lambda (give)
-                               (let loop ((i 0) (v (make-array 1 31)))
-                                 (if (= i 3) (give v)
-                                     (begin (when (= i 0) (give v))
-                                            (loop (+ i 1) (array-set v 0 i)))))))))
-    (match (next versions)
-      ((Some first) (match (next versions)
-                      ((Some last) (+ (array-ref first 0) (array-ref last 0)))
-                      (_ (panic "missing last version"))))
-      (_ (panic "missing first version")))))
+(effect Hand-Off ((hand-off (Fn (Array I64) → Unit))))
+
+;; The clause keeps a version while the loop runs to completion on resume.
+(define (suspended-version) (→ I64)
+  (handle Hand-Off ((hand-off (lambda (previous resume)
+                                (+ (resume (unit)) (array-ref previous 0)))))
+    (let loop ((i 0) (v (make-array 1 31)))
+      (if (= i 3)
+          (array-ref v 0)
+          (begin
+            (when (= i 0) (hand-off v))
+            (loop (+ i 1) (array-set v 0 i)))))))
 
 (define (overlapping-range) (→ I64)
   (let* ((original (list->array (list 1 2 3 4)))

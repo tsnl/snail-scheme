@@ -65,14 +65,9 @@
     (define (fail (why String)) (→ A) (! Invalid-Zip) (∀ (A))
       (absurd (invalid-zip why)))
 
-    (define (reading (work (Fn → T ! Suspend Invalid-Zip)))
-      (→ (Result T String))
-      (! Suspend)
-      (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Invalid-Zip
-                                      ((invalid-zip (lambda (why) (resume exit (Err why)))))
-                                      (Ok (work)))))))
+    (define (reading (work (Fn → T ! Invalid-Zip))) (→ (Result T String)) (∀ (T))
+      (handle Invalid-Zip ((invalid-zip (lambda (why resume) (Err why))))
+        (Ok (work))))
 
     ;; ---- Numbers ----
 
@@ -107,7 +102,7 @@
     ;; record is the last that its comment's length carries to the end, as
     ;; a comment may hold its signature too.
 
-    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String)) (! Suspend)
+    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String))
       (reading (lambda ()
                  (let* ((end (end-record tail))
                         (size (u32 tail (+ end 12)))
@@ -142,7 +137,7 @@
     ;; archive's order, each with its span.
 
     (define (zip-entries (directory Bytes) (start I64))
-      (→ (Result (List Zip-Entry) String)) (! Suspend)
+      (→ (Result (List Zip-Entry) String))
       (reading (lambda ()
                  (spanned (list-sort (lambda (a b) (< (● a start) (● b start)))
                                      (directory-headers directory))
@@ -232,7 +227,7 @@
     ;; header of 30 bytes, then the name and extra fields again, which may
     ;; differ from the directory's, then the bytes as kept.
 
-    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String)) (! Suspend)
+    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String))
       (reading (lambda ()
                  (unless (= (u32 span 0) 67324752)
                    (fail (string-append (● entry name) " has no local header where it should")))
@@ -243,7 +238,7 @@
                      (fail (string-append (● entry name) " does not match its CRC-32")))
                    contents))))
 
-    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes) (! Invalid-Zip Suspend)
+    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes) (! Invalid-Zip)
       (when (> (+ data (● entry compressed)) (array-length span))
         (fail (string-append (● entry name) " runs past its span")))
       (cond ((= (● entry method) 0)
@@ -457,18 +452,23 @@
 
     ;; The fixed block's codes: literal and length symbols 0 to 143 in 8
     ;; bits, 144 to 255 in 9, 256 to 279 in 7 and 280 to 287 in 8; every
-    ;; distance in 5.
+    ;; distance in 5. Each is a code `make-code` accepts, so its failure
+    ;; would be the reader's own error, and panics.
 
-    (define fixed-literals (→ Code) (! Invalid-Zip)
-      (make-code (array-generate 288
-                                 (lambda (symbol)
-                                   (cond ((< symbol 144) 8)
-                                         ((< symbol 256) 9)
-                                         ((< symbol 280) 7)
-                                         (else 8))))))
+    (define (fixed-code (lengths (Array I64))) (→ Code)
+      (handle Invalid-Zip ((invalid-zip (lambda (why resume) (panic why))))
+        (make-code lengths)))
 
-    (define fixed-distances (→ Code) (! Invalid-Zip)
-      (make-code (make-array 30 5)))
+    (define fixed-literals (→ Code)
+      (fixed-code (array-generate 288
+                                  (lambda (symbol)
+                                    (cond ((< symbol 144) 8)
+                                          ((< symbol 256) 9)
+                                          ((< symbol 280) 7)
+                                          (else 8))))))
+
+    (define fixed-distances (→ Code)
+      (fixed-code (make-array 30 5)))
 
     ;; ---- Copies ----
 
@@ -686,10 +686,10 @@
     ;; The `size` bytes the stream at byte `start` of `input` makes.
 
     (define (inflate-or-panic (input Bytes) (start I64) (size I64)) (→ Bytes)
-      (handle Invalid-Zip ((invalid-zip (lambda (why) (panic why))))
-              (inflated input start size)))
+      (handle Invalid-Zip ((invalid-zip (lambda (why resume) (panic why))))
+        (inflated input start size)))
 
-    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String)) (! Suspend)
+    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String))
       (reading (lambda () (inflated input start size))))
 
     ))

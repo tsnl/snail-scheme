@@ -31,7 +31,8 @@
 (define stored (→ Step) (Step pure-double))
 
 (define (answered (f (Fn → I64 ! Ask))) (→ I64)
-  (handle Ask ((ask (lambda (x) (* x 10)))) (f)))
+  (handle Ask ((ask (lambda (x resume) (resume (* x 10)))))
+    (f)))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (write-line out

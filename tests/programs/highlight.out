@@ -10,9 +10,9 @@
 "(record Point ((x F64)) (deriving Show)) (match p ((Point x) x) (_ 0))"
   punctuation:"(" keyword:"record" whitespace:" " type:"Point" whitespace:" " punctuation:"(" punctuation:"(" identifier:"x" whitespace:" " type:"F64" punctuation:")" punctuation:")" whitespace:" " punctuation:"(" keyword:"deriving" whitespace:" " type:"Show" punctuation:")" punctuation:")" whitespace:" " punctuation:"(" keyword:"match" whitespace:" " identifier:"p" whitespace:" " punctuation:"(" punctuation:"(" type:"Point" whitespace:" " identifier:"x" punctuation:")" whitespace:" " identifier:"x" punctuation:")" whitespace:" " punctuation:"(" identifier:"_" whitespace:" " number:"0" punctuation:")" punctuation:")"
   read: (record Point ((x F64)) (deriving Show)) (match p ((Point x) x) (_ 0))
-"(call/cc (lambda (again) (resume again 1)))"
-  punctuation:"(" identifier:"call/cc" whitespace:" " punctuation:"(" keyword:"lambda" whitespace:" " punctuation:"(" identifier:"again" punctuation:")" whitespace:" " punctuation:"(" identifier:"resume" whitespace:" " identifier:"again" whitespace:" " number:"1" punctuation:")" punctuation:")" punctuation:")"
-  read: (call/cc (lambda (again) (resume again 1)))
+"(handle Ask ((ask (lambda (x resume) (resume 1)))) body)"
+  punctuation:"(" keyword:"handle" whitespace:" " type:"Ask" whitespace:" " punctuation:"(" punctuation:"(" identifier:"ask" whitespace:" " punctuation:"(" keyword:"lambda" whitespace:" " punctuation:"(" identifier:"x" whitespace:" " identifier:"resume" punctuation:")" whitespace:" " punctuation:"(" identifier:"resume" whitespace:" " number:"1" punctuation:")" punctuation:")" punctuation:")" punctuation:")" whitespace:" " identifier:"body" punctuation:")"
+  read: (handle Ask ((ask (lambda (x resume) (resume 1)))) body)
 "#| outer #| inner |# still outer |#x"
   comment:"#| outer #| inner |# still outer |#" identifier:"x"
   read: x

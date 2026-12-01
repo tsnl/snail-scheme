@@ -27,7 +27,6 @@
    extern
    expose
    U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn Ref Mut-Array
-   Resume call/cc resume
    u8->i32 i32->u8
    let* cond case when unless and or result-let* result-for-each
    not unit panic ignore ok-or-panic

@@ -40,7 +40,8 @@
   (fold-left + 0 (map (lambda (f) (f 1)) (list (lambda (x) (ask x)) pure-inc))))
 
 (define (answered (f (Fn → I64 ! Ask))) (→ I64)
-  (handle Ask ((ask (lambda (x) (* x 100)))) (f)))
+  (handle Ask ((ask (lambda (x resume) (resume (* x 100)))))
+    (f)))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
   (rigid-first (lambda () (unit)) out)

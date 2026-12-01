@@ -377,8 +377,6 @@
                    "tests/host-boundary/snapshots.scm"
                    "tests/host-boundary/check.mjs"
                    "node")
-          (fixture suite "continuation host boundary" "tests/host-boundary/transfers.scm"
-                   "tests/host-boundary/transfers.mjs" "node")
           (fixture suite
                    "socket boundary"
                    "tests/socket-boundary/main.scm"

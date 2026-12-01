@@ -53,15 +53,13 @@
              (bad-wire "wire data has trailing bytes")))))
 
     (define (read-wire (bytes Bytes) (read (Fn Decoder → (Pair T Decoder) ! Invalid-Wire)))
-      (→ (Result T String)) (! Suspend) (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Invalid-Wire
-                                      ((invalid-wire (lambda (why) (resume exit (Err why)))))
-                                      (Ok (wire-value bytes read)))))))
+      (→ (Result T String)) (∀ (T))
+      (handle Invalid-Wire ((invalid-wire (lambda (why resume) (Err why))))
+        (Ok (wire-value bytes read))))
 
     (define (deserialize (bytes Bytes)) (→ T) (∀ (T)) (⊨ (Deserialize T))
-      (handle Invalid-Wire ((invalid-wire (lambda (why) (panic why))))
-              (wire-value bytes decode)))
+      (handle Invalid-Wire ((invalid-wire (lambda (why resume) (panic why))))
+        (wire-value bytes decode)))
 
     (define (byte-at (bytes Bytes) (at I64)) (→ U8) (! Invalid-Wire)
       (if (>= at (array-length bytes)) (bad-wire "wire data ended early")

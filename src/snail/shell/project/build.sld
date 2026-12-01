@@ -719,10 +719,8 @@
 
     (define (attempt (work (Fn → T ! IO Suspend Build-Stop))) (→ (Result T Failure))
       (! IO Suspend) (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Build-Stop
-                                      ((build-stop (lambda (why) (resume exit (Err why)))))
-                                      (Ok (work)))))))
+      (handle Build-Stop ((build-stop (lambda (why resume) (Err why))))
+        (Ok (work))))
 
     ;; A compile that fails stops the build with its diagnostic. One that
     ;; needs no producer asks for nothing.

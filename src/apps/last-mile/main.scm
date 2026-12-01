@@ -1,5 +1,5 @@
 (import
- (except (snail core base) Resume)
+ (snail core base)
  (only (snail shell files page) Page-File-Picker)
  (only (snail shell fetch page) Page-Fetch Page-Static-Resources)
  (snail core io)
@@ -292,16 +292,16 @@
     (match (city-files fetch store loading)
       ((Ok files)
        (handle Invalid-Gltf
-               ((invalid-gltf (lambda (why) (ignore (write-line out why)) (panic why))))
-               (drive-city (page-recording fetch picker)
-                           clock
-                           events
-                           gpu
-                           dom
-                           storage
-                           out
-                           loading
-                           files)))
+           ((invalid-gltf (lambda (why resume) (ignore (write-line out why)) (panic why))))
+         (drive-city (page-recording fetch picker)
+                     clock
+                     events
+                     gpu
+                     dom
+                     storage
+                     out
+                     loading
+                     files)))
       ((Err why)
        (set-attribute dom (document-root dom) "data-load-error" why)
        (report-ready events)))))

@@ -17,74 +17,31 @@
           Stream-Pending
           Stream-Item
           Stream-End
-          generator
-          next
-          collect)
+          Iterator
+          unfold-iterator
+          iterator-next
+          iterator->stream)
   (import
    (snail core base)
-   (only (snail core forms) %Bindings)
-   (only (snail core primitive) generator-scope start-producer attach-producer check-yield)
    (only (snail core task) await ticket current-scheduler tasks-wake!))
   (begin
 
-    ;; ---- Generators ----
+    ;; ---- Iterators ----
 
-    (enum (Pull T)
-      (Fresh)
-      (Pulling ((caller (Resume (Option T)))))
-      (At-Yield ((producer (Resume Unit))))
-      (Ended))
+    ;; A step answers the item and the iterator for the remaining items.
+    ;; Repeating a step on the same iterator starts at the same position.
+    (enum (Iterator T)
+      (Iterate ((step (Fn → (Option (Pair T (Iterator T))))))))
 
-    (record (Position T)
-      ((pull (Pull T))
-       (scope %Bindings)))
+    (define (iterator-next (iterator (Iterator T))) (→ (Option (Pair T (Iterator T)))) (∀ (T))
+      (match iterator ((Iterate step) (step))))
 
-    (define (return-to-pull (position (Position T))) (→ (Resume (Option T))) (∀ (T))
-      (match (● position pull)
-        ((Pulling caller) caller)
-        (_ (panic "generator has no outstanding pull"))))
-
-    (define (give! (position (Position T)) (item T)) (→ Unit) (! Suspend) (∀ (T))
-      (let ((caller (return-to-pull position)))
-        (check-yield (● position scope) caller)
-        (call/cc (lambda (producer)
-                   (set! (● position pull) (At-Yield producer))
-                   (resume caller (Some item))))))
-
-    (define (end! (position (Position T))) (→ Never) (! Suspend) (∀ (T))
-      (let ((caller (return-to-pull position)))
-        (set! (● position pull) (Ended))
-        (resume caller (None))))
-
-    ;; Construction does no producer work. Each outstanding pull owns a
-    ;; single return token. A wait parks that pull with the running task.
-    (define (generator (produce (Fn (Fn T → Unit ! Suspend) → Unit ! E)))
-      (→ (Fn → (Option T) ! IO Suspend E)) (! IO) (∀ (T E))
-      (let ((position (new Position (pull (Fresh)) (scope (generator-scope)))))
-        (lambda ()
-          (match (● position pull)
-            ((Ended) (None))
-            ((Pulling _) (panic "generator already has an outstanding pull"))
-            ((Fresh)
-             (call/cc (lambda (caller)
-                        (set! (● position pull) (Pulling caller))
-                        (start-producer (● position scope))
-                        (produce (lambda (item) (give! position item)))
-                        (end! position))))
-            ((At-Yield producer)
-             (call/cc (lambda (caller)
-                        (attach-producer (● position scope) producer)
-                        (set! (● position pull) (Pulling caller))
-                        (resume producer (unit)))))))))
-
-    (define (next (pull (Fn → (Option T) ! E))) (→ (Option T)) (! E) (∀ (T E))
-      (pull))
-
-    (define (collect (pull (Fn → (Option T) ! E))) (→ (List T)) (! E) (∀ (T E))
-      (let loop ((items (Nil)))
-        (match (next pull)
-          ((None) (reverse items))
-          ((Some item) (loop (Cons item items))))))
+    (define (unfold-iterator (state S) (step (Fn S → (Option (Pair T S)))))
+      (→ (Iterator T)) (∀ (S T))
+      (Iterate (lambda ()
+                 (match (step state)
+                   ((None) (None))
+                   ((Some (Pair item after)) (Some (Pair item (unfold-iterator after step))))))))
 
     ;; ---- Endpoints ----
 
@@ -94,8 +51,13 @@
        (readers (List (Fn → Unit ! IO)))
        (closed Bool)))
 
+    (record (Position T)
+      ((remaining (Option (Iterator T)))))
+
     (enum (Sender T) (Sending ((pipe (Pipe T)))))
-    (enum (Stream T) (Receiving ((pipe (Pipe T)))))
+    (enum (Stream T)
+      (Receiving ((pipe (Pipe T))))
+      (Iterating ((position (Position T)))))
 
     ;; An endpoint pair is an immutable value. Its constructor and the
     ;; mutable queue it connects are private to the runtime.
@@ -117,6 +79,9 @@
     (define (make-channel) (→ (Channel T)) (! IO) (∀ (T))
       (let ((pipe (new Pipe (front (Nil)) (back (Nil)) (readers (Nil)) (closed #f))))
         (Endpoints (Sending pipe) (Receiving pipe))))
+
+    (define (iterator->stream (iterator (Iterator T))) (→ (Stream T)) (! IO) (∀ (T))
+      (Iterating (new Position (remaining (Some iterator)))))
 
     ;; ---- Sending ----
 
@@ -153,8 +118,21 @@
                   (set! (● pipe back) (Nil))
                   (poll-pipe! pipe))))))
 
+    (define (read-iterator! (position (Position T))) (→ (Option T)) (! IO) (∀ (T))
+      (match (● position remaining)
+        ((None) (None))
+        ((Some iterator)
+         (match (iterator-next iterator)
+           ((None) (set! (● position remaining) (None)) (None))
+           ((Some (Pair item rest))
+            (set! (● position remaining) (Some rest)) (Some item))))))
+
     (define (stream-poll (stream (Stream T))) (→ (Stream-Poll T)) (! IO) (∀ (T))
-      (match stream ((Receiving pipe) (poll-pipe! pipe))))
+      (match stream
+        ((Receiving pipe) (poll-pipe! pipe))
+        ((Iterating position) (match (read-iterator! position)
+                                ((Some item) (Stream-Item item))
+                                ((None) (Stream-End))))))
 
     ;; A task cannot be preempted between observing an empty channel and
     ;; registering its ticket. Wakeups schedule it for a later turn.
@@ -171,7 +149,9 @@
         ((Stream-Pending) (wait-for-item! pipe) (read-pipe! pipe))))
 
     (define (stream-next (stream (Stream T))) (→ (Option T)) (! IO Suspend) (∀ (T))
-      (match stream ((Receiving pipe) (read-pipe! pipe))))
+      (match stream
+        ((Receiving pipe) (read-pipe! pipe))
+        ((Iterating position) (read-iterator! position))))
 
     (define (expect-item (stream (Stream T))) (→ T) (! IO Suspend) (∀ (T))
       (match (stream-next stream)

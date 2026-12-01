@@ -687,17 +687,14 @@
                           (rest (infer rest)))
                       (Pair (new Expr (term (Seq first rest)) (type (● rest type)) (loc loc)) ck)))
           ((R-Match scrutinee clauses) (infer-match ck scrutinee clauses loc))
-          ;; An annotation is what its expression is checked against, and is
-          ;; then that expression.
-          ((R-Implementation params result value)
-           (check-result ck value (T-Arrow params result (● ck ambient))))
-          ((R-Under effect inner)
+          ;; A handled body may perform its label as well.
+          ((R-Under label inner)
            (within ck (lambda (outer)
                         (infer
-                         (Checker-ambient-set outer
-                                              (T-Row (list (T-Con effect (Nil)))
-                                                     (Some (● outer ambient))))
+                         (Checker-ambient-set outer (T-Row (list label) (Some (● outer ambient))))
                          inner))))
+          ;; An annotation is what its expression is checked against, and is
+          ;; then that expression.
           ((R-Ann inner type)
            (threading ck ((inner (check-value inner type))
                           (then (fits type (● inner type) loc)))
@@ -1866,7 +1863,7 @@
     ;; program updates ordinary records and arrays by replacement, and
     ;; keeps what changes in cells, as (snail core io)'s ports do.
     (define (runtime-state? (owner String) (type String)) (→ Bool)
-      (and (member? type (list "snail.core.task:Queues" "snail.core.task:Task-Identity"
+      (and (member? type (list "snail.core.task:Queues" "snail.core.task:Running"
                                "snail.runtime.channel:Pipe" "snail.runtime.channel:Position"))
            (match (string-index type #\:)
              ((Some end) (string-prefix? (substring type 0 (+ end 1)) owner))

@@ -5,7 +5,6 @@
 ;; prints what `examples/tour.out` holds, and the test suite checks it.
 (import
  (snail core base)
- (only (snail runtime channel) generator collect)
  (snail core io))
 
 ;; ---- Values and definitions ----
@@ -106,12 +105,19 @@
 (define (greet (ask (Fn → String))) (→ String)
   (string-append "hello, " (ask)))
 
-;; ---- Suspension ----
+;; ---- Effects ----
 
-(define (count-down (n I64) (give (Fn I64 → Unit ! Suspend))) (→ Unit) (! Suspend)
+;; An effect is a label and its operations. Performing one stops the body
+;; of the nearest `handle` of it and calls the operation's clause with its
+;; arguments and `resume`, the rest of the body, to call at most once (a
+;; second call panics): here the clause collects each value emitted and
+;; carries on.
+(effect Emit ((emit (Fn I64 → Unit))))
+
+(define (count-down (n I64)) (→ Unit) (! Emit)
   (when (> n 0)
-    (give n)
-    (count-down (- n 1) give)))
+    (emit n)
+    (count-down (- n 1))))
 
 ;; ---- Macros ----
 
@@ -155,7 +161,9 @@
                        (newline out))))
                 (_ (write-line out (greet (lambda () "world"))))
                 (_ (write out
-                          (collect (generator (lambda (give) (count-down 3 give))))))
+                          (handle Emit ((emit (lambda (value resume) (Cons value (resume (unit))))))
+                            (count-down 3)
+                            (Nil))))
                 (_ (newline out))
                 (_ (let ((left (new Label (text "left")))
                          (right (new Label (text "right"))))

@@ -6,6 +6,29 @@
 
 (immutable-data)
 
+(define (step (n I64)) (→ (Option (Pair I64 I64)))
+  (if (< n 3) (Some (Pair n (+ n 1))) (None)))
+
+(define (first-value (iterator (Iterator I64))) (→ I64)
+  (match (iterator-next iterator)
+    ((Some (Pair n _)) n)
+    ((None) (panic "expected a nonempty iterator"))))
+
+(define (check-iterator) (→ Unit) (! IO Suspend)
+  (let* ((iterator (unfold-iterator 1 step))
+         (stream (iterator->stream iterator)))
+    (unless (= (first-value iterator) 1) (panic "iterator moved"))
+    (unless (= (expect-item stream) 1) (panic "lost first item"))
+    (match (stream-poll stream)
+      ((Stream-Item n) (unless (= n 2) (panic "lost second item")))
+      (_ (panic "iterator should be ready")))
+    (match (stream-next stream) ((None) (unit)) (_ (panic "past end")))
+    (match (stream-poll stream) ((Stream-End) (unit)) (_ (panic "expected end")))
+    (unless (= (first-value iterator) 1) (panic "shared iterator moved"))))
+
+(define (only-first (n I64)) (→ (Option (Pair I64 I64)))
+  (if (= n 0) (Some (Pair 7 1)) (panic "advanced beyond demand")))
+
 (define (check-buffer (channel (Channel I64))) (→ Unit) (! IO Suspend)
   (let ((sender (channel-sender channel)) (stream (channel-stream channel)))
     (ok-or-panic (send sender 3))
@@ -32,14 +55,13 @@
       (panic "updating the producer array changed a queued value"))))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
+  (check-iterator)
   (check-snapshot)
-  (let ((source (generator (lambda (give) (give 7) (panic "advanced beyond demand")))))
-    (match (next source)
-      ((Some n) (unless (= n 7) (panic "wrong first item")))
-      ((None) (panic "early end"))))
+  (unless (= (expect-item (iterator->stream (unfold-iterator 0 only-first))) 7)
+    (panic "wrong first item"))
   (check-buffer (make-channel))
   (let ((channel (ann (make-channel) (Channel I64))))
     (dispatch (lambda () (wait-for-end (channel-stream channel) out)))
     (dispatch (lambda () (wait-for-end (channel-stream channel) out)))
     (dispatch (lambda () (close-sender (channel-sender channel)))))
-  (write-line out "generator and drain passed"))
+  (write-line out "iterator and drain passed"))

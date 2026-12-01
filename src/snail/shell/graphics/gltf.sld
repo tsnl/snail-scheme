@@ -247,10 +247,8 @@
 
     (define (attempt-reading (work (Fn → T ! IO Suspend Invalid-Gltf)))
       (→ (Result T String)) (! IO Suspend) (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Invalid-Gltf
-                                      ((invalid-gltf (lambda (why) (resume exit (Err why)))))
-                                      (Ok (work)))))))
+      (handle Invalid-Gltf ((invalid-gltf (lambda (why resume) (Err why))))
+        (Ok (work))))
 
     ;; The scene in `file`, a .gltf or a .glb file, whose URIs are relative
     ;; to `base`, the URL of the directory holding it, ending in a slash.

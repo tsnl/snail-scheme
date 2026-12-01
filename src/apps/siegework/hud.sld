@@ -13,7 +13,7 @@
   (export
    game-hud)
   (import
-   (except (snail core base) Resume)
+   (snail core base)
    (snail shell app)
    (apps siegework grid)
    (apps siegework terrain)

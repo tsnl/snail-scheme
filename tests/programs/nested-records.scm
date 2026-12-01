@@ -65,10 +65,9 @@
 
 ;; A call that may suspend leaves an inactive result, here null for a
 ;; Segment, before the frames resume.
-(define (ask) (→ I64) (! Suspend)
-  (call/cc (lambda (k) (resume k 1))))
+(effect Ask ((ask (Fn → I64))))
 
-(define (build) (→ Segment) (! Suspend)
+(define (build) (→ Segment) (! Ask)
   (new Segment (from (new Point (x (ask)) (y 0))) (to (new Point (x 0) (y (ask)))) (label "asked")))
 
 (define (main (out Standard-Output)) (→ (Result Unit Io-Error)) (! IO Suspend)
@@ -176,5 +175,5 @@
                                                                                            (y 0)))))
                                                                              " "))))
     (write-line out
-                (show-segment
-                 (build)))))
+                (show-segment (handle Ask ((ask (lambda (resume) (resume 1))))
+                                (build))))))

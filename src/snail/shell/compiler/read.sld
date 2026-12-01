@@ -6,7 +6,7 @@
 ;; `generate-library` producer writes arrives as bytes instead, and is
 ;; decoded without passing through text. Every pass reads locations from
 ;; here, so the "Source failures" section also declares how any pass stops
-;; a compile through the ordinary Compiler-Stop operation.
+;; a compile: by performing Compiler-Stop, which nothing resumes.
 (define-library (snail shell compiler read)
   (export
    Loc
@@ -227,27 +227,31 @@
       (Failed ((diagnostics Diagnostics)))
       (Requested ((request Compiler-Request))))
 
+    ;; Stopping answers Never, so nothing resumes it: it only unwinds.
     (effect Compiler-Stop ((compiler-stop (Fn Stop → Never))))
 
     (define (stop (reason Stop)) (→ A) (! Compiler-Stop) (∀ (A))
       (absurd (compiler-stop reason)))
 
+    ;; A compile as a Result: each entry point's boundary.
+
     (define (compiling (work (Fn → T ! IO Suspend Compiler-Stop))) (→ (Result T Stop))
       (! IO Suspend) (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Compiler-Stop
-                                      ((compiler-stop (lambda (reason) (resume exit (Err reason)))))
-                                      (Ok (work)))))))
+      (handle Compiler-Stop ((compiler-stop (lambda (reason resume) (Err reason))))
+        (Ok (work))))
+
+    ;; `work`'s value, or what it found wrong, so a pass can check the
+    ;; rest of its items and report each one's failure together. Needing
+    ;; an input is no failure of the item: the request goes on to the
+    ;; compile's boundary, since a clause runs outside its `handle`.
 
     (define (recovering (work (Fn → T ! Suspend Compiler-Stop)))
       (→ (Result T Diagnostics)) (! Suspend Compiler-Stop) (∀ (T))
-      (call/cc (lambda (exit)
-                 (resume exit (handle Compiler-Stop
-                                      ((compiler-stop (lambda (reason)
-                                                        (match reason
-                                                          ((Failed ds) (resume exit (Err ds)))
-                                                          ((Requested _) (compiler-stop reason))))))
-                                      (Ok (work)))))))
+      (handle Compiler-Stop ((compiler-stop (lambda (reason resume)
+                                              (match reason
+                                                ((Failed diagnostics) (Err diagnostics))
+                                                ((Requested _) (stop reason))))))
+        (Ok (work))))
 
     ;; Fails the compile with `found`, unless it is empty.
 

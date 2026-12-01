@@ -47,50 +47,50 @@
 
     (define (device-checks (gpu Host-Gpu) (out Standard-Output) (resources Host-Resources))
       (→ (Result Unit Io-Error)) (! IO Suspend)
-      (handle Invalid-Gltf ((invalid-gltf (lambda (why) (panic why))))
-              (result-let* ((_ (write-line out (forward-material-check gpu resources)))
-                            (_ (write-line out
-                                           (string-append "decoded: "
-                                                          (texels (decoded-texels gpu)))))
-                            (_ (write-line out
-                                           (string-append "scene: "
-                                                          (texels (scene-frame gpu (Neutral))))))
-                            (_ (write-line out
-                                           (string-append "filmic: "
-                                                          (texels (scene-frame gpu (Filmic))))))
-                            (_ (write-line out
-                                           (string-append "photographic: "
-                                                          (texels
-                                                           (scene-frame gpu (Photographic))))))
-                            (_ (write-line out (string-append "squares: " (words (squares gpu)))))
-                            (_ (write-line out
-                                           (string-append "water normals: "
-                                                          (words (compute-words gpu
-                                                                                (string-append
-                                                                                 water-shader
-                                                                                 water-probe)
-                                                                                "water_main"
-                                                                                4
-                                                                                1)))))
-                            (_ (write-line out (string-append "scan: " (scan-frame gpu))))
-                            (_ (write-line out (string-append "sort: " (sort-frame gpu))))
-                            (_ (let ((splatted (splat-frames gpu)))
-                                 (result-let* ((_ (write-line out
-                                                              (string-append "splats: "
-                                                                             (texels (● splatted
-                                                                                        first))))))
-                                   (write-line out
-                                               (string-append "turned: "
-                                                              (texels (● splatted second)))))))
-                            (_ (let ((viewed (viewed-frames gpu)))
-                                 (result-let* ((_ (write-line out
-                                                              (string-append "viewed splats: "
-                                                                             (texels
-                                                                              (● viewed first))))))
-                                   (write-line out
-                                               (string-append "viewed turned: "
-                                                              (texels (● viewed second))))))))
-                (write-line out (string-append "timed: " (timed-pass gpu))))))
+      (handle Invalid-Gltf ((invalid-gltf (lambda (why resume) (panic why))))
+        (result-let* ((_ (write-line out (forward-material-check gpu resources)))
+                      (_ (write-line out
+                                     (string-append "decoded: "
+                                                    (texels (decoded-texels gpu)))))
+                      (_ (write-line out
+                                     (string-append "scene: "
+                                                    (texels (scene-frame gpu (Neutral))))))
+                      (_ (write-line out
+                                     (string-append "filmic: "
+                                                    (texels (scene-frame gpu (Filmic))))))
+                      (_ (write-line out
+                                     (string-append "photographic: "
+                                                    (texels
+                                                     (scene-frame gpu (Photographic))))))
+                      (_ (write-line out (string-append "squares: " (words (squares gpu)))))
+                      (_ (write-line out
+                                     (string-append "water normals: "
+                                                    (words (compute-words gpu
+                                                                          (string-append
+                                                                           water-shader
+                                                                           water-probe)
+                                                                          "water_main"
+                                                                          4
+                                                                          1)))))
+                      (_ (write-line out (string-append "scan: " (scan-frame gpu))))
+                      (_ (write-line out (string-append "sort: " (sort-frame gpu))))
+                      (_ (let ((splatted (splat-frames gpu)))
+                           (result-let* ((_ (write-line out
+                                                        (string-append "splats: "
+                                                                       (texels (● splatted
+                                                                                  first))))))
+                             (write-line out
+                                         (string-append "turned: "
+                                                        (texels (● splatted second)))))))
+                      (_ (let ((viewed (viewed-frames gpu)))
+                           (result-let* ((_ (write-line out
+                                                        (string-append "viewed splats: "
+                                                                       (texels
+                                                                        (● viewed first))))))
+                             (write-line out
+                                         (string-append "viewed turned: "
+                                                        (texels (● viewed second))))))))
+          (write-line out (string-append "timed: " (timed-pass gpu))))))
 
     ;; ---- Objects ----
 

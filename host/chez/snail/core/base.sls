@@ -6,7 +6,7 @@
    define lambda if begin let let* cond case when unless and or
    define-syntax syntax-rules quote else => _ ...
    type ann record new enum match
-   call/cc resume effect handle
+   effect handle
    +
    -
    *
@@ -79,7 +79,6 @@
    (rename (except (chezscheme) define lambda set! case map fold-left fold-right find
                    char-whitespace? char-numeric? char-alphabetic?
                    string->utf8 utf8->string)
-           (call/cc chez-call/cc)
            (string-length string-scalar-count)
            (substring scalar-substring))
    (rename (only (chezscheme) map) (map chez-map))
@@ -177,43 +176,55 @@
     (Ok ((value T)))
     (Err ((error E))))
 
-  ;; Never has no constructors. A transfer leaves before absurd is entered.
+  ;; Never has no constructors. An operation that answers it escapes to its
+  ;; handle before absurd is entered.
   (enum Never)
 
   (define (absurd never)
     (error #f "absurd: no value has type Never" never))
 
-  ;; ---- Continuations and ordinary handlers ----
+  ;; ---- Effects ----
 
-  (define (call/cc handler)
-    (chez-call/cc (lambda (escape)
-                    (handler (vector escape))
-                    (error 'call/cc "capture callback returned"))))
+  ;; Stage zero handles an operation by escaping to the nearest `handle`
+  ;; of it and running the clause there, outside it, as compiled code
+  ;; does. It cannot resume: the compiler's source performs only
+  ;; operations that answer Never, whose clauses never call `resume`. The
+  ;; handles running are a thread's own: the test runner compiles on
+  ;; several threads at once, and a parameter they shared would leave one
+  ;; thread's escapes in another's scope.
+  (define running-handles (make-thread-parameter '()))
 
-  (define (resume token value)
-    (let ([escape (vector-ref token 0)])
-      (unless escape (error 'resume "resume called twice"))
-      (vector-set! token 0 #f)
-      (escape value)))
-
-  (define effect-bindings (make-thread-parameter '()))
   (define-syntax effect
     (syntax-rules ()
+      [(_ (name parameter ...) operations) (effect name operations)]
       [(_ name ((op signature) ...))
        (begin (define name 'name)
-              (define op (lambda args (apply (cdr (assq op (effect-bindings))) args))) ...)]))
+              (define (op . arguments) (perform op arguments)) ...)]))
+
+  (define (perform op arguments)
+    (let ([running (assq op (running-handles))])
+      (unless running (error 'perform "no handle of this operation is running"))
+      ((cdr running) arguments)))
+
   (define-syntax handle
     (syntax-rules ()
-      [(_ name ((op impl) ...) body ...)
-       (let ([outer (effect-bindings)] [implementations (list impl ...)])
-         (parameterize ([effect-bindings
-                         (append (chez-map (lambda (key fn)
-                                             (cons key (lambda args
-                                                         (parameterize ([effect-bindings outer])
-                                                           (apply fn args)))))
-                                           (list op ...) implementations)
-                                 outer)])
-           body ...))]))
+      [(_ name ((op clause) ...) body ...)
+       (handling (list (cons op clause) ...) (lambda () body ...))]))
+
+  (define (handling clauses body)
+    ((call/cc
+      (lambda (escape)
+        (let* ([escapes (chez-map (lambda (entry) (escaping escape entry)) clauses)]
+               [value (parameterize ([running-handles (append escapes (running-handles))])
+                        (body))])
+          (lambda () value))))))
+
+  (define (escaping escape entry)
+    (cons (car entry)
+          (lambda (arguments)
+            (escape (lambda () (apply (cdr entry) (append arguments (list cannot-resume))))))))
+
+  (define (cannot-resume answer) (error 'resume "stage zero cannot resume"))
 
   (enum (Option T)
     (Some ((value T)))
@@ -500,9 +511,23 @@
 
   ;; ---- Tests ----
 
+  ;; An operation reaches the nearest handle of it, and a clause runs
+  ;; outside its own handle, so the same operation from a clause reaches
+  ;; the next one out.
+  (effect Test-Stop ((test-stop (Fn I64 → Never))))
+
+  (define (test-handles)
+    (unless (and (= (handle Test-Stop ((test-stop (lambda (n resume) (* n 10))))
+                      (+ 1 (test-stop 4)))
+                    40)
+                 (= (handle Test-Stop ((test-stop (lambda (n resume) (+ n 6))))
+                      (handle Test-Stop ((test-stop (lambda (n resume) (test-stop (+ n 1)))))
+                        (test-stop 1)))
+                    8))
+      (error 'test-base "an operation did not reach its handle")))
+
   (define (test-base)
-    (unless (= (call/cc (lambda (token) (resume token 42))) 42)
-      (error 'test-base "lost a continuation result"))
+    (test-handles)
     (for-each
      (lambda (entry)
        (let ((actual (match (string->i64 (car entry)) ((Some value) value) ((None) #f))))

@@ -59,23 +59,23 @@
     ((Err why) (check (= why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
 
 (define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error)) (! IO Suspend)
-  (handle Invalid-Gltf ((invalid-gltf (lambda (why) (panic why))))
-          (hinge fs)
-          (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
-          (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}"
-                   "the rig's nodes form a loop")
-          (refused (string-append "{\"nodes\":[{}],\"animations\":[{\"channels\":[{\"sampler\":0,"
-                                  "\"target\":{\"node\":0,\"path\":\"rotation\"}}],"
-                                  "\"samplers\":[{\"interpolation\":\"CUBICSPLINE\"}]}]}")
-                   "unsupported animation interpolation: CUBICSPLINE")
-          (let* ((m (model-at fs "tests/programs/data/crew.glb"))
-                 (rig (● m rig))
-                 (walk (named-clip m "walk")))
-            (check (> (length (● rig joints)) 1) "crew skin")
-            (check
-             (any? (lambda (v) (and (> (● v weights x) 0.0) (> (● v weights y) 0.0)))
-                   (● m binding vertices))
-             "crew has weighted vertices")
-            (check (and (> (● walk duration) 0.0) (not (null? (named-branch rig "Spine"))))
-                   "crew clips"))
-          (write-line out "Skinned animation")))
+  (handle Invalid-Gltf ((invalid-gltf (lambda (why resume) (panic why))))
+    (hinge fs)
+    (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
+    (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}"
+             "the rig's nodes form a loop")
+    (refused (string-append "{\"nodes\":[{}],\"animations\":[{\"channels\":[{\"sampler\":0,"
+                            "\"target\":{\"node\":0,\"path\":\"rotation\"}}],"
+                            "\"samplers\":[{\"interpolation\":\"CUBICSPLINE\"}]}]}")
+             "unsupported animation interpolation: CUBICSPLINE")
+    (let* ((m (model-at fs "tests/programs/data/crew.glb"))
+           (rig (● m rig))
+           (walk (named-clip m "walk")))
+      (check (> (length (● rig joints)) 1) "crew skin")
+      (check
+       (any? (lambda (v) (and (> (● v weights x) 0.0) (> (● v weights y) 0.0)))
+             (● m binding vertices))
+       "crew has weighted vertices")
+      (check (and (> (● walk duration) 0.0) (not (null? (named-branch rig "Spine"))))
+             "crew clips"))
+    (write-line out "Skinned animation")))

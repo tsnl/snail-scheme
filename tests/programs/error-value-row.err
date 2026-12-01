@@ -1,0 +1,1 @@
+a top-level value is pure: its initializer performs no effects
