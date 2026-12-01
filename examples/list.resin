@@ -30,10 +30,10 @@ def range(from: i64, to: i64) -> List(i64) =
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # copy, which is written. Handing `xs` to both does not compile.
-def squares_and_cubes(n: i64) -> Pair(i64, i64) =
+def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = fun(x) = x * x in
     let cube = fun(x) = x * x * x in
     let squares = map(ref(square), copy(xs)) in
     let cubes = map(ref(cube), xs) in
-    Pair(sum(ref(squares)), sum(ref(cubes)))
+    (sum(ref(squares)), sum(ref(cubes)))

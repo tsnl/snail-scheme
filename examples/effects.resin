@@ -30,11 +30,11 @@ effect Counter =
 # capture, and gives the handler its next state. `counted` has no row: its
 # state is its own business.
 for (A: Type)
-def counted(body: FnOnce() Counter -> A) -> Pair(A, i64) =
+def counted(body: FnOnce() Counter -> A) -> (A, i64) =
     handle Counter with
         state count = 0
-        fun next() = Pair(count, count + 1)
-        return(value) = Pair(value, count)
+        fun next() = (count, count + 1)
+        return(value) = (value, count)
     in body()
 
 # ---- A stream of writes, buffered ----
@@ -51,8 +51,8 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
         state held = empty()
         fun write(bytes) =
             let all = append(held, bytes) in
-            if length(all) < limit then Pair((), all)
-            else (write_all(out, whole(ref(all))); Pair((), empty()))
+            if length(all) < limit then ((), all)
+            else (write_all(out, whole(ref(all))); ((), empty()))
         return(value) = (write_all(out, whole(ref(held))); value)
     in body()
 

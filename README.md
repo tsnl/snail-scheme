@@ -28,14 +28,15 @@ def fibonacci(n: i32) -> i32 =
 
 ## 1. Values and their layout
 
-*Decided: dense structs, no collector, no interior pointers, slices by
-index, `Box` and `Ref`. Proposed: the rest.*
+*Decided: dense structs, tuples written `(a, b)`, no collector, no
+interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 
 | Type | Storage |
 | --- | --- |
 | `i8`…`i64`, `u8`…`u64`, `f16`, `f32`, `f64`, `bool`, `char` | Their bytes. |
 | `struct` | Its fields in declaration order, each at its natural alignment, as in Go or C. A struct inside a struct or an array is inline. |
 | `enum` | A tag, then room for its largest case, inline. |
+| `(A, B)` | A tuple: its parts side by side, as a struct's fields are. `()` is the empty one. |
 | `Box(T)` | One pointer to a `T` on the heap, which the box owns. |
 | `Array(T)` | One pointer to a buffer of `T`, side by side, which the array owns. Its length is fixed when it is made. |
 | `String` | UTF-8 bytes in a buffer it owns. |
@@ -148,16 +149,16 @@ effect Yield(T: Type) =
 
 **A handler may carry state** *(proposed)*. `state name = e` gives the
 handler a value it owns, threaded through its clauses: a `fun` clause
-answers `Pair(answer, next)`, a `ctl` clause calls `resume(answer, next)`,
+answers `(answer, next)`, a `ctl` clause calls `resume(answer, next)`,
 and `return(value) = e` sees the last one.
 
 ```
 for (A: Type)
-def counted(body: FnOnce() Counter -> A) -> Pair(A, i64) =
+def counted(body: FnOnce() Counter -> A) -> (A, i64) =
     handle Counter with
         state count = 0
-        fun next() = Pair(count, count + 1)
-        return(value) = Pair(value, count)
+        fun next() = (count, count + 1)
+        return(value) = (value, count)
     in body()
 ```
 
@@ -240,11 +241,9 @@ captures a `Ref`.
 3. **Is `Box` affine?** I assume so: dropping is silent and frees. Nothing
    then must be consumed by hand, because resources live with whatever
    owns them in the runtime.
-4. **Tuples.** A stateful clause answers two things. I wrote `Pair(a, b)`;
-   `(a, b)` would read better and is not in the spec.
-5. **`fun`/`ctl` on the clause**, as written here, or on the operation's
+4. **`fun`/`ctl` on the clause**, as written here, or on the operation's
    declaration.
-6. **Threads.** A `Box` can be handed to another thread whole. A `Ref`
+5. **Threads.** A `Box` can be handed to another thread whole. A `Ref`
    cannot be checked safely against a free on another thread, so either
    `Ref`s stay in the thread that made them, or shared read-only data is
    where a counted `Arc` earns its place.
