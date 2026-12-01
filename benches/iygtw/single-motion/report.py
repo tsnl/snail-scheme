@@ -43,7 +43,7 @@ if __name__ == "__main__":
         expected = {(case, mode, str(seed), split)
                     for case in recipe.get("cases", ("standing", "walking", "ten", "hundred"))
                     for mode in recipe.get("modes", ("angle", "residual", "torque")) for seed in recipe["seeds"]
-                    for split in (("fit", "held") if case in ("ten", "hundred") else ("fit",))}
+                    for split in (("fit", "held") if case in ("ten", "hundred", "thousand") else ("fit",))}
         if set(before) != expected or set(results) != expected:
             raise SystemExit("Incomplete or different set of comparisons")
         for key, old in before.items():

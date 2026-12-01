@@ -49,3 +49,12 @@ The matched 100-clip run uses the same actuator, seed and optimizer budget. At r
 python3 -Bu "$experiment/study.py" "$bank/references" "$bank/runs/hundred-256" \
   --cases hundred --modes angle --seeds 307 --rounds 256 --fit-rounds 32 64 128
 ```
+
+For the 1,000-capture study, prepare the larger pinned manifest into its own directory. It retains the original 100 training and six held-out excerpts. The 900 additions each come from a separate AMASS source take. To regenerate the selection from the normalized catalog, run `select-thousand.py STORE OUTPUT.tsv` and compare the output with `references-1000.tsv`. Selection used normalized catalog SHA-256 `0c26ce6f208b04eb1aab9a62f42ea44bb1bf4f85ff0e71e79043b932506bdcfa`. The pinned rows also allow preparation from a larger catalog containing the same sources.
+
+```sh
+python3 -B "$experiment/references.py" /mnt/Data/Datasets/iygtw/normalized-v1 "$bank/thousand-references" --thousand
+python3 -Bu "$experiment/study.py" "$bank/thousand-references" "$bank/runs/thousand-256" \
+  --cases thousand --modes angle --seeds 307 --rounds 256
+python3 -B "$experiment/compare-panels.py" "$bank/runs/hundred-256" "$bank/runs/thousand-256"
+```

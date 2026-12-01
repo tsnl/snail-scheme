@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 BENCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BENCH / "motion-bank"))
 archive = importlib.import_module("amass-closed-loop")
-from references import PANEL
+from references import PANEL, THOUSAND_PANEL
 
 MODES = ("torque", "angle", "residual")
 HORIZON = 90
@@ -132,7 +132,7 @@ def main():
     parser.add_argument("--node", default="node")
     parser.add_argument("--build", type=Path, default=Path("build/benches/iygtw"))
     parser.add_argument("--seeds", type=int, nargs="+", default=[307, 811, 1709])
-    parser.add_argument("--cases", nargs="+", choices=("standing","walking","ten","hundred"),
+    parser.add_argument("--cases", nargs="+", choices=("standing","walking","ten","hundred","thousand"),
                         default=["standing","walking","ten","hundred"])
     parser.add_argument("--rounds", type=int, default=32)
     parser.add_argument("--fit-rounds", type=int, nargs="+", default=[], metavar="ROUND",
@@ -149,7 +149,8 @@ def main():
         programs = [[args.node, args.build / name / "main.mjs"]
                     for name in ("closed-loop-walk","train-motor-gpu")]
         rows = json.loads((args.clips / "references.json").read_bytes())
-        with PANEL.open() as f:
+        panel = THOUSAND_PANEL if "thousand" in args.cases else PANEL
+        with panel.open() as f:
             pinned = list(csv.DictReader(f, delimiter="\t"))
         if [(r["uid"],r["sha256"],r["split"]) for r in rows] != [(r["uid"],r["sha256"],r["split"]) for r in pinned]:
             raise ValueError("prepared references differ from the experiment manifest")
@@ -159,17 +160,17 @@ def main():
         fit, held = (paths(r for r in rows if (r["split"] == "holdout") == test) for test in (False, True))
         if any(archive.digest(p) != refs[p.stem]["sha256"] for p in fit + held):
             raise ValueError("reference file changed")
-        receipt(args.out / "recipe.json", dict(protocol=1, manifest=archive.digest(PANEL),
+        receipt(args.out / "recipe.json", dict(protocol=1, manifest=archive.digest(panel),
                 binaries=[archive.digest(main.with_name(main.parent.name + ".wasm")) for _, main in programs],
                 study=archive.digest(Path(__file__)), seeds=args.seeds, rounds=args.rounds,
                 cases=args.cases, modes=args.modes, horizon=HORIZON,
                 fit_rounds=sorted(set(args.fit_rounds))))
-        cases = dict(standing=fit[:1], walking=fit[1:2], ten=fit[:10], hundred=fit)
+        cases = dict(standing=fit[:1], walking=fit[1:2], ten=fit[:10], hundred=fit[:100], thousand=fit[:1000])
         for seed in args.seeds:
             for case in args.cases:
                 for mode in args.modes:
                     train(args, case, seed, mode, cases[case],
-                          held if case in ("ten","hundred") else [], refs, programs)
+                          held if case in ("ten","hundred","thousand") else [], refs, programs)
 
 
 if __name__ == "__main__":
