@@ -1,7 +1,16 @@
 ;; A conditional rectified flow over three joint corrections. Both legs use
 ;; the same network. At deployment the zero latent gives a repeatable walk.
 (define-library (apps iygtw walking motor-flow)
-  (export Action-Row Motor-Flow Training-Data decode-motor-flow empty-flow flow-action fit-flow)
+  (export Action-Row
+          Motor-Flow
+          Training-Data
+          decode-motor-flow
+          decode-walking-flow
+          extend-walking-flow
+          walking-channels?
+          empty-flow
+          flow-action
+          fit-flow)
   (import
    (snail core base)
    (snail core table)
@@ -27,13 +36,41 @@
     (define (normal (s I64)) (→ F64)
       (* (sqrt (* -2.0 (log (uniform s)))) (cos (* (* 2.0 pi) (uniform (+ s 1))))))
     (define (feature-count (c I64) (h I64)) (→ I64) (+ (+ 5 (* 2 c)) h))
-    (define (decode-motor-flow (bytes Bytes) (channels I64)) (→ Motor-Flow)
-      (let* ((net (ann (deserialize bytes) Motor-Flow)) (h (● net hidden)))
+    (define (checked-flow (net Motor-Flow) (channels I64)) (→ Motor-Flow)
+      (let ((h (● net hidden)))
         (unless (and (= channels (● net channels)) (> channels 9) (> h 0)
                      (= (array-length (● net projection)) (* (+ channels 5) h))
                      (= (array-length (● net readout)) (* 3 (feature-count channels h))))
           (panic "incompatible motor flow checkpoint"))
         net))
+    (define (decode-motor-flow (bytes Bytes) (channels I64)) (→ Motor-Flow)
+      (checked-flow (deserialize bytes) channels))
+    (define (walking-channels? (n I64)) (→ Bool)
+      (or (= n 48) (= n 66) (= n 213)))
+    (define (decode-walking-flow (bytes Bytes)) (→ Motor-Flow)
+      (let ((net (ann (deserialize bytes) Motor-Flow)))
+        (unless (walking-channels? (● net channels)) (panic "unknown walking observation layout"))
+        (checked-flow net (● net channels))))
+    ;; Projection rows contain the flow prefix (bias, time, three coordinates) and the
+    ;; observation. Readout rows also contain the stance-scaled observation and hidden units.
+    (define (extend-walking-flow (net Motor-Flow) (channels I64)) (→ Motor-Flow)
+      (let* ((old (● net channels)) (h (● net hidden)) (stride (+ 5 old))
+             (features (feature-count old h)))
+        (unless (and (walking-channels? old) (walking-channels? channels) (>= channels old))
+          (panic "expected a wider walking observation layout"))
+        (let ((zeros (make-array (- channels old) 0.0)))
+          (define (projection-row (i I64)) (→ (Array F64))
+            (array-concatenate
+             (list (subarray (● net projection) (* i stride) (* (+ i 1) stride)) zeros)))
+          (define (readout-row (i I64)) (→ (Array F64))
+            (let* ((start (* i features)) (raw (+ start stride)) (stance (+ raw old))
+                   (weights (● net readout)))
+              (array-concatenate
+               (list (subarray weights start raw) zeros (subarray weights raw stance)
+                     zeros (subarray weights stance (+ start features))))))
+          (new Motor-Flow (seed (● net seed)) (channels channels) (hidden h)
+               (projection (array-concatenate (map projection-row (iota h))))
+               (readout (array-concatenate (map readout-row (iota 3))))))))
     (define (empty-flow (c I64) (h I64) (seed I64)) (→ Motor-Flow)
       (unless (and (> c 9) (> h 0)) (panic "invalid motor flow dimensions"))
       (let* ((n (+ c 5)) (m (feature-count c h)))

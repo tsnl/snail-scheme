@@ -38,8 +38,10 @@
         (let ((f (new Frame (pose (reference-pose clip phase)) (sites (sites)))))
           (end-biped!) f)))
     (new Walk (clip clip) (frames (array-generate n frame)) (path path) (phase phase))))
+(define (cyclic-walk (bytes Bytes)) (→ Walk)
+  (make-walk (decode-stride bytes) (make-array 0 0.0) (make-array 0 0.0)))
 (define (walk (fs Fs) (path String)) (→ Walk)
-  (make-walk (decode-stride (read-bytes fs path)) (make-array 0 0.0) (make-array 0 0.0)))
+  (cyclic-walk (read-bytes fs path)))
 ;; WPT1 holds finite 30 Hz samples: root travel, gait phase and the twelve pose channels.
 (define (finite-walk (bytes Bytes)) (→ Walk)
   (unless (and (>= (array-length bytes) 8) (= (u32 bytes 0) 827609175))
@@ -48,7 +50,9 @@
     (unless (and (>= n 2) (<= n 260) (= (array-length bytes) (+ 8 (* n 56))))
       (panic "invalid trajectory length"))
     (define (sample (i I64) (j I64)) (→ F64)
-      (f32->f64 (bits->f32 (i64->i32 (u32 bytes (+ 8 (* 4 (+ (* i 14) j))))))))
+      (let ((bits (u32 bytes (+ 8 (* 4 (+ (* i 14) j))))))
+        (when (= (modulo (quotient bits 8388608) 256) 255) (panic "nonfinite WPT1 sample"))
+        (f32->f64 (bits->f32 (i64->i32 bits)))))
     (make-walk (new Stride (frames n) (duration (/ (i64->f64 n) 30.0)) (length 0.0)
                     (samples (array-generate (* n 12)
                                              (lambda (k)
@@ -151,10 +155,10 @@
 
 ;; Hold the first pose for two real ticks. The preview interpolates the rest
 ;; in joint motor space with a control pose approximately every eight ticks.
-(define (motor-knots (d (Array F64)) (t I64) (h I64)) (→ (Array F64))
+(define (motor-knots (d (Array F64)) (t F64) (h I64)) (→ (Array F64))
   (let* ((last (- (knot-count h) 1))
          (at
-          (limit (/ (* (i64->f64 last) (i64->f64 (- t 1))) (i64->f64 (- h 2))) 0.0 (i64->f64 last)))
+          (limit (/ (* (i64->f64 last) (- t 1.0)) (i64->f64 (- h 2))) 0.0 (i64->f64 last)))
          (k (min (- last 1) (f64->i64 at))) (f (- at (i64->f64 k))) (base (* 6 k)))
     (array-generate 6 (lambda (j)
                         (+ (* (- 1.0 f) (array-ref d (+ base j)))
@@ -182,7 +186,7 @@
                 (let* ((j (+ i t))
                        (k (+ first j))
                        (offset (travel w first (+ j 1))))
-                  (drive-biped! (motor w k (motor-knots d t h)))
+                  (drive-biped! (motor w k (motor-knots d (i64->f64 t) h)))
                   (let ((row (tracking-residual w (+ k 1) offset)))
                     (for-each (lambda (k) (array-set! err (+ (* t 23) k) (array-ref row k)))
                               (iota 23)))))
@@ -235,27 +239,44 @@
           (cond ((lower-cost? next current) (Some next))
                 ((> scale 0.3) (line (* scale 0.5))) (else (None))))))))
 
+(enum Assistance (Unassisted) (Full-Plan) (Retained-Plan ((updates I64))))
+
+(define (seed-knots (action (Array F64)) (h I64)) (→ (Array F64))
+  (array-concatenate (list action (make-array (* 6 (- (knot-count h) 1)) 0.0))))
+
+;; Two ticks of the previous trajectory have already been executed. Sample what
+;; remains at the new knot times and hold the last correction beyond its horizon.
+(define (shift-knots (old (Array F64)) (h I64)) (→ (Array F64))
+  (if (= (array-length old) 6) (seed-knots old h)
+      (let ((last (- (knot-count h) 1)))
+        (define (sample (k I64)) (→ (Array F64))
+          (let ((tick (if (= k 0) 0.0
+                          (+ 1.0 (/ (i64->f64 (* k (- h 2))) (i64->f64 last))))))
+            (motor-knots old (+ 2.0 tick) h)))
+        (array-concatenate (map sample (iota (+ last 1)))))))
+
 (define (plan (w Walk)
               (first I64)
               (i I64)
               (h I64)
               (initial (Array F64))
+              (aid Assistance)
               (proposal (Option (Array F64))))
   (→ (Array F64))
   (define (predict (d (Array F64))) (→ Candidate)
     (new Candidate (knots d) (residual (errors w first i d h))))
-  (define (start (a (Array F64))) (→ Candidate)
-    (predict (array-concatenate (list a (make-array (* 6 (- (knot-count h) 1)) 0.0)))))
   (save-biped!)
-  (let* ((warm (start initial)) (best (match proposal
-                                        ((None) warm)
-                                        ((Some a)
-                                         (let ((p (start a)))
-                                           (if (lower-cost? p warm) p warm))))))
-    (let loop ((iter 0) (c best))
-      (match (if (= iter 3) (None) (descent predict c h))
-        ((Some next) (loop (+ iter 1) next))
-        ((None) (restore-biped!) (subarray (● c knots) 0 6))))))
+  (let* ((warm (predict initial)) (best (match proposal
+                                          ((None) warm)
+                                          ((Some a)
+                                           (let ((p (predict (seed-knots a h))))
+                                             (if (lower-cost? p warm) p warm))))))
+    (let loop ((left (match aid ((Retained-Plan n) n) (_ 3))) (c best))
+      (match (if (= left 0) (None) (descent predict c h))
+        ((Some next) (loop (- left 1) next))
+        ((None)
+         (restore-biped!)
+         (match aid ((Retained-Plan _) (● c knots)) (_ (subarray (● c knots) 0 6))))))))
 
 ;; ---- Policy observations and label collection ----
 
@@ -302,98 +323,176 @@
                                            (list (sin angle) (cos angle) (- (* 2.0 stance) 1.0))
                                            (append (array-ref legs s) (array-ref legs (- 1 s)))))))
                           (array-map squash (list->array c)))))))
+
+;; At each preview time take the change in six joint angles, pelvis pitch and height,
+;; plus the target forward speed. Finite targets hold their last sample at the boundary.
+(define (target-sample (w Walk) (side I64) (k I64) (delay I64)) (→ (Array F64))
+  (let* ((now (● (frame-at w k) pose)) (next (● (frame-at w (+ k delay)) pose)))
+    (array-generate 9 (lambda (j)
+                        (squash (cond ((< j 6) (let ((id (modulo (+ j (* 3 side)) 6)))
+                                                 (* 2.5
+                                                    (- (array-ref next id) (array-ref now id)))))
+                                      ((= j 6) (* 3.0 (- (array-ref next 6) (array-ref now 6))))
+                                      ((= j 7) (* 8.0 (- (array-ref next 7) (array-ref now 7))))
+                                      (else (- (speed-at w (+ k delay)) 1.1))))))))
+
+;; Only real decisions enter history. A zero presence flag distinguishes the missing prefix at reset.
+(define (past-sample (past (List (Array (Array F64)))) (side I64) (delay I64)) (→ (Array F64))
+  (if (< (length past) delay) (make-array 49 0.0)
+      (array-concatenate (list (make-array 1 1.0) (array-ref (list-ref past (- delay 1)) side)))))
+
+(define (temporal-inputs (w Walk) (k I64) (present (Array (Array F64)))
+                         (past (List (Array (Array F64)))) (size I64)) (→ (Array (Array F64)))
+                         (if (= size 48) present
+                             (array-generate 2 (lambda (s)
+                                                 (array-concatenate
+                                                  (append (list (array-ref present s)
+                                                                (target-sample w s k 8)
+                                                                (target-sample w s k 16))
+                                                          (if (= size 66) (Nil)
+                                                              (map
+                                                               (lambda (i) (past-sample past s i))
+                                                               (list 1 4 12)))))))))
+
 (record Controller
   ((flow (Option Motor-Flow))
-   (assisted Bool)
+   (aid Assistance)
    (preview I64)))
+(define (observation-width (model Controller) (labels I64)) (→ I64)
+  (max labels (match (● model flow) ((Some net) (● net channels)) (_ 48))))
+(define (observation-prefix (c (Array F64)) (n I64)) (→ (Array F64))
+  (if (= (array-length c) n) c (subarray c 0 n)))
+(define (predicted-action (model Controller) (observations (Array (Array F64))))
+  (→ (Option (Array F64)))
+  (match (● model flow)
+    ((None) (None))
+    ((Some net)
+     (Some (array-concatenate
+            (map (lambda (c) (flow-action net (observation-prefix c (● net channels))))
+                 (array->list observations)))))))
+;; The action starts with the six corrections applied for two real ticks. A
+;; retained plan also holds its future knots for the next decision.
 (record Decision
-  ((action (Array F64))
+  ((past (List (Array (Array F64))))
+   (action (Array F64))
    (labels (List Action-Row))))
-(define (decide (model Controller) (collect Bool) (mix I64) (seed I64)
-                (w Walk) (first I64) (i I64) (old (Array F64))) (→ Decision)
-                (let* ((c (contexts w first i old))
-                       (prediction (match (● model flow)
-                                     ((Some net) (Some (array-concatenate
-                                                        (map (lambda (j)
-                                                               (flow-action net (array-ref c j)))
-                                                             (iota 2)))))
-                                     ((None) (ann (None) (Option (Array F64))))))
-                       (needs-plan
-                        (or collect (● model assisted) (match prediction ((None) #t) (_ #f))))
-                       (expert (if needs-plan
-                                   (plan w
-                                         first
-                                         i
-                                         (● model preview)
-                                         (array-map (lambda (x) (* 0.65 x)) old)
-                                         (if (● model assisted) prediction (None)))
-                                   (make-array 6 0.0)))
-                       (action (match prediction ((None) expert)
-                                      ((Some p)
-                                       (if (or (● model assisted)
-                                               (and collect (< (random-index (+ seed i) 100) mix)))
-                                           expert
-                                           p)))))
-                  (new Decision (action action)
-                       (labels
-                        (if collect (map (lambda (j) (new Action-Row (context (array-ref c j))
-                                                          (action (subarray expert
-                                                                            (* j 3)
-                                                                            (+ (* j 3) 3)))))
-                                         (iota 2))
-                            (Nil))))))
+(define (decide (model Controller) (label-width I64) (mix I64) (seed I64)
+                (w Walk) (first I64) (i I64) (old (Array F64)) (past (List (Array (Array F64)))))
+  (→ Decision)
+  (let* ((present (contexts w first i old))
+         (size (observation-width model label-width))
+         (c (temporal-inputs w (+ first i) present past size))
+         (collect (> label-width 0))
+         (prediction (predicted-action model c))
+         (aid (● model aid))
+         (assisted (match aid ((Unassisted) #f) (_ #t)))
+         (needs-plan
+          (or collect assisted (match prediction ((None) #t) (_ #f))))
+         (expert (if needs-plan
+                     (plan w
+                           first
+                           i
+                           (● model preview)
+                           (match aid
+                             ((Retained-Plan _) (shift-knots old (● model preview)))
+                             (_ (seed-knots (array-map (lambda (x) (* 0.65 x)) old)
+                                            (● model preview))))
+                           aid
+                           (if assisted prediction (None)))
+                     (make-array 6 0.0)))
+         (action (match prediction ((None) expert)
+                        ((Some p)
+                         (if (or assisted
+                                 (and collect (< (random-index (+ seed i) 100) mix)))
+                             expert
+                             p)))))
+    (new Decision
+      (past (if (= size 213) (Cons present (take past (min 11 (length past)))) past))
+      (action action)
+      (labels
+       (if collect
+           (map
+            (lambda (j) (new Action-Row (context (observation-prefix (array-ref c j) label-width))
+                             (action (subarray expert
+                                               (* j 3)
+                                               (+ (* j 3) 3)))))
+            (iota 2))
+           (Nil))))))
+;; Both objectives give zero credit for every tick left after a fall.
+(enum Return-Objective (Mean-Tracking) (Tail-Tracking))
+(define (step-score (objective Return-Objective) (err (Pair F64 F64))) (→ F64)
+  (let ((squared (match objective
+                   ((Mean-Tracking) (● err first))
+                   ((Tail-Tracking) (* (● err second) (● err second))))))
+    (/ 1.0 (+ 1.0 (* 60.0 squared)))))
+
 (record Episode
   ((trial Trial)
    (labels (List Action-Row))))
-(define (episode (out Output-Port) (trace Bool) (collect Bool) (mix I64) (seed I64)
-                 (model Controller) (w Walk) (first I64) (ticks I64)) (→ Episode)
-                 (unless (and (>= first 0) (< first (● w clip frames)) (> ticks 0))
-                   (panic "invalid trial"))
-                 (let ((ground (make-array 49 0.0)))
-                   (reset-walk-at-speed! ground
-                                         (● w clip)
-                                         (/ (i64->f64 first) (i64->f64 (● w clip frames)))
-                                         (speed-at w first))
-                   (let loop ((i 0)
-                              (old (make-array 6 0.0))
-                              (peak 0.0)
-                              (score 0.0)
-                              (examples (ann (Nil) (List Action-Row))))
-                     (let* ((d (if (= (modulo i 2) 0) (decide model collect mix seed w first i old)
-                                   (new Decision (action old) (labels (Nil)))))
-                            (k (+ first i))
-                            (next (+ i 1))
-                            (offset (travel w first next)))
-                       (drive-biped! (motor w k (● d action)))
-                       (let* ((body (sites))
-                              (g (● (frame-at w (+ k 1)) sites))
-                              (err (measure g body offset))
-                              (worst (max peak (● err second)))
-                              (fell (fallen? ground))
-                              (rows (append (● d labels) examples))
-                              (total (+ score (/ 1.0 (+ 1.0 (* 60.0 (● err first)))))))
-                         (when trace (write-frame out next fell g body offset))
-                         (if (or fell (= next ticks))
-                             (let ((r (new Trial (ticks next) (fell fell) (peak worst)
-                                           (score (/ total (i64->f64 ticks)))
-                                           (distance (link-x 0)))))
-                               (end-biped!) (new Episode (trial r) (labels rows)))
-                             (loop next (● d action) worst total rows)))))))
+(define (episode (out Output-Port) (trace Bool) (label-width I64) (mix I64) (seed I64)
+                 (model Controller) (w Walk) (first I64) (ticks I64) (objective Return-Objective))
+  (→ Episode)
+  (unless (and (>= first 0) (< first (● w clip frames)) (> ticks 0))
+    (panic "invalid trial"))
+  (let ((ground (make-array 49 0.0)))
+    (reset-walk-at-speed! ground
+                          (● w clip)
+                          (/ (i64->f64 first) (i64->f64 (● w clip frames)))
+                          (speed-at w first))
+    (let loop ((i 0)
+               (old (make-array 6 0.0))
+               (past (ann (Nil) (List (Array (Array F64)))))
+               (peak 0.0)
+               (score 0.0)
+               (examples (ann (Nil) (List Action-Row))))
+      (let* ((d (if (= (modulo i 2) 0) (decide model label-width mix seed w first i old past)
+                    (new Decision (past past) (action old) (labels (Nil)))))
+             (k (+ first i))
+             (next (+ i 1))
+             (offset (travel w first next)))
+        (drive-biped! (motor w k (● d action)))
+        (let* ((body (sites))
+               (g (● (frame-at w (+ k 1)) sites))
+               (err (measure g body offset))
+               (worst (max peak (● err second)))
+               (fell (fallen? ground))
+               (rows (append (● d labels) examples))
+               (total (+ score (step-score objective err))))
+          (when trace (write-frame out next fell g body offset))
+          (if (or fell (= next ticks))
+              (let ((r (new Trial (ticks next) (fell fell) (peak worst)
+                            (score (/ total (i64->f64 ticks)))
+                            (distance (link-x 0)))))
+                (end-biped!) (new Episode (trial r) (labels rows)))
+              (loop next (● d action) (● d past) worst total rows)))))))
 (define (load-model (fs Fs) (s String) (h I64)) (→ Controller)
-  (if (string=? s "oracle") (new Controller (flow (None)) (assisted #f) (preview h))
-      (let* ((assist (and (> (string-length s) 9) (string=? (substring s 0 9) "assisted=")))
-             (path (if assist (substring s 9 (string-length s)) s)))
-        (new Controller
-          (flow (Some (decode-motor-flow (read-bytes fs path) channels)))
-          (assisted assist) (preview h)))))
+  (if (string=? s "oracle") (new Controller (flow (None)) (aid (Unassisted)) (preview h))
+      (let* ((size (string-length s))
+             (mode (if (> size 8) (substring s 0 8) ""))
+             (aid (cond ((string=? mode "refine1=") (Retained-Plan 1))
+                        ((string=? mode "refine2=") (Retained-Plan 2))
+                        ((and (> size 9) (string=? (substring s 0 9) "assisted=")) (Full-Plan))
+                        (else (Unassisted))))
+             (start (match aid ((Retained-Plan _) 8) ((Full-Plan) 9) (_ 0))))
+        (new Controller (flow (Some (decode-walking-flow (read-bytes fs (substring s start size)))))
+             (aid aid) (preview h)))))
 (define (eval-refs (out Output-Port) (fs Fs) (model Controller) (ticks I64)
-                   (refs (List String))) (→ Unit)
+                   (refs (List String)) (objective Return-Objective)) (→ Unit)
                    (write-line out
                                "clip\tstart\tticks\tfall\tpeak_m\tdistance_m\texpected_m\tscore")
                    (for-each (lambda (path)
                                (let ((w (walk fs path)))
                                  (for-each (lambda (k)
-                                             (let ((r (● (episode out #f #f 0 0 model w k ticks)
+                                             (let ((r (● (episode out
+                                                                  #f
+                                                                  0
+                                                                  0
+                                                                  0
+                                                                  model
+                                                                  w
+                                                                  k
+                                                                  ticks
+                                                                  objective)
                                                          trial)))
                                                (write-line out
                                                            (string-join
@@ -420,13 +519,23 @@
                      (new Start (walk w) (first (random-index (+ s 1) (● w clip frames))))))
        (iota 5)))
 
-(define (return-of (out Output-Port) (net Motor-Flow) (batch (List Start)) (ticks I64)) (→ F64)
-  (let* ((ctrl (new Controller (flow (Some net)) (assisted #f) (preview 12)))
+(define (return-of (out Output-Port)
+                   (net Motor-Flow)
+                   (batch (List Start))
+                   (ticks I64)
+                   (objective Return-Objective))
+  (→ F64)
+  (let* ((ctrl (new Controller (flow (Some net)) (aid (Unassisted)) (preview 12)))
          (scores (map (lambda (s)
-                        (● (episode out #f #f 0 0 ctrl (● s walk) (● s first) ticks) trial score))
+                        (● (episode out #f 0 0 0 ctrl (● s walk) (● s first) ticks objective)
+                           trial
+                           score))
                       batch)))
-    (+ (* 0.65 (/ (fold-left + 0.0 scores) (i64->f64 (length batch))))
-       (* 0.35 (fold-left min 1.0 scores)))))
+    (match objective
+      ((Mean-Tracking) (+ (* 0.65 (/ (fold-left + 0.0 scores) (i64->f64 (length batch))))
+                          (* 0.35 (fold-left min 1.0 scores))))
+      ((Tail-Tracking)
+       (/ (fold-left + 0.0 (take (list-sort (lambda (a b) (< a b)) scores) 2)) 2.0)))))
 
 (define (readout-indices (net Motor-Flow)) (→ (Array I64))
   (let ((n (quotient (array-length (● net readout)) 3)))
@@ -449,30 +558,68 @@
     (new Motor-Flow (seed (● net seed)) (channels (● net channels)) (hidden (● net hidden))
          (projection (● net projection)) (readout w))))
 
+;; Adjust the endpoint readout along four balance directions. Each pair changes
+;; hip or ankle feedback to torso pitch and pitch rate. Context 9 encodes support
+;; from -1/sqrt(2) to +1/sqrt(2), so the swing leg gets zero change at full lift.
+(define (balance-readout (net Motor-Flow) (gains (List String))) (→ Motor-Flow)
+  (unless (= (length gains) 4) (panic "expected four balance gains in hundredths"))
+  (let* ((ankle (* 2 (quotient (array-length (● net readout)) 3)))
+         ;; Five flow inputs precede the context. Its pitch/rate are at 2 and 3.
+         (raw (list->array (list 7 8 (+ ankle 7) (+ ankle 8))))
+         (stance (array-map (lambda (i) (+ i (● net channels))) raw))
+         (half (list->array (map (lambda (g) (/ (i64->f64 (integer g)) 200.0)) gains))))
+    (shift-net net (array-concatenate (list raw stance))
+               (array-concatenate (list half (array-map (lambda (v) (* (sqrt 2.0) v)) half))) 1.0)))
+
+;; Label the neural rollout with the planner on exactly the same saved states.
+;; Episode prepends each right/left pair. Reversing gives chronological left/right pairs.
+(define (audit-actions (out Output-Port) (net Motor-Flow) (w Walk) (first I64) (ticks I64) (h I64))
+  (→ Unit)
+  (when (and (> (array-length (● w path)) 0) (>= (+ first ticks) (● w clip frames)))
+    (panic "trajectory ends before requested ticks"))
+  (let* ((model (new Controller (flow (Some net)) (aid (Unassisted)) (preview h)))
+         (data (episode out #f (● net channels) 0 0 model w first ticks (Tail-Tracking))))
+    (write-line out
+                "tick\tleg\tpitch_obs\trate_obs\tsupport_obs\tnet_hip\tnet_knee\tnet_ankle\tplanner_hip\tplanner_knee\tplanner_ankle")
+    (let loop ((rows (reverse (● data labels))) (i 0))
+      (match rows
+        ((Nil) (unit))
+        ((Cons row rest)
+         (let* ((c (● row context))
+                (values (append (list (array-ref c 2) (array-ref c 3) (array-ref c 9))
+                                (append (array->list (flow-action net c))
+                                        (array->list (● row action))))))
+           (write-line out (string-join (append (list (show (* 2 (quotient i 2)))
+                                                      (if (= (modulo i 2) 0) "left" "right"))
+                                                (map f64->string values)) "\t"))
+           (loop rest (+ i 1))))))))
+
 ;; Compare mirrored changes on identical starting states. Keep the best sampled
 ;; readout or the estimated return-gradient update only if it wins that batch.
 (define (update-return (out Output-Port)
                        (net Motor-Flow)
                        (walks (Array Walk))
                        (round I64)
-                       (seed I64))
+                       (seed I64) (objective Return-Objective))
   (→ Motor-Flow)
   (let* ((s (+ seed (* round 100003))) (batch (start-panel walks s))
-         (ticks (min 120 (+ 45 (* 2 round)))) (idx (readout-indices net))
-         (n (array-length idx)) (radius (if (< round 24) 0.06 0.035))
-         (base (return-of out net batch ticks)))
+         (ticks (match objective ((Mean-Tracking) (min 120 (+ 45 (* 2 round))))
+                       ((Tail-Tracking) (min 240 (+ 90 (* 2 round)))))) (idx (readout-indices net))
+                       (n (array-length idx)) (radius (if (< round 24) 0.06 0.035))
+                       (base (return-of out net batch ticks objective)))
     (let loop ((k 0) (sum (make-array n 0.0)) (best net) (score base))
       (if (= k 6)
           (let* ((norm (sqrt (+ 1e-10 (/ (inner sum sum) (i64->f64 n)))))
                  (step (shift-net net idx sum (/ (* 0.75 radius) norm))))
-            (if (> (return-of out step batch ticks) score) step best))
+            (if (> (return-of out step batch ticks objective) score) step best))
           (let* ((direction (array-generate n (lambda (j)
                                                 (if (= 0 (random-index (+ (+ s (* k 4177)) j) 2))
                                                     -1.0
                                                     1.0))))
                  (plus (shift-net net idx direction radius))
                  (minus (shift-net net idx direction (- 0.0 radius)))
-                 (p (return-of out plus batch ticks)) (m (return-of out minus batch ticks))
+                 (p (return-of out plus batch ticks objective))
+                 (m (return-of out minus batch ticks objective))
                  (new-sum (array-generate n (lambda (j)
                                               (+ (array-ref sum j)
                                                  (* (- p m) (array-ref direction j)))))))
@@ -481,7 +628,7 @@
                   (else (loop (+ k 1) new-sum best score))))))))
 
 (define (improve (fs Fs) (out Output-Port) (panel String) (source String) (dest String)
-                 (first I64) (last I64) (seed I64)) (→ Unit)
+                 (first I64) (last I64) (seed I64) (objective Return-Objective)) (→ Unit)
                  (let* ((index (decode-training-rows
                                 (read-bytes fs (string-append panel "/training.rows"))))
                         (walks (array-generate (● index count) (lambda (i)
@@ -491,47 +638,102 @@
                                                                                       (reference-name
                                                                                        index
                                                                                        i))))))
-                        (net (decode-motor-flow (read-bytes fs source) channels)))
+                        (net (decode-walking-flow (read-bytes fs source))))
                    (unless (and (>= first 0) (>= last first))
                      (panic "invalid return optimization rounds"))
                    (let loop ((k first) (model net))
                      (if (= k last) (write-bytes fs dest (serialize model))
-                         (loop (+ k 1) (update-return out model walks k seed))))))
+                         (loop (+ k 1) (update-return out model walks k seed objective))))))
+
+(define (label-source (bytes Bytes)) (→ Walk)
+  (if (and (>= (array-length bytes) 4) (= (u32 bytes 0) 827609175))
+      (finite-walk bytes) (cyclic-walk bytes)))
+
+;; Every finite training window has real samples through the last planner and policy previews,
+;; including the following sample needed to estimate forward speed. Cycles may wrap.
+(define (label-start (w Walk) (ticks I64) (future I64) (seed I64)) (→ I64)
+  (let ((n (● w clip frames)))
+    (if (= (array-length (● w path)) 0) (random-index seed n)
+        (let* ((last-decision (* 2 (quotient (- ticks 1) 2)))
+               (last-sample (max ticks (+ last-decision future)))
+               (starts (- n last-sample)))
+          (unless (> starts 0) (panic "trajectory ends before the training window and its preview"))
+          (random-index seed starts)))))
+
+(define (collect-rows! (fs Fs) (out Output-Port) (h I64) (label-width I64) (args (List String)))
+  (→ Unit)
+  (match args
+    ((Cons model (Cons length (Cons seed-text (Cons mix (Cons dest refs)))))
+     (let* ((m (load-model fs model h))
+            (future (max (+ h 1) (if (> (observation-width m label-width) 48) 17 5)))
+            (ticks (integer length))
+            (seed (integer seed-text))
+            (percent (integer mix)))
+       (unless (> ticks 0) (panic "training takes positive ticks"))
+       (unless (and (>= percent 0) (<= percent 100)) (panic "expert share must be 0 to 100"))
+       (let loop ((paths refs) (i 0) (rows (ann (Nil) (List Action-Row))))
+         (match paths
+           ((Nil) (write-bytes fs dest (serialize (new Training-Data (rows rows)))))
+           ((Cons path rest) (let* ((w (label-source (read-bytes fs path))) (s (+ seed (* i 91)))
+                                    (r (episode out
+                                                #f
+                                                label-width
+                                                percent
+                                                s
+                                                m
+                                                w
+                                                (label-start w ticks future s)
+                                                ticks (Mean-Tracking))))
+                               (loop rest (+ i 1) (append (● r labels) rows))))))))
+    (_ (panic "expected MODEL TICKS SEED EXPERT_PERCENT DEST REFS..."))))
 
 (define (run (args (List String)) (fs Fs) (out Output-Port) (h I64)) (→ Unit)
   (unless (> h 2) (panic "motor preview needs at least three ticks"))
   (match args
     ((Cons "improve" (Cons panel (Cons source (Cons dest (Cons first (Cons last (Cons s (Nil))))))))
-     (improve fs out panel source dest (integer first) (integer last) (integer s)))
+     (improve fs out panel source dest (integer first) (integer last) (integer s) (Mean-Tracking)))
+    ((Cons "improve-tail"
+           (Cons panel (Cons source (Cons dest (Cons first (Cons last (Cons s (Nil))))))))
+     (improve fs out panel source dest (integer first) (integer last) (integer s) (Tail-Tracking)))
     ((Cons "trace-path" (Cons model (Cons ref (Cons length (Nil)))))
      (let ((w (finite-walk (read-bytes fs ref))) (n (integer length)))
        (unless (and (> n 0) (< n (● w clip frames)))
          (panic "trajectory ends before requested ticks"))
        (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
-       (episode out #t #f 0 0 (load-model fs model h) w 0 n) (unit)))
+       (episode out #t 0 0 0 (load-model fs model h) w 0 n (Mean-Tracking)) (unit)))
     ((Cons "trace" (Cons model (Cons ref (Cons first (Cons ticks (Nil))))))
      (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
-     (episode out #t #f 0 0 (load-model fs model h) (walk fs ref) (integer first) (integer ticks))
+     (episode out
+              #t
+              0
+              0
+              0
+              (load-model fs model h)
+              (walk fs ref)
+              (integer first)
+              (integer ticks)
+              (Mean-Tracking))
      (unit))
     ((Cons "eval" (Cons model (Cons ticks refs)))
-     (eval-refs out fs (load-model fs model h) (integer ticks) refs))
-    ((Cons "collect" (Cons model (Cons ticks (Cons seed-text (Cons mix (Cons dest refs))))))
-     (let ((m (load-model fs model h)) (seed (integer seed-text)) (percent (integer mix)))
-       (unless (and (>= percent 0) (<= percent 100)) (panic "expert share must be 0 to 100"))
-       (let loop ((paths refs) (i 0) (rows (ann (Nil) (List Action-Row))))
-         (match paths
-           ((Nil) (write-bytes fs dest (serialize (new Training-Data (rows rows)))))
-           ((Cons path rest) (let* ((w (walk fs path)) (s (+ seed (* i 91)))
-                                    (r (episode out
-                                                #f
-                                                #t
-                                                percent
-                                                s
-                                                m
-                                                w
-                                                (random-index s (● w clip frames))
-                                                (integer ticks))))
-                               (loop rest (+ i 1) (append (● r labels) rows))))))))
+     (eval-refs out fs (load-model fs model h) (integer ticks) refs (Mean-Tracking)))
+    ((Cons "eval-tail" (Cons model (Cons ticks refs)))
+     (eval-refs out fs (load-model fs model h) (integer ticks) refs (Tail-Tracking)))
+    ((Cons "collect" args) (collect-rows! fs out h 48 args))
+    ((Cons "collect-temporal" args) (collect-rows! fs out h 213 args))
+    ((Cons "audit-actions" (Cons model (Cons ref (Cons first (Cons ticks (Nil))))))
+     (audit-actions out
+                    (decode-walking-flow (read-bytes fs model))
+                    (label-source (read-bytes fs ref))
+                    (integer first) (integer ticks) h))
+    ((Cons "balance-readout" (Cons model (Cons dest gains)))
+     (write-bytes fs
+                  dest
+                  (serialize (balance-readout (decode-walking-flow (read-bytes fs model)) gains))))
+    ((Cons "lift" (Cons source (Cons dest (Cons width (Nil)))))
+     (write-bytes fs
+                  dest
+                  (serialize (extend-walking-flow (decode-walking-flow (read-bytes fs source))
+                                                  (integer width)))))
     ((Cons "fit" (Cons width (Cons seed (Cons dest paths))))
      (let* ((files (list->array paths)) (net (empty-flow channels (integer width) (integer seed)))
             (trained (fit-flow net
@@ -540,7 +742,7 @@
        (write-bytes fs dest (serialize trained))))
     (_
      (panic
-      "expected eval MODEL|oracle TICKS REFS..., trace MODEL REF START TICKS, collect MODEL TICKS SEED EXPERT_PERCENT DEST REFS..., fit WIDTH SEED DEST LABELS..., or improve PANEL MODEL DEST FIRST LAST SEED"))))
+      "expected eval|eval-tail MODEL TICKS REFS... (MODEL can be a checkpoint, oracle, assisted=FILE, refine1=FILE or refine2=FILE), trace MODEL REF START TICKS, collect|collect-temporal MODEL TICKS SEED EXPERT_PERCENT DEST REFS..., audit-actions MODEL REF FIRST TICKS, balance-readout MODEL DEST HIP_P HIP_D ANKLE_P ANKLE_D, fit WIDTH SEED DEST LABELS..., lift MODEL DEST CHANNELS, or improve|improve-tail PANEL MODEL DEST FIRST LAST SEED"))))
 
 (define (main (args Arguments) (fs Fs) (out Output-Port)) (→ Unit)
   (match (list-tail (command-line args) 1)

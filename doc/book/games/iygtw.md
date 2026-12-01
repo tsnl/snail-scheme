@@ -556,6 +556,82 @@ length. The update uses 65% of the five-trial mean and 35% of the lowest
 trial return. The evaluation retains the best validation checkpoint, including
 the original fit. No planner labels are needed during these updates.
 
+The GPU fine-tuner differentiates through all three integration steps from
+the zero latent used in deployment. Adam updates both the hidden projection
+and the readout on batches of 64 planner-labeled leg observations. The loss
+is squared error on the three corrections before the actuator clamp. At its
+first update the trainer checks all 64 predictions against the deployed
+scalar policy after clamping. The one-step checkpoint and checkpoints at
+powers of four use the same format as the original controller. A seed fixes
+the sampled rows. Compare physical rollouts to select a checkpoint.
+
+```sh
+./snail-scheme build --target node benches/iygtw/train-motor-gpu.scm
+run="$bank/my-closed-loop-run"
+checkpoint="$run/flow-4.bin"
+mkdir -p "$run/gpu"
+node build/benches/iygtw/train-motor-gpu/main.mjs \
+  "$checkpoint" "$run/gpu" 61201 1024 "$run"/labels-*.bin
+```
+
+The controller and fine-tuner support three observation layouts. The original
+48 channels include the current body state, previous motor corrections and a
+short preview. The 66-channel layout appends reference samples eight and
+sixteen simulation ticks ahead. Each adds the change in six joint angles,
+pelvis pitch and height, and the target speed. Finite trajectories hold the
+final pose at their boundary. The 213-channel layout also includes the original
+48 channels from one, four and twelve policy decisions ago. Each past sample
+has a presence bit. At 30 simulation ticks and 15 policy decisions per second
+the oldest sample covers 0.8 seconds. A new rollout fills the history as the
+body moves.
+
+Use `collect-temporal` to record the complete 213-channel observation for
+both legs. The GPU trainer takes the prefix required by its checkpoint, so
+all three layouts can train on the same labeled states. Use `lift` to append
+zero-initialized input weights, preserving every motor output at the start
+of the comparison. Regular `collect` continues to write 48-channel labels.
+Set `cycle` to a packed WLK1 reference in the training panel.
+
+```sh
+walk=build/benches/iygtw/closed-loop-walk/main.mjs
+node "$walk" --preview 16 collect-temporal "$checkpoint" 180 61004 100 "$run/windows.bin" "$cycle"
+node "$walk" lift "$checkpoint" "$run/history.bin" 213
+mkdir -p "$run/history-fit"
+node build/benches/iygtw/train-motor-gpu/main.mjs \
+  "$run/history.bin" "$run/history-fit" 61004 4096 "$run/windows.bin"
+```
+
+Both collection commands also accept Atlas's finite WPT1 trajectory. Its
+root position, gait phase and joint pose come from the selected capture on
+each tick. The exporter uses the same MOT1 span and planar projection as
+Atlas. It reports the actual start time, available ticks, boundary and target
+digest. Collection samples a start whose entire episode and lookahead fit
+inside the recorded window. Choose a shorter episode for a short excerpt.
+
+```sh
+python3 -B benches/iygtw/motion-browser/export-target.py "$motion" 0 "$run/capture.wpt"
+node "$walk" --preview 16 collect-temporal "$checkpoint" 90 61004 100 "$run/capture-labels.bin" "$run/capture.wpt"
+```
+
+The `improve-tail` variant of physical-return training scores the farthest
+link from its target on each tick. A distance of `d` metres earns
+`1 / (1 + 60 d²)`. A fall leaves zero credit for the remaining ticks.
+The update maximizes the average return of the lowest two of five sampled
+starts. Its horizon grows from 90 to 240 ticks. Pass `eval-tail` in
+place of `eval` to report this per-start score with the usual falls, travel
+and peak errors. Both commands run the same deterministic physical controller.
+
+The additional overground panel reads Atlas's prepared MOT1 files for KIT and
+Eyes Japan. It takes one compatible cycle per recording and up to three per
+source performer. A stable hash assigns each performer to one split before
+any physics trials. The output includes a binary training-row index, the
+normalized clip IDs, rejected candidates and source pose sheets. Set
+`normalized` to the Atlas library directory containing `clips.rows`.
+
+```sh
+python3 -B benches/iygtw/motion-browser/amass-overground.py "$normalized" "$run/overground-panel"
+```
+
 The study verifies the training-row index and the hash of every packed stride.
 Training uses 45 ACCAD cycles. Six validation and five test cycles from
 TotalCapture have disjoint performers. Each evaluation uses two gait phases
@@ -597,6 +673,46 @@ within 8 mm of the floor. The trace records geometry, so load on that foot
 is unknown. These trials cover flat, unperturbed, reference-guided walking
 in the sagittal plane.
 
+### Reusing the physics plan
+
+The planner can retain the trajectory it already optimized. At the next decision,
+two physics ticks have elapsed. It shifts the remaining joint targets forward, holds
+the last target at the far end of the preview, and compares that proposal with the
+network's new proposal in Rapier. `refine1=CHECKPOINT` permits one Gauss–Newton
+update and `refine2=CHECKPOINT` permits two. Both execute the first two ticks.
+`assisted=CHECKPOINT` uses the original three-update search with a fresh trajectory
+at each decision. All modes use the same joint limits, action rate and error metric.
+
+`audit-actions CHECKPOINT REFERENCE START TICKS` runs the standalone network
+and reports its six motor corrections beside the planner's on the same physical
+states. Corrections are in radians. The pitch, pitch-rate and support columns are
+the normalized network inputs. To repeat the stance-feedback experiment, pass
+Node, the compiled tracking program, a subject-disjoint walking panel, a
+checkpoint and a new output directory to
+`benches/iygtw/motion-bank/balance-study.py`. It searches the training index,
+screens six finalists on validation, and writes the qualifying checkpoint.
+A candidate must retain eight-second completions and the earliest fall time,
+keep maximum link error within the baseline, and improve its validation ranking.
+When every candidate fails, the selection records the original checkpoint.
+
+A larger held-out panel compared the same frozen 66-channel flow across planner
+budgets. The cyclic panel has two starting phases for each of 14 walks. The
+capture panel uses 16 three-second starts with measured root displacement.
+Maximum error is the greatest world-space link-position error before termination.
+
+| Runtime | Cycles completed, 8 s | Earliest end, cycles | Maximum error, cycles | Capture starts completed, 3 s | Maximum error, capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Network alone | 2/28 | 0.50 s | 1.276 m | 1/16 | 1.475 m |
+| Network and full planner | 24/28 | 7.00 s | 0.912 m | 3/16 | 1.321 m |
+| Network and one retained update | 18/28 | 3.87 s | 0.895 m | 5/16 | 1.232 m |
+| Network and two retained updates | 25/28 | 4.90 s | 0.791 m | 4/16 | 1.364 m |
+
+Two updates helped the repeated walks most. On the earliest regression
+(TotalCapture s4, walking2), the pelvis lags behind the target and the torso
+tips as the next foot reaches forward. The full planner stayed upright there
+until 7.47 seconds. On the unlooped starts, one update had the most completions
+and the lowest peak error of these four controllers.
+
 ### Six-motor sagittal baseline
 
 The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pitches, rises and falls in the sagittal plane. Six torque-limited hip, knee and ankle motors track a 38-frame stride. It completed the three held-out courses, although its level-ground speed changed only from 0.87 to 0.92 m/s between commands of 0.8 and 1.2 m/s. Its original playback and the Willowbank cycling prototype have separate entries. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt) · [Willowbank prototype](willowbank.md).
@@ -634,7 +750,10 @@ eight seconds, or when the hips turn more than 30° away from their initial
 heading. Missing sites and gaps are reported. The walker cannot turn in 3D.
 Its contact floor and phase are estimated from the toes and ankles.
 
-**Network + planner** and **Network alone** use the same frozen weights.
+The controller menu uses the same frozen weights in every mode. **Network alone**
+applies the model's actions directly. **Network + planner** allows the full search.
+The one- and two-update modes reuse the planned motor trajectory and bound the
+number of corrections per decision.
 Select **AMASS walking references** in the source list to also enable
 **Repeat benchmark stride**. That mode reads the exact training-cycle digest
 from the selected MOT1 record and runs the repeated WLK1 stride with its
