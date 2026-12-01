@@ -129,8 +129,9 @@ expressions:
 - A row variable is instantiated with the least row that holds what its
   uses perform.
 
-A refusal names the labels: `this performs effects its context does not
-allow: Ask`.
+A refusal names the labels the context does not allow, at the expression
+that performs them: `this performs effects its context does not allow:
+Ask`.
 
 ## Host entries
 

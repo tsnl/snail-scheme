@@ -1,9 +1,10 @@
 ;; Type checking with typeclass evidence. Every top-level definition
 ;; states its type, so each is checked alone against it, and inference
 ;; only fills in what a body leaves unwritten: its locals, its lambdas and
-;; the types its calls take. Each expression is rebuilt with its type; each
-;; variable records the type arguments and the evidence of its
-;; instantiation, so later passes never repeat inference or instance
+;; the types its calls take, and the rows of effects they perform, which
+;; are solved by inclusion ("Effect rows"). Each expression is rebuilt with
+;; its type; each variable records the type arguments and the evidence of
+;; its instantiation, so later passes never repeat inference or instance
 ;; selection.
 (define-library (snail shell compiler check)
   (export
@@ -22,7 +23,10 @@
     ;; Scope holds the names and class requirements visible at this point.
     ;; Learning holds the substitutions and obligations accumulated so far.
     ;; `waiting` holds the field selections whose receiver's type is not
-    ;; yet known, newest first.
+    ;; yet known, newest first. `bounds` holds what inclusion has learned
+    ;; of each row metavariable in `row-metas`, and `refused` each
+    ;; inclusion that failed ("Effect rows"). `ambient` is the row the
+    ;; expression being checked may perform.
     (record Checker
       ((program Program)
        (locals (Table Type))
@@ -33,6 +37,9 @@
        (wanted (List Wanted))
        (waiting (List Projection))
        (postponed (List (Pair Type Type)))
+       (bounds (Int-Table Bound))
+       (row-metas (List I64))
+       (refused (List Refusal))
        (ambient Type)
        (origin Loc)))
 
@@ -51,6 +58,9 @@
            (wanted (● inner wanted))
            (waiting (● inner waiting))
            (postponed (● inner postponed))
+           (bounds (● inner bounds))
+           (row-metas (● inner row-metas))
+           (refused (● inner refused))
            (ambient (● outer ambient))
            (origin (● outer origin))))
 
@@ -106,7 +116,6 @@
                    (hole I64)
                    (givens (List Constraint))
                    (loc Loc)))
-      (Want-Inclusion ((latent Type) (row Type) (loc Loc)))
       (Want-Literal
        ((value Datum)
         (type Type)
@@ -164,7 +173,7 @@
     (define (unify (ck Checker) (expected Type) (actual Type) (loc Loc))
       (→ Checker)
       (! Compiler-Stop)
-      (threading ck ((agreed (unify? expected actual)))
+      (threading ck ((agreed (unify? expected actual loc)))
                  (if agreed ck (type-mismatch ck expected actual loc))))
 
     (define (type-mismatch (ck Checker) (expected Type) (actual Type) (loc Loc))
@@ -184,34 +193,52 @@
     ;; Unification both answers and learns, so it hands back both. A failed
     ;; attempt may still have bound metavariables along the way; the caller
     ;; reports the mismatch and goes no further, so nothing reads them.
+    ;; Rows unify by inclusion, which records its refusals for the end of
+    ;; the definition, under `loc`.
 
-    (define (unify? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
+    (define (unify? (ck Checker) (a Type) (b Type) (loc Loc)) (→ (Pair Bool Checker))
       (let ((a (head ck a)) (b (head ck b)))
         (cond ((same-meta? a b) (Pair #t ck))
               ((meta? a) (bind? ck a b))
               ((meta? b) (bind? ck b a))
               ((postpone? ck a b)
                (Pair #t (Checker-postponed-set ck (Cons (Pair a b) (● ck postponed)))))
-              (else (unify-structure? ck a b)))))
+              (else (unify-structure? ck a b loc)))))
 
-    ;; A function value can be used by a caller that allows more effects.
-    ;; Its arguments flow into the value and its result flows out. Other
-    ;; type constructors retain their existing invariant unification.
+    ;; A function value can be used by a caller that allows more effects:
+    ;; its row is included in the expected one. Its arguments flow into the
+    ;; value and its result flows out. Where the expected type is not yet
+    ;; known, the value makes it a function type with a row of its own, so
+    ;; a later value that fits it may perform more. Other type constructors
+    ;; keep invariant unification.
     (define (fits (ck Checker) (expected Type) (actual Type) (loc Loc))
       (→ Checker)
       (! Compiler-Stop)
       ;; Blame the complete value at this use even when variance finds a
       ;; mismatch in a nested parameter. This preserves both function types.
+      (define (settled (tried (Pair Bool Checker))) (→ Checker) (! Compiler-Stop)
+        (if (● tried first) (● tried second) (type-mismatch ck expected actual loc)))
       (define (walk (ck Checker) (want Type) (have Type)) (→ Checker) (! Compiler-Stop)
         (match (Pair (head ck want) (head ck have))
           ((Pair (T-Arrow params result row) (T-Arrow others other-result other-row))
            (unless (= (length params) (length others)) (type-mismatch ck expected actual loc))
            (let ((ck (fold-left (lambda (ck p) (walk ck (● p second) (● p first)))
                                 ck (zip params others))))
-             (perform (walk ck result other-result) other-row row loc)))
-          (_ (let ((matched (unify? ck want have)))
-               (if (● matched first) (● matched second) (type-mismatch ck expected actual loc))))))
+             (include (walk ck result other-result) other-row row loc)))
+          ((Pair (T-Var id) (T-Arrow others other-result other-row))
+           (settled (widen ck (T-Var id) others other-result other-row loc)))
+          (_ (settled (unify? ck want have loc)))))
       (walk ck expected actual))
+
+    ;; A function value that fits a type not yet known makes it the value's
+    ;; function type, with a row of its own that includes the value's.
+
+    (define (widen (ck Checker) (meta Type) (params (List Type)) (result Type) (row Type)
+                   (loc Loc))
+      (→ (Pair Bool Checker))
+      (threading ck ((wider (fresh-row loc))
+                     (bound (bind? meta (T-Arrow params result wider))))
+                 (Pair bound (include ck row wider loc))))
 
     ;; ---- Associated types ----
 
@@ -270,30 +297,31 @@
                                       (type->string (resolve-type (solution ck) undecided))
                                       ": nothing says which instance its arguments choose"))))
 
-    (define (unify-all? (ck Checker) (as (List Type)) (bs (List Type))) (→ (Pair Bool Checker))
+    (define (unify-all? (ck Checker) (as (List Type)) (bs (List Type)) (loc Loc))
+      (→ (Pair Bool Checker))
       (if (= (length as) (length bs))
           (fold-left (lambda (done pair)
                        (if (● done first)
-                           (unify? (● done second) (● pair first) (● pair second))
+                           (unify? (● done second) (● pair first) (● pair second) loc)
                            done))
                      (Pair #t ck) (zip as bs))
           (Pair #f ck)))
 
-    (define (unify-structure? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
+    (define (unify-structure? (ck Checker) (a Type) (b Type) (loc Loc)) (→ (Pair Bool Checker))
       (match a
         ((T-Con name args)
          (match b
            ((T-Con other others)
             (if (= name other)
-                (unify-all? ck args others)
+                (unify-all? ck args others loc)
                 (Pair #f ck)))
            (_ (Pair #f ck))))
-        ((T-Row _ _) (match b ((T-Row _ _) (unify-rows? ck a b)) (_ (Pair #f ck))))
+        ((T-Row _ _) (match b ((T-Row _ _) (Pair #t (unify-rows ck a b loc))) (_ (Pair #f ck))))
         ((T-Arrow params result row)
          (match b
            ((T-Arrow others other-result other-row)
-            (threading ck ((ok (unify-function? params result others other-result)))
-                       (if ok (unify? ck row other-row) (Pair #f ck))))
+            (threading ck ((ok (unify-function? params result others other-result loc)))
+                       (Pair ok (if ok (unify-rows ck row other-row loc) ck))))
            (_ (Pair #f ck))))
         ((T-Rigid name)
          (match b
@@ -307,12 +335,13 @@
                              (params (List Type))
                              (result Type)
                              (others (List Type))
-                             (other-result Type))
+                             (other-result Type)
+                             (loc Loc))
       (→ (Pair Bool Checker))
-      (threading ck ((parameters (unify-all? params others)))
+      (threading ck ((parameters (unify-all? params others loc)))
                  (if (not parameters)
                      (Pair #f ck)
-                     (unify? ck result other-result))))
+                     (unify? ck result other-result loc))))
 
     (define (bind? (ck Checker) (meta Type) (type Type)) (→ (Pair Bool Checker))
       (if (occurs? (solution ck) meta type)
@@ -324,158 +353,208 @@
         (match type
           ((T-Var _) (same-meta? type meta))
           ((T-Con _ args) (any? (lambda (arg) (occurs? solution meta arg)) args))
-          ((T-Row _ (Some tail)) (occurs? solution meta tail))
+          ((T-Row labels tail)
+           (any? (lambda (part) (occurs? solution meta part)) (row-types labels tail)))
           ((T-Arrow params result row)
            (or (any? (lambda (param) (occurs? solution meta param)) params)
                (occurs? solution meta result) (occurs? solution meta row)))
           (_ #f))))
 
-    ;; ---- Instantiation ----
-
     ;; ---- Effect rows ----
 
-    (define (flatten-row (solution Solution) (row Type)) (→ (Pair (List String) (Option Type)))
+    ;; A row is a set of atoms: its labels, `(T-Con name args)`, and at
+    ;; most one row variable. A call's row is included in the row around
+    ;; it, and a function value's in the row of the type it fits. Inclusion
+    ;; never binds a row metavariable while a definition is checked: it
+    ;; keeps each one's bound, the atoms it must hold and the rows it must
+    ;; be included in. An atom a metavariable gains moves on at once to
+    ;; each of those rows, so once the definition is checked each bound is
+    ;; the least that satisfies every inclusion, whatever order they came
+    ;; in, and is the metavariable's solution ("Row solutions").
+
+    (record Bound
+      ((holds (List Type))
+       (within (List Inclusion))
+       (loc Loc)))
+
+    ;; A row a metavariable must be included in, and where that was
+    ;; required.
+
+    (record Inclusion
+      ((row Type)
+       (loc Loc)))
+
+    ;; An inclusion that failed: `source` holds what `target` does not
+    ;; allow. It is reported once every row is solved, which says all that
+    ;; `source` holds.
+
+    (record Refusal
+      ((source Type)
+       (target Type)
+       (loc Loc)))
+
+    ;; A row as far as it is solved: its labels, and a tail that is
+    ;; nothing, a row variable or a row metavariable.
+
+    (record Row-Parts
+      ((labels (List Type))
+       (tail (Option Type))))
+
+    (define (row-parts (solution Solution) (row Type)) (→ Row-Parts)
       (let ((row (prune solution row)))
         (match row
-          ((T-Row labels (None)) (new Pair (first labels) (second (None))))
+          ((T-Row labels (None)) (new Row-Parts (labels labels) (tail (None))))
           ((T-Row labels (Some tail))
-           (let ((rest (flatten-row solution tail)))
-             (new Pair (first (label-union labels (● rest first))) (second (● rest second)))))
-          (_ (new Pair (first (Nil)) (second (Some row)))))))
+           (let ((rest (row-parts solution tail)))
+             (new Row-Parts (labels (label-union labels (● rest labels))) (tail (● rest tail)))))
+          (_ (new Row-Parts (labels (Nil)) (tail (Some row)))))))
 
-    (define (meta-tail? (tail (Option Type))) (→ Bool)
-      (match tail
-        ((Some type) (meta? type))
-        ((None) #f)))
+    ;; A row metavariable, made where `loc` needs a row that nothing bounds
+    ;; yet; and a row of nothing but one.
 
-    (define (same-tail? (a (Option Type)) (b (Option Type))) (→ Bool)
-      (match a
-        ((None) (match b ((None) #t) ((Some _) #f)))
-        ((Some (T-Rigid name)) (match b ((Some (T-Rigid other)) (= name other)) (_ #f)))
-        ((Some x) (match b ((Some y) (same-meta? x y)) ((None) #f)))))
+    (define (fresh-row-meta (ck Checker) (loc Loc)) (→ (Pair Type Checker))
+      (threading ck ((id (fresh-identity)))
+                 (Pair (T-Var id)
+                       (with-bound ck id (new Bound (holds (Nil)) (within (Nil)) (loc loc))))))
 
-    ;; Rows unify as sets: shared labels match, and each open tail absorbs the
-    ;; labels only the other side has.
+    (define (fresh-row (ck Checker) (loc Loc)) (→ (Pair Type Checker))
+      (threading ck ((meta (fresh-row-meta loc)))
+                 (Pair (meta-row meta) ck)))
 
-    (define (unify-rows? (ck Checker) (a Type) (b Type)) (→ (Pair Bool Checker))
-      (let* ((left (flatten-row (solution ck) a)) (right (flatten-row (solution ck) b))
-             (only-left (label-difference (● left first) (● right first)))
-             (only-right (label-difference (● right first) (● left first)))
-             (left-tail (● left second)) (right-tail (● right second)))
-        (cond
-         ((same-tail? left-tail right-tail)
-          (new Pair (first (and (null? only-left) (null? only-right))) (second ck)))
-         ((and (meta-tail? left-tail) (meta-tail? right-tail))
-          (threading ck ((meta (fresh-meta))
-                         (bound-left (bind? (tail-type left-tail) (T-Row only-right (Some meta)))))
-                     (if (not bound-left)
-                         (new Pair (first #f) (second ck))
-                         (bind? ck (tail-type right-tail) (T-Row only-left (Some meta))))))
-         ((meta-tail? left-tail)
-          (if (null? only-left)
-              (bind? ck (tail-type left-tail) (T-Row only-right right-tail))
-              (new Pair (first #f) (second ck))))
-         ((meta-tail? right-tail)
-          (if (null? only-right)
-              (bind? ck (tail-type right-tail) (T-Row only-left left-tail))
-              (new Pair (first #f) (second ck))))
-         (else (new Pair (first #f) (second ck))))))
+    (define (meta-row (meta Type)) (→ Type)
+      (T-Row (Nil) (Some meta)))
 
-    (define (tail-type (tail (Option Type))) (→ Type)
-      (match tail
-        ((Some type) type)
-        ((None) (panic "internal error: closed row"))))
+    (define (bound-of (ck Checker) (id I64)) (→ Bound)
+      (match (int-table-ref (● ck bounds) id)
+        ((Some bound) bound)
+        ((None) (new Bound (holds (Nil)) (within (Nil)) (loc (● ck origin))))))
 
-    ;; Calls require inclusion, and so does a function value where it fits
-    ;; a wider type ("Subsumption"); a stored type itself never widens.
-    ;; Unknown latent effects stay as obligations until class resolution has
-    ;; supplied their lower bounds. Neither pure nor the whole caller row is
-    ;; a valid early guess for an unresolved callback or destructor.
-    (define (perform (ck Checker) (latent Type) (row Type) (loc Loc))
+    ;; Each metavariable with a bound is solved, so its first bound also
+    ;; lists it.
+
+    (define (with-bound (ck Checker) (id I64) (bound Bound)) (→ Checker)
+      (let ((ck (match (int-table-ref (● ck bounds) id)
+                  ((Some _) ck)
+                  ((None) (Checker-row-metas-set ck (Cons id (● ck row-metas)))))))
+        (Checker-bounds-set ck (int-table-set (● ck bounds) id bound))))
+
+    ;; `row ⊆ allowed`: `allowed` holds each label of `row`, and its row
+    ;; variable. A metavariable tail is included in `allowed` from now on.
+
+    (define (include (ck Checker) (row Type) (allowed Type) (loc Loc)) (→ Checker)
+      (let* ((parts (row-parts (solution ck) row))
+             (ck (fold-left (lambda (ck label) (add-atom ck label row allowed loc))
+                            ck
+                            (● parts labels))))
+        (match (● parts tail)
+          ((None) ck)
+          ((Some (T-Var id)) (include-meta ck id allowed loc))
+          ((Some variable) (add-atom ck variable row allowed loc)))))
+
+    ;; What the metavariable holds moves to `allowed` now, and what it
+    ;; gains later moves then. A row that ends in it holds it already.
+
+    (define (include-meta (ck Checker) (id I64) (allowed Type) (loc Loc)) (→ Checker)
+      (if (ends-in? ck allowed id)
+          ck
+          (let* ((bound (bound-of ck id))
+                 (within (Cons (new Inclusion (row allowed) (loc loc)) (● bound within))))
+            (fold-left (lambda (ck atom) (add-atom ck atom (meta-row (T-Var id)) allowed loc))
+                       (with-bound ck id (Bound-within-set bound within))
+                       (● bound holds)))))
+
+    (define (ends-in? (ck Checker) (row Type) (id I64)) (→ Bool)
+      (match (● (row-parts (solution ck) row) tail)
+        ((Some (T-Var other)) (= id other))
+        (_ #f)))
+
+    ;; One atom into `target`: a label of its name there already is the
+    ;; same label, its row variable is itself, and `Mut` is in a row that
+    ;; holds `IO`. Anything else goes to the target's metavariable; a
+    ;; closed row, or one that ends in another row variable, refuses it.
+
+    (define (add-atom (ck Checker) (atom Type) (source Type) (target Type) (loc Loc))
       (→ Checker)
-      (! Compiler-Stop)
-      (threading ck ((included (propagate-inclusion latent row loc)))
-                 (if included ck (want ck (Want-Inclusion latent row loc)))))
+      (let ((parts (row-parts (solution ck) target))
+            (refusal (new Refusal (source source) (target target) (loc loc))))
+        (match (find (lambda (held) (same-atom? atom held))
+                     (row-types (● parts labels) (● parts tail)))
+          ((Some held) (agree ck atom held refusal))
+          ((None)
+           (if (implied? atom (● parts labels))
+               ck
+               (match (● parts tail)
+                 ((Some (T-Var id)) (add-to-meta ck id atom refusal))
+                 (_ (refuse ck refusal))))))))
 
-    (define (propagate-inclusion (ck Checker) (latent Type) (row Type) (loc Loc))
-      (→ (Pair Bool Checker)) (! Compiler-Stop)
-      (let* ((source (flatten-row (solution ck) latent))
-             (target (flatten-row (solution ck) row))
-             (missing (label-difference (● source first) (● target first))))
-        (if (null? missing)
-            (if (and (meta-tail? (● target second))
-                     (match (● source second) ((Some (T-Rigid _)) #t) (_ #f)))
-                (threading ck ((then (unify (tail-type (● target second))
-                                            (tail-type (● source second)) loc)))
-                           (new Pair (first #t) (second ck)))
-                (if (and (match (● source second) ((Some (T-Rigid _)) #t) (_ #f))
-                         (not (same-tail? (● source second) (● target second))))
-                    (effect-refusal ck latent loc)
-                    (new Pair (first (or (match (● source second) ((None) #t) (_ #f))
-                                         (same-tail? (● source second) (● target second))))
-                         (second ck))))
-            (if (meta-tail? (● target second))
-                (threading ck ((tail (fresh-meta))
-                               (then (unify (tail-type (● target second))
-                                            (T-Row missing (Some tail)) loc)))
-                           (propagate-inclusion ck latent row loc))
-                (effect-refusal ck latent loc)))))
+    ;; Two labels of one name, or one row variable twice.
 
-    (define (effect-refusal (ck Checker) (latent Type) (loc Loc))
-      (→ T)
-      (! Compiler-Stop)
-      (∀ (T))
-      (let ((flat (flatten-row (solution ck) latent)))
-        (compile-error loc
-                       (string-append "this performs effects its context does not allow:"
-                                      (labels->string (append (● flat first)
-                                                              (tail-variable (● flat second))))))))
+    (define (same-atom? (a Type) (b Type)) (→ Bool)
+      (match (Pair a b)
+        ((Pair (T-Con name _) (T-Con other _)) (= name other))
+        ((Pair (T-Rigid name) (T-Rigid other)) (= name other))
+        (_ #f)))
 
-    ;; Propagation can expose a label through several calls. Each growth
-    ;; allocates a fresh tail, so the counter also detects a fixed point.
-    (define (propagate-inclusions (ck Checker)) (→ Checker) (! Compiler-Stop)
-      (let* ((before (● ck counter))
-             (ck (fold-left propagate-wanted-inclusion ck (reverse (● ck wanted)))))
-        (if (= before (● ck counter)) ck (propagate-inclusions ck))))
+    (define (label? (atom Type)) (→ Bool)
+      (match atom
+        ((T-Con _ _) #t)
+        (_ #f)))
 
-    (define (solve-inclusions (ck Checker)) (→ Checker) (! Compiler-Stop)
-      (let ((ck (propagate-inclusions ck)))
-        (fold-left finish-wanted-inclusion ck (reverse (● ck wanted)))))
+    ;; `IO` implies `Mut`.
 
-    (define (propagate-wanted-inclusion (ck Checker) (want Wanted))
-      (→ Checker)
-      (! Compiler-Stop)
-      (match want
-        ((Want-Inclusion latent row loc) (● (propagate-inclusion ck latent row loc) second))
+    (define (implied? (atom Type) (atoms (List Type))) (→ Bool)
+      (and (label-named? atom "Mut") (any? (lambda (held) (label-named? held "IO")) atoms)))
+
+    ;; Labels of one name are one label, so their arguments unify, or the
+    ;; row refuses the second. A failed attempt learns nothing.
+
+    (define (agree (ck Checker) (atom Type) (held Type) (refusal Refusal)) (→ Checker)
+      (match (Pair atom held)
+        ((Pair (T-Con _ args) (T-Con _ others))
+         (let ((agreed (unify-all? ck args others (● refusal loc))))
+           (if (● agreed first) (● agreed second) (refuse ck refusal))))
         (_ ck)))
 
-    ;; Residual tails share one row variable. This conservative completion
-    ;; avoids adding bounded-row schemes; a closed allowance closes a still
-    ;; unconstrained source tail only after all class obligations.
-    (define (finish-wanted-inclusion (ck Checker) (want Wanted))
-      (→ Checker)
-      (! Compiler-Stop)
-      (match want
-        ((Want-Inclusion latent row loc)
-         (threading ck ((included (propagate-inclusion latent row loc)))
-                    (if included ck
-                        (let ((source (flatten-row (solution ck) latent))
-                              (target (flatten-row (solution ck) row)))
-                          (threading ck ((agreed (unify? (tail-type (● source second))
-                                                         (match (● target second)
-                                                           ((Some tail) tail)
-                                                           ((None) empty-row)))))
-                                     (if agreed ck (effect-refusal ck latent loc)))))))
-        (_ ck)))
+    (define (refuse (ck Checker) (refusal Refusal)) (→ Checker)
+      (Checker-refused-set ck (Cons refusal (● ck refused))))
 
-    (define (tail-variable (tail (Option Type))) (→ (List String))
-      (match tail
-        ((Some (T-Rigid name)) (list name))
-        (_ (Nil))))
+    ;; A metavariable that gains an atom passes it on to each row it is
+    ;; included in. One it holds already, it has passed on.
 
-    (define (zonk-row (solution Solution) (row Type)) (→ Type)
-      (let ((flat (flatten-row solution row)))
-        (T-Row (● flat first) (if (meta-tail? (● flat second)) (None) (● flat second)))))
+    (define (add-to-meta (ck Checker) (id I64) (atom Type) (refusal Refusal)) (→ Checker)
+      (let ((bound (bound-of ck id)))
+        (match (find (lambda (held) (same-atom? atom held)) (● bound holds))
+          ((Some held) (agree ck atom held refusal))
+          ((None)
+           (if (implied? atom (● bound holds))
+               ck
+               (fold-left (lambda (ck inclusion)
+                            (add-atom ck
+                                      atom
+                                      (meta-row (T-Var id))
+                                      (● inclusion row)
+                                      (● inclusion loc)))
+                          (with-bound ck id (Bound-holds-set bound (Cons atom (● bound holds))))
+                          (● bound within)))))))
+
+    ;; Rows that must be equal, as those of function types in an invariant
+    ;; position must, are each included in the other.
+
+    (define (unify-rows (ck Checker) (a Type) (b Type) (loc Loc)) (→ Checker)
+      (include (include ck a b loc) b a loc))
+
+    ;; A row as far as it is solved, each label's arguments by `resolve`. A
+    ;; metavariable tail still unsolved holds nothing, which is what
+    ;; `solve-rows` would make it.
+
+    (define (zonk-row (solution Solution) (row Type) (resolve (Fn Solution Type → Type))) (→ Type)
+      (let ((parts (row-parts solution row)))
+        (T-Row (map (lambda (label) (resolve solution label)) (● parts labels))
+               (match (● parts tail)
+                 ((Some (T-Var _)) (None))
+                 (tail tail)))))
+
+    ;; ---- Instantiation ----
 
     (define (want (ck Checker) (wanted Wanted)) (→ Checker)
       (Checker-wanted-set ck (Cons wanted (● ck wanted))))
@@ -499,7 +578,7 @@
     (define (instantiate (ck Checker) (scheme Scheme) (loc Loc))
       (→ (Pair Instantiated Checker))
       (! Compiler-Stop)
-      (threading ck ((metas (fresh-bindings (● scheme vars)))
+      (threading ck ((metas (fresh-bindings (● scheme vars) (row-variables (● scheme type)) loc))
                      (evidence (each (lambda (ck constraint)
                                        (want-class ck (substitute-constraint metas constraint) loc))
                                      (● scheme constraints))))
@@ -508,16 +587,28 @@
                          (types (map (lambda (record) (● record second)) metas))
                          (evidence evidence)) ck)))
 
-    ;; A fresh metavariable per quantified variable, in order.
+    ;; A fresh metavariable per quantified variable, in order; a row
+    ;; variable's is a row metavariable, made at the use.
 
-    (define (fresh-bindings (ck Checker) (vars (List String)))
+    (define (fresh-bindings (ck Checker) (vars (List String)) (rows (List String)) (loc Loc))
       (→ (Pair Substitution Checker))
-      (! Compiler-Stop)
       (each ck
             (lambda (ck var)
-              (threading ck ((meta (fresh-meta)))
-                         (Pair (Pair var meta) ck)))
+              (match (if (member? var rows) (fresh-row-meta ck loc) (fresh-meta ck))
+                ((Pair meta ck) (Pair (Pair var meta) ck))))
             vars))
+
+    ;; The variables that end a row of `type`: the row variables of a
+    ;; scheme, whose other variables stand for types.
+
+    (define (row-variables (type Type)) (→ (List String))
+      (match type
+        ((T-Con _ args) (concatenate (map row-variables args)))
+        ((T-Arrow params result row)
+         (concatenate (map row-variables (Cons row (Cons result params)))))
+        ((T-Row labels (Some (T-Rigid name))) (Cons name (concatenate (map row-variables labels))))
+        ((T-Row labels _) (concatenate (map row-variables labels)))
+        (_ (Nil))))
 
     (define (global-scheme (program Program) (name String)) (→ (Option Scheme))
       (match (program-value program name)
@@ -603,7 +694,9 @@
           ((R-Under effect inner)
            (within ck (lambda (outer)
                         (infer
-                         (Checker-ambient-set outer (T-Row (list effect) (Some (● outer ambient))))
+                         (Checker-ambient-set outer
+                                              (T-Row (list (T-Con effect (Nil)))
+                                                     (Some (● outer ambient))))
                          inner))))
           ((R-Ann inner type)
            (threading ck ((inner (check-value inner type))
@@ -616,7 +709,7 @@
                           (loc Loc))
       (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
-                     (row (fresh-meta))
+                     (row (fresh-row loc))
                      (body (within (lambda (inner)
                                      (infer
                                       (bind-locals (Checker-ambient-set inner row) params types)
@@ -808,10 +901,10 @@
                                          " arguments, found "
                                          (i64->string (length args)))))
          (threading ck
-                    ((then (perform row (● ck ambient) loc)) (then (unify-arguments params args)))
+                    ((then (include row (● ck ambient) loc)) (then (unify-arguments params args)))
                     (unify ck callee-result result loc)))
         ((T-Var _)
-         (threading ck ((row (fresh-meta)) (then (perform row (● ck ambient) loc)))
+         (threading ck ((row (fresh-row loc)) (then (include row (● ck ambient) loc)))
                     (unify ck
                            callee-type
                            (T-Arrow (map (lambda (arg) (● arg type)) args) result row)
@@ -845,7 +938,7 @@
          (if (local-function? inner) (Pair type ck) (fresh-meta ck)))
         ((R-Lambda params _)
          (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
-                        (result (fresh-meta)) (row (fresh-meta)))
+                        (result (fresh-meta)) (row (fresh-row (● value loc))))
                     (Pair (T-Arrow types result row) ck)))
         (_ (fresh-meta ck))))
 
@@ -1200,7 +1293,8 @@
     ;; type nothing determined default to F64 or I64, every literal is
     ;; range-checked, and every class constraint is solved with the givens
     ;; it arose under. Field types are improved before and after literal
-    ;; defaulting.
+    ;; defaulting. Rows are solved after defaulting and before classes, so
+    ;; a constraint sees each function type's row.
 
     (define (solve-wanted (ck Checker)) (→ Checker) (! Compiler-Stop)
       (let ((wanted (reverse (● ck wanted))))
@@ -1211,12 +1305,13 @@
                    (for-each unresolved-field (reverse (● ck waiting)))
                    (for-each (lambda (equation) (unresolved-equation ck equation))
                              (reverse (● ck postponed)))
-                   (for-each (lambda (want)
-                               (match want
-                                 ((Want-Literal value type loc) (check-literal ck value type loc))
-                                 (_ (unit))))
-                             wanted)
-                   (fold-left solve-wanted-class ck wanted))))
+                   (let ((ck (solve-rows ck)))
+                     (for-each (lambda (want)
+                                 (match want
+                                   ((Want-Literal value type loc) (check-literal ck value type loc))
+                                   (_ (unit))))
+                               wanted)
+                     (fold-left solve-wanted-class ck wanted)))))
 
     (define (solve-wanted-class (ck Checker) (want Wanted)) (→ Checker) (! Compiler-Stop)
       (match want
@@ -1407,12 +1502,112 @@
       (match (prune solution type)
         ((T-Var _) #t)
         ((T-Con _ args) (any? (lambda (arg) (has-meta? solution arg)) args))
-        ((T-Row _ (Some tail)) (has-meta? solution tail))
+        ((T-Row labels tail)
+         (any? (lambda (part) (has-meta? solution part)) (row-types labels tail)))
         ((T-Arrow params result row)
          (or (any? (lambda (param) (has-meta? solution param)) params)
              (has-meta? solution result)
              (has-meta? solution row)))
         (_ #f)))
+
+    ;; ---- Row solutions ----
+
+    ;; Once a definition is checked, each row metavariable is its bound:
+    ;; its labels, sorted, and its row variable as the tail. Then each
+    ;; refusal is reported with all that its row holds and its target does
+    ;; not allow, which only now is known, in source order.
+
+    (define (solve-rows (ck Checker)) (→ Checker) (! Compiler-Stop)
+      (let ((ck (with-row-solutions ck)))
+        (fail-if-found (row-diagnostics ck))
+        ck))
+
+    (define (with-row-solutions (ck Checker)) (→ Checker)
+      (fold-left (lambda (ck id) (bind-solved ck (T-Var id) (row-solution (bound-of ck id))))
+                 ck
+                 (● ck row-metas)))
+
+    (define (row-solution (bound Bound)) (→ Type)
+      (T-Row (label-union (Nil) (filter label? (● bound holds)))
+             (match (held-variables bound)
+               ((Cons name _) (Some (T-Rigid name)))
+               ((Nil) (None)))))
+
+    (define (held-variables (bound Bound)) (→ (List String))
+      (list-sort < (map type->string (filter (lambda (atom) (not (label? atom))) (● bound holds)))))
+
+    ;; What the solved rows refuse, each place once, in source order.
+
+    (define (row-diagnostics (ck Checker)) (→ (List Source-Diagnostic))
+      (delete-duplicates (lambda (a b)
+                           (and (loc=? (● a loc) (● b loc)) (= (● a message) (● b message))))
+                         (list-sort (lambda (a b) (loc<? (● a loc) (● b loc)))
+                                    (append (refusal-diagnostics ck) (variable-diagnostics ck)))))
+
+    ;; A row has one tail, so a bound that holds two row variables is no
+    ;; row; one row variable for both is what a signature can say.
+
+    (define (variable-diagnostics (ck Checker)) (→ (List Source-Diagnostic))
+      (concatenate (map (lambda (id) (two-variables (bound-of ck id))) (● ck row-metas))))
+
+    (define (two-variables (bound Bound)) (→ (List Source-Diagnostic))
+      (let ((names (held-variables bound)))
+        (if (< (length names) 2)
+            (Nil)
+            (list (new Source-Diagnostic
+                    (loc (● bound loc))
+                    (message (string-append "a row holds one row variable, and this needs "
+                                            (string-join names " and ")
+                                            ": write one row variable for both")))))))
+
+    ;; A refusal names the atoms its row holds that its target does not
+    ;; allow. Refusals at one place are one.
+
+    (define (refusal-diagnostics (ck Checker)) (→ (List Source-Diagnostic))
+      (map (lambda (refused)
+             (new Source-Diagnostic
+               (loc (● refused first))
+               (message (string-append "this performs effects its context does not allow:"
+                                       (types->string (printed-atoms (● refused second)))))))
+           (fold-left (lambda (found refusal)
+                        (with-refused found (● refusal loc) (disallowed ck refusal)))
+                      (Nil)
+                      (● ck refused))))
+
+    (define (with-refused (found (List (Pair Loc (List Type)))) (loc Loc) (atoms (List Type)))
+      (→ (List (Pair Loc (List Type))))
+      (match found
+        ((Nil) (list (Pair loc atoms)))
+        ((Cons (Pair at held) rest)
+         (if (loc=? at loc)
+             (Cons (Pair at (append held atoms)) rest)
+             (Cons (Pair at held) (with-refused rest loc atoms))))))
+
+    (define (disallowed (ck Checker) (refusal Refusal)) (→ (List Type))
+      (let ((allowed (solved-atoms ck (● refusal target))))
+        (filter (lambda (atom)
+                  (not (or (any? (lambda (held) (type=? held atom)) allowed)
+                           (implied? atom allowed))))
+                (solved-atoms ck (● refusal source)))))
+
+    (define (solved-atoms (ck Checker) (row Type)) (→ (List Type))
+      (let ((parts (row-parts (solution ck) row)))
+        (map (lambda (atom) (resolve-type (solution ck) atom))
+             (row-types (● parts labels) (● parts tail)))))
+
+    ;; Labels sorted, each once, then row variables.
+
+    (define (printed-atoms (atoms (List Type))) (→ (List Type))
+      (append (label-union (Nil) (filter label? atoms))
+              (delete-duplicates type=? (filter (lambda (atom) (not (label? atom))) atoms))))
+
+    (define (loc<? (a Loc) (b Loc)) (→ Bool)
+      (cond ((not (= (● a file) (● b file))) (< (● a file) (● b file)))
+            ((not (= (● a line) (● b line))) (< (● a line) (● b line)))
+            (else (< (● a column) (● b column)))))
+
+    (define (loc=? (a Loc) (b Loc)) (→ Bool)
+      (and (not (loc<? a b)) (not (loc<? b a))))
 
     ;; ---- Zonking ----
 
@@ -1422,7 +1617,7 @@
       (let ((type (prune solution type)))
         (match type
           ((T-Con name args) (T-Con name (map (lambda (arg) (resolve-type solution arg)) args)))
-          ((T-Row _ _) (zonk-row solution type))
+          ((T-Row _ _) (zonk-row solution type resolve-type))
           ((T-Arrow params result row)
            (T-Arrow (map (lambda (param) (resolve-type solution param)) params)
                     (resolve-type solution result) (resolve-type solution row)))
@@ -1436,10 +1631,10 @@
         (match type
           ((T-Var _) (T-Con "Unit" (Nil)))
           ((T-Con name args) (T-Con name (map (lambda (arg) (zonk solution arg)) args)))
-          ((T-Row _ _) (zonk-row solution type))
+          ((T-Row _ _) (zonk-row solution type zonk))
           ((T-Arrow params result row)
            (T-Arrow (map (lambda (param) (zonk solution param)) params)
-                    (zonk solution result) (zonk-row solution row)))
+                    (zonk solution result) (zonk-row solution row zonk)))
           (_ type))))
 
     (define (zonk-evidence (solution Solution) (evidence Evidence)) (→ Evidence)
@@ -1516,7 +1711,7 @@
          (let ((ck (Checker-origin-set (with-givens (new-checker program) scheme) (● value loc))))
            (threading ck ((then (want-closed-requirements scheme (● value loc)))
                           (checked (check-result value (● scheme type)))
-                          (then (solve-wanted)) (then (solve-inclusions)))
+                          (then (solve-wanted)))
                       (let ((typed (zonk-expr (solution ck) checked)))
                         (fail-if-found (dropped-results (Nil) typed))
                         (when (and (immutable-program? program) (string-prefix? "main:" name))
@@ -1534,6 +1729,9 @@
            (wanted (Nil))
            (waiting (Nil))
            (postponed (Nil))
+           (bounds (empty-int-table))
+           (row-metas (Nil))
+           (refused (Nil))
            (ambient empty-row)
            (origin (new Loc (file "") (line 0) (column 0)))))
 
@@ -1553,12 +1751,16 @@
     ;; The host supplies I/O services and drives the scheduler. Each other
     ;; effect must have a handler before a call crosses a host entry.
     (define (host-allows (row Type) (loc Loc)) (→ Unit) (! Compiler-Stop)
-      (let* ((flat (flatten-row empty-solution row))
-             (missing (label-difference (● flat first) (list "IO" "Suspend"))))
-        (unless (and (null? missing) (match (● flat second) ((None) #t) (_ #f)))
-          (compile-error loc (string-append "unhandled effects at host entry:"
-                                            (labels->string
-                                             (append missing (tail-variable (● flat second)))))))))
+      (let* ((parts (row-parts empty-solution row))
+             (missing (row-types (filter (lambda (label)
+                                           (not (member? (label-name label)
+                                                         (list "IO" "Mut" "Suspend"))))
+                                         (● parts labels))
+                                 (● parts tail))))
+        (unless (null? missing)
+          (compile-error loc
+                         (string-append "unhandled effects at host entry:"
+                                        (types->string missing))))))
 
     ;; What the host calls is `start`, which runs main as the first task of
     ;; the host's scheduler. Main's parameters are capabilities its target
@@ -1706,16 +1908,155 @@
     (begin
       ;; Function types unify parameter by parameter and then by result,
       ;; and a metavariable never unifies with a type that mentions it.
-      ;; Whole programs exercise the rest, in tests/programs.
+      ;; Rows are solved by inclusion; whole programs exercise the rest, in
+      ;; tests/programs.
       (define test-check
         (lambda ()
-          (let* ((i64 (T-Con "I64" (Nil)))
-                 (made (fresh-meta (new-checker empty-program)))
-                 (meta (● made first))
-                 (ck (● made second))
-                 (unified (unify? ck (T-Fun (list meta) i64) (T-Fun (list i64) i64))))
-            (expect (● unified first) #t)
-            (expect (type->string (resolve-type (solution (● unified second)) meta)) "I64")
-            (expect (● (unify? ck (T-Fun (list i64) i64) (T-Fun (list i64 i64) i64)) first) #f)
-            (expect (● (unify? ck meta (T-Fun (list meta) i64)) first) #f))))))
+          (test-unification)
+          (test-inclusion)
+          (test-inclusion-order)
+          (test-label-arguments)
+          (test-io-implies-mut)
+          (test-row-variables)
+          (test-widening)))
+
+      (define here (→ Loc) (new Loc (file "test") (line 1) (column 1)))
+
+      (define (test-unification) (→ Unit)
+        (let* ((i64 (T-Con "I64" (Nil)))
+               (made (fresh-meta (new-checker empty-program)))
+               (meta (● made first))
+               (ck (● made second))
+               (unified (unify? ck (T-Fun (list meta) i64) (T-Fun (list i64) i64) here)))
+          (expect (● unified first) #t)
+          (expect (type->string (resolve-type (solution (● unified second)) meta)) "I64")
+          (expect (● (unify? ck (T-Fun (list i64) i64) (T-Fun (list i64 i64) i64) here) first) #f)
+          (expect (● (unify? ck meta (T-Fun (list meta) i64) here) first) #f)))
+
+      ;; A checker with `count` open rows, each of a metavariable of its own.
+
+      (define (open-rows (count I64)) (→ (Pair (List Type) Checker))
+        (each (new-checker empty-program) (lambda (ck index) (fresh-row ck here)) (iota count)))
+
+      (define (closed (names (List String))) (→ Type)
+        (T-Row (label-union (Nil) (map (lambda (name) (T-Con name (Nil))) names)) (None)))
+
+      (define (includes (ck Checker) (inclusions (List (Pair Type Type)))) (→ Checker)
+        (fold-left (lambda (ck pair) (include ck (● pair first) (● pair second) here))
+                   ck
+                   inclusions))
+
+      ;; What a row is once the rows are solved, as a person reads it.
+
+      (define (shown (ck Checker) (row Type)) (→ String)
+        (types->string (solved-atoms (with-row-solutions ck) row)))
+
+      (define (messages (ck Checker)) (→ (List String))
+        (map (lambda (found) (● found message)) (row-diagnostics (with-row-solutions ck))))
+
+      ;; An atom a metavariable gains moves to each row it is included in,
+      ;; whichever came first; a closed row refuses what it does not hold,
+      ;; and the refusal names all of the row's labels it does not allow.
+
+      (define (test-inclusion) (→ Unit)
+        (match (open-rows 1)
+          ((Pair (Cons a (Nil)) ck)
+           (let ((ck (includes ck (list (Pair a (closed (list "IO")))
+                                        (Pair (closed (list "IO")) a)
+                                        (Pair (closed (list "Ask" "Tell")) a)))))
+             (expect (shown ck a) " Ask IO Tell")
+             (expect (messages ck)
+                     (list "this performs effects its context does not allow: Ask Tell"))))
+          (_ (panic "one row"))))
+
+      ;; The same inclusions in either order solve every row alike.
+
+      (define (test-inclusion-order) (→ Unit)
+        (match (open-rows 4)
+          ((Pair (Cons a (Cons b (Cons c (Cons d (Nil))))) ck)
+           (let ((inclusions (list (Pair a b)
+                                   (Pair (closed (list "Ask")) a)
+                                   (Pair b c)
+                                   (Pair (T-Row (Nil) (Some (T-Rigid "E"))) b)
+                                   (Pair c (T-Row (list (T-Con "Ask" (Nil)) (T-Con "IO" (Nil)))
+                                                  (Some d))))))
+             (for-each (lambda (ck)
+                         (expect (map (lambda (row) (shown ck row)) (list a b c d))
+                                 (list " Ask" " Ask E" " Ask E" " E"))
+                         (expect (messages ck) (Nil)))
+                       (list (includes ck inclusions) (includes ck (reverse inclusions))))))
+          (_ (panic "four rows"))))
+
+      ;; Labels of one name are one label: an inclusion unifies their
+      ;; arguments, and refuses arguments that differ.
+
+      (define (test-label-arguments) (→ Unit)
+        (match (open-rows 1)
+          ((Pair (Cons a (Nil)) ck)
+           (match (fresh-meta ck)
+             ((Pair t ck)
+              (let* ((yield (lambda (type) (T-Con "Yield" (list type))))
+                     (i64 (T-Con "I64" (Nil)))
+                     (inclusions (list (Pair (T-Row (list (yield t)) (None)) a)
+                                       (Pair a (T-Row (list (yield i64)) (None)))))
+                     (refused (includes ck (list (Pair (T-Row (list (yield (T-Con "String" (Nil))))
+                                                              (None))
+                                                       (T-Row (list (yield i64)) (None)))))))
+                (for-each (lambda (ck)
+                            (expect (type->string (resolve-type (solution ck) t)) "I64")
+                            (expect (shown ck a) " (Yield I64)"))
+                          (list (includes ck inclusions) (includes ck (reverse inclusions))))
+                (expect (messages refused)
+                        (list
+                         "this performs effects its context does not allow: (Yield String)"))))))
+          (_ (panic "one row"))))
+
+      ;; `IO` implies `Mut`: a row that holds `IO` allows `Mut` and lists
+      ;; only `IO`.
+
+      (define (test-io-implies-mut) (→ Unit)
+        (match (open-rows 1)
+          ((Pair (Cons a (Nil)) ck)
+           (expect (messages (includes ck (list (Pair (closed (list "Mut")) (closed (list "IO"))))))
+                   (Nil))
+           (expect (messages (includes ck (list (Pair (closed (list "IO")) (closed (list "Mut"))))))
+                   (list "this performs effects its context does not allow: IO"))
+           (expect
+            (shown (includes ck (list (Pair (closed (list "Mut")) a) (Pair (closed (list "IO")) a)))
+                   a)
+            " IO")
+           (expect (types->string (label-union (Nil) (list (T-Con "Mut" (Nil)) (T-Con "IO" (Nil)))))
+                   " IO"))
+          (_ (panic "one row"))))
+
+      ;; A row ends in one row variable: a row that holds two has no
+      ;; solution, and one with another variable refuses it. Rows that
+      ;; must be equal include each other.
+
+      (define (test-row-variables) (→ Unit)
+        (match (open-rows 2)
+          ((Pair (Cons a (Cons b (Nil))) ck)
+           (let ((rigid (lambda (name) (T-Row (Nil) (Some (T-Rigid name))))))
+             (expect (messages (includes ck (list (Pair (rigid "E") a) (Pair (rigid "F") a))))
+                     (list
+                      "a row holds one row variable, and this needs E and F: write one row variable for both"))
+             (expect (messages (includes ck (list (Pair (rigid "E") (rigid "F")))))
+                     (list "this performs effects its context does not allow: E"))
+             (let ((ck (includes (unify-rows ck a (T-Row (list (T-Con "IO" (Nil))) (Some b)) here)
+                                 (list (Pair (closed (list "Ask")) b)))))
+               (expect (shown ck a) " Ask IO")
+               (expect (shown ck b) " Ask"))))
+          (_ (panic "two rows"))))
+
+      ;; A function value that fits a type not yet known gives it a row of
+      ;; its own, so a later value that performs more fits it too.
+
+      (define (test-widening) (→ Unit)
+        (match (fresh-meta (new-checker empty-program))
+          ((Pair t ck)
+           (let* ((unit (T-Con "Unit" (Nil)))
+                  (ck (fits ck t (T-Arrow (Nil) unit (closed (list "Ask"))) here))
+                  (ck (fits ck t (T-Arrow (Nil) unit (closed (list "IO"))) here)))
+             (expect (type->string (resolve-type (solution (with-row-solutions ck)) t))
+                     "(Fn → Unit ! Ask IO)")))))))
    (else)))

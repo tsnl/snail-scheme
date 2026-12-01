@@ -45,7 +45,10 @@
         (env Env)))
       (Type-Var
        ((type Type)))
-      (Effect-Name ((id String) (operations (List Operation-Name))))
+      (Effect-Name
+       ((id String)
+        (arity I64)
+        (operations (List Operation-Name))))
       (Class-Name
        ((name String)))
       (Core
@@ -68,7 +71,7 @@
         ((Alias name _ _ _) name)
         ((Type-Var _) "%type-variable")
         ((Class-Name name) name)
-        ((Effect-Name id _) id)
+        ((Effect-Name id _ _) id)
         ((Core name) (string-append "%core " name))
         ((Macro id _ _ _) id)))
 
@@ -374,12 +377,13 @@
     ;; (snail core primitive) among them, is a file.
 
     (define core-library (→ Exports)
-      (append (map (lambda (name) (Pair name (Effect-Name name (Nil)))) (list "IO" "Suspend"))
-              (append (map (lambda (name) (Pair name (Core name))) core-keywords)
-                      (map (lambda (entry)
-                             (Pair (● entry first)
-                                   (Type-Name (● entry first) (● entry second) (None))))
-                           builtin-types))))
+      (append
+       (map (lambda (name) (Pair name (Effect-Name name 0 (Nil)))) (list "IO" "Mut" "Suspend"))
+       (append (map (lambda (name) (Pair name (Core name))) core-keywords)
+               (map (lambda (entry)
+                      (Pair (● entry first)
+                            (Type-Name (● entry first) (● entry second) (None))))
+                    builtin-types))))
 
     (define (builtin-library? (key String)) (→ Bool)
       (= key "snail.core.forms"))
@@ -810,7 +814,7 @@
 
     ;; A host supplies the program's external services and scheduler.
     (define (host-effect-row) (→ Type)
-      (T-Row (list "IO" "Suspend") (None)))
+      (T-Row (list (T-Con "IO" (Nil)) (T-Con "Suspend" (Nil))) (None)))
 
     ;; The target's `start` takes its scheduler and the thunk to run on it.
     (define (started-type (cx Context) (start String) (loc Loc)) (→ Type) (! Compiler-Stop)
@@ -2237,7 +2241,8 @@
     ;; annotation on a foreign declaration cannot remove that fact.
     (define (foreign-callable (type Type)) (→ Type)
       (match type
-        ((T-Arrow args result row) (T-Arrow args result (T-Row (list "IO") (Some row))))
+        ((T-Arrow args result row)
+         (T-Arrow args result (T-Row (list (T-Con "IO" (Nil))) (Some row))))
         (_ type)))
 
     ;; The host reads only scalars, and one String or Bytes argument, which
@@ -2301,15 +2306,18 @@
     ;; ---- Types ----
 
     ;; Value parameters and effect-row tails have distinct kinds. Record
-    ;; applications take values, and a row variable can occur in multiple
-    ;; callback types without ever becoming a value argument.
+    ;; applications and a label's arguments take values, and a row variable
+    ;; can occur in multiple callback types without ever becoming a value
+    ;; argument.
     (define (parameter-names (type Type) (in-rows Bool)) (→ (List String))
       (define (in-type (t Type)) (→ (List String)) (parameter-names t in-rows))
       (match type
         ((T-Rigid name) (if in-rows (Nil) (list name)))
         ((T-Con _ args) (concatenate (map in-type args)))
         ((T-Arrow params result row) (concatenate (map in-type (Cons row (Cons result params)))))
-        ((T-Row _ (Some (T-Rigid name))) (if in-rows (list name) (Nil)))
+        ((T-Row labels (Some (T-Rigid name)))
+         (append (if in-rows (list name) (Nil)) (concatenate (map in-type labels))))
+        ((T-Row labels _) (concatenate (map in-type labels)))
         (_ (Nil))))
 
     (define (kind-checked (scheme Scheme) (loc Loc)) (→ Scheme) (! Compiler-Stop)
@@ -2439,6 +2447,9 @@
         (_ (compile-error loc
                           "expected one result type after →, optionally followed by ! effects"))))
 
+    ;; A row's items are its labels, `Name` or `(Name Type ...)`, each name
+    ;; once, then at most one row variable.
+
     (define (resolve-row (cx Context) (env Env) (items (List Syntax)) (loc Loc))
       (→ Type) (! Compiler-Stop)
 
@@ -2446,15 +2457,46 @@
         (match items
           ((Nil) (T-Row labels (None)))
           ((Cons item rest)
-           (match (resolve cx env (expect-ident item "an effect label"))
-             ((Some (Effect-Name name _)) (loop rest (label-union labels (list name))))
-             ((Some (Type-Var type))
+           (match (resolve cx env (label-head item))
+             ((Some (Effect-Name name arity _))
+              (loop rest
+                    (with-label labels (effect-label cx env item name arity) (syntax-loc item))))
+             ((Some (Type-Var (T-Rigid name)))
               (unless (null? rest) (compile-error loc "a row variable must come last"))
-              (match type
-                ((T-Rigid _) (T-Row labels (Some type)))
-                (_ (compile-error (syntax-loc item) "an effect row cannot contain a value type"))))
+              (match item
+                ((Ident _ _ _) (T-Row labels (Some (T-Rigid name))))
+                (_ (compile-error (syntax-loc item) "a row variable takes no arguments"))))
+             ((Some (Type-Var _))
+              (compile-error (syntax-loc item) "an effect row cannot contain a value type"))
              (_ (compile-error (syntax-loc item)
-                               (string-append "not an effect: " (ident-name item)))))))))
+                               (string-append "not an effect: "
+                                              (ident-name (label-head item))))))))))
+
+    (define (label-head (item Syntax)) (→ Syntax) (! Compiler-Stop)
+      (match item
+        ((Form (Cons head _) _) (expect-ident head "an effect label"))
+        (_ (expect-ident item "an effect label"))))
+
+    ;; A label applied to as many types as its effect takes.
+
+    (define (effect-label (cx Context) (env Env) (item Syntax) (name String) (arity I64))
+      (→ Type) (! Compiler-Stop)
+      (let ((args (match item
+                    ((Form (Cons _ args) _) args)
+                    (_ (Nil)))))
+        (unless (= (length args) arity)
+          (compile-error (syntax-loc item)
+                         (string-append "wrong number of effect arguments: "
+                                        (ident-name (label-head item)))))
+        (T-Con name (map (lambda (arg) (resolve-type cx env arg)) args))))
+
+    (define (with-label (labels (List Type)) (label Type) (loc Loc)) (→ (List Type))
+      (! Compiler-Stop)
+      (when (any? (lambda (other) (= (label-name other) (label-name label))) labels)
+        (compile-error loc
+                       (string-append "a row holds each label once: "
+                                      (short-name (label-name label)))))
+      (label-union labels (list label)))
 
     ;; ---- Algebraic effects ----
 
@@ -2495,7 +2537,7 @@
       (! Compiler-Stop)
       (let* ((name (expect-ident (declaration-head form) "an effect name"))
              (ops (effect-forms form)) (names (map (lambda (op) (op-name cx op)) ops))
-             (cx (bind-top cx env name (Effect-Name (unique-name cx name) names))))
+             (cx (bind-top cx env name (Effect-Name (unique-name cx name) 0 names))))
         (Pair (list (Pending-Effect form))
               (fold-left (lambda (cx op) (bind-member cx env (● op name))) cx ops))))
 
@@ -2558,7 +2600,7 @@
                                     name
                                     (T-Arrow (● op params)
                                              (● op result)
-                                             (T-Row (list effect) (None)))
+                                             (T-Row (list (T-Con effect (Nil))) (None)))
                                     (expr (R-Lambda names
                                                     (expr (R-Let "%env"
                                                                  (call-global "prim:bindings"
@@ -2575,7 +2617,7 @@
       (match args
         ((Cons name (Cons (Form clauses _) body))
          (match (resolve cx env (expect-ident name "an effect name"))
-           ((Some (Effect-Name id ops))
+           ((Some (Effect-Name id _ ops))
             (when (null? ops) (compile-error loc "a host effect has no user handler"))
             (threading cx ((arms (each (lambda (cx arm) (handler-arm cx env ops arm)) clauses))
                            (body (expand-body env body loc))

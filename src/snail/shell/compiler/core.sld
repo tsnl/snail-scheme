@@ -11,9 +11,10 @@
    T-Arrow
    T-Row
    empty-row
+   label-name
+   label-named?
    label-union
-   label-difference
-   labels->string
+   row-types
    T-Var
    T-Rigid
    unchecked
@@ -22,6 +23,7 @@
    mono-scheme
    Substitution
    type->string
+   types->string
    type-key
    require-type-capacity
    local-name
@@ -154,9 +156,11 @@
 
     ;; ---- Types ----
 
-    ;; An arrow carries the row of effects a call can perform. A row has
-    ;; sorted nominal labels and an optional polymorphic tail. It erases
-    ;; at runtime. The checker uses metavariables only inside a definition.
+    ;; An arrow carries the row of effects a call can perform. A row's
+    ;; labels are types, `(T-Con name args)`, sorted by name with each name
+    ;; once ("Labels" below), and its tail is nothing, a row variable or,
+    ;; while checking, a row metavariable. A row erases at runtime. The
+    ;; checker uses metavariables only inside a definition.
     (enum Type
       (T-Con
        ((name String)
@@ -165,7 +169,9 @@
        ((params (List Type))
         (result Type)
         (row Type)))
-      (T-Row ((labels (List String)) (tail (Option Type))))
+      (T-Row
+       ((labels (List Type))
+        (tail (Option Type))))
       (T-Var
        ((id I64)))
       (T-Rigid
@@ -283,15 +289,12 @@
     (define (row->string (row Type)) (→ String)
       (let* ((parts (row-parts row (Nil))) (labels (● parts first)) (tail (● parts second)))
         (match tail
-          ((None) (if (null? labels) "" (string-append " !" (labels->string labels))))
-          ((Some tail) (string-append " !" (labels->string labels) " " (type->string tail))))))
+          ((None) (if (null? labels) "" (string-append " !" (types->string labels))))
+          ((Some tail) (string-append " !" (types->string labels) " " (type->string tail))))))
 
-    (define (labels->string (labels (List String))) (→ String)
-      (string-concatenate (map (lambda (label) (string-append " " (short-name label))) labels)))
+    ;; The labels of a row, following nested tails, and its final tail.
 
-    ;; The labels of a row, following bound tails, and its final tail.
-
-    (define (row-parts (row Type) (labels (List String))) (→ (Pair (List String) (Option Type)))
+    (define (row-parts (row Type) (labels (List Type))) (→ (Pair (List Type) (Option Type)))
       (match row
         ((T-Row more (Some tail)) (row-parts tail (label-union labels more)))
         ((T-Row more (None)) (new Pair (first (label-union labels more)) (second (None))))
@@ -325,7 +328,7 @@
       (if (<= remaining 0) -1
           (match type
             ((T-Con _ args) (types-capacity-left args (- remaining 1)))
-            ((T-Row _ (Some tail)) (type-capacity-left tail (- remaining 1)))
+            ((T-Row labels tail) (types-capacity-left (row-types labels tail) (- remaining 1)))
             ((T-Arrow params result row)
              (types-capacity-left (Cons row (Cons result params)) (- remaining 1)))
             (_ (- remaining 1)))))
@@ -341,8 +344,11 @@
       (match type
         ((T-Con name (Nil)) name)
         ((T-Con name args) (string-append name "<" (string-join (map type-key args) ",") ">"))
-        ((T-Row ls tail)
-         (string-append "{" (string-join ls ",") (match tail ((Some t) (type-key t)) (_ "")) "}"))
+        ((T-Row labels tail)
+         (string-append "{"
+                        (string-join (map type-key labels) ",")
+                        (match tail ((Some t) (string-append "|" (type-key t))) (_ ""))
+                        "}"))
         ((T-Arrow params result row)
          (string-append "fn<" (string-join (map type-key params) ",") "->" (type-key result) ">"))
         ((T-Rigid name) name)
@@ -358,7 +364,7 @@
            (_ #f)))
         ((T-Row labels tail)
          (match b
-           ((T-Row others rest) (and (same-labels? labels others) (same-row-tail? tail rest)))
+           ((T-Row others rest) (and (types=? labels others) (same-row-tail? tail rest)))
            (_ #f)))
         ((T-Arrow params result row)
          (match b
@@ -374,12 +380,6 @@
            ((T-Rigid other) (= name other))
            (_ #f)))))
 
-    (define (same-labels? (a (List String)) (b (List String))) (→ Bool)
-      (match (Pair a b)
-        ((Pair (Nil) (Nil)) #t)
-        ((Pair (Cons x xs) (Cons y ys)) (and (= x y) (same-labels? xs ys)))
-        (_ #f)))
-
     (define (same-row-tail? (a (Option Type)) (b (Option Type))) (→ Bool)
       (match (Pair a b)
         ((Pair (None) (None)) #t)
@@ -390,22 +390,52 @@
       (and (= (length as) (length bs))
            (every? (lambda (pair) (type=? (● pair first) (● pair second))) (zip as bs))))
 
-    ;; Row labels are sorted lists without duplicates, so equal sets print
-    ;; alike.
+    ;; ---- Labels ----
 
-    (define (label-insert (label String) (labels (List String))) (→ (List String))
+    ;; A row's labels are sorted by name, each name once, so equal rows
+    ;; print and compare alike: a label already there keeps its place, and
+    ;; the checker unifies the arguments of two labels of one name.
+    ;; `IO` implies `Mut`, so a row that holds `IO` never lists `Mut`.
+
+    (define (label-name (label Type)) (→ String)
+      (match label
+        ((T-Con name _) name)
+        (_ (panic "internal error: a label is a type constructor"))))
+
+    ;; A row's labels or a row variable; only a label has a name.
+
+    (define (label-named? (atom Type) (name String)) (→ Bool)
+      (match atom
+        ((T-Con other _) (= other name))
+        (_ #f)))
+
+    (define (label-insert (label Type) (labels (List Type))) (→ (List Type))
       (match labels
         ((Nil) (list label))
         ((Cons first rest)
-         (cond ((= label first) labels)
-               ((< label first) (Cons label labels))
+         (cond ((= (label-name label) (label-name first)) labels)
+               ((< (label-name label) (label-name first)) (Cons label labels))
                (else (Cons first (label-insert label rest)))))))
 
-    (define (label-union (a (List String)) (b (List String))) (→ (List String))
-      (fold-left (lambda (labels label) (label-insert label labels)) a b))
+    (define (label-union (a (List Type)) (b (List Type))) (→ (List Type))
+      (let ((labels (fold-left (lambda (labels label) (label-insert label labels)) a b)))
+        (if (any? (lambda (label) (label-named? label "IO")) labels)
+            (filter (lambda (label) (not (label-named? label "Mut"))) labels)
+            labels)))
 
-    (define (label-difference (a (List String)) (b (List String))) (→ (List String))
-      (filter (lambda (label) (not (member? label b))) a))
+    ;; The types a row is made of: its labels, then its tail.
+
+    (define (row-types (labels (List Type)) (tail (Option Type))) (→ (List Type))
+      (match tail
+        ((Some type) (append labels (list type)))
+        ((None) labels)))
+
+    ;; A row whose tail is itself a row is that row's labels and tail too.
+
+    (define (flat-row (labels (List Type)) (tail (Option Type))) (→ Type)
+      (match tail
+        ((Some (T-Row more rest)) (flat-row (label-union labels more) rest))
+        (_ (T-Row (label-union (Nil) labels) tail))))
 
     ;; ---- Substitution ----
 
@@ -420,7 +450,11 @@
            ((Some replacement) replacement)
            ((None) type)))
         ((T-Con name args) (T-Con name (map (lambda (arg) (substitute substitution arg)) args)))
-        ((T-Row labels (Some tail)) (T-Row labels (Some (substitute substitution tail))))
+        ((T-Row labels tail)
+         (flat-row (map (lambda (label) (substitute substitution label)) labels)
+                   (match tail
+                     ((Some tail) (Some (substitute substitution tail)))
+                     ((None) (None)))))
         ((T-Arrow params result row)
          (T-Arrow (map (lambda (param) (substitute substitution param)) params)
                   (substitute substitution result) (substitute substitution row)))
@@ -749,7 +783,13 @@
            ((T-Con other others)
             (if (= name other) (match-types vars args others bindings) (None)))
            (_ (None))))
-        ((T-Row _ _) (if (type=? pattern type) (Some bindings) (None)))
+        ;; Labels are sorted by name, so rows of the same labels match
+        ;; label by label, and then tail by tail.
+        ((T-Row labels tail)
+         (match type
+           ((T-Row others rest)
+            (match-types vars (row-types labels tail) (row-types others rest) bindings))
+           (_ (None))))
         ((T-Arrow params result row)
          (match type
            ((T-Arrow others other-result other-row)
@@ -1221,7 +1261,8 @@
         (lambda () (expect (short-name "snail.core.base:map") "map")
 
                 (test-type-identities)
-                (test-references)))
+                (test-references)
+                (test-rows)))
 
       ;; A case's identity changes with its fields' names and types, even
       ;; when every Wasm layout stays the same.
@@ -1243,6 +1284,25 @@
           (expect (= (identity (identity-fixture "call" (T-Fun (Nil) i64)))
                      (identity (identity-fixture "call" (T-Fun (list i64) i64))))
                   #f)))
+
+      ;; A row variable substituted by a row joins it into one sorted row, and
+      ;; a type variable in a label's arguments matches like any other.
+      (define (test-rows) (→ Unit)
+        (let* ((ask (T-Con "Ask" (Nil)))
+               (io (T-Con "IO" (Nil)))
+               (i64 (T-Con "I64" (Nil)))
+               (yield (lambda (type) (T-Row (list (T-Con "Yield" (list type))) (None))))
+               (pattern (T-Arrow (Nil) i64 (yield (T-Rigid "T")))))
+          (expect (type->string (substitute (list (Pair "E" (T-Row (list ask) (None))))
+                                            (T-Row (list io) (Some (T-Rigid "E")))))
+                  "{ ! Ask IO }")
+          (expect (match (match-types (list "T")
+                                      (list pattern)
+                                      (list (T-Arrow (Nil) i64 (yield i64)))
+                                      (Nil))
+                    ((Some bindings) (type->string (substitute bindings (T-Rigid "T"))))
+                    ((None) "no match"))
+                  "I64")))
 
       ;; Structural traversal enters lambda bodies, preserving first
       ;; occurrence while deduplicating.

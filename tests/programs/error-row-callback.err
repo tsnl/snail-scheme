@@ -1,0 +1,3 @@
+error-row-callback.scm:13:15: this performs effects its context does not allow: Ask
+error-row-callback.scm:17:17: this performs effects its context does not allow: Ask
+error-row-callback.scm:22:27: this performs effects its context does not allow: Ask

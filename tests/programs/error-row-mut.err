@@ -1,0 +1,2 @@
+error-row-mut.scm:11:12: this performs effects its context does not allow: IO
+error-row-mut.scm:15:27: type mismatch: expected I64, found (Fn (Fn → I64 ! IO) → I64 ! IO)
