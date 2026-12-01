@@ -27,7 +27,8 @@ def sum(xs: Ref(List(i64))) -> i64 =
     go(xs, 0)
 
 def range(from: i64, to: i64) -> List(i64) =
-    if from >= to then List::Empty else List::Cons(from, box(range(from + 1, to)))
+    if from >= to then List::Empty
+    else List::Cons(from, box(range(from + 1, to)))
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # copy, which is written. Handing `xs` to both does not compile.
