@@ -62,6 +62,49 @@ def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
           right: (identifier))))))
 
 ================================================================================
+A method call, chained, beside the colons that mean has type and implements
+================================================================================
+
+def x: u64 = xs:append(more).items:length()
+
+impl Vec3(u8): Show(u8) =
+    fun show(value: Self) -> String = value.x:to_string()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (method_call_expression
+      receiver: (field_expression
+        value: (method_call_expression
+          receiver: (identifier)
+          method: (method_name)
+          argument: (identifier))
+        field: (identifier))
+      method: (method_name)))
+  (impl_declaration
+    type: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    trait: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    (implementation
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      result: (identifier)
+      body: (method_call_expression
+        receiver: (field_expression
+          value: (identifier)
+          field: (identifier))
+        method: (method_name)))))
+
+================================================================================
 Postfix chains
 ================================================================================
 

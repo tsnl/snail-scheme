@@ -727,6 +727,7 @@ impl Lowering<'_> {
                 function: self.boxed(node, "function"),
                 arguments: self.exprs(field_children(node, "argument")),
             },
+            "method_call_expression" => self.method_call(node),
             "field_expression" => ExprKind::Field {
                 value: self.boxed(node, "value"),
                 field: self.name_field(node, "field"),
@@ -855,6 +856,32 @@ impl Lowering<'_> {
         ExprKind::Unary {
             operator,
             operand: self.boxed(node, "operand"),
+        }
+    }
+
+    /// `xs:append(more)` is `append(xs, more)`, and is built as that call:
+    /// no later pass knows which was written.
+    fn method_call(&mut self, node: Node<'_>) -> ExprKind {
+        let receiver = self.field_expr(node, "receiver");
+        let function = match node.child_by_field_name("method") {
+            Some(method) => self.method_name(method),
+            None => self.absent(node, "a name"),
+        };
+        let mut arguments = vec![receiver];
+        arguments.extend(self.exprs(field_children(node, "argument")));
+        ExprKind::Call {
+            function: Box::new(function),
+            arguments,
+        }
+    }
+
+    /// A `method_name` token is the colon and the name: `:append`.
+    fn method_name(&mut self, node: Node<'_>) -> Expr {
+        let token = self.span(node);
+        let name = self.text(node).trim_start_matches(':');
+        Expr {
+            span: Span::new(self.source, token.start + 1, token.end),
+            kind: ExprKind::Name(Symbol::intern(name)),
         }
     }
 
@@ -1345,6 +1372,14 @@ mod tests {
     fn parentheses_leave_no_node() {
         let (tree, _) = parsed("def x: (i64, i64) = ((1); (2, 3))");
         let expected = "(module (def x (type (tuple i64 i64)) (sequence 1 (tuple 2 3))))\n";
+        assert_eq!(tree, expected);
+    }
+
+    #[test]
+    fn a_method_call_is_a_call_with_the_receiver_first() {
+        let (tree, feedback) = parsed("def x: u64 = xs:append(more):length()");
+        assert_eq!(feedback, "");
+        let expected = "(module (def x (type u64) (call length (call append xs more))))\n";
         assert_eq!(tree, expected);
     }
 

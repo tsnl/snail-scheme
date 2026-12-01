@@ -340,6 +340,7 @@ module.exports = grammar({
 
     _postfix: $ => choice(
       $.call_expression,
+      $.method_call_expression,
       $.field_expression,
       $.path_expression,
       $.try_expression,
@@ -349,6 +350,16 @@ module.exports = grammar({
 
     call_expression: $ => prec(PREC.postfix, seq(
       field('function', $._postfix),
+      '(', commas(field('argument', $._expression)), ')',
+    )),
+
+    // `xs:append(more)` is `append(xs, more)`. The colon touches the name,
+    // which is how it is told from the colon of `x: T`. So where an
+    // expression is followed by a colon that means "has type" or
+    // "implements", a space follows that colon: `impl A: Show`.
+    method_call_expression: $ => prec(PREC.postfix, seq(
+      field('receiver', $._postfix),
+      field('method', $.method_name),
       '(', commas(field('argument', $._expression)), ')',
     )),
 
@@ -461,6 +472,9 @@ module.exports = grammar({
     // ---- Tokens ----
 
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+
+    // `:append`, one token.
+    method_name: _ => token(seq(':', /[A-Za-z_][A-Za-z0-9_]*/)),
 
     integer: _ => token(choice(
       /[0-9][0-9_]*/,

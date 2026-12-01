@@ -498,6 +498,10 @@ only be a lambda. Then `fun` means one thing: it implements something
 already declared, a trait's member in an `impl` or an operation in a
 `handle`.
 
+**`xs:append(more)` is `append(xs, more)`** *(decided)*. It is a second
+way to write a call and nothing more: there are no methods. The colon
+touches the name, which is how it is told from the colon of `x: T`.
+
 **Two function types** *(proposed)*. Calling an `Fn(A) E -> B` reads it,
 so it may be called any number of times, through its owner or a `Ref`.
 Calling an `FnOnce(A) E -> B` hands it over. An `Fn` fits where an
@@ -521,7 +525,7 @@ captures a `Ref`.
 - The 32-bit memory.
 - Macros, quotation and symbols.
 - Continuations that run twice.
-- Trait objects, supertraits and method-call syntax.
+- Trait objects, supertraits and methods.
 
 ## What this bets on
 
@@ -687,6 +691,21 @@ closures called through a table, a stale `Ref` again cannot do more than
 read wrongly. None asks for a decided thing to be undone. Findings 2, 3
 and 4 each make one more exact: when a stamp changes, which objects have
 one, and where a `var` lives.
+
+**The owner's answers so far, 1 December.**
+
+- Finding 3: agreed. A closure is a boxed object like the other two, a
+  `Box` and a `Vec`, and begins as they do.
+- Finding 5: `#[repr(C)]`, with the padding written out.
+- Finding 11: agreed.
+- Finding 12: a reference to a `Box(U)` is a `Ref(U)`, and a `var` can
+  be referred to.
+- An `if` with no `else` is a syntax error.
+- Findings 2, 6, 7 and 10 led him to ask whether a `Ref` should be
+  counted instead of stamped, so that consuming an object while anything
+  refers to it stops the program. That, and how a handler's state is
+  written (finding 4), are open. Sections 2 and 4 are not rewritten
+  until they are settled.
 
 ## The order of work
 
