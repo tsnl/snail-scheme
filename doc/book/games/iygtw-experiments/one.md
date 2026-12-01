@@ -4,7 +4,7 @@
 
 The standing reference is the first 4.5 seconds of ACCAD Male1General’s *General A1 – Stand*. A separate model gets KIT performer 9’s *WalkingStraightForwards01*, starting 2.5 seconds into the capture to include forward travel. Neither capture loops. Both pass through Atlas’s normalized-motion reader and planar projection. AMASS licenses apply to the local clips and replays.
 
-The walker has a floating pelvis and two hips, knees and ankles moving in the sagittal plane. Each model uses the same per-leg network, simulator, initial weights, observations, preview and training budget. Only the mapping between the six scalar actions and the simulator changes.
+The walker has a floating pelvis and two hips, knees and ankles moving in the sagittal plane. Each model uses the same per-leg network, simulator, initial weights, observations, preview and training budget. The body proportions, flat floor and capture-derived reset velocities are fixed. The action mapping changes across the three learned trials.
 
 | Mode | What the network chooses | What a zero output does |
 | --- | --- | --- |
@@ -33,6 +33,12 @@ Seed 307 reached round 32 in all three modes. None completed any of the three st
 | Residual angle | 0.53 s | 0.57 s | 0.689 m |
 
 In the earliest standing torque replay, the passive knees fold and the trained feet move forward as the torso tips back. In both angle replays, the legs stay straighter as the feet move behind the pelvis and the torso tips forward. Termination truncates each trace. The smallest peak error belonged to a policy that fell early, which is why peak error needs its survival time alongside it.
+
+The standing comparison repeated from seeds 811 and 1709. Across all nine starts for each actuator, zero reached three seconds. Shortest runs in ticks, in seed order 307 / 811 / 1709, were 12 / 17 / 11 for torque, 28 / 20 / 20 for absolute angles and 17 / 17 / 17 for residual angles. Longer survival was repeatable for absolute angles at this budget. Tracking a complete stand is still an open result.
+
+### Does increasing the standing budget change the result?
+
+The fixed-budget comparison above stays at 32 rounds. A follow-up selected absolute angles after they lasted longest on all three seeds. Train seed 307 from scratch for 256 rounds with the same network, reward, 15 Hz action rate, exploration noise, reference and evaluation starts. Compare the first 32 rounds against the archived run and evaluate checkpoints at rounds 64, 128 and 256. This tests whether the short training budget limits this particular actor. It cannot establish a ranking at 256 rounds because only one actuator gets the longer run.
 
 ### Is the standing pose mechanically feasible?
 
