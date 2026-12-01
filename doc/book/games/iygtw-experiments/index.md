@@ -13,7 +13,7 @@ A physical controller has learned to stand when its own actions keep the simulat
 | Do hindsight velocity labels help tracking or slow learning? | Add planar velocity to the same reference preview. Then perturb, quantize and snap commands independently at evaluation | Test magnitude and direction separately, including starts, stops and reversals |
 | Does architecture change sample efficiency? | Compare the current three-step flow with a parameter-matched feedforward actor on the same observations | Evaluate a history transformer after establishing that the task is learnable |
 
-Experiments share the [rollout and optimizer programs](../../../../benches/iygtw/single-motion/README.md). Each run records reference and executable hashes, random seeds, checkpoints and deterministic evaluations. The first optimizer step checks that it assigns each sampled action the probability used at collection. Rerun after changes to physics, retargeting or policy math, and every two weeks. Keep earlier results with their revision and compare against them. Record visual observations beside the numerical outcomes.
+Experiments share the [rollout and optimizer programs](https://github.com/tsnl/snail-scheme/blob/10ffa8e99/benches/iygtw/single-motion/README.md). Each run records reference and executable hashes, random seeds, checkpoints and deterministic evaluations. The first optimizer step checks that it assigns each sampled action the probability used at collection. Rerun after changes to physics, retargeting or policy math, and every two weeks. Keep earlier results with their revision and compare against them. Record visual observations beside the numerical outcomes.
 
 ## Experiment ledger
 
