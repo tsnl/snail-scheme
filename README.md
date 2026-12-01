@@ -534,8 +534,9 @@ captures a `Ref`.
   better is built.
 - **A design that has moved since it was last attacked.** Two adversarial
   readings each found holes, in sketches 4 and 6. The `Ref`, spilled
-  locals and a handler's state have all changed since, and have not been
-  read that way.
+  locals and a handler's state have all changed since. A third reading,
+  of this sketch, found twelve more, [below](#found-by-the-third-reading),
+  and none is repaired here.
 
 ## Proposed, not yet decided
 
@@ -561,10 +562,133 @@ The parts most worth a second look:
 8. **Two function types**, the prelude, and no recursion at a type that
    grows (section 6).
 
+## Found by the third reading
+
+*An independent adversarial reading of sketch 12, on 1 December 2026.
+Nothing above was changed for it. Each finding is a hole in the rules as
+they are written, with the smallest repair its reader proposed. The
+repairs are proposals. Findings 1 to 4 need no luck: a program the rules
+accept reads or frees memory wrongly every time it runs.*
+
+1. **A `handle` with a `Continue` clause can outlive the function it is
+   written in, and its body still reads that function's locals.** A
+   function owns `table` and evaluates
+   `handle (yield(1); yield(at(table, 0))) with ...`, whose `yield`
+   clause gives back `|| continue(())`. The function returns and drops
+   `table`; calling the lambda resumes the body, which reads it. Nothing
+   says what a `handle`'s body and clauses capture. *Repair:* they
+   capture what they mention as a lambda does, by copy or by move, and
+   the continuation owns it.
+2. **An update's stamp changes too late.** In
+   `{ bag with items = append(bag.items, more), count = size(r) }`, `r`
+   is a `Ref` to `bag`. `append` has taken `bag.items`, but the stamp
+   changes only at the store, so `size(r)` passes its check and reads a
+   buffer that may have moved. *Repair:* the stamp changes where the
+   first part is taken, before the rest of the update runs, and before
+   the arms of a `match` that takes a spilled local apart. The rule
+   underneath: while a holder's stamp is unchanged, everything it owns is
+   alive and unchanged. So "a run of updates changes it once" may not
+   move the change past a call.
+3. **What a closure captured lies in no stamped object.** Section 2
+   names three: a `Box`, a `Vec` and a spilled local. A closure called
+   through a `Ref` can call a closure it captured and hand it the owner
+   of both. That frees the inner closure's captures while it runs, and
+   the rules can be read to leave its reads unchecked. *Repair:* what a
+   closure captured begins with a stamp, as in the spike, and a closure
+   checks its own after any call or drop. A `ref` to something captured
+   then has an object to name.
+4. **A `var` that is not `Copy` can be read after it is gone, and freed
+   twice.** A `Continue` clause that reads `held` after its
+   `continue(())` has returned reads state the finished body has given
+   up. A clause that takes `held` and then raises instead of resuming
+   leaves the handler's place still holding it, and both are dropped.
+   *Repair:* state passing, taken literally. A clause receives the
+   `var`s by value. Taking one empties its place until `with` refills
+   it. `continue` hands back every `var` the clause still holds, named
+   in `with` or not, so one that is not `Copy` cannot be used after it.
+   A lambda that holds `continue` captures them.
+5. **`rustc` does not keep unused bytes zero.** It promises nothing about
+   padding or the room after an enum's smaller case, and by default it
+   reorders fields. So `bytes_of` can show what the memory held before:
+   an address, an old element, or a stamp, which the odds assume no
+   program can learn. *Repair:* emit `#[repr(C)]` with the padding
+   written as fields, or let `bytes_of` take only types with no padding
+   and no enum. A `Vertex` still qualifies.
+6. **A suspended function's spilled locals are in `rustc`'s memory.**
+   Section 2 keeps them in the saved frame, which is an `async fn`'s
+   state: on the native stack, or boxed by Rust's allocator. Checking a
+   stale `Ref` against one reads what the same section calls undefined.
+   *Repair:* a saved frame takes its spill area from the runtime's own
+   memory and gives it back, with the stamp changed, when it is dropped.
+7. **A stale `Ref` to a closure buys a jump, not a wrong answer.**
+   Calling through a `Ref(Fn(...))` loads a code pointer through it. A
+   lost race between threads, or the one chance in 2^32, then jumps
+   anywhere, so "neither can write where it should not" is false as
+   written. A `Ref` torn between two threads' writes passes on sixteen
+   bits. *Repair:* closures are called by a checked index into a table
+   for their signature; a `Ref` to something that holds a closure is not
+   sent; the runtime names what it changes by handles and not by `Ref`.
+8. **Which functions are plain is not decided one effect at a time.**
+   Section 4 tells an answering clause that sometimes has to leave to
+   `raise`. Then a function that performs only that clause's effect is a
+   plain `fn`, and the outer `Return` has to abandon its frame, which a
+   plain Rust `fn` cannot be. *Repair:* a fixed point: an operation can
+   take control if a handler of it does, or if an answering clause of it
+   performs one that can. Waiting needs a label of its own, since `IO`
+   is listed as plain.
+9. **`continue` can run twice through a local `def`.**
+   `def rest() -> List(T) = continue(()) in (rest(), rest())`. The rule
+   speaks of lambdas only. *Repair:* `continue` is an affine name, and
+   whatever mentions it, a lambda or a local `def`, captures it by move.
+10. **A tail call that hands on a `Ref` to a local always stops.** In
+    `def trace(m: Mat4) -> f32 = total(whole(m.cells))` the frame is
+    reused before `total` runs, so `m` is gone. *Repair:* a call is a
+    tail call only when no spilled local of its caller is alive. Which
+    tail calls an `async fn` can make is not said either: `rustc` has
+    none there.
+11. **An arena's `Handle` is plain data that holds an id.** It can be
+    printed, ordered and passed to `bytes_of`, so a pure function can
+    answer differently on each run. *Repair:* treat it as a `Ref` is
+    treated, but for `Eq`.
+12. **Rules too loose to build from.**
+    - Whether `ref(x)` of a local `x: Box(U)` is a `Ref(U)` or a
+      `Ref(Box(U))`, and the same for a part of type `T` in generic
+      code.
+    - What `ref` and `whole` accept: `whole([1.0, 2.0])`, `ref(f(x))`,
+      and how long such a temporary lives.
+    - Whether a `var` can be referred to, and whether rebinding one
+      changes a stamp.
+    - How a mark and a row are written together: `Return + IO`?
+    - `append(xs, whole(xs))`: whether the runtime reads the span before
+      it updates the `Vec`.
+    - `bytes_of` a span with a stride.
+    - Whether a string literal allocates: `"#ff0000"` is used as a
+      `String`.
+    - Stamped objects section 2 does not list: top-level functions used
+      as values, and the runtime's own objects.
+    - How a stamp steps, and that the step cannot bring it to a number
+      the generator draws later.
+
+**What it could not break.** A stale `Ref` meeting a copy of its own
+stamp, but through findings 5 and 6. A held value changing with no stamp
+change, but through findings 2 to 4. A `Ref` to a local that is returned,
+captured or carried into the next turn of a loop: it always stops and
+never reads wrongly. One shadow stack for a thread that runs coroutines.
+A span's bounds, strides and narrowing. `continue` run twice by any route
+but finding 9.
+
+**This sketch's reading of them.** All twelve stand. Findings 1, 2, 4, 9
+and 10 are rules for the checker and cost nothing at run time. Findings
+3, 5, 6 and 8 change what is emitted. Finding 7 withdraws a claim: with
+closures called through a table, a stale `Ref` again cannot do more than
+read wrongly. None asks for a decided thing to be undone. Findings 2, 3
+and 4 each make one more exact: when a stamp changes, which objects have
+one, and where a `var` lives.
+
 ## The order of work
 
-1. This sketch, which the owner reviews next, and one more adversarial
-   reading of what has changed since sketch 6.
+1. This sketch, which the owner reviews next. The third adversarial
+   reading is done; its findings are above and await him.
 2. The tree-sitter grammar, with a corpus.
 3. The compiler in Rust, emitting Rust, a slice at a time, each ending in
    programs that run natively and on Node and print what they should:
