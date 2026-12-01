@@ -8,8 +8,10 @@
 ;; function reference. A direct self tail call loops, and other tail calls
 ;; transfer to their callee. A whole program becomes one module. A suspension
 ;; leaves a record in one global, which each caller tests after a call that
-;; may yield, saving the rest of its work as a frame, back to the
-;; `with-prompt` it is aimed at; `resume` runs those frames again, once.
+;; may yield, saving the rest of its work as a frame unless nothing will
+;; resume it, back to the `with-prompt` it is aimed at; `resume` runs those
+;; frames again, once. `effect` and `handle` arrive here lowered onto those
+;; primitives ((snail shell compiler expand), "Algebraic effects").
 (define-library (snail shell compiler wasm)
   (export
    emit-module

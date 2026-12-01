@@ -7,9 +7,8 @@
 ;; it is, however deep in its calls, and its scheduler keeps the rest of
 ;; it to run later. A function that may wait carries Suspend in its effect
 ;; row. The scheduler supplies the surrounding prompt for each task. This
-;; library and the prompt primitives it builds on are the last of their
-;; kind: no other library imports those primitives, and a program waits
-;; only through the functions here.
+;; is the one library that imports the prompt primitives `effect` and
+;; `handle` are lowered onto, until a task's wait is an effect too.
 (define-library (snail core task)
   (export
    yield sleep await ticket current-scheduler

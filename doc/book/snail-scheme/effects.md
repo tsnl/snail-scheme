@@ -25,7 +25,8 @@ element of one, so a pure function may read them freely.
 | `IO` | Reaching the host: an `extern` that touches the world declares it. |
 
 Neither has a handler. `IO` implies `Mut`: a row that holds `IO` allows
-`Mut` as well, and such a row is written without it.
+`Mut` as well, and such a row is written without it. Until tasks are an
+effect of their own, `Suspend` is built in too ([Tasks](#tasks)).
 
 ```scheme
 (make-ref value)                 ; (Ref T) ! Mut
@@ -64,17 +65,22 @@ written without a row.
 ## Handling
 
 ```scheme
-(handle Ask
-        ((ask (lambda (x resume) (resume (+ x 1)))))
+(handle Ask ((ask (lambda (x resume) (resume (+ x 1)))))
   (+ (ask 1) (ask 10)))                               ; 13
 ```
 
 `(handle Label ((operation clause) ...) body ...)` runs its body with a
-clause for each operation of the label, every one exactly once.
+clause for each operation of the label, every one exactly once. A label
+with parameters is named alone: `(handle Yield ...)` handles whichever
+`(Yield T)` its body performs. Each clause is evaluated once, in the order
+written, before the body runs. The formatter lays a `handle` out as a
+named `let`.
 
 - **A clause** is a function of the operation's arguments and `resume`. For
   an operation `(Fn A ... → B)`, a body of type `R` and a row `E` around
-  the `handle`, it has the type `(Fn A ... (Fn B → R ! E) → R ! E)`.
+  the `handle`, it has the type `(Fn A ... (Fn B → R ! E) → R ! E)`. A
+  clause written as a `lambda` must take one parameter more than the
+  operation does.
 - **`resume`** is the rest of the body from the operation's call.
   `(resume answer)` runs it with `answer` as that call's value and returns
   what the body then returns. A clause that returns without calling it
@@ -102,8 +108,7 @@ An operation that answers `Never` is an exception. Its `resume` takes a
 
 ```scheme
 (define (parsed (text String)) (→ (Result I64 String))
-  (handle Stop
-          ((stop (lambda (why resume) (Err why))))
+  (handle Stop ((stop (lambda (why resume) (Err why))))
     (Ok (parse text))))
 ```
 
@@ -141,18 +146,32 @@ which its target's `start` handles by running it as a task.
 
 ## Tasks
 
-`Suspend` is the effect a task performs to wait, declared by
+Proposed: `Suspend` is the effect a task performs to wait, declared by
 `(snail core task)`. A scheduler handles it: its clause keeps `resume` in
 a queue and calls it on a later turn. Nothing else about waiting is
 built in.
 
+Today `Suspend` is a built-in label, which `yield`, `sleep` and `await`
+of `(snail core task)` perform. That library alone builds on the prompt
+primitives `effect` and `handle` are lowered onto, importing them from
+`(snail core primitive)`. A clause may wait, and so may a body under a
+`handle`: the task waits with the `handle` among its frames.
+
 ## Lowering
 
-Each operation has one prompt. Performing it records a yield aimed at that
-prompt and returns; each call between it and its `handle` returns after
-it, saving the rest of its function as a frame; the `handle` calls the
-clause with the recorded arguments and a `resume` that holds the frames.
-Preparation decides which calls can be reached by a yield and so need the
-test, and which yields can be resumed and so need frames
-([compiler tour](compilers.md)). Node and the browser run the same
-translation, with no support from the engine.
+An effect has one prompt at each instantiation of its parameters: a
+top-level value of the effect's own, which preparation copies and caches
+once for each set of types it is used at, so an operation and the
+handlers of its label agree on it. Performing an operation records a
+yield aimed at that prompt, carrying a request, the case of a sum the
+effect declares for the operation, holding its arguments. Each call
+between it and its `handle` returns after it, saving the rest of its
+function as a frame; the `handle` matches the request and calls the
+clause with its arguments and a `resume` that holds the frames, which
+carries the operation's result back as the case of a second sum. An
+operation that answers `Never` records a yield that says nothing resumes
+it instead, so the frames it passes only unwind, whatever the effect's
+other operations do. Preparation decides which calls can be reached by a
+yield and so need the test, and which yields can be resumed and so need
+frames ([compiler tour](compilers.md)). Node and the browser run the
+same translation, with no support from the engine.

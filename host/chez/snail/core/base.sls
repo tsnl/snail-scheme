@@ -513,8 +513,10 @@
 
   ;; An operation reaches the nearest handle of it, and a clause runs
   ;; outside its own handle, so the same operation from a clause reaches
-  ;; the next one out.
+  ;; the next one out. An effect with parameters declares the same way.
   (effect Test-Stop ((test-stop (Fn I64 → Never))))
+
+  (effect (Test-Give T) ((test-give (Fn T → Never))))
 
   (define (test-handles)
     (unless (and (= (handle Test-Stop ((test-stop (lambda (n resume) (* n 10))))
@@ -523,7 +525,10 @@
                  (= (handle Test-Stop ((test-stop (lambda (n resume) (+ n 6))))
                       (handle Test-Stop ((test-stop (lambda (n resume) (test-stop (+ n 1)))))
                         (test-stop 1)))
-                    8))
+                    8)
+                 (equal? (handle Test-Give ((test-give (lambda (item resume) item)))
+                           (test-give "given"))
+                         "given"))
       (error 'test-base "an operation did not reach its handle")))
 
   (define (test-base)

@@ -25,10 +25,9 @@ A top-level value is one too: the expander wraps its initializer as
 no later pass knows values exist. The backend emits that definition as a
 function over two globals, a state and a slot: it runs the initializer on
 the first call, panics if the initializer reads its own value, and answers
-the slot afterwards. In a program that suspends, it also tests for a yield
-after the initializer, and leaves the slot empty when there is one, so the
-next read runs the initializer again. A value whose initializer is a literal needs no slot
-and is the plain function that answers it.
+the slot afterwards. An initializer performs nothing, so no yield leaves
+it, and the slot is written once. A value whose initializer is a literal
+needs no slot and is the plain function that answers it.
 
 The compiler is written in `snail-scheme` under `src/snail/shell/compiler/`.
 Its host boundary consists of `(snail core base)`, `(snail core table)` and
@@ -53,9 +52,11 @@ below.
 
 `read.sld` turns text into atoms, identifiers and forms, each carrying a
 `Loc`. The reader's token boundaries are also used by syntax highlighting.
-It decodes generated-library syntax directly from bytes. A pass performs `Compiler-Stop` with diagnostics or a typed input request.
-At each entry, `compiling` handles that operation by transferring to the
-one-shot result continuation it captured.
+It decodes generated-library syntax directly from bytes. A pass stops a
+compile by performing `Compiler-Stop`, an operation that answers `Never`,
+with either diagnostics or a typed request for a missing input;
+`compiling` is the `handle` of it at each compiler entry, and
+`recovering` the one around each item a pass checks.
 
 `core.sld` defines `Type`, `Scheme`, class evidence, declarations, the
 program tables shared by the passes, and the two languages of terms. The
@@ -180,8 +181,13 @@ calls of the functions it is given, and each call of it adds what the
 functions it gives may do, so `for-each` given a function that waits is a
 call that waits, and given one that does not, is not. A call through a
 parameter, in the body every caller runs, may do what any function given
-for it may. The resulting `Reach` distinguishes a quiet call, an
-abortive transfer that only unwinds, and a capture that needs live frames.
+for it may. The resulting `Reach` distinguishes a quiet call, one that
+may only unwind, to a yield of `abort`, which nothing resumes, and one
+that may need its live frames, to a yield of `suspend`. Which an
+operation makes is its own: one that answers `Never` aborts, whatever
+the rest of its effect does. The analysis tells no two prompts apart, so
+a `with-prompt` catches nothing in it: what its body may yield, its
+caller may too.
 
 Preparation keeps tail calls in tail position. It names each other call
 that may yield and the operands that must run before it. A marked
@@ -252,6 +258,26 @@ allowing recursive object graphs. Finite budgets diagnose expanding type or
 specialization families instead of exhausting the host. Ordinary recursive
 nominal types reuse their existing type entry.
 
+### Effects and handlers
+
+An effect is lowered onto the prompt primitives of `(snail core
+primitive)` where it is declared (`expand.sld`, "Algebraic effects"). It
+declares two sums, generic in its parameters: a request, one case per
+operation holding its arguments, and an answer, one case per operation
+that answers anything but `Never`, holding its result. Its prompt is a
+top-level value, `id%prompt`, which preparation copies once for each set
+of types it is used at, so each instantiation has a prompt of its own and
+an operation and its handlers agree on it. Each operation is a function
+that suspends to the prompt with its request and matches the answer it is
+resumed with; one that answers `Never` aborts instead. A fourth
+definition, `id%handle`, runs a body under a `with-prompt` of the prompt
+and is the one place the label leaves a row: its body may perform it, and
+its scheme says that the handler, `resume` and the call perform the rest.
+A `handle` binds its clauses, then calls `id%handle` with its body and a
+handler that matches the request and calls the clause with the
+arguments and a `resume` that answers with the operation's case. Nothing
+in the checker knows effects: the rows fall out of those types.
+
 ### Suspension and frames
 
 The normal path runs straight through a successful call. The Wasm emitter
@@ -262,20 +288,31 @@ resumable call transfers control to its own routine. For a chain of 32
 such calls, the emitter builds 32 resume bodies. Each suspended invocation
 stores its own live values in a frame.
 
-At `call/cc` a transfer record names the callback. Unwinding appends each
-live frame to its chain in execution order. The runtime driver hands the
-chain, current handler bindings and owning boundary to a fresh token and
-calls the callback. Applying a token verifies its owner and consumes it
-before abandoning the invoker. The driver runs the saved frames with the
-supplied value. A capture in a running frame splices the remaining suffix
-onto its own chain.
+`suspend` and `abort` set a yield record: the prompt it is aimed at, its
+value, and whether anything may resume it, which only `suspend` says. As
+execution returns through named yield points, the remainder of each scope
+becomes a frame: a closure of its join function and the locals its body
+reads, saved on the record while its yield may be resumed. The
+`with-prompt` of the record's prompt takes the frames as a continuation
+and calls its handler with a `resume` that holds it. Calling `resume`
+marks the continuation resumed, detaches the frames and executes them
+from inside out, under the `with-prompt` again; calling it again panics,
+as calling the `resume` of an aborted yield does. A `with-prompt` a
+resumable yield passes on its way out is saved among the frames as one
+frame. A yield nothing can resume saves no frame, and a resumption that
+is never called is reclaimed like any other value.
 
-An operation uses its interned, qualified name to find and call the
-bound function with its arguments. The body of a handler restores the
-previous bindings after it returns. A capture saves that restoration
-in the same live-frame pass as the rest of the body. A raw token keeps
-the exact bindings it captured. The stream runtime changes only its
-private producer token's outer binding scope when a new consumer pulls.
+A prompt counts its `with-prompt`s that are running, so `suspend` panics
+when there is none to catch it. A host entry is the backend's own code and
+cannot be left as a frame, so a yield may not leave one. A top-level
+value's initializer performs nothing, so no yield leaves it either. No
+primitive calls a function it is given, so every loop is the language's
+own and can be left and resumed.
+
+This is ordinary calls and explicit frames, not stack switching: any
+WasmGC engine executes the same linked code, and no JavaScript continuation
+mechanism is required. `call/cc`, `dynamic-wind` and multishot continuation
+copying are not language features.
 
 ## Whole programs
 
@@ -381,9 +418,13 @@ stack ever miss a cycle.
 The compiler cannot start a producer. A pass that needs a producer's output
 it was not given stops the compile (`stop` in
 `(snail shell compiler read)`) with `(Requested request)`, where the
-`Compiler-Request` is `(Generate-Input key)`. The operation returns
-`Never`. Its ordinary handler transfers to the result token at the compile
-boundary. The builder can then satisfy the request and retry.
+`Compiler-Request` is `(Generate-Input key)`. The operation answers
+`Never`, so nothing after it runs and its yields save no frames. No
+signature on the way from the request to an entry point says so, and each
+entry point takes it with `compiling`, which turns the compile into a
+`Result`, here `(Err (Requested request))`, as it does a source error into
+`(Err (Failed diagnostics))`. The builder can then satisfy the request and
+retry.
 
 The project builder, `(snail shell project build)`, calls the compiler in its
 own process and takes each compile's `Result` (`producing`): a
