@@ -1,0 +1,29 @@
+{
+  "grammars": [
+    {
+      "name": "resin",
+      "camelcase": "Resin",
+      "scope": "source.resin",
+      "path": ".",
+      "file-types": ["resin"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "Apache-2.0",
+    "description": "The grammar of Resin",
+    "links": {
+      "repository": "https://github.com/tsnl/snail-scheme"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": true,
+    "swift": false,
+    "zig": false
+  }
+}

@@ -1,0 +1,485 @@
+/**
+ * @file The grammar of Resin. The compiler and the editors share it.
+ *
+ * Indentation means nothing. A form that begins with a keyword and has no
+ * closing one (`let`, `if`, `match`, `handle`, a lambda, a function type,
+ * a local `def`) extends as far to the right as it can, and is an operand
+ * of an operator only in parentheses.
+ *
+ * Types are expressions: `Vec(u8)` is a call and `(A, i64)` is a tuple.
+ * So there is one expression grammar and no type grammar.
+ */
+
+/// <reference types="tree-sitter-cli/dsl" />
+// @ts-check
+
+const PREC = {
+  or: 1,
+  and: 2,
+  not: 3,
+  compare: 4,
+  add: 5,
+  multiply: 6,
+  negate: 7,
+  postfix: 8,
+};
+
+/** `rule, rule, rule` with an optional comma after the last. */
+const commas1 = (rule) => seq(rule, repeat(seq(',', rule)), optional(','));
+/** The same, or nothing. */
+const commas = (rule) => optional(commas1(rule));
+
+module.exports = grammar({
+  name: 'resin',
+
+  extras: $ => [/\s/, $.comment],
+
+  word: $ => $.identifier,
+
+  // A keyword is never a name, even where no keyword could stand.
+  reserved: {
+    global: _ => [
+      'export', 'import', 'def', 'struct', 'enum', 'effect', 'trait', 'impl',
+      'fun', 'extern', 'for', 'where', 'let', 'in', 'if', 'then', 'else',
+      'match', 'with', 'handle', 'var', 'continue', 'Fn', 'FnOnce', 'and',
+      'or', 'not', 'true', 'false',
+    ],
+  },
+
+  rules: {
+    source_file: $ => repeat(choice($.attribute, $._item)),
+
+    _item: $ => choice(
+      $.export_declaration,
+      $.import_declaration,
+      $.definition,
+      $.struct_declaration,
+      $.enum_declaration,
+      $.effect_declaration,
+      $.trait_declaration,
+      $.impl_declaration,
+      $.extern_declaration,
+    ),
+
+    // ---- Modules ----
+
+    export_declaration: $ => seq(
+      'export', '{', commas(field('name', $.identifier)), '}',
+    ),
+
+    import_declaration: $ => seq('import', '{', repeat($.import), '}'),
+
+    // Without a list, an import brings in everything the module exports.
+    import: $ => seq(
+      field('path', $.module_path),
+      optional(field('names', $.import_names)),
+    ),
+
+    import_names: $ => seq('{', commas(field('name', $.identifier)), '}'),
+
+    module_path: $ => seq($.identifier, repeat(seq('.', $.identifier))),
+
+    // ---- Declarations ----
+
+    // `[derive(Eq, Repr)]`, written before the declaration it is about.
+    attribute: $ => seq(
+      '[',
+      field('name', $.identifier),
+      optional(seq('(', commas(field('argument', $._expression)), ')')),
+      ']',
+    ),
+
+    // `for (A: Type, E: Effect) where (A: Ord)`
+    generics: $ => seq(
+      'for',
+      field('parameters', $.parameters),
+      optional(seq('where', '(', commas($.constraint), ')')),
+    ),
+
+    constraint: $ => seq(
+      field('type', $._type), ':', field('trait', $._type),
+    ),
+
+    parameters: $ => seq('(', commas($.parameter), ')'),
+
+    parameter: $ => seq(
+      field('name', $.identifier), ':', field('type', $._expression),
+    ),
+
+    // A function, `def f(x: A) E -> B = body`, or a value, `def pi: f64 = 3.14`.
+    // At the top level it is an item. In an expression, one or more of them
+    // before `in` are local and may call each other.
+    definition: $ => seq(
+      optional(field('generics', $.generics)),
+      'def',
+      field('name', $.identifier),
+      choice($._signature, seq(':', field('type', $._expression))),
+      '=',
+      field('body', $._expression),
+    ),
+
+    // `(x: A) E -> B`. No row is the empty row.
+    _signature: $ => seq(
+      field('parameters', $.parameters),
+      optional(field('row', $._operand)),
+      '->',
+      field('result', $._type),
+    ),
+
+    struct_declaration: $ => seq(
+      'struct',
+      field('name', $.identifier),
+      optional(field('parameters', $.parameters)),
+      '{', commas($.field_declaration), '}',
+    ),
+
+    field_declaration: $ => seq(
+      field('name', $.identifier), ':', field('type', $._expression),
+    ),
+
+    enum_declaration: $ => seq(
+      'enum',
+      field('name', $.identifier),
+      optional(field('parameters', $.parameters)),
+      '=',
+      optional('|'),
+      $.variant,
+      repeat(seq('|', $.variant)),
+    ),
+
+    variant: $ => seq(
+      field('name', $.identifier),
+      optional(seq('(', commas(field('payload', $._expression)), ')')),
+    ),
+
+    effect_declaration: $ => seq(
+      'effect',
+      field('name', $.identifier),
+      optional(field('parameters', $.parameters)),
+      '=',
+      repeat($.signature),
+    ),
+
+    trait_declaration: $ => seq(
+      'trait',
+      field('name', $.identifier),
+      optional(field('parameters', $.parameters)),
+      '=',
+      repeat($.signature),
+    ),
+
+    // A member that is declared and not defined: an effect's operation, a
+    // trait's function or its associated type.
+    signature: $ => seq(
+      field('name', $.identifier), ':', field('type', $._expression),
+    ),
+
+    impl_declaration: $ => seq(
+      optional(field('generics', $.generics)),
+      'impl',
+      field('type', $._type),
+      ':',
+      field('trait', $._type),
+      '=',
+      repeat(choice($.type_member, $.implementation)),
+    ),
+
+    // `Item = i64`, or `Mapped(B: Type) = List(B)`.
+    type_member: $ => seq(
+      field('name', $.identifier),
+      optional(field('parameters', $.parameters)),
+      '=',
+      field('value', $._expression),
+    ),
+
+    // `fun` implements what is already declared: a trait's function in an
+    // `impl`, or an effect's operation in a `handle`.
+    implementation: $ => seq(
+      'fun',
+      field('name', $.identifier),
+      $._signature,
+      '=',
+      field('body', $._expression),
+    ),
+
+    extern_declaration: $ => seq(
+      optional(field('generics', $.generics)),
+      'extern',
+      field('name', $.identifier),
+      ':',
+      field('type', $._expression),
+      optional(seq('=', field('symbol', $._expression))),
+    ),
+
+    // ---- Expressions ----
+
+    _expression: $ => choice($._open, $._operand),
+
+    // A form with no closing keyword. It ends where its last part ends.
+    _open: $ => choice(
+      $.let_expression,
+      $.local_definitions,
+      $.if_expression,
+      $.match_expression,
+      $.handle_expression,
+      $.lambda,
+      $.function_type,
+      $.rebind_expression,
+    ),
+
+    _operand: $ => choice($.binary_expression, $.unary_expression, $._postfix),
+
+    // What a result type may be without parentheses.
+    _type: $ => choice($.function_type, $._postfix),
+
+    let_expression: $ => prec.right(seq(
+      'let',
+      field('pattern', $._pattern),
+      optional(seq(':', field('type', $._expression))),
+      '=',
+      field('value', $._expression),
+      'in',
+      field('body', $._expression),
+    )),
+
+    local_definitions: $ => prec.right(seq(
+      repeat1($.definition), 'in', field('body', $._expression),
+    )),
+
+    if_expression: $ => prec.right(seq(
+      'if', field('condition', $._expression),
+      'then', field('consequence', $._expression),
+      'else', field('alternative', $._expression),
+    )),
+
+    // An arm ends where the next begins, so a `match` in an arm that is not
+    // the last is written in parentheses.
+    match_expression: $ => prec.right(seq(
+      'match', field('value', $._expression), 'with',
+      optional('|'),
+      $.match_arm,
+      repeat(seq('|', $.match_arm)),
+    )),
+
+    match_arm: $ => seq(
+      field('pattern', $._pattern), '->', field('body', $._expression),
+    ),
+
+    // The body, then the handler's state, then one clause for each operation.
+    handle_expression: $ => prec.right(seq(
+      'handle', field('body', $._expression), 'with',
+      repeat($.handler_variable),
+      repeat1($.implementation),
+    )),
+
+    handler_variable: $ => seq(
+      'var',
+      field('name', $.identifier),
+      ':',
+      field('type', $._expression),
+      '=',
+      field('value', $._expression),
+    ),
+
+    // `|x| x + 1`, and `|| e` when it takes nothing.
+    lambda: $ => prec.right(seq(
+      choice('||', seq('|', commas($.lambda_parameter), '|')),
+      field('body', $._expression),
+    )),
+
+    lambda_parameter: $ => seq(
+      field('name', $.identifier),
+      optional(seq(':', field('type', $._expression))),
+    ),
+
+    // `Fn(A) E -> B`. A parameter may be named: `Fn(item: T) -> ()`.
+    function_type: $ => prec.right(seq(
+      field('kind', choice('Fn', 'FnOnce')),
+      '(', commas($.function_type_parameter), ')',
+      optional(field('row', $._operand)),
+      '->',
+      field('result', $._type),
+    )),
+
+    function_type_parameter: $ => seq(
+      optional(seq(field('name', $.identifier), ':')),
+      field('type', $._expression),
+    ),
+
+    // `continue(answer) with count = count + 1`: resume, with the handler's
+    // state as named from here on.
+    rebind_expression: $ => prec.right(1, seq(
+      $.continue_expression,
+      'with',
+      $.field_initializer,
+      repeat(seq(',', $.field_initializer)),
+    )),
+
+    binary_expression: $ => {
+      /** @type {[number, RuleOrLiteral][]} */
+      const table = [
+        [PREC.or, 'or'],
+        [PREC.and, 'and'],
+        [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=')],
+        [PREC.add, choice('+', '-')],
+        [PREC.multiply, choice('*', '/', '%')],
+      ];
+      return choice(...table.map(([level, operator]) => prec.left(level, seq(
+        field('left', $._operand),
+        field('operator', operator),
+        field('right', $._operand),
+      ))));
+    },
+
+    unary_expression: $ => choice(
+      prec(PREC.not, seq(field('operator', 'not'), field('operand', $._operand))),
+      prec(PREC.negate, seq(field('operator', '-'), field('operand', $._operand))),
+    ),
+
+    _postfix: $ => choice(
+      $.call_expression,
+      $.field_expression,
+      $.path_expression,
+      $.try_expression,
+      $.construct_expression,
+      $._primary,
+    ),
+
+    call_expression: $ => prec(PREC.postfix, seq(
+      field('function', $._postfix),
+      '(', commas(field('argument', $._expression)), ')',
+    )),
+
+    field_expression: $ => prec(PREC.postfix, seq(
+      field('value', $._postfix), '.', field('field', $.identifier),
+    )),
+
+    // `Color::Primary`, `Self::Item`, `Exn::raise`.
+    path_expression: $ => prec(PREC.postfix, seq(
+      field('scope', $._postfix), '::', field('name', $.identifier),
+    )),
+
+    // `e?` gives the `Ok` value, or returns the `Err` from the function.
+    try_expression: $ => prec(PREC.postfix, seq(field('value', $._postfix), '?')),
+
+    // `Vec3 { x = 1.0, y = 2.0, z = 3.0 }`
+    construct_expression: $ => prec(PREC.postfix, seq(
+      field('type', $._postfix), '{', commas($.field_initializer), '}',
+    )),
+
+    field_initializer: $ => seq(
+      field('name', $.identifier), '=', field('value', $._expression),
+    ),
+
+    _primary: $ => choice(
+      $.identifier,
+      $.integer,
+      $.float,
+      $.string,
+      $.char,
+      $.boolean,
+      $.unit,
+      $.parenthesized_expression,
+      $.tuple_expression,
+      $.sequence_expression,
+      $.array_expression,
+      $.update_expression,
+      $.continue_expression,
+    ),
+
+    unit: _ => seq('(', ')'),
+
+    parenthesized_expression: $ => seq('(', $._expression, ')'),
+
+    tuple_expression: $ => seq(
+      '(', $._expression, repeat1(seq(',', $._expression)), optional(','), ')',
+    ),
+
+    // `(a; b; c)` evaluates each and is the last.
+    sequence_expression: $ => seq(
+      '(', $._expression, repeat1(seq(';', $._expression)), ')',
+    ),
+
+    array_expression: $ => seq('[', commas($._expression), ']'),
+
+    // `{ v with x = 1.0 }`
+    update_expression: $ => seq(
+      '{', field('value', $._expression), 'with', commas1($.field_initializer), '}',
+    ),
+
+    continue_expression: $ => seq(
+      'continue', '(', field('answer', $._expression), ')',
+    ),
+
+    // ---- Patterns ----
+
+    _pattern: $ => choice(
+      $.wildcard_pattern,
+      $.identifier,
+      $.literal_pattern,
+      $.constructor_pattern,
+      $.tuple_pattern,
+      $.struct_pattern,
+      $.unit,
+    ),
+
+    wildcard_pattern: _ => '_',
+
+    literal_pattern: $ => choice(
+      seq(optional('-'), choice($.integer, $.float)),
+      $.string,
+      $.char,
+      $.boolean,
+    ),
+
+    // A case is always written with its enum: `List::Cons(x, rest)`. A bare
+    // name in a pattern binds.
+    constructor_pattern: $ => seq(
+      field('constructor', $.path),
+      optional(seq('(', commas(field('argument', $._pattern)), ')')),
+    ),
+
+    path: $ => seq($.identifier, repeat1(seq('::', $.identifier))),
+
+    tuple_pattern: $ => seq(
+      '(', $._pattern, repeat1(seq(',', $._pattern)), optional(','), ')',
+    ),
+
+    struct_pattern: $ => seq(
+      field('type', choice($.identifier, $.path)),
+      '{', commas($.field_pattern), '}',
+    ),
+
+    // `x = pattern`, or `x` alone to bind the field to its own name.
+    field_pattern: $ => seq(
+      field('name', $.identifier),
+      optional(seq('=', field('pattern', $._pattern))),
+    ),
+
+    // ---- Tokens ----
+
+    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+
+    integer: _ => token(choice(
+      /[0-9][0-9_]*/,
+      /0x[0-9a-fA-F_]+/,
+      /0b[01_]+/,
+    )),
+
+    float: _ => token(choice(
+      /[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9]+)?/,
+      /[0-9][0-9_]*[eE][+-]?[0-9]+/,
+    )),
+
+    // Escapes are read by the compiler, which can say which one is wrong.
+    string: _ => token(seq('"', repeat(choice(/[^"\\\n]/, /\\[^\n]/)), '"')),
+
+    char: _ => token(seq(
+      '\'', choice(/[^'\\\n]/, /\\[^\nxu]/, /\\x[0-9a-fA-F]{2}/, /\\u\{[0-9a-fA-F]+\}/), '\'',
+    )),
+
+    boolean: _ => choice('true', 'false'),
+
+    comment: _ => token(seq('#', /.*/)),
+  },
+});

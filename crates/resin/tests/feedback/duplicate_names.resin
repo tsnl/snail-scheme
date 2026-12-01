@@ -1,0 +1,41 @@
+# No list names one thing twice. Each repeat is reported, with a note at
+# the first.
+export { f, f }
+
+for (T: Type, T: Type)
+def f(x: i32, x: i32) -> i32 = x
+
+struct Point { x: f64, x: f64 }
+
+enum Color = Red | Red
+
+effect Ask =
+    ask: Fn() -> i32
+    ask: Fn() -> i32
+
+trait Show =
+    show: Fn(value: Self) -> String
+    show: Fn(value: Self) -> String
+
+def patterns(pair: (i32, i32), point: Point) -> i32 =
+    let (a, a) = pair in
+    match point with
+    | Point { x, x = y } -> 0
+
+def records() -> Point = Point { x = 1.0, x = 2.0 }
+
+def lambdas() -> Fn(i32, i32) -> i32 = |a, a| a
+
+def types(f: Fn(a: i32, a: i32) -> i32) -> i32 = 0
+
+def locals() -> i32 =
+    def h() -> i32 = 1
+    def h() -> i32 = 2
+    in h()
+
+def handled() -> i32 =
+    handle ask() with
+        var n: i32 = 0
+        var n: i32 = 1
+        fun ask() -> i32 = continue(n) with n = 1, n = 2
+        fun ask() -> i32 = 0

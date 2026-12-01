@@ -1,0 +1,24 @@
+tests/feedback/module_header.resin:4:1: syntax error: expected a declaration after this attribute
+4 | [derive(Eq)]
+  | ^^^^^^^^^^^^
+tests/feedback/module_header.resin:6:1: syntax error: a module has one `export` declaration, and this is a second
+6 | export { g }
+  | ^^^^^^^^^^^^
+  tests/feedback/module_header.resin:3:1: note: the first is here
+  3 | export { f }
+    | ^^^^^^^^^^^^
+tests/feedback/module_header.resin:11:1: syntax error: `import` must come before the module's declarations
+11 | import { }
+   | ^^^^^^^^^^
+  tests/feedback/module_header.resin:8:1: note: the first declaration is here
+  8 | def f() -> i32 = 1
+    | ^^^^^^^^^^^^^^^^^^
+tests/feedback/module_header.resin:11:1: syntax error: a module has one `import` declaration, and this is a second
+11 | import { }
+   | ^^^^^^^^^^
+  tests/feedback/module_header.resin:5:1: note: the first is here
+  5 | import { }
+    | ^^^^^^^^^^
+tests/feedback/module_header.resin:13:1: syntax error: expected a declaration after this attribute
+13 | [derive(Eq)]
+   | ^^^^^^^^^^^^

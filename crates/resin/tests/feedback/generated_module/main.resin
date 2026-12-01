@@ -1,0 +1,2 @@
+# `data` would be made by `data.gen.resin`, which nothing runs yet.
+import { data { table } }

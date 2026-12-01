@@ -1,0 +1,16 @@
+# What a module's top-level names may not do.
+export { f, undeclared, Show, show, Item }
+import {
+    library { shared, f, missing }
+    other { shared }
+}
+
+def f() -> i32 = 1
+struct f { x: i32 }
+
+trait Show =
+    Item: Type
+    show: Fn(value: Self) -> String
+
+# The prelude is shadowed, not collided with.
+enum Option = Nothing

@@ -1,0 +1,317 @@
+================================================================================
+A value and a function with a row
+================================================================================
+
+def pi: f64 = 3.14
+def write(out: Output, bytes: Span(u8)) IO + Exn -> () = bytes
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (float))
+  (definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier))
+      (parameter
+        name: (identifier)
+        type: (call_expression
+          function: (identifier)
+          argument: (identifier))))
+    row: (binary_expression
+      left: (identifier)
+      right: (identifier))
+    result: (unit)
+    body: (identifier)))
+
+================================================================================
+Generics with a where clause
+================================================================================
+
+for (A: Type, E: Effect)
+where (A: Ord, C::Item: Convert(B))
+def f(x: A) E -> A = x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    generics: (generics
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier))
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      (constraint
+        type: (identifier)
+        trait: (identifier))
+      (constraint
+        type: (path_expression
+          scope: (identifier)
+          name: (identifier))
+        trait: (call_expression
+          function: (identifier)
+          argument: (identifier))))
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    row: (identifier)
+    result: (identifier)
+    body: (identifier)))
+
+================================================================================
+A struct with and without parameters
+================================================================================
+
+struct Vec3(T: Type) { x: T, y: T, z: T, }
+struct Empty {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    (field_declaration
+      name: (identifier)
+      type: (identifier))
+    (field_declaration
+      name: (identifier)
+      type: (identifier))
+    (field_declaration
+      name: (identifier)
+      type: (identifier)))
+  (struct_declaration
+    name: (identifier)))
+
+================================================================================
+Enums with and without a leading bar
+================================================================================
+
+enum PrimaryColor = Red | Green | Blue
+enum List(T: Type) =
+    | Empty
+    | Cons(T, Box(List(T)))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    name: (identifier)
+    (variant
+      name: (identifier))
+    (variant
+      name: (identifier))
+    (variant
+      name: (identifier)))
+  (enum_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    (variant
+      name: (identifier))
+    (variant
+      name: (identifier)
+      payload: (identifier)
+      payload: (call_expression
+        function: (identifier)
+        argument: (call_expression
+          function: (identifier)
+          argument: (identifier))))))
+
+================================================================================
+An effect with a parameter
+================================================================================
+
+effect Yield(T: Type) =
+    yield: Fn(item: T) -> ()
+    done: Fn() -> ()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (effect_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    (signature
+      name: (identifier)
+      type: (function_type
+        (function_type_parameter
+          name: (identifier)
+          type: (identifier))
+        result: (unit)))
+    (signature
+      name: (identifier)
+      type: (function_type
+        result: (unit)))))
+
+================================================================================
+A trait with an associated type, a generic one and a function
+================================================================================
+
+trait Container =
+    Item: Type
+    Mapped: Fn(B: Type) -> Type
+    first_item: Fn(container: Self) -> Option(Self::Item)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    name: (identifier)
+    (signature
+      name: (identifier)
+      type: (identifier))
+    (signature
+      name: (identifier)
+      type: (function_type
+        (function_type_parameter
+          name: (identifier)
+          type: (identifier))
+        result: (identifier)))
+    (signature
+      name: (identifier)
+      type: (function_type
+        (function_type_parameter
+          name: (identifier)
+          type: (identifier))
+        result: (call_expression
+          function: (identifier)
+          argument: (path_expression
+            scope: (identifier)
+            name: (identifier)))))))
+
+================================================================================
+An impl with generics, type members and functions
+================================================================================
+
+for (T: Type)
+where (T: Describe)
+impl List(T): Container =
+    Item = T
+    Mapped(B: Type) = List(B)
+    fun first_item(container: Self) -> Option(T) = Option::None
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (impl_declaration
+    generics: (generics
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      (constraint
+        type: (identifier)
+        trait: (identifier)))
+    type: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    trait: (identifier)
+    (type_member
+      name: (identifier)
+      value: (identifier))
+    (type_member
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      value: (call_expression
+        function: (identifier)
+        argument: (identifier)))
+    (implementation
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      result: (call_expression
+        function: (identifier)
+        argument: (identifier))
+      body: (path_expression
+        scope: (identifier)
+        name: (identifier)))))
+
+================================================================================
+Externs with and without a symbol
+================================================================================
+
+extern char_upcase: Fn(char) -> char = ("resin.core.support", "upper")
+for (T: Type)
+extern size_of: Fn() -> usize
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (extern_declaration
+    name: (identifier)
+    type: (function_type
+      (function_type_parameter
+        type: (identifier))
+      result: (identifier))
+    symbol: (tuple_expression
+      (string)
+      (string)))
+  (extern_declaration
+    generics: (generics
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier))))
+    name: (identifier)
+    type: (function_type
+      result: (identifier))))
+
+================================================================================
+Attributes with and without arguments
+================================================================================
+
+[derive(Eq, Repr)]
+[inline]
+struct Vec3(T: Type) { x: T }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (attribute
+    name: (identifier)
+    argument: (identifier)
+    argument: (identifier))
+  (attribute
+    name: (identifier))
+  (struct_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    (field_declaration
+      name: (identifier)
+      type: (identifier))))
+
+================================================================================
+A keyword is not a name
+:error
+================================================================================
+
+def in(x: i32) -> i32 = let then = x in then
+
+--------------------------------------------------------------------------------

@@ -1,0 +1,167 @@
+================================================================================
+Wildcards, bindings, unit and tuples
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | _ -> 0
+    | y -> 1
+    | () -> 2
+    | (a, _, ()) -> 3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (wildcard_pattern)
+        body: (integer))
+      (match_arm
+        pattern: (identifier)
+        body: (integer))
+      (match_arm
+        pattern: (unit)
+        body: (integer))
+      (match_arm
+        pattern: (tuple_pattern
+          (identifier)
+          (wildcard_pattern)
+          (unit))
+        body: (integer)))))
+
+================================================================================
+Literal patterns
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | -1 -> 0
+    | 2.5 -> 1
+    | "text" -> 2
+    | 'c' -> 3
+    | true -> 4
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (literal_pattern
+          (integer))
+        body: (integer))
+      (match_arm
+        pattern: (literal_pattern
+          (float))
+        body: (integer))
+      (match_arm
+        pattern: (literal_pattern
+          (string))
+        body: (integer))
+      (match_arm
+        pattern: (literal_pattern
+          (char))
+        body: (integer))
+      (match_arm
+        pattern: (literal_pattern
+          (boolean))
+        body: (integer)))))
+
+================================================================================
+Constructor patterns with and without arguments
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | List::Empty -> 0
+    | List::Cons(Option::Some(y), rest) -> 1
+    | a::b::C() -> 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (constructor_pattern
+          constructor: (path
+            (identifier)
+            (identifier)))
+        body: (integer))
+      (match_arm
+        pattern: (constructor_pattern
+          constructor: (path
+            (identifier)
+            (identifier))
+          argument: (constructor_pattern
+            constructor: (path
+              (identifier)
+              (identifier))
+            argument: (identifier))
+          argument: (identifier))
+        body: (integer))
+      (match_arm
+        pattern: (constructor_pattern
+          constructor: (path
+            (identifier)
+            (identifier)
+            (identifier)))
+        body: (integer)))))
+
+================================================================================
+Struct patterns by name and by path
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | Vec3 { x, y = 0.0, z = _ } -> 0
+    | Shape::Circle { radius, } -> 1
+    | Empty {} -> 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (struct_pattern
+          type: (identifier)
+          (field_pattern
+            name: (identifier))
+          (field_pattern
+            name: (identifier)
+            pattern: (literal_pattern
+              (float)))
+          (field_pattern
+            name: (identifier)
+            pattern: (wildcard_pattern)))
+        body: (integer))
+      (match_arm
+        pattern: (struct_pattern
+          type: (path
+            (identifier)
+            (identifier))
+          (field_pattern
+            name: (identifier)))
+        body: (integer))
+      (match_arm
+        pattern: (struct_pattern
+          type: (identifier))
+        body: (integer)))))

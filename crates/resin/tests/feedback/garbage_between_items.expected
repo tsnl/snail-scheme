@@ -1,0 +1,9 @@
+tests/feedback/garbage_between_items.resin:3:1: syntax error: unexpected `this`
+3 | this is not ) an item
+  | ^^^^
+tests/feedback/garbage_between_items.resin:4:15: syntax error: parameter `a` appears twice
+4 | def g(a: i32, a: i32) -> i32 = a
+  |               ^
+  tests/feedback/garbage_between_items.resin:4:7: note: the first is here
+  4 | def g(a: i32, a: i32) -> i32 = a
+    |       ^

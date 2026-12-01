@@ -1,0 +1,21 @@
+[package]
+name = "tree-sitter-resin"
+description = "The grammar of Resin, for tree-sitter"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+build = "bindings/rust/build.rs"
+include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*", "tree-sitter.json"]
+
+[lib]
+path = "bindings/rust/lib.rs"
+
+[dependencies]
+tree-sitter-language = "0.1"
+
+[build-dependencies]
+cc = "1.2"
+
+[dev-dependencies]
+tree-sitter = "0.26"

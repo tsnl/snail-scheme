@@ -1,0 +1,12 @@
+# The prelude: in scope in every module, under the names the module
+# declares and imports. The scalar types, `Box`, `Ref`, `String` and the
+# rest are built into the compiler; these two are ordinary enums.
+export { Option, Result }
+
+enum Option(T: Type) =
+    | None
+    | Some(T)
+
+enum Result(T: Type, E: Type) =
+    | Ok(T)
+    | Err(E)

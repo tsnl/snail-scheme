@@ -1,0 +1,12 @@
+tests/feedback/unclosed_parenthesis.resin:2:30: syntax error: expected `)`
+2 | def f(x: i32) -> i32 = (x + 1
+  |                              ^
+  tests/feedback/unclosed_parenthesis.resin:2:24: note: this `(` is still open
+  2 | def f(x: i32) -> i32 = (x + 1
+    |                        ^
+tests/feedback/unclosed_parenthesis.resin:4:15: syntax error: parameter `a` appears twice
+4 | def g(a: i32, a: i32) -> i32 = a
+  |               ^
+  tests/feedback/unclosed_parenthesis.resin:4:7: note: the first is here
+  4 | def g(a: i32, a: i32) -> i32 = a
+    |       ^

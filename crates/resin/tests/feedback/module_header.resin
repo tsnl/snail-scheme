@@ -1,0 +1,13 @@
+# `export` and `import` come once each, before every declaration, and an
+# attribute is followed by a declaration.
+export { f }
+[derive(Eq)]
+import { }
+export { g }
+
+def f() -> i32 = 1
+def g() -> i32 = 2
+
+import { }
+
+[derive(Eq)]

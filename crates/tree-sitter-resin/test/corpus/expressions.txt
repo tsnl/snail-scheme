@@ -1,0 +1,572 @@
+================================================================================
+Precedence of the binary and unary operators
+================================================================================
+
+def x: bool = not a or b and c == d + e * -f % g
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (binary_expression
+      left: (unary_expression
+        operand: (identifier))
+      right: (binary_expression
+        left: (identifier)
+        right: (binary_expression
+          left: (identifier)
+          right: (binary_expression
+            left: (identifier)
+            right: (binary_expression
+              left: (binary_expression
+                left: (identifier)
+                right: (unary_expression
+                  operand: (identifier)))
+              right: (identifier))))))))
+
+================================================================================
+Each comparison and arithmetic operator, left to right
+================================================================================
+
+def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (binary_expression
+      left: (binary_expression
+        left: (binary_expression
+          left: (binary_expression
+            left: (binary_expression
+              left: (binary_expression
+                left: (identifier)
+                right: (identifier))
+              right: (identifier))
+            right: (identifier))
+          right: (parenthesized_expression
+            (binary_expression
+              left: (identifier)
+              right: (identifier))))
+        right: (binary_expression
+          left: (identifier)
+          right: (identifier)))
+      right: (binary_expression
+        left: (identifier)
+        right: (binary_expression
+          left: (identifier)
+          right: (identifier))))))
+
+================================================================================
+Postfix chains
+================================================================================
+
+def x: i64 = f(a)(b).c::D::e?
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (try_expression
+      value: (path_expression
+        scope: (path_expression
+          scope: (field_expression
+            value: (call_expression
+              function: (call_expression
+                function: (identifier)
+                argument: (identifier))
+              argument: (identifier))
+            field: (identifier))
+          name: (identifier))
+        name: (identifier)))))
+
+================================================================================
+Construction and update
+================================================================================
+
+def x: Vec3(f32) = { Vec3 { x = 1.0, y = 2.0, z = 3.0 } with x = 0.0, y = 1.0 }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    body: (update_expression
+      value: (construct_expression
+        type: (identifier)
+        (field_initializer
+          name: (identifier)
+          value: (float))
+        (field_initializer
+          name: (identifier)
+          value: (float))
+        (field_initializer
+          name: (identifier)
+          value: (float)))
+      (field_initializer
+        name: (identifier)
+        value: (float))
+      (field_initializer
+        name: (identifier)
+        value: (float)))))
+
+================================================================================
+Unit, parentheses, tuples, sequences and arrays
+================================================================================
+
+def x: (i64, i64) = ((); (a); (a, b,); [1, 2,]; [])
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    type: (tuple_expression
+      (identifier)
+      (identifier))
+    body: (sequence_expression
+      (unit)
+      (parenthesized_expression
+        (identifier))
+      (tuple_expression
+        (identifier)
+        (identifier))
+      (array_expression
+        (integer)
+        (integer))
+      (array_expression))))
+
+================================================================================
+Let, with and without a type, extends to the right
+================================================================================
+
+def f() -> i64 =
+    let x: i64 = 1 in
+    let (a, b) = pair in
+    x + a
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (let_expression
+      pattern: (identifier)
+      type: (identifier)
+      value: (integer)
+      body: (let_expression
+        pattern: (tuple_pattern
+          (identifier)
+          (identifier))
+        value: (identifier)
+        body: (binary_expression
+          left: (identifier)
+          right: (identifier))))))
+
+================================================================================
+A group of local definitions
+================================================================================
+
+def f(n: i32) -> i32 =
+    def even(i: i32) -> bool = if i == 0 then true else odd(i - 1)
+    def odd(i: i32) -> bool = if i == 0 then false else even(i - 1)
+    in
+    even(n)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    result: (identifier)
+    body: (local_definitions
+      (definition
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        result: (identifier)
+        body: (if_expression
+          condition: (binary_expression
+            left: (identifier)
+            right: (integer))
+          consequence: (boolean)
+          alternative: (call_expression
+            function: (identifier)
+            argument: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      (definition
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        result: (identifier)
+        body: (if_expression
+          condition: (binary_expression
+            left: (identifier)
+            right: (integer))
+          consequence: (boolean)
+          alternative: (call_expression
+            function: (identifier)
+            argument: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      body: (call_expression
+        function: (identifier)
+        argument: (identifier)))))
+
+================================================================================
+If extends to the right
+================================================================================
+
+def f() -> i64 = if a then b else if c then d else e + 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (identifier)
+      alternative: (if_expression
+        condition: (identifier)
+        consequence: (identifier)
+        alternative: (binary_expression
+          left: (identifier)
+          right: (integer))))))
+
+================================================================================
+A nested match takes the arms after it
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | A -> match y with
+        | B -> 1
+        | C -> 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (identifier)
+        body: (match_expression
+          value: (identifier)
+          (match_arm
+            pattern: (identifier)
+            body: (integer))
+          (match_arm
+            pattern: (identifier)
+            body: (integer)))))))
+
+================================================================================
+A match in parentheses ends at its parenthesis
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | A -> (match y with | B -> 1)
+    | C -> 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (identifier)
+        body: (parenthesized_expression
+          (match_expression
+            value: (identifier)
+            (match_arm
+              pattern: (identifier)
+              body: (integer)))))
+      (match_arm
+        pattern: (identifier)
+        body: (integer)))))
+
+================================================================================
+Lambdas, in arms and alone
+================================================================================
+
+def f() -> i64 =
+    match x with
+    | A -> || 1
+    | B -> |x| x + 1
+    | C -> |x: i64, y| x
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (match_expression
+      value: (identifier)
+      (match_arm
+        pattern: (identifier)
+        body: (lambda
+          body: (integer)))
+      (match_arm
+        pattern: (identifier)
+        body: (lambda
+          (lambda_parameter
+            name: (identifier))
+          body: (binary_expression
+            left: (identifier)
+            right: (integer))))
+      (match_arm
+        pattern: (identifier)
+        body: (lambda
+          (lambda_parameter
+            name: (identifier)
+            type: (identifier))
+          (lambda_parameter
+            name: (identifier))
+          body: (identifier))))))
+
+================================================================================
+Function types with and without rows and named parameters
+================================================================================
+
+def f(a: Fn(A) -> B, b: FnOnce(item: T, U) Yield(T) + E -> Fn() -> ()) -> () = ()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (function_type
+          (function_type_parameter
+            type: (identifier))
+          result: (identifier)))
+      (parameter
+        name: (identifier)
+        type: (function_type
+          (function_type_parameter
+            name: (identifier)
+            type: (identifier))
+          (function_type_parameter
+            type: (identifier))
+          row: (binary_expression
+            left: (call_expression
+              function: (identifier)
+              argument: (identifier))
+            right: (identifier))
+          result: (function_type
+            result: (unit)))))
+    result: (unit)
+    body: (unit)))
+
+================================================================================
+A handle with state, and clauses that answer and take control
+================================================================================
+
+def f() -> (A, i64) =
+    handle body() with
+        var count: i64 = 0
+        var held: Vec(u8) = empty()
+        fun finish(value: A) -> (A, i64) = (value, count)
+        fun next() -> i64 = continue(count) with count = count + 1, held = held
+        fun raise(message: String) Return -> (A, i64) = (fail(), count)
+        fun yield(item: T) Continue -> (A, i64) = continue(())
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (tuple_expression
+      (identifier)
+      (identifier))
+    body: (handle_expression
+      body: (call_expression
+        function: (identifier))
+      (handler_variable
+        name: (identifier)
+        type: (identifier)
+        value: (integer))
+      (handler_variable
+        name: (identifier)
+        type: (call_expression
+          function: (identifier)
+          argument: (identifier))
+        value: (call_expression
+          function: (identifier)))
+      (implementation
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (tuple_expression
+          (identifier)
+          (identifier)))
+      (implementation
+        name: (identifier)
+        parameters: (parameters)
+        result: (identifier)
+        body: (rebind_expression
+          (continue_expression
+            answer: (identifier))
+          (field_initializer
+            name: (identifier)
+            value: (binary_expression
+              left: (identifier)
+              right: (integer)))
+          (field_initializer
+            name: (identifier)
+            value: (identifier))))
+      (implementation
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        row: (identifier)
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (tuple_expression
+          (call_expression
+            function: (identifier))
+          (identifier)))
+      (implementation
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        row: (identifier)
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (continue_expression
+          answer: (unit))))))
+
+================================================================================
+A handle in a clause takes the clauses after it
+================================================================================
+
+def f() -> i64 =
+    handle a() with
+        fun ask() -> i64 =
+            handle b() with
+                fun tell() -> i64 = 1
+        fun next() -> i64 = 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (handle_expression
+      body: (call_expression
+        function: (identifier))
+      (implementation
+        name: (identifier)
+        parameters: (parameters)
+        result: (identifier)
+        body: (handle_expression
+          body: (call_expression
+            function: (identifier))
+          (implementation
+            name: (identifier)
+            parameters: (parameters)
+            result: (identifier)
+            body: (integer))
+          (implementation
+            name: (identifier)
+            parameters: (parameters)
+            result: (identifier)
+            body: (integer)))))))
+
+================================================================================
+Continue with a rebinding in each branch of an if
+================================================================================
+
+def f() -> () =
+    handle body() with
+        fun write(bytes: Span(u8)) IO -> () =
+            if full then continue(()) with held = empty()
+            else (flush(); continue(()) with held = all)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (unit)
+    body: (handle_expression
+      body: (call_expression
+        function: (identifier))
+      (implementation
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (call_expression
+              function: (identifier)
+              argument: (identifier))))
+        row: (identifier)
+        result: (unit)
+        body: (if_expression
+          condition: (identifier)
+          consequence: (rebind_expression
+            (continue_expression
+              answer: (unit))
+            (field_initializer
+              name: (identifier)
+              value: (call_expression
+                function: (identifier))))
+          alternative: (sequence_expression
+            (call_expression
+              function: (identifier))
+            (rebind_expression
+              (continue_expression
+                answer: (unit))
+              (field_initializer
+                name: (identifier)
+                value: (identifier)))))))))

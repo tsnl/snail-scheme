@@ -1,0 +1,30 @@
+tests/feedback/scope_errors/main.resin:2:13: scope error: `undeclared` is not declared in this module, so it cannot be exported
+2 | export { f, undeclared, Show, show, Item }
+  |             ^^^^^^^^^^
+tests/feedback/scope_errors/main.resin:2:37: scope error: `Item` is not declared in this module, so it cannot be exported
+2 | export { f, undeclared, Show, show, Item }
+  |                                     ^^^^
+tests/feedback/scope_errors/main.resin:4:23: scope error: `f` is imported from `library`, and this module declares it too
+4 |     library { shared, f, missing }
+  |                       ^
+  tests/feedback/scope_errors/main.resin:8:5: note: the declaration is here
+  8 | def f() -> i32 = 1
+    |     ^
+tests/feedback/scope_errors/main.resin:4:26: scope error: `library` does not export `missing`
+4 |     library { shared, f, missing }
+  |                          ^^^^^^^
+tests/feedback/scope_errors/main.resin:5:13: scope error: `shared` is imported from both `library` and `other`
+5 |     other { shared }
+  |             ^^^^^^
+  tests/feedback/scope_errors/main.resin:4:15: note: the first import is here
+  4 |     library { shared, f, missing }
+    |               ^^^^^^
+tests/feedback/scope_errors/main.resin:9:8: scope error: `f` is declared twice
+9 | struct f { x: i32 }
+  |        ^
+  tests/feedback/scope_errors/main.resin:8:5: note: the first declaration is here
+  8 | def f() -> i32 = 1
+    |     ^
+tests/feedback/scope_errors/library.resin:1:21: scope error: `ghost` is not declared in this module, so it cannot be exported
+1 | export { shared, f, ghost }
+  |                     ^^^^^

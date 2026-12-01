@@ -1,0 +1,60 @@
+================================================================================
+Export and import, with and without lists
+================================================================================
+
+export { fibonacci, Color, }
+import {
+    resin.core.vec { Vec, map }
+    examples.list
+    empty { }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (export_declaration
+    name: (identifier)
+    name: (identifier))
+  (import_declaration
+    (import
+      path: (module_path
+        (identifier)
+        (identifier)
+        (identifier))
+      names: (import_names
+        name: (identifier)
+        name: (identifier)))
+    (import
+      path: (module_path
+        (identifier)
+        (identifier)))
+    (import
+      path: (module_path
+        (identifier))
+      names: (import_names))))
+
+================================================================================
+An empty export
+================================================================================
+
+export {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (export_declaration))
+
+================================================================================
+A comment anywhere
+================================================================================
+
+# Before.
+export { f } # After.
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (export_declaration
+    name: (identifier))
+  (comment))

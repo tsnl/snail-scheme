@@ -1,0 +1,9 @@
+tests/feedback/oversized_integers.resin:3:23: syntax error: the integer `340282366920938463463374607431768211456` is too large: the largest is 2^128 - 1
+3 | def too_large: u128 = 340282366920938463463374607431768211456
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/feedback/oversized_integers.resin:4:30: syntax error: the integer `0x1_0000_0000_0000_0000_0000_0000_0000_0000` is too large: the largest is 2^128 - 1
+4 | def too_large_in_hex: u128 = 0x1_0000_0000_0000_0000_0000_0000_0000_0000
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/feedback/oversized_integers.resin:5:21: syntax error: the integer `0x_` has no digits
+5 | def no_digits: u8 = 0x_
+  |                     ^^^

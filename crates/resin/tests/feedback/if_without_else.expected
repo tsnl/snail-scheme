@@ -1,0 +1,3 @@
+tests/feedback/if_without_else.resin:2:25: syntax error: expected `else`: an `if` has two branches
+2 | def f(x: bool) -> i32 = if x then 1
+  |                         ^^

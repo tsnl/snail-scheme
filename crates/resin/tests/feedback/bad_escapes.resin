@@ -1,0 +1,4 @@
+# Each bad escape is reported where it is written.
+def s: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
+def c: char = '\z'
+def fine: char = '\u{1F600}'

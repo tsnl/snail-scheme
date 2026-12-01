@@ -1,0 +1,6 @@
+# Neither module is under the root. Each is reported once.
+import {
+    nowhere.to.be { found }
+    nowhere.to.be { found }
+    also.missing
+}

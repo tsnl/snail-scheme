@@ -1,0 +1,11 @@
+[package]
+name = "resin"
+description = "The Resin compiler"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tree-sitter = "0.26"
+tree-sitter-resin = { path = "../tree-sitter-resin" }

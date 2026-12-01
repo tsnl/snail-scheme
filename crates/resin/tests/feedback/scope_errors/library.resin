@@ -1,0 +1,4 @@
+export { shared, f, ghost }
+
+def shared() -> i32 = 1
+def f() -> i32 = 2

@@ -1,0 +1,10 @@
+# Operations of different effects may share a name. Then `raise` is
+# ambiguous here, and is written with its effect where it is used.
+import {
+    errors
+}
+
+effect Fail =
+    raise: Fn() -> Never
+
+def failed() Fail -> i32 = Fail::raise()

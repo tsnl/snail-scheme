@@ -1,0 +1,4 @@
+# `finish` is the clause for a body that comes to its end, so no
+# operation has its name.
+effect Done =
+    finish: Fn() -> ()

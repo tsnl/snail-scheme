@@ -1,0 +1,3 @@
+tests/feedback/finish_operation.resin:4:5: scope error: no operation may be named `finish`, the name of a handler's last clause
+4 |     finish: Fn() -> ()
+  |     ^^^^^^

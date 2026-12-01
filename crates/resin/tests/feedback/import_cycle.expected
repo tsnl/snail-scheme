@@ -1,0 +1,3 @@
+tests/feedback/import_cycle/b.resin:2:10: module error: import cycle: `a` imports `b`, which imports `a`
+2 | import { a }
+  |          ^

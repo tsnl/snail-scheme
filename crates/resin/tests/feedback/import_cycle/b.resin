@@ -1,0 +1,2 @@
+# `b` imports `a`, which is still being loaded: a cycle.
+import { a }

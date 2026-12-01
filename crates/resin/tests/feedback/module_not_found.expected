@@ -1,0 +1,6 @@
+tests/feedback/module_not_found/main.resin:3:5: module error: module `nowhere.to.be` not found: tried `tests/feedback/module_not_found/nowhere/to/be.resin`
+3 |     nowhere.to.be { found }
+  |     ^^^^^^^^^^^^^
+tests/feedback/module_not_found/main.resin:5:5: module error: module `also.missing` not found: tried `tests/feedback/module_not_found/also/missing.resin`
+5 |     also.missing
+  |     ^^^^^^^^^^^^
