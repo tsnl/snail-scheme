@@ -1,9 +1,10 @@
 # Resin
 
-*Sketch 6, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 7, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Sketch 1 counted references; the later ones own.*
+Sketch 1 counted references; the later ones own. This one answers two
+adversarial readings and a spike.*
 
 Resin is a pure functional language with effect handlers, compiled to
 WebAssembly's linear memory. Three sentences carry it:
@@ -29,9 +30,9 @@ def fibonacci(n: i32) -> i32 =
 ## 1. Values and their layout
 
 *Decided: dense structs, tuples written `(a, b)`, arrays whose length is
-known when the program is compiled, no collector, no interior pointers,
-slices by index, `Box` and `Ref`, the 64-bit memory. Proposed: the name
-`Vec`, and the rest.*
+known when the program is compiled, no collector, no bare pointer into an
+object, slices by index, `Box` and `Ref`, the 64-bit memory. Proposed:
+the name `Vec`, and the rest.*
 
 | Type | Storage |
 | --- | --- |
@@ -40,11 +41,12 @@ slices by index, `Box` and `Ref`, the 64-bit memory. Proposed: the name
 | `enum` | A tag, then room for its largest case, inline. |
 | `(A, B)` | A tuple: its parts side by side, as a struct's fields are. `()` is the empty one. |
 | `Array(T, n)` | `n` values of `T` side by side, inline, where `n` is known when the program is compiled. |
-| `Box(T)` | One pointer to a `T` on the heap, which the box owns. |
+| `Box(T)` | One pointer to a `T` on the heap, which the box owns. It is laid out as a `Vec` of one. |
 | `Vec(T)` | One pointer to a buffer of `T`, side by side, which it owns. Its length is known when it is made. |
 | `String` | UTF-8 bytes in a buffer it owns. |
-| `Ref(T)` | One 64-bit word: 48 bits for the address of a heap object, 16 for the stamp it had. A reference checked when it is used. |
-| `Slice(T)` | A `Ref` to a `Vec`, with a start, a length and a stride. |
+| `Str` | A `Slice(u8)` known to be UTF-8. |
+| `Ref(T)` | Two 64-bit words: 48 bits for the address of a `Box`'s or a `Vec`'s heap object, 48 for the offset of a `T` in it, 32 for the stamp the object had. A reference checked when it is used. |
+| `Slice(T)` | A `Ref` to its first element, with a length and a stride. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
@@ -54,22 +56,29 @@ slices by index, `Box` and `Ref`, the 64-bit memory. Proposed: the name
   length is copied once for each length it is used at, as a generic
   function is for each type. Lengths are not computed: there is no
   `Array(T, n + m)` yet.
-- **No pointer points into the middle of anything.** A pointer is always
-  to the start of a heap object. A view of part of a `Vec` is a `Slice`.
+- **No bare pointer points into the middle of anything.** An owning
+  pointer is always to the start of a heap object. A `Ref` points into a
+  `Box` or a `Vec` by naming the object and an offset, so it is checked
+  against the object's stamp. A view of a run of elements is a `Slice`.
 - **The 64-bit memory is the target.** There is one path, not two.
 - **Layout is the interface to the GPU and the runtime.** A `Vec` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
   `Slice(u8)` over the same storage, and an upload copies nothing
   ([gpu.resin](examples/gpu.resin)).
+- **Unused bytes are zero.** The padding between fields, and the room an
+  enum's smaller cases leave over, are written as zero when a value is
+  made. `bytes_of` takes plain data only: scalars and aggregates of them.
+  So it never shows what the storage held before, nor an address.
 
 ## 2. Owning and referring
 
 *Decided: values are affine; `Box` owns; `Ref` is a borrow checked at run
-time by a stamp, in one word of 48 and 16 bits; it refers to a whole heap
-object, never to part of one; a stale `Ref` stops the program and cannot be asked whether
-it is stale; only built-in operations read through an owner; a `Box` and
-a `Ref` may both be sent to another thread. Proposed: how the stamp is
-kept exact.*
+time by a stamp, in two words: a 48-bit address, a 48-bit offset and a
+32-bit random stamp; it points into a `Box` or a `Vec` and nowhere else,
+and there is no `Ref` to a `Vec` as a whole; there is no mark bit; a
+stale `Ref` stops the program and cannot be asked whether it is stale;
+only built-in operations read through an owner; a `Box` and a `Ref` may
+both be sent to another thread. Proposed: the rest.*
 
 **Owning.**
 
@@ -85,67 +94,109 @@ kept exact.*
   take the value and give it back. It had one owner, so nothing else could
   be looking, so the store happens where it lies. There is no count to
   consult and no copy to fall back to.
+- **An update can use what it replaces.** In `{ v with x = e }`, `e` may
+  take `v.x`: the field is about to be replaced, so handing it over
+  leaves no gap, as in `{ s with items = append(s.items, more) }`.
+  `replace(xs, i, v)` gives back the `Vec` and the element that was at
+  `i`. Without these, an element that owns something could be dropped
+  but never changed.
+- **Taking apart.** `match v with` on a value the match owns hands each
+  arm the parts it binds, and `v` is finished. `unbox(b)` gives what the
+  box held and frees the box.
 - **`copy(x)`** makes a second one, as deep as `x` owns. Nothing else
-  duplicates a heap object.
+  duplicates a heap object. A closure or a continuation has no copy: its
+  type does not say what it holds, and a second `FnOnce` would run twice.
 
 **Reading without owning.**
 
-- **Through its owner.** `b.x`, `at(xs, i)` and `match b with` read a
-  value where it lies without taking it. The compiler lends the place to
-  that one operation; no type names the loan and nothing can keep it.
-  A `Copy` field comes out as a copy. Only these built-in operations read
-  this way: a function a program defines takes a `Ref`.
-- **Through a `Ref`.** `ref(b)` is a `Ref` to the object `b` owns. A `Ref`
-  is `Copy`, may be stored, returned and captured, and keeps nothing
-  alive. Every heap object begins with a 16-bit stamp, and a `Ref` is one
-  64-bit word: the object's address in the low 48 bits and the stamp it
-  saw in the high 16. Using a `Ref` loads the object's stamp and compares:
-  one load, one comparison and one branch before the read.
+- **Through its owner.** `b.x`, `at(xs, i)` and `length(xs)` read a value
+  where it lies without taking it, and a path such as
+  `at(xs, i).position.x` reads through several. The compiler lends the
+  place to that one operation; no type names the loan and nothing can
+  keep it. A `Copy` part comes out as a copy. A part that is not `Copy`
+  can be read further by a longer path, and is taken only by taking the
+  whole apart. Only these built-in operations read this way: a function a
+  program defines takes a `Ref`.
+- **Through a `Ref`.** A `Ref(T)` points at a `T` inside a `Box` or a
+  `Vec`, and at nothing else. `ref(b)` is a `Ref` to what the box `b`
+  holds, `ref(at(xs, i))` to an element of the `Vec` `xs`, and
+  `ref(b.position)` to a part of either. A `Ref` is `Copy`, may be
+  stored, returned and captured, and keeps nothing alive.
+- **Two words.** A `Box` is laid out as a `Vec` of one, and both begin
+  with a 32-bit stamp. A `Ref` holds the object's address in 48 bits, the
+  offset of what it points at in 48, and the stamp it saw in 32. Using a
+  `Ref` loads the object's stamp and compares: one load, one comparison
+  and one branch before the read.
+- **Nothing else is referred to.** A value held inline in a local has no
+  stamp, so whoever wants to lend it boxes it, and nothing moves to the
+  heap unseen. There is no `Ref` to a `Vec` as a whole. Its elements are
+  referred to one at a time, and `whole(xs)` is a `Slice` of all of them,
+  which is what a function that reads a `Vec` takes.
+- **Closures and strings** *(proposed)*. A closure is a box of what it
+  captured, so `ref(f)` refers to it as to any box. A `String` is a `Vec`
+  of bytes known to be UTF-8, so there is no `Ref(String)`: text is read
+  through a `Str`, a `Slice(u8)` with the same promise.
 - **Consuming an object changes its stamp:** dropping it, updating it, or
   taking it apart. So a `Ref` always means the one value it was made
-  from, or the program stops with `stale reference`. A debug build says
-  where the object was consumed.
-- **A function that only reads takes a `Ref`.** `sum(ref(xs))` leaves `xs`
-  with its owner. Matching through a `Ref` gives copies of `Copy` fields
-  and `Ref`s to the heap objects the value owns.
+  from, or the program stops with `stale reference`. A `Ref` to a part
+  goes stale with its object: an update anywhere in a `Vec` ends every
+  `Ref` and `Slice` into it. A debug build says where the object was
+  consumed.
+- **A function that only reads takes a `Ref`**, or a `Slice` for a `Vec`.
+  `sum(ref(xs))` leaves the box `xs` with its owner. Reading a part
+  through a `Ref`, by a path or a `match`, gives a copy if the part is
+  known to be `Copy` and a `Ref` to it otherwise. A part that is a
+  `Box(T)` gives a `Ref(T)` into that box, and one that is a `Vec(T)`
+  gives a `Slice(T)`. So generic code has a type for every part.
+- **A use that lasts is checked for as long as it lasts.** Calling a
+  closure through a `Ref` is the one use that takes time, and the closure
+  can be dropped meanwhile: by a clause answering an operation it
+  performs, or by its own body when the call hands it its owner. So a
+  closure called through a `Ref` reads what it captured through that
+  `Ref`, checked like any other read. The compiler leaves a check out
+  when nothing since the last one could have consumed the closure: no
+  call and no drop. A call through the owner needs no check, and may not
+  hand that owner over.
 - **A `Ref` answers no question about itself.** Nothing asks whether one
   is stale. A function that answered differently before and after someone
-  else dropped the object would not be a function of its arguments.
+  else dropped the object would not be a function of its arguments. For
+  the same reason a `Ref` is not compared, ordered, hashed or printed: it
+  has no `Eq` and no `Repr`, and `bytes_of` refuses a type that holds one.
 
-**A stamp is not an identity.** It counts how often its own slot has
-been turned over, so it says which of the objects that have lived at an
-address a `Ref` means. Any number of objects may be alive at once, and
-most of them carry the same stamp; the address tells them apart.
+**The stamp** *(proposed, but for its width)*. An object's stamp is drawn
+at random when the object is made, by a generator the runtime keeps, and
+stepped each time the object is consumed. Freed memory goes back to an
+ordinary allocator, which may hand it out again at any size, to the
+program or to the runtime.
 
-**The check is exact** *(proposed)*. Sixteen bits are enough, because a
-stamp is safe at any width if the word that holds it never holds anything
-else:
+- Taking a `Ref` writes nothing: there is no mark and no count.
+- The check is a matter of odds. A stale `Ref` passes only if the word it
+  compares against, which may by then be anyone's data, equals a 32-bit
+  number the program has no way to learn: about one chance in 2^32. While
+  its object lives the check is exact, short of 2^32 updates.
+- An update costs a store to the stamp beside its own. A run of updates
+  with no use of a `Ref` between them steps it once.
+- Linear memory is never unmapped and never shrinks. Comparing against
+  freed memory reads a word that is still there: there is no fault to
+  catch.
 
-- The allocator divides memory into slots by size, and a slot freed is
-  reused only for an object that begins at the same address. So the word a
-  stale `Ref` compares against is always some object's stamp, never data.
-- A stamp only goes up, one step each time its object is consumed. When
-  it would wrap, the slot is never used again: a freed object's slot is
-  left empty, and a live one being updated moves to a fresh slot. So a
-  stale `Ref` never meets its own number a second time.
-- Taking a `Ref` marks the object, in a bit beside the stamp, and only
-  consuming a marked object changes the stamp. An object nobody has
-  referred to keeps its stamp, so a loop of updates spends none.
-- No counter is kept anywhere but in the object. Wrapping costs one slot
-  for every 65,536 referred-to objects that pass through it.
-- Linear memory is never unmapped and never shrinks. Comparing against a
-  freed slot reads a word that is still there: there is no fault to catch.
+Sketches 4 to 6 kept a 16-bit stamp exact by never letting its word hold
+anything else. The adversarial reading broke that: a retired slot had no
+value every stale `Ref` failed against, a buffer referred to and updated
+each frame wrapped in eighteen minutes, and slots could never be merged.
 
-So within one thread this is not a matter of odds: a stale `Ref` is
-always caught.
-
-**Across threads it is not exact.** A `Box` and a `Ref` may both be sent,
-so one thread can use a `Ref` while another consumes its object. The
-comparison can pass, the object be freed and its slot reused, and the read
-that follows see something else. This is accepted for now: the stamp
-catches every case but that race. It can be closed later without changing
-the language, by comparing again after the read and by not reusing a freed
-slot until every thread has passed a safe point.
+**Across threads.** A `Box` and a `Ref` may both be sent *(decided, with
+the race accepted)*, so one thread can use a `Ref` while another consumes
+its object. Nothing is written through a `Ref`, so the thread that loses
+the race writes nowhere. The destructor is not the only writer, though:
+an update is a store by the owner, and freed memory is written by
+whoever is handed it next. So the loser can read a value half updated,
+or memory that now holds something else: a tag no case has, a length
+that is too long, text that is not UTF-8. That is a wrong answer or a
+stopped program and never a stray write, as long as nothing trusts what
+a `Ref` read. `match` and `copy` through a `Ref` stop on a tag no case
+has, and the runtime checks the text it is handed. Threads are not in
+the first compiler, and those rules are due when they arrive.
 
 There is no borrow checker, no lifetime and no count. What a borrow
 checker refuses at compile time, a stale `Ref` reports at run time.
@@ -173,14 +224,17 @@ row; a lambda's row is the least that its body needs; a function value
 fits wherever a row with at least its labels is expected; a row ends in at
 most one row variable, `E: Effect`.
 
+A row holds an effect's name once: `Yield(i64)` and `Yield(String)`
+cannot both be in one row.
+
 ## 4. Effects and handlers
 
 *Decided: the body comes first and its clauses after `with`; every clause
-is a `fun` with its types written; a clause that takes control says so in
-its row; resuming happens at most once; a handler's state is a value its
-clauses are handed and give back, starting `from` one; cheap tail
-resumption. Proposed: the names `return`, `continue` and `finish`, and the
-typing below.*
+is a `fun` with its types written; a clause that takes control says so
+where its row is written, and its value is then the `handle`'s; resuming
+happens at most once; a handler's state is a value its clauses are handed
+and give back, starting `from` one; cheap tail resumption. Proposed: the
+names `continue` and `finish`.*
 
 ```
 effect Exn =
@@ -191,13 +245,17 @@ effect Yield(T: Type) =
 ```
 
 `handle body with clauses` runs `body` with one clause for each operation
-of one effect. The clauses name the operations; no label is written.
+of one effect. The clauses name the operations; no label is written. So
+an operation's name must mean one effect where it is used: when two
+effects in scope share one, it is written `Exn::raise`. No operation is
+named `finish`.
 
 ```
-def parsed(text: Ref(String)) -> Result(i64, String) =
+def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Never = return(Result::Err(message))
+        fun raise(message: String) Return -> Result(i64, String) =
+            Result::Err(message)
 ```
 
 **A clause answers its operation.** Its parameters and result are the
@@ -208,17 +266,17 @@ function call: nothing is captured and no frame is saved.
 fun next() -> i64 = 5
 ```
 
-**A clause that takes control names it in its row**, and is handed a
-function for it:
+**A clause that takes control says so where its row is written.** Its
+value is then the value of the whole `handle`, so its result type is the
+`handle`'s and not the operation's.
 
-- **`Return`** hands the clause `return(value)`: the whole `handle`
-  evaluates to `value`, and the rest of the body is abandoned. Its frames
-  are freed with what they owned; none is saved.
-- **`Continue`** hands the clause `continue(answer)`: the rest of the body
-  runs with `answer` as the operation's value, and `continue` gives back
-  what the `handle` then evaluates to. It is an `FnOnce`, so a second call
-  does not compile, and it may be kept and called after the `handle` has
-  returned. That is a coroutine:
+- **`Return`**: the rest of the body is abandoned. Its frames are freed
+  with what they owned; none is saved.
+- **`Continue`**: the rest of the body is saved, and the clause is handed
+  it as `continue`. `continue(answer)` runs it with `answer` as the
+  operation's value, and gives back what the `handle` then evaluates to.
+  It is an `FnOnce`, so a second call does not compile, and it may be
+  kept and called after the `handle` has returned. That is a coroutine:
 
   ```
   enum Step(T: Type) =
@@ -229,14 +287,16 @@ function for it:
   def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
       handle produce() with
           fun finish(done: ()) -> Step(T) = Step::Done
-          fun yield(item: T) Return + Continue -> Never =
-              return(Step::Next(item, || continue(())))
+          fun yield(item: T) Continue -> Step(T) =
+              Step::Next(item, || continue(()))
   ```
 
-- A clause that takes control never answers by coming to its end, so its
-  result is `Never`: it ends in `return`.
+- **They are marks, not labels.** No function's row holds `Return` or
+  `Continue`, and a clause is handed nothing that could leave the
+  `handle` from somewhere else. Sketch 6 handed it a `return` function,
+  which could be kept in a lambda and called after the `handle` was gone.
 
-So the row of a clause says what it costs. No control is a call. `Return`
+So what a clause writes says what it costs. No mark is a call. `Return`
 unwinds. `Continue` captures.
 
 **`finish`** is the clause for a body that comes to its end: it is handed
@@ -255,8 +315,8 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
             fun write(held: Vec(u8), bytes: Slice(u8)) IO -> ((), Vec(u8)) =
                 let all = append(held, bytes) in
                 if length(all) < limit then ((), all)
-                else (write_all(out, whole(ref(all))); ((), empty()))
-    in (write_all(out, whole(ref(held))); value)
+                else (write_all(out, whole(all)); ((), empty()))
+    in (write_all(out, whole(held)); value)
 ```
 
 - A clause is a function from the state and the operation's arguments to
@@ -267,8 +327,12 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
 - The handler holds the only one, so each update is a store. A clause
   that answers and gives back the state is a tail call into its caller
   under the same handler with new state: nothing is captured.
-- A clause that takes control passes the state on: `continue(answer,
-  next)`.
+- A clause that takes control is handed the state and owes none back:
+  its value is the `handle`'s. A `Continue` clause passes one on, as
+  `continue(answer, next)`.
+- While a clause runs it holds the state, and the handler's place for it
+  is empty until the clause gives one back. A clause abandoned with the
+  state in hand frees it with its own frame, once.
 
 This is ordinary state passing, written once in the handler. Nothing is
 mutated and no rule has an exception. A function that uses such a handler
@@ -288,6 +352,13 @@ rule relates borrows to suspension.
 live values of one function at the call it was waiting on. The frame
 layout, one prompt per effect, and unwinding without saving come from the
 Scheme prototype.
+
+Whether a clause takes control is written on the clause, not on the
+effect, so a function that performs an operation cannot tell what its
+handler will do. Every call of a function with a non-empty row is
+therefore followed by a test for unwinding, unless the compiler, which
+sees the whole program, finds that no handler of those operations takes
+control. The prototype makes that analysis.
 
 ## 5. The compiler, the runtime and their boundary
 
@@ -310,14 +381,38 @@ mutation and effects stay in Rust. Proposed: the details.*
   the runtime: the runtime is handed the task's continuation, owns it, and
   resumes it on a later turn. Nothing else about tasks is in the language.
 - **Arenas.** `Arena(T)` owns values of `T` in one buffer; adding one
-  gives back the arena and a `Handle(T)`, an index and the arena's stamp.
-  A handle is to an arena's element what a `Ref` is to a heap object.
+  gives back the arena and a `Handle(T)`: an index, the arena's id, and
+  the stamp of the place at that index. Removing an element turns its
+  place's stamp over, so a handle to it stops the program instead of
+  finding whatever was added there next. A handle is to an arena's
+  element what a `Ref` is to a heap object.
+
+**Emitting Rust instead was measured** (branch `spike/rust-backend`,
+`spikes/rust-backend/REPORT.md`, against sketch 5). Every handler here
+runs as emitted Rust over a small runtime, clean under Miri. An edit to
+a 50,000-line program rebuilds in under a second, and an answering clause
+costs 2.4 ns. But a function with a non-empty row has to be an
+`async fn`. So every effectful recursive call and every call of an
+effectful closure allocates: `map` with a callback that performs one
+operation costs 20 ns and two allocations an element, against 2.8 ns and
+none when pure. A function generic in its row is emitted twice, the
+64-bit target needs a nightly toolchain to build `std`, and the
+program's safety rests on `unsafe` the compiler emits. Emitting
+WebAssembly saves a frame only when a clause captures.
 
 ## 6. Functions, traits and the rest of the surface
 
 The syntax, modules, traits with `Self` and associated types, `for (...)
 where (...)`, `[derive(...)]`, `?` and generated libraries are the signed
 resin spec, but for `handle`, which is as section 4 has it, and lambdas.
+
+**The prelude** is in scope everywhere: the scalar types and their
+conversions, `Box`, `box`, `unbox`, `Ref`, `ref`, `copy`, `String`,
+`Str`, `Option` and `Result`. Everything else is imported.
+
+**A generic function is copied once for each use**, so it may not call
+itself at a type that grows with each call. The copies would never end,
+and the compiler refuses it.
 
 **A lambda is written `|x| x + 1`**, and `||` when it takes nothing
 *(proposed, on the owner's suggestion)*. Then `fun` means one thing: it
@@ -328,10 +423,11 @@ operation in a `handle`, and `=` only ever follows a signature.
 so it may be called any number of times, through its owner or a `Ref`.
 Calling an `FnOnce(A) E -> B` hands it over. An `Fn` fits where an
 `FnOnce` is expected. A closure that gives away something it captured is
-an `FnOnce`, and so are `continue` and `return`. Both are types, not
-traits: every
+an `FnOnce`, and so is `continue`. Both are types, not traits: every
 closure is one pointer, so one type serves all closures of a signature,
-and a list of callbacks needs no trait objects.
+and a list of callbacks needs no trait objects. A top-level function used
+as a value is a closure that captured nothing and is never freed, so a
+`Ref` to one is never stale.
 
 A closure owns what it captures. Capturing a `Copy` value copies it,
 capturing anything else moves it in, and a closure that should only look
@@ -342,10 +438,8 @@ captures a `Ref`.
 - Assignment, cells, mutable fields, and a `Mut` effect.
 - A collector, and reference counts: no `Arc`, no `Weak`.
 - A borrow checker and lifetimes.
-- Pointers into objects, and for now a `Ref` to part of one: a root and an
-  offset would be sound and would make every `Ref` two words. A part is
-  reached through a `Ref` to the whole, as in `at(r, i).position.x`, and a
-  run of elements is a `Slice`.
+- Bare pointers into objects, and a `Ref` to anything but the inside of
+  a `Box` or a `Vec`: not to a local, and not to a `Vec` as a whole.
 - The 32-bit memory.
 - Macros, quotation and symbols.
 - Continuations that run twice.
@@ -354,18 +448,36 @@ captures a `Ref`.
 ## Open questions
 
 1. **Names.** `Vec` for the sequence whose length is known when it is
-   made, and `finish` for the clause of a body that comes to its end, are
-   mine.
+   made, `Str` for a view of text, and `finish` for the clause of a body
+   that comes to its end, are mine.
 2. **Lambdas as `|x| x + 1`.** It parses: there is no `|` operator, so a
    bar after an expression can only start the next `match` arm, and a bar
    where an expression starts can only be a lambda. The cost is one
    character with three jobs, in `enum`, `match` and lambdas.
-3. This sketch is being read adversarially, and a spike is measuring what
-   emitting Rust would cost and buy. What they find goes here.
+3. **Integer overflow.** The sketch has not said what `+` does at the end
+   of an `i32`. Proposed: it wraps, as WebAssembly's arithmetic does, and
+   `checked_add` and its kin give an `Option`.
+4. **`Ref(T)` when `T` turns out to be a `Vec`.** Generic code that
+   reads a part of type `T` is given a `Ref(T)`, and `T` may be
+   `Vec(U)`. That `Ref` points at the `Vec`'s one word inside the `Box`
+   or `Vec` that holds it, whose stamp covers it, so it is sound.
+   Proposed: it exists there and `whole` of it is the `Slice`, but no
+   program makes one from a `Vec` it owns.
+5. **Clause signatures** *(raised by the owner)*. With `from`, a clause
+   takes the state first and gives it back in a pair, and a control
+   clause's result is the `handle`'s, so neither is written as its
+   operation is declared. Proposed, not taken: every clause has exactly
+   the operation's signature. The state is named where it starts,
+   `from count: i64 = 0`, and is in scope in every clause. A clause ends
+   with a value, which is the answer; or with `continue(answer, next)`
+   as its last act, which also gives the next state and captures
+   nothing; or with `return value`, a keyword and not a function, which
+   leaves the `handle`.
 
 ## The order of work
 
-1. This sketch, reviewed by the owner and then read adversarially.
+1. This sketch. It has been read adversarially twice, and the owner has
+   ruled on what that found.
 2. The tree-sitter grammar, with a corpus.
 3. The compiler in Rust, a slice at a time, each ending in programs that
    run on Node and print what they should:

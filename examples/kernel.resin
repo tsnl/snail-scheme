@@ -1,7 +1,7 @@
 # Vecs, slices and updates, which are stores.
 export { histogram, every_other, prefix_sums, identity }
 import {
-    resin.core.vec { Vec, Slice, vec_fill, at, set, length, slice, whole }
+    resin.core.vec { Vec, Slice, vec_fill, at, set, length, slice }
 }
 
 # `counts` is handed down the loop, so every `set` is a store: a Vec has
@@ -17,12 +17,12 @@ def histogram(samples: Slice(u8)) -> Vec(u32) =
     in
     count(0, vec_fill(256, 0))
 
-# A slice is a Ref to the Vec and three numbers: start, length, stride. It
-# points at no element and copies nothing. It does not keep the Vec alive:
-# use it after the Vec is updated or dropped and the program stops.
+# A slice is a Ref to its first element, a length and a stride. It copies
+# nothing, and it does not keep the Vec alive: use it after the Vec is
+# updated or dropped and the program stops.
 for (T: Type)
-def every_other(items: Ref(Vec(T))) -> Slice(T) =
-    slice(whole(items), 0, (length(items) + 1) / 2, 2)
+def every_other(items: Slice(T)) -> Slice(T) =
+    slice(items, 0, (length(items) + 1) / 2, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =

@@ -6,9 +6,10 @@ enum List(T: Type) =
     | Empty
     | Cons(T, Box(List(T)))
 
-# `map` is handed `xs` and takes it apart. Each Cons it opens is the
-# storage of the Cons it builds, so the call allocates nothing: the list
-# had one owner, and that owner is this call.
+# `map` is handed `xs` and takes it apart: the list had one owner, and
+# that owner is this call. Each Cons it opens is freed before the Cons it
+# builds is made, so the allocator can hand the same storage back when an
+# `A` and a `B` are the same size. Nothing promises that it does.
 for (A: Type, B: Type, E: Effect)
 def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
     match xs with
@@ -16,7 +17,7 @@ def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
     | List::Cons(x, rest) -> List::Cons(f(x), box(map(f, unbox(rest))))
 
 # `sum` only reads, so it takes a Ref. Matching through a Ref gives a copy
-# of `x`, which is Copy, and a Ref to the tail, which is a heap object.
+# of `x`, which is Copy, and a Ref into the tail's box.
 def sum(xs: Ref(List(i64))) -> i64 =
     def go(rest: Ref(List(i64)), total: i64) -> i64 =
         match rest with
@@ -30,10 +31,12 @@ def range(from: i64, to: i64) -> List(i64) =
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # copy, which is written. Handing `xs` to both does not compile.
+# `sum` reads through a Ref, and a Ref points into a Box, so each result
+# is boxed to be lent.
 def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
     let cube = |x| x * x * x in
-    let squares = map(ref(square), copy(xs)) in
-    let cubes = map(ref(cube), xs) in
+    let squares = box(map(ref(square), copy(xs))) in
+    let cubes = box(map(ref(cube), xs)) in
     (sum(ref(squares)), sum(ref(cubes)))

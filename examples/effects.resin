@@ -1,10 +1,12 @@
 # Handlers: an exception, state, a writer that buffers, a generator and a
 # coroutine. A clause is a `fun` with its types written. One that takes
-# control says so in its row.
+# control says so where its row goes, and its value is the `handle`'s.
 export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
+    resin.core.string { byte_length, to_i64 }
     resin.core.vec { Vec, Slice, append, length, empty, whole }
+    examples.list { List }
 }
 
 # ---- An exception ----
@@ -13,16 +15,18 @@ effect Exn =
     raise: Fn(message: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `finish` makes the
-# result. If it raises, the clause leaves the whole `handle` with an Err:
-# `Return` in its row hands it `return`, and the frames between the raise
-# and here are freed with what they owned.
-def parsed(text: Ref(String)) -> Result(i64, String) =
+# result. If it raises, `Return` makes the clause's value the value of
+# the whole `handle`, and the frames between the raise and here are freed
+# with what they owned.
+def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Never = return(Result::Err(message))
+        fun raise(message: String) Return -> Result(i64, String) =
+            Result::Err(message)
 
-def parse(text: Ref(String)) Exn -> i64 =
-    if length(text) == 0 then raise("nothing to parse") else to_i64(text)
+def parse(text: Str) Exn -> i64 =
+    if byte_length(text) == 0 then raise("nothing to parse")
+    else to_i64(text)
 
 # ---- State ----
 
@@ -31,10 +35,11 @@ effect Counter =
 
 # The handler starts from 0. Each `next` is handed the count and gives it
 # back beside its answer, in place and with no capture. The `handle`
-# evaluates to the body's value and the last count. `counted` has no row:
-# its state is its own business.
-for (A: Type)
-def counted(body: FnOnce() Counter -> A) -> (A, i64) =
+# evaluates to the body's value and the last count. `Counter` is not in
+# `counted`'s row: its state is its own business. Whatever else the body
+# performs passes through as `E`.
+for (A: Type, E: Effect)
+def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() from 0 with
         fun next(count: i64) -> (i64, i64) = (count, count + 1)
 
@@ -54,8 +59,8 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
             fun write(held: Vec(u8), bytes: Slice(u8)) IO -> ((), Vec(u8)) =
                 let all = append(held, bytes) in
                 if length(all) < limit then ((), all)
-                else (write_all(out, whole(ref(all))); ((), empty()))
-    in (write_all(out, whole(ref(held))); value)
+                else (write_all(out, whole(all)); ((), empty()))
+    in (write_all(out, whole(held)); value)
 
 # ---- A generator ----
 
@@ -70,8 +75,8 @@ for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
         fun finish(done: ()) -> List(T) = List::Empty
-        fun yield(item: T) Return + Continue -> Never =
-            return(List::Cons(item, box(continue(()))))
+        fun yield(item: T) Continue -> List(T) =
+            List::Cons(item, box(continue(())))
 
 # ---- A coroutine ----
 
@@ -85,5 +90,5 @@ for (T: Type)
 def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
     handle produce() with
         fun finish(done: ()) -> Step(T) = Step::Done
-        fun yield(item: T) Return + Continue -> Never =
-            return(Step::Next(item, || continue(())))
+        fun yield(item: T) Continue -> Step(T) =
+            Step::Next(item, || continue(()))

@@ -16,5 +16,5 @@ struct Vertex {
 
 # No packing step, no staging array and no copy on this side of the host.
 # The caller keeps its vertices.
-def upload(gpu: Gpu, buffer: Buffer, vertices: Ref(Vec(Vertex))) IO -> () =
+def upload(gpu: Gpu, buffer: Buffer, vertices: Slice(Vertex)) IO -> () =
     write_buffer(gpu, buffer, 0, bytes_of(vertices))
