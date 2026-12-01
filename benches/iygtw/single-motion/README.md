@@ -42,3 +42,10 @@ The standing budget follow-up uses the same runner and fixed reference. Round 32
 python3 -Bu "$experiment/study.py" "$bank/references" "$bank/runs/standing-256" \
   --cases standing --modes angle --seeds 307 --rounds 256
 ```
+
+The matched 100-clip run uses the same actuator, seed and optimizer budget. At rounds 32, 64 and 128 it scores all 300 training starts. The final checkpoint also scores the 18 held-out starts. Every evaluation uses the deterministic policy.
+
+```sh
+python3 -Bu "$experiment/study.py" "$bank/references" "$bank/runs/hundred-256" \
+  --cases hundred --modes angle --seeds 307 --rounds 256 --fit-rounds 32 64 128
+```

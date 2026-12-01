@@ -31,3 +31,7 @@ All 36 policies finished their prescribed 32 rounds. PPO sampled 245,578 joint d
 | 100 | Residual angle | 13 ticks | 1.081 m | 0 / 54 |
 
 The two numeric error and survival columns describe the training clips. The full table separates fit and held-out results and reports each seed’s extrema and actual optimizer budget. Replaying the earliest and largest failures shows both splayed-leg collapses under torque and delayed forward progress under angle targets. Absolute angles kept the worst starts upright longest at this budget. Their large spatial errors and zero completions leave the tracking question open. [Per-seed results](actuator-32.tsv)
+
+## Does the 100-clip policy improve with eight times the training budget?
+
+Repeat the absolute-angle run with seed 307 for 256 rounds, starting from the same initialization. Keep the same 100 fitted references, six held-out references, reward, reset sampler, action rate and network. Compare full 300-start training panels at rounds 32, 64, 128 and 256. Compare the 18 held-out starts at the final checkpoint to the original 32-round result. The primary outcomes are three-second completions, worst survival time and largest link error. Review the earliest fall and largest-error replays for each final split. The added evaluation passes use deterministic actions and supply no data to training.
