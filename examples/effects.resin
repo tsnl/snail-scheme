@@ -1,6 +1,6 @@
 # Handlers: an exception, state, a writer that buffers, a generator and a
-# coroutine. A clause is a `fun` with its operation's signature. One that
-# takes control says so where its row goes.
+# coroutine. A clause is a `fun` with its types written. One that takes
+# control says so where its row goes, and its value is the `handle`'s.
 export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
@@ -15,14 +15,14 @@ effect Exn =
     raise: Fn(message: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `finish` makes the
-# result. If it raises, `Return` lets the clause say `return`: the whole
-# `handle` evaluates to the Err, and the frames between the raise and here
-# are freed with what they owned.
+# result. If it raises, `Return` makes the clause's value the value of
+# the whole `handle`, and the frames between the raise and here are freed
+# with what they owned.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Never =
-            return Result::Err(message)
+        fun raise(message: String) Return -> Result(i64, String) =
+            Result::Err(message)
 
 def parse(text: Str) Exn -> i64 =
     if byte_length(text) == 0 then raise("nothing to parse")
@@ -77,8 +77,8 @@ for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
         fun finish(done: ()) -> List(T) = List::Empty
-        fun yield(item: T) Continue -> () =
-            return List::Cons(item, box(continue(())))
+        fun yield(item: T) Continue -> List(T) =
+            List::Cons(item, box(continue(())))
 
 # ---- A coroutine ----
 
@@ -92,5 +92,5 @@ for (T: Type)
 def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
     handle produce() with
         fun finish(done: ()) -> Step(T) = Step::Done
-        fun yield(item: T) Continue -> () =
-            return Step::Next(item, || continue(()))
+        fun yield(item: T) Continue -> Step(T) =
+            Step::Next(item, || continue(()))

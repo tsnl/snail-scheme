@@ -1,14 +1,9 @@
 # Resin
 
-*Sketch 10, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 11, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Sketch 1 counted references; the later ones own. Sketch 7 answered two
-adversarial readings and a spike, and sketch 8 made Rust what the
-compiler emits. Sketch 9 made `Span` the read-only view of a `Vec` and
-an `Array` alike. This one lets a `Ref` point at a local, spilled to a
-shadow stack behind a stamp, and settles how a handler keeps state:
-`var`s that `continue(answer) with name = value` rebinds.*
+Earlier sketches are in this branch's history.*
 
 Resin is a pure functional language with effect handlers. Its compiler
 emits Rust, and `rustc` builds that for WebAssembly's linear memory or
@@ -37,8 +32,8 @@ def fibonacci(n: i32) -> i32 =
 *Decided: dense structs, tuples written `(a, b)`, arrays whose length is
 known when the program is compiled, no collector, no bare pointer into an
 object, `Box` and `Ref`, `Span` as the read-only view of a run of values
-in a `Vec` or an `Array` alike, the 64-bit memory. Proposed: the name
-`Vec`, and the rest.*
+in a `Vec` or an `Array` alike, the 64-bit memory, the names `Vec` and
+`Str`. Proposed: the rest.*
 
 | Type | Storage |
 | --- | --- |
@@ -71,9 +66,9 @@ in a `Vec` or an `Array` alike, the 64-bit memory. Proposed: the name
   run lies in. `whole(xs)` is the span of
   everything in a `Vec` or an `Array`, `span(s, start, length, stride)`
   narrows one, `at(s, i)` reads an element and `length(s)` counts them.
-  The stride is in bytes, so every other element is a span, and so is
-  one field of every element. A `Vec` is still what is handed over to be
-  extended: it may move, and every span into it is then stale.
+  The stride counts elements, so every other element is a span. A `Vec`
+  is still what is handed over to be extended: it may move, and every
+  span into it is then stale.
 - **The 64-bit memory is the target.** There is one path, not two.
 - **Layout is the interface to the GPU and the runtime.** A `Vec` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
@@ -89,8 +84,8 @@ in a `Vec` or an `Array` alike, the 64-bit memory. Proposed: the name
 *Decided: values are affine; `Box` owns; `Ref` is a borrow checked at run
 time by a stamp, in two words: a 48-bit address, a 48-bit offset and a
 32-bit random stamp; it points into a `Box`, a `Vec`, or a local spilled
-to a shadow stack behind the same stamp, and there is no `Ref` to a `Vec`
-as a whole; there is no mark bit; a
+to a shadow stack behind the same stamp; what it points at is
+immaterial, so a `Ref(Vec(T))` is nothing special; there is no mark bit; a
 stale `Ref` stops the program and cannot be asked whether it is stale;
 only built-in operations read through an owner; a `Box` and a `Ref` may
 both be sent to another thread. Proposed: the rest.*
@@ -146,14 +141,18 @@ both be sent to another thread. Proposed: the rest.*
 - **A local that is referred to is spilled** *(decided; the rules
   proposed)*. It lies on a shadow stack behind a stamp of its own, as a
   `Box`'s value lies on the heap, so `ref(x)` and `whole(x.cells)` need
-  no `box` and allocate nothing. Its stamp is ended when the local dies
-  or is handed over. After that the stack is free to be written over,
-  and a `Ref` that outlives its local is stale like any other. A local of
-  a function that can be suspended is spilled into that function's saved
-  frame instead, since a saved frame is not on the stack.
-- **There is no `Ref` to a `Vec` as a whole.** Its elements are referred
-  to one at a time, and `whole(xs)` is a `Span` of all of them, which is
-  what a function that reads a `Vec` takes.
+  no `box` and allocate nothing. When the local dies or is handed over,
+  one store changes its stamp. After that the stack is free to be
+  written over, and a `Ref` that outlives its local is stale like any
+  other. Each thread has one shadow stack. A function that can be
+  suspended keeps its spilled locals in its saved frame instead: that
+  frame is the suspended computation's own stack, and it is not on the
+  thread's.
+- **What a `Ref` points at is immaterial.** The check is on the object
+  that holds it. A `Ref(Vec(T))` is where a `Vec`'s one word lies, in a
+  `Box`, in another `Vec` or in a spilled local, and is checked like any
+  other. A function that reads a run still takes a `Span`, and
+  `whole(xs)` is the span of a whole `Vec`.
 - **Text needs nothing of its own.** A `String` is a struct around a
   `Vec(u8)`, and a `Str` one around a `Span(u8)`. Both are library types,
   made only by functions that have checked the bytes are UTF-8. Text is
@@ -168,8 +167,8 @@ both be sent to another thread. Proposed: the rest.*
   `sum(ref(xs))` leaves `xs` with its owner. Reading a part
   through a `Ref`, by a path or a `match`, gives a copy if the part is
   known to be `Copy` and a `Ref` to it otherwise. A part that is a
-  `Box(T)` gives a `Ref(T)` into that box, and one that is a `Vec(T)`
-  gives a `Span(T)`. So generic code has a type for every part.
+  `Box(T)` gives a `Ref(T)` into that box. So generic code has a type
+  for every part.
 - **A use that lasts is checked for as long as it lasts.** Calling a
   closure through a `Ref` is the one use that takes time, and the closure
   can be dropped meanwhile: by a clause answering an operation it
@@ -191,6 +190,12 @@ stepped each time the object is consumed. Freed memory goes back to the
 runtime's allocator, which may hand it out again at any size, and the
 shadow stack is written over as calls come and go.
 
+- A random stamp tells a new object from the old one at the same
+  address. It does not tell a dead or an updated object from itself:
+  until its memory is written over, the old stamp is still there, and
+  after an update in place the address and the stamp are both unchanged.
+  So consuming an object changes its stamp, with one store where the
+  owner drops, updates or hands it over. Nothing is tracked.
 - Taking a `Ref` writes nothing: there is no mark and no count.
 - The check is a matter of odds. A stale `Ref` passes only if the word it
   compares against, which may by then be anyone's data, equals a 32-bit
@@ -205,10 +210,12 @@ shadow stack is written over as calls come and go.
   each of its two words.
 - Ending a stamp is a store nothing reads again, which an optimiser
   would delete. The emitted code makes it one that cannot be.
-- The heap and the shadow stack are memory the runtime owns and never
-  gives back, so comparing against a dead local or a freed object reads
-  a word that is still there. To `rustc`, reading a dead Rust local or a
-  freed Rust allocation would be undefined.
+- The heap and the shadow stack are built on Rust's allocator. The
+  runtime takes memory from it in pieces and reuses what is freed inside
+  them, but never hands a piece back. So comparing against a dead local
+  or a freed object reads a word that is still there. To `rustc`,
+  reading a dead Rust local or a freed Rust allocation would be
+  undefined.
 
 Sketches 4 to 6 kept a 16-bit stamp exact by never letting its word hold
 anything else. The adversarial reading broke that: a retired slot had no
@@ -248,6 +255,9 @@ and no way to write one.
 Using a stale `Ref` stops the program, which no row records, as a `panic`
 or a loop that never ends is in no row.
 
+Integer arithmetic is checked: an overflow stops the program, as a failed
+bounds check does. `wrapping_add` and its kin wrap.
+
 Rows are checked as the Scheme prototype checks them (PR #1048,
 `doc/book/snail-scheme/effects.md`): each top-level definition states its
 row; a lambda's row is the least that its body needs; a function value
@@ -261,11 +271,11 @@ cannot both be in one row.
 
 *Decided: the body comes first and its clauses after `with`; every clause
 is a `fun` with its types written; a clause that takes control says so
-where its row is written; resuming happens at most once; `continue` is a
-keyword; a handler's state is `var`s that its clauses read and that
+where its row is written, and its value is then the `handle`'s; resuming
+happens at most once; `continue` is a keyword and `return` is not one; a
+handler's state is `var`s that its clauses read and that
 `continue(answer) with name = value` rebinds; cheap tail resumption.
-Proposed: that every clause has exactly its operation's signature,
-`return` as a keyword, the rules below, and the name `finish`.*
+Proposed: the rules below, and the name `finish`.*
 
 ```
 effect Exn =
@@ -285,37 +295,32 @@ named `finish`.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Never =
-            return Result::Err(message)
+        fun raise(message: String) Return -> Result(i64, String) =
+            Result::Err(message)
 ```
 
-**A clause is its operation, implemented.** Its name, parameters and
-result are the operation's, written out. A clause that ends in a value
-answers with it. It runs where the operation was called, like a function
-call: nothing is captured and no frame is saved.
+**A clause answers its operation.** Its name, parameters and result are
+the operation's, written out. It runs where the operation was called,
+like a function call: nothing is captured and no frame is saved.
+`continue(answer)` as its last act is the same as ending in `answer`, and
+is where the handler's state is rebound, below.
 
 ```
 fun next() -> i64 = 5
 ```
 
-**`continue` and `return` are the other two ways out of a clause.** Both
-are keywords, not values.
+**A clause that takes control says so where its row is written.** Its
+value is then the value of the whole `handle`, so its result type is the
+`handle`'s and not the operation's.
 
-- **`continue(answer)`** resumes the body with `answer` as the
-  operation's value. As a clause's last act it is the same as ending in
-  `answer`, and it is where the handler's state is rebound, below.
-  Nothing is captured: the clause goes back to its caller.
-- **`return value`** makes the whole `handle` evaluate to `value` and
-  abandons the rest of the body. Its frames are freed with what they
-  owned; none is saved. The clause says `Return` where its row is
-  written, and on another path it may still answer.
-- **`Continue`**, written in the same place, lets a clause use `continue`
-  once anywhere and not only as its last act. The rest of the body is
-  saved; `continue(answer)` runs it and gives back what the `handle` then
-  evaluates to. A lambda that uses it is an `FnOnce`, which may be kept
-  and called after the `handle` has returned. The operation is answered
-  through `continue` or not at all, so the clause ends in `return`. That
-  is a coroutine:
+- **`Return`**: the rest of the body is abandoned. Its frames are freed
+  with what they owned; none is saved.
+- **`Continue`**: the rest of the body is saved, and the clause may use
+  `continue` once anywhere, not only as its last act. `continue(answer)`
+  runs the rest of the body with `answer` as the operation's value, and
+  gives back what the `handle` then evaluates to. A lambda that uses it
+  is an `FnOnce`, which may be kept and called after the `handle` has
+  returned. That is a coroutine:
 
   ```
   enum Step(T: Type) =
@@ -326,17 +331,19 @@ are keywords, not values.
   def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
       handle produce() with
           fun finish(done: ()) -> Step(T) = Step::Done
-          fun yield(item: T) Continue -> () =
-              return Step::Next(item, || continue(()))
+          fun yield(item: T) Continue -> Step(T) =
+              Step::Next(item, || continue(()))
   ```
 
-- **Neither can escape.** `return` is written in the clause itself and
-  never inside a lambda, so nothing can keep it and leave a `handle` that
-  is gone, as sketch 6's `return` function could. A `return`, and a
-  `continue` that is a clause's last act, have the type `Never`, which
-  fits any result. So every clause keeps its operation's signature.
-- **`Return` and `Continue` are marks, not labels.** No function's row
-  holds one.
+- **They are marks, not labels.** No function's row holds `Return` or
+  `Continue`, and a clause is given nothing that could leave the `handle`
+  from somewhere else. Sketch 6 handed it a `return` function, which
+  could be kept in a lambda and called after the `handle` was gone.
+- **A clause answers or takes control, not one on some paths and the
+  other on others.** One that usually answers and sometimes has to leave
+  performs an operation of its own, such as `raise`. A clause runs
+  outside its `handle`, so that goes to a `handle` around it, where a
+  `Return` clause is waiting.
 
 So what a clause writes says what it costs. No mark is a call. `Return`
 unwinds. `Continue` captures.
@@ -378,8 +385,8 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
   the whole clause, so a lambda that mentions it captures that value like
   any other. Only the handler's own clauses see it.
 - **It is affine like any name.** A clause that takes a `var` that is not
-  `Copy` names it in `with`, or leaves by `return`. Otherwise it does not
-  compile. `held = append(held, bytes)` is a store into the same buffer.
+  `Copy` names it in `with` where it resumes, or does not compile.
+  `held = append(held, bytes)` is a store into the same buffer.
 - **Without `Continue`, a clause that rebinds is a call and a store.**
   Nothing is captured.
 - **`finish`** sees the `var`s as the body left them. Nothing outside the
@@ -501,7 +508,7 @@ captures a `Ref`.
 - Assignment, cells, mutable fields, and a `Mut` effect.
 - A collector, and reference counts: no `Arc`, no `Weak`.
 - A borrow checker and lifetimes.
-- Bare pointers into objects, and a `Ref` to a `Vec` as a whole.
+- Bare pointers into objects.
 - The 32-bit memory.
 - Macros, quotation and symbols.
 - Continuations that run twice.
@@ -509,22 +516,12 @@ captures a `Ref`.
 
 ## Open questions
 
-1. **Names.** `Vec` for the sequence whose length is known when it is
-   made, `Str` for a view of text, and `finish` for the clause of a body
-   that comes to its end, are mine.
+1. **`finish`**, the name of the clause for a body that comes to its end,
+   is mine.
 2. **Lambdas as `|x| x + 1`.** It parses: there is no `|` operator, so a
    bar after an expression can only start the next `match` arm, and a bar
    where an expression starts can only be a lambda. The cost is one
    character with three jobs, in `enum`, `match` and lambdas.
-3. **Integer overflow.** The sketch has not said what `+` does at the end
-   of an `i32`. Proposed: it wraps, as WebAssembly's arithmetic does, and
-   `checked_add` and its kin give an `Option`.
-4. **`Ref(T)` when `T` turns out to be a `Vec`.** Generic code that
-   reads a part of type `T` is given a `Ref(T)`, and `T` may be
-   `Vec(U)`. That `Ref` points at the `Vec`'s one word inside the `Box`
-   or `Vec` that holds it, whose stamp covers it, so it is sound.
-   Proposed: it exists there and `whole` of it is the `Span`, but no
-   program makes one from a `Vec` it owns.
 
 ## The order of work
 
