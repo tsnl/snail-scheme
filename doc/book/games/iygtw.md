@@ -574,6 +574,33 @@ node build/benches/iygtw/train-motor-gpu/main.mjs \
   "$checkpoint" "$run/gpu" 61201 1024 "$run"/labels-*.bin
 ```
 
+The controller and fine-tuner support three observation layouts. The original
+48 channels include the current body state, previous motor corrections and a
+short preview. The 66-channel layout appends reference samples eight and
+sixteen simulation ticks ahead. Each adds the change in six joint angles,
+pelvis pitch and height, and the target speed. Finite trajectories hold the
+final pose at their boundary. The 213-channel layout also includes the original
+48 channels from one, four and twelve policy decisions ago. Each past sample
+has a presence bit. At 30 simulation ticks and 15 policy decisions per second
+the oldest sample covers 0.8 seconds. A new rollout fills the history as the
+body moves.
+
+Use `collect-temporal` to record the complete 213-channel observation for
+both legs. The GPU trainer takes the prefix required by its checkpoint, so
+all three layouts can train on the same labeled states. Use `lift` to append
+zero-initialized input weights, preserving every motor output at the start
+of the comparison. Regular `collect` continues to write 48-channel labels.
+Set `cycle` to a packed WLK1 reference in the training panel.
+
+```sh
+walk=build/benches/iygtw/closed-loop-walk/main.mjs
+node "$walk" --preview 16 collect-temporal "$checkpoint" 180 61004 100 "$run/windows.bin" "$cycle"
+node "$walk" lift "$checkpoint" "$run/history.bin" 213
+mkdir -p "$run/history-fit"
+node build/benches/iygtw/train-motor-gpu/main.mjs \
+  "$run/history.bin" "$run/history-fit" 61004 4096 "$run/windows.bin"
+```
+
 The `improve-tail` variant of physical-return training scores the farthest
 link from its target on each tick. A distance of `d` metres earns
 `1 / (1 + 60 d²)`. A fall leaves zero credit for the remaining ticks.
@@ -581,6 +608,17 @@ The update maximizes the average return of the lowest two of five sampled
 starts. Its horizon grows from 90 to 240 ticks. Pass `eval-tail` in
 place of `eval` to report this per-start score with the usual falls, travel
 and peak errors. Both commands run the same deterministic physical controller.
+
+The additional overground panel reads Atlas's prepared MOT1 files for KIT and
+Eyes Japan. It takes one compatible cycle per recording and up to three per
+source performer. A stable hash assigns each performer to one split before
+any physics trials. The output includes a binary training-row index, the
+normalized clip IDs, rejected candidates and source pose sheets. Set
+`normalized` to the Atlas library directory containing `clips.rows`.
+
+```sh
+python3 -B benches/iygtw/motion-browser/amass-overground.py "$normalized" "$run/overground-panel"
+```
 
 The study verifies the training-row index and the hash of every packed stride.
 Training uses 45 ACCAD cycles. Six validation and five test cycles from

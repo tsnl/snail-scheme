@@ -23,4 +23,16 @@
                               (unless (< (abs (- (array-ref motor j) (array-ref expected j))) 0.025)
                                 (panic "motor does not follow its conditioning"))) (iota 3))))
               (list -0.79 0.0 0.68))
+    ;; The expanded raw and stance-gated columns have zero weights at initialization.
+    (for-each (lambda (width)
+                (let* ((c (array-generate 48 (lambda (i) (/ (i64->f64 (+ i 1)) 50.0))))
+                       (expanded (array-concatenate (list c (make-array (- width 48) 0.75))))
+                       (lifted (decode-walking-flow (serialize (extend-walking-flow saved width))))
+                       (base (flow-action saved c)) (actual (flow-action lifted expanded)))
+                  (for-each (lambda (i)
+                              (unless (= (array-ref base i) (array-ref actual i))
+                                (panic
+                                 "larger walking observation layout changed the initial action")))
+                            (iota 3))))
+              (list 48 66 213))
     (write-line out "conditioned motor targets survive a checkpoint round trip")))
