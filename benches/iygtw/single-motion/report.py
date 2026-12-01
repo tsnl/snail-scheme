@@ -6,14 +6,15 @@ from pathlib import Path
 
 def read(root):
     summary = {}
-    for path in sorted(root.glob("*/*/*/round-32/*.json")):
+    rounds = json.loads((root / "recipe.json").read_bytes())["rounds"]
+    for path in sorted(root.glob(f"*/*/*/round-{rounds:02}/*.json")):
         if path.stem not in ("fit", "held"):
             continue
         case, mode, seed, _, _ = path.relative_to(root).parts
         rows = json.loads(path.read_bytes())["rows"]
         logs = [json.loads(f.read_bytes()) for f in path.parents[1].glob("round-*/training.json")]
         counts = [r["decisions"] for r in logs]
-        if len(counts) != 32:
+        if len(counts) != rounds:
             raise ValueError(f"incomplete training log in {path.parents[1]}")
         summary[case, mode, seed, path.stem] = dict(
             trials=len(rows), completed=sum(not r["fell"] for r in rows), passed=sum(r["pass"] for r in rows),
@@ -35,10 +36,13 @@ if __name__ == "__main__":
         print(*key, *metrics.values(), sep="\t")
     if args.previous:
         before = read(args.previous)
-        seeds = json.loads((args.run / "recipe.json").read_bytes())["seeds"]
+        recipe = json.loads((args.run / "recipe.json").read_bytes())
+        prior = json.loads((args.previous / "recipe.json").read_bytes())
+        if any(recipe[k] != prior[k] for k in ("rounds","horizon","manifest","seeds")):
+            raise SystemExit("Trial budget, horizon, manifest or seeds differ")
         expected = {(case, mode, str(seed), split)
-                    for case in ("standing", "walking", "ten", "hundred")
-                    for mode in ("angle", "residual", "torque") for seed in seeds
+                    for case in recipe.get("cases", ("standing", "walking", "ten", "hundred"))
+                    for mode in recipe.get("modes", ("angle", "residual", "torque")) for seed in recipe["seeds"]
                     for split in (("fit", "held") if case in ("ten", "hundred") else ("fit",))}
         if set(before) != expected or set(results) != expected:
             raise SystemExit("Incomplete or different set of comparisons")

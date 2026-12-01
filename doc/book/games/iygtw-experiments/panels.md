@@ -16,3 +16,18 @@ Seed 307 completed 32 rounds for each actuator and panel size. All 30 training s
 | 100 | 0.27 s | 0.53 s | 0.43 s |
 
 The similar minima conceal different trajectories. On the 100-clip panel, the largest absolute-angle error came from a 1.47 s rollout. In the fixed-camera replay the feet initially stay together as the reference strides ahead, then the torso tips as the feet slide behind. In the earliest torque failure the legs spread while the pelvis drops within 0.27 s. Seed 307 establishes that scaling the panel under this budget has not solved balance. It cannot establish a preferred actuator for a well-trained tracker.
+
+## Three-seed result
+
+All 36 policies finished their prescribed 32 rounds. PPO sampled 245,578 joint decisions over 27,648 training episodes. At the final checkpoints, none of 3,024 fitted-reference starts or 324 performer-held-out starts reached 90 ticks. The three starting phases within one clip are repeated measures. The held-out panel covers two people.
+
+| Panel | Mode | Shortest of three seeds’ worst starts | Largest observed link error | Held-out completions |
+| --- | --- | ---: | ---: | ---: |
+| 10 | Torque | 8 ticks | 0.925 m | 0 / 54 |
+| 10 | Absolute angle | 16 ticks | 1.186 m | 0 / 54 |
+| 10 | Residual angle | 13 ticks | 0.939 m | 0 / 54 |
+| 100 | Torque | 8 ticks | 1.259 m | 0 / 54 |
+| 100 | Absolute angle | 15 ticks | 1.536 m | 0 / 54 |
+| 100 | Residual angle | 13 ticks | 1.081 m | 0 / 54 |
+
+The two numeric error and survival columns describe the training clips. The full table separates fit and held-out results and reports each seed’s extrema and actual optimizer budget. Replaying the earliest and largest failures shows both splayed-leg collapses under torque and delayed forward progress under angle targets. Absolute angles kept the worst starts upright longest at this budget. Their large spatial errors and zero completions leave the tracking question open. [Per-seed results](actuator-32.tsv)

@@ -35,3 +35,10 @@ python3 -B "$experiment/joint-limits.py" "$bank/references/e07ee5f8138121911d079
 ```
 
 For a separate physical feasibility check, `planner-control.py REFERENCE OUT` applies the existing short-horizon planner at the same three start frames and saves an overlay against the zero-residual servo. This check never supplies PPO rollouts or labels.
+
+The standing budget follow-up uses the same runner and fixed reference. Round 32 can be compared directly with the original seed-307 checkpoint. The extended run evaluates 64, 128 and 256 as well.
+
+```sh
+python3 -Bu "$experiment/study.py" "$bank/references" "$bank/runs/standing-256" \
+  --cases standing --modes angle --seeds 307 --rounds 256
+```

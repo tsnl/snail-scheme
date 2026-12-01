@@ -20,4 +20,6 @@ Experiments share the [rollout and optimizer programs](https://github.com/tsnl/s
 | Entry | Scope | What the result establishes |
 | --- | --- | --- |
 | Previous Atlas tracker | 82 walking cycles, planner imitation | On 28 held-out walking starts the planner and assisted network each finished 25, and the network alone finished two. This comparison motivated collecting actions and rewards directly from the policy. |
-| 2026-12-01 actuator study | Standing, walking, 10 and 100 simple captures | See the chapter entries for budgets, completed trials, worst cases and remaining questions. |
+| 2026-12-01 actuator study | Standing, walking, 10 and 100 simple captures | All 36 fixed-budget policies trained. None completed a three-second evaluation. An offline planner completed all three standing starts. [Per-seed scores](actuator-32.tsv). |
+
+On the research workstation, all 106 reference projections reproduced byte for byte. Repeating the first standing absolute-angle PPO collection and GPU update for seed 307 also reproduced both its learned weights and its Adam state byte for byte.

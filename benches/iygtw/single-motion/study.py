@@ -20,7 +20,6 @@ archive = importlib.import_module("amass-closed-loop")
 from references import PANEL
 
 MODES = ("torque", "angle", "residual")
-MILESTONES = (0, 1, 4, 8, 16, 32)
 HORIZON = 90
 
 
@@ -89,9 +88,10 @@ def train(args, case, seed, mode, clips, held, refs, programs):
         os.replace(dest / "initial.tmp", initial)
     schedule = []
     shuffler = random.Random(seed)
-    while len(schedule) < 4 * MILESTONES[-1]:
+    milestones = {0, 1, args.rounds} | {1 << k for k in range(2, args.rounds.bit_length())}
+    while len(schedule) < 4 * args.rounds:
         schedule.extend(shuffler.sample(clips, len(clips)))
-    for r in range(33):
+    for r in range(args.rounds+1):
         folder = dest / f"round-{r:02}"
         before = dest / f"round-{r-1:02}"
         model = initial if r <= 1 else before / "flow-1.bin"
@@ -104,23 +104,23 @@ def train(args, case, seed, mode, clips, held, refs, programs):
                 pick = schedule[4*(r-1):4*r]
                 batch_seed = seed + 100003*r
                 count = run(physics, "single-sample", mode, model, pick[0], HORIZON, 4, 6,
-                            batch_seed, tmp / "batch.bin", *pick[1:])
+                            batch_seed, tmp / "batch.bin", *(pick[1:] if len(set(pick)) > 1 else []))
                 updates = run(optimizer, "ppo", tmp / "batch.bin",
                               "fresh" if r == 1 else before / "moments.bin", tmp, batch_seed)
                 (tmp / "batch.bin").unlink()
                 model = tmp / "flow-1.bin"
                 archive.publish(tmp / "training.json", dict(decisions=int(count), wall_s=time.monotonic()-start,
                                 resets=[p.stem for p in pick], optimizer=updates.splitlines()))
-            if r in MILESTONES:
-                full = r in (0,32)
+            if r in milestones:
+                full = r in (0,args.rounds)
                 evaluate(physics, mode, model, clips if full else clips[:2], tmp, "fit", refs)
                 if full and held:
                     evaluate(physics, mode, model, held, tmp, "held", refs)
-                if r == 32:
+                if r == args.rounds:
                     for name in (("fit","held") if held else ("fit",)):
                         replay(physics, mode, initial, args.clips, tmp, name)
             os.rename(tmp, folder)
-        if r in MILESTONES:
+        if r in milestones:
             print(case, mode, seed, r, flush=True)
 
 
@@ -133,7 +133,11 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[307, 811, 1709])
     parser.add_argument("--cases", nargs="+", choices=("standing","walking","ten","hundred"),
                         default=["standing","walking","ten","hundred"])
+    parser.add_argument("--rounds", type=int, default=32)
+    parser.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "study.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -152,11 +156,12 @@ def main():
             raise ValueError("reference file changed")
         receipt(args.out / "recipe.json", dict(protocol=1, manifest=archive.digest(PANEL),
                 binaries=[archive.digest(main.with_name(main.parent.name + ".wasm")) for _, main in programs],
-                study=archive.digest(Path(__file__)), seeds=args.seeds, rounds=32, horizon=HORIZON))
+                study=archive.digest(Path(__file__)), seeds=args.seeds, rounds=args.rounds,
+                cases=args.cases, modes=args.modes, horizon=HORIZON))
         cases = dict(standing=fit[:1], walking=fit[1:2], ten=fit[:10], hundred=fit)
         for seed in args.seeds:
             for case in args.cases:
-                for mode in MODES:
+                for mode in args.modes:
                     train(args, case, seed, mode, cases[case],
                           held if case in ("ten","hundred") else [], refs, programs)
 
