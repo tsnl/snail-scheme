@@ -88,14 +88,18 @@ def select_window(store, e):
     if not source.is_file():
         return None
     clip = motion.read(source)
-    # Try disjoint windows first; sample intervening starts only when needed.
-    for offset in itertools.chain(range(0, min(120, int(e.seconds)-3), 5),
-                                  range(2, min(120, int(e.seconds)-3), 5)):
+    # Prefer nonoverlapping windows; try all intervening whole seconds when needed.
+    stop = min(120, int(e.seconds)-3)
+    for offset in itertools.chain.from_iterable(range(i, stop, 5) for i in (0,2,1,3,4)):
         try:
             points, _, _ = policy.excerpt(clip, offset)
             if not stepping(points):
                 continue
             projected = project(points)
+            # These are the seven-link simulator's existing fall thresholds.
+            target = np.frombuffer(projected, dtype="<f4", offset=8).reshape(136,14)
+            if np.any(np.abs(target[:,8]) > .95) or np.any(target[:,9] < .59):
+                continue
             return offset, hashlib.sha256(projected).hexdigest()
         except ValueError:
             continue
