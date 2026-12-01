@@ -24,12 +24,11 @@ def parsed(text: Str) -> Result(i64, String) =
         fun raise(message: String) Return -> Result(i64, String) =
             Result::Err(message)
 
-# A Str is a reference, so it moves: `text` is wanted twice, and the first
-# use is given a clone, which is written. The message is a literal, which
-# is a Str too. Making a String of it allocates, and that is written.
+# A Str is a reference and so is Copy: `text` is used twice, and only the
+# first use adds to a count. The message is a literal, which is a Str
+# too. Making a String of it allocates, and that is written.
 def parse(text: Str) Exn -> i64 =
-    if byte_length(text:clone()) == 0 then
-        raise(to_string("nothing to parse"))
+    if byte_length(text) == 0 then raise(to_string("nothing to parse"))
     else to_i64(text)
 
 # ---- State ----

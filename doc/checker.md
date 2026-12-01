@@ -375,8 +375,9 @@ impl List(T): Describe = ...             # a function from T's instance
 - **`A::b` in general** is decided by what `A` evaluates to: an enum's
   case, an effect's operation (`Exn::raise`), or a member of the one
   trait in scope that `A` implements and that has a `b`.
-- **`Copy`** is a built-in trait decided by a type's shape. For a stuck
-  type it is known only from a `where (T: Copy)`. Otherwise a `T` moves.
+- **`Copy`** is a built-in trait decided by a type's shape: scalars,
+  `Ref`s, and aggregates of them. For a stuck type it is known only from
+  a `where (T: Copy)`. Otherwise a `T` moves.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
 
@@ -404,8 +405,10 @@ decides what the README's section 2 says in terms of names:
 - a name taken is finished; a later use is an error that points at the
   take;
 - which fields of a value have been taken, for `{ v with x = e }`;
-- where each owned value is dropped, and where a count is looked at;
-- where a `Ref` is let go: after its last use;
+- where each value is let go: after its last use, or for a local that
+  is referred to, at the end of its name;
+- where a `Ref` is copied, which adds to a count, and where an object is
+  consumed, which looks at one;
 - which locals are referred to and so have a count;
 - whether a lambda or a local `def` gives away a capture, which makes it
   an `FnOnce`;

@@ -99,23 +99,30 @@ out. Proposed: the rest.*
 
 *Decided: values are affine; `Box` owns; a `Ref` is counted, and
 consuming an object while a `Ref` to it exists stops the program, so a
-`Ref` is never stale; one is made by `Ref(x)` and duplicated only by
-`x:clone()`; a reference to a `Box(U)` is a `Ref(U)`; a `Box`, a `Vec`
-and a closure are the three boxed objects; a `Ref` cannot be compared,
+`Ref` is never stale; one is made by `Ref(x)`, and is `Copy`, though a
+copy of one adds to a count where other copies move bits; `x:clone()` is
+the explicit copy of what is not `Copy`; a reference to a `Box(U)` is a
+`Ref(U)`; a `Box`, a `Vec` and a closure are the three boxed objects; a
+`Ref` cannot be compared,
 ordered, hashed or printed; only built-in operations read through an
 owner; a `Box` and a `Ref` may both be sent to another thread. Proposed:
 the rest.*
 
 **Owning.**
 
-- **Small values copy.** A scalar, and a struct, enum, tuple or array made
-  only of scalars, is `Copy`: using it copies it.
+- **Small values copy.** A scalar and a `Ref` are `Copy`, and so is a
+  struct, enum, tuple or array made only of those: using one copies it.
+  A scalar is copied as bits. A `Ref` is copied by adding to a count
+  (below), so `Copy` does not mean plain data: that is what `bytes_of`
+  takes, and it is narrower.
 - **Everything else moves.** Using a `Box`, a `Vec`, a `String`, a
-  closure, a `Ref`, or anything that holds one hands it over, and the old
-  name is finished. Using it again does not compile.
-- **Letting go frees.** A value that is never handed over is dropped where
-  its name ends: its storage is freed, after what it owns. Dropping is not
-  an effect, and no program writes it.
+  closure, or anything that holds one hands it over, and the old name is
+  finished. Using it again does not compile.
+- **Letting go frees.** A value that is never handed over is dropped
+  after its last use *(proposed)*: its storage is freed, after what it
+  owns. A local that is referred to is the one exception: it lives to the
+  end of its name, so that it outlives its references. Dropping is not an
+  effect, and no program writes it.
 - **An update is always a store.** `{ v with x = e }` and `set(xs, i, v)`
   take the value and give it back. It had one owner, and nothing may
   refer to it then (below), so the store happens where it lies. There is
@@ -129,11 +136,10 @@ the rest.*
 - **Taking apart.** `match v with` on a value the match owns hands each
   arm the parts it binds, and `v` is finished. `unbox(b)` gives what the
   box held and frees the box.
-- **`x:clone()`** makes a second one: as deep as `x` owns, with one more
-  count for each `Ref` in it. It reads `x` and does not take it. Nothing
-  else duplicates a value that is not `Copy`. A closure or a continuation
-  has no clone: its type does not say what it holds, and a second
-  `FnOnce` would run twice.
+- **`x:clone()`** makes a second one of what is not `Copy`: as deep as
+  `x` owns. It reads `x` and does not take it. Nothing else duplicates a
+  heap object. A closure or a continuation has no clone: its type does
+  not say what it holds, and a second `FnOnce` would run twice.
 
 **Reading without owning.**
 
@@ -169,8 +175,10 @@ referred to stops the program. Proposed: the rest.)*
   `Vec`'s buffer, and a closure. A local that is referred to has one
   too, beside it in its frame.
 - **A `Ref` is two words:** where the count is, and where the value is.
-  `Ref(x)` adds one to the count, `r:clone()` adds one, and letting a
-  `Ref` go takes one away.
+  `Ref(x)` adds one to the count, a copy of a `Ref` adds one, and letting
+  one go takes one away. The last use of a `Ref` is not a copy: it hands
+  that `Ref` over. So a `Ref` used once changes the count where it is
+  made and where it ends, and nowhere between.
 - **Consuming an object that is referred to stops the program.**
   Dropping it, updating it in place and taking it apart each look at the
   count first, and so does a referred-to local that ends or is handed
@@ -187,21 +195,24 @@ referred to stops the program. Proposed: the rest.)*
   `match` through a `Ref` uses that `Ref` up and gives the new one its
   place in the count, so walking a list changes no count. Each further
   `Ref` the same `match` binds adds one.
-- **A `Ref` is let go after its last use** *(proposed)*, and so is
-  anything made only of `Ref`s and scalars, such as a `Span`. An owner
-  is dropped where its name ends, so that it outlives what refers to it.
-  So `let s = whole(xs) in let n = length(s) in append(xs, more)` runs:
-  `s` is gone before `append` looks.
+- **A `Ref` is let go after its last use**, as every value is. So
+  `let s = whole(xs) in let n = length(s) in append(xs, more)` runs: `s`
+  is gone before `append` looks. The exception above is the other side
+  of this: a `Ref` can outlive the expression that made it, in a result
+  or a structure, so the local it refers to waits for the end of its
+  name.
 - **A closure called through a `Ref`** cannot be dropped during the
   call: the `Ref` exists for as long as the call does.
 - **A `Ref` answers no question about itself.** Nothing asks how many
   there are. A `Ref` is not compared, ordered, hashed or printed: it has
   no `Eq` and no `Repr`, and `bytes_of` refuses a type that holds one.
 - **What it costs.** A word beside each boxed object. An add where a
-  `Ref` is made or cloned, a subtract where one is let go, and a
-  comparison where an object is consumed. Passing a `Ref` and reading
-  through one cost nothing. A count that would pass 2^32 stops the
-  program.
+  `Ref` is made or copied, a subtract where one is let go, and a
+  comparison where an object is consumed. Reading through a `Ref` costs
+  nothing, and neither does its last use. A `Ref` handed to a function
+  while the caller keeps its own need not be counted either, since the
+  caller's lasts the whole call *(proposed, an optimisation)*. A count
+  that would pass 2^32 stops the program.
 - **Nothing is read after it is freed**, so the heap is Rust's allocator
   and a frame is a Rust frame. Sketch 12's shadow stack, and its memory
   that was never handed back, are gone.
@@ -521,9 +532,10 @@ one that gives away something it captured, such as `continue`, is an
 program's constant data, which is never consumed. A `String` made from
 one is allocated, and that is written: `to_string("#ff0000")`.
 
-**Tail calls** *(proposed)*. A call in tail position reuses its frame,
-unless a local of that frame is still referred to at the call. Then it is
-an ordinary call, and the local lives until it returns.
+**Tail calls** *(proposed)*. A call in tail position reuses its frame:
+everything the function no longer uses was let go before the call. The
+exception is a local that is referred to, which lives to the end of its
+name. While one is alive the call is an ordinary call.
 
 ## Left out on purpose
 
@@ -543,10 +555,10 @@ an ordinary call, and the local lives until it returns.
   it will never use again is stopped when the object goes. Letting a
   `Ref` go after its last use, and arenas for what may go, are meant to
   make that rare. It has not been tried on a program of any size.
-- **Counts that are cheap enough.** A `Ref` that is stored costs an add
-  and a subtract on its object, and a structure full of them is taken
-  down one `Ref` at a time. Passing and reading cost nothing. None of it
-  is measured.
+- **Counts that are cheap enough.** A `Ref` that is used twice costs an
+  add and a subtract on its object, and nothing in the program says so.
+  A structure full of them is taken down one `Ref` at a time. A last use
+  and a read cost nothing. None of it is measured.
 - **`rustc` making the emitted code fast.** The spike measured handlers,
   not programs. Nothing of any size has been compiled.
 - **`async` for every function that can be suspended.** Effectful
@@ -561,11 +573,13 @@ an ordinary call, and the local lives until it returns.
 Whatever a section's head does not list as decided is this sketch's own.
 The parts most worth a second look:
 
-1. **`x:clone()` as the one explicit duplicate** (section 2): the deep
-   copy of an owner as well as one more count for a `Ref`. Sketch 12's
-   `copy` is gone.
-2. **When a `Ref` is let go** (section 2): after its last use, where an
-   owner is dropped at the end of its name.
+1. **`x:clone()` in place of sketch 12's `copy`** (section 2): the one
+   explicit duplicate, of what is not `Copy`.
+2. **When a value is let go** (section 2): after its last use, but for a
+   local that is referred to, which lives to the end of its name. The
+   compiler could let that one go sooner where it can see that no `Ref`
+   to it is left: after a call with the empty row whose result holds no
+   `Ref`, none that was handed to it is.
 3. **`Ref(Box(U))` is the type `Ref(U)`**, and a `Ref` is made only of a
    place or another `Ref`, never of an owner with no name (section 2).
 4. **Updates that use what they replace** (section 2): the field taken in
