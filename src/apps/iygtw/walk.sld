@@ -2,7 +2,14 @@
 ;; drive: distance, velocity and all six joint readings come from Rapier.
 (define-library (apps iygtw walk)
   (export Route lantern-row orchard-rise lower-fields mill-bridge foxglove-farm high-meadow
-          walking-ground course course-height course-x reset-walk! step-walk! fallen?
+          walking-ground
+          course
+          course-height
+          course-x
+          reset-walk!
+          reset-walk-at-speed!
+          step-walk!
+          fallen?
           joint-error walk-reward next-phase policy-size initial-policy read-policy trained-policy)
   (import
    (snail core base)
@@ -48,13 +55,16 @@
     ;; ---- Reference tracking ----
 
     (define (reset-walk! (ground (Array F64)) (clip Stride) (phase F64)) (→ Unit)
+      (reset-walk-at-speed! ground clip phase (/ (● clip length) (● clip duration))))
+    (define (reset-walk-at-speed! (ground (Array F64)) (clip Stride) (phase F64) (speed F64))
+      (→ Unit)
       (let* ((pose (reference-pose clip phase))
              (dt (/ (● clip duration) (i64->f64 (● clip frames))))
              (next (reference-pose clip (+ phase (/ dt (● clip duration)))))
              (rates
               (array-generate 8 (lambda (i) (/ (- (array-ref next i) (array-ref pose i)) dt)))))
         (start-biped! ground (course-x 0) 0.5 (+ (course-height ground 0.0) (array-ref pose 7))
-                      (/ (● clip length) (● clip duration)) pose rates)))
+                      speed pose rates)))
     (define (next-phase (clip Stride) (phase F64) (command F64)) (→ F64)
       (let ((p (+ phase (/ command (* 30.0 (● clip length)))))) (- p (floor p))))
     (define (clamp (x F64) (lo F64) (hi F64)) (→ F64) (max lo (min x hi)))

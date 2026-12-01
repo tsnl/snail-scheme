@@ -623,7 +623,29 @@ uv pip install --python build/atlas-venv/bin/python -r benches/iygtw/motion-brow
 make iygtw-motion-atlas ATLAS_PYTHON=build/atlas-venv/bin/python
 ```
 
-Open [the motion atlas](http://127.0.0.1:8796/). Set `MOTION_DATA` to use another data directory or `ATLAS_PORT` for another port. With the service running, `node tests/browser/iygtw-motion-atlas.mjs` exercises the local library in Chromium and saves desktop, impact and mobile playback views under `build/motion-browser/`.
+Select a library entry and press **Run policy** to compare the trained seven-link
+walker with that capture in Rapier. **Selected capture** reads the published
+MOT1 joint samples at the clip start or capture playhead, resamples them at
+30 Hz, and retains the measured forward travel of every frame. The dashed
+gold body is the capture retargeted to the biped. The solid cyan body is the
+simulation. The native skeleton and its source clock remain available under
+**View capture**. Runs stop on a fall, at the end of the selected span, after
+eight seconds, or when the hips turn more than 30° away from their initial
+heading. Missing sites and gaps are reported. The walker cannot turn in 3D.
+Its contact floor and phase are estimated from the toes and ankles.
+
+**Network + planner** and **Network alone** use the same frozen weights.
+Select **AMASS walking references** in the source list to also enable
+**Repeat benchmark stride**. That mode reads the exact training-cycle digest
+from the selected MOT1 record and runs the repeated WLK1 stride with its
+original clock. The timeline scrubs the recorded result of the new run,
+including its termination tick. The server keeps up to eight runs in memory.
+The default checkpoint is `research-only/amass/closed-loop-long-flow-1941/flow-4.bin`
+under the dataset directory. The server accepts `--checkpoint`, `--policy-program`
+and `--node` for other installations. It still serves the library when no
+checkpoint is installed.
+
+Open [the motion atlas](http://127.0.0.1:8796/). Set `MOTION_DATA` to use another data directory or `ATLAS_PORT` for another port. With the service running, `node tests/browser/iygtw-motion-atlas.mjs` exercises the local library in Chromium and saves desktop, impact and mobile playback views under `build/motion-browser/`. From a second computer with SSH access to the training PC, forward the loopback service with `ssh -N -L 8796:127.0.0.1:8796 USER@TRAINING-PC`, then open the same address. `tests/browser/iygtw-atlas-policy.mjs` exercises both controller modes on real MOT1 selections and verifies the held-out fall.
 
 
 ## Shared motion files

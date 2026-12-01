@@ -75,6 +75,7 @@ ATLAS_PYTHON ?= python3
 ATLAS_PORT ?= 8796
 
 iygtw-motion-atlas:
+	./snail-scheme build --target node benches/iygtw/closed-loop-walk.scm
 	./snail-scheme build --target browser src/apps/iygtw/motion-browser/main.scm
 	OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1 $(ATLAS_PYTHON) -B benches/iygtw/motion-browser/serve.py --dataset "$(MOTION_DATA)" --port "$(ATLAS_PORT)" --static build/src/apps/iygtw/motion-browser/main
 

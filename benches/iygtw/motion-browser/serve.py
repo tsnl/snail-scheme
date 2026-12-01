@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 import catalog
 import motion
+import policy
 import shutil
 
 def info(key, row, name):
@@ -107,11 +108,21 @@ class Server(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if self.path!='/api/search': return self.send_error(404)
+        if self.path not in ('/api/search','/api/policy'): return self.send_error(404)
         try:
             n = int(self.headers.get('Content-Length',0))
             if not 0<n<16384: raise ValueError('Invalid query size')
             args = json.loads(self.rfile.read(n))
+            if self.path=='/api/policy':
+                try:
+                    if not isinstance(args,list) or len(args)!=4:
+                        raise ValueError('Expected clip, controller, reference and start time.')
+                    uid,mode,ref,at = args
+                    token = self.server.policy.start(self.server.atlas.file(uid),mode,ref,at)
+                    answer = dict(state='running',token=token)
+                except (KeyError,ValueError,FileNotFoundError) as exc:
+                    answer = dict(state='error',message=str(exc))
+                return self.respond(200,json.dumps(answer).encode(),'application/json')
             if not isinstance(args,list) or len(args)!=6: raise ValueError('Expected filter fields')
             answer = catalog.search(self.server.atlas.db,args)
             self.respond(200,json.dumps(answer).encode(),'application/json')
@@ -130,7 +141,16 @@ class Server(SimpleHTTPRequestHandler):
         try:
             atlas = self.server.atlas
             if path=='/api/facets': result = atlas.options
-            elif path.startswith('/api/detail/'): result = info(*atlas.row(path.split('/')[-1]))
+            elif path.startswith('/api/detail/'):
+                key,row,name = atlas.row(path.split('/')[-1])
+                result = dict(info(key,row,name),benchmark=key=='amass_walk',policy=self.server.policy.available)
+            elif path.startswith('/api/policy/'):
+                route = path.split('/')
+                result,pose = self.server.policy.result(route[3])
+                if route[4:]==['pose'] and pose is not None:
+                    return self.respond(200,pose,'application/octet-stream')
+                if route[4:]:
+                    return self.send_error(404)
             elif path.startswith('/api/motion/'):
                 uid = path.split('/')[-1]
                 with atlas.file(uid).open('rb') as stream:
@@ -161,11 +181,16 @@ def main():
     parser.add_argument('--store',type=Path,help='Normalized clips (default: DATASET/normalized-v1)')
     parser.add_argument('--static',type=Path,required=True)
     parser.add_argument('--port',type=int,default=8796)
+    parser.add_argument('--policy-program',type=Path,default=Path('build/benches/iygtw/closed-loop-walk/main.mjs'))
+    parser.add_argument('--checkpoint',type=Path,help='Trained Snail motor flow (default: AMASS seed 1941, stage 4)')
+    parser.add_argument('--node',default='node')
     args = parser.parse_args()
     if not (args.static/'index.html').is_file():
         parser.error('Supply the built browser directory')
     server = ThreadingHTTPServer(('127.0.0.1',args.port),Server)
     server.static = args.static.absolute()
+    checkpoint = args.checkpoint or args.dataset/'research-only/amass/closed-loop-long-flow-1941/flow-4.bin'
+    server.policy = policy.PolicyRuns(args.dataset,args.policy_program.resolve(),checkpoint.resolve(),args.node)
     server.atlas = Atlas(args.store or args.dataset.resolve()/'normalized-v1')
     threading.Thread(target=server.atlas.watch,daemon=True).start()
     print(f'Listening on http://127.0.0.1:{args.port}/',flush=True)

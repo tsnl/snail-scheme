@@ -13,11 +13,37 @@ import numpy as np
 import catalog
 import motion
 import poses
+import policy
 import rotations
 from serve import Atlas
 
 
 class MotionTests(unittest.TestCase):
+    def test_policy_target_keeps_native_times_and_stops_at_gaps(self):
+        names = list(policy.SITES)
+        meta = dict(sites={name:i for i,name in enumerate(names)},fps=60)
+        f = np.zeros(36,dtype=motion.frame_type(len(names),False,0,False))
+        f['time'] = 2+np.arange(36)/60
+        f['span'][20:] = 1
+        for i in range(36):
+            f['xyz'][i] = np.array([(0,.9,0),(0,1.3,0),(-.1,.85,0),(-.1,.45,.03),
+                                    (-.1,.06,0),(-.1,0,.12),(.1,.85,0),(.1,.45,0),
+                                    (.1,.06,0),(.1,0,.12)]) + [0,0,i*i/3600]
+        clip = motion.Motion(meta,f)
+        points,source,reason = policy.excerpt(clip,.1)
+        self.assertAlmostEqual(source,2.1)
+        self.assertIn('gap',reason)
+        blob,ticks,turned = policy.planar_target(points)
+        self.assertFalse(turned)
+        self.assertEqual((blob[:4],ticks),(b'WPT1',6))
+        v = np.frombuffer(blob,dtype='<f4',offset=8).reshape(-1,14)
+        self.assertGreater(v[-1,0]-v[-2,0],v[1,0]-v[0,0])
+        points[3:,[2,6]] = points[3:,[6,2]]
+        self.assertEqual(policy.planar_target(points)[1:],(2,True))
+        f['xyz'][6,1,:] = np.nan
+        with self.assertRaisesRegex(ValueError,'missing sites'):
+            policy.excerpt(clip,.1)
+
     def test_body_fits_in_completed_extra_archives(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
