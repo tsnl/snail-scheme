@@ -1,6 +1,6 @@
 ;; Siegework: the page's scene, from its game, view and HUD.
 (import
- (snail core base)
+ (except (snail core base) Resume)
  (only (snail shell dom page) Page-Dom)
  (only (snail shell files page) Page-File-Picker)
  (only (snail shell fetch page) Page-Fetch)

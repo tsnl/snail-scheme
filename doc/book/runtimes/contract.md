@@ -52,7 +52,7 @@ which may be called repeatedly, may capture mutable state, and may allocate
 local mutable storage. A task keeps the capabilities it closed over across
 its waits, and a newly dispatched task has those its closure captured.
 
-Waits are suspensions to the task library's prompt: the scheduler retains
+A wait transfers to the current scheduler step. The scheduler retains
 a one-shot resumption and later makes it ready, when a timer passes or the
 host wakes its ticket. Like every suspension they compile to ordinary calls
 and saved frames, with a one-shot, first-class `resume` (see

@@ -41,7 +41,7 @@
                              (generate Generate)
                              (target (Option (List String)))
                              (known (List Linked-File)))
-      (→ Checked) (! IO Suspend)
+      (→ Checked) (! IO Suspend Compiler-Stop)
       (let ((expanded (expand-program fs directories generate target known source)))
         (new Checked (expanded expanded) (typed (check-program (● expanded program))))))
 
@@ -58,10 +58,10 @@
                          (generate Generate)
                          (target (Option (List String)))
                          (known (List Linked-File)))
-      (→ Whole-Program) (! IO Suspend)
+      (→ Whole-Program) (! IO Suspend Compiler-Stop)
       (checked->wat (source->checked fs directories source generate target known)))
 
-    (define (checked->wat (checked Checked)) (→ Whole-Program) (! Suspend)
+    (define (checked->wat (checked Checked)) (→ Whole-Program) (! Suspend Compiler-Stop)
       (let ((expanded (● checked expanded)))
         (new Whole-Program
           (text (wat->string (emit-module (prepare-program (● checked typed)))))

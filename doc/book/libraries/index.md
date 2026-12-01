@@ -53,7 +53,7 @@ Three conventions run through the shell:
 | --- | --- |
 | [`(snail core forms)`](core.md#snail-core-forms) | The core forms and builtin types, served by the compiler |
 | [`(snail core primitive)`](core.md#snail-core-primitive) | The operations the backend implements, with their types |
-| [`(snail core base)`](core.md#snail-core-base) | The prelude: forms, numbers, `Option`, `Result`, lists, arrays, strings, prompts |
+| [`(snail core base)`](core.md#snail-core-base) | The prelude: forms, numbers, `Option`, `Result`, lists, arrays, strings, one-shot continuations |
 | [`(snail core task)`](core.md#snail-core-task) | Cooperative tasks, their scheduler and waits |
 | [`(snail runtime channel)`](../runtimes/tasks.md#channels-and-streams) | Typed senders, readable streams and iterator producers |
 | [`(snail core io)`](core.md#snail-core-io) | Ports, files and directories, the clock, arguments and environment |

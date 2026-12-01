@@ -14,12 +14,12 @@
 (match value
   ((Some x) (display x))
   (_ (unit)))
-(with-prompt stopping
-             (lambda ()
-               (display "a
+(call/cc
+ (lambda (stop)
+   (display "a
 b")
-               (display #\())
-             (lambda (value resume) (unit)))
+   (display #\()
+   (resume stop 4)))
 (foo bar
      baz
      qux)

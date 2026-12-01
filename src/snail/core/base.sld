@@ -27,7 +27,7 @@
    extern
    expose
    U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn
-   Prompt make-prompt with-prompt suspend
+   Resume call/cc resume
    u8->i32 i32->u8
    let* cond case when unless and or result-let* result-for-each
    not unit panic ignore ok-or-panic
@@ -518,12 +518,7 @@
        (second B))
       (deriving Eq))
 
-    ;; The type with no values. A prompt that resumes with Never is never
-    ;; resumed, so suspending to it never returns, and `absurd` lets the
-    ;; code after such a suspension have any type: a match on a value of a
-    ;; type with no cases needs no clauses.
-    (enum Never)
-
+    ;; A Never value has no constructor and eliminates to any result type.
     (define (absurd (never Never)) (→ A) (∀ (A))
       (match never))
 

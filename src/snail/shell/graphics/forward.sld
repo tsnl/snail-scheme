@@ -982,7 +982,7 @@
        (neighbors (Int-Table (List I64)))
        (volume F64)
        (folds (List F64))))
-    (define (point (v (List F64))) (→ V3) (! Suspend)
+    (define (point (v (List F64))) (→ V3) (! Invalid-Gltf)
       (unless (and (= (length v) 3) (every? (lambda (x) (<= (abs x) 3.4028234663852886e38)) v))
         (unreadable "invalid transparent vertex position"))
       (v3 (list-ref v 0) (list-ref v 1) (list-ref v 2)))
@@ -1018,7 +1018,7 @@
                             (int-table-set seen face #t) (+ count 1))))))))
 
     ;; The signed fold of the two faces measured along their shared edge.
-    (define (edge-fold (a V3) (b V3) (third V3) (opposite V3)) (→ F64) (! Suspend)
+    (define (edge-fold (a V3) (b V3) (third V3) (opposite V3)) (→ F64) (! Invalid-Gltf)
       (let* ((edge (v- b a)) (other (v- opposite a))
              (n1 (cross edge (v- third a))) (n2 (cross other edge))
              (scale (sqrt (* (dot n1 n1) (dot n2 n2)))))
@@ -1026,7 +1026,7 @@
         (/ (* (dot n1 other) (sqrt (dot edge edge))) scale)))
 
     (define (shell-edge (p (Array V3)) (shell Shell) (face I64) (u I64) (v I64) (third V3))
-      (→ Shell) (! Suspend)
+      (→ Shell) (! Invalid-Gltf)
       (let* ((key (string-append (repr (min u v)) "/" (repr (max u v)))) (edges (● shell edges)))
         (match (table-ref edges key)
           ((None) (Shell-edges-set shell (table-set edges key (new Edge (a u) (b v) (face face)
@@ -1043,7 +1043,7 @@
                   (volume (● shell volume)) (folds (Cons fold (● shell folds)))))))))
 
     (define (shell-face (p (Array V3)) (ix (Array I64)) (origin V3) (shell Shell) (face I64))
-      (→ Shell) (! Suspend)
+      (→ Shell) (! Invalid-Gltf)
       (let* ((at (* 3 face)) (u (array-ref ix at)) (v (array-ref ix (+ at 1)))
              (w (array-ref ix (+ at 2)))
              (a (array-ref p u))
@@ -1062,7 +1062,7 @@
       (match (attempt-reading
               (lambda () (validate-shell (list->array (map point vertices)) indices)))
         ((Ok _) #t) ((Err _) #f)))
-    (define (validate-shell (p (Array V3)) (indices (List I64))) (→ Unit) (! Suspend)
+    (define (validate-shell (p (Array V3)) (indices (List I64))) (→ Unit) (! Invalid-Gltf)
       (unless (and (> (length indices) 0) (= (remainder (length indices) 3) 0)
                    (every? (lambda (i) (and (>= i 0) (< i (array-length p)))) indices))
         (unreadable "invalid transparent triangle indices"))
@@ -1100,7 +1100,7 @@
                          (every? (lambda (v) (>= (dot inward (v- v a)) (negate eps))) points)))
                      border))))
 
-    (define (validate-primitive (bytes Bytes) (prim Primitive)) (→ Unit) (! Suspend)
+    (define (validate-primitive (bytes Bytes) (prim Primitive)) (→ Unit) (! Invalid-Gltf)
       (let* ((pos (● prim positions))
              (points (array-generate (● pos count)
                                      (lambda (i) (point (position-at bytes 0 pos i)))))
@@ -1115,7 +1115,7 @@
                               (iota (● a count)))))))
         (validate-shell points indices)))
     (define (check-transparent-meshes (g Gltf) (buffers (List Bytes)) (materials (List Material)))
-      (→ Unit) (! Suspend)
+      (→ Unit) (! Invalid-Gltf)
       (when debug-build?
         (let ((blends (filter (lambda (p)
                                 (let ((m (● p primitive material)))
@@ -1234,25 +1234,28 @@
 
     (define material-shape (→ (Shape Surface-Material)) (shape))
 
-    (define (read-model-file (read (Fn (List String) → (List Bytes) ! IO Suspend)) (path String))
+    (define (read-model-file (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
+                             (path String))
       (→ Gltf)
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (read-gltf (list-ref (read (list path)) 0) (directory-of path)))
-    (define (scene-files (read (Fn (List String) → (List Bytes) ! IO Suspend))
+    (define (scene-files (read (Fn (List String) → (List Bytes) ! E))
                          (paths (List String)))
-      (→ (List (Pair String Bytes))) (! IO Suspend)
+      (→ (List (Pair String Bytes))) (! E) (∀ (E))
       (zip paths (read paths)))
-    (define (model-files (g Gltf) (read (Fn (List String) → (List Bytes) ! IO Suspend)))
-      (→ (List (Pair String Bytes))) (! IO Suspend)
+    (define (model-files (g Gltf) (read (Fn (List String) → (List Bytes) ! E)))
+      (→ (List (Pair String Bytes))) (! E) (∀ (E))
       (scene-files read (file-paths g)))
-    (define (model-buffer-files (g Gltf) (read (Fn (List String) → (List Bytes) ! IO Suspend)))
-      (→ (List (Pair String Bytes))) (! IO Suspend)
+    (define (model-buffer-files (g Gltf) (read (Fn (List String) → (List Bytes) ! E)))
+      (→ (List (Pair String Bytes))) (! E) (∀ (E))
       (scene-files read (source-paths (map (lambda (b) (● b source)) (● g buffers)))))
-    (define (model-buffers (g Gltf) (files (List (Pair String Bytes)))) (→ (List Bytes)) (! Suspend)
+    (define (model-buffers (g Gltf) (files (List (Pair String Bytes))))
+      (→ (List Bytes))
+      (! Invalid-Gltf)
       (map (lambda (b) (buffer-bytes b files)) (● g buffers)))
     ;; The bytes of each of a glTF's images.
     (define (gltf-images (g Gltf) (files (List (Pair String Bytes))) (buffers (List Bytes)))
-      (→ (List Bytes)) (! Suspend)
+      (→ (List Bytes)) (! Invalid-Gltf)
       (map (lambda (im) (source-bytes im files buffers)) (● g images)))
     ;; One frame, which changes nothing, for each material.
     (define (default-frames (materials (List Material))) (→ (List (List Material-Frame)))
@@ -1263,7 +1266,7 @@
                           (materials (List Material))
                           (images (List Bytes))
                           (frames (List (List Material-Frame))))
-      (→ Palette) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ Palette) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (unless (and (= (length frames) (length materials))
                    (every? (lambda (t) (not (null? t))) frames))
         (panic "a palette needs at least one frame for each material"))
@@ -1280,7 +1283,7 @@
                           (buffers (List Bytes))
                           (palette Palette)
                           (skin (Option Skin-Layout)))
-      (→ Model) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ Model) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (when (null? (● gltf placed)) (unreadable "the scene has no triangles"))
       (let* ((counts (placed-counts gltf))
              (geometry (unpack-geometry gpu kernels gltf counts buffers))
@@ -1381,7 +1384,7 @@
                   sources))
 
     ;; A scene with something to draw, at least a unit across.
-    (define (drawable (gltf Gltf)) (→ Gltf) (! Suspend)
+    (define (drawable (gltf Gltf)) (→ Gltf) (! Invalid-Gltf)
       (if (null? (● gltf placed))
           (unreadable "the scene has no triangles")
           (at-least-a-unit gltf)))
@@ -1631,10 +1634,14 @@
     ;; bound to missing maps. The material controls which inputs it uses.
     (define (scene-maps (gpu G) (images (List Bytes)))
       (→ (Array Map-Image))
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (∀ (G))
       (⊨ (Gpu G))
-      (let* ((decoded (decode-maps gpu images (Nil))) (blit (make-compositor gpu (Rgba8-Unorm)))
+      (upload-maps gpu (decode-maps gpu images (Nil))))
+
+    (define (upload-maps (gpu G) (decoded (List Image))) (→ (Array Map-Image)) (! IO Suspend)
+      (∀ (G)) (⊨ (Gpu G))
+      (let* ((blit (make-compositor gpu (Rgba8-Unorm)))
              (maps (map (lambda (im) (upload-map gpu blit im)) decoded))
              (white (make-plane gpu
                                 "material/white"
@@ -1647,7 +1654,7 @@
         (list->array
          (append maps (list (new Map-Image (texture (● white texture)) (view (● white view))))))))
     (define (decode-maps (gpu G) (bytes (List Bytes)) (ready (List Image)))
-      (→ (List Image)) (! IO Suspend)
+      (→ (List Image)) (! IO Suspend Invalid-Gltf)
       (∀ (G))
       (⊨ (Gpu G))
       (match bytes ((Nil) (reverse ready))
@@ -1692,7 +1699,7 @@
                                     (base-mip level) (mips 1) (base-layer 0) (layers 1))))
     ;; An image table of no images: its one map is the white texel.
     (define (blank-images (gpu G)) (→ Scene-Images) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
-      (new Scene-Images (maps (scene-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
+      (new Scene-Images (maps (upload-maps gpu (Nil))) (sampler (repeating-sampler gpu))))
     (define (repeating-sampler (gpu G)) (→ Gpu-Sampler) (! IO) (∀ (G)) (⊨ (Gpu G))
       (create-sampler gpu (new Sampler-Descriptor
                             (label "scene/repeat")

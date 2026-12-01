@@ -52,7 +52,7 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   by label with `new`. Prefer a macro over a core form where `syntax-rules`
   can say it.
 - Ordinary records and arrays are immutable in a program by default. Return
-  updated values. Only the runtime owns mutable port, channel, iterator-cursor
+  updated values. Only the runtime owns mutable port, channel, generator-cursor
   and scheduler state behind opaque handles. During the prototype migration,
   an entry that still requires shared mutation declares `(legacy-mutation)`.
   The compiler checks the entry's definitions and the specializations it
@@ -77,16 +77,16 @@ Keep each pass's inputs, outputs, and decisions visible in its module.
   through callbacks. Use `(! IO Suspend)` for a potentially waiting host
   operation and an empty row for a pure operation. An `effect` declares a
   nominal family independently of records and type classes. `handle`
-  discharges its label. A `ctl` clause receives a deep one-shot resumption.
-  User-declared operations lower to private prompts and typed request and
-  answer variants. Preparation still analyzes suspension to decide which
-  specialized frames to save.
+  discharges its label. Clauses return the result of their operation.
+  Only `call/cc` captures a continuation. Applying a one-shot `Resume`
+  abandons its invoker and restores the saved computation and bindings.
+  Preparation analyzes specialized calls to decide which frames to save.
 - A capability grants access to a particular service. A program asks for one
   through the parameters of `main`. A closure can capture an output port,
   and its function type still records the effects of writing to that port.
   Port operations return a `Result`; chain them with `result-let*`.
 - Use runtime senders and streams to pass values between tasks. A channel
-  buffers messages, and an immutable iterator can also produce a stream.
+  buffers messages, and a single-pass generator can yield on demand.
   The runtime owns queue and cursor identity. See [tasks](doc/book/runtimes/tasks.md)
   and [effects](doc/book/snail-scheme/suspension.md#declared-effects).
 - Parse, don't validate: turn syntax and external data into structured values

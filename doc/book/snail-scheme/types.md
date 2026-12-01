@@ -125,8 +125,9 @@ and exports remain declarations, and a program starts by calling its root
   capability and reaches nothing of the host's. It may read and write
   mutable objects it can name, so a value computed from one depends on
   when it is first read.
-  An initializer that [suspends](suspension.md) keeps nothing, and runs
-  again on the next read.
+  A [suspended initializer](suspension.md) keeps its final cache write in
+  the continuation. Reading the same value before initialization completes
+  traps. An abandoned initializer stays unfinished.
 - **Order.** Values are read in the order expressions reach them, whatever
   their order in the source, and one that nothing reads never runs. An
   initializer that reads its own value, directly or through another, panics
@@ -344,9 +345,8 @@ multiple times. Its effect row applies on every invocation.
   (function (function value)))
 ```
 
-A `with-prompt`'s `resume` is an `Fn` too, which may be stored like any
-other; the frames it holds run at most once
-([resuming once](suspension.md#resuming-once)).
+An opaque `(Resume A)` accepts an `A` through the primitive `resume`.
+All aliases share a single invocation. [Resuming once](suspension.md#resuming-once)
 
 ## Foreign functions
 

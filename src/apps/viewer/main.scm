@@ -296,7 +296,7 @@
                 (out Standard-Output)
                 (view (Option View))
                 (files (List Chosen)))
-  (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting))) (! IO Suspend)
+  (→ (Pair (Option (api:Handle api:Mesh-Resource)) (Option Lighting))) (! IO Suspend Invalid-Gltf)
   (let ((model (outermost (ending files (list ".glb" ".gltf"))))
         (light (outermost (ending files (list ".hdr")))))
     (when (and (none? model) (or (none? light) (none? view)))
@@ -308,7 +308,7 @@
                           (lambda (path)
                             (loaded-scene r (fresh view "scene") out (lambda ((paths (List String)))
                                                                        (→ (List Bytes))
-                                                                       (! IO Suspend)
+                                                                       (! IO Suspend Invalid-Gltf)
                                                                        (read fetch
                                                                              files
                                                                              path
@@ -318,14 +318,16 @@
 
 ;; The bytes of the paths that the file at `top` names, fetched together.
 (define (read (fetch Page-Fetch) (files (List Chosen)) (top String) (paths (List String)))
-  (→ (List Bytes)) (! IO Suspend)
+  (→ (List Bytes)) (! IO Suspend Invalid-Gltf)
   (fetched fetch (map (lambda (path) (address-of files top path)) paths)))
 
 ;; Where a path that the file at `top` names is fetched from: a file
 ;; chosen, at its address; or, when `top` is a link, the path itself,
 ;; since a scene at an address names its files relative to it. A scene
 ;; among the user's files reads nothing they did not choose.
-(define (address-of (files (List Chosen)) (top String) (path String)) (→ String) (! Suspend)
+(define (address-of (files (List Chosen)) (top String) (path String))
+  (→ String)
+  (! Suspend Invalid-Gltf)
   (match (find (lambda (file) (= (● file path) path)) files)
     ((Some file) (● file address))
     ((None)
@@ -335,7 +337,9 @@
          (unreadable (string-append path " is not among the files chosen"))))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes)) (! IO Suspend)
+(define (fetched (fetch Page-Fetch) (addresses (List String)))
+  (→ (List Bytes))
+  (! IO Suspend Invalid-Gltf)
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)
@@ -348,16 +352,16 @@
     ((None) #t)))
 
 ;; `f` of what an option holds.
-(define (within (option (Option A)) (f (Fn A → B ! IO Suspend)))
+(define (within (option (Option A)) (f (Fn A → B ! E)))
   (→ (Option B))
-  (! IO Suspend)
-  (∀ (A B))
+  (! E)
+  (∀ (A B E))
   (match option
     ((Some value) (Some (f value)))
     ((None) (None))))
 
 ;; An HDR file read, which a file that is not one refuses.
-(define (radiance (name String) (bytes Bytes)) (→ Hdr) (! Suspend)
+(define (radiance (name String) (bytes Bytes)) (→ Hdr) (! Suspend Invalid-Gltf)
   (match (read-hdr bytes)
     ((Ok hdr) hdr)
     ((Err why) (unreadable (string-append name ": " why)))))
@@ -397,8 +401,9 @@
 
 ;; A scene, and a line saying how large it is.
 (define (loaded-scene (r (api:Renderer Host-Gpu)) (name String) (out Standard-Output)
-                      (read (Fn (List String) → (List Bytes) ! IO Suspend)) (path String))
-  (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
+                      (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
+                      (path String))
+  (→ (api:Handle api:Mesh-Resource)) (! IO Suspend Invalid-Gltf)
   (let* ((h (api:create-scene-mesh! r name read (Model-Node path)))
          (n (api:mesh-counts h))
          (bounds (api:mesh-bounds h)))

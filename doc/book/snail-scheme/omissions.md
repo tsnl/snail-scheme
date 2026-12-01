@@ -20,9 +20,9 @@ because they would cost more than they give the programs `snail-scheme` runs tod
   The language omits `FnOnce`, `Rc`, `WeakRc`, `Drop`, `Copy` and
   finalizers. A resource has an explicit close operation. A second call of
   `resume` panics at run time. [One-shot suspension (#767)](https://github.com/tsnl/snail-scheme/issues/767)
-- **Multi-shot effect handlers.** A control operation receives a one-shot,
-  delimited resumption. Effect operations in this prototype have monomorphic
-  signatures. [Declared effects](suspension.md#declared-effects)
+- **Multi-shot continuations.** Each token is one-shot. Ordinary effect
+  clauses receive the operation arguments and return the operation result.
+  [Declared effects](suspension.md#declared-effects)
 - **Incremental compiler state.** Every build expands, checks and emits its
   complete dependency closure. There is no retained compiler Session,
   interface hashing or checked-code/Wasm reuse.
@@ -46,7 +46,7 @@ because they would cost more than they give the programs `snail-scheme` runs tod
 - Wire TypeIds are 32 bits, and a value on the wire is written as its
   case's TypeId, then its fields. A value in memory carries no TypeId.
 
-`snail-scheme` deliberately omits R7RS compatibility, `call/cc`, `dynamic-wind`,
+`snail-scheme` deliberately omits R7RS compatibility, `dynamic-wind`,
 a dynamic numeric tower, source borrows, callable classes, `dyn`, `impl`,
 `FnMut` and inline records. These are design decisions, not compatibility
 bugs waiting for implementation. A top level has no statements: a

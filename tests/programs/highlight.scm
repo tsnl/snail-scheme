@@ -77,7 +77,7 @@
                 (_ (show-reading out
                                  "(record Point ((x F64)) (deriving Show)) (match p ((Point x) x) (_ 0))"))
                 (_ (show-reading out
-                                 "(define asking (make-prompt)) (with-prompt asking body (lambda (value resume) (resume 1)))"))
+                                 "(call/cc (lambda (again) (resume again 1)))"))
                 ;; Block comments nest.
                 (_ (show-reading out "#| outer #| inner |# still outer |#x"))
                 ;; Escapes stay inside their string; `#\` takes the character after it,

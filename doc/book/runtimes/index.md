@@ -27,8 +27,7 @@ to native Node resources, with cancellation and shutdown owned by the runtime, a
 
 Every call into Wasm runs until it returns: no import suspends a Wasm
 stack. A task waits by returning. Its suspension unwinds through
-each frame to the task's `with-prompt`, whose handler hands the rest of the
-task back to the scheduler, and the host's call returns. The host then runs its own
+each live frame to the task boundary. The wait hands its token back to the scheduler, and the host's call returns. The host then runs its own
 event loop, and calls in again for the next turn
 ([driving the scheduler](scheduling.md)). A host operation that completes
 later starts on one call and finishes on another, under a ticket its

@@ -27,7 +27,7 @@
 
 (define (bytes) (→ (Array U8)) (serialize (tree)))
 
-(define (check-old-wire) (→ Unit)
+(define (check-old-wire) (→ Unit) (! Suspend)
   ;; The previous stateful writer produced these exact bytes for tree.
   (let ((old #u8(212 169
                      177

@@ -175,9 +175,14 @@
           (unless (and (= (setting args "scene" "") "")
                        (= (setting args "environment" "") ""))
             (panic "renderer recordings contain their own meshes and lighting"))
-          (call-with-input-file fs
-            replay
-            (lambda (in) (api:replay! r (buffered-reader in) (limit-of args)) (unit)))))))
+          (ok-or-panic
+           (call-with-input-file fs replay
+                                 (lambda (in)
+                                   (attempt-reading (lambda ()
+                                                      (api:replay! r
+                                                                   (buffered-reader in)
+                                                                   (limit-of args))
+                                                      (unit))))))))))
 
 (define (run-renderer (args Arguments)
                       (fs Fs)

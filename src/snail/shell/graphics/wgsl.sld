@@ -53,6 +53,7 @@
                  D-Float
                  D-Bool
                  syntax-loc
+                 Compiler-Stop
                  compile-error
                  compiling
                  Failed
@@ -109,12 +110,12 @@
 
     ;; The WGSL of a shader's forms, a declaration each.
 
-    (define (wgsl-text (forms (List Source-syntax))) (→ String) (! Suspend)
+    (define (wgsl-text (forms (List Source-syntax))) (→ String) (! Compiler-Stop)
       (string-join (map declaration forms) "\n"))
 
     ;; ---- Declarations ----
 
-    (define (declaration (form Source-syntax)) (→ String) (! Suspend)
+    (define (declaration (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Form (Cons (Ident "struct" _ _) (Cons name fields)) _)
          (string-concatenate
@@ -131,7 +132,7 @@
 
     ;; `name (params) -> result { body }`, after its attributes.
 
-    (define (function (items (List Source-syntax)) (loc Loc)) (→ String) (! Suspend)
+    (define (function (items (List Source-syntax)) (loc Loc)) (→ String) (! Compiler-Stop)
       (let ((split (attributes items)))
         (match (● split second)
           ((Cons name (Cons (Form params _) rest))
@@ -156,7 +157,7 @@
     ;; them.
 
     (define (attributes (items (List Source-syntax)))
-      (→ (Pair String (List Source-syntax))) (! Suspend)
+      (→ (Pair String (List Source-syntax))) (! Compiler-Stop)
       (match items
         ((Cons (Form (Cons (Ident name _ _) arguments) _) rest)
          (if (and (> (string-length name) 1) (string-prefix? "@" name))
@@ -165,14 +166,14 @@
              (Pair "" items)))
         (_ (Pair "" items))))
 
-    (define (attribute (name String) (arguments (List Source-syntax))) (→ String) (! Suspend)
+    (define (attribute (name String) (arguments (List Source-syntax))) (→ String) (! Compiler-Stop)
       (if (null? arguments)
           name
           (string-append name "(" (string-join (map expression arguments) ", ") ")")))
 
     ;; `attribute ... name type`, a field or parameter.
 
-    (define (binding (form Source-syntax)) (→ String) (! Suspend)
+    (define (binding (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Form items loc)
          (let ((split (attributes items)))
@@ -184,7 +185,7 @@
 
     ;; `attribute ... type`, a result.
 
-    (define (attributed (items (List Source-syntax)) (loc Loc)) (→ String) (! Suspend)
+    (define (attributed (items (List Source-syntax)) (loc Loc)) (→ String) (! Compiler-Stop)
       (let ((split (attributes items)))
         (match (● split second)
           ((Cons type (Nil)) (string-append (● split first) (type-text type)))
@@ -193,7 +194,7 @@
     ;; `var`, `let`, `const` or `override`, or `(var space ...)`, then
     ;; attributes, a name or `(name type)`, and an initial value.
 
-    (define (variable (form Source-syntax) (expected String)) (→ String) (! Suspend)
+    (define (variable (form Source-syntax) (expected String)) (→ String) (! Compiler-Stop)
       (match form
         ((Form (Cons head items) loc)
          (let ((keyword (variable-keyword head expected)) (split (attributes items)))
@@ -204,7 +205,7 @@
              (_ (compile-error loc "expected a name or (name type), then a value")))))
         (_ (compile-error (syntax-loc form) expected))))
 
-    (define (variable-keyword (head Source-syntax) (expected String)) (→ String) (! Suspend)
+    (define (variable-keyword (head Source-syntax) (expected String)) (→ String) (! Compiler-Stop)
       (match head
         ((Ident name _ loc)
          (if (member? name (list "var" "let" "const" "override"))
@@ -214,7 +215,7 @@
          (string-append "var<" (string-join (map identifier space) ", ") ">"))
         (_ (compile-error (syntax-loc head) expected))))
 
-    (define (typed (naming Source-syntax)) (→ String) (! Suspend)
+    (define (typed (naming Source-syntax)) (→ String) (! Compiler-Stop)
       (match naming
         ((Form (Cons name (Cons type (Nil))) _)
          (string-append (identifier name) ": " (type-text type)))
@@ -225,7 +226,7 @@
     ;; `{`, each statement on its own line one level in, and `}` at
     ;; `indent`.
 
-    (define (block (statements (List Source-syntax)) (indent String)) (→ String) (! Suspend)
+    (define (block (statements (List Source-syntax)) (indent String)) (→ String) (! Compiler-Stop)
       (let ((inner (string-append indent "  ")))
         (string-concatenate
          (concatenate (list (list "{\n")
@@ -234,7 +235,7 @@
                                  statements)
                             (list indent "}"))))))
 
-    (define (statement-text (form Source-syntax) (indent String)) (→ String) (! Suspend)
+    (define (statement-text (form Source-syntax) (indent String)) (→ String) (! Compiler-Stop)
       (match form
         ((Form (Cons (Ident "return" _ _) (Nil)) _) "return;")
         ((Form (Cons (Ident "return" _ _) (Cons value (Nil))) _)
@@ -263,7 +264,7 @@
     ;; A statement that can sit in a `for` header: a declaration, an
     ;; assignment or a call.
 
-    (define (simple (form Source-syntax)) (→ String) (! Suspend)
+    (define (simple (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Form (Cons (Ident name _ _) (Cons place (Cons value (Nil)))) _)
          (if (member? name (list "=" "+=" "-=" "*=" "/=" "%="))
@@ -271,7 +272,7 @@
              (simple-declaration form)))
         (_ (simple-declaration form))))
 
-    (define (simple-declaration (form Source-syntax)) (→ String) (! Suspend)
+    (define (simple-declaration (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Form (Cons (Ident name _ _) _) _)
          (if (member? name (list "var" "let" "const"))
@@ -282,7 +283,7 @@
     ;; `if c { … } else if c { … } else { … }`.
 
     (define (conditional (clauses (List Source-syntax)) (indent String) (loc Loc))
-      (→ String) (! Suspend)
+      (→ String) (! Compiler-Stop)
       (match clauses
         ((Nil) (compile-error loc "expected (if (test statement ...) ... [(else statement ...)])"))
         ((Cons (Form (Cons (Ident "else" _ _) body) _) (Nil)) (block body indent))
@@ -299,7 +300,7 @@
 
     ;; ---- Expressions ----
 
-    (define (expression (form Source-syntax)) (→ String) (! Suspend)
+    (define (expression (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Atom (D-Int value) _) (i64->string value))
         ((Atom (D-Float text) _) text)
@@ -325,7 +326,7 @@
          (call (type-text (Form template (syntax-loc form))) arguments))
         (_ (compile-error (syntax-loc form) "expected an expression"))))
 
-    (define (call (callee String) (arguments (List Source-syntax))) (→ String) (! Suspend)
+    (define (call (callee String) (arguments (List Source-syntax))) (→ String) (! Compiler-Stop)
       (string-append callee "(" (string-join (map expression arguments) ", ") ")"))
 
     (define (unary (name String)) (→ (Option String))
@@ -350,7 +351,7 @@
 
     ;; A name, or `(T argument ...)` for `T<argument, ...>`.
 
-    (define (type-text (form Source-syntax)) (→ String) (! Suspend)
+    (define (type-text (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Ident name _ _) name)
         ((Atom (D-Int value) _) (i64->string value))
@@ -358,7 +359,7 @@
          (string-append (identifier head) "<" (string-join (map type-text arguments) ", ") ">"))
         (_ (compile-error (syntax-loc form) "expected a type"))))
 
-    (define (identifier (form Source-syntax)) (→ String) (! Suspend)
+    (define (identifier (form Source-syntax)) (→ String) (! Compiler-Stop)
       (match form
         ((Ident name _ _) name)
         (_ (compile-error (syntax-loc form) "expected a name"))))

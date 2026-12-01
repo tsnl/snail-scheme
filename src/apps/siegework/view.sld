@@ -13,7 +13,7 @@
   (export
    view-game)
   (import
-   (snail core base)
+   (except (snail core base) Resume)
    (snail shell app)
    (apps siegework draw)
    (snail shell graphics gltf)

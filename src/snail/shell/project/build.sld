@@ -32,6 +32,7 @@
    Mode
    Debug
    Release
+   Build-Stop
    Failure
    Compile-Failure
    Build-Failure
@@ -54,6 +55,7 @@
    (snail core base)
    (snail core io)
    (only (snail shell compiler read)
+         Compiler-Stop
          Loc
          Syntax
          Form
@@ -126,7 +128,7 @@
 
     (define (workspace-directories (fs Fs) (root String) (standard String))
       (→ (List String))
-      (! IO Suspend)
+      (! IO Suspend Compiler-Stop)
       (if (declared? fs root)
           (let ((physical (physical-directory fs "" root (Nil) (file-loc (manifest root)))))
             (source-directories fs (base-chain fs physical (Nil))))
@@ -135,7 +137,7 @@
 
     (define (base-chain (fs Fs) (root String) (parents (List String)))
       (→ (List String))
-      (! IO Suspend)
+      (! IO Suspend Compiler-Stop)
       (let ((chain (Cons root parents)) (path (manifest root)))
         (when (member? root parents)
           (compile-error (file-loc path)
@@ -145,7 +147,9 @@
           ((Some base) (base-chain fs base chain))
           ((None) (reverse chain)))))
 
-    (define (read-base (fs Fs) (root String) (path String)) (→ (Option String)) (! IO Suspend)
+    (define (read-base (fs Fs) (root String) (path String))
+      (→ (Option String))
+      (! IO Suspend Compiler-Stop)
       (match (read-text-file fs path 1048576)
         ((Err (Not-Found))
          (match (source-directory fs root)
@@ -159,7 +163,7 @@
            (_ (compile-error (file-loc path) "expected one (workspace ...) declaration"))))))
 
     (define (workspace-base (fs Fs) (root String) (clauses (List Syntax)) (loc Loc))
-      (→ (Option String)) (! IO Suspend)
+      (→ (Option String)) (! IO Suspend Compiler-Stop)
       (match clauses
         ((Nil) (None))
         ((Cons (Form (Cons (Ident "extends" _ _) (Cons (Atom (D-String path) at) (Nil))) _) (Nil))
@@ -176,7 +180,7 @@
                                 (path String)
                                 (links (List String))
                                 (loc Loc))
-      (→ String) (! IO Suspend)
+      (→ String) (! IO Suspend Compiler-Stop)
       (fold-left (lambda (directory name)
                    (cond ((or (= name "") (= name ".")) directory)
                          ((= name "..") (directory-of directory))
@@ -189,7 +193,7 @@
                             (name String)
                             (links (List String))
                             (loc Loc))
-      (→ String) (! IO Suspend)
+      (→ String) (! IO Suspend Compiler-Stop)
       (let ((path (string-append directory "/" name)))
         (match (file-status fs path)
           ((Err error) (compile-error loc (string-append path ": " (file-error-message error))))
@@ -207,7 +211,9 @@
 
     ;; ---- The shared src/ tree ----
 
-    (define (source-directory (fs Fs) (root String)) (→ (Option String)) (! IO Suspend)
+    (define (source-directory (fs Fs) (root String))
+      (→ (Option String))
+      (! IO Suspend Compiler-Stop)
       (let ((src (string-append root "/src")))
         (match (followed-status fs src)
           ((Err (Not-Found)) (None))
@@ -216,7 +222,9 @@
                          ((Directory) (Some src))
                          (_ (compile-error (file-loc src) "expected a source directory")))))))
 
-    (define (source-directories (fs Fs) (roots (List String))) (→ (List String)) (! IO Suspend)
+    (define (source-directories (fs Fs) (roots (List String)))
+      (→ (List String))
+      (! IO Suspend Compiler-Stop)
       (reverse (fold-left (lambda (seen root)
                             (match (source-directory fs root)
                               ((None) seen)
@@ -228,14 +236,16 @@
 
     ;; Descend only where both roots contribute. A link occupies one
     ;; entry, so following a link can never hide another workspace's files.
-    (define (check-shared-directory (fs Fs) (left String) (right String)) (→ Unit) (! IO Suspend)
+    (define (check-shared-directory (fs Fs) (left String) (right String))
+      (→ Unit)
+      (! IO Suspend Compiler-Stop)
       (match (list-directory fs left)
         ((Err error) (compile-error (file-loc left) (file-error-message error)))
         ((Ok names)
          (for-each (lambda (name) (check-entry fs (string-append left "/" name)
                                                (string-append right "/" name))) names))))
 
-    (define (check-entry (fs Fs) (left String) (right String)) (→ Unit) (! IO Suspend)
+    (define (check-entry (fs Fs) (left String) (right String)) (→ Unit) (! IO Suspend Compiler-Stop)
       (match (file-status fs right)
         ((Err (Not-Found)) (unit))
         ((Err error) (compile-error (file-loc right) (file-error-message error)))
@@ -699,25 +709,26 @@
         ((Compile-Failure diagnostics) (diagnostics->string diagnostics))
         ((Build-Failure message) message)))
 
-    ;; A build stops at the first failure it meets, and nothing after the
-    ;; failure runs: nothing resumes a suspension to the build's prompt, so
-    ;; stopping saves no frames. `attempt` turns the work into a Result.
-    (define failing (→ (Prompt Failure Never)) (make-prompt))
+    (effect Build-Stop ((build-stop (Fn Failure → Never))))
 
-    (define (stop-build (failure Failure)) (→ A) (! Suspend) (∀ (A))
-      (absurd (suspend failing failure)))
+    (define (stop-build (failure Failure)) (→ A) (! Build-Stop) (∀ (A))
+      (absurd (build-stop failure)))
 
-    (define (fail-build (message String)) (→ A) (! Suspend) (∀ (A))
+    (define (fail-build (message String)) (→ A) (! Build-Stop) (∀ (A))
       (stop-build (Build-Failure message)))
 
-    (define (attempt (work (Fn → T ! IO Suspend))) (→ (Result T Failure)) (! IO Suspend) (∀ (T))
-      (with-prompt failing (lambda () (Ok (work))) (lambda (failure resume) (Err failure))))
+    (define (attempt (work (Fn → T ! IO Suspend Build-Stop))) (→ (Result T Failure))
+      (! IO Suspend) (∀ (T))
+      (call/cc (lambda (exit)
+                 (resume exit (handle Build-Stop
+                                      ((build-stop (lambda (why) (resume exit (Err why)))))
+                                      (Ok (work)))))))
 
     ;; A compile that fails stops the build with its diagnostic. One that
     ;; needs no producer asks for nothing.
 
-    (define (compiled (work (Fn → T ! IO Suspend)))
-      (→ T) (! IO Suspend)
+    (define (compiled (work (Fn → T ! IO Suspend Compiler-Stop)))
+      (→ T) (! IO Suspend Build-Stop)
       (∀ (T))
       (match (compiling work)
         ((Ok value) value)
@@ -737,7 +748,7 @@
        (scratch String)))
 
     (define (workspace-builder (fs Fs) (tools Tools) (root String) (mode Mode) (scratch String))
-      (→ Builder) (! IO Suspend)
+      (→ Builder) (! IO Suspend Build-Stop)
       (let ((directories (compiled (lambda () (workspace-directories fs root (● tools root))))))
         (new Builder (tools tools) (workspace root) (directories directories)
              (mode mode) (scratch scratch))))
@@ -749,7 +760,7 @@
     (define (with-builder (fs Fs) (clock C) (tools Tools)
                           (workspace String)
                           (mode Mode)
-                          (work (Fn Builder → T ! IO Suspend)))
+                          (work (Fn Builder → T ! IO Suspend Build-Stop)))
       (→ (Result T Failure)) (! IO Suspend)
       (∀ (T C)) (⊨ (Clock C))
       (match (attempt (lambda ()
@@ -763,7 +774,7 @@
 
     (define (fresh-scratch (fs Fs) (clock C) (scratch String))
       (→ String)
-      (! IO Suspend)
+      (! IO Suspend Build-Stop)
       (∀ (C))
       (⊨ (Clock C))
       (expect-done (make-directories fs scratch) (string-append "cannot make " scratch))
@@ -797,7 +808,7 @@
                           (clock C)
                           (builder Builder)
                           (target Target))
-      (→ Output) (! IO Suspend) (∀ (C P)) (⊨ (Clock C) (Processes P))
+      (→ Output) (! IO Suspend Build-Stop) (∀ (C P)) (⊨ (Clock C) (Processes P))
       (let* ((name (● target name))
              (directory (prepare-generation fs clock builder name)))
         (removing fs directory
@@ -811,8 +822,8 @@
     ;; `work`'s value; when it fails, `directory` goes before the failure
     ;; does.
 
-    (define (removing (fs Fs) (directory String) (work (Fn → T ! IO Suspend)))
-      (→ T) (! IO Suspend)
+    (define (removing (fs Fs) (directory String) (work (Fn → T ! IO Suspend Build-Stop)))
+      (→ T) (! IO Suspend Build-Stop)
       (∀ (T))
       (match (attempt work)
         ((Ok value) value)
@@ -828,7 +839,7 @@
                            (builder Builder)
                            (target Target)
                            (directory String))
-      (→ (List String)) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ (List String)) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (in-working fs builder (● target name)
                   (lambda (working)
                     (let ((checked (check-target processes fs builder target working)))
@@ -839,7 +850,7 @@
                           (builder Builder)
                           (target Target)
                           (working String))
-      (→ Checked) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Checked) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let* ((root (string-append working "/config"))
              (dir (string-append root "/snail/shell"))
              (directories (Cons root (● builder directories))))
@@ -872,7 +883,7 @@
                            (directory String)
                            (working String)
                            (checked Checked))
-      (→ (List String)) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ (List String)) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let* ((program (compiled (lambda () (checked->wat checked))))
              (output (string-append directory "/" (program-name (● target name)))))
         (match (● builder mode)
@@ -891,8 +902,11 @@
 
     ;; `work` in a directory of its own in the build's scratch, removed after.
 
-    (define (in-working (fs Fs) (builder Builder) (name String) (work (Fn String → T ! IO Suspend)))
-      (→ T) (! IO Suspend)
+    (define (in-working (fs Fs)
+                        (builder Builder)
+                        (name String)
+                        (work (Fn String → T ! IO Suspend Build-Stop)))
+      (→ T) (! IO Suspend Build-Stop)
       (∀ (T))
       (let ((working (in-scratch builder (string-append "target-" (base-name name)))))
         (match (make-directories fs working)
@@ -920,7 +934,7 @@
     ;; line; any other set of features is built here, once, in a Cargo
     ;; target of its own, which Cargo then keeps up to date.
     (define (program-runtime (processes P) (builder Builder) (libraries (List String)))
-      (→ String) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ String) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let ((tools (● builder tools))
             (features (map (lambda (entry) (● entry second))
                            (filter (lambda (entry) (member? (● entry first) libraries))
@@ -948,7 +962,7 @@
                           (directories (List String))
                           (working String)
                           (output String))
-      (→ (List Linked-File)) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ (List Linked-File)) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let ((program (producing processes fs builder working directories
                                 (lambda ()
                                   (source->wat fs directories
@@ -967,7 +981,7 @@
     ;; The whole program fused with its runtime into one module.
 
     (define (linked-program (processes P) (fs Fs) (builder Builder) (program Whole-Program))
-      (→ Bytes) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Bytes) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (match (link (● program text)
                    (let ((file (program-runtime processes builder (● program libraries))))
                      (expect-file (read-binary-file fs file any-length) file)))
@@ -982,7 +996,7 @@
     ;; exact reference types, which Node 26 rejects.
 
     (define (optimize (processes P) (linked String) (output String))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (∀ (P))
       (⊨ (Processes P))
       (run-tool processes (new Command (program "wasm-opt")
@@ -1026,14 +1040,14 @@
     ;; `directory`'s store/: a program's generation, or a producer's scratch.
 
     (define (place-links (fs Fs) (builder Builder) (directory String) (links (List Linked-File)))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (for-each (lambda (link) (place-link fs (workspace-store builder) directory link))
                 (delete-duplicates (lambda (a b) (= (● a digest) (● b digest))) links))
       (remember-digests fs builder links (base-name directory)))
 
     (define (place-link (fs Fs) (store String) (directory String) (link Linked-File))
       (→ Unit)
-      (! IO Suspend)
+      (! IO Suspend Build-Stop)
       (match (store-file! fs store (● link path) (● link size) (Some (● link digest)))
         ((Err why) (fail-build (string-append "the linked file " (● link path) ": " why)))
         ((Ok digest)
@@ -1049,7 +1063,7 @@
     ;; native and browser bundles serve the same resources.json and object URLs.
     ;; The script need not import any of the files it publishes.
     (define (publish-resources (fs Fs) (builder Builder) (target Target) (output String))
-      (→ (List Linked-File)) (! IO Suspend)
+      (→ (List Linked-File)) (! IO Suspend Build-Stop)
       (let ((root (string-append (● builder workspace) "/" (● target name) ".resources")))
         (match (status-kind fs root)
           ((None) (Nil))
@@ -1072,14 +1086,15 @@
         (Pair name (Json-Object (list digest size)))))
 
     (define (catalog-files (fs Fs) (known (Table Linked-File)) (directory String))
-      (→ (List Linked-File)) (! IO Suspend)
+      (→ (List Linked-File)) (! IO Suspend Build-Stop)
       (concatenate
        (map (lambda (name)
               (let ((path (string-append directory "/" name)))
                 (match (file-status fs path)
                   ((Ok status)
                    (match (● status kind)
-                     ((Regular-File) (list (digested-file fs known path status)))
+                     ((Regular-File)
+                      (list (compiled (lambda () (digested-file fs known path status)))))
                      ((Directory) (catalog-files fs known path))
                      (_ (fail-build (string-append "resource must be a regular file: " path)))))
                   ((Err why)
@@ -1147,7 +1162,7 @@
     ;; newline in it is not kept.
 
     (define (remember-digests (fs Fs) (builder Builder) (links (List Linked-File)) (token String))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (let* ((table (by-path (empty-table) (known-digests fs builder)))
              (fresh (filter (lambda (link) (new-digest? table link)) links)))
         (unless (null? fresh)
@@ -1183,7 +1198,7 @@
     ;; Another name for the store's object, or a copy of it where the two
     ;; lie on different file systems.
 
-    (define (name-object (fs Fs) (object String) (to String)) (→ Unit) (! IO Suspend)
+    (define (name-object (fs Fs) (object String) (to String)) (→ Unit) (! IO Suspend Build-Stop)
       (match (make-hard-link fs object to)
         ((Ok _) (unit))
         ((Err _) (copy-into fs object to (string-append "cannot copy " object)))))
@@ -1192,7 +1207,7 @@
     ;; stderr unless it exits with status 0.
 
     (define (run-tool (processes P) (command Command) (name String))
-      (→ Unit) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Unit) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (match (run-command processes command #u8())
         ((Err error) (fail-build (string-append "cannot run " name ": " (● error code))))
         ((Ok captured)
@@ -1226,8 +1241,8 @@
     (define (producing (processes P) (fs Fs) (builder Builder)
                        (working String)
                        (directories (List String))
-                       (work (Fn → T ! IO Suspend)))
-      (→ T) (! IO Suspend)
+                       (work (Fn → T ! IO Suspend Compiler-Stop)))
+      (→ T) (! IO Suspend Build-Stop)
       (∀ (T P)) (⊨ (Processes P))
       (match (compiling work)
         ((Ok value) value)
@@ -1242,7 +1257,7 @@
                      (working String)
                      (directories (List String))
                      (key String))
-      (→ Unit) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Unit) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let ((program (string-append working "/" key ".wasm")))
         (place-links fs builder
                      working
@@ -1261,7 +1276,7 @@
                           (builder Builder)
                           (program String)
                           (output String))
-      (→ Unit) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Unit) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let ((tools (● builder tools)))
         (run-tool processes (new Command (program (● tools node))
                                  (arguments (append (list "--no-warnings"
@@ -1315,7 +1330,7 @@
                           (name String)
                           (directory String)
                           (libraries (List String)))
-      (→ Unit) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ Unit) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (let ((root (● (● builder tools) root)))
         (for-each (lambda (file)
                     (copy-into fs (string-append root "/host/" file)
@@ -1346,7 +1361,7 @@
     ;; names them, `linux` and `x64`, which the addon runs on alone.
 
     (define (build-gpu-host (processes P) (builder Builder) (destination String))
-      (→ (List String)) (! IO Suspend)
+      (→ (List String)) (! IO Suspend Build-Stop)
       (∀ (P))
       (⊨ (Processes P))
       (let ((root (● (● builder tools) root)))
@@ -1360,7 +1375,7 @@
 
     ;; A tool's standard output, once it has ended as `run-tool` requires.
     (define (tool-output (processes P) (command Command) (name String))
-      (→ String) (! IO Suspend) (∀ (P)) (⊨ (Processes P))
+      (→ String) (! IO Suspend Build-Stop) (∀ (P)) (⊨ (Processes P))
       (match (run-command processes command #u8())
         ((Err error) (fail-build (string-append "cannot run " name ": " (● error code))))
         ((Ok captured)
@@ -1411,7 +1426,7 @@
     (define (node-manifest (fs Fs) (root String) (name String)
                            (libraries (List String))
                            (platform (List String)))
-      (→ Json) (! IO Suspend)
+      (→ Json) (! IO Suspend Build-Stop)
       (let ((command (base-name name)))
         (Json-Object
          (concatenate
@@ -1438,7 +1453,9 @@
     ;; The version of `package` the repository's package.json pins, which
     ;; its own runs use too.
 
-    (define (pinned-version (fs Fs) (root String) (package String)) (→ Json) (! IO Suspend)
+    (define (pinned-version (fs Fs) (root String) (package String))
+      (→ Json)
+      (! IO Suspend Build-Stop)
       (let* ((path (string-append root "/package.json"))
              (manifest (match (read-text-file fs path 1048576)
                          ((Ok text) (string->json text))
@@ -1494,7 +1511,7 @@
     ;; whole.
 
     (define (package-browser (fs Fs) (builder Builder) (target Target) (directory String))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (let ((name (● target name)))
         (copy-browser-assets fs builder target directory)
         (ensure-web-manifest fs (string-append (base-name (● builder workspace)) " / " name)
@@ -1523,7 +1540,7 @@
                           path))))))
 
     (define (copy-browser-assets (fs Fs) (builder Builder) (target Target) (directory String))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (let ((file (string-append directory "/blob-format.mjs")))
         (expect-file (write-text-file fs file (blob-host-format) (Create-Or-Replace)) file))
       (for-each (lambda (file)
@@ -1544,7 +1561,9 @@
     ;; its build output, and whose every component is a directory, not a
     ;; link.
 
-    (define (public-directory (fs Fs) (builder Builder) (text String)) (→ String) (! IO Suspend)
+    (define (public-directory (fs Fs) (builder Builder) (text String))
+      (→ String)
+      (! IO Suspend Build-Stop)
       (begin
         (when (or (= text ".") (= (first-component text) "build"))
           (fail-build (string-append "public directory overlaps the build output: " text)))
@@ -1564,7 +1583,7 @@
     ;; regular file or a directory.
 
     (define (copy-public (fs Fs) (source String) (output String) (reserved (List String)))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Build-Stop)
       (for-each (lambda (name)
                   (let ((from (string-append source "/" name)) (to (string-append output "/" name)))
                     (when (or (member? name reserved)
@@ -1596,7 +1615,7 @@
     ;; The output link, if any, must be one a build published.
 
     (define (prepare-generation (fs Fs) (clock C) (builder Builder) (name String))
-      (→ String) (! IO Suspend) (∀ (C)) (⊨ (Clock C))
+      (→ String) (! IO Suspend Build-Stop) (∀ (C)) (⊨ (Clock C))
       (let* ((build (string-append (● builder workspace) "/build"))
              (output (string-append build "/" name))
              (beside (directory-part output)))
@@ -1615,7 +1634,7 @@
     ;; makes one: N starts at `token`, and goes up while the name is taken.
 
     (define (fresh-directory (fs Fs) (stem String) (suffix String) (token I64))
-      (→ String) (! IO Suspend)
+      (→ String) (! IO Suspend Build-Stop)
       (let ((directory (string-append stem (repr token) suffix)))
         (match (make-directory fs directory)
           ((Ok _) directory)
@@ -1626,7 +1645,7 @@
     ;; An output is replaced only when it is a link to a generation beside
     ;; it whose marker names the target.
 
-    (define (check-output (fs Fs) (output String) (name String)) (→ Unit) (! IO Suspend)
+    (define (check-output (fs Fs) (output String) (name String)) (→ Unit) (! IO Suspend Build-Stop)
       (match (status-kind fs output)
         ((None) (unit))
         ((Some (Symbolic-Link))
@@ -1642,7 +1661,7 @@
              (unmanaged output))))
         ((Some _) (unmanaged output))))
 
-    (define (unmanaged (output String)) (→ A) (! Suspend) (∀ (A))
+    (define (unmanaged (output String)) (→ A) (! Suspend Build-Stop) (∀ (A))
       (fail-build (string-append "refusing to replace an unmanaged build output: " output)))
 
     ;; ---- Publication ----
@@ -1693,7 +1712,7 @@
         ((Some _) #t)
         ((None) #f)))
 
-    (define (directory-names (fs Fs) (path String)) (→ (List String)) (! IO Suspend)
+    (define (directory-names (fs Fs) (path String)) (→ (List String)) (! IO Suspend Build-Stop)
       (match (list-directory fs path)
         ((Ok names) names)
         ((Err error)
@@ -1702,7 +1721,9 @@
 
     ;; Copies a file's bytes to `to`, making its directory first.
 
-    (define (copy-into (fs Fs) (from String) (to String) (failure String)) (→ Unit) (! IO Suspend)
+    (define (copy-into (fs Fs) (from String) (to String) (failure String))
+      (→ Unit)
+      (! IO Suspend Build-Stop)
       (unless (kind-is? fs from (Regular-File))
         (fail-build (string-append failure ": there is no file at " from)))
       (expect-done (make-directories fs (directory-part to)) failure)
@@ -1711,7 +1732,7 @@
        to))
 
     (define (expect-done (result (Result T File-Error)) (failure String))
-      (→ Unit) (! Suspend)
+      (→ Unit) (! Suspend Build-Stop)
       (∀ (T))
       (match result
         ((Ok _) (unit))

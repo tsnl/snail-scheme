@@ -27,7 +27,7 @@ project parser fixture.
 | `match` | Case tests and field bindings. |
 | `=`, `<` and their kin | One procedure each, which asks whether it was given numbers, text or characters: the methods of `Eq` and `Ord` the compiler's source uses. |
 | Types, quantifiers and constraints | Erased after the host adapter has recognized their syntax. |
-| `make-prompt`, `with-prompt`, `suspend` | A delimited escape to the nearest `with-prompt` of the prompt, whose handler runs there. Stage 0 never resumes: the compiler suspends only to stop. |
+| `call/cc`, `resume`, `handle` | Chez continuations with a shared one-shot token and thread-local ordinary handler bindings. |
 | Compiler tables | Host tables whose externally visible traversal order agrees with the typed library. |
 
 Chez's host control facilities are implementation details of this adapter.

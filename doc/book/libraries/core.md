@@ -63,8 +63,7 @@ The prelude. Its exports, by kind:
 - **Collections**: lists and their operations, arrays, written out with
   `(array item ...)`, and `Bytes`. `array-set` answers a new array; `array-set!` and `array-copy!`
   write the one they are given.
-- **Control**: `panic`, and the prompts `make-prompt`, `with-prompt` and
-  `suspend`
+- **Control**: `panic`, and the one-shot continuation primitives `call/cc` and `resume`
   ([suspension](../snail-scheme/suspension.md)).
 
 `(list-sort before? items)` is stable: items for which neither precedes the

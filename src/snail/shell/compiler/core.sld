@@ -24,7 +24,6 @@
    type->string
    type-key
    require-type-capacity
-   never-type?
    local-name
    bytes-type?
    buffer-type?
@@ -55,7 +54,7 @@
    R-Seq
    R-Match
    R-Ann
-   R-Under
+   R-Under R-Implementation
    Resolved-Clause
    Resolved-Pattern
    RP-Wild
@@ -238,7 +237,9 @@
             (Pair "Unit" 0)
             (Pair "String" 0)
             (Pair "Array" 1)
-            (Pair "Prompt" 2)
+            (Pair "Resume" 1)
+            (Pair "Never" 0)
+            (Pair "%Bindings" 0)
             (Pair "Fn" 0)))
 
     ;; Unique names look like `snail.core.base:map`; diagnostics show the source
@@ -295,14 +296,6 @@
         ((T-Row more (Some tail)) (row-parts tail (label-union labels more)))
         ((T-Row more (None)) (new Pair (first (label-union labels more)) (second (None))))
         (_ (new Pair (first labels) (second (Some row))))))
-
-    ;; (snail core base)'s type with no values. A prompt that resumes with
-    ;; it never resumes, so a suspension to it saves nothing.
-
-    (define (never-type? (type Type)) (→ Bool)
-      (match type
-        ((T-Con "snail.core.base:Never" (Nil)) #t)
-        (_ #f)))
 
     (define (string-type? (type Type)) (→ Bool)
       (match type
@@ -504,6 +497,7 @@
        ((scrutinee Resolved)
         (clauses (List Resolved-Clause))))
       (R-Under ((effect String) (body Resolved)))
+      (R-Implementation ((params (List Type)) (result Type) (value Resolved)))
       (R-Ann
        ((expr Resolved)
         (type Type))))
@@ -970,7 +964,9 @@
     (define empty-program (→ Program)
       (new Program
         (values (empty-table))
-        (types (empty-table))
+        (types (table-set (empty-table)
+                          "Never"
+                          (new Data-Type (name "Never") (params (Nil)) (cases (Nil)))))
         (classes (empty-table))
         (instances (empty-table))
         (associated (empty-table))
@@ -1005,7 +1001,7 @@
         ((None) (Nil))))
 
     (define (check-instance-overlap (instance Instance) (others (List Instance)) (loc Loc))
-      (→ Unit) (! Suspend)
+      (→ Unit) (! Compiler-Stop)
       (for-each (lambda (other)
                   (when (and (not (= (● instance name) (● other name)))
                              (heads-overlap? (● instance types) (● other types)))
@@ -1190,9 +1186,9 @@
     ;; `step` over each item in order, threading the state and collecting
     ;; the values, so a sequence of steps is itself one step.
 
-    (define (each (state S) (step (Fn S A → (Pair B S) ! Suspend)) (items (List A)))
-      (→ (Pair (List B) S)) (! Suspend)
-      (∀ (S A B))
+    (define (each (state S) (step (Fn S A → (Pair B S) ! E)) (items (List A)))
+      (→ (Pair (List B) S)) (! E)
+      (∀ (S A B E))
       (let ((done (fold-left (lambda (done item)
                                (match (step (● done second) item)
                                  ((Pair value state)

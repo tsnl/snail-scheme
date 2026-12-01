@@ -65,10 +65,8 @@
 
 ;; A call that may suspend leaves an inactive result, here null for a
 ;; Segment, before the frames resume.
-(define asking (→ (Prompt Unit I64)) (make-prompt))
-
 (define (ask) (→ I64) (! Suspend)
-  (suspend asking (unit)))
+  (call/cc (lambda (k) (resume k 1))))
 
 (define (build) (→ Segment) (! Suspend)
   (new Segment (from (new Point (x (ask)) (y 0))) (to (new Point (x 0) (y (ask)))) (label "asked")))
@@ -179,4 +177,4 @@
                                                                              " "))))
     (write-line out
                 (show-segment
-                 (with-prompt asking build (lambda (value resume) (resume 1)))))))
+                 (build)))))

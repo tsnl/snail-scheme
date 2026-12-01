@@ -30,7 +30,7 @@
  (snail shell files)
  (snail shell gpu)
  (snail shell graphics pod)
- (only (snail shell graphics gltf) uri-path unreadable attempt-reading)
+ (only (snail shell graphics gltf) Invalid-Gltf uri-path unreadable attempt-reading)
  (only (snail shell graphics splat-train)
        Colmap-Image
        Splat-View
@@ -299,7 +299,7 @@
 
 ;; The scene among the files: its cloud, the first .ply, and its poses,
 ;; an `images.bin` if there is one. Only those two are fetched, together.
-(define (chosen (fetch Page-Fetch) (files (List Chosen))) (→ Scene) (! IO Suspend)
+(define (chosen (fetch Page-Fetch) (files (List Chosen))) (→ Scene) (! IO Suspend Invalid-Gltf)
   (let ((ending (lambda (suffix) (find (lambda (file) (suffix? (● file path) suffix)) files))))
     (match (ending ".ply")
       ((Some cloud)
@@ -313,19 +313,23 @@
           (scene-of (● cloud path) (list-ref (fetched fetch (list (● cloud address))) 0) (Nil)))))
       ((None) (unreadable (string-append "no .ply among " (repr (length files)) " files"))))))
 
-(define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image))) (→ Scene) (! Suspend)
+(define (scene-of (path String) (bytes Bytes) (poses (List Colmap-Image)))
+  (→ Scene)
+  (! Suspend Invalid-Gltf)
   (let ((cloud (told path (read-ply bytes 0))))
     (when (= (● cloud count) 0) (unreadable (string-append path ": no gaussians")))
     (new Scene (cloud cloud) (poses poses))))
 
 ;; What a file read as, or the refusal that names it.
-(define (told (path String) (result (Result T String))) (→ T) (! Suspend) (∀ (T))
+(define (told (path String) (result (Result T String))) (→ T) (! Suspend Invalid-Gltf) (∀ (T))
   (match result
     ((Ok value) value)
     ((Err why) (unreadable (string-append path ": " why)))))
 
 ;; The bytes at each address, fetched together.
-(define (fetched (fetch Page-Fetch) (addresses (List String))) (→ (List Bytes)) (! IO Suspend)
+(define (fetched (fetch Page-Fetch) (addresses (List String)))
+  (→ (List Bytes))
+  (! IO Suspend Invalid-Gltf)
   (map (lambda (reply)
          (match reply
            ((Ok bytes) bytes)

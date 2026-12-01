@@ -6,7 +6,7 @@
 
 (define (check (yes Bool) (why String)) (→ Unit) (unless yes (panic why)))
 (define (near (a F32) (b F32)) (→ Bool) (< (abs (- a b)) 0.0001))
-(define (model-at (fs Fs) (path String)) (→ Rigged) (! IO Suspend)
+(define (model-at (fs Fs) (path String)) (→ Rigged) (! IO Suspend Invalid-Gltf)
   (read-rigged-gltf (expect-file (read-binary-file fs path any-length) path)
                     "./"
                     (lambda (paths)
@@ -14,7 +14,7 @@
 
 ;; The hinge pivots at (1,0,0). Its inverse bind also cancels the stand's
 ;; z translation. The mesh node's separate translation must never reach it.
-(define (hinge (fs Fs)) (→ Unit) (! IO Suspend)
+(define (hinge (fs Fs)) (→ Unit) (! IO Suspend Invalid-Gltf)
   (let* ((model (model-at fs "tests/programs/data/hinge.gltf")) (rig (● model rig))
          (clip (named-clip model "fold")) (rest (sample-pose rig clip 0.0))
          (half (sample-pose rig clip 0.5)) (tip (list-ref (joint-palette rig half unit-matrix) 1))
@@ -59,20 +59,23 @@
     ((Err why) (check (= why reason) why)) ((Ok _) (panic "accepted invalid rig"))))
 
 (define (main (out Standard-Output) (fs Fs)) (→ (Result Unit Io-Error)) (! IO Suspend)
-  (hinge fs)
-  (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
-  (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}" "the rig's nodes form a loop")
-  (refused (string-append "{\"nodes\":[{}],\"animations\":[{\"channels\":[{\"sampler\":0,"
-                          "\"target\":{\"node\":0,\"path\":\"rotation\"}}],"
-                          "\"samplers\":[{\"interpolation\":\"CUBICSPLINE\"}]}]}")
-           "unsupported animation interpolation: CUBICSPLINE")
-  (let* ((m (model-at fs "tests/programs/data/crew.glb"))
-         (rig (● m rig))
-         (walk (named-clip m "walk")))
-    (check (> (length (● rig joints)) 1) "crew skin")
-    (check
-     (any? (lambda (v) (and (> (● v weights x) 0.0) (> (● v weights y) 0.0)))
-           (● m binding vertices))
-     "crew has weighted vertices")
-    (check (and (> (● walk duration) 0.0) (not (null? (named-branch rig "Spine")))) "crew clips"))
-  (write-line out "Skinned animation"))
+  (handle Invalid-Gltf ((invalid-gltf (lambda (why) (panic why))))
+          (hinge fs)
+          (refused "{\"nodes\":[{\"children\":[1,1]},{}]}" "a node has multiple parents")
+          (refused "{\"nodes\":[{\"children\":[1]},{\"children\":[0]}]}"
+                   "the rig's nodes form a loop")
+          (refused (string-append "{\"nodes\":[{}],\"animations\":[{\"channels\":[{\"sampler\":0,"
+                                  "\"target\":{\"node\":0,\"path\":\"rotation\"}}],"
+                                  "\"samplers\":[{\"interpolation\":\"CUBICSPLINE\"}]}]}")
+                   "unsupported animation interpolation: CUBICSPLINE")
+          (let* ((m (model-at fs "tests/programs/data/crew.glb"))
+                 (rig (● m rig))
+                 (walk (named-clip m "walk")))
+            (check (> (length (● rig joints)) 1) "crew skin")
+            (check
+             (any? (lambda (v) (and (> (● v weights x) 0.0) (> (● v weights y) 0.0)))
+                   (● m binding vertices))
+             "crew has weighted vertices")
+            (check (and (> (● walk duration) 0.0) (not (null? (named-branch rig "Spine"))))
+                   "crew clips"))
+          (write-line out "Skinned animation")))

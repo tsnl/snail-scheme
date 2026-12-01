@@ -140,7 +140,9 @@ reads longer codes a bit at a time. The parser checks decoded lengths and
 collects literal bytes, stored input spans and backward copies. A single
 loop expands them into a fresh byte array. An overlapping copy can double
 its available prefix on each step. A malformed stream or one with the
-wrong output size produces an error.
+wrong output size produces an error. `inflate` returns that error as a
+`Result` and declares `Suspend`. `inflate-or-panic` returns bytes and
+traps on malformed input.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/shell/zip.sld)
 

@@ -85,7 +85,7 @@ hyphens become underscores.
 | `(type (Name param ...) type)` | Transparent alias. |
 | `(typeclass (Class param ...) (declare (method ...) ...) ...)` | Class of types with methods. |
 | `(instance (Class type ...) [(⊨ constraint ...)] (define ...) ...)` | Instance. |
-| `(make-prompt)`, `(with-prompt prompt body handler)`, `(suspend prompt value)` | Functions, not forms: a prompt, the call that catches its suspensions, and a suspension ([suspension](suspension.md)). |
+| `(call/cc callback)`, `(resume token value)` | Capture and apply an abortive one-shot continuation. [Suspension](suspension.md) |
 | `(extern name "module" "symbol" type)` | Wasm import, its type asserted. |
 | `(primitive name type ["instruction"])` | An operation the backend implements, bound to the global `prim:name`: the one WebAssembly instruction it names, or code the backend writes out. Accepted only in `(snail core primitive)`. |
 | `(expose name "symbol")` | Exports a monomorphic top-level function to the host; its arguments and result must be unrestricted. |
@@ -133,7 +133,7 @@ on the scheduler. A declared control operation has its own effect label.
 
 Evaluate candidates by rewriting complete examples: the tour's counter,
 a nested update in an application, a higher-order collection operation,
-and a `with-prompt`. Show the existing and proposed code side by side.
+and a `call/cc`. Show the existing and proposed code side by side.
 A useful syntax makes the receiver, arguments, binding scope and mutation
 visible, works with multiline formatting, and gives useful diagnostics
 for incomplete edits. Reducing the number of parentheses alone is not

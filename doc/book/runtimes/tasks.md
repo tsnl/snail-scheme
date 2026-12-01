@@ -53,30 +53,11 @@ it, and to an application, whose loop is a task ([applications](../snail-scheme/
 
 ## How a task runs
 
-A task is a function that runs one step of it. Its first step runs the
-work under a `with-prompt` of the prompt every wait suspends to, `waiting`,
-whose handler does not resume: it answers a `Step` holding the rest of the
-task, to run when the wait is over.
-
-```scheme
-(enum Wait
-  (Yield)
-  (Sleep ((delay I64)))
-  (Await ((tickets (List I64)))))
-
-(define waiting (→ (Prompt Wait Unit)) (make-prompt))
-
-(define (start-task (work (Fn → Unit))) (→ Step)
-  (with-prompt waiting
-               (lambda ()
-                 (work)
-                 (Finished))
-               (lambda (wait resume) (Stopped wait (lambda () (resume (unit)))))))
-
-(enum Step
-  (Finished)
-  (Stopped ((wait Wait) (next (Fn → Step)))))
-```
+A scheduler step installs a fresh `Resume Step` as its return point inside
+the task's runtime boundary. A wait captures a `Resume Unit`, then transfers
+a `Stopped` step and its token to the scheduler. The next turn enters the
+same task identity, installs its own return point, and resumes the waiting
+task with `Unit`. Completion transfers `Finished` to the current turn.
 
 The scheduler keeps every task that is not running in exactly one list:
 the ready tasks, the timers, sorted by deadline, or the waiters, by
@@ -88,14 +69,15 @@ sleepers with one deadline wake in the order they slept.
 
 A task holds what it uses in its closures, so a child keeps the
 capabilities its parent handed it after the parent returns, and at every
-resumption. A waiting task holds no stack. Its `with-prompt` returned when
-it waited, through each frame of the work, which saved the rest of itself
-in the resumption ([resuming](../snail-scheme/suspension.md#resuming)).
+resumption. A parked task owns just its live managed frames.
+A different task can wake it through the scheduler or send it a value.
+Applying its token directly from that task traps. A host callback that reenters Wasm
+has its own activation and can drive a separate scheduler. Reentering a turn on
+the running scheduler traps before it changes the queues.
 
-A task asks for tickets and dispatches children without being handed its
-scheduler: a turn notes the scheduler it runs each step for, and `ticket`,
-`dispatch` and a channel reader read that. It is the library's one piece
-of state outside a scheduler, set and restored around each step.
+The active boundary identifies the task. Its private record points to the
+scheduler and to the current step's return token. `ticket`, `dispatch` and
+a channel reader use that scheduler. A direct host entry has no active task.
 
 ## Scheduling
 
@@ -128,17 +110,11 @@ the rest of the turn's tasks, and a late wake finds nothing.
 
 ## Locality
 
-Dispatched work is an `(Fn → Unit)`: what it may change is what it
-closed over. It may suspend to any prompt whose `with-prompt` runs inside
-it; a suspension to a `with-prompt` around the `dispatch` finds none
-running when the task runs later, and panics there
-([prompts](../snail-scheme/suspension.md#no-with-prompt-running)).
-
-A program can run tasks itself, for a simulated clock in a test or a
-scheduler of its own: `make-scheduler`, `dispatch-in!` and `tasks-turn!` are
-ordinary functions, and a `with-prompt` of its own prompt gives it waits of
-its own (`tests/programs/prompt-handoff.scm` hands the rest of a generator
-from one task to another).
+Dispatched work is an `(Fn → Unit ! IO Suspend)`. The new task receives
+its closure and a fresh task identity. A sender can pass messages to it.
+A token captured by its parent still belongs to the parent. A program can
+use `make-scheduler`, `dispatch-in!` and `tasks-turn!` to drive a simulated
+clock. Its waits and wakes use the same task boundaries as a host turn.
 
 Local dispatch may capture shared mutable objects, because the work stays
 in this single-threaded instance. Work for another instance travels
@@ -179,8 +155,7 @@ snapshots. A page has no files to read.
 ## Channels and streams
 
 `(snail runtime channel)` connects a producer to a consumer. A channel gives
-its producer a `(Sender T)` and its consumer a `(Stream T)`. An iterator can
-also supply a stream. Consumers use the same read operations for both.
+its producer a `(Sender T)` and its consumer a `(Stream T)`. A task can send on one endpoint and another task can read the other.
 
 | Operation | Result |
 | --- | --- |
@@ -193,9 +168,7 @@ also supply a stream. Consumers use the same read operations for both.
 
 The shared runtime owns the queue and each cursor. Creating a channel or
 a cursor, sending, closing, and polling require `IO`. `stream-next` and
-`expect-item` also allow `Suspend` because a channel read can wait. An
-iterator's step has an empty effect row. The checker enforces that
-contract even when the step captures a capability.
+`expect-item` also allow `Suspend` because a channel read can wait.
 
 Queued items are consumed in send order, including items buffered before
 close. Each goes to one reader. A send wakes waiting readers, and the first
@@ -211,26 +184,25 @@ that needs the consumer to keep pace must arrange that in its protocol.
   (expect-item (channel-stream channel)))
 ```
 
-`(unfold-iterator state step)` builds an iterator from an initial state and
-a function returning `Some (Pair item next-state)` or `None`. `iterator-next`
-returns the item and the remaining iterator. Calling it twice on the original
-iterator runs the step twice with the same state. Both calls yield the same
-item when the step uses immutable data. In a program using legacy mutation,
-a step can still observe changes to a captured record or array.
-
-`iterator->stream` gives an iterator a private cursor. Reading or polling
-the stream asks for one step and remembers the rest. Multiple readers share
-the cursor. Converting the original iterator again starts an independent stream.
+A pull producer is built with `(generator (lambda (give) ...))`. Creation
+requires `IO` and performs no producer work. Its result is a function whose
+row includes `IO`, `Suspend` and the producer's ordinary residual effects.
+`(next source)` advances it once. All aliases observe that position.
+`(collect source)` reads the remaining values into a list.
 
 ```scheme
-(define (countdown (n I64)) (→ (Option (Pair I64 I64)))
-  (if (> n 0) (Some (Pair n (- n 1))) (None)))
-
-(let ((stream (iterator->stream (unfold-iterator 2 countdown))))
-  (let* ((first (stream-next stream)) (second (stream-next stream)))
-    (list first second (stream-next stream))))
-;; (Some 2), (Some 1), (None)
+(let ((numbers (generator (lambda (give) (give 3) (give 4)))))
+  (collect numbers))  ; (3 4)
 ```
+
+The first pull starts the producer in that task. Later pulls belong to the
+same task. End of stream is sticky. A pull may wait on an actual timer or
+host request. A concurrent or reentrant pull while one is outstanding
+traps. A saved yield function can run only inside its active producer pull.
+Abandoning an outstanding pull leaves it outstanding until its
+continuation runs again or the cursor and continuations become unreachable.
+Use a channel when a different task needs the values.
+[Interleaved producers](../../../tests/programs/generators.scm)
 
 ## Waiting on the host
 

@@ -31,7 +31,7 @@
     ;; `(snail core base)` is the list ("snail" "core" "base"); its globals are prefixed
     ;; `snail.core.base` and its source is `snail/core/base.sld` in a search directory.
 
-    (define (library-name (syntax Syntax)) (→ (List String)) (! Suspend)
+    (define (library-name (syntax Syntax)) (→ (List String)) (! Compiler-Stop)
       (match syntax
         ((Form parts _)
          (map (lambda (part)
@@ -43,7 +43,7 @@
         (_ (compile-error (syntax-loc syntax) "expected a library name"))))
 
     (define (check-library-name (declared Syntax) (name (List String)) (loc Loc))
-      (→ Unit) (! Suspend)
+      (→ Unit) (! Compiler-Stop)
       (when (= (string-join name ".") "prim")
         (compile-error loc "the prim library name is reserved for compiler primitives"))
       (unless (= (string-join (library-name declared) ".") (string-join name "."))
@@ -58,7 +58,7 @@
               (map (lambda (directory) (string-append directory "/" relative)) directories))))
 
     (define (library-path (fs Fs) (directories (List String)) (name (List String)) (loc Loc))
-      (→ String) (! IO Suspend)
+      (→ String) (! IO Suspend Compiler-Stop)
       (match (find-library fs directories name)
         ((Some path) path)
         ((None)
@@ -79,7 +79,7 @@
     ;; whose program writes the library's `define-library` form as syntax.
 
     (define (file-library (name (List String)) (forms (List Syntax)) (path String))
-      (→ Library-File) (! Suspend)
+      (→ Library-File) (! Compiler-Stop)
       (match forms
         ((Cons (Form (Cons (Ident "define-library" _ _) (Cons declared declarations)) loc) (Nil))
          (check-library-name declared name loc)
@@ -97,7 +97,7 @@
     ;; A compatibility declaration belongs to the producer program alone.
     ;; A library supplied by that producer follows the importing program.
     (define (generated-file (path String) (imports (List Syntax)) (body (List Syntax)) (loc Loc))
-      (→ Library-File) (! Suspend)
+      (→ Library-File) (! Compiler-Stop)
       (match body
         ((Cons expression (Nil))
          (Generated-Library (producer path imports (Nil) expression loc) (syntax-loc expression)))
@@ -111,7 +111,7 @@
     ;; `loc` in the recipe's file.
 
     (define (output-library-file (name (List String)) (bytes Bytes) (loc Loc))
-      (→ Library-File) (! Suspend)
+      (→ Library-File) (! Compiler-Stop)
       (file-library name (list (decode-syntax bytes loc)) (● loc file)))
 
     ;; ---- Producers ----
@@ -183,7 +183,7 @@
     ;; `cond-expand` choosing more declarations.
 
     (define (library-sections (declaration Syntax))
-      (→ (List (Pair String (List Syntax)))) (! Suspend)
+      (→ (List (Pair String (List Syntax)))) (! Compiler-Stop)
       (match declaration
         ((Form (Cons (Ident "cond-expand" _ _) clauses) _) (cond-expand-sections clauses))
         ((Form (Cons (Ident kind _ _) items) loc)
@@ -197,7 +197,7 @@
     ;; only feature is `snail-scheme`.
 
     (define (cond-expand-sections (clauses (List Syntax)))
-      (→ (List (Pair String (List Syntax)))) (! Suspend)
+      (→ (List (Pair String (List Syntax)))) (! Compiler-Stop)
       (match clauses
         ((Nil) (Nil))
         ((Cons (Form (Cons requirement declarations) _) rest)
@@ -244,7 +244,7 @@
     ;; after the call runs: the entry point's boundary takes the request
     ;; and hands it to its caller.
 
-    (define (request-input (request Compiler-Request)) (→ A) (! Suspend) (∀ (A))
+    (define (request-input (request Compiler-Request)) (→ A) (! Compiler-Stop) (∀ (A))
       (stop (Requested request)))
 
     (define (quoted (text String)) (→ String)
@@ -267,7 +267,7 @@
                               (directories (List String))
                               (loading (List String))
                               (forms (List Syntax)))
-      (→ Bytes) (! IO Suspend)
+      (→ Bytes) (! IO Suspend Compiler-Stop)
       (let* ((key (producer-key (producer-text directories forms)))
              (output (string-append directory "/" key ".syntax")))
         (if (file-exists? fs output)
@@ -301,7 +301,7 @@
     ;; diagnostic about the file as a whole, so a resident caller reports
     ;; it and builds again once the file is back.
 
-    (define (read-source-file (fs Fs) (path String)) (→ (List Syntax)) (! IO Suspend)
+    (define (read-source-file (fs Fs) (path String)) (→ (List Syntax)) (! IO Suspend Compiler-Stop)
       (if (file-exists? fs path)
           (read-text (expect-file (read-text-file fs path any-length) path) path)
           (compile-error (new Loc (file path) (line 0) (column 0)) "no such file or directory")))
@@ -311,13 +311,13 @@
     ;; `generating` starts with nothing loading.
 
     (define (generating-stack (forms (List Syntax)))
-      (→ (Pair (List String) (List Syntax))) (! Suspend)
+      (→ (Pair (List String) (List Syntax))) (! Compiler-Stop)
       (match forms
         ((Cons (Form (Cons (Ident "generating" _ _) keys) _) rest)
          (Pair (map loading-key keys) rest))
         (_ (Pair (Nil) forms))))
 
-    (define (loading-key (key Syntax)) (→ String) (! Suspend)
+    (define (loading-key (key Syntax)) (→ String) (! Compiler-Stop)
       (match key
         ((Atom (D-String text) _) text)
         (_ (compile-error (syntax-loc key) "expected a library key string"))))

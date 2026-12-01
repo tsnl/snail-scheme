@@ -1,5 +1,5 @@
 (import
- (snail core base)
+ (except (snail core base) Resume)
  (only (snail shell files page) Page-File-Picker)
  (only (snail shell fetch page) Page-Fetch Page-Static-Resources)
  (snail core io)
@@ -17,7 +17,7 @@
  (only (snail shell dom page) fired-event Page-Dom)
  (only (snail shell ui) root-message)
  (only (snail shell gpu) Host-Gpu work-done)
- (only (snail shell graphics gltf) attempt-reading read-gltf)
+ (only (snail shell graphics gltf) Invalid-Gltf read-gltf)
  (prefix (snail shell graphics renderer) api:)
  (apps last-mile city)
  (apps last-mile game)
@@ -258,7 +258,7 @@
                     (dom Page-Dom)
                     (storage Host-Storage)
                     (out Standard-Output) (loading Loading) (files (Table Bytes)))
-  (→ Unit) (! IO Suspend)
+  (→ Unit) (! IO Suspend Invalid-Gltf)
   (let* ((bands (map (lambda (i) (string-append "sf-" (repr i) ".bin")) (iota 6)))
          (assets (fold-left table-remove files bands))
          (file (lambda (name) (city-file assets name)))
@@ -277,11 +277,8 @@
          (w (new-world)) (g (open-area atlas (● (carrier (● w game)) position))))
     (populate! g roads w)
     (warm-traffic! g sedan (list-ref (● w cars) 0))
-    (match (attempt-reading
-            (lambda ()
-              (make-renderer r read models streets g w)))
-      ((Ok renderer) (play events gpu dom renderer hud g roads w storage))
-      ((Err why) (ignore (write-line out why)) (panic why)))))
+    (let ((renderer (make-renderer r read models streets g w)))
+      (play events gpu dom renderer hud g roads w storage))))
 
 (define (main (clock Host-Clock)
               (events Host-Events)
@@ -294,15 +291,17 @@
   (let ((loading (loading-screen dom)))
     (match (city-files fetch store loading)
       ((Ok files)
-       (drive-city (page-recording fetch picker)
-                   clock
-                   events
-                   gpu
-                   dom
-                   storage
-                   out
-                   loading
-                   files))
+       (handle Invalid-Gltf
+               ((invalid-gltf (lambda (why) (ignore (write-line out why)) (panic why))))
+               (drive-city (page-recording fetch picker)
+                           clock
+                           events
+                           gpu
+                           dom
+                           storage
+                           out
+                           loading
+                           files)))
       ((Err why)
        (set-attribute dom (document-root dom) "data-load-error" why)
        (report-ready events)))))

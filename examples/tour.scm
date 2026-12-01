@@ -5,6 +5,7 @@
 ;; prints what `examples/tour.out` holds, and the test suite checks it.
 (import
  (snail core base)
+ (only (snail runtime channel) generator collect)
  (snail core io))
 
 ;; ---- Values and definitions ----
@@ -107,16 +108,10 @@
 
 ;; ---- Suspension ----
 
-;; `suspend` stops the body of the `with-prompt` around it and hands its
-;; value to that call's handler, with `resume`, the rest of the body, to
-;; call at most once (a second call panics): here the handler collects
-;; each value emitted and carries on.
-(define emitting (→ (Prompt I64 Unit)) (make-prompt))
-
-(define (count-down (n I64)) (→ Unit) (! Suspend)
+(define (count-down (n I64) (give (Fn I64 → Unit ! Suspend))) (→ Unit) (! Suspend)
   (when (> n 0)
-    (suspend emitting n)
-    (count-down (- n 1))))
+    (give n)
+    (count-down (- n 1) give)))
 
 ;; ---- Macros ----
 
@@ -160,11 +155,7 @@
                        (newline out))))
                 (_ (write-line out (greet (lambda () "world"))))
                 (_ (write out
-                          (with-prompt emitting
-                                       (lambda ()
-                                         (count-down 3)
-                                         (Nil))
-                                       (lambda (value resume) (Cons value (resume (unit)))))))
+                          (collect (generator (lambda (give) (count-down 3 give))))))
                 (_ (newline out))
                 (_ (let ((left (new Label (text "left")))
                          (right (new Label (text "right"))))

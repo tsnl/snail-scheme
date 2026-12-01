@@ -9,7 +9,7 @@
    zip-entries
    entry-contents
    crc32
-   inflate)
+   inflate inflate-or-panic)
   (import
    (snail core base))
   (begin
@@ -60,14 +60,19 @@
 
     ;; ZIP parsing and DEFLATE decoding both turn a format error into a
     ;; Result at their boundary. A bad byte discards the rest of the read.
-    (effect Invalid-Zip ((ctl invalid-zip (Fn String → Never))))
+    (effect Invalid-Zip ((invalid-zip (Fn String → Never))))
 
     (define (fail (why String)) (→ A) (! Invalid-Zip) (∀ (A))
       (absurd (invalid-zip why)))
 
-    (define (reading (work (Fn → T ! Invalid-Zip))) (→ (Result T String)) (∀ (T))
-      (handle Invalid-Zip ((invalid-zip (lambda (why _resume) (Err why))))
-              (Ok (work))))
+    (define (reading (work (Fn → T ! Suspend Invalid-Zip)))
+      (→ (Result T String))
+      (! Suspend)
+      (∀ (T))
+      (call/cc (lambda (exit)
+                 (resume exit (handle Invalid-Zip
+                                      ((invalid-zip (lambda (why) (resume exit (Err why)))))
+                                      (Ok (work)))))))
 
     ;; ---- Numbers ----
 
@@ -102,7 +107,7 @@
     ;; record is the last that its comment's length carries to the end, as
     ;; a comment may hold its signature too.
 
-    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String))
+    (define (zip-directory (tail Bytes)) (→ (Result Zip-Directory String)) (! Suspend)
       (reading (lambda ()
                  (let* ((end (end-record tail))
                         (size (u32 tail (+ end 12)))
@@ -137,7 +142,7 @@
     ;; archive's order, each with its span.
 
     (define (zip-entries (directory Bytes) (start I64))
-      (→ (Result (List Zip-Entry) String))
+      (→ (Result (List Zip-Entry) String)) (! Suspend)
       (reading (lambda ()
                  (spanned (list-sort (lambda (a b) (< (● a start) (● b start)))
                                      (directory-headers directory))
@@ -227,7 +232,7 @@
     ;; header of 30 bytes, then the name and extra fields again, which may
     ;; differ from the directory's, then the bytes as kept.
 
-    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String))
+    (define (entry-contents (entry Zip-Entry) (span Bytes)) (→ (Result Bytes String)) (! Suspend)
       (reading (lambda ()
                  (unless (= (u32 span 0) 67324752)
                    (fail (string-append (● entry name) " has no local header where it should")))
@@ -238,7 +243,7 @@
                      (fail (string-append (● entry name) " does not match its CRC-32")))
                    contents))))
 
-    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes) (! Invalid-Zip)
+    (define (held (entry Zip-Entry) (span Bytes) (data I64)) (→ Bytes) (! Invalid-Zip Suspend)
       (when (> (+ data (● entry compressed)) (array-length span))
         (fail (string-append (● entry name) " runs past its span")))
       (cond ((= (● entry method) 0)
@@ -680,7 +685,11 @@
 
     ;; The `size` bytes the stream at byte `start` of `input` makes.
 
-    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String))
+    (define (inflate-or-panic (input Bytes) (start I64) (size I64)) (→ Bytes)
+      (handle Invalid-Zip ((invalid-zip (lambda (why) (panic why))))
+              (inflated input start size)))
+
+    (define (inflate (input Bytes) (start I64) (size I64)) (→ (Result Bytes String)) (! Suspend)
       (reading (lambda () (inflated input start size))))
 
     ))

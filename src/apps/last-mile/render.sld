@@ -103,7 +103,7 @@
           (w (rgba (f64->f32 (● p x)) (f64->f32 height) (f64->f32 (● p z)) 1.0)))))
 
 
-    (define (crew (model Rigged)) (→ Humanoid) (! Suspend)
+    (define (crew (model Rigged)) (→ Humanoid) (! Suspend Invalid-Gltf)
       (new Humanoid
         (rig (● model rig))
         (idle (named-clip model "idle"))
@@ -280,7 +280,7 @@
                           (read (Fn (List String) → (List Bytes)))
                           (models (List Bytes))
                           (people Rigged))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Invalid-Gltf)
       (api:create-gltf-mesh! r "taxi" (lit-car (read-gltf (list-ref models 0) "./") #t) read (None))
       (api:create-gltf-mesh! r "car" (lit-car (read-gltf (list-ref models 1) "./") #f) read (None))
       (api:create-gltf-mesh! r "brake" (brake-model blank-model) read (None))
@@ -316,7 +316,7 @@
                    (read (Fn (List String) → (List Bytes)))
                    (models (List Bytes))
                    (streets Streets) (people Rigged))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Invalid-Gltf)
       (cast-meshes! r read models people)
       (lamp-sets! r streets)
       (api:create-directional-light! r "sun" (Some 1024))
@@ -325,7 +325,7 @@
                            (read (Fn (List String) → (List Bytes))) (models (List Bytes))
                            (streets Streets) (g Area) (s Shift))
       (→ (Renderer Host-Gpu))
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (let* ((w (● s game))
              (people (read-rigged-gltf (list-ref models 2) "./" read))
              (actor (crew people))

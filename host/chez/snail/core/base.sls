@@ -6,7 +6,7 @@
    define lambda if begin let let* cond case when unless and or
    define-syntax syntax-rules quote else => _ ...
    type ann record new enum match
-   make-prompt with-prompt suspend
+   call/cc resume effect handle
    +
    -
    *
@@ -76,8 +76,10 @@
    (rename (except (chezscheme) define lambda set! case map fold-left fold-right find
                    char-whitespace? char-numeric? char-alphabetic?
                    string->utf8 utf8->string)
+           (call/cc chez-call/cc)
            (string-length string-scalar-count)
            (substring scalar-substring))
+   (rename (only (chezscheme) map) (map chez-map))
    (rename (only (chezscheme) string->utf8 utf8->string)
            (string->utf8 chez-string->utf8)
            (utf8->string chez-utf8->string))
@@ -172,38 +174,43 @@
     (Ok ((value T)))
     (Err ((error E))))
 
-  ;; No value has type Never, so `absurd` is never called: a suspension
-  ;; to a prompt that answers Never escapes to its handler.
+  ;; Never has no constructors. A transfer leaves before absurd is entered.
   (enum Never)
 
   (define (absurd never)
     (error #f "absurd: no value has type Never" never))
 
-  ;; ---- Prompts ----
+  ;; ---- Continuations and ordinary handlers ----
 
-  ;; The source compiler suspends only to stop, so stage zero never
-  ;; resumes: `suspend` escapes to the nearest `with-prompt` of its prompt
-  ;; and runs the handler there, outside it, as compiled code does. The
-  ;; `with-prompt`s running are a thread's own: the test runner compiles on
-  ;; several threads at once, and a parameter they shared would leave one
-  ;; thread's escapes in another's scope.
-  (define running-prompts (make-thread-parameter '()))
+  (define (call/cc handler)
+    (chez-call/cc (lambda (escape)
+                    (handler (vector escape))
+                    (error 'call/cc "capture callback returned"))))
 
-  (define (make-prompt) (vector 'prompt))
+  (define (resume token value)
+    (let ([escape (vector-ref token 0)])
+      (unless escape (error 'resume "resume called twice"))
+      (vector-set! token 0 #f)
+      (escape value)))
 
-  (define (with-prompt prompt body handler)
-    ((call/cc (lambda (escape)
-                (let ([value (parameterize ([running-prompts
-                                             (cons (list prompt escape handler) (running-prompts))])
-                               (body))])
-                  (lambda () value))))))
-
-  (define (suspend prompt value)
-    (let ([running (assq prompt (running-prompts))])
-      (unless running (error 'suspend "no with-prompt of this prompt is running"))
-      ((cadr running) (lambda () ((caddr running) value cannot-resume)))))
-
-  (define (cannot-resume answer) (error 'resume "stage zero cannot resume"))
+  (define effect-bindings (make-thread-parameter '()))
+  (define-syntax effect
+    (syntax-rules ()
+      [(_ name ((op signature) ...))
+       (begin (define name 'name)
+              (define op (lambda args (apply (cdr (assq op (effect-bindings))) args))) ...)]))
+  (define-syntax handle
+    (syntax-rules ()
+      [(_ name ((op impl) ...) body ...)
+       (let ([outer (effect-bindings)] [implementations (list impl ...)])
+         (parameterize ([effect-bindings
+                         (append (chez-map (lambda (key fn)
+                                             (cons key (lambda args
+                                                         (parameterize ([effect-bindings outer])
+                                                           (apply fn args)))))
+                                           (list op ...) implementations)
+                                 outer)])
+           body ...))]))
 
   (enum (Option T)
     (Some ((value T)))
@@ -475,31 +482,9 @@
 
   ;; ---- Tests ----
 
-  (define (test-prompts)
-    (let ((stop (make-prompt)) (other (make-prompt)))
-      (unless (and (= (with-prompt stop
-                                   (lambda () (+ 1 (suspend stop 4)))
-                                   (lambda (value resume) (* 10 value)))
-                      40)
-                   (= (with-prompt stop
-                                   (lambda ()
-                                     (with-prompt other
-                                                  (lambda () (suspend stop 1))
-                                                  (lambda (value resume) 0)))
-                                   (lambda (value resume) (+ value 6)))
-                      7)
-                   (= (with-prompt stop
-                                   (lambda ()
-                                     (with-prompt stop
-                                                  (lambda () (suspend stop 1))
-                                                  (lambda (value resume)
-                                                    (suspend stop (+ value 1)))))
-                                   (lambda (value resume) (* value 10)))
-                      20))
-        (error 'test-prompts "a suspension did not reach its with-prompt"))))
-
   (define (test-base)
-    (test-prompts)
+    (unless (= (call/cc (lambda (token) (resume token 42))) 42)
+      (error 'test-base "lost a continuation result"))
     (for-each
      (lambda (entry)
        (let ((actual (match (string->i64 (car entry)) ((Some value) value) ((None) #f))))

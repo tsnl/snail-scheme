@@ -14,7 +14,7 @@
 (define-library (snail core primitive)
   (export
    unit panic
-   make-prompt with-prompt suspend
+   call/cc resume run-task task-context generator-scope start-producer attach-producer check-yield
    i32-add i32-sub i32-mul i32-quotient i32-remainder i32-and i32-or i32-xor
    i32-shift-left i32-shift-right i32-shift-right/logical i32-eq i32-lt i32-le i32-gt i32-ge
    i64-add i64-sub i64-mul i64-quotient i64-remainder i64-and i64-or i64-xor
@@ -64,33 +64,26 @@
     ;; capability.
     (primitive cached-thunk (∀ (A E) (Fn (Fn → A ! E) → (Fn → A ! E))))
 
-    ;; ---- Prompts ----
+    ;; ---- Continuations ----
 
-    ;; The one way a computation stops short of its result. `(suspend
-    ;; prompt value)` stops the body of the nearest `with-prompt` of that
-    ;; prompt around it, and hands `value` to that call's handler, with
-    ;; `resume`, the rest of the body: `(resume answer)` goes on from the
-    ;; suspension, whose value is `answer`, to the body's end, and answers
-    ;; the body's value. The handler's value is the value of the
-    ;; `with-prompt`, as the body's is when nothing suspends.
-    ;;
-    ;; - The handler runs outside its `with-prompt`: a suspension it makes
-    ;;   goes to the next one out.
-    ;; - `resume` is an ordinary function, which may be kept and called
-    ;;   later, once: a second call panics. Resumed, the body is under the
-    ;;   same `with-prompt` again, so its next suspension reaches the same
-    ;;   handler.
-    ;; - A prompt whose answer is `Never` is never resumed, so suspending to
-    ;;   it is an exception, and costs what unwinding costs.
-    ;; - Suspending to a prompt with no `with-prompt` around it panics.
-    ;;
-    ;; A prompt is a value like any other: one made at the top level is
-    ;; every caller's, and one made in a function is its own.
-    (primitive make-prompt (∀ (S R) (Fn → (Prompt S R))))
-    (primitive with-prompt
-               (∀ (S R A E)
-                  (Fn (Prompt S R) (Fn → A ! E) (Fn S (Fn R → A ! E) → A ! E) → A ! E)))
-    (primitive suspend (∀ (S R) (Fn (Prompt S R) S → R ! Suspend)))
+    (primitive call/cc (∀ (A E) (Fn (Fn (Resume A) → Never ! Suspend E) → A ! Suspend E)))
+    (primitive resume (∀ (A) (Fn (Resume A) A → Never ! Suspend)))
+
+    (primitive task-context (∀ (K) (Fn → K)))
+    (primitive run-task (∀ (K A E) (Fn K (Fn → A ! E) → A ! E)))
+
+    (primitive generator-scope (Fn → %Bindings))
+    (primitive start-producer (Fn %Bindings → Unit))
+    (primitive check-yield (∀ (A) (Fn %Bindings (Resume A) → Unit)))
+    (primitive attach-producer (∀ (A) (Fn %Bindings (Resume A) → Unit)))
+
+    ;; The expander alone emits the operations on dynamic handler bindings.
+    (primitive bindings (Fn → %Bindings))
+    (primitive enter-bindings (Fn %Bindings → Unit))
+    (primitive bind-operation (∀ (F) (Fn %Bindings %Bindings String F → %Bindings)))
+    (primitive lookup-operation (Fn %Bindings String → %Bindings))
+    (primitive bound-operation (∀ (F) (Fn %Bindings → F)))
+    (primitive outside-operation (Fn %Bindings → %Bindings))
 
     ;; ---- Integers ----
 

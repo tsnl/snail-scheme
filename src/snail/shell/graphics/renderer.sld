@@ -424,7 +424,7 @@
     ;; ---- Palettes ----
 
     (define (palette-of-source! (r (Renderer G)) (id I64) (source Palette-Source))
-      (→ (Handle Palette-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Palette-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded palette's ID is not the next one"))
       (let* ((palette
               (make-palette (● r gpu) (● source materials) (● source images) (● source frames)))
@@ -444,7 +444,7 @@
         (lay-out-frames! r)
         h))
     (define (create-palette! (r (Renderer G)) (source Palette-Source))
-      (→ (Handle Palette-Resource)) (! IO Suspend)
+      (→ (Handle Palette-Resource)) (! IO Suspend Invalid-Gltf)
       (∀ (G))
       (⊨ (Gpu G))
       (palette-of-source! r (● r next) source))
@@ -452,9 +452,9 @@
     ;; nothing for each material.
     (define (create-gltf-palette! (r (Renderer G))
                                   (g Gltf)
-                                  (read (Fn (List String) → (List Bytes) ! IO Suspend))
+                                  (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
                                   (frames (Option (List (List Material-Frame)))))
-      (→ (Handle Palette-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Palette-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (let* ((files (model-files g read)) (materials (drawable-materials g)))
         (create-palette! r (new Palette-Source
                              (materials materials)
@@ -487,7 +487,7 @@
          (- (● model vertex-count) (match (● model skin) ((Some s) (● s vertices)) ((None) 0))))))
     (define (mesh-of-source! (r (Renderer G)) (id I64) (name String) (s Mesh-Source)
                              (palette (Handle Palette-Resource)) (owns Bool))
-      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (unless (= id (● r next)) (panic "a recorded mesh's ID is not the next one"))
       (let* ((p (● (handle-value palette) palette))
              (model (upload-model (● r gpu) (● r unpacker) (source-gltf s (● p materials))
@@ -504,10 +504,10 @@
         (match (● model skin) ((Some _) (lay-out-skins! r)) ((None) (unit)))
         h))
     (define (mesh-source (g Gltf)
-                         (read (Fn (List String) → (List Bytes) ! IO Suspend))
+                         (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
                          (palette (Handle Palette-Resource))
                          (skin (Option Skin-Layout)))
-      (→ Mesh-Source) (! IO Suspend)
+      (→ Mesh-Source) (! IO Suspend Invalid-Gltf)
       (let ((buffers (model-buffers g (model-buffer-files g read))))
         (new Mesh-Source
           (size (● g size))
@@ -525,7 +525,7 @@
                           (read (Fn (List String) → (List Bytes)))
                           (palette (Handle Palette-Resource))
                           (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (mesh-of-source! r (● r next) name (mesh-source g read palette skin) palette #f))
     ;; A mesh with a palette of its own glTF's materials, disposed of with
     ;; it. An authored asset's blended primitives must be convex shells,
@@ -533,9 +533,9 @@
     (define (create-gltf-mesh! (r (Renderer G))
                                (name String)
                                (g Gltf)
-                               (read (Fn (List String) → (List Bytes) ! IO Suspend))
+                               (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
                                (skin (Option Skin-Layout)))
-      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (check-transparent-meshes g
                                 (model-buffers g (model-buffer-files g read))
                                 (drawable-materials g))
@@ -544,9 +544,9 @@
     ;; One mesh of every model a scene graph places, each placement baked in.
     (define (create-scene-mesh! (r (Renderer G))
                                 (name String)
-                                (read (Fn (List String) → (List Bytes) ! IO Suspend))
+                                (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf))
                                 (node Scene-Node))
-      (→ (Handle Mesh-Resource)) (! IO Suspend) (∀ (G)) (⊨ (Gpu G))
+      (→ (Handle Mesh-Resource)) (! IO Suspend Invalid-Gltf) (∀ (G)) (⊨ (Gpu G))
       (create-gltf-mesh! r
                          name
                          (drawable
@@ -879,7 +879,7 @@
       (set! (● state disposals)
             (table-set (● state disposals) (repr (handle-id h)) (lambda () (dispose! r h)))))
     (define (replayed! (r (Renderer G)) (state Replaying) (change Change))
-      (→ Unit) (! IO Suspend)
+      (→ Unit) (! IO Suspend Invalid-Gltf)
       (∀ (G))
       (⊨ (Gpu G))
       (match change
@@ -906,7 +906,7 @@
     ;; a renderer that has made nothing yet; how many were read.
     (define (replay! (r (Renderer G)) (in (Buffered-Reader P)) (limit (Option I64)))
       (→ I64)
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (∀ (P G))
       (⊨ (Read-Port P) (Gpu G))
       (unless (= (● r next) 1)
@@ -1028,9 +1028,9 @@
     ;; Each entry in turn, up to `limit` of them; how many were read.
     (define (read-entries! (in (Buffered-Reader P))
                            (limit (Option I64))
-                           (each (Fn Entry → Unit ! IO Suspend)))
-      (→ I64) (! IO Suspend)
-      (∀ (P))
+                           (each (Fn Entry → Unit ! E)))
+      (→ I64) (! IO Suspend E)
+      (∀ (P E))
       (⊨ (Read-Port P))
       (match limit ((Some n) (when (< n 0) (panic "negative recording limit"))) (_ (unit)))
       (let loop ((count 0))

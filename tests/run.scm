@@ -27,8 +27,7 @@
        send
        expect-item
        stream-next
-       unfold-iterator
-       iterator->stream
+       close-sender
        Sender)
  (rename (only (snail runtime channel) Stream) (Stream Item-Stream))
  (snail shell process))
@@ -378,6 +377,8 @@
                    "tests/host-boundary/snapshots.scm"
                    "tests/host-boundary/check.mjs"
                    "node")
+          (fixture suite "continuation host boundary" "tests/host-boundary/transfers.scm"
+                   "tests/host-boundary/transfers.mjs" "node")
           (fixture suite
                    "socket boundary"
                    "tests/socket-boundary/main.scm"
@@ -413,10 +414,10 @@
       ((Some run) (work (if (run) (+ passed 1) passed))))))
 
 (define (case-stream (cases (List Test-Case))) (→ (Item-Stream Test-Case)) (! IO)
-  (iterator->stream
-   (unfold-iterator cases
-                    (lambda (items)
-                      (match items ((Nil) (None)) ((Cons run rest) (Some (Pair run rest))))))))
+  (let* ((work (make-channel)) (sender (channel-sender work)))
+    (for-each (lambda (run) (ok-or-panic (send sender run))) cases)
+    (close-sender sender)
+    (channel-stream work)))
 
 ;; What the suite's builds publish, removed so that no run adds to the
 ;; last, but for the runner's own build.

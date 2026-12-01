@@ -6,7 +6,7 @@
 ;; A task waits by suspending: `yield`, `sleep` and `await` stop it where
 ;; it is, however deep in its calls, and its scheduler keeps the rest of
 ;; it to run later. A function that may wait carries Suspend in its effect
-;; row. The scheduler supplies the surrounding prompt for each task.
+;; row. The scheduler installs a fresh return token for each step.
 (define-library (snail core task)
   (export
    yield sleep await ticket current-scheduler
@@ -14,7 +14,8 @@
    dispatch through-host
    tasks-turn! tasks-wake! tasks-close! tasks-running tasks-live)
   (import
-   (snail core base))
+   (snail core base)
+   (only (snail core primitive) run-task task-context))
   (begin
 
     ;; ---- Waiting ----
@@ -26,19 +27,15 @@
       (Sleep ((delay I64)))
       (Await ((tickets (List I64)))))
 
-    ;; The prompt every task runs under. A wait suspends to it, and the
-    ;; scheduler resumes the task with nothing but the news that the wait
-    ;; is over.
-    (define waiting (→ (Prompt Wait Unit)) (make-prompt))
+    ;; The scheduler receives one fresh token for this wait.
+    (define (waiting (wait Wait)) (→ Unit) (! Suspend)
+      (call/cc (lambda (again) (finish-step (Stopped wait (lambda () (resume again (unit))))))))
 
-    (define (yield) (→ Unit) (! Suspend)
-      (suspend waiting (Yield)))
+    (define (yield) (→ Unit) (! Suspend) (waiting (Yield)))
 
-    (define (sleep (delay I64)) (→ Unit) (! Suspend)
-      (suspend waiting (Sleep delay)))
+    (define (sleep (delay I64)) (→ Unit) (! Suspend) (waiting (Sleep delay)))
 
-    (define (await (tickets (List I64))) (→ Unit) (! Suspend)
-      (suspend waiting (Await tickets)))
+    (define (await (tickets (List I64))) (→ Unit) (! Suspend) (waiting (Await tickets)))
 
     ;; ---- Steps ----
 
@@ -48,13 +45,18 @@
       (Finished)
       (Stopped
        ((wait Wait)
-        (next (Fn → Step ! IO Suspend)))))
+        (next (Fn → Never ! IO Suspend)))))
 
-    (type Run (Fn → Step ! IO Suspend))
+    (type Run (Fn → Never ! IO Suspend))
 
     ;; A task that is ready, under its id.
-    (record Runnable
+    (record Task-Identity
       ((id I64)
+       (scheduler Scheduler)
+       (return (Option (Resume Step)))))
+
+    (record Runnable
+      ((owner Task-Identity)
        (next Run)))
 
     ;; A sleeping task, by its deadline.
@@ -104,43 +106,37 @@
 
     ;; ---- The running scheduler ----
 
-    ;; The scheduler whose task is running, which a turn sets around each
-    ;; step it runs. A task asks it for tickets and dispatches to it, so
-    ;; no task is handed its scheduler.
-    (record Running
-      ((scheduler (Option Scheduler))))
+    ;; The boundary installed by run-task owns the active task. A host
+    ;; callback opens another boundary, even when it interrupts this task.
+    (define (active-task) (→ Task-Identity) (task-context))
 
-    (define running (→ Running) (new Running (scheduler (None))))
-
-    (define (current-scheduler) (→ Scheduler) (! IO)
-      (match (● running scheduler)
-        ((Some scheduler) scheduler)
-        ((None) (panic "no task is running"))))
+    (define (current-scheduler) (→ Scheduler) (! IO) (● (active-task) scheduler))
 
     (define (ticket) (→ I64) (! IO)
       (let* ((scheduler (queues (current-scheduler))) (ticket (+ (● scheduler last-ticket) 1)))
         (set! (● scheduler last-ticket) ticket)
         ticket))
 
-    ;; A step, with `scheduler` the running one while it runs.
-    (define (stepped (scheduler Scheduler) (run Run)) (→ Step) (! IO Suspend)
-      (let ((outer (● running scheduler)))
-        (set! (● running scheduler) (Some scheduler))
-        (let ((step (run)))
-          (set! (● running scheduler) outer)
-          step)))
+    ;; A task waking on a later turn completes into that turn's return
+    ;; token. Its own continuation holds no host or scheduler batch frames.
+    (define (finish-step (step Step)) (→ Never) (! Suspend)
+      (match (● (active-task) return)
+        ((Some exit) (resume exit step))
+        ((None) (panic "no scheduler step is running"))))
+
+    (define (run-step! (task Task-Identity) (run Run)) (→ Step) (! IO Suspend)
+      (let ((step (run-task task
+                            (lambda () (call/cc (lambda (exit)
+                                                  (set! (● task return) (Some exit))
+                                                  (run)))))))
+        (set! (● task return) (None))
+        step))
 
     ;; ---- Dispatching ----
 
-    ;; A task from its start to its first wait, or to its end. A wait hands
-    ;; over the rest of the task as the step that runs it to its next: the
-    ;; `with-prompt` is around the task again whenever that step runs.
-    (define (start-task (work (Fn → Unit ! IO Suspend))) (→ Step) (! IO Suspend)
-      (with-prompt waiting
-                   (lambda ()
-                     (work)
-                     (Finished))
-                   (lambda (wait resume) (Stopped wait (lambda () (resume (unit)))))))
+    (define (start-task (work (Fn → Unit ! IO Suspend))) (→ Never) (! IO Suspend)
+      (work)
+      (finish-step (Finished)))
 
     (define (dispatch (work (Fn → Unit ! IO Suspend))) (→ Unit) (! IO)
       (dispatch-in! (current-scheduler) work)
@@ -152,7 +148,10 @@
           (panic "cannot dispatch to a closed scheduler"))
         (let ((id (+ (● scheduler last-task) 1)))
           (set! (● scheduler last-task) id)
-          (push-ready! scheduler (new Runnable (id id) (next (lambda () (start-task work)))))
+          (push-ready! scheduler
+                       (new Runnable
+                         (owner (new Task-Identity (id id) (scheduler owner) (return (None))))
+                         (next (lambda () (start-task work)))))
           id)))
 
     ;; ---- Turns ----
@@ -167,33 +166,35 @@
       (let ((scheduler (queues owner)))
         (if (● scheduler closed) -1
             (let ((batch (reverse (● scheduler ready))))
+              (when (> (● scheduler running) 0) (panic "a scheduler turn is already running"))
               (set! (● scheduler ready) (Nil))
-              (run-batch! owner scheduler now batch)
+              (run-batch! scheduler now batch)
               (set!
                (● scheduler timers)
                (wake-due! scheduler now (● scheduler timers)))
               (outlook scheduler now)))))
 
     ;; Once the scheduler closes, the rest of the batch is forgotten.
-    (define (run-batch! (owner Scheduler) (scheduler Queues) (now I64) (batch (List Runnable)))
+    (define (run-batch! (scheduler Queues) (now I64) (batch (List Runnable)))
       (→ Unit) (! IO Suspend)
       (match batch
         ((Nil) (unit))
-        ((Cons (Runnable id run) rest)
+        ((Cons (Runnable task run) rest)
          (unless (● scheduler closed)
            (set! (● scheduler batch) rest)
-           (set! (● scheduler running) id)
-           (record! scheduler now id (stepped owner run))
+           (set! (● scheduler running) (● task id))
+           (record! scheduler now task (run-step! task run))
            (set! (● scheduler running) 0)
-           (run-batch! owner scheduler now (● scheduler batch))))))
+           (run-batch! scheduler now (● scheduler batch))))))
 
     ;; A task that stops after its scheduler has closed is forgotten. A
     ;; sleeper's deadline counts from the turn it slept in.
-    (define (record! (scheduler Queues) (now I64) (id I64) (step Step)) (→ Unit)
+    (define (record! (scheduler Queues) (now I64) (task Task-Identity) (step Step)) (→ Unit)
       (unless (● scheduler closed)
         (match step
           ((Finished) (unit))
-          ((Stopped wait next) (park! scheduler now (new Runnable (id id) (next next)) wait)))))
+          ((Stopped wait next)
+           (park! scheduler now (new Runnable (owner task) (next next)) wait)))))
 
     ;; A stopped task goes in the one list its wait names. Awaiting no
     ;; tickets is a yield.

@@ -11,6 +11,7 @@
    File-Source
    Data-Source
    View-Source
+   Invalid-Gltf
    unreadable
    attempt-reading
    Attribute
@@ -239,30 +240,28 @@
 
     ;; ---- Reading ----
 
-    ;; A scene that cannot be read stops being read: nothing after
-    ;; `unreadable` runs, and `attempt-reading` answers why. Nothing
-    ;; resumes a suspension to the reading prompt, so it only unwinds.
-    (define unreading (→ (Prompt String Never)) (make-prompt))
+    (effect Invalid-Gltf ((invalid-gltf (Fn String → Never))))
 
-    (define (unreadable (why String)) (→ A) (! Suspend) (∀ (A))
-      (absurd (suspend unreading why)))
+    (define (unreadable (why String)) (→ A) (! Invalid-Gltf) (∀ (A))
+      (absurd (invalid-gltf why)))
 
-    (define (attempt-reading (work (Fn → T ! IO Suspend)))
-      (→ (Result T String))
-      (! IO Suspend)
-      (∀ (T))
-      (with-prompt unreading (lambda () (Ok (work))) (lambda (why resume) (Err why))))
+    (define (attempt-reading (work (Fn → T ! IO Suspend Invalid-Gltf)))
+      (→ (Result T String)) (! IO Suspend) (∀ (T))
+      (call/cc (lambda (exit)
+                 (resume exit (handle Invalid-Gltf
+                                      ((invalid-gltf (lambda (why) (resume exit (Err why)))))
+                                      (Ok (work)))))))
 
     ;; The scene in `file`, a .gltf or a .glb file, whose URIs are relative
     ;; to `base`, the URL of the directory holding it, ending in a slash.
-    (define (read-gltf (file Bytes) (base String)) (→ Gltf) (! Suspend)
+    (define (read-gltf (file Bytes) (base String)) (→ Gltf) (! Invalid-Gltf)
       (● (read-document file base) scene))
 
     (record Document
       ((scene Gltf)
        (json Json)
        (accessors (Array Attribute))))
-    (define (read-document (file Bytes) (base String)) (→ Document) (! Suspend)
+    (define (read-document (file Bytes) (base String)) (→ Document) (! Invalid-Gltf)
       (let ((chunks (file-chunks file)))
         (match (utf8->string (● chunks first))
           ((Ok text)
@@ -271,7 +270,7 @@
              ((None) (unreadable "the scene is not JSON"))))
           ((Err _) (unreadable "the scene is not UTF-8")))))
 
-    (define (gltf-of (json Json) (base String) (chunk Bytes)) (→ Document) (! Suspend)
+    (define (gltf-of (json Json) (base String) (chunk Bytes)) (→ Document) (! Invalid-Gltf)
       (refuse-compressed json)
       (let* ((buffers (list->array (buffers-of json base chunk)))
              (views (list->array (gltf-items json "bufferViews")))
@@ -310,7 +309,7 @@
 
     ;; Compressed geometry is in no accessor's bytes, so a scene that needs
     ;; it has nothing to draw.
-    (define (refuse-compressed (json Json)) (→ Unit) (! Suspend)
+    (define (refuse-compressed (json Json)) (→ Unit) (! Invalid-Gltf)
       (for-each (lambda (extension)
                   (match extension
                     ((Json-String name)
@@ -321,7 +320,10 @@
                 (gltf-items json "extensionsRequired")))
 
     ;; The item a scene names by `index`.
-    (define (gltf-ref (items (Array T)) (index I64) (kind String)) (→ T) (! Suspend) (∀ (T))
+    (define (gltf-ref (items (Array T)) (index I64) (kind String))
+      (→ T)
+      (! Invalid-Gltf)
+      (∀ (T))
       (if (and (>= index 0) (< index (array-length items)))
           (array-ref items index)
           (unreadable (string-append "the scene has no " kind " " (repr index)))))
@@ -356,7 +358,7 @@
         (_ (None))))
 
     (define (image-source (image Json) (views (Array Json)) (buffers (Array Buffer)) (base String))
-      (→ Source) (! Suspend)
+      (→ Source) (! Invalid-Gltf)
       (match (json-member image "bufferView")
         ((Some (Json-Integer index))
          (let* ((view (gltf-ref views index "buffer view")) (buffer (gltf-integer view "buffer" 0)))
@@ -373,7 +375,7 @@
     (define (source-bytes (source Source)
                           (files (List (Pair String Bytes)))
                           (buffers (List Bytes)))
-      (→ Bytes) (! Suspend)
+      (→ Bytes) (! Invalid-Gltf)
       (match source
         ((File-Source path)
          (match (assoc-ref files path)
@@ -388,7 +390,9 @@
 
     ;; The bytes the scene reads of a buffer, which may be the start of a
     ;; longer file.
-    (define (buffer-bytes (buffer Buffer) (files (List (Pair String Bytes)))) (→ Bytes) (! Suspend)
+    (define (buffer-bytes (buffer Buffer) (files (List (Pair String Bytes))))
+      (→ Bytes)
+      (! Invalid-Gltf)
       (let ((bytes (source-bytes (● buffer source) files (Nil))))
         (if (< (array-length bytes) (● buffer length))
             (unreadable (string-append (match (● buffer source)
@@ -404,7 +408,7 @@
     ;; view lies within its buffer; one without is read as the first
     ;; view's bytes, though glTF means zeros.
     (define (accessor-of (accessor Json) (views (Array Json)) (buffers (Array Buffer)))
-      (→ Attribute) (! Suspend)
+      (→ Attribute) (! Invalid-Gltf)
       (let* ((view (gltf-ref views (gltf-integer accessor "bufferView" 0) "buffer view"))
              (buffer (gltf-ref buffers (gltf-integer view "buffer" 0) "buffer"))
              (component (gltf-integer accessor "componentType" 5126))
@@ -453,7 +457,7 @@
     (define (primitives-of (mesh Json)
                            (accessors (Array Attribute))
                            (bounds (Array (Pair (List F64) (List F64)))))
-      (→ (List Primitive)) (! Suspend)
+      (→ (List Primitive)) (! Invalid-Gltf)
       (fold-right (lambda (primitive rest)
                     (if (= (gltf-integer primitive "mode" 4) 4)
                         (match (primitive-of primitive accessors bounds)
@@ -466,13 +470,14 @@
     (define (primitive-of (primitive Json)
                           (accessors (Array Attribute))
                           (bounds (Array (Pair (List F64) (List F64)))))
-      (→ (Option Primitive)) (! Suspend)
+      (→ (Option Primitive)) (! Invalid-Gltf)
       (let* ((attributes (member-or primitive "attributes"))
-             (accessor (lambda ((holder Json) (name String)) (→ (Option Attribute)) (! Suspend)
-                         (match (json-member holder name)
-                           ((Some (Json-Integer index))
-                            (Some (gltf-ref accessors index "accessor")))
-                           (_ (None))))))
+             (accessor
+              (lambda ((holder Json) (name String)) (→ (Option Attribute)) (! Invalid-Gltf)
+                (match (json-member holder name)
+                  ((Some (Json-Integer index))
+                   (Some (gltf-ref accessors index "accessor")))
+                  (_ (None))))))
         (match (json-member attributes "POSITION")
           ((Some (Json-Integer position))
            (Some (new Primitive
@@ -493,9 +498,9 @@
     ;; A texture reference's image, -1 when it has none.
     (define (surface-weight (m Json) (key String)) (→ F64)
       (max 0.0 (min 1.0 (number-or (member-or m "extras") key 0.0))))
-    (define (material-of (material Json) (images (Array I64))) (→ Material) (! Suspend)
+    (define (material-of (material Json) (images (Array I64))) (→ Material) (! Invalid-Gltf)
       (let* ((pbr (member-or material "pbrMetallicRoughness"))
-             (image (lambda ((holder Json) (name String)) (→ I64) (! Suspend)
+             (image (lambda ((holder Json) (name String)) (→ I64) (! Invalid-Gltf)
                       (let ((texture (gltf-integer (member-or holder name) "index" -1)))
                         (if (< texture 0) -1 (gltf-ref images texture "texture")))))
              (strength (number-or (member-or (member-or material "extensions")
@@ -589,7 +594,9 @@
           (append (● g materials) (list default-material))
           (scene-materials g)))
     (define (drawable-materials (g Gltf)) (→ (List Material)) (model-materials g))
-    (define (position-component (bytes Bytes) (a Attribute) (at I64) (axis I64)) (→ F64) (! Suspend)
+    (define (position-component (bytes Bytes) (a Attribute) (at I64) (axis I64))
+      (→ F64)
+      (! Invalid-Gltf)
       (let* ((format (● a component))
              (size (case format
                      ((5120 5121) 1)
@@ -605,7 +612,9 @@
                   v)))))
 
     ;; Read a position relative to its own buffer, or the packed buffer table.
-    (define (position-at (bytes Bytes) (base I64) (a Attribute) (i I64)) (→ (List F64)) (! Suspend)
+    (define (position-at (bytes Bytes) (base I64) (a Attribute) (i I64))
+      (→ (List F64))
+      (! Invalid-Gltf)
       (let ((at (+ (- (● a offset) base) (* i (● a stride)))))
         (map (lambda (axis) (position-component bytes a at axis)) (list 0 1 2))))
     (define (placed-center (p Placed)) (→ (List F64))
@@ -639,7 +648,7 @@
     ;; Each primitive under the default scene's roots, placed by the
     ;; matrices of the nodes above it.
     (define (scene-placed (json Json) (meshes (Array (List Primitive))))
-      (→ (List Placed)) (! Suspend)
+      (→ (List Placed)) (! Invalid-Gltf)
       (let* ((scenes (list->array (gltf-items json "scenes")))
              (roots (if (= (array-length scenes) 0)
                         (Nil)
@@ -655,7 +664,7 @@
                          (index I64)
                          (parent (List F64))
                          (depth I64))
-      (→ (List Placed)) (! Suspend)
+      (→ (List Placed)) (! Invalid-Gltf)
       (when (> depth (array-length nodes))
         (unreadable "the scene's nodes form a loop"))
       (let* ((node (gltf-ref nodes index "node"))
@@ -799,7 +808,7 @@
     ;; header starting "glTF", then chunks of a length, a type and that
     ;; many bytes: the JSON, then the binary chunk if it has one. Any other
     ;; file is the JSON, with an empty chunk.
-    (define (file-chunks (file Bytes)) (→ (Pair Bytes Bytes)) (! Suspend)
+    (define (file-chunks (file Bytes)) (→ (Pair Bytes Bytes)) (! Invalid-Gltf)
       (if (and (>= (array-length file) 20) (= (u32 file 0) 1179937895))
           (let* ((json-end (+ 20 (u32 file 12))) (bin (+ 8 json-end)))
             (Pair (chunk file 20 json-end) (if (<= bin (array-length file))
@@ -807,7 +816,7 @@
                                                (make-array 0 (i32->u8 0)))))
           (Pair file (make-array 0 (i32->u8 0)))))
 
-    (define (chunk (file Bytes) (from I64) (to I64)) (→ Bytes) (! Suspend)
+    (define (chunk (file Bytes) (from I64) (to I64)) (→ Bytes) (! Invalid-Gltf)
       (if (<= to (array-length file))
           (subarray file from to)
           (unreadable "the .glb file is cut short")))
@@ -1127,7 +1136,7 @@
        (rig Rig)
        (clips (List Clip))
        (binding Skin-Binding)))
-    (define (named-clip (model Rigged) (name String)) (→ Clip) (! Suspend)
+    (define (named-clip (model Rigged) (name String)) (→ Clip) (! Invalid-Gltf)
       (match (find (lambda (c) (= (● c name) name)) (● model clips))
         ((Some c) c) ((None) (unreadable (string-append "no animation named " name)))))
 
@@ -1137,15 +1146,15 @@
       ((document Document)
        (bytes Bytes)
        (nodes (Array Json))))
-    (define (int (json Json)) (→ I64) (! Suspend)
+    (define (int (json Json)) (→ I64) (! Invalid-Gltf)
       (match json ((Json-Integer i) i) (_ (unreadable "expected a node index"))))
-    (define (accessor (data Data) (index I64)) (→ Attribute) (! Suspend)
+    (define (accessor (data Data) (index I64)) (→ Attribute) (! Invalid-Gltf)
       (gltf-ref (● data document accessors) index "accessor"))
-    (define (expect-floats (a Attribute) (width I64)) (→ Attribute) (! Suspend)
+    (define (expect-floats (a Attribute) (width I64)) (→ Attribute) (! Invalid-Gltf)
       (unless (and (= (● a component) 5126) (= (● a width) width) (not (● a normalized)))
         (unreadable "wrong shape or component type for animation accessor"))
       a)
-    (define (component (bytes Bytes) (a Attribute) (i I64) (k I64)) (→ F32) (! Suspend)
+    (define (component (bytes Bytes) (a Attribute) (i I64) (k I64)) (→ F32) (! Invalid-Gltf)
       (let* ((type (● a component)) (size (match type (5121 1) (5123 2) (_ 4)))
              (at (+ (● a offset) (+ (* i (● a stride)) (* k size))))
              (byte (lambda ((n I64) (shift I32)) (→ I32)
@@ -1157,18 +1166,18 @@
           (_ (let ((v (bits->f32 (i32-or (i32-or lo (byte 1 8)) (i32-or (byte 2 16) (byte 3 24))))))
                (unless (<= (abs v) 3.4028234e38) (unreadable "nonfinite animation value"))
                v)))))
-    (define (value-at (bytes Bytes) (a Attribute) (i I64)) (→ Vec4f) (! Suspend)
-      (let ((v (lambda ((k I64)) (→ F32) (! Suspend) (component bytes a i k))))
+    (define (value-at (bytes Bytes) (a Attribute) (i I64)) (→ Vec4f) (! Invalid-Gltf)
+      (let ((v (lambda ((k I64)) (→ F32) (! Invalid-Gltf) (component bytes a i k))))
         (v4 (v 0) (v 1) (v 2) (if (= (● a width) 4) (v 3) 0.0))))
     (define (local-vector (node Json) (name String) (defaults (List F64))) (→ Vec4f)
       (let ((v (map f64->f32 (gltf-numbers node name defaults))))
         (v4 (list-ref v 0) (list-ref v 1) (list-ref v 2) (if (= (length v) 4) (list-ref v 3) 0.0))))
-    (define (rotation-key (v Vec4f)) (→ Vec4f) (! Suspend)
+    (define (rotation-key (v Vec4f)) (→ Vec4f) (! Invalid-Gltf)
       (let ((n (sqrt (+ (+ (* (● v x) (● v x)) (* (● v y) (● v y)))
                         (+ (* (● v z) (● v z)) (* (● v w) (● v w)))))))
         (unless (< (abs (- n 1.0)) 0.01) (unreadable "invalid rotation quaternion"))
         (v4 (/ (● v x) n) (/ (● v y) n) (/ (● v z) n) (/ (● v w) n))))
-    (define (rest-local (node Json)) (→ Transform) (! Suspend)
+    (define (rest-local (node Json)) (→ Transform) (! Invalid-Gltf)
       (new Transform (translation (local-vector node "translation" (list 0.0 0.0 0.0)))
            (rotation (rotation-key (local-vector node "rotation" (list 0.0 0.0 0.0 1.0))))
            (scale (local-vector node "scale" (list 1.0 1.0 1.0)))))
@@ -1181,7 +1190,9 @@
 
     ;; ---- Hierarchy and bind pose ----
 
-    (define (descendants (nodes (Array Json)) (i I64) (parent I64)) (→ (List Rig-Node)) (! Suspend)
+    (define (descendants (nodes (Array Json)) (i I64) (parent I64))
+      (→ (List Rig-Node))
+      (! Invalid-Gltf)
       (let ((n (array-ref nodes i)))
         (Cons (new Rig-Node
                 (name (gltf-text n "name" ""))
@@ -1190,7 +1201,7 @@
                 (fixed (fixed-matrix n)))
               (concatenate (map (lambda (child) (descendants nodes (int child) i))
                                 (gltf-items n "children"))))))
-    (define (hierarchy (nodes (Array Json))) (→ (List Rig-Node)) (! Suspend)
+    (define (hierarchy (nodes (Array Json))) (→ (List Rig-Node)) (! Invalid-Gltf)
       (let* ((n (array-length nodes)) (ids (iota n))
              (parents (fold-left
                        (lambda (parents i)
@@ -1208,7 +1219,7 @@
         (let ((links (concatenate (map (lambda (i) (descendants nodes i -1)) roots))))
           (unless (= (length links) n) (unreadable "the rig's nodes form a loop"))
           links)))
-    (define (skin-joints (data Data) (skin Json)) (→ (List Joint)) (! Suspend)
+    (define (skin-joints (data Data) (skin Json)) (→ (List Joint)) (! Invalid-Gltf)
       (let* ((nodes (map int (gltf-items skin "joints"))) (count (length nodes))
              (binds (match (json-member skin "inverseBindMatrices")
                       ((Some a) (Some (expect-floats (accessor data (int a)) 16)))
@@ -1241,7 +1252,7 @@
                                            (Cons (Pair at end) ranges)))))))
     (define (skin-id (data Data) (p Placed)) (→ I64)
       (gltf-integer (array-ref (● data nodes) (● p node)) "skin" -1))
-    (define (require-attr (a (Option Attribute)) (count I64)) (→ Attribute) (! Suspend)
+    (define (require-attr (a (Option Attribute)) (count I64)) (→ Attribute) (! Invalid-Gltf)
       (match a
         ((Some a)
          (unless (and (= (● a width) 4) (= (● a count) count))
@@ -1253,8 +1264,8 @@
                               (w Attribute)
                               (range (Pair I64 I64))
                               (i I64))
-      (→ Influence) (! Suspend)
-      (let* ((slot (lambda ((k I64)) (→ I32) (! Suspend)
+      (→ Influence) (! Invalid-Gltf)
+      (let* ((slot (lambda ((k I64)) (→ I32) (! Invalid-Gltf)
                      (let ((s (+ (● range first) (f32->i64 (component bytes j i k)))))
                        (unless (< s (● range second)) (unreadable "vertex joint outside its skin"))
                        (i64->i32 s))))
@@ -1266,7 +1277,7 @@
               (v4 (/ (● v x) total) (/ (● v y) total) (/ (● v z) total) (/ (● v w) total))))))
     (define (skin-vertices (p Primitive) (bytes Bytes) (range (Pair I64 I64)))
       (→ (List Influence))
-      (! Suspend)
+      (! Invalid-Gltf)
       (let* ((n (● p positions count))
              (j (require-attr (● p joints) n))
              (w (require-attr (● p weights) n)))
@@ -1278,7 +1289,7 @@
 
     ;; ---- Clips ----
 
-    (define (key-times (data Data) (input I64)) (→ (Array F64)) (! Suspend)
+    (define (key-times (data Data) (input I64)) (→ (Array F64)) (! Invalid-Gltf)
       (let* ((a (expect-floats (accessor data input) 1))
              (keys (array-generate (● a count)
                                    (lambda (i) (f32->f64 (component (● data bytes) a i 0))))))
@@ -1287,18 +1298,18 @@
                                 (unreadable "animation key times must increase")))
                   (iota (- (● a count) 1)))
         keys))
-    (define (interpolation (s Json)) (→ Interpolation) (! Suspend)
+    (define (interpolation (s Json)) (→ Interpolation) (! Invalid-Gltf)
       (let ((mode (gltf-text s "interpolation" "LINEAR")))
         (cond ((= mode "STEP") (Stepped)) ((= mode "LINEAR") (Interpolated))
               (else (unreadable (string-append "unsupported animation interpolation: " mode))))))
-    (define (target-property (target Json)) (→ Property) (! Suspend)
+    (define (target-property (target Json)) (→ Property) (! Invalid-Gltf)
       (let ((path (gltf-text target "path" "")))
         (cond ((= path "translation") (Translation)) ((= path "rotation") (Rotation))
               ((= path "scale") (Scale))
               (else (unreadable "unsupported animation target")))))
     (define (key-values (data Data) (s Json) (property Property) (count I64))
       (→ (Array Vec4f))
-      (! Suspend)
+      (! Invalid-Gltf)
       (let ((a (expect-floats (accessor data (gltf-integer s "output" -1))
                               (match property ((Rotation) 4) (_ 3)))))
         (unless (= count (● a count)) (unreadable "animation key and value counts differ"))
@@ -1306,7 +1317,9 @@
                                             (match property
                                               ((Rotation) (rotation-key v))
                                               (_ v)))))))
-    (define (track-of (data Data) (samplers (Array Json)) (channel Json)) (→ Track) (! Suspend)
+    (define (track-of (data Data) (samplers (Array Json)) (channel Json))
+      (→ Track)
+      (! Invalid-Gltf)
       (let* ((target (match (json-member channel "target")
                        ((Some v) v)
                        ((None) (unreadable "missing animation target"))))
@@ -1329,7 +1342,7 @@
            (let* ((property (match (● track property) ((Translation) 0) ((Rotation) 1) ((Scale) 2)))
                   (k (+ (* 3 (● track node)) property)))
              (if (array-ref seen k) #f (check rest (array-set seen k #t))))))))
-    (define (clip-of (data Data) (animation Json)) (→ Clip) (! Suspend)
+    (define (clip-of (data Data) (animation Json)) (→ Clip) (! Invalid-Gltf)
       (let* ((samplers (list->array (gltf-items animation "samplers")))
              (tracks (map (lambda (channel) (track-of data samplers channel))
                           (gltf-items animation "channels"))))
@@ -1346,7 +1359,7 @@
 
     ;; ---- Assembly ----
 
-    (define (supported-layout! (json Json)) (→ Unit) (! Suspend)
+    (define (supported-layout! (json Json)) (→ Unit) (! Invalid-Gltf)
       (for-each (lambda (a)
                   (match (json-member a "sparse")
                     ((Some _) (unreadable "sparse animation accessors are unsupported"))
@@ -1364,8 +1377,8 @@
                                           (_ (unit))))
                             (gltf-items mesh "primitives"))) (gltf-items json "meshes")))
     (define (load-buffers (buffers (List Buffer))
-                          (read (Fn (List String) → (List Bytes) ! IO Suspend)))
-      (→ (List Bytes)) (! IO Suspend)
+                          (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf)))
+      (→ (List Bytes)) (! IO Suspend Invalid-Gltf)
       (let* ((paths (concatenate
                      (map (lambda (b) (match (● b source) ((File-Source p) (list p)) (_ (Nil))))
                           buffers)))
@@ -1385,8 +1398,8 @@
     ;; offsets as the GPU, including the alignment gaps between buffers.
     (define (read-rigged-gltf (file Bytes)
                               (base String)
-                              (read (Fn (List String) → (List Bytes) ! IO Suspend)))
-      (→ Rigged) (! IO Suspend)
+                              (read (Fn (List String) → (List Bytes) ! IO Suspend Invalid-Gltf)))
+      (→ Rigged) (! IO Suspend Invalid-Gltf)
       (let* ((doc (read-document file base)) (g (● doc scene)) (json (● doc json)))
         (supported-layout! json)
         (let* ((loaded (zip (● g buffers) (load-buffers (● g buffers) read)))
@@ -1401,16 +1414,18 @@
           (rigged-model data (Gltf-buffers-set g buffers)))))
 
     (define (placement-influences (d Data) (p Placed) (ranges (Array (Pair I64 I64)))
-                                  (rigid (List I64)) (first I64)) (→ (List Influence)) (! Suspend)
-                                  (let ((s (skin-id d p)) (prim (● p primitive)))
-                                    (if (>= s 0)
-                                        (skin-vertices prim (● d bytes) (gltf-ref ranges s "skin"))
-                                        (match (list-index (lambda (n) (= n (● p node))) rigid)
-                                          ((Some k)
-                                           (let ((v (rigid-influence (i64->i32 (+ first k)))))
-                                             (map (lambda (_) v) (iota (● prim positions count)))))
-                                          ((None) (panic "missing rigid mesh node"))))))
-    (define (rigged-model (d Data) (g Gltf)) (→ Rigged) (! Suspend)
+                                  (rigid (List I64)) (first I64))
+      (→ (List Influence))
+      (! Invalid-Gltf)
+      (let ((s (skin-id d p)) (prim (● p primitive)))
+        (if (>= s 0)
+            (skin-vertices prim (● d bytes) (gltf-ref ranges s "skin"))
+            (match (list-index (lambda (n) (= n (● p node))) rigid)
+              ((Some k)
+               (let ((v (rigid-influence (i64->i32 (+ first k)))))
+                 (map (lambda (_) v) (iota (● prim positions count)))))
+              ((None) (panic "missing rigid mesh node"))))))
+    (define (rigged-model (d Data) (g Gltf)) (→ Rigged) (! Invalid-Gltf)
       (let* ((json (● d document json)) (nodes (● d nodes)) (placed (● g placed))
              (skins (map (lambda (s) (skin-joints d s)) (gltf-items json "skins")))
              (ranges (skin-ranges skins)) (joints (concatenate skins)) (first (length joints))
@@ -1705,9 +1720,9 @@
                           (map f32->f64 (list (● v x) (● v y) (● v z) (● v w))))
                         (list (● m x) (● m y) (● m z) (● m w)))))
     ;; Read each referenced asset once. Repeated placements share its buffers and materials.
-    (define (scene-geometry (node Scene-Node) (load (Fn String → Gltf ! IO Suspend)))
+    (define (scene-geometry (node Scene-Node) (load (Fn String → Gltf ! IO Suspend Invalid-Gltf)))
       (→ Gltf)
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (match node
         ((Model-Node path) (load path))
         (_

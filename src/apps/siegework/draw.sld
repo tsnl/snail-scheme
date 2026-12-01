@@ -253,23 +253,28 @@
     (define (make-shapes (r (api:Renderer Host-Gpu)) (paints (List Paint)))
       (→ Shapes)
       (! IO Suspend)
-      (let* ((table (looks paints))
-             (palette
-              (api:create-palette! r (new api:Palette-Source (materials materials) (images (Nil))
-                                          (frames (list table table)))))
-             (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
-             (meshes (concatenate
-                      (map (lambda (shape)
-                             (map (lambda (material)
-                                    (api:create-mesh! r
-                                                      (shape-name (mesh-index shape) (= material 1))
-                                                      (shape-gltf shape materials material)
-                                                      none
-                                                      palette
-                                                      (None)))
-                                  (list 0 1)))
-                           all-meshes))))
-        (new Shapes (paints (length paints)) (palette palette) (meshes meshes))))
+      (handle Invalid-Gltf ((invalid-gltf (lambda (why) (panic why))))
+              (let* ((table (looks paints))
+                     (palette
+                      (api:create-palette! r
+                                           (new api:Palette-Source
+                                             (materials materials)
+                                             (images (Nil))
+                                             (frames (list table table)))))
+                     (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
+                     (meshes (concatenate
+                              (map (lambda (shape)
+                                     (map (lambda (material)
+                                            (api:create-mesh! r
+                                                              (shape-name (mesh-index shape)
+                                                                          (= material 1))
+                                                              (shape-gltf shape materials material)
+                                                              none
+                                                              palette
+                                                              (None)))
+                                          (list 0 1)))
+                                   all-meshes))))
+                (new Shapes (paints (length paints)) (palette palette) (meshes meshes)))))
     (define (dispose-shapes! (r (api:Renderer Host-Gpu)) (shapes Shapes)) (→ Unit) (! IO Suspend)
       (for-each (lambda (mesh) (api:dispose! r mesh)) (● shapes meshes))
       (api:dispose! r (● shapes palette)))

@@ -143,7 +143,7 @@
     (define (translated (x F32) (y F32) (z F32)) (→ Mat4x4f)
       (new Mat4x4f (x (● unit-matrix x)) (y (● unit-matrix y))
            (z (● unit-matrix z)) (w (v4 x y z 1.0))))
-    (define (check-scene-graph (g Gltf)) (→ Unit) (! IO Suspend)
+    (define (check-scene-graph (g Gltf)) (→ Unit) (! IO Suspend Invalid-Gltf)
       (let* ((child (Model-Node "box.gltf"))
              (root (Group-Node (translated 4.0 0.0 0.0)
                                (list child (Group-Node (translated 0.0 3.0 0.0) (list child)))))
@@ -172,7 +172,7 @@
     ;; A renderer of each part as a mesh, all with the glTF's palette; the
     ;; sun, which casts shadows, and the flat light; and the furnace's sky.
     (define (parts-renderer (gpu Host-Gpu) (recording (Option api:Recording)) (g Gltf))
-      (→ (api:Renderer Host-Gpu)) (! IO Suspend)
+      (→ (api:Renderer Host-Gpu)) (! IO Suspend Invalid-Gltf)
       (let* ((r (api:make-renderer gpu recording))
              (none (lambda ((_ (List String))) (→ (List Bytes)) (Nil)))
              (palette (api:create-gltf-palette! r g none (None))))
@@ -190,7 +190,7 @@
     ;; A frame without the opaque and masked parts shows the blended box
     ;; through where the cutout was; a renderer replaying the recording of
     ;; all three frames ends where this one did.
-    (define (selected-parts (gpu Host-Gpu) (g Gltf)) (→ Unit) (! IO Suspend)
+    (define (selected-parts (gpu Host-Gpu) (g Gltf)) (→ Unit) (! IO Suspend Invalid-Gltf)
       (let* ((trace (byte-writer))
              (r (parts-renderer gpu (Some (api:recording-to trace)) g))
              (parts (iota (length (● g placed))))
@@ -212,7 +212,7 @@
           (api:release-renderer! replay))))
     (define (forward-material-check (gpu Host-Gpu) (resources Host-Resources))
       (→ String)
-      (! IO Suspend)
+      (! IO Suspend Invalid-Gltf)
       (let* ((model (read-gltf (read-resource resources (link-file "materials.gltf")) ""))
              (r (parts-renderer gpu (None) model))
              (parts (iota (length (● model placed))))

@@ -31,7 +31,7 @@
       ((bytes Bytes)
        (position I64)))
 
-    (effect Invalid-Wire ((ctl invalid-wire (Fn String → Never))))
+    (effect Invalid-Wire ((invalid-wire (Fn String → Never))))
 
     (typeclass (Serialize T)
       (declare (encode (value T) (encoder Encoder)) (→ Encoder)))
@@ -45,16 +45,23 @@
     (define (serialize (value T)) (→ Bytes) (∀ (T)) (⊨ (Serialize T))
       (list->array (reverse (encode value (Nil)))))
 
+    (define (wire-value (bytes Bytes) (read (Fn Decoder → (Pair T Decoder) ! Invalid-Wire)))
+      (→ T) (! Invalid-Wire) (∀ (T))
+      (match (read (new Decoder (bytes bytes) (position 0)))
+        ((Pair value rest)
+         (if (= (● rest position) (array-length bytes)) value
+             (bad-wire "wire data has trailing bytes")))))
+
     (define (read-wire (bytes Bytes) (read (Fn Decoder → (Pair T Decoder) ! Invalid-Wire)))
-      (→ (Result T String)) (∀ (T))
-      (handle Invalid-Wire ((invalid-wire (lambda (why _resume) (Err why))))
-              (match (read (new Decoder (bytes bytes) (position 0)))
-                ((Pair value rest)
-                 (if (= (● rest position) (array-length bytes)) (Ok value)
-                     (Err "wire data has trailing bytes"))))))
+      (→ (Result T String)) (! Suspend) (∀ (T))
+      (call/cc (lambda (exit)
+                 (resume exit (handle Invalid-Wire
+                                      ((invalid-wire (lambda (why) (resume exit (Err why)))))
+                                      (Ok (wire-value bytes read)))))))
 
     (define (deserialize (bytes Bytes)) (→ T) (∀ (T)) (⊨ (Deserialize T))
-      (match (read-wire bytes decode) ((Ok value) value) ((Err why) (panic why))))
+      (handle Invalid-Wire ((invalid-wire (lambda (why) (panic why))))
+              (wire-value bytes decode)))
 
     (define (byte-at (bytes Bytes) (at I64)) (→ U8) (! Invalid-Wire)
       (if (>= at (array-length bytes)) (bad-wire "wire data ended early")

@@ -161,12 +161,14 @@
            ((None) type)))
         (_ type)))
 
-    (define (unify (ck Checker) (expected Type) (actual Type) (loc Loc)) (→ Checker) (! Suspend)
+    (define (unify (ck Checker) (expected Type) (actual Type) (loc Loc))
+      (→ Checker)
+      (! Compiler-Stop)
       (threading ck ((agreed (unify? expected actual)))
                  (if agreed ck (type-mismatch ck expected actual loc))))
 
     (define (type-mismatch (ck Checker) (expected Type) (actual Type) (loc Loc))
-      (→ T) (! Suspend) (∀ (T))
+      (→ T) (! Compiler-Stop) (∀ (T))
       (compile-error loc
                      (string-append "type mismatch: expected "
                                     (type->string (known-type ck expected))
@@ -195,10 +197,12 @@
     ;; A function value can be used by a caller that allows more effects.
     ;; Its arguments flow into the value and its result flows out. Other
     ;; type constructors retain their existing invariant unification.
-    (define (fits (ck Checker) (expected Type) (actual Type) (loc Loc)) (→ Checker) (! Suspend)
+    (define (fits (ck Checker) (expected Type) (actual Type) (loc Loc))
+      (→ Checker)
+      (! Compiler-Stop)
       ;; Blame the complete value at this use even when variance finds a
       ;; mismatch in a nested parameter. This preserves both function types.
-      (define (walk (ck Checker) (want Type) (have Type)) (→ Checker) (! Suspend)
+      (define (walk (ck Checker) (want Type) (have Type)) (→ Checker) (! Compiler-Stop)
         (match (Pair (head ck want) (head ck have))
           ((Pair (T-Arrow params result row) (T-Arrow others other-result other-row))
            (unless (= (length params) (length others)) (type-mismatch ck expected actual loc))
@@ -250,10 +254,14 @@
       (and (or (undecided? ck a) (undecided? ck b))
            (not (type=? (resolve-type (solution ck) a) (resolve-type (solution ck) b)))))
 
-    (define (retry-equation (ck Checker) (equation (Pair Type Type))) (→ Checker) (! Suspend)
+    (define (retry-equation (ck Checker) (equation (Pair Type Type)))
+      (→ Checker)
+      (! Compiler-Stop)
       (unify ck (● equation first) (● equation second) (● ck origin)))
 
-    (define (unresolved-equation (ck Checker) (equation (Pair Type Type))) (→ Unit) (! Suspend)
+    (define (unresolved-equation (ck Checker) (equation (Pair Type Type)))
+      (→ Unit)
+      (! Compiler-Stop)
       (let ((undecided (if (undecided? ck (● equation first))
                            (● equation first)
                            (● equation second))))
@@ -383,12 +391,14 @@
     ;; Unknown latent effects stay as obligations until class resolution has
     ;; supplied their lower bounds. Neither pure nor the whole caller row is
     ;; a valid early guess for an unresolved callback or destructor.
-    (define (perform (ck Checker) (latent Type) (row Type) (loc Loc)) (→ Checker) (! Suspend)
+    (define (perform (ck Checker) (latent Type) (row Type) (loc Loc))
+      (→ Checker)
+      (! Compiler-Stop)
       (threading ck ((included (propagate-inclusion latent row loc)))
                  (if included ck (want ck (Want-Inclusion latent row loc)))))
 
     (define (propagate-inclusion (ck Checker) (latent Type) (row Type) (loc Loc))
-      (→ (Pair Bool Checker)) (! Suspend)
+      (→ (Pair Bool Checker)) (! Compiler-Stop)
       (let* ((source (flatten-row (solution ck) latent))
              (target (flatten-row (solution ck) row))
              (missing (label-difference (● source first) (● target first))))
@@ -411,7 +421,10 @@
                            (propagate-inclusion ck latent row loc))
                 (effect-refusal ck latent loc)))))
 
-    (define (effect-refusal (ck Checker) (latent Type) (loc Loc)) (→ T) (! Suspend) (∀ (T))
+    (define (effect-refusal (ck Checker) (latent Type) (loc Loc))
+      (→ T)
+      (! Compiler-Stop)
+      (∀ (T))
       (let ((flat (flatten-row (solution ck) latent)))
         (compile-error loc
                        (string-append "this performs effects its context does not allow:"
@@ -420,16 +433,18 @@
 
     ;; Propagation can expose a label through several calls. Each growth
     ;; allocates a fresh tail, so the counter also detects a fixed point.
-    (define (propagate-inclusions (ck Checker)) (→ Checker) (! Suspend)
+    (define (propagate-inclusions (ck Checker)) (→ Checker) (! Compiler-Stop)
       (let* ((before (● ck counter))
              (ck (fold-left propagate-wanted-inclusion ck (reverse (● ck wanted)))))
         (if (= before (● ck counter)) ck (propagate-inclusions ck))))
 
-    (define (solve-inclusions (ck Checker)) (→ Checker) (! Suspend)
+    (define (solve-inclusions (ck Checker)) (→ Checker) (! Compiler-Stop)
       (let ((ck (propagate-inclusions ck)))
         (fold-left finish-wanted-inclusion ck (reverse (● ck wanted)))))
 
-    (define (propagate-wanted-inclusion (ck Checker) (want Wanted)) (→ Checker) (! Suspend)
+    (define (propagate-wanted-inclusion (ck Checker) (want Wanted))
+      (→ Checker)
+      (! Compiler-Stop)
       (match want
         ((Want-Inclusion latent row loc) (● (propagate-inclusion ck latent row loc) second))
         (_ ck)))
@@ -437,7 +452,9 @@
     ;; Residual tails share one row variable. This conservative completion
     ;; avoids adding bounded-row schemes; a closed allowance closes a still
     ;; unconstrained source tail only after all class obligations.
-    (define (finish-wanted-inclusion (ck Checker) (want Wanted)) (→ Checker) (! Suspend)
+    (define (finish-wanted-inclusion (ck Checker) (want Wanted))
+      (→ Checker)
+      (! Compiler-Stop)
       (match want
         ((Want-Inclusion latent row loc)
          (threading ck ((included (propagate-inclusion latent row loc)))
@@ -481,7 +498,7 @@
 
     (define (instantiate (ck Checker) (scheme Scheme) (loc Loc))
       (→ (Pair Instantiated Checker))
-      (! Suspend)
+      (! Compiler-Stop)
       (threading ck ((metas (fresh-bindings (● scheme vars)))
                      (evidence (each (lambda (ck constraint)
                                        (want-class ck (substitute-constraint metas constraint) loc))
@@ -495,7 +512,7 @@
 
     (define (fresh-bindings (ck Checker) (vars (List String)))
       (→ (Pair Substitution Checker))
-      (! Suspend)
+      (! Compiler-Stop)
       (each ck
             (lambda (ck var)
               (threading ck ((meta (fresh-meta)))
@@ -519,7 +536,7 @@
                  (zip names types)))
 
     (define (variable-type (ck Checker) (name String) (loc Loc))
-      (→ (Pair Instantiated Checker)) (! Suspend)
+      (→ (Pair Instantiated Checker)) (! Compiler-Stop)
       (match (table-ref (● ck locals) name)
         ((Some local)
          (Pair (new Instantiated (type local) (types (Nil)) (evidence (Nil))) ck))
@@ -543,7 +560,7 @@
 
     ;; The typed expression of a resolved term, and what checking it taught.
 
-    (define (infer (ck Checker) (expr Resolved)) (→ (Pair Expr Checker)) (! Suspend)
+    (define (infer (ck Checker) (expr Resolved)) (→ (Pair Expr Checker)) (! Compiler-Stop)
       (let ((loc (● expr loc)))
         (match (● expr term)
           ((R-Lit value)
@@ -581,6 +598,8 @@
           ((R-Match scrutinee clauses) (infer-match ck scrutinee clauses loc))
           ;; An annotation is what its expression is checked against, and is
           ;; then that expression.
+          ((R-Implementation params result value)
+           (check-result ck value (T-Arrow params result (● ck ambient))))
           ((R-Under effect inner)
            (within ck (lambda (outer)
                         (infer
@@ -595,7 +614,7 @@
                           (params (List String))
                           (body Resolved)
                           (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((types (each (lambda (ck param) (fresh-meta ck)) params))
                      (row (fresh-meta))
                      (body (within (lambda (inner)
@@ -610,9 +629,9 @@
     ;; A sub-check that may change the scope, resumed in this checker's:
     ;; everything it learns flows back, and only its scope is discarded.
 
-    (define (within (ck Checker) (check (Fn Checker → (Pair A Checker) ! Suspend)))
-      (→ (Pair A Checker)) (! Suspend)
-      (∀ (A))
+    (define (within (ck Checker) (check (Fn Checker → (Pair A Checker) ! E)))
+      (→ (Pair A Checker)) (! E)
+      (∀ (A E))
       (match (check ck)
         ((Pair value done) (Pair value (resumed ck done)))))
 
@@ -620,7 +639,7 @@
     ;; result come from the type; anything else is inferred.
 
     (define (check-value (ck Checker) (expr Resolved) (type Type))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (match (Pair (● expr term) (head ck type))
         ((Pair (R-New callee fields) _)
          (infer-new ck callee fields (● expr loc) (Some type)))
@@ -666,7 +685,7 @@
     ;; Infer with the expected type, which the resulting type then meets.
 
     (define (check-result (ck Checker) (expr Resolved) (type Type))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((expr (check-value expr type))
                      (then (fits type (● expr type) (● expr loc))))
                  (Pair expr ck)))
@@ -677,7 +696,7 @@
     (define (check-lambda (ck Checker) (expr Resolved) (params (List String))
                           (body Resolved) (type Type) (param-types (List Type))
                           (result Type))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((body (within (lambda (inner)
                                      (check-result (bind-locals inner params param-types)
                                                    body
@@ -689,7 +708,7 @@
                        (args (List Resolved))
                        (loc Loc)
                        (expected (Option Type)))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((callee (infer callee))
                      (then (result-context callee expected loc))
                      (args (infer-arguments callee args))
@@ -703,7 +722,7 @@
     ;; the checked result uses the existing constructor.
     (define (infer-new (ck Checker) (callee Resolved) (fields (List Initializer))
                        (loc Loc) (expected (Option Type)))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((callee (infer callee)) (then (result-context callee expected loc)))
                  (match (● callee type)
                    ((T-Arrow params result _)
@@ -721,7 +740,7 @@
        (value Expr)))
 
     (define (check-initializer (ck Checker) (field Initializer) (params (List Type)))
-      (→ (Pair Initialized Checker)) (! Suspend)
+      (→ (Pair Initialized Checker)) (! Compiler-Stop)
       (threading ck ((value (check-result (● field value) (list-ref params (● field slot)))))
                  (Pair (new Initialized (slot (● field slot)) (name (● field name)) (value value))
                        ck)))
@@ -752,7 +771,7 @@
     ;; callbacks of producers such as map.
 
     (define (result-context (ck Checker) (callee Expr) (expected (Option Type)) (loc Loc))
-      (→ Checker) (! Suspend)
+      (→ Checker) (! Compiler-Stop)
       (match (Pair (head ck (● callee type)) expected)
         ((Pair (T-Arrow _ (T-Con result args) _) (Some type))
          (match (head ck type)
@@ -762,7 +781,7 @@
         (_ ck)))
 
     (define (infer-arguments (ck Checker) (callee Expr) (args (List Resolved)))
-      (→ (Pair (List Expr) Checker)) (! Suspend)
+      (→ (Pair (List Expr) Checker)) (! Compiler-Stop)
       (match (head ck (● callee type))
         ((T-Arrow params _ _)
          (if (= (length params) (length args))
@@ -779,7 +798,7 @@
                         (args (List Expr))
                         (result Type)
                         (loc Loc))
-      (→ Checker) (! Suspend)
+      (→ Checker) (! Compiler-Stop)
       (match (head ck callee-type)
         ((T-Arrow params callee-result row)
          (unless (= (length params) (length args))
@@ -800,7 +819,7 @@
         (other (compile-error loc (string-append "not a function: " (type->string other))))))
 
     (define (unify-arguments (ck Checker) (params (List Type)) (args (List Expr)))
-      (→ Checker) (! Suspend)
+      (→ Checker) (! Compiler-Stop)
       (fold-left (lambda (ck pair)
                    (fits ck (● pair first) (● (● pair second) type) (● (● pair second) loc)))
                  ck (zip params args)))
@@ -808,7 +827,7 @@
     ;; A function's own name is visible in its body, with a monomorphic type.
 
     (define (infer-let (ck Checker) (name String) (value Resolved) (body Resolved) (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((type (local-placeholder value))
                      (value (infer-let-value name type value))
                      (then (unify type (● value type) (● value loc)))
@@ -818,7 +837,9 @@
     ;; Reserve a lambda's identity before checking recursive references.
     ;; Captures are resolved in the outer scope, never including itself.
 
-    (define (local-placeholder (ck Checker) (value Resolved)) (→ (Pair Type Checker)) (! Suspend)
+    (define (local-placeholder (ck Checker) (value Resolved))
+      (→ (Pair Type Checker))
+      (! Compiler-Stop)
       (match (● value term)
         ((R-Ann inner type)
          (if (local-function? inner) (Pair type ck) (fresh-meta ck)))
@@ -832,7 +853,7 @@
     ;; lambda, so a recursive local function can call itself.
 
     (define (infer-let-value (ck Checker) (name String) (type Type) (value Resolved))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (if (local-function? value)
           (within ck (lambda (inner) (check-value (bind-local inner name type) value type)))
           (infer ck value)))
@@ -849,7 +870,7 @@
                          (scrutinee Resolved)
                          (clauses (List Resolved-Clause))
                          (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((result (fresh-meta)))
                  (infer-match-at ck scrutinee clauses result loc)))
 
@@ -858,7 +879,7 @@
                             (clauses (List Resolved-Clause))
                             (result Type)
                             (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((scrutinee (infer scrutinee))
                      (clauses (each (lambda (ck clause)
                                       (infer-clause ck clause (● scrutinee type) result))
@@ -871,7 +892,9 @@
     ;; A match with no clauses is exhaustive only on a type with no cases,
     ;; which has no value to reach it with.
 
-    (define (check-empty-match (ck Checker) (type Type) (loc Loc)) (→ Unit) (! Suspend)
+    (define (check-empty-match (ck Checker) (type Type) (loc Loc))
+      (→ Unit)
+      (! Compiler-Stop)
       (unless (match (head ck type)
                 ((T-Con name _)
                  (match (table-ref (● (● ck program) types) name)
@@ -888,7 +911,7 @@
                           (clause Resolved-Clause)
                           (scrutinee-type Type)
                           (result Type))
-      (→ (Pair Clause Checker)) (! Suspend)
+      (→ (Pair Clause Checker)) (! Compiler-Stop)
       (let ((body-loc (● (● clause body) loc)))
         (within ck
                 (lambda (ck)
@@ -904,7 +927,7 @@
     ;; are unique, so a constructor's fields bind into one scope in turn.
 
     (define (check-pattern (ck Checker) (pattern Resolved-Pattern) (type Type) (loc Loc))
-      (→ (Pair Pattern Checker)) (! Suspend)
+      (→ (Pair Pattern Checker)) (! Compiler-Stop)
       (match pattern
         ((RP-Wild) (Pair (P-Wild type) ck))
         ((RP-Var name) (Pair (P-Var name type) (bind-local ck name type)))
@@ -942,7 +965,9 @@
     ;; after the clauses before it; a match is exhaustive if a wildcard is not
     ;; useful after all of them.
 
-    (define (check-coverage (ck Checker) (patterns (List Pattern)) (loc Loc)) (→ Unit) (! Suspend)
+    (define (check-coverage (ck Checker) (patterns (List Pattern)) (loc Loc))
+      (→ Unit)
+      (! Compiler-Stop)
       (let loop ((rows (Nil)) (patterns patterns))
         (match patterns
           ((Cons pattern rest)
@@ -1062,7 +1087,7 @@
       (new Expr (term (Var "%field" (Nil) (list (Ev-Hole hole)))) (type type) (loc loc)))
 
     (define (infer-field-read (ck Checker) (record Resolved) (label String) (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((record (infer record))
                      (projection (select-field record label loc)))
                  (let* ((field (● projection result))
@@ -1079,7 +1104,7 @@
                                (label String)
                                (value Resolved)
                                (loc Loc))
-      (→ (Pair Expr Checker)) (! Suspend)
+      (→ (Pair Expr Checker)) (! Compiler-Stop)
       (threading ck ((record (infer record))
                      (projection (select-field record label loc))
                      (value (check-result value (● projection result))))
@@ -1092,7 +1117,7 @@
                          ck))))
 
     (define (select-field (ck Checker) (record Expr) (label String) (loc Loc))
-      (→ (Pair Projection Checker)) (! Suspend)
+      (→ (Pair Projection Checker)) (! Compiler-Stop)
       (threading ck ((result (fresh-meta))
                      (hole (fresh-identity)))
                  (let ((projection (new Projection
@@ -1112,7 +1137,9 @@
     ;; A selection whose receiver's type is now known reads its field;
     ;; one whose is not waits again.
 
-    (define (improve-projection (ck Checker) (projection Projection)) (→ Checker) (! Suspend)
+    (define (improve-projection (ck Checker) (projection Projection))
+      (→ Checker)
+      (! Compiler-Stop)
       (match (resolve-projection ck (● projection record) (● projection label) (● projection loc))
         ((None) (wait-for-field ck projection))
         ((Some slot)
@@ -1126,14 +1153,14 @@
                                                                      hole
                                                                      slot))))
 
-    (define (unresolved-field (projection Projection)) (→ Unit) (! Suspend)
+    (define (unresolved-field (projection Projection)) (→ Unit) (! Compiler-Stop)
       (compile-error (● projection loc)
                      (string-append "field " (● projection label)
                                     " requires a known record type; annotate the receiver")))
 
     ;; Each label selects one stored field of the current nominal object.
     (define (resolve-projection (ck Checker) (record Expr) (label String) (loc Loc))
-      (→ (Option Slot)) (! Suspend)
+      (→ (Option Slot)) (! Compiler-Stop)
       (let ((owner (resolve-type (solution ck) (head ck (● record type)))))
         (match owner
           ((T-Var _) (None))
@@ -1143,7 +1170,7 @@
                                                (type->string owner)))))))
 
     (define (projection-slot (ck Checker) (owner Type) (label String) (loc Loc))
-      (→ (Option Slot)) (! Suspend)
+      (→ (Option Slot)) (! Compiler-Stop)
       (match owner
         ((T-Con name args)
          (match (table-ref (● (● ck program) types) name)
@@ -1175,7 +1202,7 @@
     ;; it arose under. Field types are improved before and after literal
     ;; defaulting.
 
-    (define (solve-wanted (ck Checker)) (→ Checker) (! Suspend)
+    (define (solve-wanted (ck Checker)) (→ Checker) (! Compiler-Stop)
       (let ((wanted (reverse (● ck wanted))))
         (threading ck ((then (improve-types))
                        (then (default-literals wanted #t))
@@ -1191,17 +1218,19 @@
                              wanted)
                    (fold-left solve-wanted-class ck wanted))))
 
-    (define (solve-wanted-class (ck Checker) (want Wanted)) (→ Checker) (! Suspend)
+    (define (solve-wanted-class (ck Checker) (want Wanted)) (→ Checker) (! Compiler-Stop)
       (match want
         ((Want-Class constraint hole givens loc)
          (resumed ck (solve-class ck constraint hole givens loc)))
         (_ ck)))
 
     (define (default-literals (ck Checker) (wanted (List Wanted)) (float? Bool))
-      (→ Checker) (! Suspend)
+      (→ Checker) (! Compiler-Stop)
       (fold-left (lambda (ck want) (default-literal ck want float?)) ck wanted))
 
-    (define (default-literal (ck Checker) (want Wanted) (float? Bool)) (→ Checker) (! Suspend)
+    (define (default-literal (ck Checker) (want Wanted) (float? Bool))
+      (→ Checker)
+      (! Compiler-Stop)
       (match want
         ((Want-Literal value type loc)
          (if (and (float-literal? value float?) (meta? (head ck type)))
@@ -1214,7 +1243,9 @@
         ((D-Float _) float?)
         (_ (not float?))))
 
-    (define (check-literal (ck Checker) (value Datum) (type Type) (loc Loc)) (→ Unit) (! Suspend)
+    (define (check-literal (ck Checker) (value Datum) (type Type) (loc Loc))
+      (→ Unit)
+      (! Compiler-Stop)
       (match (head ck type)
         ((T-Con name (Nil))
          (unless (literal-fits? value name)
@@ -1243,7 +1274,7 @@
                          (hole I64)
                          (givens (List Constraint))
                          (loc Loc))
-      (→ Checker) (! Suspend)
+      (→ Checker) (! Compiler-Stop)
       (match (find-evidence ck constraint givens loc)
         ((Some (Pair evidence ck)) (with-evidence ck hole evidence))
         ((None) (compile-error loc (ambiguous-constraint ck constraint)))))
@@ -1266,7 +1297,7 @@
     ;; establishes can determine another selection's receiver, so the
     ;; waiting ones are retried, oldest first, until a round solves none.
 
-    (define (improve-types (ck Checker)) (→ Checker) (! Suspend)
+    (define (improve-types (ck Checker)) (→ Checker) (! Compiler-Stop)
       (let* ((waiting (● ck waiting)) (postponed (● ck postponed))
              (ck (fold-left improve-projection (Checker-waiting-set ck (Nil)) (reverse waiting)))
              (ck (fold-left retry-equation (Checker-postponed-set ck (Nil)) (reverse postponed))))
@@ -1280,7 +1311,7 @@
 
     (define (find-evidence (ck Checker) (constraint Constraint) (givens (List Constraint))
                            (loc Loc))
-      (→ (Option (Pair Evidence Checker))) (! Suspend)
+      (→ (Option (Pair Evidence Checker))) (! Compiler-Stop)
       (let ((types (map (lambda (type)
                           (normalize (● ck program) (resolve-type (solution ck) type)))
                         (● constraint types))))
@@ -1306,7 +1337,7 @@
                                (types (List Type))
                                (givens (List Constraint))
                                (loc Loc))
-      (→ (Pair Evidence Checker)) (! Suspend)
+      (→ (Pair Evidence Checker)) (! Compiler-Stop)
       (match (matching-instance ck class types loc)
         ((Pair instance bindings)
          (match (each (enter-instance ck (new Constraint (class class) (types types)) loc)
@@ -1320,7 +1351,9 @@
             (Pair (Ev-Instance (● instance name) (applied-types instance bindings) subs)
                   (Checker-resolving-set inner (● ck resolving))))))))
 
-    (define (enter-instance (ck Checker) (goal Constraint) (loc Loc)) (→ Checker) (! Suspend)
+    (define (enter-instance (ck Checker) (goal Constraint) (loc Loc))
+      (→ Checker)
+      (! Compiler-Stop)
       (when (or (>= (length (● ck resolving)) 128)
                 (any? (lambda (other)
                         (and (= (● goal class) (● other class))
@@ -1334,7 +1367,7 @@
     ;; types.
 
     (define (matching-instance (ck Checker) (class String) (types (List Type)) (loc Loc))
-      (→ (Pair Instance Substitution)) (! Suspend)
+      (→ (Pair Instance Substitution)) (! Compiler-Stop)
       (let loop ((instances (class-instances (● ck program) class)))
         (match instances
           ((Nil)
@@ -1357,7 +1390,7 @@
                                   (requirement Constraint)
                                   (givens (List Constraint))
                                   (loc Loc))
-      (→ (Pair Evidence Checker)) (! Suspend)
+      (→ (Pair Evidence Checker)) (! Compiler-Stop)
       (match (find-evidence ck requirement givens loc)
         ((Some found) found)
         ((None) (compile-error loc (ambiguous-requirement requirement)))))
@@ -1475,7 +1508,9 @@
     ;; it occurs. Its obligations are then solved and its types zonked, and
     ;; nothing of the checker is left for the next definition.
 
-    (define (check-definition (program Program) (name String) (value Resolved)) (→ Expr) (! Suspend)
+    (define (check-definition (program Program) (name String) (value Resolved))
+      (→ Expr)
+      (! Compiler-Stop)
       (match (global-scheme program name)
         ((Some scheme)
          (let ((ck (Checker-origin-set (with-givens (new-checker program) scheme) (● value loc))))
@@ -1517,7 +1552,7 @@
 
     ;; The host supplies I/O services and drives the scheduler. Each other
     ;; effect must have a handler before a call crosses a host entry.
-    (define (host-allows (row Type) (loc Loc)) (→ Unit) (! Suspend)
+    (define (host-allows (row Type) (loc Loc)) (→ Unit) (! Compiler-Stop)
       (let* ((flat (flatten-row empty-solution row))
              (missing (label-difference (● flat first) (list "IO" "Suspend"))))
         (unless (and (null? missing) (match (● flat second) ((None) #t) (_ #f)))
@@ -1532,7 +1567,7 @@
 
     (define (check-entry (program Program) (name String) (start String) (loc Loc))
       (→ Unit)
-      (! Suspend)
+      (! Compiler-Stop)
       (match (global-scheme program name)
         ((Some (Scheme (Nil) (Nil) (T-Arrow params (T-Con "Unit" (Nil)) row)))
          (host-allows row loc)
@@ -1555,7 +1590,9 @@
     ;; trusted host respects `snail-scheme` types. What is exposed is a
     ;; definition's code: a foreign function or a constructor has none.
 
-    (define (check-exposed (program Program) (name String) (loc Loc)) (→ Unit) (! Suspend)
+    (define (check-exposed (program Program) (name String) (loc Loc))
+      (→ Unit)
+      (! Compiler-Stop)
       (match (program-value program name)
         ((Some (Defined (Scheme (Nil) (Nil) (T-Arrow _ _ row)))) (host-allows row loc))
         ((Some (Defined _))
@@ -1569,13 +1606,15 @@
     ;; reports what every item found, in program order, and a program with
     ;; none is typed.
 
-    (define (check-program (program Program)) (→ Typed) (! Suspend)
+    (define (check-program (program Program)) (→ Typed) (! Compiler-Stop Suspend)
       (let ((checked (map (lambda (item) (recovering (lambda () (check-item program item))))
                           (program-items program))))
         (fail-if-found (concatenate (map item-diagnostics checked)))
         (new Typed (program program) (items (map checked-item checked)))))
 
-    (define (check-item (program Program) (item (Item Resolved))) (→ (Item Expr)) (! Suspend)
+    (define (check-item (program Program) (item (Item Resolved)))
+      (→ (Item Expr))
+      (! Compiler-Stop)
       (match item
         ((Define name value) (Define name (check-definition program name value)))
         ((Expose name symbol loc)
@@ -1601,7 +1640,9 @@
     ;; Check source writes before introducing any private backend stores.
     ;; An imported callback or method is a definition here too. Checking a
     ;; primitive as a value also catches a renamed or first-class writer.
-    (define (check-data-writes (program Program) (owner String) (expr Expr)) (→ Unit) (! Suspend)
+    (define (check-data-writes (program Program) (owner String) (expr Expr))
+      (→ Unit)
+      (! Compiler-Stop)
       (match (● expr term)
         ((Var name _ _)
          (cond ((or (= name "prim:array-set!") (= name "prim:array-copy!"))
@@ -1622,7 +1663,7 @@
     ;; writer can touch only a record belonging to its own runtime library.
     ;; The program updates ordinary records and arrays by replacement.
     (define (runtime-state? (owner String) (type String)) (→ Bool)
-      (and (member? type (list "snail.core.task:Queues" "snail.core.task:Running"
+      (and (member? type (list "snail.core.task:Queues" "snail.core.task:Task-Identity"
                                "snail.core.io:Input-Position" "snail.core.io:Output-Chunks"
                                "snail.core.io:Read-Buffer"
                                "snail.runtime.channel:Pipe" "snail.runtime.channel:Position"))

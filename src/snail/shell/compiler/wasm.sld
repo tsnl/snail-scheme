@@ -8,8 +8,8 @@
 ;; function reference. A direct self tail call loops, and other tail calls
 ;; transfer to their callee. A whole program becomes one module. A suspension
 ;; leaves a record in one global, which each caller tests after a call that
-;; may yield, saving the rest of its work as a frame, back to the
-;; `with-prompt` it is aimed at; `resume` runs those frames again, once.
+;; may transfer. A capture saves its live suffix as a frame. Applying a
+;; token abandons the current suffix and runs the saved frames once.
 (define-library (snail shell compiler wasm)
   (export
    emit-module
@@ -141,6 +141,7 @@
     (record Module
       ((declarations Declarations)
        (quiet Bool)
+       (handlers Bool)
        (type-ids (Table String))
        (remaining-data-types I64)
        (types (List Wat))
@@ -344,7 +345,9 @@
            (("F32") (Scalar "f32"))
            (("F64") (Scalar "f64"))
            (("String") (Reference (array-type m (Scalar "i8"))))
-           (("Prompt") (Reference (prompt-type m)))
+           (("Resume") (Reference (token-type m)))
+           (("Never") (Reference "none"))
+           (("%Bindings") (Reference (binding-type m)))
            (("Array")
             (Reference (array-type m (element-rep m (first-type args)))))
            (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type! m type))))))
@@ -668,9 +671,9 @@
     ;; 1 is set before the initializer runs, so one that reads its own value
     ;; panics instead of recursing without end; state 2 says the slot holds
     ;; the value. A literal needs no slot: evaluating it again gives the
-    ;; same value, so its thunk is an ordinary function. An initializer that
-    ;; suspends has kept nothing: the yield leaves the slot empty, and the
-    ;; next read runs the initializer again.
+    ;; same value, so its thunk is an ordinary function. A capture keeps the
+    ;; final store in the saved continuation. Readers see an unfinished slot
+    ;; until that continuation publishes the result.
 
     (define (emit-cached-thunk! (m Module) (name String) (thunk Expr)) (→ Unit)
       (match (● thunk term)
@@ -681,12 +684,10 @@
                 (state (wasm-id (string-append name "%state")))
                 (slot (wasm-id (string-append name "%value")))
                 (code (emit fn body #f))
-                (unset (if (● m quiet)
-                           (wat "nop")
-                           (wat "if" (yielding? m)
-                                (wat "then"
-                                     (wat "global.set" (id state) (wat "i32.const" (int 0)))
-                                     (wat "return" (default-value result)))))))
+                (pending (match (● thunk type)
+                           ((T-Arrow _ _ (T-Row (Nil) (None))) (wat "nop"))
+                           (_ (if (● m quiet) (wat "nop")
+                                  (pending-initializer m state slot (● body type)))))))
            (push! (● m globals)
                   (wat "global" (id state) (wat "mut" (Word "i32")) (wat "i32.const" (int 0))))
            (push! (● m globals)
@@ -703,8 +704,21 @@
                                           slot
                                           result
                                           code
-                                          unset)))))
+                                          pending)))))
         (_ (panic "internal error: a cached thunk is a lambda of no parameters"))))
+
+    ;; The cache write is outside the initializer's source body. Save it as
+    ;; the last initializer frame so a transfer never restarts that body.
+    (define (pending-initializer (m Module) (state String) (slot String) (type Type)) (→ Wat)
+      (let* ((value (wat "local.get" (Word "$value")))
+             (store (list (wat "global.set" (id slot) (unbox-value m type value))
+                          (wat "global.set" (id state) (wat "i32.const" (int 2))) value))
+             (commit (lambda-id m "cache" (join-wat (new-fn m) store) 0))
+             (frame (wat "struct.new" (id (frame-type m)) (wat "ref.func" (id commit)))))
+        (wat "if" (yielding? m)
+             (wat "then" (wat "if" (capturing? m)
+                              (wat "then" (wat "call" (id (push-helper m)) frame)))
+                  (wat "return" (default-value (rep m type)))))))
 
     (define (cached-thunk-body (m Module)
                                (name String)
@@ -712,7 +726,7 @@
                                (slot String)
                                (result Rep)
                                (code (List Wat))
-                               (unset Wat))
+                               (pending Wat))
       (→ (List Wat))
       (list (wat "if" (wat "i32.eq" (wat "global.get" (id state)) (wat "i32.const" (int 1)))
                  (wat "then"
@@ -727,7 +741,7 @@
                            (wat* "block"
                                  (Cons (Word "$initializer")
                                        (Cons (wat "result" (rep->wat result)) code))))
-                      unset
+                      pending
                       (wat "global.set" (id state) (wat "i32.const" (int 2)))))
             (wat "global.get" (id slot))))
 
@@ -1181,7 +1195,7 @@
            (list (replace-field fn case index (first-arg args) (list-ref args 1))))
           ((Some (Primitive _ instruction)) (emit-primitive fn expr name instruction args))
           ((Some (Foreign import scheme))
-           (host-call m import (● scheme type) (emit-args fn args)))
+           (host-call fn import (● scheme type) (emit-args fn args)))
           (_ (panic (string-append "internal error: cannot call " name))))))
 
     (define (first-arg (args (List Expr))) (→ Expr)
@@ -1432,19 +1446,53 @@
     ;; and the host receives its scalar count or byte-record address.
     ;; A Unit result is no result.
 
-    (define (host-call (m Module) (import Import) (type Type) (args (List Wat)))
+    (define (host-call (fn Fn) (import Import) (type Type) (args (List Wat)))
       (→ (List Wat))
       (match type
         ((T-Arrow params result _)
-         (let* ((function-id (import-wat! m
-                                          import
-                                          (map nonnull (host-params m params))
-                                          (if (unit-type? type)
-                                              (None)
-                                              (Some (nonnull (rep m result))))))
+         (let* ((m (● fn module)) (function-id (import-wat! m
+                                                            import
+                                                            (map nonnull (host-params m params))
+                                                            (if (unit-type? type)
+                                                                (None)
+                                                                (Some (nonnull (rep m result))))))
                 (call (wat* "call" (Cons (id function-id) (host-args m params args)))))
-           (if (unit-type? type) (list call (wat "i32.const" (int 0))) (list call))))
+           (foreign-return fn
+                           (if (unit-type? type)
+                               (list call (wat "i32.const" (int 0)))
+                               (list call)))))
         (_ (panic "internal error: a host function needs a function type"))))
+
+    ;; A foreign import can call back into Wasm, catch a trap and return.
+    ;; The nested entry cannot then leave its domain or handlers in the
+    ;; interrupted computation. The result stays on the Wasm operand stack.
+    (define (foreign-return (fn Fn) (call (List Wat))) (→ (List Wat))
+      (let ((m (● fn module)))
+        (cond ((not (● m quiet))
+               (preserving-globals fn (control-globals m)
+                                   (append call (list (clear-global (yielding m) (yield-type m))))))
+              ((● m handlers)
+               (preserving-globals fn (list (Pair (bindings m) (binding-type m))) call))
+              (else call))))
+
+    (define (control-globals (m Module)) (→ (List (Pair String String)))
+      (list (Pair (domain m) "eq") (Pair (bindings m) (binding-type m))
+            (Pair (attachments m) (attachment-type m))))
+
+    (define (clear-global (name String) (type String)) (→ Wat)
+      (wat "global.set" (id name) (wat "ref.null" (id type))))
+
+    (define (preserving-globals (fn Fn) (slots (List (Pair String String))) (body (List Wat)))
+      (→ (List Wat))
+      (let ((saved (map (lambda (slot)
+                          (Pair (id (● slot first))
+                                (id (declare-temp! fn (Reference (● slot second))))))
+                        slots)))
+        (append
+         (map (lambda (s) (wat "local.set" (● s second) (wat "global.get" (● s first)))) saved)
+         (append body
+                 (map (lambda (s) (wat "global.set" (● s first) (wat "local.get" (● s second))))
+                      saved)))))
 
     (define (host-params (m Module) (params (List Type))) (→ (List Rep))
       (map-indexed (lambda (index param)
@@ -1527,25 +1575,33 @@
              (names
               (map (lambda (i) (string-append "$arg." (i64->string i))) (iota (length params))))
              (args (map (lambda (name) (wat "local.get" (id name))) names))
-             (value (export-handover fn
-                                     result
-                                     (wat* "call" (Cons (id (wasm-id name)) args)))))
+             (call (wat* "call" (Cons (id (wasm-id name)) args)))
+             (value (cond ((not (● m quiet))
+                           (control-boundary fn
+                                             result
+                                             (wat "struct.new" (id (host-domain-type m)))
+                                             call
+                                             #t))
+                          ((● m handlers)
+                           (wat "block" (wat "result" (rep->wat (rep m result)))
+                                (wat "global.set"
+                                     (id (bindings m))
+                                     (wat "ref.null" (id (binding-type m))))
+                                call))
+                          (else call)))
+             (export (export-handover fn result value)))
         (push-function! m wrapper
-                        (wat* "func"
-                              (Cons (id wrapper)
-                                    (concatenate
-                                     (list (map (lambda (pair)
-                                                  (wat "param"
-                                                       (id (● pair second))
-                                                       (exposed-value-type m (● pair first))))
-                                                (zip params names))
-                                           (wrapper-result m result)
-                                           (local-wats fn)
-                                           (entry-clears m)
-                                           (list (if (unit-result? result)
-                                                     (wat "drop" value)
-                                                     value))
-                                           (entry-returns m))))))
+                        (wat* "func" (Cons (id wrapper)
+                                           (concatenate
+                                            (list (map (lambda (pair)
+                                                         (wat "param" (id (● pair second))
+                                                              (exposed-value-type m
+                                                                                  (● pair first))))
+                                                       (zip params names))
+                                                  (wrapper-result m result)
+                                                  (local-wats fn)
+                                                  (list (if (unit-result? result)
+                                                            (wat "drop" export) export)))))))
         wrapper))
 
     ;; A Unit result is no result, as a foreign import's is (`import!`), so
@@ -1560,29 +1616,29 @@
         ((T-Con "Unit" (Nil)) #t)
         (_ #f)))
 
-    ;; A host entry starts with no yield in flight. Nothing between a
-    ;; yield's record and its catch traps, but for a stack overflow in the
-    ;; call that saves the first frame, and the task loop goes on after a
-    ;; trap (host/browser/tasks.mjs's `drive`), so a record left set would
-    ;; unwind the next task. A program that never suspends has no record.
-
-    (define (entry-clears (m Module)) (→ (List Wat))
-      (if (● m quiet)
-          (Nil)
-          (list (wat "global.set" (id (yielding m)) (wat "ref.null" (id (yield-type m)))))))
-
-    ;; And it ends with none: a yield that reached the host would be one to
-    ;; a `with-prompt` running beneath it, which the host's own frames
-    ;; cannot unwind to.
-
-    (define (entry-returns (m Module)) (→ (List Wat))
-      (if (● m quiet)
-          (Nil)
-          (list (wat "if" (yielding? m)
-                     (wat "then"
-                          (wat "call" (id (panic-helper m))
-                               (string-literal m "a suspension cannot leave through the host"))
-                          (wat "unreachable"))))))
+    ;; A host activation owns a fresh boundary. The scheduler supplies the
+    ;; same boundary on successive turns. Managed continuations never include
+    ;; the Wasm callers below a boundary or any host frames.
+    (define (control-boundary (fn Fn) (result Type) (owner Wat) (call Wat) (host Bool)) (→ Wat)
+      (let* ((m (● fn module)) (r (rep m result)) (slots (control-globals m))
+             (value (id (declare-temp! fn r)))
+             (run (list (clear-global (attachments m) (attachment-type m))
+                        (clear-global (bindings m) (binding-type m))
+                        (wat "global.set" (id (domain m)) owner)
+                        (clear-global (yielding m) (yield-type m))
+                        (wat "local.set" value call)
+                        (wat "if" (yielding? m)
+                             (wat "then" (wat "local.set" value
+                                              (unbox-value m
+                                                           result
+                                                           (wat "call" (id (drive-helper m)))))))
+                        (wat "local.get" value))))
+        (wat* "block"
+              (Cons (wat "result" (rep->wat r))
+                    (if host
+                        (append run
+                                (map (lambda (s) (clear-global (● s first) (● s second))) slots))
+                        (preserving-globals fn slots run))))))
 
     ;; ---- Pattern matching ----
 
@@ -1722,23 +1778,9 @@
 
     ;; ---- Control ----
 
-    ;; `suspend` records a yield in one global: the prompt it is aimed at,
-    ;; whether anything may resume it, its value, and the frames saved so
-    ;; far. It then returns zero or null for its inactive result slot. Each
-    ;; call that may yield is the value of a let, as (snail shell compiler
-    ;; prepare) arranges, and after that let the record is tested: while it
-    ;; is set, the let saves its body as a frame on the record (see Frames)
-    ;; and leaves with zero or null, a function to its caller, until the
-    ;; `with-prompt` of the record's prompt. That one clears the record and
-    ;; calls its handler with the recorded value and a `resume` holding the
-    ;; frames (see Resuming); the handler's result is the `with-prompt`'s.
-    ;; A yield to a prompt that answers Never is never resumed, so where a
-    ;; call may yield to no other, its test leaves without saving a frame,
-    ;; and no join is built for the rest. A call whose value flows straight
-    ;; out needs no test, so a tail call stays a tail call. Nothing reads
-    ;; an inactive slot, since every caller tests first and leaves too. The
-    ;; record is clear whenever `snail-scheme` code runs outside a yield,
-    ;; so none is live while the host runs between calls.
+    ;; A transfer unwinds through ordinary calls. Capturing collects live
+    ;; suffixes into one chain. Resuming discards the invoking suffixes.
+    ;; Inactive Wasm results never reach a source operation.
 
     ;; Where a yield leaves the code being emitted, with zero or null: a
     ;; function returns its inactive result to its caller; a block, the
@@ -1758,34 +1800,69 @@
         ((T-Arrow _ result _) (Some (To-Caller result)))
         (_ (panic "internal error: not a function type"))))
 
-    (define (yield-type (m Module)) (→ String)
-      (match (known-type m "yield")
-        ((Some type) type)
-        ((None)
-         (let ((frames (frames-type m)) (prompt (prompt-type m)))
-           (register-type! m "yield" "$yield"
-                           (wat "type" (id "$yield")
-                                (wat "struct"
-                                     (wat "field" (ref-wat prompt))
-                                     (wat "field" (Word "i32"))
-                                     (wat "field" (Word "anyref"))
-                                     (wat "field"
-                                          (wat "mut" (ref-wat frames))))))))))
+    ;; The only transfer in flight is either collecting a new continuation
+    ;; (callback present) or delivering a value to an already consumed token.
+    ;; Its head and tail let unwinding append each live frame exactly once.
+    (define (control-struct (m Module) (name String) (fields (List Wat))) (→ String)
+      (match (known-type m name)
+        ((Some found) found)
+        ((None) (register-type! m name name
+                                (wat "type" (id name) (wat* "struct" fields))))))
 
-    ;; The global holding the record, null while nothing yields, which the
-    ;; program declares and exports.
+    (define (host-domain-type (m Module)) (→ String) (control-struct m "$host.activation" (Nil)))
+
+    (define (binding-type (m Module)) (→ String)
+      (control-struct m "$bindings"
+                      (list (wat "field" (Word "eqref"))
+                            (wat "field" (Word "anyref"))
+                            (wat "field" (ref-wat "$bindings"))
+                            (wat "field" (ref-wat "$bindings")))))
+
+    ;; An attachment supplies the outside bindings of one generator pull.
+    ;; A raw capture retains its exact attachment list. Only the private
+    ;; token returned to a generator cursor is attached to another pull.
+    (define (attachment-type (m Module)) (→ String)
+      (control-struct m "$pull"
+                      (list (wat "field" (ref-wat (binding-type m)))
+                            (wat "field" (ref-wat (binding-type m)))
+                            (wat "field" (ref-wat "$pull")))))
+
+    (define (attachments (m Module)) (→ String)
+      (control-global m "$pull.current" (attachment-type m)))
+
+    (define (token-type (m Module)) (→ String)
+      (control-struct m "$resume"
+                      (list (wat "field" (wat "mut" (Word "eqref")))
+                            (wat "field" (wat "mut" (ref-wat (binding-type m))))
+                            (wat "field" (wat "mut" (ref-wat (frames-type m))))
+                            (wat "field" (wat "mut" (ref-wat (attachment-type m)))))))
+
+    (define (capture-handler (m Module)) (→ String)
+      (closure-type m (list (Reference (token-type m))) (Reference "none")))
+
+    (define (yield-type (m Module)) (→ String)
+      (let ((frames (frames-type m)))
+        (control-struct m "$transfer"
+                        (list (wat "field" (ref-wat (capture-handler m)))
+                              (wat "field" (Word "anyref"))
+                              (wat "field" (wat "mut" (ref-wat frames)))
+                              (wat "field" (wat "mut" (ref-wat frames)))))))
+
+    (define (control-global (m Module) (name String) (type String)) (→ String)
+      (declare-once! m name
+                     (lambda () (push! (● m globals)
+                                       (wat "global" (id name) (wat "mut" (ref-wat type))
+                                            (wat "ref.null" (id type))))))
+      name)
 
     (define (yielding (m Module)) (→ String)
-      (unless (table-contains? (● m helpers) "yielding")
-        (put! (● m helpers) "yielding" "$yielding")
-        (push! (● m globals)
-               (wat "global"
-                    (id "$yielding")
-                    (wat "mut" (ref-wat (yield-type m)))
-                    (wat "ref.null" (id "$yield"))))
-        (push! (● m exports)
-               (wat "export" (wat-string "yielding") (wat "global" (id "$yielding")))))
-      "$yielding")
+      (control-global m "$transfer.current" (yield-type m)))
+
+    (define (bindings (m Module)) (→ String)
+      (control-global m "$bindings.current" (binding-type m)))
+
+    (define (domain (m Module)) (→ String)
+      (control-global m "$control.domain" "eq"))
 
     (define (yielding? (m Module)) (→ Wat)
       (wat "i32.eqz" (wat "ref.is_null" (wat "global.get" (id (yielding m))))))
@@ -1813,18 +1890,15 @@
       (let* ((m (● fn module)) (exit (leave fn)))
         (list (wat "if"
                    (yielding? m)
-                   (wat "then" (wat "call" (id (push-helper m)) saved) exit)))))
+                   (wat "then" (wat "if" (capturing? m)
+                                    (wat "then" (wat "call" (id (push-helper m)) saved))) exit)))))
 
     (define (continue-in-frame (fn Fn) (name String) (routine Resume-Routine))
       (→ (List Wat))
-      (let* ((m (● fn module)) (base (frame-type m))
-             (temp (declare-temp! fn (Reference base)))
-             (saved (wat "local.get" (id temp)))
-             (set (wat "local.set" (id temp) (frame fn name routine)))
-             (test (yield-test fn saved))
+      (let* ((m (● fn module)) (saved (frame fn name routine))
              (argument (box-value m (● routine argument) (variable fn name unchecked))))
-        (Cons set
-              (append test (list (wat "return_call" (id (frame-runner m)) saved argument))))))
+        (append (yield-test fn saved)
+                (list (wat "return_call" (id (frame-runner m)) saved argument)))))
 
     ;; A let's value that holds yield points of its own is a block they
     ;; leave, so that the let's own test then saves the let's body too.
@@ -1892,7 +1966,7 @@
                                 (id "$frames")
                                 (wat "struct"
                                      (wat "field" (ref-wat frame))
-                                     (wat "field" (ref-wat "$frames")))))))))
+                                     (wat "field" (wat "mut" (ref-wat "$frames"))))))))))
 
     ;; Each suspension saves its own values. All visits to the same prepared
     ;; routine in a specialized definition share the frame type and function.
@@ -1991,362 +2065,164 @@
                 (wat "ref.cast" (ref-wat box) value))))
         ((Reference type-id) (wat "ref.cast" (ref-wat type-id) value))))
 
-    ;; Saves a frame on the record, as the yield leaves it.
+    ;; ---- Abortive transfer ----
+
+    (define (capturing? (m Module)) (→ Wat)
+      (wat "i32.eqz" (wat "ref.is_null"
+                          (wat "struct.get" (id (yield-type m)) (int 0)
+                               (wat "global.get" (id (yielding m)))))))
+
+    (define (control-names (m Module)) (→ (List (Pair String String)))
+      (list (Pair "current" (yielding m)) (Pair "transfer" (yield-type m))
+            (Pair "domain" (domain m)) (Pair "bindings" (bindings m))
+            (Pair "parents" (attachments m)) (Pair "pull" (attachment-type m))
+            (Pair "env" (binding-type m)) (Pair "token" (token-type m))
+            (Pair "frames" (frames-type m)) (Pair "frame" (frame-type m))
+            (Pair "handler" (capture-handler m)) (Pair "code" (code-type m (capture-handler m)))))
 
     (define (push-helper (m Module)) (→ String)
-      (template-helper! m "control" "push"
+      (template-helper! m "control" "append"
                         "(func {id} (param $frame (ref null {frame}))
-  (local $record (ref null {yield}))
-  (local.set $record (global.get {yielding}))
-  (struct.set {yield} 3 (local.get $record) (struct.new {frames} (local.get $frame) (struct.get {yield} 3 (local.get $record)))))"
-                        (list (Pair "frame" (frame-type m))
-                              (Pair "yield" (yield-type m))
-                              (Pair "yielding" (yielding m))
-                              (Pair "frames" (frames-type m)))))
+  (local $r (ref null {transfer})) (local $node (ref null {frames})) (local $tail (ref null {frames}))
+  (local.set $r (global.get {current}))
+  (local.set $node (struct.new {frames} (local.get $frame) (ref.null {frames})))
+  (local.set $tail (struct.get {transfer} 3 (local.get $r)))
+  (if (ref.is_null (local.get $tail))
+    (then (struct.set {transfer} 2 (local.get $r) (local.get $node)))
+    (else (struct.set {frames} 1 (local.get $tail) (local.get $node))))
+  (struct.set {transfer} 3 (local.get $r) (local.get $node)))"
+                        (control-names m)))
 
-    ;; ---- Prompts ----
+    ;; A capture hands the callback a fresh token only after every frame has
+    ;; unwound. Applying a token clears its domain, bindings and frames
+    ;; before any saved code runs, including when its argument aliases it.
+    (define (capture-call (m Module) (callback Wat) (result Type)) (→ (List Wat))
+      (list (wat "global.set" (id (yielding m))
+                 (wat "struct.new" (id (yield-type m)) callback (wat "ref.null" (Word "any"))
+                      (wat "ref.null" (id (frames-type m))) (wat "ref.null" (id (frames-type m)))))
+            (default-value (rep m result))))
 
-    ;; A prompt has nothing but its identity and the number of its
-    ;; `with-prompt`s that are running. `suspend` reads the count: with
-    ;; none, nothing would catch the yield, so it panics instead.
+    (define (available-token (m Module)) (→ String)
+      (template-helper! m "control" "check"
+                        "(func {id} (param $k (ref null {token}))
+  (local $owner eqref)
+  (local.set $owner (struct.get {token} 0 (local.get $k)))
+  (if (ref.is_null (local.get $owner)) (then (call {panic} {used}) unreachable))
+  (if (i32.eqz (ref.eq (local.get $owner) (global.get {domain}))) (then (call {panic} {foreign}) unreachable)))"
+                        (append (control-names m)
+                                (list (Pair "panic" (panic-helper m))
+                                      (Pair "used"
+                                            (wat->text (string-literal m "resume called twice")))
+                                      (Pair "foreign"
+                                            (wat->text (string-literal m
+                                                                       "resume crossed a control boundary")))))))
 
-    (define (prompt-type (m Module)) (→ String)
-      (match (known-type m "prompt")
-        ((Some type) type)
-        ((None)
-         (register-type! m "prompt" "$prompt"
-                         (wat "type" (id "$prompt")
-                              (wat "struct" (wat "field" (wat "mut" (Word "i32")))))))))
+    (define (transfer-helper (m Module)) (→ String)
+      (template-helper! m "control" "resume"
+                        "(func {id} (param $k (ref null {token})) (param $value anyref) (result (ref null none))
+  (call {check} (local.get $k))
+  (struct.set {token} 0 (local.get $k) (ref.null eq))
+  (global.set {bindings} (struct.get {token} 1 (local.get $k)))
+  (struct.set {token} 1 (local.get $k) (ref.null {env}))
+  (global.set {parents} (struct.get {token} 3 (local.get $k)))
+  (struct.set {token} 3 (local.get $k) (ref.null {pull}))
+  (global.set {current} (struct.new {transfer} (ref.null {handler}) (local.get $value)
+    (struct.get {token} 2 (local.get $k)) (ref.null {frames})))
+  (struct.set {token} 2 (local.get $k) (ref.null {frames}))
+  (ref.null none))"
+                        (Cons (Pair "check" (available-token m)) (control-names m))))
 
-    (define (new-prompt (m Module)) (→ Wat)
-      (wat "struct.new" (id (prompt-type m)) (wat "i32.const" (int 0))))
+    ;; Only a host entry or a runtime scheduler step drives this loop. If a
+    ;; frame captures again, splice the untouched suffix into the new chain.
+    ;; An abort forgets it. Frames and the managed values in them never copy.
+    (define (drive-helper (m Module)) (→ String)
+      (template-helper! m "control" "drive"
+                        "(func {id} (result anyref)
+  (local $r (ref null {transfer})) (local $f (ref null {frames})) (local $tail (ref null {frames}))
+  (local $handler (ref null {handler})) (local $value anyref)
+  (loop $transfer
+    (local.set $r (global.get {current}))
+    (global.set {current} (ref.null {transfer}))
+    (local.set $handler (struct.get {transfer} 0 (local.get $r)))
+    (local.set $f (struct.get {transfer} 2 (local.get $r)))
+    (struct.set {transfer} 2 (local.get $r) (ref.null {frames}))
+    (struct.set {transfer} 3 (local.get $r) (ref.null {frames}))
+    (if (ref.is_null (local.get $handler))
+      (then (local.set $value (struct.get {transfer} 1 (local.get $r))))
+      (else
+        (drop (call_ref {code} (local.get $handler)
+          (struct.new {token} (global.get {domain}) (global.get {bindings}) (local.get $f) (global.get {parents}))
+          (struct.get {handler} 0 (local.get $handler))))
+        (br_if $transfer (i32.eqz (ref.is_null (global.get {current}))))
+        unreachable))
+    (loop $step
+      (if (ref.is_null (local.get $f)) (then (return (local.get $value))))
+      (local.set $value (call {run} (struct.get {frames} 0 (local.get $f)) (local.get $value)))
+      (local.set $f (struct.get {frames} 1 (local.get $f)))
+      (local.set $r (global.get {current}))
+      (br_if $step (ref.is_null (local.get $r)))
+      (if (i32.eqz (ref.is_null (struct.get {transfer} 0 (local.get $r))))
+        (then
+          (local.set $tail (struct.get {transfer} 3 (local.get $r)))
+          (if (ref.is_null (local.get $tail))
+            (then (struct.set {transfer} 2 (local.get $r) (local.get $f)))
+            (else (struct.set {frames} 1 (local.get $tail) (local.get $f))))))
+      (br $transfer)))
+  unreachable)"
+                        (Cons (Pair "run" (frame-runner m)) (control-names m))))
 
-    ;; The value a prompt's suspensions carry and the answer one resumes
-    ;; with.
+    ;; ---- Ordinary handlers ----
 
-    (define (prompt-types (type Type)) (→ (Pair Type Type))
-      (match type
-        ((T-Con "Prompt" (Cons value (Cons answer (Nil))))
-         (Pair value answer))
-        (_ (panic "internal error: a prompt has the Prompt type"))))
+    ;; A link stores a clause, its sibling/parent search chain and the
+    ;; outside of its whole handler. Dispatch does not capture any frames.
+    (define (binding-helper (m Module)) (→ String)
+      (template-helper! m "effect" "find"
+                        "(func {id} (param $env (ref null {env})) (param $key eqref) (result (ref null {env}))
+  (local $parents (ref null {pull}))
+  (local.set $parents (global.get {parents}))
+  (loop $find
+    (if (ref.is_null (struct.get {env} 1 (local.get $env)))
+      (then
+        (loop $outside
+          (if (i32.eqz (ref.eq (struct.get {pull} 0 (local.get $parents)) (local.get $env)))
+            (then (local.set $parents (struct.get {pull} 2 (local.get $parents))) (br $outside))))
+        (local.set $env (struct.get {pull} 1 (local.get $parents)))
+        (local.set $parents (struct.get {pull} 2 (local.get $parents))) (br $find)))
+    (if (ref.eq (local.get $key) (struct.get {env} 0 (local.get $env))) (then (return (local.get $env))))
+    (local.set $env (struct.get {env} 2 (local.get $env)))
+    (br $find))
+  unreachable)"
+                        (list (Pair "env" (binding-type m))
+                              (Pair "pull" (attachment-type m)) (Pair "parents" (attachments m)))))
 
-    ;; `$prompt` entering (+1) or leaving (-1) one of its `with-prompt`s.
+    ;; A producer can pass its ordinary yield function to another closure.
+    ;; Only a call still inside this pull can transfer to its waiting caller.
+    (define (check-yield-helper (m Module)) (→ String)
+      (template-helper! m "generator" "check-yield"
+                        "(func {id} (param $scope (ref null {env})) (param $k (ref null {token}))
+  (local $p (ref null {pull}))
+  (call {check} (local.get $k))
+  (local.set $p (global.get {parents}))
+  (loop $find
+    (if (ref.is_null (local.get $p)) (then (call {panic} {message}) unreachable))
+    (if (ref.eq (local.get $scope) (struct.get {pull} 0 (local.get $p))) (then (return)))
+    (local.set $p (struct.get {pull} 2 (local.get $p))) (br $find)))"
+                        (append (control-names m) (list (Pair "check" (available-token m))
+                                                        (Pair "panic" (panic-helper m))
+                                                        (Pair "message"
+                                                              (wat->text (string-literal m
+                                                                                         "yield outside its generator pull")))))))
 
-    (define (prompt-count (m Module) (change String)) (→ String)
-      (fill
-       "(struct.set {prompt} 0 (local.get $prompt) (i32.add (struct.get {prompt} 0 (local.get $prompt)) (i32.const {change})))"
-       (list (Pair "prompt" (prompt-type m))
-             (Pair "change" change))))
-
-    ;; `suspend` for one prompt type: the yield, with no frames yet, then
-    ;; the inactive answer. Its call sites are ordinary calls, which test
-    ;; for the yield as any call that may yield is tested.
-
-    (define (suspender (m Module) (type Type)) (→ String)
-      (let* ((types (prompt-types type)) (value (● types first)) (answer (● types second)))
-        (template-helper! m "suspend" (type-key type)
-                          "(func {id} (param $prompt (ref null {prompt})) (param $value {value}) (result {answer})
-  (if (i32.eqz (struct.get {prompt} 0 (local.get $prompt)))
-    (then (call {panic} {message}) (unreachable)))
-  (global.set {yielding} (struct.new {yield} (local.get $prompt) (i32.const {resumed}) {boxed} (ref.null {frames})))
-  {inactive})"
-                          (list (Pair "prompt" (prompt-type m))
-                                (Pair "value" (wat->text (rep->wat (rep m value))))
-                                (Pair "answer" (wat->text (rep->wat (rep m answer))))
-                                (Pair "panic" (panic-helper m))
-                                (Pair "message" (wat->text
-                                                 (string-literal m
-                                                                 "suspend: no with-prompt of this prompt is running")))
-                                (Pair "yielding" (yielding m))
-                                (Pair "yield" (yield-type m))
-                                (Pair "resumed" (if (never-type? answer) "0" "1"))
-                                (Pair "boxed" (wat->text (box-value m
-                                                                    value
-                                                                    (wat "local.get"
-                                                                         (Word "$value")))))
-                                (Pair "frames" (frames-type m))
-                                (Pair "inactive" (wat->text (default-value (rep m answer))))))))
-
-    ;; One `with-prompt`'s types: its prompt's, and its result's, which is
-    ;; its body's and its handler's.
-    (record Delimiter
-      ((prompt Type)
-       (result Type)))
-
-    (define (delimiter-key (delimiter Delimiter)) (→ String)
-      (string-append (type-key (● delimiter prompt)) " " (type-key (● delimiter result))))
-
-    ;; `resume`'s closure type, of the prompt's answer to the result, and
-    ;; the handler's, of the suspension's value and `resume` to the result.
-
-    (define (resume-base (m Module) (delimiter Delimiter)) (→ String)
-      (closure-type m
-                    (list (rep m (● (prompt-types (● delimiter prompt)) second)))
-                    (rep m (● delimiter result))))
-
-    (define (handler-base (m Module) (delimiter Delimiter)) (→ String)
-      (closure-type m
-                    (list (rep m (● (prompt-types (● delimiter prompt)) first))
-                          (Reference (resume-base m delimiter)))
-                    (rep m (● delimiter result))))
-
-    ;; The bindings every delimiter helper's text is filled from.
-
-    (define (delimiter-bindings (m Module) (delimiter Delimiter))
-      (→ (List (Pair String String)))
-      (let ((result (● delimiter result)))
-        (list (Pair "prompt" (prompt-type m))
-              (Pair "handler" (handler-base m delimiter))
-              (Pair "result" (wat->text (rep->wat (rep m result))))
-              (Pair "inactive" (wat->text (default-value (rep m result))))
-              (Pair "yielding" (wat->text (yielding? m)))
-              (Pair "continuation" (continuation-type m))
-              (Pair "enter" (prompt-count m "1"))
-              (Pair "leave" (prompt-count m "-1")))))
-
-    ;; `with-prompt`: the body runs with the prompt counted as running, and
-    ;; a yield that comes back from it is the catch's, in tail position.
-
-    (define (delimiter-helper (m Module) (delimiter Delimiter)) (→ String)
-      (let ((body (closure-type m (Nil) (rep m (● delimiter result)))))
-        (template-helper! m "with-prompt" (delimiter-key delimiter)
-                          "(func {id} (param $prompt (ref null {prompt})) (param $body (ref null {body})) (param $handler (ref null {handler})) (result {result})
-  (local $value {result})
-  {enter}
-  (local.set $value {call})
-  {leave}
-  (if {yielding} (then (return_call {catch} (local.get $prompt) (local.get $handler))))
-  (local.get $value))"
-                          (append (delimiter-bindings m delimiter)
-                                  (list (Pair "body" body)
-                                        (Pair "call" (wat->text
-                                                      (closure-call-wat m
-                                                                        body
-                                                                        (wat "local.get"
-                                                                             (Word "$body"))
-                                                                        (Nil)
-                                                                        #f)))
-                                        (Pair "catch" (catcher m delimiter)))))))
-
-    ;; What a `with-prompt` does with the yield that has reached it; its
-    ;; call site and `resume` both end here. A yield nothing resumes, aimed
-    ;; at another prompt, passes with nothing saved. Otherwise the yield's
-    ;; frames become a continuation. A yield aimed at another prompt leaves
-    ;; with that continuation as its one frame, and the result stays
-    ;; inactive. One aimed at `$prompt` is caught: the record is cleared,
-    ;; and the handler runs with the recorded value and a `resume` holding
-    ;; the continuation. Its call is a tail
-    ;; call, so a handler that resumes in tail position runs in constant
-    ;; stack however many times its body suspends.
-
-    (define (catcher (m Module) (delimiter Delimiter)) (→ String)
-      (let* ((handler (handler-base m delimiter))
-             (resume (resume-base m delimiter))
-             (value (● (prompt-types (● delimiter prompt)) first))
-             (record (wat "local.get" (Word "$record"))))
-        (template-helper! m "catch" (delimiter-key delimiter)
-                          "(func {id} (param $prompt (ref null {prompt})) (param $handler (ref null {handler})) (result {result})
-  (local $record (ref null {yield})) (local $continuation (ref null {continuation})) (local $own i32)
-  (local.set $record (global.get {record}))
-  (local.set $own (ref.eq (struct.get {yield} 0 (local.get $record)) (local.get $prompt)))
-  (if (i32.eqz (i32.or (local.get $own) (struct.get {yield} 1 (local.get $record))))
-    (then (return {inactive})))
-  (local.set $continuation
-    (struct.new {continuation} (ref.func {handled}) (call {reverse} (struct.get {yield} 3 (local.get $record))) (local.get $prompt) (local.get $handler) (i32.const 0)))
-  (if (i32.eqz (local.get $own))
-    (then
-      (struct.set {yield} 3 (local.get $record) (struct.new {frames} (local.get $continuation) (ref.null {frames})))
-      (return {inactive})))
-  (global.set {record} (ref.null {yield}))
-  (return_call_ref {code} (local.get $handler) {value}
-    (struct.new {resume} (ref.func {resume-code}) (local.get $continuation))
-    (struct.get {handler} 0 (local.get $handler))))"
-                          (append (delimiter-bindings m delimiter)
-                                  (list (Pair "record" (yielding m))
-                                        (Pair "yield" (yield-type m))
-                                        (Pair "frames" (frames-type m))
-                                        (Pair "handled" (handled-code m delimiter))
-                                        (Pair "reverse" (reverse-helper m))
-                                        (Pair "code" (code-type m handler))
-                                        (Pair "value" (wat->text
-                                                       (unbox-value m
-                                                                    value
-                                                                    (wat "struct.get"
-                                                                         (id (yield-type m))
-                                                                         (int 2)
-                                                                         record))))
-                                        (Pair "resume" (resume-type m resume))
-                                        (Pair "resume-code" (resume-code m delimiter)))))))
-
-    ;; ---- Resuming ----
-
-    ;; A continuation holds the frames saved inside a `with-prompt`,
-    ;; innermost first, its prompt and handler, and whether it has been
-    ;; resumed. The `with-prompt` is deep: resumed, the frames run under it
-    ;; again, so a yield aimed at its prompt runs the handler again, in tail
-    ;; position, as the call site would, even after that call has returned.
-    ;; A continuation is itself a frame, whose code is the `with-prompt`
-    ;; again: a `with-prompt` that any other yield leaves, at its site or
-    ;; resumed, is that one frame among the yield's, so resuming the
-    ;; computation around it enters it again too. A continuation runs at
-    ;; most once. A `resume` that is never called leaves its frames to the
-    ;; collector, and nothing finishes them.
-
-    (define (continuation-type (m Module)) (→ String)
-      (match (known-type m "continuation")
-        ((Some type) type)
-        ((None)
-         (let ((frame (frame-type m)) (frames (frames-type m)) (prompt (prompt-type m)))
-           (register-type! m "continuation" "$continuation"
-                           (wat "type" (id "$continuation")
-                                (wat "sub" (Word "final") (id frame)
-                                     (wat* "struct"
-                                           (append
-                                            (closure-fields m frame)
-                                            (list (wat "field" (wat "mut" (ref-wat frames)))
-                                                  (wat "field" (ref-wat prompt))
-                                                  (wat "field" (Word "anyref"))
-                                                  (wat "field" (wat "mut" (Word "i32")))))))))))))
-
-    ;; `resume`, a closure of the prompt's answer to the `with-prompt`'s
-    ;; result, holding the continuation.
-
-    (define (resume-type (m Module) (base String)) (→ String)
-      (capture-type m base (list (Reference (continuation-type m)))))
-
-    ;; The code of `resume`: the `with-prompt` again, run on the boxed
-    ;; answer. `resume` is an ordinary function to the checker, so a second
-    ;; call is refused here, before it could run frames another call has
-    ;; taken.
-
-    (define (resume-code (m Module) (delimiter Delimiter)) (→ String)
-      (helper! m "resume" (delimiter-key delimiter)
-               (lambda (function-id)
-                 (let* ((base (resume-base m delimiter))
-                        (answer (● (prompt-types (● delimiter prompt)) second)))
-                   (push! (● m declared) function-id)
-                   (Word
-                    (fill
-                     "(func {id} (type {code}) (param $closure (ref null {base})) (param $answer {answer}) (result {result})
-  (local $continuation (ref null {continuation}))
-  (local.set $continuation (struct.get {resume} 1 (ref.cast (ref null {resume}) (local.get $closure))))
-  (if (struct.get {continuation} 4 (local.get $continuation))
-    (then (call {panic} {message}) (unreachable)))
-  (struct.set {continuation} 4 (local.get $continuation) (i32.const 1))
-  (return_call {rehandle} (local.get $continuation) {boxed}))"
-                     (append (delimiter-bindings m delimiter)
-                             (list (Pair "id" function-id)
-                                   (Pair "code" (code-type m base))
-                                   (Pair "base" base)
-                                   (Pair "answer" (wat->text (rep->wat (rep m answer))))
-                                   (Pair "panic" (panic-helper m))
-                                   (Pair "message"
-                                         (wat->text (string-literal m "resume called twice")))
-                                   (Pair "rehandle" (rehandler m delimiter))
-                                   (Pair "resume" (resume-type m base))
-                                   (Pair "boxed" (wat->text
-                                                  (box-value m
-                                                             answer
-                                                             (wat "local.get"
-                                                                  (Word "$answer")))))))))))))
-
-    ;; The `with-prompt` again: the continuation run on a boxed value with
-    ;; its prompt counted as running, ending, if a yield reaches it, in the
-    ;; catch, in tail position.
-
-    (define (rehandler (m Module) (delimiter Delimiter)) (→ String)
-      (template-helper! m "rehandle" (delimiter-key delimiter)
-                        "(func {id} (param $continuation (ref null {continuation})) (param $value anyref) (result {result})
-  (local $prompt (ref null {prompt}))
-  (local.set $prompt (struct.get {continuation} 2 (local.get $continuation)))
-  {enter}
-  (local.set $value (call {continue} (local.get $continuation) (local.get $value)))
-  {leave}
-  (if {yielding}
-    (then (return_call {catch} (local.get $prompt)
-      (ref.cast (ref null {handler}) (struct.get {continuation} 3 (local.get $continuation))))))
-  {unboxed})"
-                        (append (delimiter-bindings m delimiter)
-                                (list (Pair "continue" (continue-helper m))
-                                      (Pair "catch" (catcher m delimiter))
-                                      (Pair "unboxed" (wat->text
-                                                       (unbox-value m
-                                                                    (● delimiter result)
-                                                                    (wat "local.get"
-                                                                         (Word "$value")))))))))
-
-    ;; A continuation's code as a frame: run, it is the `with-prompt`
-    ;; again, and it boxes the result.
-
-    (define (handled-code (m Module) (delimiter Delimiter)) (→ String)
-      (helper! m "handled" (delimiter-key delimiter)
-               (lambda (function-id)
-                 (let ((frame (frame-type m)) (continuation (continuation-type m)))
-                   (push! (● m declared) function-id)
-                   (Word
-                    (fill
-                     "(func {id} (type {code}) (param $frame (ref null {frame})) (param $value anyref) (result anyref)
-  {boxed})"
-                     (list (Pair "id" function-id)
-                           (Pair "code" (code-type m frame))
-                           (Pair "frame" frame)
-                           (Pair "boxed" (wat->text
-                                          (box-value m
-                                                     (● delimiter result)
-                                                     (wat "call"
-                                                          (id (rehandler m delimiter))
-                                                          (wat "ref.cast"
-                                                               (ref-wat continuation)
-                                                               (wat "local.get" (Word "$frame")))
-                                                          (wat "local.get"
-                                                               (Word "$value")))))))))))))
-
-    ;; Runs a continuation and takes the frames out, so that neither the
-    ;; continuation nor `resume` holds them while they run. Then each frame
-    ;; runs in turn, innermost first, on the value the one before produced.
-    ;; When a frame yields, the frames after it are saved on the record in
-    ;; turn, as if the yield were leaving them, and the loop returns with
-    ;; the record set, so its caller leaves too. A `with-prompt` among the
-    ;; frames is one frame that runs the frames inside it itself, so a
-    ;; yield aimed at its prompt is caught there and never passes through
-    ;; this loop.
-
-    (define (continue-helper (m Module)) (→ String)
-      (let ((frame (frame-type m)))
-        (template-helper! m "control" "continue"
-                          "(func {id} (param $continuation (ref null {continuation})) (param $value anyref) (result anyref)
-  (local $frames (ref null {frames}))
-  (local $frame (ref null {frame}))
-  (local.set $frames (struct.get {continuation} 1 (local.get $continuation)))
-  (struct.set {continuation} 1 (local.get $continuation) (ref.null {frames}))
-  (loop $next
-    (if (ref.is_null (local.get $frames)) (then (return (local.get $value))))
-    (local.set $frame (struct.get {frames} 0 (local.get $frames)))
-    (local.set $frames (struct.get {frames} 1 (local.get $frames)))
-    (if (ref.is_null (global.get {yielding}))
-      (then (local.set $value (call {run} (local.get $frame) (local.get $value))))
-      (else (call {push} (local.get $frame))))
-    (br $next))
-  (unreachable))"
-                          (list (Pair "run" (frame-runner m))
-                                (Pair "continuation" (continuation-type m))
-                                (Pair "frames" (frames-type m))
-                                (Pair "frame" frame)
-                                (Pair "yielding" (yielding m))
-                                (Pair "push" (push-helper m))))))
-
-    (define (reverse-helper (m Module)) (→ String)
-      (template-helper! m "control" "reverse"
-                        "(func {id} (param $frames (ref null {frames})) (result (ref null {frames}))
-  (local $reversed (ref null {frames}))
-  (block $done
-    (loop $next
-      (br_if $done (ref.is_null (local.get $frames)))
-      (local.set $reversed (struct.new {frames} (struct.get {frames} 0 (local.get $frames)) (local.get $reversed)))
-      (local.set $frames (struct.get {frames} 1 (local.get $frames)))
-      (br $next)))
-  (local.get $reversed))"
-                        (list (Pair "frames" (frames-type m)))))
+    ;; Reattach the producer's outer binding scope to this consumer. All
+    ;; inner handler bindings and the continuation's frame chain are shared.
+    (define (reattach-helper (m Module)) (→ String)
+      (template-helper! m "generator" "attach"
+                        "(func {id} (param $scope (ref null {env})) (param $p (ref null {pull})) (result (ref null {pull}))
+  (if (ref.eq (local.get $scope) (struct.get {pull} 0 (local.get $p)))
+    (then (return (struct.new {pull} (local.get $scope) (global.get {bindings}) (global.get {parents})))))
+  (struct.new {pull} (struct.get {pull} 0 (local.get $p)) (struct.get {pull} 1 (local.get $p))
+    (call {id} (local.get $scope) (struct.get {pull} 2 (local.get $p)))))"
+                        (control-names m)))
 
     ;; ---- Primitives ----
 
@@ -2383,16 +2259,62 @@
              (sequence (lambda (t) (sequence-type m t))))
         (case operation
           (("unit") (list (wat "i32.const" (int 0))))
-          (("make-prompt") (list (new-prompt m)))
-          (("suspend")
-           (list (wat* "call" (Cons (id (suspender m (first-type types))) code))))
-          (("with-prompt")
-           (list (wat* "call"
-                       (Cons (id (delimiter-helper m
-                                                   (new Delimiter
-                                                     (prompt (first-type types))
-                                                     (result type))))
-                             code))))
+          (("generator-scope") (list (wat "struct.new_default" (id (binding-type m)))))
+          (("start-producer")
+           (let ((scope (id (declare-temp! fn (Reference (binding-type m))))))
+             (list (wat "local.set" scope (arg 0))
+                   (wat "global.set" (id (attachments m))
+                        (wat "struct.new" (id (attachment-type m)) (wat "local.get" scope)
+                             (wat "global.get" (id (bindings m)))
+                             (wat "global.get" (id (attachments m)))))
+                   (wat "global.set" (id (bindings m)) (wat "local.get" scope))
+                   (wat "i32.const" (int 0)))))
+          (("check-yield") (list (wat "call" (id (check-yield-helper m)) (arg 0) (arg 1))
+                                 (wat "i32.const" (int 0))))
+          (("attach-producer")
+           (let ((token (id (declare-temp! fn (Reference (token-type m))))))
+             (list (wat "local.set" token (arg 1))
+                   (wat "call" (id (available-token m)) (wat "local.get" token))
+                   (wat "struct.set" (id (token-type m)) (int 3) (wat "local.get" token)
+                        (wat "call" (id (reattach-helper m)) (arg 0)
+                             (wat "struct.get"
+                                  (id (token-type m))
+                                  (int 3)
+                                  (wat "local.get" token))))
+                   (wat "i32.const" (int 0)))))
+          (("bindings") (list (wat "global.get" (id (bindings m)))))
+          (("enter-bindings") (list (wat "global.set" (id (bindings m)) (arg 0))
+                                    (wat "i32.const" (int 0))))
+
+          (("bind-operation") (list (wat "struct.new" (id (binding-type m))
+                                         (arg 2) (arg 3) (arg 0) (arg 1))))
+          (("lookup-operation") (list (wat "call" (id (binding-helper m)) (arg 0) (arg 1))))
+          (("bound-operation") (list (unbox-value m type
+                                                  (wat "struct.get"
+                                                       (id (binding-type m))
+                                                       (int 1)
+                                                       (arg 0)))))
+          (("outside-operation") (list (wat "struct.get" (id (binding-type m)) (int 3) (arg 0))))
+          (("task-context")
+           (let ((task (reference-type (rep m type))) (owner (wat "global.get" (id (domain m)))))
+             (list (wat "if" (wat "i32.eqz" (wat "ref.test" (wat "ref" (id task)) owner))
+                        (wat "then"
+                             (wat "call"
+                                  (id (panic-helper m))
+                                  (string-literal m "no task is running"))
+                             (wat "unreachable")))
+                   (wat "ref.cast" (ref-wat task) owner))))
+          (("run-task")
+           (let* ((base (reference-type (rep m (list-ref types 1))))
+                  (body (id (declare-temp! fn (Reference base))))
+                  (clo (wat "local.get" body))
+                  (call (wat "call_ref" (id (code-type m base)) clo
+                             (wat "struct.get" (id base) (int 0) clo))))
+             (list (wat "local.set" body (arg 1))
+                   (control-boundary fn type (arg 0) call #f))))
+          (("call/cc") (capture-call m (arg 0) type))
+          (("resume") (list (wat "call" (id (transfer-helper m)) (arg 0)
+                                 (box-value m (list-ref types 1) (arg 1)))))
           (("panic") (list (wat* "call" (Cons (id (panic-helper m)) code)) (wat "unreachable")))
           (("bool->i32" "char->i32" "i32->char" "u8->i32") code)
           (("i32->u8") (list (wat "i32.and" (arg 0) (wat "i32.const" (int 255)))))
@@ -2668,7 +2590,7 @@
     ;; explicit host exports and an optional program entry.
 
     (define (emit-module (prepared Prepared)) (→ Wat)
-      (let ((m (new-module (● prepared declarations) (● prepared quiet))))
+      (let ((m (new-module prepared)))
         (for-each (lambda (definition) (emit-definition! m definition)) (● prepared definitions))
         (for-each (lambda (item) (emit-exposure! m item)) (● prepared exposed))
         (match (● prepared entry) ((Some name) (emit-main! m name)) (_ (unit)))
@@ -2681,9 +2603,15 @@
       (set! (● m resume-code) (empty-table))
       (emit-function! m (● definition name) (● definition value)))
 
-    (define (new-module (declarations Declarations) (quiet Bool)) (→ Module)
-      (new Module (declarations declarations)
-           (quiet quiet)
+    (define (new-module (prepared Prepared)) (→ Module)
+      (new Module (declarations (● prepared declarations))
+           (quiet (● prepared quiet))
+           ;; A capture-free module needs only its reachable handler bindings
+           ;; protected across reentrant host calls.
+           (handlers (and (● prepared quiet)
+                          (any? (lambda (d)
+                                  (member? "prim:bind-operation" (expr-references (● d value))))
+                                (● prepared definitions))))
            (type-ids (empty-table))
            (remaining-data-types 65536)
            (types (Nil))
@@ -2775,7 +2703,7 @@
       ;; same body repeatedly. Both visits must reuse the emission itself.
       (define (test-resume-sharing)
         (let* ((prepared (prepare-program (check-program empty-program)))
-               (m (new-module (● prepared declarations) (● prepared quiet)))
+               (m (new-module prepared))
                (type (T-Con "I64" (Nil)))
                (body (new Expr (term (Var "answer.1" (Nil) (Nil))) (type type) (loc no-loc)))
                (routine (new Resume-Routine (argument type) (captures (Nil)) (body body)))

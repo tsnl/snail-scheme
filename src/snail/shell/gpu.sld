@@ -259,7 +259,7 @@
    (only (snail core io) Host)
    (only (snail core task) through-host)
    (only (snail runtime channel) Sender Stream Stream-Item make-channel channel-sender
-         channel-stream send stream-poll unfold-iterator iterator->stream)
+         channel-stream send stream-poll Channel)
    (prefix (snail runtime gpu) host-))
   (begin
 
@@ -1721,7 +1721,7 @@
     ;; ---- Recording ----
 
     (enum Recorded-Gpu
-      (Recording ((ids (Stream I32))
+      (Recording ((ids (Channel I32))
                   (log (Sender String)))))
 
     (define (note! (recording Recorded-Gpu) (words (List String))) (→ Unit) (! IO)
@@ -1739,8 +1739,9 @@
     (define (with-recorded-gpu (work (Fn Recorded-Gpu → T ! IO Suspend)))
       (→ (Pair T (List String))) (! IO Suspend) (∀ (T))
       (let* ((lines (make-channel))
-             (ids (unfold-iterator (ann 1 I32) (lambda (n) (Some (Pair n (+ n 1))))))
-             (value (work (Recording (iterator->stream ids) (channel-sender lines)))))
+             (ids (ann (make-channel) (Channel I32)))
+             (_ (ok-or-panic (send (channel-sender ids) 1)))
+             (value (work (Recording ids (channel-sender lines)))))
         (Pair value (recorded-lines (channel-stream lines)))))
 
     (instance (Gpu Recorded-Gpu)
@@ -2140,8 +2141,8 @@
     (define (numbered! (recording Recorded-Gpu)) (→ I32) (! IO)
       (match recording
         ((Recording ids _)
-         (match (stream-poll ids)
-           ((Stream-Item id) id)
+         (match (stream-poll (channel-stream ids))
+           ((Stream-Item id) (ok-or-panic (send (channel-sender ids) (+ id 1))) id)
            (_ (panic "GPU recording exhausted its id stream"))))))
 
     (define (made! (recording Recorded-Gpu) (kind String) (fields (List Field))) (→ I32) (! IO)

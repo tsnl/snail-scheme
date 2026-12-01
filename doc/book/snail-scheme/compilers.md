@@ -53,10 +53,9 @@ below.
 
 `read.sld` turns text into atoms, identifiers and forms, each carrying a
 `Loc`. The reader's token boundaries are also used by syntax highlighting.
-It decodes generated-library syntax directly from bytes. A pass stops a
-compile by suspending to its prompt, `stopping`, with either diagnostics
-or a typed request for a missing input; `compiling` is that boundary for
-each compiler entry.
+It decodes generated-library syntax directly from bytes. A pass performs `Compiler-Stop` with diagnostics or a typed input request.
+At each entry, `compiling` handles that operation by transferring to the
+one-shot result continuation it captured.
 
 `core.sld` defines `Type`, `Scheme`, class evidence, declarations, the
 program tables shared by the passes, and the two languages of terms. The
@@ -181,14 +180,8 @@ calls of the functions it is given, and each call of it adds what the
 functions it gives may do, so `for-each` given a function that waits is a
 call that waits, and given one that does not, is not. A call through a
 parameter, in the body every caller runs, may do what any function given
-for it may. Each of those is a `Callee`, and the answer for one a `Reach`:
-nowhere, to a prompt nothing resumes, or to one something may. A
-suspension is known by its prompt's type alone: whether
-anything may resume it. The analysis tells no two prompts of a kind apart,
-so it has no `with-prompt` catch anything, and a body's suspensions are
-its callers' too. Naming the prompts a program keeps at top level changed
-no decision outside the programs that test prompts
-([#1022](https://github.com/tsnl/snail-scheme/issues/1022)).
+for it may. The resulting `Reach` distinguishes a quiet call, an
+abortive transfer that only unwinds, and a capture that needs live frames.
 
 Preparation keeps tail calls in tail position. It names each other call
 that may yield and the operands that must run before it. A marked
@@ -269,29 +262,20 @@ resumable call transfers control to its own routine. For a chain of 32
 such calls, the emitter builds 32 resume bodies. Each suspended invocation
 stores its own live values in a frame.
 
-`suspend` sets a yield record: the prompt it is aimed at, its value, and
-whether anything may resume it. As execution returns through named yield
-points, the remainder of each scope becomes a frame: a closure of its join
-function and the locals its body reads. The `with-prompt` of the record's
-prompt takes the frames as a continuation and calls its handler with a
-`resume` that holds it. Calling `resume` marks the continuation resumed,
-detaches the frames and executes them from inside out, under the
-`with-prompt` again; calling it again panics. A `with-prompt` a yield
-passes on its way out is saved among the frames as one frame. A yield
-nothing can resume saves no frame, and a resumption that is never called
-is reclaimed like any other value.
+At `call/cc` a transfer record names the callback. Unwinding appends each
+live frame to its chain in execution order. The runtime driver hands the
+chain, current handler bindings and owning boundary to a fresh token and
+calls the callback. Applying a token verifies its owner and consumes it
+before abandoning the invoker. The driver runs the saved frames with the
+supplied value. A capture in a running frame splices the remaining suffix
+onto its own chain.
 
-A prompt counts its `with-prompt`s that are running, so `suspend` panics
-when there is none to catch it. Two places are the backend's own code
-and cannot be left as a frame: a top-level value, which keeps nothing of a
-call that yielded, and a host entry, which a yield may not leave. No
-primitive calls a function it is given, so every loop is the language's
-own and can be left and resumed.
-
-This is ordinary calls and explicit frames, not stack switching: any
-WasmGC engine executes the same linked code, and no JavaScript continuation
-mechanism is required. `call/cc`, `dynamic-wind` and multishot continuation copying are
-not language features.
+An operation uses its interned, qualified name to find and call the
+bound function with its arguments. The body of a handler restores the
+previous bindings after it returns. A capture saves that restoration
+in the same live-frame pass as the rest of the body. A raw token keeps
+the exact bindings it captured. The stream runtime changes only its
+private producer token's outer binding scope when a new consumer pulls.
 
 ## Whole programs
 
@@ -397,12 +381,9 @@ stack ever miss a cycle.
 The compiler cannot start a producer. A pass that needs a producer's output
 it was not given stops the compile (`stop` in
 `(snail shell compiler read)`) with `(Requested request)`, where the
-`Compiler-Request` is `(Generate-Input key)`. The compile's prompt answers
-`Never`, so nothing after it runs and its yields save no frames. No
-signature on the way from the request to an entry point says so, and each
-entry point takes it with `compiling`, which turns the compile into a
-`Result`, here `(Err (Requested request))`, as it does a source error into
-`(Err (Failed diagnostics))`.
+`Compiler-Request` is `(Generate-Input key)`. The operation returns
+`Never`. Its ordinary handler transfers to the result token at the compile
+boundary. The builder can then satisfy the request and retry.
 
 The project builder, `(snail shell project build)`, calls the compiler in its
 own process and takes each compile's `Result` (`producing`): a

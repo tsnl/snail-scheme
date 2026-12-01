@@ -22,7 +22,7 @@ These chapters describe the language:
   files and dynamic values.
 - [Capabilities](capabilities.md): capabilities as values, how `main`
   asks its target for them and how effect rows describe calls.
-- [Suspension](suspension.md): declared effects, handlers, prompts and one-shot resumptions.
+- [Suspension](suspension.md): declared effects, ordinary handlers and abortive one-shot resumptions.
 - [Values](values.md): immutable updates, sharing, closures and runtime resources.
 - [Macros and generated libraries](macros.md): hygienic expansion and explicit
   build-time producers.

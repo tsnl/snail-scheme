@@ -25,7 +25,7 @@
     (define (make-streets (r (api:Renderer Host-Gpu))
                           (read (Fn (List String) → (List Bytes)))
                           (horizon Gltf))
-      (→ Streets) (! IO Suspend)
+      (→ Streets) (! IO Suspend Invalid-Gltf)
       (let* ((g (append-gltf (city-materials) horizon))
              (palette (api:create-gltf-palette! r g read (None))))
         (new Streets
@@ -151,7 +151,7 @@
                          (name String)
                          (parts (List Placed))
                          (bytes Bytes))
-      (→ (api:Handle api:Mesh-Resource)) (! IO Suspend)
+      (→ (api:Handle api:Mesh-Resource)) (! IO Suspend Invalid-Gltf)
       (api:create-mesh! r name
                         (new Gltf
                           (buffers (list (new Buffer
@@ -166,25 +166,27 @@
                         (● streets palette)
                         (None)))
     (define (load-streets! (streets Streets) (r (api:Renderer Host-Gpu)) (files (List Bytes))
-                           (progress (Fn I64 I64 → Unit ! IO Suspend))) (→ Atlas) (! IO Suspend)
-                           (read-atlas-with-meshes files
-                                                   (lambda (sector bytes total)
-                                                     (let ((parts (sector-parts sector bytes))
-                                                           (id (● sector id)))
-                                                       (unless (null? parts)
-                                                         (set! (● streets sectors)
-                                                               (table-set (● streets sectors)
-                                                                          (sector-name id)
-                                                                          (sector-mesh streets
-                                                                                       r
-                                                                                       (sector-name
-                                                                                        id)
-                                                                                       parts
-                                                                                       bytes))))
-                                                       (set! (● streets lights)
-                                                             (append (sector-lights sector bytes)
-                                                                     (● streets lights)))
-                                                       (progress (+ id 1) total)))))
+                           (progress (Fn I64 I64 → Unit ! IO Suspend)))
+      (→ Atlas)
+      (! IO Suspend Invalid-Gltf)
+      (read-atlas-with-meshes files
+                              (lambda (sector bytes total)
+                                (let ((parts (sector-parts sector bytes))
+                                      (id (● sector id)))
+                                  (unless (null? parts)
+                                    (set! (● streets sectors)
+                                          (table-set (● streets sectors)
+                                                     (sector-name id)
+                                                     (sector-mesh streets
+                                                                  r
+                                                                  (sector-name
+                                                                   id)
+                                                                  parts
+                                                                  bytes))))
+                                  (set! (● streets lights)
+                                        (append (sector-lights sector bytes)
+                                                (● streets lights)))
+                                  (progress (+ id 1) total)))))
     ;; The names of the sectors near the area that have meshes.
     (define (nearby-sectors (streets Streets) (g Area)) (→ (List String))
       (filter (lambda (name) (table-contains? (● streets sectors) name))
