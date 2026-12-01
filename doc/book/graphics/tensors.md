@@ -332,8 +332,12 @@ A kernel binds at most the eight storage buffers every device allows, so
 or as a `Concat`, and a custom node packs what it reads.
 
 Buffers are pooled by liveness: once the last node reading a port has been
-dispatched, its buffer returns to a pool, and a later port of its size
-takes it. Params, constants, sinks and updated values keep their buffers.
+dispatched, its buffer returns to a pool, and a later port takes the
+smallest free buffer that holds it, bound at the port's own size, so a
+kernel's `arrayLength` is its port's. Taking only a buffer of the port's
+own size held 2.17 GB of scratch for a training step of 4,194,304
+gaussians; this holds 1.86 GB, where the ports alive at once peak at
+1.58 GB. Params, constants, sinks and updated values keep their buffers.
 What is left in the pool once a program is lowered is its scratch, which
 holds nothing between runs. An update is copied into its param after
 every node, unless a map computes the whole of it and nothing could tell

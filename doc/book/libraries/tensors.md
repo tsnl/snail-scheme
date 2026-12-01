@@ -225,8 +225,9 @@ the caller's, as often as it likes; `write-param`, `read-param` and
   it to.
   A filter packs the rows it keeps, so a choice by its `live` skips the
   rest together.
-- **Buffers** return to a pool once the last node reading them has run;
-  params, constants, sinks and updates keep theirs. An update that a map
+- **Buffers** return to a pool once the last node reading them has run,
+  for any later port they hold, bound at its size; params, constants,
+  sinks and updates keep theirs. An update that a map
   computes whole is written in place, into its param's buffer, each port
   of a map of several into its own param; the map runs after every node
   reading its param, so that it can.
