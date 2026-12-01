@@ -389,6 +389,28 @@ mod tests {
         }
     }
 
+    // Reproduce the neutral-pose diagnostic from the actuator experiment.
+    #[test]
+    #[ignore = "research experiment, run explicitly when reviewing standing"]
+    fn report_neutral_standing_solver_sensitivity() {
+        let ground: Vec<_> = (0..49).map(|i| (0.5 * i as f64 - 2.0, 0.0)).collect();
+        for iterations in [4, 8, 16, 32] {
+            let mut walker = Biped::new(1.0, 0.0, [[0.0; 3]; 2]);
+            walker.world.integration_parameters.num_solver_iterations = iterations;
+            walker.ground(&ground);
+            for tick in 1..=90 {
+                walker.step([[0.0; 3]; 2]);
+                let torso = walker.body(0);
+                let axis = torso.rotation() * Vector::X;
+                let fallen = torso.translation().y < 0.59 || axis.y.atan2(axis.x).abs() > 0.95;
+                if fallen || tick == 90 {
+                    println!("iterations={iterations} ticks={tick} fallen={fallen}");
+                    break;
+                }
+            }
+        }
+    }
+
     #[test]
     fn motors_cannot_propel_an_airborne_walker() {
         let mut b = Biped::new(4.0, 0.0, [[0.2, -0.4, 0.2]; 2]);
