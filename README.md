@@ -1,9 +1,12 @@
 # Resin
 
-*Sketch 12, 1 December 2026. A proposal: no compiler exists. Each section
-says which parts the owner has decided and which are proposed here. The
+*Sketch 12, 1 December 2026. A proposal. Each section says which parts
+the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Earlier sketches are in this branch's history.*
+Earlier sketches are in this branch's history. Of the compiler there is
+the front end, in [crates](crates/): the grammar, the parser and each
+module's top level. The type checker is a sketch of its own,
+[doc/checker.md](doc/checker.md).*
 
 Resin is a pure functional language with effect handlers. Its compiler
 emits Rust, and `rustc` builds that for WebAssembly's linear memory or
@@ -689,9 +692,15 @@ one, and where a `var` lives.
 
 1. This sketch, which the owner reviews next. The third adversarial
    reading is done; its findings are above and await him.
-2. The tree-sitter grammar, with a corpus.
-3. The compiler in Rust, emitting Rust, a slice at a time, each ending in
-   programs that run natively and on Node and print what they should:
+2. The tree-sitter grammar, with a corpus. Done, by hand:
+   `crates/tree-sitter-resin/grammar.js`.
+3. The compiler in Rust, emitting Rust. Its front end is `crates/resin`:
+   `source`, `feedback`, the AST, `parse`, `load` and `scope`, which
+   hands the type checker each module's top level. The checker is
+   sketched in [doc/checker.md](doc/checker.md), which ends in what the
+   owner has to decide before it is built. Then a slice at a time, each
+   ending in programs that run natively and on Node and print what they
+   should:
    1. scalars, functions and tail calls;
    2. structs, enums, tuples, arrays and `match`, with their layout;
    3. `Box`, `Vec`, strings, moves and drops;
