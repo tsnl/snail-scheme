@@ -20,9 +20,9 @@
 ;; offsets are literals, so two nodes computing alike share a pipeline. A
 ;; `Fill` argument of a generated kernel is a literal too and has no
 ;; buffer. A port's buffer returns to a pool once the last node reading it
-;; ran, for a later port of its size; params, constants, sinks and updates
-;; keep theirs. Sorts and scans run on (snail shell graphics kernel)
-;; and (snail shell graphics kernel), and a custom node's kernels run as
+;; ran, for a later port it holds, bound at that port's size; params,
+;; constants, sinks and updates keep theirs. Sorts and scans run on
+;; (snail shell graphics kernel), and a custom node's kernels run as
 ;; written, on zeroed ports.
 ;;
 ;; A caller may give buffers of its own (`lower-with`): a param's, which
@@ -100,6 +100,7 @@
          Shader-Module-Descriptor
          Compute-Pipeline-Descriptor
          Buffer-Entry
+         gpu-handle-id
          Bind-Group-Descriptor
          begin-compute-pass
          begin-timed-compute-pass
@@ -149,9 +150,9 @@
     ;; offsets are literals, so two nodes computing alike share a pipeline. A
     ;; `Fill` argument of a generated kernel is a literal too and has no
     ;; buffer. A port's buffer returns to a pool once the last node reading it
-    ;; ran, for a later port of its size; params, constants, sinks and updates
-    ;; keep theirs. Sorts and scans run on (snail shell graphics kernel)
-    ;; and (snail shell graphics kernel), and a custom node's kernels run as
+    ;; ran, for a later port it holds, bound at that port's size; params,
+    ;; constants, sinks and updates keep theirs. Sorts and scans run on
+    ;; (snail shell graphics kernel), and a custom node's kernels run as
     ;; written, on zeroed ports.
     ;;
     ;; A caller may give buffers of its own (`lower-with`): a param's, which
@@ -221,7 +222,9 @@
        (candidate (Option I64))))
 
     ;; What lowering has made so far: every port's buffer by node key and
-    ;; port, the pool of free buffers by size in bytes, pipelines by their
+    ;; port, the pool of free buffers by size in bytes, each pooled
+    ;; buffer's size and the bytes it holds now, by its id (Buffers),
+    ;; pipelines by their
     ;; code and entry, the steps in reverse, the params, those given, and
     ;; everything to release; whether the pool began with given scratch;
     ;; the ports that write an update into its param's buffer, with the
@@ -231,6 +234,8 @@
       ((label String)
        (buffers (Table Gpu-Buffer))
        (pool (Table (List Gpu-Buffer)))
+       (capacities (Table I64))
+       (holding (Table I64))
        (pipelines (Table Gpu-Compute-Pipeline))
        (steps (List Step))
        (params (Table Binding))
@@ -321,6 +326,8 @@
                  (label label)
                  (buffers (empty-table))
                  (pool (● given scratch))
+                 (capacities (empty-table))
+                 (holding (empty-table))
                  (pipelines (empty-table))
                  (steps (Nil))
                  (params (empty-table))
@@ -489,17 +496,58 @@
                            (size (i64->i32 size))
                            (usage (list (Storage) (Copy-Src) (Copy-Dst))))))
 
-    ;; A buffer of `size` bytes: a free one from the pool, or a new one.
+    ;; A buffer of `size` bytes: the smallest free one in the pool that
+    ;; holds them, or a new one. A buffer serves ports of other sizes in
+    ;; turn, each bound at its own bytes (`holding`), so a kernel sees its
+    ;; port's length as `arrayLength` does. Taking only a free buffer of
+    ;; the same size held 2.17 GB of scratch for a training step of
+    ;; 4,194,304 gaussians, whose ports live at once peak at 1.58 GB.
     (define (taken (gpu G) (b Build) (label String) (size I64))
       (→ (Pair Build Gpu-Buffer))
       (∀ (G))
       (⊨ (Gpu G))
-      (match (table-ref (● b pool) (repr size))
-        ((Some (Cons buffer rest))
-         (Pair (Build-pool-set b (table-set (● b pool) (repr size) rest)) buffer))
-        (_
+      (match (fitting (● b pool) size)
+        ((Some capacity)
+         (match (table-ref (● b pool) (repr capacity))
+           ((Some (Cons buffer rest))
+            (Pair (held (Build-pool-set b (table-set (● b pool) (repr capacity) rest))
+                        buffer
+                        capacity
+                        size)
+                  buffer))
+           (_ (panic "tensor lower: a pool's size with no buffer"))))
+        ((None)
          (let ((buffer (new-buffer gpu (string-append (● b label) "/" label) size)))
-           (Pair (made-buffer b "scratch" buffer size) buffer)))))
+           (Pair (held (made-buffer b "scratch" buffer size) buffer size size) buffer)))))
+
+    ;; The least size among the pool's free buffers of at least `size`
+    ;; bytes.
+    (define (fitting (pool (Table (List Gpu-Buffer))) (size I64)) (→ (Option I64))
+      (fold-left (lambda (best key)
+                   (match (Pair (string->i64 key) (table-ref pool key))
+                     ((Pair (Some capacity) (Some (Cons _ _)))
+                      (if (and (>= capacity size)
+                               (match best
+                                 ((Some least) (< capacity least))
+                                 ((None) #t)))
+                          (Some capacity)
+                          best))
+                     (_ best)))
+                 (None)
+                 (table-keys pool)))
+
+    ;; `buffer`, of `capacity` bytes, holding `size` of them.
+    (define (held (b Build) (buffer Gpu-Buffer) (capacity I64) (size I64)) (→ Build)
+      (let ((id (repr (gpu-handle-id buffer))))
+        (Build-holding-set (Build-capacities-set b (table-set (● b capacities) id capacity))
+                           (table-set (● b holding) id size))))
+
+    ;; The bytes a pooled buffer holds now, which its bindings span; 0, the
+    ;; whole buffer, for one not pooled, such as a param's.
+    (define (bound-bytes (b Build) (buffer Gpu-Buffer)) (→ I64)
+      (match (table-ref (● b holding) (repr (gpu-handle-id buffer)))
+        ((Some size) size)
+        ((None) 0)))
 
     (define (owned (b Build) (object Gpu-Object)) (→ Build)
       (Build-objects-set b (Cons object (● b objects))))
@@ -510,11 +558,15 @@
       (Build-made-set (owned b (Buffer-Object buffer))
                       (Cons (new Made (use use) (size size) (buffer buffer)) (● b made))))
 
+    ;; `buffer` free again, under its own size, whatever it held.
     (define (given-back (b Build) (size I64) (buffer Gpu-Buffer)) (→ Build)
-      (let ((free (match (table-ref (● b pool) (repr size))
-                    ((Some free) free)
-                    ((None) (Nil)))))
-        (Build-pool-set b (table-set (● b pool) (repr size) (Cons buffer free)))))
+      (let* ((capacity (match (table-ref (● b capacities) (repr (gpu-handle-id buffer)))
+                         ((Some capacity) capacity)
+                         ((None) size)))
+             (free (match (table-ref (● b pool) (repr capacity))
+                     ((Some free) free)
+                     ((None) (Nil)))))
+        (Build-pool-set b (table-set (● b pool) (repr capacity) (Cons buffer free)))))
 
     (define (released-node (b Build) (n Node)) (→ Build)
       (fold-left (lambda (b port) (given-back b (bytes-of port) (buffer-of b n (● port name))))
@@ -588,7 +640,11 @@
           b
           (let* ((with (pipeline-for gpu b (with-halves code) entry))
                  (pipeline (● with second))
-                 (group (group-for gpu (string-append (● b label) "/" entry) pipeline entries))
+                 (group (group-for gpu
+                                   (string-append (● b label) "/" entry)
+                                   pipeline
+                                   (map (lambda (e) (Pair e (bound-bytes b (● e second))))
+                                        entries)))
                  (rows (rows-of workgroups)))
             (Build-steps-set (owned (● with first) (Bind-Group-Object group))
                              (Cons (Dispatch pipeline
@@ -606,9 +662,11 @@
         ((Pair (Some _) (None)) (string-append "enable f16;\n" code))
         (_ code)))
 
+    ;; A bind group of each binding's buffer, over the bytes given with it,
+    ;; or the whole buffer for 0.
     (define (group-for (gpu G) (label String)
                        (pipeline Gpu-Compute-Pipeline)
-                       (entries (List (Pair I64 Gpu-Buffer))))
+                       (entries (List (Pair (Pair I64 Gpu-Buffer) I64))))
       (→ Gpu-Bind-Group) (∀ (G)) (⊨ (Gpu G))
       (create-bind-group gpu
                          (new Bind-Group-Descriptor
@@ -616,7 +674,11 @@
                            (pipeline (Compute-Pipeline pipeline))
                            (group 0)
                            (entries
-                            (map (lambda (e) (Buffer-Entry (i64->i32 (● e first)) (● e second) 0 0))
+                            (map (lambda (e)
+                                   (Buffer-Entry (i64->i32 (● e first first))
+                                                 (● e first second)
+                                                 0
+                                                 (i64->i32 (● e second))))
                                  entries)))))
 
     ;; Workgroups as rows of at most 65535, as many as a dispatch's x and
@@ -1446,7 +1508,7 @@
              (group (group-for gpu
                                (string-append (● b label) "/sweep")
                                (● with second)
-                               (map-indexed (lambda (k buffer) (Pair k buffer)) buffers)))
+                               (map-indexed (lambda (k buffer) (Pair (Pair k buffer) 0)) buffers)))
              (rows (rows-of (block-count p blocking mp cp)))
              (seconds (timed-runs gpu
                                   (Dispatch (● with second)
