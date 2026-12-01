@@ -601,6 +601,18 @@ node build/benches/iygtw/train-motor-gpu/main.mjs \
   "$run/history.bin" "$run/history-fit" 61004 4096 "$run/windows.bin"
 ```
 
+Both collection commands also accept Atlas's finite WPT1 trajectory. Its
+root position, gait phase and joint pose come from the selected capture on
+each tick. The exporter uses the same MOT1 span and planar projection as
+Atlas. It reports the actual start time, available ticks, boundary and target
+digest. Collection samples a start whose entire episode and lookahead fit
+inside the recorded window. Choose a shorter episode for a short excerpt.
+
+```sh
+python3 -B benches/iygtw/motion-browser/export-target.py "$motion" 0 "$run/capture.wpt"
+node "$walk" --preview 16 collect-temporal "$checkpoint" 90 61004 100 "$run/capture-labels.bin" "$run/capture.wpt"
+```
+
 The `improve-tail` variant of physical-return training scores the farthest
 link from its target on each tick. A distance of `d` metres earns
 `1 / (1 + 60 d²)`. A fall leaves zero credit for the remaining ticks.

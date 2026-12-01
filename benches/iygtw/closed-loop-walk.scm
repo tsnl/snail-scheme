@@ -38,8 +38,10 @@
         (let ((f (new Frame (pose (reference-pose clip phase)) (sites (sites)))))
           (end-biped!) f)))
     (new Walk (clip clip) (frames (array-generate n frame)) (path path) (phase phase))))
+(define (cyclic-walk (bytes Bytes)) (→ Walk)
+  (make-walk (decode-stride bytes) (make-array 0 0.0) (make-array 0 0.0)))
 (define (walk (fs Fs) (path String)) (→ Walk)
-  (make-walk (decode-stride (read-bytes fs path)) (make-array 0 0.0) (make-array 0 0.0)))
+  (cyclic-walk (read-bytes fs path)))
 ;; WPT1 holds finite 30 Hz samples: root travel, gait phase and the twelve pose channels.
 (define (finite-walk (bytes Bytes)) (→ Walk)
   (unless (and (>= (array-length bytes) 8) (= (u32 bytes 0) 827609175))
@@ -48,7 +50,9 @@
     (unless (and (>= n 2) (<= n 260) (= (array-length bytes) (+ 8 (* n 56))))
       (panic "invalid trajectory length"))
     (define (sample (i I64) (j I64)) (→ F64)
-      (f32->f64 (bits->f32 (i64->i32 (u32 bytes (+ 8 (* 4 (+ (* i 14) j))))))))
+      (let ((bits (u32 bytes (+ 8 (* 4 (+ (* i 14) j))))))
+        (when (= (modulo (quotient bits 8388608) 256) 255) (panic "nonfinite WPT1 sample"))
+        (f32->f64 (bits->f32 (i64->i32 bits)))))
     (make-walk (new Stride (frames n) (duration (/ (i64->f64 n) 30.0)) (length 0.0)
                     (samples (array-generate (* n 12)
                                              (lambda (k)
@@ -337,6 +341,8 @@
   ((flow (Option Motor-Flow))
    (assisted Bool)
    (preview I64)))
+(define (observation-width (model Controller) (labels I64)) (→ I64)
+  (max labels (match (● model flow) ((Some net) (● net channels)) (_ 48))))
 (define (observation-prefix (c (Array F64)) (n I64)) (→ (Array F64))
   (if (= (array-length c) n) c (subarray c 0 n)))
 (define (predicted-action (model Controller) (observations (Array (Array F64))))
@@ -355,7 +361,7 @@
                 (w Walk) (first I64) (i I64) (old (Array F64)) (past (List (Array (Array F64)))))
   (→ Decision)
   (let* ((present (contexts w first i old))
-         (size (max label-width (match (● model flow) ((Some n) (● n channels)) (_ 48))))
+         (size (observation-width model label-width))
          (c (temporal-inputs w (+ first i) present past size))
          (collect (> label-width 0))
          (prediction (predicted-action model c))
@@ -574,16 +580,36 @@
                      (if (= k last) (write-bytes fs dest (serialize model))
                          (loop (+ k 1) (update-return out model walks k seed objective))))))
 
+(define (label-source (bytes Bytes)) (→ Walk)
+  (if (and (>= (array-length bytes) 4) (= (u32 bytes 0) 827609175))
+      (finite-walk bytes) (cyclic-walk bytes)))
+
+;; Every finite training window has real samples through the last planner and policy previews,
+;; including the following sample needed to estimate forward speed. Cycles may wrap.
+(define (label-start (w Walk) (ticks I64) (future I64) (seed I64)) (→ I64)
+  (let ((n (● w clip frames)))
+    (if (= (array-length (● w path)) 0) (random-index seed n)
+        (let* ((last-decision (* 2 (quotient (- ticks 1) 2)))
+               (last-sample (max ticks (+ last-decision future)))
+               (starts (- n last-sample)))
+          (unless (> starts 0) (panic "trajectory ends before the training window and its preview"))
+          (random-index seed starts)))))
+
 (define (collect-rows! (fs Fs) (out Output-Port) (h I64) (label-width I64) (args (List String)))
   (→ Unit)
   (match args
-    ((Cons model (Cons ticks (Cons seed-text (Cons mix (Cons dest refs)))))
-     (let ((m (load-model fs model h)) (seed (integer seed-text)) (percent (integer mix)))
+    ((Cons model (Cons length (Cons seed-text (Cons mix (Cons dest refs)))))
+     (let* ((m (load-model fs model h))
+            (future (max (+ h 1) (if (> (observation-width m label-width) 48) 17 5)))
+            (ticks (integer length))
+            (seed (integer seed-text))
+            (percent (integer mix)))
+       (unless (> ticks 0) (panic "training takes positive ticks"))
        (unless (and (>= percent 0) (<= percent 100)) (panic "expert share must be 0 to 100"))
        (let loop ((paths refs) (i 0) (rows (ann (Nil) (List Action-Row))))
          (match paths
            ((Nil) (write-bytes fs dest (serialize (new Training-Data (rows rows)))))
-           ((Cons path rest) (let* ((w (walk fs path)) (s (+ seed (* i 91)))
+           ((Cons path rest) (let* ((w (label-source (read-bytes fs path))) (s (+ seed (* i 91)))
                                     (r (episode out
                                                 #f
                                                 label-width
@@ -591,8 +617,8 @@
                                                 s
                                                 m
                                                 w
-                                                (random-index s (● w clip frames))
-                                                (integer ticks) (Mean-Tracking))))
+                                                (label-start w ticks future s)
+                                                ticks (Mean-Tracking))))
                                (loop rest (+ i 1) (append (● r labels) rows))))))))
     (_ (panic "expected MODEL TICKS SEED EXPERT_PERCENT DEST REFS..."))))
 
