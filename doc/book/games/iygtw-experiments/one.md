@@ -40,6 +40,18 @@ The standing comparison repeated from seeds 811 and 1709. Across all nine starts
 
 The fixed-budget comparison above stays at 32 rounds. A follow-up selected absolute angles after they lasted longest on all three seeds. Train seed 307 from scratch for 256 rounds with the same network, reward, 15 Hz action rate, exploration noise, reference and evaluation starts. Compare the first 32 rounds against the archived run and evaluate checkpoints at rounds 64, 128 and 256. This tests whether the short training budget limits this particular actor. It cannot establish a ranking at 256 rounds because only one actuator gets the longer run.
 
+All 32 overlapping pairs of policy checkpoints and Adam states reproduced byte for byte. Training continued to 85,152 sampled decisions in 256 rounds. The table gives ticks until falling at each reset, with 30 ticks per second and 90 needed to finish. Its last two columns are the largest errors observed across the three trials.
+
+| Round | Start at frame 0 | Frame 12 | Frame 24 | Worst link error | Worst torso error |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 17 | 16 | 16 | 65.9 cm | 57.4° |
+| 32 | 28 | 31 | 31 | 68.0 cm | 53.6° |
+| 64 | 23 | 24 | 24 | 68.5 cm | 52.1° |
+| 128 | 57 | 52 | 50 | 66.2 cm | 47.1° |
+| 256 | 30 | 30 | 29 | 68.5 cm | 51.4° |
+
+At round 128 the frame-0 replay stayed close to the upright reference longer, then the feet moved backward under a forward-tilting torso. All three final replays showed this same loss of support by about one second. The extra training temporarily delayed the fall. It did not produce a full stand at any recorded checkpoint, and the final checkpoint lost most of that gain. This one-seed result leaves open how the other actuator modes learn at longer budgets.
+
 ### Is the standing pose mechanically feasible?
 
 The projection asks for 3.2–4.4° of right knee extension and 4.2–5.0° on the left. The rig allows 2.29°. The root travels about 4 mm over the excerpt. We repeated zero-action trials with just the two reference knees clamped to the joint limits, and again with a stationary, vertical, neutral rig. At three starts, the shortest zero-residual run on the original, clamped and neutral references lasted 16, 16 and 19 ticks respectively. The neutral angles are attainable, yet the fixed joint targets still allow the body to topple. Correcting the measured extension mismatch alone did not solve standing.
