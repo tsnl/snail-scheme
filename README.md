@@ -1,11 +1,12 @@
 # Resin
 
-*Sketch 8, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 9, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Sketch 1 counted references; the later ones own. Sketch 7 answered two
-adversarial readings and a spike. This one makes Rust what the compiler
-emits, and leaves how a handler keeps state open.*
+adversarial readings and a spike, and sketch 8 made Rust what the
+compiler emits. This one makes `Span` the read-only view of a `Vec` and
+an `Array` alike. How a handler keeps state is not settled.*
 
 Resin is a pure functional language with effect handlers. Its compiler
 emits Rust, and `rustc` builds that for WebAssembly's linear memory or
@@ -32,8 +33,9 @@ def fibonacci(n: i32) -> i32 =
 
 *Decided: dense structs, tuples written `(a, b)`, arrays whose length is
 known when the program is compiled, no collector, no bare pointer into an
-object, slices by index, `Box` and `Ref`, the 64-bit memory. Proposed:
-the name `Vec`, and the rest.*
+object, `Box` and `Ref`, `Span` as the read-only view of a run of values
+in a `Vec` or an `Array` alike, the 64-bit memory. Proposed: the name
+`Vec`, and the rest.*
 
 | Type | Storage |
 | --- | --- |
@@ -44,10 +46,9 @@ the name `Vec`, and the rest.*
 | `Array(T, n)` | `n` values of `T` side by side, inline, where `n` is known when the program is compiled. |
 | `Box(T)` | One pointer to a `T` on the heap, which the box owns. It is laid out as a `Vec` of one. |
 | `Vec(T)` | One pointer to a buffer of `T`, side by side, which it owns. Its length is known when it is made. |
-| `String` | UTF-8 bytes in a buffer it owns. |
-| `Str` | A `Slice(u8)` known to be UTF-8. |
 | `Ref(T)` | Two 64-bit words: 48 bits for the address of a `Box`'s or a `Vec`'s heap object, 48 for the offset of a `T` in it, 32 for the stamp the object had. A reference checked when it is used. |
-| `Slice(T)` | A `Ref` to its first element, with a length and a stride. |
+| `Span(T)` | A `Ref` to its first element, a length and a stride: thirty-two bytes. A read-only view of a run of `T` inside one `Box` or `Vec`. |
+| `String`, `Str` | Library structs around a `Vec(u8)` and a `Span(u8)`, made only from bytes checked to be UTF-8. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
@@ -60,11 +61,22 @@ the name `Vec`, and the rest.*
 - **No bare pointer points into the middle of anything.** An owning
   pointer is always to the start of a heap object. A `Ref` points into a
   `Box` or a `Vec` by naming the object and an offset, so it is checked
-  against the object's stamp. A view of a run of elements is a `Slice`.
+  against the object's stamp.
+- **A `Span(T)` is the one way to read a run of values** *(decided; the
+  details proposed)*. It views all of a `Vec`, part of one, or an `Array`
+  held in a `Box` or in a `Vec`'s element, and a function that only reads
+  takes one whatever the run lies in. `whole(xs)` is the span of
+  everything in a `Vec` or an `Array`, `span(s, start, length, stride)`
+  narrows one, `at(s, i)` reads an element and `length(s)` counts them.
+  The stride is in bytes, so every other element is a span, and so is
+  one field of every element. A `Vec` is still what is handed over to be
+  extended: it may move, and every span into it is then stale. An
+  `Array` held in a local has no stamp, so it is passed as itself or
+  boxed to be viewed.
 - **The 64-bit memory is the target.** There is one path, not two.
 - **Layout is the interface to the GPU and the runtime.** A `Vec` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
-  `Slice(u8)` over the same storage, and an upload copies nothing
+  `Span(u8)` over the same storage, and an upload copies nothing
   ([gpu.resin](examples/gpu.resin)).
 - **Unused bytes are zero.** The padding between fields, and the room an
   enum's smaller cases leave over, are written as zero when a value is
@@ -131,24 +143,26 @@ both be sent to another thread. Proposed: the rest.*
 - **Nothing else is referred to.** A value held inline in a local has no
   stamp, so whoever wants to lend it boxes it, and nothing moves to the
   heap unseen. There is no `Ref` to a `Vec` as a whole. Its elements are
-  referred to one at a time, and `whole(xs)` is a `Slice` of all of them,
+  referred to one at a time, and `whole(xs)` is a `Span` of all of them,
   which is what a function that reads a `Vec` takes.
-- **Closures and strings** *(proposed)*. A closure is a box of what it
-  captured, so `ref(f)` refers to it as to any box. A `String` is a `Vec`
-  of bytes known to be UTF-8, so there is no `Ref(String)`: text is read
-  through a `Str`, a `Slice(u8)` with the same promise.
+- **Closures** *(proposed)*. A closure is a box of what it captured, so
+  `ref(f)` refers to it as to any box.
+- **Text needs nothing of its own.** A `String` is a struct around a
+  `Vec(u8)`, and a `Str` one around a `Span(u8)`. Both are library types,
+  made only by functions that have checked the bytes are UTF-8. Text is
+  read through a `Str`, and there is no `Ref(String)`.
 - **Consuming an object changes its stamp:** dropping it, updating it, or
   taking it apart. So a `Ref` always means the one value it was made
   from, or the program stops with `stale reference`. A `Ref` to a part
   goes stale with its object: an update anywhere in a `Vec` ends every
-  `Ref` and `Slice` into it. A debug build says where the object was
+  `Ref` and `Span` into it. A debug build says where the object was
   consumed.
-- **A function that only reads takes a `Ref`**, or a `Slice` for a `Vec`.
+- **A function that only reads takes a `Ref`**, or a `Span` for a run.
   `sum(ref(xs))` leaves the box `xs` with its owner. Reading a part
   through a `Ref`, by a path or a `match`, gives a copy if the part is
   known to be `Copy` and a `Ref` to it otherwise. A part that is a
   `Box(T)` gives a `Ref(T)` into that box, and one that is a `Vec(T)`
-  gives a `Slice(T)`. So generic code has a type for every part.
+  gives a `Span(T)`. So generic code has a type for every part.
 - **A use that lasts is checked for as long as it lasts.** Calling a
   closure through a `Ref` is the one use that takes time, and the closure
   can be dropped meanwhile: by a clause answering an operation it
@@ -235,8 +249,8 @@ is a `fun` with its types written; a clause that takes control says so
 where its row is written; resuming happens at most once; cheap tail
 resumption. Proposed: that every clause has exactly its operation's
 signature, `return` as a keyword, and the names `continue` and `finish`.
-Open: how a handler keeps state. `var`, which the owner proposed and is
-still weighing, is what is written here.*
+Unsettled: how a handler keeps state. `var` is the latest idea and is
+what is written here; nothing about it is decided.*
 
 ```
 effect Exn =
@@ -311,7 +325,7 @@ unwinds. `Continue` captures.
 the body's value and gives the `handle`'s. Without one, the body's value
 is the `handle`'s.
 
-**State** *(open: the owner's `var` proposal, with rules proposed here;
+**State** *(unsettled: `var` is the latest idea and not a decision;
 question 5 has the other ways)*. A handler may declare `var`s before its
 clauses. Each starts from a value. Only that handler's clauses see it,
 and they rebind it with `name <- value`:
@@ -332,7 +346,7 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
-        fun write(bytes: Slice(u8)) IO -> () =
+        fun write(bytes: Span(u8)) IO -> () =
             let all = append(held, bytes) in
             if length(all) < limit then held <- all
             else (write_all(out, whole(all)); held <- empty())
@@ -397,7 +411,7 @@ and effects stay in Rust. Proposed: the details.*
   `async fn`. Rows say which is which, so pure code pays nothing.
 - `extern name: Fn(...) IO -> ...` declares a function of the runtime,
   and the emitted code calls the Rust function it names. The runtime
-  shares the program's memory, so it reads a `Slice(u8)` where it lies.
+  shares the program's memory, so it reads a `Span(u8)` where it lies.
 - **The runtime owns everything that changes:** the task queues and
   timers, random number generators, ports and their buffers,
   GPU objects. A program holds `Ref`s or opaque handles to them, and every
@@ -495,16 +509,16 @@ captures a `Ref`.
    reads a part of type `T` is given a `Ref(T)`, and `T` may be
    `Vec(U)`. That `Ref` points at the `Vec`'s one word inside the `Box`
    or `Vec` that holds it, whose stamp covers it, so it is sound.
-   Proposed: it exists there and `whole` of it is the `Slice`, but no
+   Proposed: it exists there and `whole` of it is the `Span`, but no
    program makes one from a `Vec` it owns.
-5. **A handler's state.** Whatever the spelling, the cheap answer keeps a
-   value with the handler between operations and captures nothing. It
-   has been written three ways:
+5. **A handler's state** *(unsettled)*. Whatever the spelling, the cheap
+   answer keeps a value with the handler between operations and captures
+   nothing. It has been written three ways:
    - a state parameter and a pair for a result, `handle body from start`
      (sketches 6 and 7), whose clauses no longer look like their
      operations;
    - `continue(answer, next)` as a clause's last act;
-   - `var`, as section 4 has it.
+   - `var`, the latest idea, as section 4 has it.
 
    The way round it is no state in handlers at all. A handler with
    `Continue` turns the body into a stream of steps, as `start` does, and
@@ -524,7 +538,7 @@ captures a `Ref`.
    1. scalars, functions and tail calls;
    2. structs, enums, tuples, arrays and `match`, with their layout;
    3. `Box`, `Vec`, strings, moves and drops;
-   4. `Ref`, stamps and slices;
+   4. `Ref`, stamps and spans;
    5. closures, `Fn` and `FnOnce`;
    6. generics and traits, by one copy per use;
    7. rows, then handlers: answering clauses, state, `Return`, `Continue`;

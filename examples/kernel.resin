@@ -1,13 +1,13 @@
-# Vecs, slices and updates, which are stores.
-export { histogram, every_other, prefix_sums, identity }
+# Vecs, spans and updates, which are stores.
+export { histogram, every_other, prefix_sums, identity, total, totals }
 import {
-    resin.core.vec { Vec, Slice, vec_fill, at, set, length, slice }
+    resin.core.vec { Vec, Span, vec_fill, at, set, length, span, whole }
 }
 
 # `counts` is handed down the loop, so every `set` is a store: a Vec has
 # one owner, and here it is always this call. `samples` is a view of
 # somebody else's bytes.
-def histogram(samples: Slice(u8)) -> Vec(u32) =
+def histogram(samples: Span(u8)) -> Vec(u32) =
     def count(i: u64, counts: Vec(u32)) -> Vec(u32) =
         if i == length(samples) then counts
         else
@@ -17,12 +17,12 @@ def histogram(samples: Slice(u8)) -> Vec(u32) =
     in
     count(0, vec_fill(256, 0))
 
-# A slice is a Ref to its first element, a length and a stride. It copies
+# A span is a Ref to its first element, a length and a stride. It copies
 # nothing, and it does not keep the Vec alive: use it after the Vec is
 # updated or dropped and the program stops.
 for (T: Type)
-def every_other(items: Slice(T)) -> Slice(T) =
-    slice(items, 0, (length(items) + 1) / 2, 2)
+def every_other(items: Span(T)) -> Span(T) =
+    span(items, 0, (length(items) + 1) / 2, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =
@@ -43,3 +43,14 @@ def identity() -> Mat4 =
                     0.0, 1.0, 0.0, 0.0,
                     0.0, 0.0, 1.0, 0.0,
                     0.0, 0.0, 0.0, 1.0] }
+
+# One function reads a run of values wherever it lies: all of a Vec, or
+# the Array inside a boxed Mat4.
+def total(values: Span(f32)) -> f32 =
+    def go(i: u64, sum: f32) -> f32 =
+        if i == length(values) then sum else go(i + 1, sum + at(values, i))
+    in
+    go(0, 0.0)
+
+def totals(samples: Vec(f32), matrix: Box(Mat4)) -> (f32, f32) =
+    (total(whole(samples)), total(whole(matrix.cells)))

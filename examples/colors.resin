@@ -3,7 +3,7 @@
 # All three are made of scalars, so they are Copy.
 export { Vec3, PrimaryColor, Color, ToHex, hex_of_all }
 import {
-    resin.core.vec { Vec, Slice, map }
+    resin.core.vec { Vec, Span, map }
     resin.core.text { hex_byte, concat }
 }
 
@@ -36,7 +36,7 @@ impl Color: ToHex =
         | Color::Primary(primary) -> to_hex(primary)
         | Color::RGB8(rgb) -> to_hex(rgb)
 
-# `colors` is a slice, not the Vec: the caller keeps its Vec. Each Color
+# `colors` is a span, not the Vec: the caller keeps its Vec. Each Color
 # is copied out as it is read, and the strings are new.
-def hex_of_all(colors: Slice(Color)) -> Vec(String) =
+def hex_of_all(colors: Span(Color)) -> Vec(String) =
     map(ref(to_hex), colors)

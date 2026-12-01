@@ -5,7 +5,7 @@ export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
     resin.core.string { byte_length, to_i64 }
-    resin.core.vec { Vec, Slice, append, length, empty, whole }
+    resin.core.vec { Vec, Span, append, length, empty, whole }
     examples.list { List }
 }
 
@@ -48,7 +48,7 @@ def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
 # ---- A stream of writes, buffered ----
 
 effect Write =
-    write: Fn(bytes: Slice(u8)) -> ()
+    write: Fn(bytes: Span(u8)) -> ()
 
 # The buffer is the handler's `var`. `append` takes it, so nothing else
 # can see the old one, and extends it where it lies while there is room. A
@@ -59,7 +59,7 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
-        fun write(bytes: Slice(u8)) IO -> () =
+        fun write(bytes: Span(u8)) IO -> () =
             let all = append(held, bytes) in
             if length(all) < limit then held <- all
             else (write_all(out, whole(all)); held <- empty())
