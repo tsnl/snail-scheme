@@ -673,6 +673,46 @@ within 8 mm of the floor. The trace records geometry, so load on that foot
 is unknown. These trials cover flat, unperturbed, reference-guided walking
 in the sagittal plane.
 
+### Reusing the physics plan
+
+The planner can retain the trajectory it already optimized. At the next decision,
+two physics ticks have elapsed. It shifts the remaining joint targets forward, holds
+the last target at the far end of the preview, and compares that proposal with the
+network's new proposal in Rapier. `refine1=CHECKPOINT` permits one Gauss–Newton
+update and `refine2=CHECKPOINT` permits two. Both execute the first two ticks.
+`assisted=CHECKPOINT` uses the original three-update search with a fresh trajectory
+at each decision. All modes use the same joint limits, action rate and error metric.
+
+`audit-actions CHECKPOINT REFERENCE START TICKS` runs the standalone network
+and reports its six motor corrections beside the planner's on the same physical
+states. Corrections are in radians. The pitch, pitch-rate and support columns are
+the normalized network inputs. To repeat the stance-feedback experiment, pass
+Node, the compiled tracking program, a subject-disjoint walking panel, a
+checkpoint and a new output directory to
+`benches/iygtw/motion-bank/balance-study.py`. It searches the training index,
+screens six finalists on validation, and writes the qualifying checkpoint.
+A candidate must retain eight-second completions and the earliest fall time,
+keep maximum link error within the baseline, and improve its validation ranking.
+When every candidate fails, the selection records the original checkpoint.
+
+A larger held-out panel compared the same frozen 66-channel flow across planner
+budgets. The cyclic panel has two starting phases for each of 14 walks. The
+capture panel uses 16 three-second starts with measured root displacement.
+Maximum error is the greatest world-space link-position error before termination.
+
+| Runtime | Cycles completed, 8 s | Earliest end, cycles | Maximum error, cycles | Capture starts completed, 3 s | Maximum error, capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Network alone | 2/28 | 0.50 s | 1.276 m | 1/16 | 1.475 m |
+| Network and full planner | 24/28 | 7.00 s | 0.912 m | 3/16 | 1.321 m |
+| Network and one retained update | 18/28 | 3.87 s | 0.895 m | 5/16 | 1.232 m |
+| Network and two retained updates | 25/28 | 4.90 s | 0.791 m | 4/16 | 1.364 m |
+
+Two updates helped the repeated walks most. On the earliest regression
+(TotalCapture s4, walking2), the pelvis lags behind the target and the torso
+tips as the next foot reaches forward. The full planner stayed upright there
+until 7.47 seconds. On the unlooped starts, one update had the most completions
+and the lowest peak error of these four controllers.
+
 ### Six-motor sagittal baseline
 
 The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pitches, rises and falls in the sagittal plane. Six torque-limited hip, knee and ankle motors track a 38-frame stride. It completed the three held-out courses, although its level-ground speed changed only from 0.87 to 0.92 m/s between commands of 0.8 and 1.2 m/s. Its original playback and the Willowbank cycling prototype have separate entries. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt) · [Willowbank prototype](willowbank.md).
@@ -710,7 +750,10 @@ eight seconds, or when the hips turn more than 30° away from their initial
 heading. Missing sites and gaps are reported. The walker cannot turn in 3D.
 Its contact floor and phase are estimated from the toes and ankles.
 
-**Network + planner** and **Network alone** use the same frozen weights.
+The controller menu uses the same frozen weights in every mode. **Network alone**
+applies the model's actions directly. **Network + planner** allows the full search.
+The one- and two-update modes reuse the planned motor trajectory and bound the
+number of corrections per decision.
 Select **AMASS walking references** in the source list to also enable
 **Repeat benchmark stride**. That mode reads the exact training-cycle digest
 from the selected MOT1 record and runs the repeated WLK1 stride with its

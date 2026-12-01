@@ -116,6 +116,15 @@ def overlay(frames):
                            np.zeros(count))).astype('<f4').tobytes()
 
 
+# Each UI choice names the runner mode and the label used in the replay.
+CONTROLLERS = {
+    'assisted': ('assisted=', 'Network + planner'),
+    'refined': ('refine1=', 'Network + one planner update'),
+    'refine2': ('refine2=', 'Network + two planner updates'),
+    'network': ('', 'Network alone'),
+}
+
+
 class PolicyRuns:
     def __init__(self, dataset, program, checkpoint, node):
         self.cycles = dataset/'research-only/amass/official-walk-v1/cycles'
@@ -128,7 +137,7 @@ class PolicyRuns:
     def start(self, path, mode, reference, at):
         if not self.available:
             raise ValueError('The Atlas server needs the built tracker, checkpoint and Node to run a policy.')
-        if mode not in ('assisted','network') or reference not in ('excerpt','cycle'):
+        if mode not in CONTROLLERS or reference not in ('excerpt','cycle'):
             raise ValueError('Unknown controller or reference mode.')
         if type(at) not in (int,float) or not math.isfinite(at) or at<0:
             raise ValueError('Invalid source playhead.')
@@ -186,7 +195,8 @@ class PolicyRuns:
                 args = ['trace-path',file,ticks]
             checkpoint = Path(tmp)/'policy.bin'
             checkpoint.write_bytes(self.weights)
-            model = ('assisted=' if mode=='assisted' else '')+str(checkpoint)
+            prefix,controller = CONTROLLERS[mode]
+            model = prefix+str(checkpoint)
             cmd = [self.node,self.program,'--preview',PREVIEW,args[0],model,*args[1:]]
             proc = subprocess.run(list(map(str,cmd)),capture_output=True,text=True,timeout=120)
             if proc.returncode:
@@ -194,7 +204,6 @@ class PolicyRuns:
             frames,score = study.trial(proc.stdout,ticks)
         end = len(frames)/FPS
         outcome = 'Fall' if score['fell'] else reason.capitalize()
-        controller = 'Network + planner' if mode=='assisted' else 'Network alone'
         message = f'{controller} · {outcome} at {end:.2f} s · worst link error {score["max_link_m"]:.2f} m · source start {source:.2f} s'
         return dict(state='ready',message=message,duration=end,checkpoint=self.digest,sourceStart=source,
                     source=clip.meta['id'],sourceMode=reference,mode=mode,fell=score['fell'],ticks=len(frames)),overlay(frames)
