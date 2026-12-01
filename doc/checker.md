@@ -263,9 +263,11 @@ place(expression) -> (place term, type)
 
 A place is a local, a field of a place, an element of a place, or what a
 place that is a `Box` holds. `Ref(e)` and `whole(e)` accept a place, or
-any expression that is a `Ref`, whose object is elsewhere. A path that
-ends in a `Copy` part is a read that copies. Anything else in a value
-position takes the value.
+any expression that is a `Ref`, whose object is elsewhere. Given an
+owner with no name, they bind it to a hidden local of the enclosing
+`let`, clause or function, which is then a place. A path that ends in a
+`Copy` part is a read that copies. Anything else in a value position
+takes the value.
 
 `Ref(e)` is the type when a type is expected, and a reference to the
 place `e` otherwise. A place is never a type, so the two cannot be
@@ -410,6 +412,8 @@ decides what the README's section 2 says in terms of names:
 - where a `Ref` is copied, which adds to a count, and where an object is
   consumed, which looks at one;
 - which locals are referred to and so have a count;
+- that no result is built from a `Ref` to a local of the same function,
+  where that can be seen without looking into a call;
 - whether a lambda or a local `def` gives away a capture, which makes it
   an `FnOnce`;
 - that `state()` is called at most once on a path, and what a clause

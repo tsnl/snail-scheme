@@ -156,9 +156,11 @@ the rest.*
   and `Ref(b.position)` to a part of any of them. What stands inside is a
   place: a name, a field or an element of a place, or what a `Box` there
   holds. Or it is a `Ref`, wherever that comes from, since its object is
-  elsewhere: `whole(state_ref())`. An owner with no name is not a place,
-  so `Ref(f(x))` is refused when `f` gives a `Box`, and `let` names it
-  first *(proposed)*. A `Ref` may be stored, returned and captured.
+  elsewhere: `whole(state_ref())`. An owner with no name is given one
+  *(proposed)*: `Ref(f(x))` and `whole([1.0, 2.0])` keep what they refer
+  to until the end of the `let`, the clause or the function they stand
+  in, as a local declared there would be kept. A `Ref` may be stored,
+  returned and captured.
 - **A function that only reads takes a `Ref`**, or a `Span` for a run.
   `sum(Ref(xs))` leaves `xs` with its owner.
 - **A reference to a `Box(U)` is a `Ref(U)`.** It points at what the box
@@ -201,6 +203,16 @@ referred to stops the program. Proposed: the rest.)*
   of this: a `Ref` can outlive the expression that made it, in a result
   or a structure, so the local it refers to waits for the end of its
   name.
+- **A `Ref` that leaves with its local is refused where the compiler
+  can see it** *(proposed)*. A function whose result is built from a
+  `Ref` to one of its own locals, with no call in between, does not
+  compile: `let m = identity() in Ref(m)`, or a lambda that captures
+  such a `Ref` and is returned. On that path the program would always
+  stop. Where the `Ref` has been through a call, only the callee's body
+  says whether the result still holds it, and that is left to the count.
+  To decide it when compiling, every function would have to say which of
+  its arguments its result may refer to: that is a borrow checker, with
+  lifetimes.
 - **A closure called through a `Ref`** cannot be dropped during the
   call: the `Ref` exists for as long as the call does.
 - **A `Ref` answers no question about itself.** Nothing asks how many
@@ -580,8 +592,10 @@ The parts most worth a second look:
    compiler could let that one go sooner where it can see that no `Ref`
    to it is left: after a call with the empty row whose result holds no
    `Ref`, none that was handed to it is.
-3. **`Ref(Box(U))` is the type `Ref(U)`**, and a `Ref` is made only of a
-   place or another `Ref`, never of an owner with no name (section 2).
+3. **`Ref(Box(U))` is the type `Ref(U)`**; an owner with no name that
+   is referred to is kept as a local would be; and a result built from a
+   `Ref` to a local, with no call in between, does not compile
+   (section 2).
 4. **Updates that use what they replace** (section 2): the field taken in
    `{ v with x = e }`, and `replace`.
 5. **Checked arithmetic in every build** (section 3). Rust leaves the
@@ -618,7 +632,7 @@ owner replaced stamps with counts.*
 | 9. `continue` runs twice through a local `def`. | `continue` is an ordinary `FnOnce`, and a local `def` is a closure (sections 4 and 6). |
 | 10. A tail call hands on a `Ref` to a local. | It is an ordinary call while a local is referred to (section 6, proposed). |
 | 11. An arena's `Handle` is plain data. | Treated as a `Ref` is, but that two can be compared (decided). |
-| 12. Rules too loose to build from. | `Ref(Box(U))` is `Ref(U)`; a `Ref` is made of a place; a mark and a row are written `Return + IO`; a literal is a `Str`; `bytes_of` wants a stride of one. `append(xs, whole(xs))` does not compile, and with the span named first it stops. |
+| 12. Rules too loose to build from. | `Ref(Box(U))` is `Ref(U)`; an unnamed owner that is referred to is kept as a local is; a mark and a row are written `Return + IO`; a literal is a `Str`; `bytes_of` wants a stride of one. `append(xs, whole(xs))` does not compile, and with the span named first it stops. |
 
 ## The order of work
 
