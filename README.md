@@ -249,8 +249,8 @@ is a `fun` with its types written; a clause that takes control says so
 where its row is written; resuming happens at most once; cheap tail
 resumption. Proposed: that every clause has exactly its operation's
 signature, `return` as a keyword, and the names `continue` and `finish`.
-Unsettled: how a handler keeps state. `var` is the latest idea and is
-what is written here; nothing about it is decided.*
+Unsettled: how a handler keeps state. `var` rebound by `<-` is what is
+written here, question 5 has a newer idea, and nothing is decided.*
 
 ```
 effect Exn =
@@ -325,8 +325,8 @@ unwinds. `Continue` captures.
 the body's value and gives the `handle`'s. Without one, the body's value
 is the `handle`'s.
 
-**State** *(unsettled: `var` is the latest idea and not a decision;
-question 5 has the other ways)*. A handler may declare `var`s before its
+**State** *(unsettled and not a decision; question 5 has the other ways,
+one of them newer)*. A handler may declare `var`s before its
 clauses. Each starts from a value. Only that handler's clauses see it,
 and they rebind it with `name <- value`:
 
@@ -513,12 +513,29 @@ captures a `Ref`.
    program makes one from a `Vec` it owns.
 5. **A handler's state** *(unsettled)*. Whatever the spelling, the cheap
    answer keeps a value with the handler between operations and captures
-   nothing. It has been written three ways:
+   nothing. It has been written four ways:
    - a state parameter and a pair for a result, `handle body from start`
      (sketches 6 and 7), whose clauses no longer look like their
      operations;
    - `continue(answer, next)` as a clause's last act;
-   - `var`, the latest idea, as section 4 has it.
+   - `var` rebound by `<-` anywhere in a clause, as section 4 has it;
+   - the latest idea: `var`s that a clause only reads, rebound where it
+     resumes, with `continue` as a keyword. Nothing is assigned anywhere,
+     and a clause is visibly a function from the state to the answer and
+     the next state:
+
+     ```
+     handle body() with
+         var count: i64 = 0
+         fun finish(value: A) -> (A, i64) = (value, count)
+         fun next() -> i64 = continue(count) with count = count + 1
+     ```
+
+     `with` is as in `{ v with x = e }` and names the `var`, so several
+     work. The owner's spelling was `continue(count) <- count + 1`.
+     Without `Continue`, `continue` is a clause's last act and captures
+     nothing. With it, `continue` may be used once anywhere, a lambda
+     included.
 
    The way round it is no state in handlers at all. A handler with
    `Continue` turns the body into a stream of steps, as `start` does, and
