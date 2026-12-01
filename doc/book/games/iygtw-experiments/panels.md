@@ -5,3 +5,14 @@ Does an actuator representation that works on one clip still work when one set o
 The round budget, reset groups, horizons and PPO settings are shared with chapter one. A seeded permutation distributes the 128 reset groups across the panel before repeating it. A 100-clip run therefore sees each motion in at least one reset group, while a single-clip run revisits the same motion many times. This compares fixed-budget fit as scale increases. A separate study that matches exposure per reference would answer how well each can eventually fit.
 
 Evaluate all panel clips at three starts and the same six held-out clips separately. Report completion counts, the earliest failure, the largest world-space error and the identity of the offending clip. Use a fixed-camera overlay to check the earliest failure and the worst positional error. Compare repeated seeds before treating a ranking as stable.
+
+## First fixed-budget comparison
+
+Seed 307 completed 32 rounds for each actuator and panel size. All 30 training starts on the ten-clip panel and all 300 on the hundred-clip panel ended in falls in each mode. The 18 performer-held-out starts also ended in falls for each mode at both sizes.
+
+| Training references | Torque, earliest fall | Absolute angle, earliest fall | Residual angle, earliest fall |
+| --- | ---: | ---: | ---: |
+| 10 | 0.27 s | 0.53 s | 0.43 s |
+| 100 | 0.27 s | 0.53 s | 0.43 s |
+
+The similar minima conceal different trajectories. On the 100-clip panel, the largest absolute-angle error came from a 1.47 s rollout. In the fixed-camera replay the feet initially stay together as the reference strides ahead, then the torso tips as the feet slide behind. In the earliest torque failure the legs spread while the pelvis drops within 0.27 s. Seed 307 establishes that scaling the panel under this budget has not solved balance. It cannot establish a preferred actuator for a well-trained tracker.
