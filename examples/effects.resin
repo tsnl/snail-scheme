@@ -42,9 +42,10 @@ def counted(body: FnOnce() Counter -> A) -> (A, i64) =
 effect Write =
     write: Fn(bytes: Slice(u8)) -> ()
 
-# The buffer is the handler's state, which the handler owns, so `append`
-# extends it where it lies. A write is answered in place until the buffer
-# is full, and only then does anything reach the host.
+# The buffer is the handler's state, which the handler owns. `append` takes
+# it, so nothing else can see the old one, and extends it where it lies
+# while its slot has room. A write is answered in place until the buffer is
+# full, and only then does anything reach the host.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle Write with

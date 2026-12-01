@@ -1,9 +1,9 @@
 # Resin
 
-*Sketch 3, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 4, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Sketch 1 counted references; sketches 2 and 3 own.*
+Sketch 1 counted references; the later ones own.*
 
 Resin is a pure functional language with effect handlers, compiled to
 WebAssembly's linear memory. Three sentences carry it:
@@ -40,7 +40,7 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 | `Box(T)` | One pointer to a `T` on the heap, which the box owns. |
 | `Array(T)` | One pointer to a buffer of `T`, side by side, which the array owns. Its length is fixed when it is made. |
 | `String` | UTF-8 bytes in a buffer it owns. |
-| `Ref(T)` | One 64-bit word: the address of a heap object and the stamp it had. A reference checked when it is used. |
+| `Ref(T)` | One 64-bit word: 48 bits for the address of a heap object, 16 for the stamp it had. A reference checked when it is used. |
 | `Slice(T)` | A `Ref` to an array, with a start, a length and a stride. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. |
 
@@ -48,6 +48,9 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
   `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
 - **No pointer points into the middle of anything.** A pointer is always
   to the start of a heap object. A view of part of an array is a `Slice`.
+- **Both of WebAssembly's memories are targets**, the 32-bit and the
+  64-bit. A pointer is as wide as the memory's addresses; a `Ref` is 64
+  bits on both.
 - **Layout is the interface to the GPU and the runtime.** An `Array` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
   `Slice(u8)` over the same storage, and an upload copies nothing
@@ -56,9 +59,10 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 ## 2. Owning and referring
 
 *Decided: values are affine; `Box` owns; `Ref` is a borrow checked at run
-time by a stamp, in one word; a stale `Ref` stops the program and cannot be
-asked whether it is stale; only built-in operations read through an owner.
-Proposed: how the stamp is kept exact.*
+time by a stamp, in one word of 48 and 16 bits; a stale `Ref` stops the
+program and cannot be asked whether it is stale; only built-in operations
+read through an owner; a `Box` and a `Ref` may both be sent to another
+thread. Proposed: how the stamp is kept exact.*
 
 **Owning.**
 
@@ -86,11 +90,9 @@ Proposed: how the stamp is kept exact.*
   this way: a function a program defines takes a `Ref`.
 - **Through a `Ref`.** `ref(b)` is a `Ref` to the object `b` owns. A `Ref`
   is `Copy`, may be stored, returned and captured, and keeps nothing
-  alive. Every heap object begins with a stamp, and a `Ref` is one 64-bit
-  word holding the object's address and the stamp it saw. Using a `Ref`
-  compares the two. WebAssembly's memory is addressed in 32 bits, so the
-  word is 32 bits of address and 32 of stamp; a 64-bit target would split
-  it 48 and 16.
+  alive. Every heap object begins with a 16-bit stamp, and a `Ref` is one
+  64-bit word: 48 bits of the object's address and the stamp it saw. Using
+  a `Ref` compares the two.
 - **Consuming an object changes its stamp:** dropping it, updating it, or
   taking it apart. So a `Ref` always means the one value it was made
   from, or the program stops with `stale reference`. A debug build says
@@ -102,22 +104,36 @@ Proposed: how the stamp is kept exact.*
   is stale. A function that answered differently before and after someone
   else dropped the object would not be a function of its arguments.
 
-**The check is exact** *(proposed)*. A stamp of any width is safe if the
-word that holds it never holds anything else:
+**The check is exact** *(proposed)*. Sixteen bits are enough, because a
+stamp is safe at any width if the word that holds it never holds anything
+else:
 
 - The allocator divides memory into slots by size, and a slot freed is
   reused only for an object that begins at the same address. So the word a
   stale `Ref` compares against is always some object's stamp, never data.
-- A stamp only goes up. When one would wrap, its object moves to a fresh
-  slot and the old slot is never used again. So a stale `Ref` never meets
-  its own number a second time.
-- Taking a `Ref` marks the object, and consuming a marked object changes
-  its stamp. An object nobody has referred to keeps its stamp, so a loop
-  of updates spends none.
+- A stamp only goes up, one step each time its object is consumed. When
+  it would wrap, the slot is never used again: a freed object's slot is
+  left empty, and a live one being updated moves to a fresh slot. So a
+  stale `Ref` never meets its own number a second time.
+- Taking a `Ref` marks the object, in a bit beside the stamp, and only
+  consuming a marked object changes the stamp. An object nobody has
+  referred to keeps its stamp, so a loop of updates spends none.
+- The cost of wrapping is one slot lost for every 65,536 referred-to
+  objects that pass through it: a sixty-five-thousandth of the memory
+  that such objects churn. No counter is kept anywhere but in the object.
 - Linear memory is never unmapped and never shrinks. Comparing against a
   freed slot reads a word that is still there: there is no fault to catch.
 
-So this is not a matter of odds. A stale `Ref` is always caught.
+So within one thread this is not a matter of odds: a stale `Ref` is
+always caught.
+
+**Across threads it is not exact.** A `Box` and a `Ref` may both be sent,
+so one thread can use a `Ref` while another consumes its object. The
+comparison can pass, the object be freed and its slot reused, and the read
+that follows see something else. This is accepted for now: the stamp
+catches every case but that race. It can be closed later without changing
+the language, by comparing again after the read and by not reusing a freed
+slot until every thread has passed a safe point.
 
 There is no borrow checker, no lifetime and no count. What a borrow
 checker refuses at compile time, a stale `Ref` reports at run time.
@@ -147,9 +163,9 @@ most one row variable, `E: Effect`.
 
 ## 4. Effects and handlers
 
-*Decided: cheap tail resumption; `ctl` marks a clause that takes the
-continuation; `resume` runs at most once. Proposed: handler state and its
-spelling.*
+*Decided: cheap tail resumption; `fun` and `ctl` are written on the
+clause, and an effect's declaration does not say which its handlers use;
+`resume` runs at most once. Proposed: handler state and its spelling.*
 
 ```
 effect Exn =
@@ -264,22 +280,10 @@ captures a `Ref`.
    two-word form when an example needs it, since adding is easy and
    narrowing is not. A local is no obstacle either way: taking `ref` of a
    local keeps that local in a heap object for as long as it lives.
-2. **Threads.** A `Box` can be handed to another thread whole. A stamp
-   cannot be compared safely while another thread may be consuming the
-   object: the comparison passes, the object is freed and reused, and the
-   read that follows sees something else. Three ways out:
-   - A `Ref` never leaves its thread, and handing a `Box` to another
-     thread stales every `Ref` to what it owns.
-   - `Ref` becomes a counted borrow: making or dropping one counts on the
-     object, and consuming an object that is still borrowed stops the
-     program. A `Ref` then needs no check when used and may cross threads.
-     But every copy of a `Ref` counts, atomically, and a resource can no
-     longer be dropped out from under the `Ref`s to it: the failure moves
-     from whoever uses a stale `Ref` to whoever owns the object.
-   - The first, plus one counted, read-only `Arc` for what threads share.
-   I would take the first now and the third when threads arrive.
-3. **`fun`/`ctl` on the clause**, as written here, or on the operation's
-   declaration.
+2. **Which memory by default.** Engines check every access to a 64-bit
+   memory by hand, where a 32-bit one is guarded by the page table, so the
+   same program runs slower on it today. I would build and test both and
+   ship 32-bit until a program needs more than four gigabytes.
 
 ## The order of work
 
