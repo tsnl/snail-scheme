@@ -1,9 +1,9 @@
 # Resin
 
-*Sketch 2, 30 November 2026. A proposal: no compiler exists. Each section
+*Sketch 3, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Sketch 1 counted references; this one owns.*
+Sketch 1 counted references; sketches 2 and 3 own.*
 
 Resin is a pure functional language with effect handlers, compiled to
 WebAssembly's linear memory. Three sentences carry it:
@@ -40,7 +40,7 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 | `Box(T)` | One pointer to a `T` on the heap, which the box owns. |
 | `Array(T)` | One pointer to a buffer of `T`, side by side, which the array owns. Its length is fixed when it is made. |
 | `String` | UTF-8 bytes in a buffer it owns. |
-| `Ref(T)` | The address of a heap object and its stamp: a reference checked when it is used. |
+| `Ref(T)` | One 64-bit word: the address of a heap object and the stamp it had. A reference checked when it is used. |
 | `Slice(T)` | A `Ref` to an array, with a start, a length and a stride. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. |
 
@@ -56,8 +56,9 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 ## 2. Owning and referring
 
 *Decided: values are affine; `Box` owns; `Ref` is a borrow checked at run
-time; reading through a box needs no type the programmer can write.
-Proposed: the rules below.*
+time by a stamp, in one word; a stale `Ref` stops the program and cannot be
+asked whether it is stale; only built-in operations read through an owner.
+Proposed: how the stamp is kept exact.*
 
 **Owning.**
 
@@ -81,11 +82,15 @@ Proposed: the rules below.*
 - **Through its owner.** `b.x`, `at(xs, i)` and `match b with` read a
   value where it lies without taking it. The compiler lends the place to
   that one operation; no type names the loan and nothing can keep it.
-  A `Copy` field comes out as a copy.
+  A `Copy` field comes out as a copy. Only these built-in operations read
+  this way: a function a program defines takes a `Ref`.
 - **Through a `Ref`.** `ref(b)` is a `Ref` to the object `b` owns. A `Ref`
   is `Copy`, may be stored, returned and captured, and keeps nothing
-  alive. Every heap object carries a 64-bit stamp, and a `Ref` holds the
-  stamp it saw. Using a `Ref` compares the two.
+  alive. Every heap object begins with a stamp, and a `Ref` is one 64-bit
+  word holding the object's address and the stamp it saw. Using a `Ref`
+  compares the two. WebAssembly's memory is addressed in 32 bits, so the
+  word is 32 bits of address and 32 of stamp; a 64-bit target would split
+  it 48 and 16.
 - **Consuming an object changes its stamp:** dropping it, updating it, or
   taking it apart. So a `Ref` always means the one value it was made
   from, or the program stops with `stale reference`. A debug build says
@@ -93,6 +98,26 @@ Proposed: the rules below.*
 - **A function that only reads takes a `Ref`.** `sum(ref(xs))` leaves `xs`
   with its owner. Matching through a `Ref` gives copies of `Copy` fields
   and `Ref`s to the heap objects the value owns.
+- **A `Ref` answers no question about itself.** Nothing asks whether one
+  is stale. A function that answered differently before and after someone
+  else dropped the object would not be a function of its arguments.
+
+**The check is exact** *(proposed)*. A stamp of any width is safe if the
+word that holds it never holds anything else:
+
+- The allocator divides memory into slots by size, and a slot freed is
+  reused only for an object that begins at the same address. So the word a
+  stale `Ref` compares against is always some object's stamp, never data.
+- A stamp only goes up. When one would wrap, its object moves to a fresh
+  slot and the old slot is never used again. So a stale `Ref` never meets
+  its own number a second time.
+- Taking a `Ref` marks the object, and consuming a marked object changes
+  its stamp. An object nobody has referred to keeps its stamp, so a loop
+  of updates spends none.
+- Linear memory is never unmapped and never shrinks. Comparing against a
+  freed slot reads a word that is still there: there is no fault to catch.
+
+So this is not a matter of odds. A stale `Ref` is always caught.
 
 There is no borrow checker, no lifetime and no count. What a borrow
 checker refuses at compile time, a stale `Ref` reports at run time.
@@ -112,7 +137,7 @@ built-in label; every other is declared by an `effect`. There is no `Mut`
 and no way to write one.
 
 Using a stale `Ref` stops the program, which no row records, as a `panic`
-or a loop that never ends is in no row. See open question 1.
+or a loop that never ends is in no row.
 
 Rows are checked as the Scheme prototype checks them (PR #1048,
 `doc/book/snail-scheme/effects.md`): each top-level definition states its
@@ -228,25 +253,33 @@ captures a `Ref`.
 
 ## Open questions
 
-1. **May a program ask whether a `Ref` is still good?** A pure function
-   that answers differently before and after someone else consumed the
-   object is no longer a function of its arguments. So I give `Ref` no
-   such question: using a stale one stops the program. A manager that
-   wants "gone" as an answer can offer it as an operation with `IO`.
-2. **May a user's function take a parameter the way `at` does?** That is,
-   lent for the call, with no `Ref` and no check. The rule is one
-   sentence: while a call holds a loan of a value, that value is not
-   handed over. Without it every reader takes a `Ref` and pays the
-   comparison; with it there is a second way to pass an argument.
-3. **Is `Box` affine?** I assume so: dropping is silent and frees. Nothing
-   then must be consumed by hand, because resources live with whatever
-   owns them in the runtime.
-4. **`fun`/`ctl` on the clause**, as written here, or on the operation's
+1. **A `Ref` to part of an object.** A `Ref` could hold a root and an
+   offset: the stamp is compared at the root and the value read at the
+   offset. That is sound, since a part can neither move nor change while
+   its root's stamp holds, and it would let a function be handed one
+   element of an array or one inline field. It makes every `Ref` two
+   words. Without it a part is still reached: `at(r, i).position.x` reads
+   through a `Ref` in place, and a run of elements is a `Slice`, which is
+   this idea for arrays already. I would keep `Ref` one word and add the
+   two-word form when an example needs it, since adding is easy and
+   narrowing is not. A local is no obstacle either way: taking `ref` of a
+   local keeps that local in a heap object for as long as it lives.
+2. **Threads.** A `Box` can be handed to another thread whole. A stamp
+   cannot be compared safely while another thread may be consuming the
+   object: the comparison passes, the object is freed and reused, and the
+   read that follows sees something else. Three ways out:
+   - A `Ref` never leaves its thread, and handing a `Box` to another
+     thread stales every `Ref` to what it owns.
+   - `Ref` becomes a counted borrow: making or dropping one counts on the
+     object, and consuming an object that is still borrowed stops the
+     program. A `Ref` then needs no check when used and may cross threads.
+     But every copy of a `Ref` counts, atomically, and a resource can no
+     longer be dropped out from under the `Ref`s to it: the failure moves
+     from whoever uses a stale `Ref` to whoever owns the object.
+   - The first, plus one counted, read-only `Arc` for what threads share.
+   I would take the first now and the third when threads arrive.
+3. **`fun`/`ctl` on the clause**, as written here, or on the operation's
    declaration.
-5. **Threads.** A `Box` can be handed to another thread whole. A `Ref`
-   cannot be checked safely against a free on another thread, so either
-   `Ref`s stay in the thread that made them, or shared read-only data is
-   where a counted `Arc` earns its place.
 
 ## The order of work
 
