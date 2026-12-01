@@ -556,6 +556,32 @@ length. The update uses 65% of the five-trial mean and 35% of the lowest
 trial return. The evaluation retains the best validation checkpoint, including
 the original fit. No planner labels are needed during these updates.
 
+The GPU fine-tuner differentiates through all three integration steps from
+the zero latent used in deployment. Adam updates both the hidden projection
+and the readout on batches of 64 planner-labeled leg observations. The loss
+is squared error on the three corrections before the actuator clamp. At its
+first update the trainer checks all 64 predictions against the deployed
+scalar policy after clamping. The one-step checkpoint and checkpoints at
+powers of four use the same format as the original controller. A seed fixes
+the sampled rows. Compare physical rollouts to select a checkpoint.
+
+```sh
+./snail-scheme build --target node benches/iygtw/train-motor-gpu.scm
+run="$bank/my-closed-loop-run"
+checkpoint="$run/flow-4.bin"
+mkdir -p "$run/gpu"
+node build/benches/iygtw/train-motor-gpu/main.mjs \
+  "$checkpoint" "$run/gpu" 61201 1024 "$run"/labels-*.bin
+```
+
+The `improve-tail` variant of physical-return training scores the farthest
+link from its target on each tick. A distance of `d` metres earns
+`1 / (1 + 60 d²)`. A fall leaves zero credit for the remaining ticks.
+The update maximizes the average return of the lowest two of five sampled
+starts. Its horizon grows from 90 to 240 ticks. Pass `eval-tail` in
+place of `eval` to report this per-start score with the usual falls, travel
+and peak errors. Both commands run the same deterministic physical controller.
+
 The study verifies the training-row index and the hash of every packed stride.
 Training uses 45 ACCAD cycles. Six validation and five test cycles from
 TotalCapture have disjoint performers. Each evaluation uses two gait phases
