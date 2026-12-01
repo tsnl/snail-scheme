@@ -33,17 +33,17 @@ def parse(text: Str) Exn -> i64 =
 effect Counter =
     next: Fn() -> i64
 
-# `count` is the handler's own: only its clauses see it, and `<-` rebinds
-# it. Each `next` is answered in place, with no capture. `Counter` is not
-# in `counted`'s row: its state is its own business. Whatever else the
-# body performs passes through as `E`.
+# `count` is the handler's own. Its clauses read it, and `continue ... with`
+# says what it is from then on: nothing is assigned. Each `next` is
+# answered in place, with no capture. `Counter` is not in `counted`'s row:
+# its state is its own business. Whatever else the body performs passes
+# through as `E`.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
         fun finish(value: A) -> (A, i64) = (value, count)
-        fun next() -> i64 =
-            let n = count in (count <- n + 1; n)
+        fun next() -> i64 = continue(count) with count = count + 1
 
 # ---- A stream of writes, buffered ----
 
@@ -61,18 +61,18 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
         fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
         fun write(bytes: Span(u8)) IO -> () =
             let all = append(held, bytes) in
-            if length(all) < limit then held <- all
-            else (write_all(out, whole(all)); held <- empty())
+            if length(all) < limit then continue(()) with held = all
+            else (write_all(out, whole(all)); continue(()) with held = empty())
 
 # ---- A generator ----
 
 effect Yield(T: Type) =
     yield: Fn(item: T) -> ()
 
-# `Continue` hands the clause `continue`: the rest of the producer. Here it
-# is called at once, and its list, which the `handle` would have evaluated
-# to, is consed onto. `continue` is an FnOnce: calling it twice does not
-# compile.
+# `Continue` lets the clause use `continue`, the rest of the producer,
+# anywhere. Here it is called at once, and its list, which the `handle`
+# would have evaluated to, is consed onto. It may be used once: a second
+# use does not compile.
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with

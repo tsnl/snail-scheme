@@ -45,12 +45,12 @@ def identity() -> Mat4 =
                     0.0, 0.0, 0.0, 1.0] }
 
 # One function reads a run of values wherever it lies: all of a Vec, or
-# the Array inside a boxed Mat4.
+# the Array inside a Mat4 in a local, which is spilled to be referred to.
 def total(values: Span(f32)) -> f32 =
     def go(i: u64, sum: f32) -> f32 =
         if i == length(values) then sum else go(i + 1, sum + at(values, i))
     in
     go(0, 0.0)
 
-def totals(samples: Vec(f32), matrix: Box(Mat4)) -> (f32, f32) =
+def totals(samples: Vec(f32), matrix: Mat4) -> (f32, f32) =
     (total(whole(samples)), total(whole(matrix.cells)))
