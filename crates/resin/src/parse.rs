@@ -117,7 +117,7 @@ impl Lowering<'_> {
 /// ERROR node by the keywords it holds.
 enum Open<'t> {
     Let(Node<'t>),
-    If { keyword: Node<'t>, has_then: bool },
+    If(Node<'t>),
     Match(Node<'t>),
     Handle(Node<'t>),
     LocalDefinitions(Node<'t>),
@@ -162,11 +162,7 @@ impl<'a> Lowering<'a> {
         if let Some(open) = unfinished_form(node, !at_top_level) {
             let (keyword, message) = match open {
                 Open::Let(keyword) => (keyword, "expected `in` after the value of this `let`"),
-                Open::If {
-                    keyword,
-                    has_then: false,
-                } => (keyword, "expected `then` after the condition of this `if`"),
-                Open::If { keyword, .. } => (keyword, "expected `else`: an `if` has two branches"),
+                Open::If(keyword) => (keyword, "expected `then` after the condition of this `if`"),
                 Open::Match(keyword) => {
                     (keyword, "expected `with` after the value of this `match`")
                 }
@@ -245,29 +241,12 @@ fn unfinished_form(node: Node<'_>, in_expression: bool) -> Option<Open<'_>> {
     for child in node.children(&mut cursor) {
         match (child.kind(), open.last()) {
             ("let", _) => open.push(Open::Let(child)),
-            ("if", _) => open.push(Open::If {
-                keyword: child,
-                has_then: false,
-            }),
+            ("if", _) => open.push(Open::If(child)),
             ("match", _) => open.push(Open::Match(child)),
             ("handle", _) => open.push(Open::Handle(child)),
             ("definition", _) if in_expression => open.push(Open::LocalDefinitions(child)),
             ("in", Some(Open::Let(_) | Open::LocalDefinitions(_))) => drop(open.pop()),
-            (
-                "then",
-                Some(Open::If {
-                    keyword,
-                    has_then: false,
-                }),
-            ) => {
-                let keyword = *keyword;
-                open.pop();
-                open.push(Open::If {
-                    keyword,
-                    has_then: true,
-                });
-            }
-            ("else", Some(Open::If { has_then: true, .. })) => drop(open.pop()),
+            ("then", Some(Open::If(_))) => drop(open.pop()),
             ("with", Some(Open::Match(_) | Open::Handle(_))) => drop(open.pop()),
             _ => {}
         }
@@ -765,11 +744,7 @@ impl Lowering<'_> {
             "unary_expression" => self.unary(node),
             "let_expression" => self.let_expression(node),
             "local_definitions" => self.local_definitions(node),
-            "if_expression" => ExprKind::If {
-                condition: self.boxed(node, "condition"),
-                consequence: self.boxed(node, "consequence"),
-                alternative: self.boxed(node, "alternative"),
-            },
+            "if_expression" => self.if_expression(node),
             "match_expression" => self.match_expression(node),
             "handle_expression" => self.handle_expression(node),
             "lambda" => self.lambda(node),
@@ -880,6 +855,35 @@ impl Lowering<'_> {
         ExprKind::Unary {
             operator,
             operand: self.boxed(node, "operand"),
+        }
+    }
+
+    /// The grammar reads an `if` with no `else`, so that the text after it
+    /// is read too. It is refused here, at its keyword.
+    fn if_expression(&mut self, node: Node<'_>) -> ExprKind {
+        let condition = self.boxed(node, "condition");
+        let consequence = self.boxed(node, "consequence");
+        let alternative = match node.child_by_field_name("alternative") {
+            Some(alternative) => self.expr(alternative),
+            None => self.missing_else(node),
+        };
+        ExprKind::If {
+            condition,
+            consequence,
+            alternative: Box::new(alternative),
+        }
+    }
+
+    fn missing_else(&mut self, node: Node<'_>) -> Expr {
+        let keyword = node
+            .child(0)
+            .map_or(self.span(node), |keyword| self.span(keyword));
+        if !node.has_error() {
+            self.error(keyword, "expected `else`: an `if` has two branches");
+        }
+        Expr {
+            span: self.span(node).after(),
+            kind: ExprKind::Hole,
         }
     }
 

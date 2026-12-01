@@ -1,3 +1,9 @@
-tests/feedback/if_without_else.resin:2:25: syntax error: expected `else`: an `if` has two branches
-2 | def f(x: bool) -> i32 = if x then 1
+tests/feedback/if_without_else.resin:4:25: syntax error: expected `else`: an `if` has two branches
+4 | def f(x: bool) -> i32 = if x then 1
   |                         ^^
+tests/feedback/if_without_else.resin:6:15: syntax error: parameter `a` appears twice
+6 | def g(a: i32, a: i32) -> i32 = a
+  |               ^
+  tests/feedback/if_without_else.resin:6:7: note: the first is here
+  6 | def g(a: i32, a: i32) -> i32 = a
+    |       ^

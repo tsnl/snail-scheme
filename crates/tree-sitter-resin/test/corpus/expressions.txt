@@ -234,6 +234,35 @@ def f(n: i32) -> i32 =
         argument: (identifier)))))
 
 ================================================================================
+An if with no else is read, and its else goes to the nearest if
+================================================================================
+
+def f() -> i64 = if a then b
+
+def g() -> i64 = if a then if b then c else d
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (identifier)))
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (if_expression
+        condition: (identifier)
+        consequence: (identifier)
+        alternative: (identifier)))))
+
+================================================================================
 If extends to the right
 ================================================================================
 

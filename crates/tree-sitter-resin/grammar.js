@@ -246,10 +246,12 @@ module.exports = grammar({
       repeat1($.definition), 'in', field('body', $._expression),
     )),
 
+    // An `if` has two branches. One with no `else` is read all the same, so
+    // that what follows it is read too, and the compiler refuses it.
     if_expression: $ => prec.right(seq(
       'if', field('condition', $._expression),
       'then', field('consequence', $._expression),
-      'else', field('alternative', $._expression),
+      optional(seq('else', field('alternative', $._expression))),
     )),
 
     // An arm ends where the next begins, so a `match` in an arm that is not
