@@ -8,8 +8,6 @@ import math
 from pathlib import Path
 import subprocess
 
-from PIL import Image, ImageDraw
-
 
 def run(node, program, *args):
     return subprocess.run([node, program, *map(str, args)], check=True,
@@ -44,6 +42,8 @@ def trial(tsv, horizon):
 
 
 def filmstrip(out, pair, frame, draw):
+    from PIL import Image, ImageDraw
+
     # Shared scale in panels centered on the target pelvis. Empty columns show time lost
     # after a fall. Each tick includes the target and the resulting body.
     height, width = 205, 200

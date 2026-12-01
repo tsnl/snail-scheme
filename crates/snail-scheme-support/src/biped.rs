@@ -10,6 +10,7 @@ struct Biped {
     legs: [Leg; 2],
 }
 
+#[derive(Clone)]
 struct Leg {
     links: [RigidBodyHandle; 3],
     joints: [ImpulseJointHandle; 3],
@@ -108,6 +109,29 @@ impl Biped {
         }
     }
 
+    // Rapier keeps warm-start impulses and active contact pairs in the world.
+    // Its pipelines and CCD solver are scratch, as in Rapier's own snapshots.
+    fn branch(&self) -> Self {
+        let w = &self.world;
+        Self {
+            pelvis: self.pelvis,
+            legs: self.legs.clone(),
+            world: PhysicsWorld {
+                gravity: w.gravity,
+                integration_parameters: w.integration_parameters,
+                islands: w.islands.clone(),
+                broad_phase: w.broad_phase.clone(),
+                narrow_phase: w.narrow_phase.clone(),
+                bodies: w.bodies.clone(),
+                colliders: w.colliders.clone(),
+                impulse_joints: w.impulse_joints.clone(),
+                multibody_joints: w.multibody_joints.clone(),
+                soft_bodies: w.soft_bodies.clone(),
+                ..PhysicsWorld::default()
+            },
+        }
+    }
+
     fn place_feet(&mut self, points: &[(f64, f64)]) {
         // Seed on the terrain. The round box touches where its inner heel
         // or toe has the least clearance, with the bevel below that point.
@@ -188,6 +212,7 @@ fn seed_velocity(body: &mut RigidBody, velocity: Vector, rate: f64) {
 // bodies, contacts and warm-start impulses. No managed pointer enters Rust.
 thread_local! {
     static TRIAL: RefCell<Option<Biped>> = const { RefCell::new(None) };
+    static BRANCH: RefCell<Option<Biped>> = const { RefCell::new(None) };
     static PROFILE: RefCell<Vec<(f64, f64)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -212,6 +237,7 @@ pub extern "C" fn start(
         trial.ground(points);
         points.clear();
     });
+    BRANCH.set(None);
     TRIAL.set(Some(trial));
 }
 
@@ -267,14 +293,27 @@ pub extern "C" fn state(link: i64, axis: i64) -> f64 {
             }
             3 => b.linvel().x,
             4 => b.angvel().z,
+            5 => b.velocity_at_point(b.translation()).x,
+            6 => b.velocity_at_point(b.translation()).y,
             _ => unreachable!("unknown biped coordinate"),
         }
     })
 }
 
+#[unsafe(export_name = "snail:biped/save")]
+pub extern "C" fn save() {
+    TRIAL.with_borrow(|t| BRANCH.set(Some(t.as_ref().expect("active biped").branch())));
+}
+
+#[unsafe(export_name = "snail:biped/restore")]
+pub extern "C" fn restore() {
+    BRANCH.with_borrow(|b| TRIAL.set(Some(b.as_ref().expect("saved biped").branch())));
+}
+
 #[unsafe(export_name = "snail:biped/end")]
 pub extern "C" fn end() {
     TRIAL.set(None);
+    BRANCH.set(None);
 }
 
 // ---- Tests ----
@@ -297,6 +336,27 @@ mod tests {
             .sum();
         assert!(momentum.abs() < 1e-7, "horizontal momentum {momentum}");
         assert!(b.body(0).translation().y < 3.6);
+    }
+
+    #[test]
+    fn branching_replays_warm_contacts_without_moving_the_saved_walker() {
+        let mut walker = Biped::new(1.0, 0.05, [[0.2, -0.4, 0.2]; 2]);
+        walker.ground(&[(-2.0, 0.0), (2.0, 0.0)]);
+        for _ in 0..4 {
+            walker.step([[0.2, -0.4, 0.2]; 2]);
+        }
+        let saved = walker.branch();
+        let mut replay = saved.branch();
+        let old = *saved.body(0).position();
+        for _ in 0..12 {
+            let target = [[0.4, -0.5, 0.1], [-0.1, -0.3, 0.3]];
+            walker.step(target);
+            replay.step(target);
+            for j in 0..7 {
+                assert_eq!(walker.body(j).position(), replay.body(j).position());
+            }
+        }
+        assert_eq!(*saved.body(0).position(), old);
     }
 
     #[test]

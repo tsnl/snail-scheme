@@ -1,0 +1,26 @@
+(import
+ (snail core base)
+ (snail core io)
+ (snail shell wire)
+ (apps iygtw walking motor-flow))
+
+;; Two motions require opposite corrections from the same shared leg network.
+;; All three output channels have a different sign or offset.
+(define (context (x F64)) (→ (Array F64))
+  (array-generate 48 (lambda (j) (if (= j 2) x 0.0))))
+(define (target (x F64)) (→ (Array F64))
+  (list->array (list (* 0.4 x) (- 0.1 (* 0.3 x)) (+ 0.2 (* 0.1 x)))))
+(define (row (j I64)) (→ Action-Row)
+  (let ((x (- (/ (i64->f64 j) 32.0) 1.0)))
+    (new Action-Row (context (context x)) (action (target x)))))
+(define (main (out Output-Port)) (→ Unit)
+  (let* ((bank (new Training-Data (rows (map row (iota 65)))))
+         (model (fit-flow (empty-flow 48 12 73) 1 (lambda (i) bank)))
+         (saved (decode-motor-flow (serialize model) 48)))
+    (for-each (lambda (x)
+                (let ((expected (target x)) (motor (flow-action saved (context x))))
+                  (for-each (lambda (j)
+                              (unless (< (abs (- (array-ref motor j) (array-ref expected j))) 0.025)
+                                (panic "motor does not follow its conditioning"))) (iota 3))))
+              (list -0.79 0.0 0.68))
+    (write-line out "conditioned motor targets survive a checkpoint round trip")))
