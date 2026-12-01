@@ -1,6 +1,6 @@
 # Resin
 
-*Sketch 4, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 5, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Sketch 1 counted references; the later ones own.*
@@ -40,7 +40,7 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 | `Box(T)` | One pointer to a `T` on the heap, which the box owns. |
 | `Array(T)` | One pointer to a buffer of `T`, side by side, which the array owns. Its length is fixed when it is made. |
 | `String` | UTF-8 bytes in a buffer it owns. |
-| `Ref(T)` | One 64-bit word: 48 bits for the address of a heap object, 16 for the stamp it had. A reference checked when it is used. |
+| `Ref(T)` | One 64-bit word: the address of a heap object and the stamp it had, 32 bits each. A reference checked when it is used. |
 | `Slice(T)` | A `Ref` to an array, with a start, a length and a stride. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. |
 
@@ -48,9 +48,10 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
   `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
 - **No pointer points into the middle of anything.** A pointer is always
   to the start of a heap object. A view of part of an array is a `Slice`.
-- **Both of WebAssembly's memories are targets**, the 32-bit and the
-  64-bit. A pointer is as wide as the memory's addresses; a `Ref` is 64
-  bits on both.
+- **The 32-bit memory is the default target, and the 64-bit one is
+  supported.** A pointer is as wide as the memory's addresses. A `Ref` is
+  64 bits on both: 32 of address and 32 of stamp by default, 48 and 16 on
+  the 64-bit memory.
 - **Layout is the interface to the GPU and the runtime.** An `Array` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
   `Slice(u8)` over the same storage, and an upload copies nothing
@@ -59,10 +60,11 @@ interior pointers, slices by index, `Box` and `Ref`. Proposed: the rest.*
 ## 2. Owning and referring
 
 *Decided: values are affine; `Box` owns; `Ref` is a borrow checked at run
-time by a stamp, in one word of 48 and 16 bits; a stale `Ref` stops the
-program and cannot be asked whether it is stale; only built-in operations
-read through an owner; a `Box` and a `Ref` may both be sent to another
-thread. Proposed: how the stamp is kept exact.*
+time by a stamp, in one word; it refers to a whole heap object, never to
+part of one; a stale `Ref` stops the program and cannot be asked whether
+it is stale; only built-in operations read through an owner; a `Box` and
+a `Ref` may both be sent to another thread. Proposed: how the stamp is
+kept exact.*
 
 **Owning.**
 
@@ -90,9 +92,10 @@ thread. Proposed: how the stamp is kept exact.*
   this way: a function a program defines takes a `Ref`.
 - **Through a `Ref`.** `ref(b)` is a `Ref` to the object `b` owns. A `Ref`
   is `Copy`, may be stored, returned and captured, and keeps nothing
-  alive. Every heap object begins with a 16-bit stamp, and a `Ref` is one
-  64-bit word: 48 bits of the object's address and the stamp it saw. Using
-  a `Ref` compares the two.
+  alive. Every heap object begins with a stamp, and a `Ref` is one 64-bit
+  word: the object's address in the low half and the stamp it saw in the
+  high half. Using a `Ref` loads the object's stamp and compares: one
+  load, one comparison and one branch before the read.
 - **Consuming an object changes its stamp:** dropping it, updating it, or
   taking it apart. So a `Ref` always means the one value it was made
   from, or the program stops with `stale reference`. A debug build says
@@ -104,9 +107,13 @@ thread. Proposed: how the stamp is kept exact.*
   is stale. A function that answered differently before and after someone
   else dropped the object would not be a function of its arguments.
 
-**The check is exact** *(proposed)*. Sixteen bits are enough, because a
-stamp is safe at any width if the word that holds it never holds anything
-else:
+**A stamp is not an identity.** It counts how often its own slot has
+been turned over, so it says which of the objects that have lived at an
+address a `Ref` means. Any number of objects may be alive at once, and
+most of them carry the same stamp; the address tells them apart.
+
+**The check is exact** *(proposed)*. A stamp is safe at any width if the
+word that holds it never holds anything else:
 
 - The allocator divides memory into slots by size, and a slot freed is
   reused only for an object that begins at the same address. So the word a
@@ -118,9 +125,10 @@ else:
 - Taking a `Ref` marks the object, in a bit beside the stamp, and only
   consuming a marked object changes the stamp. An object nobody has
   referred to keeps its stamp, so a loop of updates spends none.
-- The cost of wrapping is one slot lost for every 65,536 referred-to
-  objects that pass through it: a sixty-five-thousandth of the memory
-  that such objects churn. No counter is kept anywhere but in the object.
+- No counter is kept anywhere but in the object. With 32 bits a slot
+  wraps after four billion referred-to objects have passed through it,
+  which costs nothing worth counting; with the 16 bits of the 64-bit
+  memory it is one slot lost for every 65,536.
 - Linear memory is never unmapped and never shrinks. Comparing against a
   freed slot reads a word that is still there: there is no fault to catch.
 
@@ -262,28 +270,18 @@ captures a `Ref`.
 - Assignment, cells, mutable fields, and a `Mut` effect.
 - A collector, and reference counts: no `Arc`, no `Weak`.
 - A borrow checker and lifetimes.
-- Pointers into objects.
+- Pointers into objects, and for now a `Ref` to part of one: a root and an
+  offset would be sound and would make every `Ref` two words. A part is
+  reached through a `Ref` to the whole, as in `at(r, i).position.x`, and a
+  run of elements is a `Slice`.
 - Macros, quotation and symbols.
 - Continuations that run twice.
 - Trait objects, supertraits and method-call syntax.
 
 ## Open questions
 
-1. **A `Ref` to part of an object.** A `Ref` could hold a root and an
-   offset: the stamp is compared at the root and the value read at the
-   offset. That is sound, since a part can neither move nor change while
-   its root's stamp holds, and it would let a function be handed one
-   element of an array or one inline field. It makes every `Ref` two
-   words. Without it a part is still reached: `at(r, i).position.x` reads
-   through a `Ref` in place, and a run of elements is a `Slice`, which is
-   this idea for arrays already. I would keep `Ref` one word and add the
-   two-word form when an example needs it, since adding is easy and
-   narrowing is not. A local is no obstacle either way: taking `ref` of a
-   local keeps that local in a heap object for as long as it lives.
-2. **Which memory by default.** Engines check every access to a 64-bit
-   memory by hand, where a 32-bit one is guarded by the page table, so the
-   same program runs slower on it today. I would build and test both and
-   ship 32-bit until a program needs more than four gigabytes.
+None is open. This sketch is being read adversarially, and what that
+finds goes here.
 
 ## The order of work
 
