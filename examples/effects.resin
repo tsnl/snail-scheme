@@ -1,6 +1,6 @@
 # Handlers: an exception, state, a writer that buffers, a generator and a
-# coroutine. A clause is a `fun` with its types written. One that takes
-# control says so where its row goes, and its value is the `handle`'s.
+# coroutine. A clause is a `fun` with its operation's signature. One that
+# takes control says so where its row goes.
 export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
@@ -15,14 +15,14 @@ effect Exn =
     raise: Fn(message: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `finish` makes the
-# result. If it raises, `Return` makes the clause's value the value of
-# the whole `handle`, and the frames between the raise and here are freed
-# with what they owned.
+# result. If it raises, `Return` lets the clause say `return`: the whole
+# `handle` evaluates to the Err, and the frames between the raise and here
+# are freed with what they owned.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Result(i64, String) =
-            Result::Err(message)
+        fun raise(message: String) Return -> Never =
+            return Result::Err(message)
 
 def parse(text: Str) Exn -> i64 =
     if byte_length(text) == 0 then raise("nothing to parse")
@@ -33,34 +33,36 @@ def parse(text: Str) Exn -> i64 =
 effect Counter =
     next: Fn() -> i64
 
-# The handler starts from 0. Each `next` is handed the count and gives it
-# back beside its answer, in place and with no capture. The `handle`
-# evaluates to the body's value and the last count. `Counter` is not in
-# `counted`'s row: its state is its own business. Whatever else the body
-# performs passes through as `E`.
+# `count` is the handler's own: only its clauses see it, and `<-` rebinds
+# it. Each `next` is answered in place, with no capture. `Counter` is not
+# in `counted`'s row: its state is its own business. Whatever else the
+# body performs passes through as `E`.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() from 0 with
-        fun next(count: i64) -> (i64, i64) = (count, count + 1)
+    handle body() with
+        var count: i64 = 0
+        fun finish(value: A) -> (A, i64) = (value, count)
+        fun next() -> i64 =
+            let n = count in (count <- n + 1; n)
 
 # ---- A stream of writes, buffered ----
 
 effect Write =
     write: Fn(bytes: Slice(u8)) -> ()
 
-# The buffer is the handler's state. `append` takes it, so nothing else can
-# see the old one, and extends it where it lies while its slot has room. A
+# The buffer is the handler's `var`. `append` takes it, so nothing else
+# can see the old one, and extends it where it lies while there is room. A
 # write is answered in place until the buffer is full, and only then does
-# anything reach the host. What is left is written once the body is done.
+# anything reach the host. `finish` writes what is left.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    let (value, held) =
-        handle body() from empty() with
-            fun write(held: Vec(u8), bytes: Slice(u8)) IO -> ((), Vec(u8)) =
-                let all = append(held, bytes) in
-                if length(all) < limit then ((), all)
-                else (write_all(out, whole(all)); ((), empty()))
-    in (write_all(out, whole(held)); value)
+    handle body() with
+        var held: Vec(u8) = empty()
+        fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
+        fun write(bytes: Slice(u8)) IO -> () =
+            let all = append(held, bytes) in
+            if length(all) < limit then held <- all
+            else (write_all(out, whole(all)); held <- empty())
 
 # ---- A generator ----
 
@@ -75,8 +77,8 @@ for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
         fun finish(done: ()) -> List(T) = List::Empty
-        fun yield(item: T) Continue -> List(T) =
-            List::Cons(item, box(continue(())))
+        fun yield(item: T) Continue -> () =
+            return List::Cons(item, box(continue(())))
 
 # ---- A coroutine ----
 
@@ -90,5 +92,5 @@ for (T: Type)
 def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
     handle produce() with
         fun finish(done: ()) -> Step(T) = Step::Done
-        fun yield(item: T) Continue -> Step(T) =
-            Step::Next(item, || continue(()))
+        fun yield(item: T) Continue -> () =
+            return Step::Next(item, || continue(()))

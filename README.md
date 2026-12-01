@@ -1,17 +1,18 @@
 # Resin
 
-*Sketch 7, 1 December 2026. A proposal: no compiler exists. Each section
+*Sketch 8, 1 December 2026. A proposal: no compiler exists. Each section
 says which parts the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
-Sketch 1 counted references; the later ones own. This one answers two
-adversarial readings and a spike.*
+Sketch 1 counted references; the later ones own. Sketch 7 answered two
+adversarial readings and a spike. This one makes Rust what the compiler
+emits, and leaves how a handler keeps state open.*
 
-Resin is a pure functional language with effect handlers, compiled to
-WebAssembly's linear memory. Three sentences carry it:
+Resin is a pure functional language with effect handlers. Its compiler
+emits Rust, and `rustc` builds that for WebAssembly's linear memory or
+for the machine. Three sentences carry it:
 
-1. **Values never change.** There is no assignment, no cell and no mutable
-   field. An update takes a value and gives back a new one, in the same
-   storage.
+1. **Values never change.** There is no cell and no mutable field. An
+   update takes a value and gives back a new one, in the same storage.
 2. **A function's row says what it asks of the world.** No row means pure:
    the result depends on the arguments alone, though the call may not
    return.
@@ -231,10 +232,11 @@ cannot both be in one row.
 
 *Decided: the body comes first and its clauses after `with`; every clause
 is a `fun` with its types written; a clause that takes control says so
-where its row is written, and its value is then the `handle`'s; resuming
-happens at most once; a handler's state is a value its clauses are handed
-and give back, starting `from` one; cheap tail resumption. Proposed: the
-names `continue` and `finish`.*
+where its row is written; resuming happens at most once; cheap tail
+resumption. Proposed: that every clause has exactly its operation's
+signature, `return` as a keyword, and the names `continue` and `finish`.
+Open: how a handler keeps state. `var`, which the owner proposed and is
+still weighing, is what is written here.*
 
 ```
 effect Exn =
@@ -254,29 +256,32 @@ named `finish`.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
-        fun raise(message: String) Return -> Result(i64, String) =
-            Result::Err(message)
+        fun raise(message: String) Return -> Never =
+            return Result::Err(message)
 ```
 
-**A clause answers its operation.** Its parameters and result are the
-operation's, written out. It runs where the operation was called, like a
+**A clause is its operation, implemented.** Its name, parameters and
+result are the operation's, written out, and its value is the
+operation's answer. It runs where the operation was called, like a
 function call: nothing is captured and no frame is saved.
 
 ```
 fun next() -> i64 = 5
 ```
 
-**A clause that takes control says so where its row is written.** Its
-value is then the value of the whole `handle`, so its result type is the
-`handle`'s and not the operation's.
+**A clause that takes control says so where its row is written.**
 
-- **`Return`**: the rest of the body is abandoned. Its frames are freed
-  with what they owned; none is saved.
-- **`Continue`**: the rest of the body is saved, and the clause is handed
-  it as `continue`. `continue(answer)` runs it with `answer` as the
-  operation's value, and gives back what the `handle` then evaluates to.
-  It is an `FnOnce`, so a second call does not compile, and it may be
-  kept and called after the `handle` has returned. That is a coroutine:
+- **`Return`** lets the clause say `return value`: the whole `handle`
+  evaluates to `value`, and the rest of the body is abandoned. Its frames
+  are freed with what they owned; none is saved. On another path the
+  same clause may still answer.
+- **`Continue`** saves the rest of the body and hands it to the clause as
+  `continue`. `continue(answer)` runs it with `answer` as the operation's
+  value, and gives back what the `handle` then evaluates to. It is an
+  `FnOnce`, so a second call does not compile, and it may be kept and
+  called after the `handle` has returned. The operation is answered
+  through `continue` or not at all, so the clause ends in `return`. That
+  is a coroutine:
 
   ```
   enum Step(T: Type) =
@@ -287,14 +292,17 @@ value is then the value of the whole `handle`, so its result type is the
   def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
       handle produce() with
           fun finish(done: ()) -> Step(T) = Step::Done
-          fun yield(item: T) Continue -> Step(T) =
-              Step::Next(item, || continue(()))
+          fun yield(item: T) Continue -> () =
+              return Step::Next(item, || continue(()))
   ```
 
+- **`return` is a keyword, not a function.** It is written in the clause
+  itself and never inside a lambda, so nothing can keep it and leave a
+  `handle` that is gone, as sketch 6's `return` function could.
+  `return value` has the type `Never`, which fits any result, so a clause
+  that takes control keeps its operation's signature.
 - **They are marks, not labels.** No function's row holds `Return` or
-  `Continue`, and a clause is handed nothing that could leave the
-  `handle` from somewhere else. Sketch 6 handed it a `return` function,
-  which could be kept in a lambda and called after the `handle` was gone.
+  `Continue`.
 
 So what a clause writes says what it costs. No mark is a call. `Return`
 unwinds. `Continue` captures.
@@ -303,40 +311,56 @@ unwinds. `Continue` captures.
 the body's value and gives the `handle`'s. Without one, the body's value
 is the `handle`'s.
 
-**State.** `handle body from start with clauses` gives the handler a
-value. Each clause is handed it as its first parameter and gives it back
-beside its answer:
+**State** *(open: the owner's `var` proposal, with rules proposed here;
+question 5 has the other ways)*. A handler may declare `var`s before its
+clauses. Each starts from a value. Only that handler's clauses see it,
+and they rebind it with `name <- value`:
+
+```
+for (A: Type, E: Effect)
+def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
+    handle body() with
+        var count: i64 = 0
+        fun finish(value: A) -> (A, i64) = (value, count)
+        fun next() -> i64 =
+            let n = count in (count <- n + 1; n)
+```
 
 ```
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    let (value, held) =
-        handle body() from empty() with
-            fun write(held: Vec(u8), bytes: Slice(u8)) IO -> ((), Vec(u8)) =
-                let all = append(held, bytes) in
-                if length(all) < limit then ((), all)
-                else (write_all(out, whole(all)); ((), empty()))
-    in (write_all(out, whole(held)); value)
+    handle body() with
+        var held: Vec(u8) = empty()
+        fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
+        fun write(bytes: Slice(u8)) IO -> () =
+            let all = append(held, bytes) in
+            if length(all) < limit then held <- all
+            else (write_all(out, whole(all)); held <- empty())
 ```
 
-- A clause is a function from the state and the operation's arguments to
-  the answer and the state. It is the shape `S -> (A, S)`, and the
-  `handle` does the threading.
-- The `handle` evaluates to the body's value and the last state, or to
-  what `finish`, handed both, makes of them.
-- The handler holds the only one, so each update is a store. A clause
-  that answers and gives back the state is a tail call into its caller
-  under the same handler with new state: nothing is captured.
-- A clause that takes control is handed the state and owes none back:
-  its value is the `handle`'s. A `Continue` clause passes one on, as
-  `continue(answer, next)`.
-- While a clause runs it holds the state, and the handler's place for it
-  is empty until the clause gives one back. A clause abandoned with the
-  state in hand frees it with its own frame, once.
+Mutation is the handler's alone, and these rules keep it there:
 
-This is ordinary state passing, written once in the handler. Nothing is
-mutated and no rule has an exception. A function that uses such a handler
-inside itself has the empty row: local state costs purity nothing.
+- **A `var` is a name, not a place.** `count <- e` rebinds it. Nothing
+  refers to one: a `Ref` points only into a `Box` or a `Vec`. It is not
+  mentioned in a lambda, in a local `def`, or in a `handle` nested in a
+  clause.
+- **It is affine like any name.** Reading a `var` that is not `Copy`
+  takes its value, and the clause gives it one again on every path before
+  it ends. `held <- append(held, bytes)` is a store into the same buffer.
+- **`continue` carries the `var`s.** The rest of the body runs with the
+  values they have when `continue` is called or captured, and from there
+  on the clause does not touch them. So a clause still running when its
+  handler is asked again never sees them change under it.
+- **An answering clause that rebinds a `var` is a call and a store.**
+  Nothing is captured.
+- **`finish`** sees the `var`s as the body left them. Nothing outside the
+  `handle` does, so what should outlive it goes into its value.
+
+This is state passing, written as assignment. Each clause is a function
+from the `var`s and its arguments to its answer and the `var`s, and a
+continuation runs at most once, so there is never a second copy to
+disagree with. A function that uses such a handler inside itself has the
+empty row: local state costs purity nothing.
 
 **The rest.** Handlers are deep: the rest of the body runs under the same
 `handle`. The nearest `handle` of an effect answers. A clause runs outside
@@ -348,29 +372,32 @@ parenthesised.
 `Ref`. It is checked when the frame runs again, like any other use, so no
 rule relates borrows to suspension.
 
-**Lowering.** A captured continuation owns a chain of frames, each the
-live values of one function at the call it was waiting on. The frame
-layout, one prompt per effect, and unwinding without saving come from the
-Scheme prototype.
-
-Whether a clause takes control is written on the clause, not on the
-effect, so a function that performs an operation cannot tell what its
-handler will do. Every call of a function with a non-empty row is
-therefore followed by a test for unwinding, unless the compiler, which
-sees the whole program, finds that no handler of those operations takes
-control. The prototype makes that analysis.
+**Lowering.** A function that may be suspended is emitted as an
+`async fn`, and its state machine is the continuation: each frame is the
+live values of one function at the call it was waiting on, `continue`
+owns the chain, and dropping it frees them with what they owned. An
+answering clause is found on a stack of the handlers around the call and
+called directly. Whether a clause takes control is written on the clause
+and not on the effect, so the compiler, which sees the whole program,
+decides from the handlers which functions have to be `async`.
 
 ## 5. The compiler, the runtime and their boundary
 
-*Decided: the compiler emits WebAssembly itself, with 64-bit memory;
-mutation and effects stay in Rust. Proposed: the details.*
+*Decided: the compiler emits Rust, and `rustc` is the back end; mutation
+and effects stay in Rust. Proposed: the details.*
 
-- **The compiler emits WebAssembly.** A native back end may follow. The
-  runtime is Rust, built for the 64-bit WebAssembly target on a pinned
-  nightly toolchain, and linked with the program.
-- `extern name: Fn(...) IO -> ... = ("module", "import")` declares a
-  function of the runtime. The runtime shares the program's memory, so it
-  reads a `Slice(u8)` where it lies.
+- **The compiler emits Rust.** `rustc` lays out the structs, drops what
+  is owned, copies generic functions and optimises. A program builds for
+  the 64-bit WebAssembly target on a pinned nightly toolchain, and for
+  the machine it is on with nothing more. The runtime is a Rust crate the
+  emitted code links.
+- **What a function becomes** *(proposed, from the spike)*. A function is
+  a plain `fn` when nothing it performs can take control: the empty row,
+  `IO`, and effects whose every handler only answers. Any other is an
+  `async fn`. Rows say which is which, so pure code pays nothing.
+- `extern name: Fn(...) IO -> ...` declares a function of the runtime,
+  and the emitted code calls the Rust function it names. The runtime
+  shares the program's memory, so it reads a `Slice(u8)` where it lies.
 - **The runtime owns everything that changes:** the task queues and
   timers, random number generators, ports and their buffers,
   GPU objects. A program holds `Ref`s or opaque handles to them, and every
@@ -387,18 +414,24 @@ mutation and effects stay in Rust. Proposed: the details.*
   finding whatever was added there next. A handle is to an arena's
   element what a `Ref` is to a heap object.
 
-**Emitting Rust instead was measured** (branch `spike/rust-backend`,
-`spikes/rust-backend/REPORT.md`, against sketch 5). Every handler here
-runs as emitted Rust over a small runtime, clean under Miri. An edit to
-a 50,000-line program rebuilds in under a second, and an answering clause
-costs 2.4 ns. But a function with a non-empty row has to be an
-`async fn`. So every effectful recursive call and every call of an
-effectful closure allocates: `map` with a callback that performs one
-operation costs 20 ns and two allocations an element, against 2.8 ns and
-none when pure. A function generic in its row is emitted twice, the
-64-bit target needs a nightly toolchain to build `std`, and the
-program's safety rests on `unsafe` the compiler emits. Emitting
-WebAssembly saves a frame only when a clause captures.
+**What the spike measured** (branch `spike/rust-backend`,
+`spikes/rust-backend/REPORT.md`, against sketch 5). Every handler of that
+sketch runs as emitted Rust, with about 500 lines of runtime for the
+effects, clean under Miri. An edit to a 50,000-line program rebuilds in
+under a second.
+
+- An answering clause costs 2.4 ns, the same under one frame or twenty: a
+  chain of `async fn`s that does not suspend is inlined into one.
+- A suspension is not optimised away. A `Continue` resumed at once costs
+  10 to 13 ns, and each resume walks down the chain again.
+- A recursive `async fn` boxes its future, so every effectful recursive
+  call allocates, suspended or not.
+- A closure with a non-empty row returns a boxed future. `map` with a
+  callback that performs one operation costs 20 ns and two allocations an
+  element, against 2.8 ns and none when pure.
+- A function generic in its row is emitted twice.
+- Every read through a `Ref` is `unsafe` in the emitted code, so the
+  program's memory safety is this compiler's to get right.
 
 ## 6. Functions, traits and the rest of the surface
 
@@ -435,7 +468,8 @@ captures a `Ref`.
 
 ## Left out on purpose
 
-- Assignment, cells, mutable fields, and a `Mut` effect.
+- Cells, mutable fields and a `Mut` effect. Assignment too, unless
+  section 4's `var` is taken, and then only to a handler's own.
 - A collector, and reference counts: no `Arc`, no `Weak`.
 - A borrow checker and lifetimes.
 - Bare pointers into objects, and a `Ref` to anything but the inside of
@@ -463,24 +497,30 @@ captures a `Ref`.
    or `Vec` that holds it, whose stamp covers it, so it is sound.
    Proposed: it exists there and `whole` of it is the `Slice`, but no
    program makes one from a `Vec` it owns.
-5. **Clause signatures** *(raised by the owner)*. With `from`, a clause
-   takes the state first and gives it back in a pair, and a control
-   clause's result is the `handle`'s, so neither is written as its
-   operation is declared. Proposed, not taken: every clause has exactly
-   the operation's signature. The state is named where it starts,
-   `from count: i64 = 0`, and is in scope in every clause. A clause ends
-   with a value, which is the answer; or with `continue(answer, next)`
-   as its last act, which also gives the next state and captures
-   nothing; or with `return value`, a keyword and not a function, which
-   leaves the `handle`.
+5. **A handler's state.** Whatever the spelling, the cheap answer keeps a
+   value with the handler between operations and captures nothing. It
+   has been written three ways:
+   - a state parameter and a pair for a result, `handle body from start`
+     (sketches 6 and 7), whose clauses no longer look like their
+     operations;
+   - `continue(answer, next)` as a clause's last act;
+   - `var`, as section 4 has it.
+
+   The way round it is no state in handlers at all. A handler with
+   `Continue` turns the body into a stream of steps, as `start` does, and
+   an ordinary function folds over them with the state as its parameter.
+   That is pure and needs nothing new. It also suspends the body at
+   every operation: about 25 ns and an allocation in the spike, against
+   2.4 ns for an answer in place. State that has to be fast and has no
+   business logic in it can live in the runtime instead.
 
 ## The order of work
 
 1. This sketch. It has been read adversarially twice, and the owner has
    ruled on what that found.
 2. The tree-sitter grammar, with a corpus.
-3. The compiler in Rust, a slice at a time, each ending in programs that
-   run on Node and print what they should:
+3. The compiler in Rust, emitting Rust, a slice at a time, each ending in
+   programs that run natively and on Node and print what they should:
    1. scalars, functions and tail calls;
    2. structs, enums, tuples, arrays and `match`, with their layout;
    3. `Box`, `Vec`, strings, moves and drops;
@@ -493,7 +533,7 @@ captures a `Ref`.
 5. The GPU, and the first application.
 
 **What comes over from `snail-scheme`:** its test programs' expected
-output as fixtures; the row rules and the handler lowering of PR #1048;
-the Rust runtime crates and the wgpu host; the WGSL kernels and the tensor
-library's design; the hosts' JavaScript. Last Mile, Hearsay and IYGTW are
-not ported, and neither is the sockets stack.
+output as fixtures; the row rules of PR #1048; the spike's runtime as the
+start of this one; the Rust runtime crates and the wgpu host; the WGSL
+kernels and the tensor library's design; the hosts' JavaScript. Last
+Mile, Hearsay and IYGTW are not ported, and neither is the sockets stack.
