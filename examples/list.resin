@@ -1,24 +1,24 @@
-# A type cannot contain itself inline, so a list's tail is a Ref: one
-# counted pointer. A Ref reads as what it holds, so `match` looks through
-# it; `ref(...)` is written, because it allocates.
-export { List, map, sum, range }
+# A type cannot contain itself inline, so a list's tail is a Box: one
+# pointer, which the cell owns.
+export { List, map, sum, range, squares_and_cubes }
 
 enum List(T: Type) =
     | Empty
-    | Cons(T, Ref(List(T)))
+    | Cons(T, Box(List(T)))
 
-# When nobody else holds `xs`, each Cons this takes apart is the storage of
-# the Cons it builds, and the call allocates nothing. When somebody does,
-# it builds a new list and theirs is untouched. It means the same either way.
+# `map` is handed `xs` and takes it apart. Each Cons it opens is the
+# storage of the Cons it builds, so the call allocates nothing: the list
+# had one owner, and that owner is this call.
 for (A: Type, B: Type, E: Effect)
-def map(f: Fn(A) E -> B, xs: List(A)) E -> List(B) =
+def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
     match xs with
     | List::Empty -> List::Empty
-    | List::Cons(x, rest) -> List::Cons(f(x), ref(map(f, rest)))
+    | List::Cons(x, rest) -> List::Cons(f(x), box(map(f, unbox(rest))))
 
-# `xs` is lent: `sum` only reads it, so the caller's count never moves.
-def sum(xs: List(i64)) -> i64 =
-    def go(rest: List(i64), total: i64) -> i64 =
+# `sum` only reads, so it takes a Ref. Matching through a Ref gives a copy
+# of `x`, which is Copy, and a Ref to the tail, which is a heap object.
+def sum(xs: Ref(List(i64))) -> i64 =
+    def go(rest: Ref(List(i64)), total: i64) -> i64 =
         match rest with
         | List::Empty -> total
         | List::Cons(x, tail) -> go(tail, total + x)
@@ -26,11 +26,14 @@ def sum(xs: List(i64)) -> i64 =
     go(xs, 0)
 
 def range(from: i64, to: i64) -> List(i64) =
-    if from >= to then List::Empty else List::Cons(from, ref(range(from + 1, to)))
+    if from >= to then List::Empty else List::Cons(from, box(range(from + 1, to)))
 
-# One list, held twice: the second `map` may not reuse it, and copies.
+# One list, wanted twice. The first `map` would take it, so it is given a
+# copy, which is written. Handing `xs` to both does not compile.
 def squares_and_cubes(n: i64) -> Pair(i64, i64) =
     let xs = range(0, n) in
-    let squares = map(fun(x) = x * x, xs) in
-    let cubes = map(fun(x) = x * x * x, xs) in
-    Pair(sum(squares), sum(cubes))
+    let square = fun(x) = x * x in
+    let cube = fun(x) = x * x * x in
+    let squares = map(ref(square), copy(xs)) in
+    let cubes = map(ref(cube), xs) in
+    Pair(sum(ref(squares)), sum(ref(cubes)))
