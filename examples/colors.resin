@@ -1,0 +1,40 @@
+# Layout is what is written. A Vec3(f32) is twelve bytes. A Color is a tag
+# and room for its largest case. An Array(Color) is those, side by side.
+export { Vec3, PrimaryColor, Color, ToHex, hex_of_all }
+import {
+    resin.core.array { Array, map }
+    resin.core.text { hex_byte, concat }
+}
+
+[derive(Eq, Repr)]
+struct Vec3(T: Type) { x: T, y: T, z: T }
+
+enum PrimaryColor = Red | Green | Blue
+
+enum Color =
+    | Primary(PrimaryColor)
+    | RGB8(Vec3(u8))
+
+trait ToHex =
+    to_hex: Fn(value: Self) -> String
+
+impl Vec3(u8): ToHex =
+    fun to_hex(value: Self) -> String =
+        concat(["#", hex_byte(value.x), hex_byte(value.y), hex_byte(value.z)])
+
+impl PrimaryColor: ToHex =
+    fun to_hex(value: Self) -> String =
+        match value with
+        | PrimaryColor::Red -> "#ff0000"
+        | PrimaryColor::Green -> "#00ff00"
+        | PrimaryColor::Blue -> "#0000ff"
+
+impl Color: ToHex =
+    fun to_hex(value: Self) -> String =
+        match value with
+        | Color::Primary(primary) -> to_hex(primary)
+        | Color::RGB8(rgb) -> to_hex(rgb)
+
+# `colors` is lent: `map` only reads it. The strings are new.
+def hex_of_all(colors: Array(Color)) -> Array(String) =
+    map(to_hex, colors)

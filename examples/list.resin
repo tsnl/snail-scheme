@@ -1,0 +1,36 @@
+# A type cannot contain itself inline, so a list's tail is a Ref: one
+# counted pointer. A Ref reads as what it holds, so `match` looks through
+# it; `ref(...)` is written, because it allocates.
+export { List, map, sum, range }
+
+enum List(T: Type) =
+    | Empty
+    | Cons(T, Ref(List(T)))
+
+# When nobody else holds `xs`, each Cons this takes apart is the storage of
+# the Cons it builds, and the call allocates nothing. When somebody does,
+# it builds a new list and theirs is untouched. It means the same either way.
+for (A: Type, B: Type, E: Effect)
+def map(f: Fn(A) E -> B, xs: List(A)) E -> List(B) =
+    match xs with
+    | List::Empty -> List::Empty
+    | List::Cons(x, rest) -> List::Cons(f(x), ref(map(f, rest)))
+
+# `xs` is lent: `sum` only reads it, so the caller's count never moves.
+def sum(xs: List(i64)) -> i64 =
+    def go(rest: List(i64), total: i64) -> i64 =
+        match rest with
+        | List::Empty -> total
+        | List::Cons(x, tail) -> go(tail, total + x)
+    in
+    go(xs, 0)
+
+def range(from: i64, to: i64) -> List(i64) =
+    if from >= to then List::Empty else List::Cons(from, ref(range(from + 1, to)))
+
+# One list, held twice: the second `map` may not reuse it, and copies.
+def squares_and_cubes(n: i64) -> Pair(i64, i64) =
+    let xs = range(0, n) in
+    let squares = map(fun(x) = x * x, xs) in
+    let cubes = map(fun(x) = x * x * x, xs) in
+    Pair(sum(squares), sum(cubes))

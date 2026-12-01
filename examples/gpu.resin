@@ -1,0 +1,19 @@
+# A struct of scalars is its bytes, and an array of them is contiguous, so
+# what the GPU reads is what the program built. The runtime shares the
+# program's memory and reads the slice where it lies.
+export { Vertex, upload }
+import {
+    resin.core.array { Array, Slice, bytes_of }
+    resin.gpu { Gpu, Buffer, write_buffer }
+}
+
+# 24 bytes: three f32, two f32, one u32. This is the vertex layout.
+struct Vertex {
+    position: Vec3(f32),
+    uv: Vec2(f32),
+    material: u32,
+}
+
+# No packing step, no staging array and no copy on this side of the host.
+def upload(gpu: Gpu, buffer: Buffer, vertices: Array(Vertex)) IO -> () =
+    write_buffer(gpu, buffer, 0, bytes_of(vertices))

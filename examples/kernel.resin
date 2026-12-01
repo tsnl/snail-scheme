@@ -1,0 +1,33 @@
+# Arrays, slices and updates that are stores.
+export { histogram, every_other, prefix_sums }
+import {
+    resin.core.array { Array, Slice, array_fill, at, set, length, slice, whole }
+}
+
+# `counts` has one holder all the way down, so every `set` is a store. The
+# attribute asks a debug build to stop here if one ever copies.
+[in_place]
+def histogram(samples: Slice(u8)) -> Array(u32) =
+    def count(i: u64, counts: Array(u32)) -> Array(u32) =
+        if i == length(samples) then counts
+        else
+            let bin = to_u64(at(samples, i)) in
+            count(i + 1, set(counts, bin, at(counts, bin) + 1))
+    in
+    count(0, array_fill(256, 0))
+
+# A slice is the array and three numbers: start, length, stride. It points
+# at no element, keeps the array alive, and costs no copy.
+for (T: Type)
+def every_other(items: Array(T)) -> Slice(T) =
+    slice(whole(items), 0, (length(items) + 1) / 2, 2)
+
+[in_place]
+def prefix_sums(values: Array(f64)) -> Array(f64) =
+    def go(i: u64, running: f64, sums: Array(f64)) -> Array(f64) =
+        if i == length(sums) then sums
+        else
+            let next = running + at(sums, i) in
+            go(i + 1, next, set(sums, i, next))
+    in
+    go(0, 0.0, values)
