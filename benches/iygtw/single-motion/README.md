@@ -58,3 +58,5 @@ python3 -Bu "$experiment/study.py" "$bank/thousand-references" "$bank/runs/thous
   --cases thousand --modes angle --seeds 307 --rounds 256
 python3 -B "$experiment/compare-panels.py" "$bank/runs/hundred-256" "$bank/runs/thousand-256"
 ```
+
+To inspect first-tick falls, run `reset-audit.py SEED_DIRECTORY PROJECTED_REFERENCES` with the same physics build. For each failing neutral-action start it reports the stored pelvis height, the target height after Rapier grounds the feet, and the simulated height and pitch at the first tick. The larger study uses `$bank/runs/thousand-256/thousand/angle/307` as its seed directory.
