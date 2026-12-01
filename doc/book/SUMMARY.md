@@ -70,6 +70,10 @@
   - [The Last Mile](games/last-mile.md)
   - [If You’re Going That Way](games/iygtw.md)
     - [What a walking policy has to learn](games/iygtw-motion-research.md)
+    - [Controller experiments](games/iygtw-experiments/index.md)
+      - [One reference](games/iygtw-experiments/one.md)
+      - [Ten and one hundred references](games/iygtw-experiments/panels.md)
+      - [The full reference library](games/iygtw-experiments/library.md)
     - [Willowbank cycling prototype](games/willowbank.md)
 
 # Proposals

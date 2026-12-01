@@ -18,6 +18,7 @@ struct Leg {
 
 // Origins are the anatomical joints. Offsetting each collider below its joint
 // gives the dynamic body the corresponding centre of mass and inertia.
+const TORQUE_LIMIT: [f64; 3] = [160.0, 125.0, 90.0];
 const THIGH: f64 = 0.421546;
 const SHIN: f64 = 0.409870;
 // The toe and heel used to place a walker at reset are the round box below.
@@ -62,7 +63,7 @@ impl Leg {
                 .limits(limits)
                 .contacts_enabled(false)
                 .motor_model(MotorModel::ForceBased)
-                .motor_max_force([160.0, 125.0, 90.0][i]);
+                .motor_max_force(TORQUE_LIMIT[i]);
             let handle = world.insert_impulse_joint(parent, child, joint);
             parent = child;
             attach = -Vector::Y * [THIGH, SHIN, 0.0][i];
@@ -178,6 +179,34 @@ impl Biped {
         }
     }
 
+    fn torque_step(&mut self, torques: [[f64; 3]; 2]) {
+        // The joint limit remains active. The position motor supplies no torque.
+        for leg in &self.legs {
+            for handle in leg.joints {
+                self.world
+                    .impulse_joints
+                    .get_mut(handle, false)
+                    .unwrap()
+                    .data
+                    .motor_axes = JointAxesMask::empty();
+            }
+        }
+        let dt = self.world.integration_parameters.dt;
+        for _ in 0..4 {
+            for (leg, torques) in self.legs.iter().zip(torques) {
+                let mut parent = self.pelvis;
+                for ((child, torque), limit) in leg.links.into_iter().zip(torques).zip(TORQUE_LIMIT)
+                {
+                    let impulse = Vector::Z * (torque.clamp(-limit, limit) * dt);
+                    self.world.bodies[parent].apply_torque_impulse(-impulse, true);
+                    self.world.bodies[child].apply_torque_impulse(impulse, true);
+                    parent = child;
+                }
+            }
+            self.world.step();
+        }
+    }
+
     fn body(&self, link: usize) -> &RigidBody {
         let handle = if link == 0 {
             self.pelvis
@@ -280,6 +309,15 @@ pub extern "C" fn step(rh: f64, rk: f64, ra: f64, lh: f64, lk: f64, la: f64) {
     TRIAL.with_borrow_mut(|t| t.as_mut().unwrap().step([[rh, rk, ra], [lh, lk, la]]));
 }
 
+#[unsafe(export_name = "snail:biped/torque-step")]
+pub extern "C" fn torque_step(rh: f64, rk: f64, ra: f64, lh: f64, lk: f64, la: f64) {
+    TRIAL.with_borrow_mut(|t| {
+        t.as_mut()
+            .unwrap()
+            .torque_step([[rh, rk, ra], [lh, lk, la]])
+    });
+}
+
 #[unsafe(export_name = "snail:biped/state")]
 pub extern "C" fn state(link: i64, axis: i64) -> f64 {
     TRIAL.with_borrow(|t| {
@@ -321,6 +359,35 @@ pub extern "C" fn end() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_torque_is_bounded_and_disables_position_motors() {
+        let mut bounded = Biped::new(3.0, 0.0, [[0.0; 3]; 2]);
+        bounded.step([[0.2, -0.3, 0.1]; 2]);
+        let mut high = bounded.branch();
+        let mut passive = bounded.branch();
+        bounded.torque_step([[160.0, -125.0, 90.0]; 2]);
+        high.torque_step([[500.0, -500.0, 500.0]; 2]);
+        passive.torque_step([[0.0; 3]; 2]);
+        for i in 0..7 {
+            assert_eq!(bounded.body(i).position(), high.body(i).position());
+        }
+        assert_ne!(passive.body(3).angvel(), high.body(3).angvel());
+        for leg in passive.legs {
+            for joint in leg.joints {
+                assert!(
+                    passive
+                        .world
+                        .impulse_joints
+                        .get(joint)
+                        .unwrap()
+                        .data
+                        .motor_axes
+                        .is_empty()
+                );
+            }
+        }
+    }
 
     #[test]
     fn motors_cannot_propel_an_airborne_walker() {

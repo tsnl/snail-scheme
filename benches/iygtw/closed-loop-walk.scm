@@ -9,6 +9,7 @@
  (snail shell wire)
  (apps iygtw walking training-rows)
  (apps iygtw walking motor-flow)
+ (apps iygtw walking policy-samples)
  (snail shell game biped)
  (apps iygtw walking reference)
  (only (apps iygtw walk) reset-walk! reset-walk-at-speed! fallen?))
@@ -687,9 +688,210 @@
                                (loop rest (+ i 1) (append (● r labels) rows))))))))
     (_ (panic "expected MODEL TICKS SEED EXPERT_PERCENT DEST REFS..."))))
 
+;; ---- Single-reference on-policy experiment ----
+
+(enum Actuation (Joint-Torque) (Joint-Angle) (Residual-Angle) (Reference-Motor))
+(define (actuation (s String)) (→ Actuation)
+  (cond ((string=? s "torque") (Joint-Torque)) ((string=? s "angle") (Joint-Angle))
+        ((string=? s "residual") (Residual-Angle))
+        ((string=? s "reference") (Reference-Motor))
+        (else (panic "unknown actuation"))))
+(define (apply-single! (mode Actuation) (w Walk) (k I64) (a (Array F64))) (→ Unit)
+  (define (fraction (j I64)) (→ F64) (/ (limit (array-ref a j) -0.85 0.85) 0.85))
+  (match mode
+    ((Joint-Torque)
+     (torque-biped! (array-generate 6 (lambda (j)
+                                        (* (fraction j)
+                                           (case (modulo j 3)
+                                             ((0) 160.0)
+                                             ((1) 125.0)
+                                             (else 90.0)))))))
+    ((Joint-Angle)
+     (drive-biped! (array-generate 6 (lambda (j)
+                                       (let ((u (fraction j)))
+                                         (* (abs u) (bounded-motor j (if (< u 0.0) -4.0 4.0))))))))
+    ((Residual-Angle)
+     (let ((pose (● (frame-at w (+ k 1)) pose)))
+       (drive-biped! (array-generate 6 (lambda (j)
+                                         (bounded-motor j
+                                                        (+ (array-ref pose j) (array-ref a j))))))))
+    ((Reference-Motor) (drive-biped! (motor w k (make-array 6 0.0))))))
+
+(define (uniform-open (seed I64))
+  (→ F64)
+  (/ (+ 0.5 (i64->f64 (random-index seed 16777216))) 16777216.0))
+(define (explore (mean (Array F64)) (seed I64)) (→ (Array F64))
+  (array-generate 6 (lambda (j)
+                      (let ((s (+ seed (* 2 j))))
+                        (+ (array-ref mean j) (* exploration-sd
+                                                 (* (sqrt (* -2.0 (log (uniform-open s))))
+                                                    (cos
+                                                     (* (* 2.0 pi) (uniform-open (+ s 1)))))))))))
+
+(record Motor-Step
+  ((reward F64)
+   (ended Bool)))
+(define (execute-single! (out Output-Port) (trace Bool) (mode Actuation) (ground (Array F64))
+                         (w Walk) (first I64) (i I64) (action (Array F64))) (→ Motor-Step)
+                         (apply-single! mode w (+ first i) action)
+                         (let* ((tick (+ i 1)) (goal (● (frame-at w (+ first tick)) sites))
+                                (body (sites))
+                                (dx (travel w first tick))
+                                (err (measure goal body dx))
+                                (fell (fallen? ground)))
+                           (when trace (write-frame out tick fell goal body dx))
+                           (new Motor-Step (reward (step-score (Tail-Tracking) err)) (ended fell))))
+
+(define (single-episode (out Output-Port) (trace Bool) (mode Actuation) (net Motor-Flow)
+                        (w Walk) (first I64) (ticks I64) (seed I64)) (→ (List Policy-Sample))
+                        (unless (and (= (● net channels) 66)
+                                     (>= first 0)
+                                     (> ticks 0)
+                                     (= (modulo ticks 2) 0)
+                                     (< (+ (+ first ticks) 16) (● w clip frames)))
+                          (panic
+                           "expected a 66-input policy and a complete finite reference with preview"))
+                        (let ((ground (make-array 49 0.0)))
+                          (reset-walk-at-speed! ground
+                                                (● w clip)
+                                                (/ (i64->f64 first) (i64->f64 (● w clip frames)))
+                                                (speed-at w first))
+                          (let loop ((i 0)
+                                     (old (make-array 6 0.0))
+                                     (rows (ann (Nil) (List Policy-Sample))))
+                            (let* ((c (temporal-inputs w
+                                                       (+ first i)
+                                                       (contexts w first i old)
+                                                       (Nil)
+                                                       66))
+                                   (mean
+                                    (array-concatenate (map (lambda (ctx) (flow-action net ctx))
+                                                            (array->list c))))
+                                   (raw (if trace mean (explore mean (+ seed (* 17 i)))))
+                                   (a (array-map (lambda (x) (limit x -0.85 0.85)) raw))
+                                   (one (execute-single! out trace mode ground w first i a))
+                                   (two (if (● one ended)
+                                            one
+                                            (execute-single! out
+                                                             trace
+                                                             mode
+                                                             ground
+                                                             w
+                                                             first
+                                                             (+ i 1)
+                                                             a)))
+                                   (reward (+ (● one reward) (if (● one ended) 0.0 (● two reward))))
+                                   (next (if trace
+                                             rows
+                                             (Cons (new Policy-Sample
+                                                     (observations
+                                                      (array-concatenate (array->list c)))
+                                                     (raw raw) (mean mean) (advantage reward))
+                                                   rows))))
+                              (if (or (● two ended) (= (+ i 2) ticks)) (begin (end-biped!) next)
+                                  (loop (+ i 2) a next))))))
+
+;; Rows arrive latest first. Replace each reward with its discounted return to go.
+(define (returns (rows (List Policy-Sample))) (→ (Array Policy-Sample))
+  (let loop ((left rows) (future 0.0) (ordered (ann (Nil) (List Policy-Sample))))
+    (match left ((Nil) (list->array ordered))
+           ((Cons r rest) (let ((value (+ (● r advantage) (* 0.98 future))))
+                            (set! (● r advantage) value)
+                            (loop rest value (Cons r ordered)))))))
+
+;; Other independently sampled episodes from this reset supply the baseline.
+;; A trajectory that has already fallen has zero remaining return at that time.
+(define (group-advantages! (batch (Array (Array Policy-Sample))) (steps I64))
+  (→ (List Policy-Sample))
+  (let ((sums (make-array steps 0.0)) (others (i64->f64 (- (array-length batch) 1))))
+    (for-each (lambda (ep) (for-each (lambda (t)
+                                       (array-set! sums
+                                                   t
+                                                   (+ (array-ref sums t)
+                                                      (● (array-ref ep t) advantage))))
+                                     (iota (array-length ep))))
+              (array->list batch))
+    (for-each (lambda (ep) (for-each (lambda (t)
+                                       (let* ((row (array-ref ep t)) (g (● row advantage)))
+                                         (set! (● row advantage)
+                                               (- g (/ (- (array-ref sums t) g) others)))))
+                                     (iota (array-length ep))))
+              (array->list batch))
+    (concatenate (map array->list (array->list batch)))))
+
+(define (sample-single (out Output-Port)
+                       (mode Actuation)
+                       (net Motor-Flow)
+                       (walks (Array Walk))
+                       (ticks I64)
+                       (groups I64) (copies I64) (seed I64)) (→ Policy-Batch)
+                       (unless (and (> groups 0)
+                                    (> copies 1)
+                                    (> ticks 0)
+                                    (> (array-length walks) 0))
+                         (panic "invalid rollout group or finite horizon"))
+                       (match mode
+                         ((Reference-Motor) (panic "reference motors cannot collect policy data"))
+                         (_ (unit)))
+                       (define (group (g I64)) (→ (List Policy-Sample))
+                         (let* ((w (array-ref walks (modulo g (array-length walks))))
+                                (s (random-value (make-random (+ seed g))))
+                                (first (random-index s (- (● w clip frames) (+ ticks 16)))))
+                           (group-advantages! (array-generate copies (lambda (j)
+                                                                       (returns (single-episode out
+                                                                                                #f
+                                                                                                mode
+                                                                                                net
+                                                                                                w
+                                                                                                first
+                                                                                                ticks
+                                                                                                (random-value
+                                                                                                 (make-random
+                                                                                                  (+
+                                                                                                   s
+                                                                                                   j)))))))
+                                              (quotient ticks 2))))
+                       (new Policy-Batch
+                         (actor net)
+                         (samples (concatenate (map group (iota groups))))))
+
 (define (run (args (List String)) (fs Fs) (out Output-Port) (h I64)) (→ Unit)
   (unless (> h 2) (panic "motor preview needs at least three ticks"))
   (match args
+    ((Cons "single-init" (Cons seed (Cons dest (Nil))))
+     (write-bytes fs dest (serialize (empty-flow 66 96 (integer seed)))))
+    ((Cons "single-trace" (Cons mode (Cons model (Cons ref (Cons first (Cons ticks (Nil)))))))
+     (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
+     (single-episode out #t (actuation mode) (decode-walking-flow (read-bytes fs model))
+                     (finite-walk (read-bytes fs ref)) (integer first) (integer ticks) 0)
+     (unit))
+    ((Cons "single-panel" (Cons mode (Cons model (Cons ticks refs))))
+     (let ((net (decode-walking-flow (read-bytes fs model))) (a (actuation mode)))
+       (for-each (lambda (ref)
+                   (let ((w (finite-walk (read-bytes fs ref))))
+                     (for-each (lambda (first)
+                                 (write-line out (string-append "TRIAL " (show first)))
+                                 (write-line out
+                                             "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
+                                 (single-episode out #t a net w first (integer ticks) 0)
+                                 (unit))
+                               (list 0 12 24))))
+                 refs)))
+    ((Cons "single-sample"
+           (Cons mode
+                 (Cons model
+                       (Cons ref
+                             (Cons ticks
+                                   (Cons groups (Cons copies (Cons seed (Cons dest refs)))))))))
+     (let ((batch (sample-single out (actuation mode) (decode-walking-flow (read-bytes fs model))
+                                 (list->array
+                                  (map (lambda (path) (finite-walk (read-bytes fs path)))
+                                       (Cons ref refs)))
+                                 (integer ticks)
+                                 (integer groups)
+                                 (integer copies)
+                                 (integer seed))))
+       (write-bytes fs dest (serialize batch)) (write-line out (show (length (● batch samples))))))
     ((Cons "improve" (Cons panel (Cons source (Cons dest (Cons first (Cons last (Cons s (Nil))))))))
      (improve fs out panel source dest (integer first) (integer last) (integer s) (Mean-Tracking)))
     ((Cons "improve-tail"

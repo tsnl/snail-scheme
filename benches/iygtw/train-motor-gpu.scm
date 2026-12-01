@@ -12,7 +12,8 @@
  (snail shell tensor fuse)
  (snail shell tensor lower)
  (only (snail shell tensor eval) values->bytes bytes->values)
- (apps iygtw walking motor-flow))
+ (apps iygtw walking motor-flow)
+ (apps iygtw walking policy-samples))
 
 (define batch-size (→ I64) 64)
 
@@ -139,11 +140,129 @@
                      (loop (+ step 1) (if (= step next-save) (* 4 next-save) next-save)))))
                (release-program gpu program)))
 
+;; ---- On-policy joint motor updates ----
+
+;; A decision has two leg rows. Sum all six log densities before clipping
+;; the probability ratio. Raw Gaussian samples precede the actuator clamp.
+(define (ppo-program (gpu Gpu) (net Motor-Flow)) (→ Program)
+  (let* ((n (● net channels)) (h (● net hidden)) (decisions (quotient batch-size 2))
+         (c (param "context" (list batch-size n) (Float)))
+         (p (param "projection" (list h (+ n 5)) (Float)))
+         (w (param "readout" (list 3 (+ (+ 5 (* 2 n)) h)) (Float)))
+         (shape (list decisions 6)) (raw (param "raw" shape (Float)))
+         (old (param "old" shape (Float))) (a (param "advantage" (list decisions) (Float)))
+         (mu (reshape (minimum (scalar 0.85) (maximum (scalar -0.85) (integrated-action c p w)))
+                      shape))
+         (log-ratio (/ (sum (- (square (- raw old)) (square (- raw mu))) (list 1))
+                       (scalar (* 2.0 (* exploration-sd exploration-sd)))))
+         (ratio (exp log-ratio))
+         (clipped (minimum (scalar 1.2) (maximum (scalar 0.8) ratio)))
+         (loss (negate (mean (minimum (* ratio a) (* clipped a)))))
+         (params (list p w))
+         (trained (map (lambda (pair) (new Trained (param (● pair first)) (grad (● pair second))
+                                           (rate (scalar 0.00012))))
+                       (zip params (grad loss params))))
+         (graph (fuse-program (list loss (amax (absolute log-ratio) (list 0)))
+                              (adam-updates "adam" (adam 0.9 0.999 1e-8) trained))))
+    (lower gpu "single-motion PPO" (● graph first) (● graph second))))
+
+(define (write-policy-batch (gpu Gpu) (program Program) (rows (List Policy-Sample)) (scale F64))
+  (→ Unit)
+  (define (put (name String) (data (Array F64))) (→ Unit)
+    (write-param gpu program name (values->bytes data (Float))))
+  (put "context" (array-concatenate (map (lambda (r) (● r observations)) rows)))
+  (put "raw" (array-concatenate (map (lambda (r) (● r raw)) rows)))
+  (put "old" (array-concatenate (map (lambda (r) (● r mean)) rows)))
+  (put "advantage" (list->array (map (lambda (r) (/ (● r advantage) scale)) rows))))
+
+(define (shuffled (n I64) (seed I64)) (→ (Array I64))
+  (let ((order (list->array (iota n))))
+    (for-each (lambda (k)
+                (let* ((i (- (- n 1) k)) (j (random-below (make-random (+ seed k)) (+ i 1)))
+                       (old (array-ref order i)))
+                  (array-set! order i (array-ref order j)) (array-set! order j old)))
+              (iota (- n 1)))
+    order))
+
+(define (moments) (→ (List String))
+  (list "adam/step" "adam/m/projection" "adam/v/projection" "adam/m/readout" "adam/v/readout"))
+
+(define (fit-ppo (fs Fs) (out Output-Port) (gpu Gpu) (batch Policy-Batch) (prior String)
+                 (dir String) (seed I64)) (→ Unit)
+                 (let* ((net (● batch actor))
+                        (rows (list->array (● batch samples)))
+                        (n (array-length rows))
+                        (batch-n (quotient batch-size 2))
+                        (steps (quotient (+ n (- batch-n 1)) batch-n))
+                        (program (ppo-program gpu net)))
+                   (unless (> n 0) (panic "empty on-policy rollout"))
+                   (write-param gpu program "projection" (values->bytes (● net projection) (Float)))
+                   (write-param gpu program "readout" (values->bytes (● net readout) (Float)))
+                   (unless (string=? prior "fresh")
+                     (for-each
+                      (lambda (entry) (write-param gpu program (● entry first) (● entry second)))
+                      (zip (moments) (ann (deserialize (read-bytes fs prior)) (List Bytes)))))
+                   (let ((scale (sqrt (+ 1e-8
+                                         (/ (fold-left +
+                                                       0.0
+                                                       (map (lambda (r)
+                                                              (* (● r advantage) (● r advantage)))
+                                                            (● batch samples))) (i64->f64 n))))))
+                     (for-each (lambda (epoch)
+                                 (let ((order (shuffled n (+ seed (* epoch 100003)))))
+                                   (for-each (lambda (step)
+                                               (let ((items (map (lambda (k)
+                                                                   (array-ref rows
+                                                                              (array-ref order
+                                                                                         (modulo
+                                                                                          (+ (* step
+                                                                                                batch-n)
+                                                                                             k)
+                                                                                          n))))
+                                                                 (iota batch-n))))
+                                                 (write-policy-batch gpu program items scale)
+                                                 (run-program gpu program)
+                                                 (let* ((loss (array-ref (bytes->values
+                                                                          (read-sink gpu program 0)
+                                                                          (Float))
+                                                                         0))
+                                                        (change
+                                                         (array-ref (bytes->values (read-sink gpu
+                                                                                              program
+                                                                                              1)
+                                                                                   (Float))
+                                                                    0)))
+                                                   (unless (and (< (abs loss) 1e8) (< change 50.0))
+                                                     (panic "invalid PPO update"))
+                                                   (when (and (= epoch 0)
+                                                              (= step 0)
+                                                              (> change 0.001))
+                                                     (panic
+                                                      "behavior likelihood does not match actor"))
+                                                   (when (= step 0)
+                                                     (write-line out
+                                                                 (string-join (list (show epoch)
+                                                                                    (f64->string
+                                                                                     loss)
+                                                                                    (f64->string
+                                                                                     change))
+                                                                              "\t"))))))
+                                             (iota steps)))) (iota 2)))
+                   (save-flow fs gpu program net dir 1)
+                   (publish-weights fs (string-append dir "/moments.bin")
+                                    (serialize
+                                     (map (lambda (name) (read-param gpu program name)) (moments))))
+                   (release-program gpu program)))
+
 (define (integer (s String)) (→ I64)
   (match (string->i64 s) ((Some i) i) (_ (panic "expected an integer"))))
 
 (define (main (args Arguments) (fs Fs) (host Host) (out Output-Port)) (→ Unit)
   (match (list-tail (command-line args) 1)
+    ((Cons "ppo" (Cons pack (Cons prior (Cons dir (Cons seed (Nil))))))
+     (let ((gpu (host-gpu host)))
+       ((● gpu request-device))
+       (fit-ppo fs out gpu (deserialize (read-bytes fs pack)) prior dir (integer seed))))
     ((Cons source (Cons dir (Cons seed (Cons count paths))))
      (let* ((net (decode-walking-flow (read-bytes fs source)))
             (rows (read-examples fs paths (● net channels)))

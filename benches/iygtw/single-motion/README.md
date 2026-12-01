@@ -1,0 +1,35 @@
+# Rerunning the actuator experiments
+
+The [experiment book](../../../doc/book/games/iygtw-experiments/index.md) records the questions and gates. Every cell uses the same Snail Scheme sampler and tensor optimizer. Python prepares Atlas references, coordinates processes and renders traces. The research clips, checkpoints and renders live in the local AMASS area.
+
+Build both programs from the revision being tested. The commands below run in the project development environment with a WebGPU device, Node, NumPy and Pillow.
+
+```sh
+./snail-scheme build --target node benches/iygtw/closed-loop-walk.scm
+./snail-scheme build --target node benches/iygtw/train-motor-gpu.scm
+bank=/mnt/Data/Datasets/iygtw/research-only/amass/actuator-studies
+experiment=benches/iygtw/single-motion
+python3 -B "$experiment/references.py" /mnt/Data/Datasets/iygtw/normalized-v1 "$bank/references"
+python3 -Bu "$experiment/study.py" "$bank/references" "$bank/runs/first"
+python3 -B "$experiment/report.py" "$bank/runs/first"
+```
+
+Run the training command under the workstation temperature watchdog. It alternates CPU physics and GPU optimization serially. A single process owns a run directory. Model parameters, Adam state, and logs become visible together when a round finishes. After an interruption, invoke the same command and it resumes at the next missing round. A fresh output directory starts a new experiment from initialization. The receipt rejects incompatible binary, dataset or protocol hashes on resume. Use `--cases standing --seeds 307` for a narrow reproduction.
+
+The pinned manifest contains 100 unique training excerpts and six performer-disjoint evaluation excerpts. The first two are standing and straight walking. Additional walking excerpts were selected from forward/slow/medium/fast capture labels, across performers, with at least 4.5 s of usable planar motion and 0.6 m of forward travel by tick 90. The preparation script rejects a projection that differs from its recorded hash. Each chapter selects a prefix of this same manifest or its named singleton.
+
+## Reviewing a rerun
+
+Every two weeks and after a physics or training fix, build the revision under review, prepare the same pinned references, and run the study into a fresh directory. Compare the new result with the previous complete run. The report surfaces differences in survival, completions and pass counts, changes above 1 cm or 1 degree in worst errors, and differences in sampled decisions. These thresholds flag a result for review. Render-gated findings need a person or agent to inspect the replays again.
+
+```sh
+python3 -B "$experiment/report.py" "$bank/runs/new" --previous "$bank/runs/first"
+```
+
+Under each mode and seed, `round-00` holds the zero-output baseline. Rounds 1, 4, 8 and 16 score the first one or two training clips. Round 32 scores every training clip and each held-out clip. Inspect `fit-earliest.webp` and `fit-largest.webp` and their held-out counterparts. Both rows share a fixed world camera. Teal shows the reference, rust the simulated body, the top row the zero-action baseline and the lower row the final checkpoint. Each JSON row names its clip and start frame. Only these aggregate findings and references to the private evidence belong in the public book.
+
+The standing feasibility control uses the same physics binary and trace renderer. It compares the recorded pose with a copy whose knees respect the simulator limits and with a stationary upright reference.
+
+```sh
+python3 -B "$experiment/joint-limits.py" "$bank/references/e07ee5f8138121911d0791b3.wpt" "$bank/feasibility"
+```

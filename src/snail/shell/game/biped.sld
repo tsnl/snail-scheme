@@ -2,6 +2,7 @@
 (define-library (snail shell game biped)
   (export start-biped!
           drive-biped!
+          torque-biped!
           save-biped!
           restore-biped!
           end-biped!
@@ -26,6 +27,10 @@
             "snail:biped/launch"
             (Fn F64 F64 F64 F64 F64 F64 F64 F64 F64 → Unit))
     (extern drive "snail.core.support" "snail:biped/step" (Fn F64 F64 F64 F64 F64 F64 → Unit))
+    (extern torque
+            "snail.core.support"
+            "snail:biped/torque-step"
+            (Fn F64 F64 F64 F64 F64 F64 → Unit))
     (extern state "snail.core.support" "snail:biped/state" (Fn I64 I64 → F64))
     (extern save-biped! "snail.core.support" "snail:biped/save" (Fn → Unit))
     (extern restore-biped! "snail.core.support" "snail:biped/restore" (Fn → Unit))
@@ -65,6 +70,10 @@
                                   (array-ref rates 1)
                                   (array-ref rates 2)
                                   (array-ref rates 3) (array-ref rates 4) (array-ref rates 5)))
+
+    (define (torque-biped! (legs (Array F64))) (→ Unit)
+      (torque (array-ref legs 0) (array-ref legs 1) (array-ref legs 2)
+              (array-ref legs 3) (array-ref legs 4) (array-ref legs 5)))
 
     (define (drive-biped! (legs (Array F64))) (→ Unit)
       (drive (array-ref legs 0) (array-ref legs 1) (array-ref legs 2)

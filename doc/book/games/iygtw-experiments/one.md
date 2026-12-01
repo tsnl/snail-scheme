@@ -1,0 +1,41 @@
+# One reference
+
+## Can the network learn to stand?
+
+The standing reference is the first 4.5 seconds of ACCAD Male1General’s *General A1 – Stand*. A separate model gets KIT performer 9’s *WalkingStraightForwards01*, starting 2.5 seconds into the capture to include forward travel. Neither capture loops. Both pass through Atlas’s normalized-motion reader and planar projection. AMASS licenses apply to the local clips and replays.
+
+The walker has a floating pelvis and two hips, knees and ankles moving in the sagittal plane. Each model uses the same per-leg network, simulator, initial weights, observations, preview and training budget. Only the mapping between the six scalar actions and the simulator changes.
+
+| Mode | What the network chooses | What a zero output does |
+| --- | --- | --- |
+| Torque | A signed fraction of the maximum joint torque, held across substeps | Applies zero motor torque. Gravity, contact and joint limits still act. |
+| Absolute angle | A joint angle within the hip, knee or ankle limits | A position servo drives the joint toward zero radians. |
+| Residual angle | A correction of up to 0.85 radians to the next reference joint angle, clipped to the joint limits | The same servo tracks the recorded angle. |
+
+The force-based position motor has proportional stiffness and velocity damping. Hip, knee and ankle gains are respectively 520, 440 and 220 N·m/rad and 32, 24 and 13 N·m·s/rad. The actuators are capped at 160, 125 and 90 N·m. The legacy reference motor adds trunk stabilization and velocity feedforward. It is an additional scripted baseline. All learned modes act without a search planner.
+
+### Protocol
+
+The shared network reads 66 inputs per leg and has a 96-unit hidden projection. Inputs include measured pose and velocity errors, both legs, the previous action, inferred support, capture phase and reference changes 8 and 16 ticks ahead. Forward speed already enters through the reference. There is no independent joystick command. It integrates its motor proposal in three internal steps to produce one action. The policy acts at 15 Hz, the body is measured at 30 Hz, and Rapier advances at 120 Hz. We draw six independent Gaussian perturbations per decision with a standard deviation of 0.12 in network units. Each 30 Hz tick earns M = 1 / (1 + 60 d²), where d is the largest world-space position error in metres among the seven link origins. Falls end an episode. Torso pitch is assessed separately.
+
+Each round starts four reset groups, each with six independent trajectories. Other rollouts from the same reset estimate the baseline for each decision. Clipped PPO performs two shuffled epochs on this fresh batch. It uses a discount of 0.98 per decision, a ratio clip of 0.2 and Adam at 0.00012. The final fixed-budget checkpoint is round 32. The sole variable within each paired comparison is the action mapping, whose mechanics also affect exploration.
+
+Evaluate without action noise at initial reference frames 0, 12 and 24, for 90 ticks (3 seconds) each. Record earliest fall, largest link error, largest torso pitch error, sampled decisions and elapsed training time. A seed passes standing if all starts finish, all link errors stay within 5 cm, and torso pitch stays within 15°. Walking allows 15 cm and 25°. These thresholds were chosen before the comparison. Compare trained weights with zero actions on the same phase and inspect the worst trace in a fixed world camera. A three-second pass establishes only short-horizon tracking on this rig.
+
+### First observation, December 1
+
+Seed 307 reached round 32 in all three modes. None completed any of the three standing or walking starts.
+
+| Standing actuator | Shortest zero-action run | Shortest trained run | Worst trained link error |
+| --- | ---: | ---: | ---: |
+| Torque | 0.33 s | 0.40 s | 0.290 m |
+| Absolute angle | 0.53 s | 0.93 s | 0.680 m |
+| Residual angle | 0.53 s | 0.57 s | 0.689 m |
+
+In the earliest standing torque replay, the passive knees fold and the trained feet move forward as the torso tips back. In both angle replays, the legs stay straighter as the feet move behind the pelvis and the torso tips forward. Termination truncates each trace. The smallest peak error belonged to a policy that fell early, which is why peak error needs its survival time alongside it.
+
+### Is the standing pose mechanically feasible?
+
+The projection asks for 3.2–4.4° of right knee extension and 4.2–5.0° on the left. The rig allows 2.29°. The root travels about 4 mm over the excerpt. We repeated zero-action trials with just the two reference knees clamped to the joint limits, and again with a stationary, vertical, neutral rig. At three starts, the shortest zero-residual run on the original, clamped and neutral references lasted 16, 16 and 19 ticks respectively. The neutral angles are attainable, yet the fixed joint targets still allow the body to topple. Correcting the measured extension mismatch alone did not solve standing.
+
+Reproduce the diagnostic with `joint-limits.py` in the experiment directory. This is a separate feasibility test with untrained controls. Its reference edits do not enter the actuator comparison.
