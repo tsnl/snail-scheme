@@ -68,7 +68,9 @@
                                                     (let ((k (field s (+ (+ 8 j) i))))
                                                       (layer d
                                                              (● s layer)
-                                                             (cond ((< k 0.0) "bone left")
+                                                             (cond ((= k -2.0) "bone target-body")
+                                                                   ((= k 2.0) "bone policy-body")
+                                                                   ((< k 0.0) "bone left")
                                                                    ((> k 0.0) "bone right")
                                                                    (else "bone")))))))
               (let ((floor (layer d (● s layer) "grid-surface")))
