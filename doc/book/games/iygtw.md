@@ -545,6 +545,17 @@ python3 -B benches/iygtw/motion-bank/amass-closed-loop.py \
   --seed 1941 --width 96 --stages 5 --test
 ```
 
+To optimize the standalone network directly against the physical outcome,
+add `--return-rounds 4 12 24 48 96 192 384`. Each update compares mirrored
+changes to 123 neural readout coefficients on the same five training starts.
+These coefficients map pelvis, stance, ankle and joint observations to motor
+corrections. The remainder of the fitted flow still participates in inference.
+Each tick earns `1 / (1 + 60 × mean squared link-position error)`. A fall
+ends reward accumulation, and the denominator remains the requested trial
+length. The update uses 65% of the five-trial mean and 35% of the lowest
+trial return. The evaluation retains the best validation checkpoint, including
+the original fit. No planner labels are needed during these updates.
+
 The study verifies the training-row index and the hash of every packed stride.
 Training uses 45 ACCAD cycles. Six validation and five test cycles from
 TotalCapture have disjoint performers. Each evaluation uses two gait phases
@@ -559,6 +570,32 @@ the standalone flow. The model name `oracle` runs the planner alone.
 ```sh
 node "$program" --preview 16 trace "assisted=$checkpoint" "$cycle" 0 240 > walk.tsv
 ```
+
+The seed-1941 run used 52.3 seconds of distinct training motion. Validation
+selected the fifth imitation checkpoint, a 16-tick physics preview and, in
+the separate return experiment, update 48. The table counts completed test
+starts out of ten. The last column is the largest world-space link-position
+error over all recorded ticks, up to the fall or eight seconds.
+
+| Controller | 1 s | 3 s | 8 s | Worst link error |
+| --- | ---: | ---: | ---: | ---: |
+| Flow trained on planner actions | 4 | 0 | 0 | 0.811 m |
+| Flow optimized on rollout returns | 7 | 2 | 0 | 1.165 m |
+| Physics planner alone | 10 | 10 | 9 | 0.817 m |
+| Flow trained on planner actions, with planner | 10 | 10 | 9 | 0.723 m |
+| Flow optimized on rollout returns, with planner | 10 | 10 | 9 | 0.784 m |
+
+The standalone imitation network also struggled on its training motions.
+The fourth checkpoint finished 41 of 90 three-second training starts and
+zero of 12 validation starts. The fifth finished 12 of 90 and one of 12.
+More planner labels alone gave inconsistent gains across performers.
+
+The imitation checkpoint with planning fell once at 7.73 seconds. The
+fixed-camera replays also show a backward torso lean and low toe clearance
+in completed walks. In one sequence the right toe moved 0.77 m while staying
+within 8 mm of the floor. The trace records geometry, so load on that foot
+is unknown. These trials cover flat, unperturbed, reference-guided walking
+in the sagittal plane.
 
 ### Six-motor sagittal baseline
 

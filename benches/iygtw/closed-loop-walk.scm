@@ -6,6 +6,7 @@
  (snail shell random)
  (snail shell resource)
  (snail shell wire)
+ (apps iygtw walking training-rows)
  (apps iygtw walking motor-flow)
  (snail shell game biped)
  (apps iygtw walking reference)
@@ -73,6 +74,7 @@
                                                            (+ (+ (array-ref goal i) hip)
                                                               (* lead rate)))
                                             (array-ref delta i))))))))
+
 ;; ---- Closed-loop errors ----
 
 (record Trial
@@ -371,9 +373,101 @@
                                                                   (f64->string (● r score)))
                                                             "\t"))))
                                            (list 0 (quotient (● w clip frames) 2))))) refs))
+
+;; ---- Closed-loop return optimization ----
+
+(record Start
+  ((walk Walk)
+   (first I64)))
+(define (start-panel (walks (Array Walk)) (seed I64)) (→ (List Start))
+  (map (lambda (i) (let* ((s (+ seed (* 19 i)))
+                          (w (array-ref walks (random-index s (array-length walks)))))
+                     (new Start (walk w) (first (random-index (+ s 1) (● w clip frames))))))
+       (iota 5)))
+
+(define (return-of (out Output-Port) (net Motor-Flow) (batch (List Start)) (ticks I64)) (→ F64)
+  (let* ((ctrl (new Controller (flow (Some net)) (assisted #f) (preview 12)))
+         (scores (map (lambda (s)
+                        (● (episode out #f #f 0 0 ctrl (● s walk) (● s first) ticks) trial score))
+                      batch)))
+    (+ (* 0.65 (/ (fold-left + 0.0 scores) (i64->f64 (length batch))))
+       (* 0.35 (fold-left min 1.0 scores)))))
+
+(define (readout-indices (net Motor-Flow)) (→ (Array I64))
+  (let ((n (quotient (array-length (● net readout)) 3)))
+    (list->array (concatenate (map (lambda (j)
+                                     (map (lambda (i) (+ (* n j) i))
+                                          ;; Bias plus torso, support, local ankle and joint error channels.
+                                          (append (list 0)
+                                                  (append (map (lambda (i) (+ 5 i)) (iota 20))
+                                                          (map
+                                                           (lambda (i) (+ (+ 5 (● net channels)) i))
+                                                           (iota 20))))))
+                                   (iota 3))))))
+
+(define (shift-net (net Motor-Flow) (indices (Array I64)) (d (Array F64)) (scale F64))
+  (→ Motor-Flow)
+  (let ((w (array-copy (● net readout))))
+    (for-each (lambda (j) (let ((k (array-ref indices j)))
+                            (array-set! w k (+ (array-ref w k) (* scale (array-ref d j))))))
+              (iota (array-length indices)))
+    (new Motor-Flow (seed (● net seed)) (channels (● net channels)) (hidden (● net hidden))
+         (projection (● net projection)) (readout w))))
+
+;; Compare mirrored changes on identical starting states. Keep the best sampled
+;; readout or the estimated return-gradient update only if it wins that batch.
+(define (update-return (out Output-Port)
+                       (net Motor-Flow)
+                       (walks (Array Walk))
+                       (round I64)
+                       (seed I64))
+  (→ Motor-Flow)
+  (let* ((s (+ seed (* round 100003))) (batch (start-panel walks s))
+         (ticks (min 120 (+ 45 (* 2 round)))) (idx (readout-indices net))
+         (n (array-length idx)) (radius (if (< round 24) 0.06 0.035))
+         (base (return-of out net batch ticks)))
+    (let loop ((k 0) (sum (make-array n 0.0)) (best net) (score base))
+      (if (= k 6)
+          (let* ((norm (sqrt (+ 1e-10 (/ (inner sum sum) (i64->f64 n)))))
+                 (step (shift-net net idx sum (/ (* 0.75 radius) norm))))
+            (if (> (return-of out step batch ticks) score) step best))
+          (let* ((direction (array-generate n (lambda (j)
+                                                (if (= 0 (random-index (+ (+ s (* k 4177)) j) 2))
+                                                    -1.0
+                                                    1.0))))
+                 (plus (shift-net net idx direction radius))
+                 (minus (shift-net net idx direction (- 0.0 radius)))
+                 (p (return-of out plus batch ticks)) (m (return-of out minus batch ticks))
+                 (new-sum (array-generate n (lambda (j)
+                                              (+ (array-ref sum j)
+                                                 (* (- p m) (array-ref direction j)))))))
+            (cond ((and (> p score) (> p m)) (loop (+ k 1) new-sum plus p))
+                  ((> m score) (loop (+ k 1) new-sum minus m))
+                  (else (loop (+ k 1) new-sum best score))))))))
+
+(define (improve (fs Fs) (out Output-Port) (panel String) (source String) (dest String)
+                 (first I64) (last I64) (seed I64)) (→ Unit)
+                 (let* ((index (decode-training-rows
+                                (read-bytes fs (string-append panel "/training.rows"))))
+                        (walks (array-generate (● index count) (lambda (i)
+                                                                 (walk fs
+                                                                       (string-append panel
+                                                                                      "/cycles/"
+                                                                                      (reference-name
+                                                                                       index
+                                                                                       i))))))
+                        (net (decode-motor-flow (read-bytes fs source) channels)))
+                   (unless (and (>= first 0) (>= last first))
+                     (panic "invalid return optimization rounds"))
+                   (let loop ((k first) (model net))
+                     (if (= k last) (write-bytes fs dest (serialize model))
+                         (loop (+ k 1) (update-return out model walks k seed))))))
+
 (define (run (args (List String)) (fs Fs) (out Output-Port) (h I64)) (→ Unit)
   (unless (> h 2) (panic "motor preview needs at least three ticks"))
   (match args
+    ((Cons "improve" (Cons panel (Cons source (Cons dest (Cons first (Cons last (Cons s (Nil))))))))
+     (improve fs out panel source dest (integer first) (integer last) (integer s)))
     ((Cons "trace" (Cons model (Cons ref (Cons first (Cons ticks (Nil))))))
      (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
      (episode out #t #f 0 0 (load-model fs model h) (walk fs ref) (integer first) (integer ticks))
@@ -405,7 +499,7 @@
        (write-bytes fs dest (serialize trained))))
     (_
      (panic
-      "expected eval MODEL|oracle TICKS REFS..., trace MODEL REF START TICKS, collect MODEL TICKS SEED EXPERT_PERCENT DEST REFS..., or fit WIDTH SEED DEST LABELS..."))))
+      "expected eval MODEL|oracle TICKS REFS..., trace MODEL REF START TICKS, collect MODEL TICKS SEED EXPERT_PERCENT DEST REFS..., fit WIDTH SEED DEST LABELS..., or improve PANEL MODEL DEST FIRST LAST SEED"))))
 
 (define (main (args Arguments) (fs Fs) (out Output-Port)) (→ Unit)
   (match (list-tail (command-line args) 1)

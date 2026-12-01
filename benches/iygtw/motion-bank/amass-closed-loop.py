@@ -44,6 +44,10 @@ def evaluate(cli, model, paths, horizon):
     rows = list(csv.DictReader(io.StringIO(log), delimiter="\t"))
     if len(rows) != 2 * len(paths):
         raise ValueError("missing rollout")
+    return evaluation_summary(rows, horizon)
+
+
+def evaluation_summary(rows, horizon):
     return dict(starts=len(rows), falls=sum(int(r["fall"]) for r in rows),
                 lost_ticks=sum(horizon - int(r["ticks"]) for r in rows),
                 worst_m=max(float(r["peak_m"]) for r in rows),
@@ -96,6 +100,35 @@ def train(cli, output, bank, valid, recipe, stages):
     return best, models[best]
 
 
+def executable_digest(program):
+    wasm, = program.resolve().parent.glob("*.wasm")
+    return digest(wasm)
+
+
+def improve_returns(node, program, panel, output, valid, base, seed, rounds):
+    if not rounds:
+        return base, 0
+    key = digest(base)[:16] + "-" + executable_digest(program)[:16] + "-" + str(seed)
+    output = output / f"returns-{key}"
+    output.mkdir(exist_ok=True)
+    cli = [node, program.resolve()]
+    previous, first = base, 0
+    winner, best_round = base, 0
+    best_score = rank(evaluate(cli, base, valid, 90))
+    for end in rounds:
+        model = output / f"flow-{end}.bin"
+        artifact(model, cli, ["improve", panel, previous], [str(first), str(end), str(seed)])
+        report = output / f"validation-{end}.json"
+        if not report.exists():
+            publish(report, evaluate(cli, model, valid, 90))
+        score = rank(json.loads(report.read_bytes()))
+        if score < best_score:
+            best_score, winner, best_round = score, model, end
+        print("return updates", end, "validation falls/lost ticks/worst metres", score, flush=True)
+        previous, first = model, end
+    return winner, best_round
+
+
 def fixed_camera(path, pair):
     # Both rows share the world origin, floor and clock. A sliding support foot
     # moves relative to the vertical metre marks even if the torso tracks well.
@@ -106,8 +139,10 @@ def fixed_camera(path, pair):
     scale = min(120, 900 / (right - left))
     width = math.ceil((right - left) * scale) + 32
     duration = max(len(frames) for _, frames in pair)
+    # Include each terminal pose even when the 15 Hz preview would skip its tick.
+    indices = sorted(set(range(0, duration, 2)) | {len(frames) - 1 for _, frames in pair})
     images = []
-    for index in range(0, duration, 2):
+    for index in indices:
         image = Image.new("RGB", (width, 326), "#faf8f2")
         pen = ImageDraw.Draw(image)
         for row, (label, frames) in enumerate(pair):
@@ -135,8 +170,8 @@ def fixed_camera(path, pair):
                 pen.line([xy(x, y), xy(x - .22 * math.sin(angle), y + .22 * math.cos(angle))],
                          fill=color, width=3)
         images.append(image)
-    durations = [round(1000 * min(2 * (i + 1), duration) / 30) - round(2000 * i / 30)
-                 for i in range(len(images))]
+    durations = [round(1000 * b / 30) - round(1000 * a / 30)
+                 for a, b in zip(indices, indices[1:] + [duration])]
     images[0].save(path, save_all=True, append_images=images[1:], duration=durations, loop=0, lossless=True)
 
 
@@ -188,22 +223,31 @@ def test_mode(cli, output, name, policy, held):
 
 
 def choose_preview(node, program, previews, model, valid, output):
-    key = digest(model)[:16] + "-" + digest(program.with_name("closed-loop-walk.wasm"))[:16]
+    key = digest(model)[:16] + "-" + executable_digest(program)[:16]
     scores = {}
     for h in sorted(set(previews)):
         path = output / f"assisted-validation-{key}-{h}.json"
         if not path.exists():
             cli = [node, program.resolve(), "--preview", str(h)]
-            publish(path, evaluate(cli, "assisted=" + str(model), valid, 240))
+            # A long preview can outlive a thermal window. Keep each completed clip.
+            partial = path.with_suffix("")
+            partial.mkdir(exist_ok=True)
+            rows = []
+            for clip in valid:
+                trial = partial / (clip.stem + ".json")
+                if not trial.exists():
+                    publish(trial, evaluate(cli, "assisted=" + str(model), [clip], 240))
+                rows.extend(json.loads(trial.read_bytes())["rows"])
+            publish(path, evaluation_summary(rows, 240))
         scores[h] = rank(json.loads(path.read_bytes()))
         print("assisted validation", h, scores[h], flush=True)
     return min(scores, key=scores.get)
 
 
-def save_test(node, program, preview, output, model, held, stage):
+def save_test(node, program, preview, output, model, held, stage, updates):
     cli = [node, program.resolve(), "--preview", str(preview)]
     checkpoint = digest(model)
-    engine = digest(program.with_name("closed-loop-walk.wasm"))
+    engine = executable_digest(program)
     output = output / f"test-{checkpoint[:16]}-{engine[:16]}-{preview}"
     output.mkdir(exist_ok=True)
     comparison = {name: test_mode(cli, output, name, policy, held) for name, policy in
@@ -224,7 +268,7 @@ def save_test(node, program, preview, output, model, held, stage):
             fixed_camera(view / "fixed-camera.webp", pair)
     summary = {name: {h: {k: v for k, v in row.items() if k != "rows"} for h, row in trials.items()}
                for name, trials in comparison.items()}
-    publish(output / "summary.json", dict(selected_stage=stage, checkpoint=checkpoint,
+    publish(output / "summary.json", dict(selected_stage=stage, return_updates=updates, checkpoint=checkpoint,
                                           program=engine, preview_ticks=preview, trials=summary))
     print(output / "summary.json", flush=True)
 
@@ -233,17 +277,19 @@ def main(a):
     bank, valid, held = panel_rows(a.panel)
     cli = [a.node, a.program.resolve()]
     recipe = dict(seed=a.seed, width=a.width, manifest=digest(a.panel / "manifest.json"),
-                  index=digest(a.panel / "training.rows"), program=digest(a.program.with_name("closed-loop-walk.wasm")),
+                  index=digest(a.panel / "training.rows"), program=executable_digest(a.program),
                   mix=[100, 50, 20, 5, 0], ticks=90)
     recipe_path = a.output / "recipe.json"
     if recipe_path.exists() and json.loads(recipe_path.read_bytes()) != recipe:
         raise ValueError("run inputs changed")
     publish(recipe_path, recipe)
     best, model = train(cli, a.output, bank, valid, recipe, a.stages)
+    model, updates = improve_returns(a.node, a.return_program or a.program, a.panel, a.output,
+                                     valid, model, a.seed, a.return_rounds)
     if a.test:
         program = a.test_program or a.program
         preview = choose_preview(a.node, program, a.test_previews, model, valid, a.output)
-        save_test(a.node, program, preview, a.output, model, held, best)
+        save_test(a.node, program, preview, a.output, model, held, best, updates)
 
 
 if __name__ == "__main__":
@@ -254,14 +300,26 @@ if __name__ == "__main__":
     parser.add_argument("--width", type=int, default=96)
     parser.add_argument("--stages", type=int, choices=range(1, 6), default=5)
     parser.add_argument("--test", action="store_true", help="evaluate the frozen validation selection")
+    parser.add_argument("--return-rounds", type=int, nargs="+", default=[],
+                        help="optional cumulative checkpoints for direct physical-return optimization")
+    parser.add_argument("--return-program", type=Path, help="separately built program with the improve command")
     parser.add_argument("--test-program", type=Path, help="separately built evaluation executable, e.g. after a training run")
     parser.add_argument("--test-previews", type=int, nargs="+", default=[12, 16, 19],
                         help="candidate physics preview lengths selected on validation before testing")
     args = parser.parse_args()
+    if args.return_rounds != sorted(set(args.return_rounds)) or any(n <= 0 for n in args.return_rounds):
+        parser.error("return rounds must be increasing positive integers")
     if min(args.test_previews) < 3:
         parser.error("preview must be at least three ticks")
     if args.width <= 0:
         parser.error("width must be positive")
+    if args.test:
+        try:
+            from PIL import features
+        except ImportError:
+            parser.error("held-out replay rendering requires Pillow with WebP support")
+        if not features.check("webp"):
+            parser.error("held-out replay rendering requires Pillow with WebP support")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / ".lock").open("a") as lock:
