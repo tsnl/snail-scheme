@@ -1202,7 +1202,7 @@
 
     ;; No signature says whether a function changes what it is handed, so
     ;; its name does: one that assigns a field of a parameter, or stores
-    ;; into an array a parameter holds, ends with `!`. `unmarked-writers`
+    ;; into an array or a cell a parameter holds, ends with `!`. `unmarked-writers`
     ;; reads a source's top-level functions, a library's among them, and
     ;; answers each that does so under a name without one.
     ;;
@@ -1334,10 +1334,11 @@
       (filter (lambda (name) (not (member? name bound))) names))
 
     ;; The functions of `(snail core base)` that store into their first
-    ;; argument.
+    ;; argument: an array, a `Ref` or a `Mut-Array`.
 
     (define (stores? (name String)) (→ Bool)
-      (or (= name "array-set!") (= name "array-copy!")))
+      (member? name
+               (list "array-set!" "array-copy!" "ref-set!" "mut-array-set!" "mut-array-copy!")))
 
     ;; The name a place is rooted at: `x` itself, or the `x` of
     ;; `(● x label ...)`, through any nesting.

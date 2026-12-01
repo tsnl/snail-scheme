@@ -28,8 +28,23 @@ library has no module of its own, since nothing it declares has a body.
 `(snail core base)` gives most of these their everyday names, so a program
 seldom imports it.
 
-Of all of them, only `array-set!` and `array-copy!` change anything; some,
-such as integer division by zero, can trap.
+Of all of them, only `array-set!`, `array-copy!` and the mutable cells'
+writers change anything; some, such as integer division by zero, can trap.
+
+### Mutable cells
+
+`(Ref T)` is one mutable slot and `(Mut-Array T)` a fixed count of them.
+Every operation on either but `mut-array-length`, as a length never
+changes, performs `Mut`
+([effects](../snail-scheme/effects.md#the-two-built-in-labels)).
+`make-ref`, `ref-get` and `ref-set!` make, read and write a `Ref`;
+`make-mut-array`, `mut-array-ref`, `mut-array-set!` and `mut-array-copy!`
+do the same for a `Mut-Array`, whose indices are checked at full width as
+an `Array`'s are, and `mut-array-copy!` copies correctly between
+overlapping ranges. `array->mut-array` and `mut-array->array` copy, so a
+later write to either does not show in the other. A `Mut-Array` is laid out
+as the `Array` of its items is, and a `Ref` as a struct of one mutable
+field. `(snail core base)` exports them all.
 
 [Source](https://github.com/tsnl/snail-scheme/blob/main/src/snail/core/primitive.sld)
 

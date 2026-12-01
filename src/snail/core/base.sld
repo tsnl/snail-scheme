@@ -19,14 +19,14 @@
    handle
    immutable-data legacy-mutation
    type
-   IO Suspend
+   IO Mut Suspend
    typeclass
    instance
    match
    ann
    extern
    expose
-   U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn
+   U8 I32 I64 F32 F64 Bool Char Unit String Array Bytes Fn Ref Mut-Array
    Resume call/cc resume
    u8->i32 i32->u8
    let* cond case when unless and or result-let* result-for-each
@@ -82,6 +82,9 @@
    subarray
    array-map array-for-each array-fold array->list list->array
    array array-set! array-copy array-copy!
+   make-ref ref-get ref-set!
+   make-mut-array mut-array-length mut-array-ref mut-array-set! mut-array-copy!
+   array->mut-array mut-array->array
    set!)
   (import
    (snail core forms)

@@ -1861,13 +1861,12 @@
         (_ (for-each (lambda (child) (check-data-writes program owner child))
                      (expr-children expr)))))
 
-    ;; The runtime owns the state of its ports, schedulers and streams. A
-    ;; writer can touch only a record belonging to its own runtime library.
-    ;; The program updates ordinary records and arrays by replacement.
+    ;; The runtime owns the state of its schedulers and streams. A writer
+    ;; can touch only a record belonging to its own runtime library. The
+    ;; program updates ordinary records and arrays by replacement, and
+    ;; keeps what changes in cells, as (snail core io)'s ports do.
     (define (runtime-state? (owner String) (type String)) (→ Bool)
       (and (member? type (list "snail.core.task:Queues" "snail.core.task:Task-Identity"
-                               "snail.core.io:Input-Position" "snail.core.io:Output-Chunks"
-                               "snail.core.io:Read-Buffer"
                                "snail.runtime.channel:Pipe" "snail.runtime.channel:Position"))
            (match (string-index type #\:)
              ((Some end) (string-prefix? (substring type 0 (+ end 1)) owner))

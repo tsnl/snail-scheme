@@ -70,6 +70,9 @@
    subarray
    array-map array-for-each array-fold array->list list->array
    array array-set! array-copy array-copy! array-replace-range
+   make-ref ref-get ref-set!
+   make-mut-array mut-array-length mut-array-ref mut-array-set! mut-array-copy!
+   array->mut-array mut-array->array
    set!
    )
   (import
@@ -469,6 +472,21 @@
       (if (< index 0) result (loop (- index 1) (cons (array-ref items index) result)))))
 
   (define (list->array items) (list->vector items))
+
+  ;; ---- Mutable cells ----
+
+  ;; A Ref is a Chez box, and a Mut-Array a vector, checked as an array is.
+  ;; The conversions copy, as compiled code's do.
+  (define (make-ref value) (box value))
+  (define (ref-get cell) (unbox cell))
+  (define (ref-set! cell value) (set-box! cell value))
+  (define (make-mut-array count item) (make-array count item))
+  (define (mut-array-length cells) (array-length cells))
+  (define (mut-array-ref cells index) (array-ref cells index))
+  (define (mut-array-set! cells index item) (array-set! cells index item))
+  (define (mut-array-copy! to at from start count) (array-copy! to at from start count))
+  (define (array->mut-array items) (array-copy items))
+  (define (mut-array->array cells) (array-copy cells))
 
 
   (define (string->utf32-array text) (list->array (string->list text)))

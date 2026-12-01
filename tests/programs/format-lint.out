@@ -2,5 +2,8 @@ sample.sld:4:14: bump writes cell, which it is handed: name it bump!
 sample.sld:8:14: fill writes bytes, which it is handed: name it fill!
 sample.sld:9:14: deep writes holder, which it is handed: name it deep!
 sample.sld:13:14: later writes cell, which it is handed: name it later!
+sample.sld:14:14: store writes cell, which it is handed: name it store!
+sample.sld:15:14: poke writes cells, which it is handed: name it poke!
+sample.sld:16:14: move writes to, which it is handed: name it move!
 unread: 0
 script: 1

@@ -348,8 +348,9 @@
            (("Resume") (Reference (token-type m)))
            (("Never") (Reference "none"))
            (("%Bindings") (Reference (binding-type m)))
-           (("Array")
+           (("Array" "Mut-Array")
             (Reference (array-type m (element-rep m (first-type args)))))
+           (("Ref") (Reference (cell-type m (rep m (first-type args)))))
            (else (if (tag-enum? m name) (Scalar "i32") (Reference (data-type! m type))))))
         ((T-Arrow params result _)
          (Reference
@@ -391,6 +392,23 @@
                            (wat "type"
                                 (id (wasm-id key))
                                 (wat "array" (wat "mut" (rep->wat element)))))))))
+
+    ;; A `Ref` is a struct of one mutable field, of its value's own
+    ;; representation: a byte in a cell is an i32, as it is everywhere but
+    ;; in an array. A `Mut-Array` is an array of its items, as an `Array`
+    ;; is, and the two convert by copying.
+
+    (define (cell-type (m Module) (value Rep)) (→ String)
+      (let ((key (string-append "cell." (rep-key value))))
+        (match (known-type m key)
+          ((Some type) type)
+          ((None)
+           (register-type! m
+                           key
+                           (wasm-id key)
+                           (wat "type"
+                                (id (wasm-id key))
+                                (wat "struct" (wat "field" (wat "mut" (rep->wat value))))))))))
 
     ;; A closure is a struct whose first field is its code. Each lambda with
     ;; captured variables extends the base struct with their fields.
@@ -2319,22 +2337,31 @@
           (("bool->i32" "char->i32" "i32->char" "u8->i32") code)
           (("i32->u8") (list (wat "i32.and" (arg 0) (wat "i32.const" (int 255)))))
           (("i32->bool") (list (wat "i32.ne" (arg 0) (wat "i32.const" (int 0)))))
-          (("string->utf8" "trusted-utf8->string" "array-copy")
+          (("string->utf8" "trusted-utf8->string" "array-copy" "array->mut-array"
+            "mut-array->array")
            (list (wat "call" (id (copy-helper m (sequence type))) (arg 0))))
-          (("string-length" "array-length")
+          (("string-length" "array-length" "mut-array-length")
            (list (wat "i64.extend_i32_u" (wat "array.len" (arg 0)))))
           (("string-byte")
            (list (wat "call" (id (array-read-helper m (T-Con "U8" (Nil)))) (arg 0) (arg 1))))
-          (("array-ref")
+          (("array-ref" "mut-array-ref")
            (list (wat "call"
                       (id (array-read-helper m (sequence-element (first-type types))))
                       (arg 0)
                       (arg 1))))
-          (("array-set!")
+          (("array-set!" "mut-array-set!")
            (list (wat "call" (id (array-write-helper m (sequence-element (first-type types))))
                       (arg 0) (arg 1) (arg 2))))
+          (("make-ref") (list (wat "struct.new" (id (reference-type (rep m type))) (arg 0))))
+          (("ref-get")
+           (list (wat "struct.get" (id (reference-type (rep m (first-type types)))) (int 0)
+                      (arg 0))))
+          (("ref-set!")
+           (list (wat "struct.set" (id (reference-type (rep m (first-type types)))) (int 0)
+                      (arg 0) (arg 1))
+                 (wat "i32.const" (int 0))))
           (("empty-array") (list (wat "array.new_fixed" (id (sequence type)) (int 0))))
-          (("make-array")
+          (("make-array" "make-mut-array")
            (list (wat "array.new" (id (sequence type)) (arg 1)
                       (wat "call" (id (size-helper m)) (arg 0)))))
           (("string-append" "array-append")
@@ -2348,7 +2375,7 @@
                       (arg 0) (arg 1) (arg 2))))
           (("array-replace-range")
            (list (wat* "call" (Cons (id (array-replace-range-helper m type)) code))))
-          (("array-copy!")
+          (("array-copy!" "mut-array-copy!")
            (list
             (wat "call" (id (array-copy-into-helper m (sequence-element (first-type types))))
                  (arg 0) (arg 1) (arg 2) (arg 3) (arg 4))))

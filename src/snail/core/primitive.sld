@@ -9,8 +9,11 @@
 ;; nothing it declares has a body.
 ;;
 ;; A generic type quantifies its variables in the order they first occur.
-;; `array-set!` and `array-copy!` write; no other operation changes
-;; anything, though some can trap.
+;; The writers of mutable cells change what they are given, and every
+;; operation on a cell but its length performs `Mut`. `array-set!` and
+;; `array-copy!` write an `Array` in place, which only a program that
+;; declares `(legacy-mutation)` and the reuse pass do. No other operation
+;; changes anything, though some can trap.
 (define-library (snail core primitive)
   (export
    unit panic
@@ -45,7 +48,10 @@
    string->utf8
    trusted-utf8->string
    array-length array-ref array-append subarray make-array array-set array-replace-range
-   empty-array array-set! array-copy array-copy!)
+   empty-array array-set! array-copy array-copy!
+   make-ref ref-get ref-set!
+   make-mut-array mut-array-length mut-array-ref mut-array-set! mut-array-copy!
+   array->mut-array mut-array->array)
   (import
    (snail core forms))
   (begin
@@ -219,5 +225,24 @@
 
     (primitive array-set! (∀ (A) (Fn (Array A) I64 A → Unit)))
     (primitive array-copy (∀ (A) (Fn (Array A) → (Array A))))
-    (primitive array-copy! (∀ (A) (Fn (Array A) I64 (Array A) I64 I64 → Unit)))))
+    (primitive array-copy! (∀ (A) (Fn (Array A) I64 (Array A) I64 I64 → Unit)))
+
+    ;; ---- Mutable cells ----
+
+    ;; A `Ref` is one mutable slot, and a `Mut-Array` a fixed count of
+    ;; them, laid out as an `Array` of the same items is. Each is made
+    ;; fresh: nothing else holds a new cell, and the conversions copy, so
+    ;; a write through a cell shows only through that cell's aliases.
+    ;; Indices are checked at full width, as an array's are, and
+    ;; `mut-array-copy!` copies correctly between overlapping ranges.
+    (primitive make-ref (∀ (A) (Fn A → (Ref A) ! Mut)))
+    (primitive ref-get (∀ (A) (Fn (Ref A) → A ! Mut)))
+    (primitive ref-set! (∀ (A) (Fn (Ref A) A → Unit ! Mut)))
+    (primitive make-mut-array (∀ (A) (Fn I64 A → (Mut-Array A) ! Mut)))
+    (primitive mut-array-length (∀ (A) (Fn (Mut-Array A) → I64)))
+    (primitive mut-array-ref (∀ (A) (Fn (Mut-Array A) I64 → A ! Mut)))
+    (primitive mut-array-set! (∀ (A) (Fn (Mut-Array A) I64 A → Unit ! Mut)))
+    (primitive mut-array-copy! (∀ (A) (Fn (Mut-Array A) I64 (Mut-Array A) I64 I64 → Unit ! Mut)))
+    (primitive array->mut-array (∀ (A) (Fn (Array A) → (Mut-Array A) ! Mut)))
+    (primitive mut-array->array (∀ (A) (Fn (Mut-Array A) → (Array A) ! Mut)))))
 

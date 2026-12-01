@@ -243,6 +243,8 @@
             (Pair "Unit" 0)
             (Pair "String" 0)
             (Pair "Array" 1)
+            (Pair "Mut-Array" 1)
+            (Pair "Ref" 1)
             (Pair "Resume" 1)
             (Pair "Never" 0)
             (Pair "%Bindings" 0)

@@ -1,0 +1,3 @@
+main writes before it sleeps
+a task writes while main sleeps
+main reads after it wakes

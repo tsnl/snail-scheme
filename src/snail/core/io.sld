@@ -266,49 +266,48 @@
     ;; ---- Ports in memory ----
 
     ;; A writer that keeps what is written, a chunk a write, and a reader
-    ;; of bytes it was given.
-    (enum Byte-Writer (Writing ((state Output-Chunks))))
-    (record Output-Chunks
-      ((chunks (List Bytes))))
+    ;; of bytes it was given. Each keeps its state in a cell, which its
+    ;; case, unexported, hides: the chunks written so far, newest first,
+    ;; and the offset of the next byte to read.
+    (enum Byte-Writer (Writing ((chunks (Ref (List Bytes))))))
 
-    (define (byte-writer) (→ Byte-Writer) (! IO)
-      (Writing (new Output-Chunks (chunks (Nil)))))
+    (define (byte-writer) (→ Byte-Writer) (! IO Mut)
+      (Writing (make-ref (Nil))))
 
     (instance (Write-Port Byte-Writer)
-      (define (write-all (port Byte-Writer) (bytes Bytes)) (→ (Result Unit Io-Error))
+      (define (write-all (port Byte-Writer) (bytes Bytes)) (→ (Result Unit Io-Error)) (! Mut)
         (match port
-          ((Writing state)
-           (set! (● state chunks) (Cons (array-copy bytes) (● state chunks)))
+          ((Writing chunks)
+           (ref-set! chunks (Cons (array-copy bytes) (ref-get chunks)))
            (Ok (unit))))))
 
-    (define (written-bytes (writer Byte-Writer)) (→ Bytes) (! IO)
-      (match writer ((Writing state) (array-concatenate (reverse (● state chunks))))))
+    (define (written-bytes (writer Byte-Writer)) (→ Bytes) (! IO Mut)
+      (match writer ((Writing chunks) (array-concatenate (reverse (ref-get chunks))))))
 
     ;; What was written, which text functions wrote as UTF-8.
-    (define (written-text (writer Byte-Writer)) (→ String) (! IO)
+    (define (written-text (writer Byte-Writer)) (→ String) (! IO Mut)
       (match (utf8->string (written-bytes writer))
         ((Ok text) text)
         ((Err _) (panic "a Byte-Writer holds bytes that are not UTF-8"))))
 
-    (enum Byte-Reader (Reading ((state Input-Position))))
-    (record Input-Position
-      ((bytes Bytes)
-       (at I64)))
+    (enum Byte-Reader (Reading ((bytes Bytes) (at (Ref I64)))))
 
-    (define (byte-reader (bytes Bytes)) (→ Byte-Reader) (! IO)
-      (Reading (new Input-Position (bytes bytes) (at 0))))
+    (define (byte-reader (bytes Bytes)) (→ Byte-Reader) (! IO Mut)
+      (Reading bytes (make-ref 0)))
 
     (instance (Read-Port Byte-Reader)
-      (define (read-some (port Byte-Reader) (maximum I64)) (→ (Result (Option Bytes) Io-Error))
+      (define (read-some (port Byte-Reader) (maximum I64))
+        (→ (Result (Option Bytes) Io-Error))
+        (! Mut)
         (match port
-          ((Reading state)
-           (let* ((at (● state at))
-                  (end (min (array-length (● state bytes)) (+ at (max maximum 1)))))
-             (if (= at end)
+          ((Reading bytes at)
+           (let* ((start (ref-get at))
+                  (end (min (array-length bytes) (+ start (max maximum 1)))))
+             (if (= start end)
                  (Ok (None))
                  (begin
-                   (set! (● state at) end)
-                   (Ok (Some (subarray (● state bytes) at end))))))))))
+                   (ref-set! at end)
+                   (Ok (Some (subarray bytes start end))))))))))
 
     ;; ---- Text output ----
 
@@ -335,40 +334,36 @@
     ;; ---- Text input ----
 
     ;; A port read in lines or counts of bytes: a read may end inside a
-    ;; line, so what it held past what was asked for waits here for the
-    ;; next.
-    (enum (Buffered-Reader P) (Buffering ((state (Read-Buffer P)))))
-    (record (Read-Buffer P)
-      ((port P)
-       (pending Bytes)))
+    ;; line, so what it held past what was asked for waits in a cell for
+    ;; the next.
+    (enum (Buffered-Reader P) (Buffering ((port P) (held (Ref Bytes)))))
 
-    (define (read-buffer (reader (Buffered-Reader P))) (→ (Read-Buffer P)) (∀ (P))
-      (match reader ((Buffering state) state)))
-
-    (define (buffered-reader (port P)) (→ (Buffered-Reader P)) (! IO) (∀ (P))
-      (Buffering (new Read-Buffer (port port) (pending (array)))))
+    (define (buffered-reader (port P)) (→ (Buffered-Reader P)) (! IO Mut) (∀ (P))
+      (Buffering port (make-ref (array))))
 
     ;; The next line without its newline, or None at the end of the input.
     ;; A last line needs no newline.
     (define (read-line! (reader (Buffered-Reader P)))
       (→ (Result (Option String) Io-Error))
-      (! IO Suspend)
+      (! IO Mut Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
-      (let* ((state (read-buffer reader)) (pending (● state pending)))
-        (match (newline-at pending)
-          ((Some at)
-           (set! (● state pending) (subarray pending (+ at 1) (array-length pending)))
-           (line-text (subarray pending 0 at)))
-          ((None)
-           (match (read-some (● state port) 4096)
-             ((Err error) (Err error))
-             ((Ok (Some more))
-              (set! (● state pending) (array-append pending more))
-              (read-line! reader))
-             ((Ok (None))
-              (set! (● state pending) (array))
-              (if (= (array-length pending) 0) (Ok (None)) (line-text pending))))))))
+      (match reader
+        ((Buffering port held)
+         (let ((pending (ref-get held)))
+           (match (newline-at pending)
+             ((Some at)
+              (ref-set! held (subarray pending (+ at 1) (array-length pending)))
+              (line-text (subarray pending 0 at)))
+             ((None)
+              (match (read-some port 4096)
+                ((Err error) (Err error))
+                ((Ok (Some more))
+                 (ref-set! held (array-append pending more))
+                 (read-line! reader))
+                ((Ok (None))
+                 (ref-set! held (array))
+                 (if (= (array-length pending) 0) (Ok (None)) (line-text pending))))))))))
 
     (define (newline-at (bytes Bytes)) (→ (Option I64))
       (let loop ((at 0))
@@ -384,20 +379,22 @@
     ;; The next `count` bytes, or fewer at the end of the input.
     (define (read-exactly! (reader (Buffered-Reader P)) (count I64))
       (→ (Result Bytes Io-Error))
-      (! IO Suspend)
+      (! IO Mut Suspend)
       (∀ (P))
       (⊨ (Read-Port P))
-      (let* ((state (read-buffer reader)) (pending (● state pending)))
-        (if (>= (array-length pending) count)
-            (begin
-              (set! (● state pending) (subarray pending count (array-length pending)))
-              (Ok (subarray pending 0 count)))
-            (match (read-some (● state port) (- count (array-length pending)))
-              ((Err error) (Err error))
-              ((Ok (Some more))
-               (set! (● state pending) (array-append pending more))
-               (read-exactly! reader count))
-              ((Ok (None)) (set! (● state pending) (array)) (Ok pending))))))
+      (match reader
+        ((Buffering port held)
+         (let ((pending (ref-get held)))
+           (if (>= (array-length pending) count)
+               (begin
+                 (ref-set! held (subarray pending count (array-length pending)))
+                 (Ok (subarray pending 0 count)))
+               (match (read-some port (- count (array-length pending)))
+                 ((Err error) (Err error))
+                 ((Ok (Some more))
+                  (ref-set! held (array-append pending more))
+                  (read-exactly! reader count))
+                 ((Ok (None)) (ref-set! held (array)) (Ok pending))))))))
 
     ;; Every byte to the end of the input.
     (define (read-all (in P)) (→ (Result Bytes Io-Error)) (! IO Suspend)
