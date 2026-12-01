@@ -17,7 +17,8 @@ def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
     | List::Cons(x, rest) -> List::Cons(f(x), box(map(f, unbox(rest))))
 
 # `sum` only reads, so it takes a Ref. Matching through a Ref gives a copy
-# of `x`, which is Copy, and a Ref into the tail's box.
+# of `x`, which is Copy, and a Ref into the tail's box in place of the one
+# matched, so the walk changes no count.
 def sum(xs: Ref(List(i64))) -> i64 =
     def go(rest: Ref(List(i64)), total: i64) -> i64 =
         match rest with
@@ -31,13 +32,14 @@ def range(from: i64, to: i64) -> List(i64) =
     else List::Cons(from, box(range(from + 1, to)))
 
 # One list, wanted twice. The first `map` would take it, so it is given a
-# copy, which is written. Handing `xs` to both does not compile.
-# `squares` and `cubes` are referred to, so each is spilled to the shadow
-# stack behind a stamp. Nothing is allocated for that.
+# clone, which is written. Handing `xs` to both does not compile.
+# `squares` and `cubes` are referred to, so each has a count beside it in
+# this frame. Nothing is allocated for that, and each Ref is gone when
+# `sum` returns, before the lists are dropped.
 def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
     let cube = |x| x * x * x in
-    let squares = map(ref(square), copy(xs)) in
-    let cubes = map(ref(cube), xs) in
-    (sum(ref(squares)), sum(ref(cubes)))
+    let squares = map(Ref(square), xs:clone()) in
+    let cubes = map(Ref(cube), xs) in
+    (sum(Ref(squares)), sum(Ref(cubes)))

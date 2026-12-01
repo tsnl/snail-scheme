@@ -4,7 +4,7 @@
 export { Vec3, PrimaryColor, Color, ToHex, hex_of_all }
 import {
     resin.core.vec { Vec, Span, map }
-    resin.core.text { hex_byte, concat }
+    resin.core.text { hex_byte, concat, to_string }
 }
 
 [derive(Eq, Repr)]
@@ -21,14 +21,15 @@ trait ToHex =
 
 impl Vec3(u8): ToHex =
     fun to_hex(value: Self) -> String =
-        concat(["#", hex_byte(value.x), hex_byte(value.y), hex_byte(value.z)])
+        concat([to_string("#"), hex_byte(value.x), hex_byte(value.y),
+                hex_byte(value.z)])
 
 impl PrimaryColor: ToHex =
     fun to_hex(value: Self) -> String =
         match value with
-        | PrimaryColor::Red -> "#ff0000"
-        | PrimaryColor::Green -> "#00ff00"
-        | PrimaryColor::Blue -> "#0000ff"
+        | PrimaryColor::Red -> to_string("#ff0000")
+        | PrimaryColor::Green -> to_string("#00ff00")
+        | PrimaryColor::Blue -> to_string("#0000ff")
 
 impl Color: ToHex =
     fun to_hex(value: Self) -> String =
@@ -37,6 +38,7 @@ impl Color: ToHex =
         | Color::RGB8(rgb) -> to_hex(rgb)
 
 # `colors` is a span, not the Vec: the caller keeps its Vec. Each Color
-# is copied out as it is read, and the strings are new.
+# is copied out as it is read, and the strings are new: a literal is a
+# Str, and a String made from one is allocated, which is written.
 def hex_of_all(colors: Span(Color)) -> Vec(String) =
-    map(ref(to_hex), colors)
+    map(Ref(to_hex), colors)

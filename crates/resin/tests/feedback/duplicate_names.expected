@@ -76,21 +76,9 @@ tests/feedback/duplicate_names.resin:33:9: syntax error: local definition `h` ap
   tests/feedback/duplicate_names.resin:32:9: note: the first is here
   32 |     def h() -> i32 = 1
      |         ^
-tests/feedback/duplicate_names.resin:39:13: syntax error: handler variable `n` appears twice
-39 |         var n: i32 = 1
-   |             ^
-  tests/feedback/duplicate_names.resin:38:13: note: the first is here
-  38 |         var n: i32 = 0
-     |             ^
-tests/feedback/duplicate_names.resin:40:52: syntax error: rebound variable `n` appears twice
-40 |         fun ask() -> i32 = continue(n) with n = 1, n = 2
-   |                                                    ^
-  tests/feedback/duplicate_names.resin:40:45: note: the first is here
-  40 |         fun ask() -> i32 = continue(n) with n = 1, n = 2
-     |                                             ^
-tests/feedback/duplicate_names.resin:41:13: syntax error: clause `ask` appears twice
-41 |         fun ask() -> i32 = 0
+tests/feedback/duplicate_names.resin:40:13: syntax error: clause `ask` appears twice
+40 |         fun ask() -> i32 = 0
    |             ^^^
-  tests/feedback/duplicate_names.resin:40:13: note: the first is here
-  40 |         fun ask() -> i32 = continue(n) with n = 1, n = 2
+  tests/feedback/duplicate_names.resin:39:13: note: the first is here
+  39 |         fun ask() -> i32 = 1
      |             ^^^

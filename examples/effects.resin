@@ -4,7 +4,7 @@
 export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
-    resin.core.string { byte_length, to_i64 }
+    resin.core.string { byte_length, to_i64, to_string }
     resin.core.vec { Vec, Span, append, length, empty, whole }
     examples.list { List }
 }
@@ -24,8 +24,12 @@ def parsed(text: Str) -> Result(i64, String) =
         fun raise(message: String) Return -> Result(i64, String) =
             Result::Err(message)
 
+# A Str is a reference, so it moves: `text` is wanted twice, and the first
+# use is given a clone, which is written. The message is a literal, which
+# is a Str too. Making a String of it allocates, and that is written.
 def parse(text: Str) Exn -> i64 =
-    if byte_length(text) == 0 then raise("nothing to parse")
+    if byte_length(text:clone()) == 0 then
+        raise(to_string("nothing to parse"))
     else to_i64(text)
 
 # ---- State ----
@@ -33,46 +37,49 @@ def parse(text: Str) Exn -> i64 =
 effect Counter =
     next: Fn() -> i64
 
-# `count` is the handler's own. Its clauses read it, and `continue ... with`
-# says what it is from then on: nothing is assigned. Each `next` is
-# answered in place, with no capture. `Counter` is not in `counted`'s row:
-# its state is its own business. Whatever else the body performs passes
+# The handler's state is its `var`. A clause marked `Continue(i64)` takes
+# it with `state()` and hands the next one to `continue`, with its answer.
+# `continue` is the clause's last act, so each `next` is answered in
+# place and nothing is captured. `Counter` is not in `counted`'s row: its
+# state is its own business. Whatever else the body performs passes
 # through as `E`.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) -> (A, i64) = (value, count)
-        fun next() -> i64 = continue(count) with count = count + 1
+        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun next() Continue(i64) -> (A, i64) =
+            let count = state() in continue(count, count + 1)
 
 # ---- A stream of writes, buffered ----
 
 effect Write =
     write: Fn(bytes: Span(u8)) -> ()
 
-# The buffer is the handler's `var`. `append` takes it, so nothing else
-# can see the old one, and extends it where it lies while there is room. A
-# write is answered in place until the buffer is full, and only then does
-# anything reach the host. `finish` writes what is left.
+# The buffer is the handler's state. `write` takes it, so nothing else can
+# see the old one, and `append` extends it where it lies while there is
+# room. A write is answered in place until the buffer is full, and only
+# then does anything reach the host. `finish` only reads what is left, so
+# it asks for a Ref.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
-        fun finish(value: A) IO -> A = (write_all(out, whole(held)); value)
-        fun write(bytes: Span(u8)) IO -> () =
-            let all = append(held, bytes) in
-            if length(all) < limit then continue(()) with held = all
-            else (write_all(out, whole(all)); continue(()) with held = empty())
+        fun finish(value: A) Continue(Vec(u8)) + IO -> A =
+            (write_all(out, whole(state_ref())); value)
+        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
+            let all = append(state(), bytes) in
+            if length(all) < limit then continue((), all)
+            else (write_all(out, whole(all)); continue((), empty()))
 
 # ---- A generator ----
 
 effect Yield(T: Type) =
     yield: Fn(item: T) -> ()
 
-# `Continue` lets the clause use `continue`, the rest of the producer,
-# anywhere. Here it is called at once, and its list, which the `handle`
-# would have evaluated to, is consed onto. It may be used once: a second
-# use does not compile.
+# `Continue` gives the clause `continue`: the rest of the producer, as a
+# function that may be called once. Here it is called at once, and its
+# list, which the `handle` would have evaluated to, is consed onto.
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
@@ -83,7 +90,9 @@ def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
 # ---- A coroutine ----
 
 # The same producer, pulled one item at a time: `continue` is not called
-# but handed back, to be called when the next item is wanted.
+# but handed back in a lambda, to be called when the next item is wanted.
+# The `handle` goes with it: it has a `Continue` clause, so it owns what
+# it mentions, as a lambda does.
 enum Step(T: Type) =
     | Done
     | Next(T, FnOnce() -> Step(T))

@@ -718,11 +718,6 @@ impl Lowering<'_> {
                 value: self.boxed(node, "value"),
                 fields: self.initializers(node, "field"),
             },
-            "continue_expression" => ExprKind::Continue {
-                answer: self.boxed(node, "answer"),
-                rebindings: Vec::new(),
-            },
-            "rebind_expression" => self.rebind(node),
             "call_expression" => ExprKind::Call {
                 function: self.boxed(node, "function"),
                 arguments: self.exprs(field_children(node, "argument")),
@@ -806,16 +801,6 @@ impl Lowering<'_> {
             what,
         );
         initializers
-    }
-
-    /// `continue(answer) with a = x, b = y`: one node with its rebindings.
-    fn rebind(&mut self, node: Node<'_>) -> ExprKind {
-        let answer = match children_of_kind(node, "continue_expression").first() {
-            Some(&resume) => self.boxed(resume, "answer"),
-            None => Box::new(self.absent(node, "`continue`")),
-        };
-        let rebindings = self.initializers(node, "rebound variable");
-        ExprKind::Continue { answer, rebindings }
     }
 
     fn binary(&mut self, node: Node<'_>) -> ExprKind {
@@ -959,19 +944,7 @@ impl Lowering<'_> {
     }
 
     fn handle_expression(&mut self, node: Node<'_>) -> ExprKind {
-        let variables: Vec<HandlerVariable> = children_of_kind(node, "handler_variable")
-            .into_iter()
-            .map(|variable| HandlerVariable {
-                span: self.span(variable),
-                name: self.name_field(variable, "name"),
-                type_: self.field_expr(variable, "type"),
-                value: self.field_expr(variable, "value"),
-            })
-            .collect();
-        self.check_unique(
-            variables.iter().map(|variable| variable.name),
-            "handler variable",
-        );
+        let variable = self.handler_variable(node).map(Box::new);
         let clauses: Vec<Implementation> = children_of_kind(node, "implementation")
             .into_iter()
             .map(|clause| self.implementation(clause))
@@ -979,9 +952,29 @@ impl Lowering<'_> {
         self.check_unique(clauses.iter().map(|clause| clause.name), "clause");
         ExprKind::Handle {
             body: self.boxed(node, "body"),
-            variables,
+            variable,
             clauses,
         }
+    }
+
+    /// A handler's state is one `var`. The grammar reads any number, so
+    /// that a second is reported as what it is.
+    fn handler_variable(&mut self, node: Node<'_>) -> Option<HandlerVariable> {
+        let mut variables = children_of_kind(node, "handler_variable").into_iter();
+        let first = variables.next()?;
+        for second in variables {
+            let message = "a handler has one `var`, its state: \
+                           put the parts in a tuple or a struct";
+            let feedback = Feedback::error(Kind::Syntax, self.span(second), message);
+            let feedback = feedback.note(self.span(first), "the first is here");
+            self.report.add(feedback);
+        }
+        Some(HandlerVariable {
+            span: self.span(first),
+            name: self.name_field(first, "name"),
+            type_: self.field_expr(first, "type"),
+            value: self.field_expr(first, "value"),
+        })
     }
 
     fn lambda(&mut self, node: Node<'_>) -> ExprKind {
@@ -1384,13 +1377,14 @@ mod tests {
     }
 
     #[test]
-    fn continue_with_is_one_node() {
+    fn continue_is_a_name_and_a_handler_has_one_var() {
         let text = "def f() -> () = handle g() with
             var n: i64 = 0
-            fun next() -> i64 = continue(n) with n = n + 1";
+            fun next() Continue(i64) -> () = continue(state(), 1)";
         let (tree, feedback) = parsed(text);
         assert_eq!(feedback, "");
-        assert!(tree.contains("(continue n (with (n (+ n 1))))"), "{tree}");
+        assert!(tree.contains("(var n i64 0)"), "{tree}");
+        assert!(tree.contains("(call continue (call state) 1)"), "{tree}");
     }
 
     #[test]

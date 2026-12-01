@@ -238,8 +238,8 @@ pub struct TypeMember {
 }
 
 /// `fun name(x: A) E -> B = body`: a trait's function in an `impl`, or a
-/// clause of a `handle`. In a clause the row may be the mark `Return` or
-/// `Continue`; that is the checker's to read.
+/// clause of a `handle`. In a clause the row may hold a mark, `Return` or
+/// `Continue(T)`; that is the checker's to read.
 #[derive(Clone, Debug)]
 pub struct Implementation {
     pub span: Span,
@@ -284,12 +284,6 @@ pub enum ExprKind {
     Update {
         value: Box<Expr>,
         fields: Vec<FieldInitializer>,
-    },
-    /// `continue(answer)`, or `continue(answer) with count = count + 1`,
-    /// which also says what the handler's `var`s are from here on.
-    Continue {
-        answer: Box<Expr>,
-        rebindings: Vec<FieldInitializer>,
     },
     /// `f(x, y)`, and also `Vec(u8)`.
     Call {
@@ -347,7 +341,7 @@ pub enum ExprKind {
     /// `handle body with var ... fun ...`
     Handle {
         body: Box<Expr>,
-        variables: Vec<HandlerVariable>,
+        variable: Option<Box<HandlerVariable>>,
         clauses: Vec<Implementation>,
     },
     /// `|x, y: T| body`, and `|| body` with no parameters.
@@ -403,7 +397,7 @@ pub enum FunctionKind {
     FnOnce,
 }
 
-/// `x = value`, in a construction, an update or a `continue ... with`.
+/// `x = value`, in a construction or an update.
 #[derive(Clone, Debug)]
 pub struct FieldInitializer {
     pub span: Span,
@@ -419,7 +413,8 @@ pub struct MatchArm {
     pub body: Expr,
 }
 
-/// `var count: i64 = 0`: the handler's state and where it starts.
+/// `var count: i64 = 0`: the handler's state and where it starts. A
+/// handler has at most one.
 #[derive(Clone, Debug)]
 pub struct HandlerVariable {
     pub span: Span,

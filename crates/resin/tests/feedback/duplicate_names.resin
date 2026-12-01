@@ -36,6 +36,5 @@ def locals() -> i32 =
 def handled() -> i32 =
     handle ask() with
         var n: i32 = 0
-        var n: i32 = 1
-        fun ask() -> i32 = continue(n) with n = 1, n = 2
+        fun ask() -> i32 = 1
         fun ask() -> i32 = 0

@@ -18,11 +18,12 @@ def histogram(samples: Span(u8)) -> Vec(u32) =
     count(0, vec_fill(256, 0))
 
 # A span is a Ref to its first element, a length and a stride. It copies
-# nothing, and it does not keep the Vec alive: use it after the Vec is
-# updated or dropped and the program stops.
+# nothing. While it exists its Vec cannot be updated or dropped: the
+# program stops if it is.
 for (T: Type)
 def every_other(items: Span(T)) -> Span(T) =
-    span(items, 0, (length(items) + 1) / 2, 2)
+    let half = (length(items) + 1) / 2 in
+    span(items, 0, half, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =
@@ -45,7 +46,8 @@ def identity() -> Mat4 =
                     0.0, 0.0, 0.0, 1.0] }
 
 # One function reads a run of values wherever it lies: all of a Vec, or
-# the Array inside a Mat4 in a local, which is spilled to be referred to.
+# the Array inside a Mat4 in a local, which has a count beside it so that
+# it can be referred to.
 def total(values: Span(f32)) -> f32 =
     def go(i: u64, sum: f32) -> f32 =
         if i == length(values) then sum else go(i + 1, sum + at(values, i))

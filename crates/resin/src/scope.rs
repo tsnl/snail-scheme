@@ -145,7 +145,8 @@ pub struct Export {
 
 /// The prelude's names that are built into the compiler. `Self` is not
 /// one: the checker binds it in traits and impls. Nor are `Return` and
-/// `Continue`, marks the checker reads where a clause's row is written.
+/// `Continue`, marks the checker reads where a clause's row is written,
+/// nor `continue`, `state` and `state_ref`, which it binds in a clause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builtin {
     I8,
@@ -184,21 +185,20 @@ pub enum Builtin {
     /// `box`
     MakeBox,
     Unbox,
+    /// The type `Ref(T)`, and `Ref(x)`, a reference to the place `x`.
     Ref,
-    /// `ref`
-    MakeRef,
-    Copy,
+    Clone,
     String,
     Str,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 40] = {
+    pub const ALL: [Builtin; 39] = {
         use Builtin::*;
         [
             I8, I16, I32, I64, U8, U16, U32, U64, Usize, F16, F32, F64, Bool, Char, ToI8, ToI16,
             ToI32, ToI64, ToU8, ToU16, ToU32, ToU64, ToUsize, ToF16, ToF32, ToF64, ToChar, Type,
-            Effect, Never, IO, Array, Box, MakeBox, Unbox, Ref, MakeRef, Copy, String, Str,
+            Effect, Never, IO, Array, Box, MakeBox, Unbox, Ref, Clone, String, Str,
         ]
     };
 
@@ -241,8 +241,7 @@ impl Builtin {
             MakeBox => "box",
             Unbox => "unbox",
             Ref => "Ref",
-            MakeRef => "ref",
-            Copy => "copy",
+            Clone => "clone",
             String => "String",
             Str => "Str",
         }

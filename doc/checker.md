@@ -96,7 +96,7 @@ match on its one case.
 enum Term {
     Local(Index),                  // 0 is the nearest binder
     Item(ItemId),                  // a declaration, operation or member
-    Builtin(Builtin),              // i64, Box, Array, IO, ref, +, ...
+    Builtin(Builtin),              // i64, Box, Array, IO, clone, +, ...
     Meta(MetaId),                  // not yet known; section 5
     Sort(Sort),                    // Type, Kind
     Literal(Literal),
@@ -111,7 +111,7 @@ enum Term {
     Member { instance: Box<Term>, member: MemberIndex },   // section 9
     Row(Vec<Term>),                                        // section 7
 
-    Let { .. }, If { .. }, Match { .. }, Handle { .. }, Continue { .. },
+    Let { .. }, If { .. }, Match { .. }, Handle { .. },
     Try(Box<Term>),
 }
 
@@ -172,6 +172,10 @@ enum Elimination { Call(Vec<Value>), Field(FieldIndex), Member(MemberIndex),
   unfolded to its cases. That is what lets a type mention itself through
   a `Box`. Cases and fields are looked up when a `match`, a construction
   or the layout asks.
+- **`Ref` of a `Box` is `Ref` of what it holds.** `Ref(Box(U))`
+  evaluates to `Applied { Ref, [U] }`, and `Ref(T)` is stuck on `T` until
+  `T` is known. So generic code and the code it is copied into agree on
+  what a reference to a box is, and nothing else has to know the rule.
 - **A static definition is unfolded.** `Vec3f` evaluates to
   `Data { Vec3, [f32] }`. A static definition that mentions itself other
   than through a declared type is refused when its value is first
@@ -248,19 +252,24 @@ trait's member.
 
 ## 6. Places
 
-`ref(b.position)`, `at(xs, i).position.x`, `length(xs)` and `whole(xs)`
-do not take what they are given. The README has it that only built-in
-operations read through an owner. So the elaborator knows them, and has
-one extra judgment for the expression they are applied to:
+`Ref(b.position)`, `at(xs, i).position.x`, `length(xs)`, `whole(xs)` and
+`x:clone()` do not take what they are given. The README has it that only
+built-in operations read through an owner. So the elaborator knows them,
+and has one extra judgment for the expression they are applied to:
 
 ```
 place(expression) -> (place term, type)
 ```
 
 A place is a local, a field of a place, an element of a place, or what a
-place that is a `Box` or a `Ref` points at. `ref(e)` and `whole(e)`
-accept a place. A path that ends in a `Copy` part is a read that copies.
-Anything else in a value position takes the value.
+place that is a `Box` holds. `Ref(e)` and `whole(e)` accept a place, or
+any expression that is a `Ref`, whose object is elsewhere. A path that
+ends in a `Copy` part is a read that copies. Anything else in a value
+position takes the value.
+
+`Ref(e)` is the type when a type is expected, and a reference to the
+place `e` otherwise. A place is never a type, so the two cannot be
+confused.
 
 The three readings of an occurrence (copy, take, read in place) are
 decided here, because they depend on types: whether the part is known to
@@ -300,23 +309,32 @@ them out of a clause's row before it evaluates the rest.
 
 ## 8. Handlers
 
-`handle body with vars clauses`, checked with ambient row `R`:
+`handle body with var clauses`, checked with ambient row `R`:
 
 1. The clauses other than `finish` name the operations of exactly one
    effect. Its parameters become metavariables: `Yield(?T)`.
-2. Each `var x: S = e` checks `e` against `S`.
+2. The `var`, if there is one, `var x: S = e`, checks `e` against `S`.
 3. `body` is checked with ambient row `Yield(?T) + R`. Its type is `B`.
 4. The `handle`'s type `H` is what is expected of it, or `finish`'s
    result, or `B` when there is no `finish`. `finish` takes a `B`.
-5. A clause with no mark has its operation's signature, compared by
+5. A clause's row is evaluated after its mark is taken out. The mark is
+   nothing, `Return`, `Continue`, or `Continue(T)` with `T` convertible
+   to `S`. The rest must be included in `R`: a clause runs outside its
+   own `handle`.
+6. A clause with no mark has its operation's signature, compared by
    `conv`, and its body is checked against the operation's result.
-   `continue(a) with x = e` may only be its last act: `a` is checked
-   against that result and `e` against `S`.
-6. A clause marked `Return` has result `H`. It may not use `continue`.
-7. A clause marked `Continue` has result `H`, and `continue` is in scope
-   as an affine name of type `FnOnce(answer) -> H`.
-8. Every clause, and `finish`, has ambient row `R`: it runs outside its
-   own `handle`. Each sees the `var`s as ordinary names of type `S`.
+7. A clause marked `Return` has result `H`.
+8. A clause marked `Continue` has result `H`, and three names in scope
+   that are not names anywhere else. For an operation that answers `A`:
+   `continue: FnOnce(answer: A) -> H`, or with state
+   `FnOnce(answer: A, state: S) -> H`; `state: Fn() -> S`; and
+   `state_ref: Fn() -> Ref(S)`. `finish` marked `Continue(S)` has the
+   last two.
+
+`continue` is an affine value like any `FnOnce`, so nothing here says
+that it runs once: the ownership pass does. That pass also checks that
+`state()` is called at most once on a path, and decides what a clause
+costs from where `continue` is called (README, section 4).
 
 A clause for an operation that answers `Never`, such as `raise`, cannot
 answer, so it is marked or it does not return.
@@ -386,18 +404,21 @@ decides what the README's section 2 says in terms of names:
 - a name taken is finished; a later use is an error that points at the
   take;
 - which fields of a value have been taken, for `{ v with x = e }`;
-- where each owned value is dropped, and where a stamp changes;
-- which locals are referred to and so are spilled;
-- whether a lambda gives away a capture, which makes it an `FnOnce`;
-- that `continue` and a taken `var` are used as the handler rules say.
+- where each owned value is dropped, and where a count is looked at;
+- where a `Ref` is let go: after its last use;
+- which locals are referred to and so have a count;
+- whether a lambda or a local `def` gives away a capture, which makes it
+  an `FnOnce`;
+- that `state()` is called at most once on a path, and what a clause
+  does with `continue`.
 
 It checks generic definitions as they are written, once. So what it
 needs to know of a type variable has to be in a `where`.
 
-Five findings of the third reading belong here and nowhere else: what a
-`handle` captures (1), when an update's stamp changes (2), where a `var`
-lives (4), `continue` in a local `def` (9), and a tail call past a
-spilled local (10).
+Five findings of the third reading are settled here and nowhere else:
+what a `handle` captures (1), where an update looks at the count (2),
+the state taken and handed back (4), `continue` in a local `def` (9),
+and a tail call past a referred-to local (10).
 
 ## 12. After that: one copy for each use
 
@@ -435,7 +456,7 @@ by the arguments.
 
 In `squares_and_cubes`, `let square = |x| x * x` infers
 `Fn(?T) ?e -> ?T`, and `*` leaves the constraint that `?T` be a number
-type. `map(ref(square), copy(xs))` unifies `Ref(Fn(?A) ?E -> ?B)` with
+type. `map(Ref(square), xs:clone())` unifies `Ref(Fn(?A) ?E -> ?B)` with
 `Ref(Fn(?T) ?e -> ?T)` and `List(?A)` with `List(i64)`: so
 `?A = ?B = ?T = i64`, which is a number type, and `?E = ?e`, which ends
 as the empty row since nothing flowed into it.
@@ -447,20 +468,24 @@ for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) -> (A, i64) = (value, count)
-        fun next() -> i64 = continue(count) with count = count + 1
+        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun next() Continue(i64) -> (A, i64) =
+            let count = state() in continue(count, count + 1)
 ```
 
 `next` names `Counter`. The body `body()` has row `Counter + E`, which
 is the ambient row inside the `handle`, `Counter + R` with `R = E`. `B`
 is `A`; `finish` takes an `A` and gives `(A, i64)`, which is `H` and the
-result expected. `next` has `Counter::next`'s signature; `count` is an
-`i64`, the operation's result; `count + 1` is an `i64`, the `var`'s type.
+result expected. Both clauses are marked `Continue(i64)`, and `i64` is
+the `var`'s type. In `next`, `state()` is an `i64`, and `continue` is an
+`FnOnce(answer: i64, state: i64) -> (A, i64)`: the operation's result,
+the state, and `H`. Its call is the clause's last act, so the clause is
+a call.
 
 **`to_hex`** (`examples/colors.resin`). In `impl Color: ToHex`,
 `to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds
 `impl Vec3(u8): ToHex` by its head `Vec3` and argument `u8`. In
-`hex_of_all`, `map(ref(to_hex), colors)` checks `ref(to_hex)` against
+`hex_of_all`, `map(Ref(to_hex), colors)` checks `Ref(to_hex)` against
 `Ref(Fn(?A) ?E -> ?B)` first: `Self = ?A`, `?B = String`, and the
 constraint `?A: ToHex` waits. Then `colors: Span(Color)` solves `?A`,
 and the constraint finds `impl Color: ToHex`.
@@ -495,9 +520,10 @@ and the constraint finds `impl Color: ToHex`.
    a value is one copy of it, chosen there. `unit` let the `∀` travel
    with the value.
 9. **How the library's built-in readers are declared** (section 6):
-   `at`, `length`, `whole`, `span` and `set` are imported from
-   `resin.core.vec` in the examples, and the compiler has to know them.
-   Proposed: they are builtins which that module exports.
+   `clone` is in the prelude, but `at`, `length`, `whole`, `span` and
+   `set` are imported from `resin.core.vec` in the examples, and the
+   compiler has to know them. Proposed: they are builtins which that
+   module exports.
 10. **Indices and levels**, where `unit` gave every binder a number of
     its own.
 

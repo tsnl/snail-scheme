@@ -472,10 +472,11 @@ A handle with state, and clauses that answer and take control
 def f() -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        var held: Vec(u8) = empty()
-        fun finish(value: A) -> (A, i64) = (value, count)
-        fun next() -> i64 = continue(count) with count = count + 1, held = held
-        fun raise(message: String) Return -> (A, i64) = (fail(), count)
+        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun next() Continue(i64) -> (A, i64) =
+            let count = state() in continue(count, count + 1)
+        fun ask() -> i64 = 5
+        fun raise(message: String) Return + IO -> (A, i64) = fail()
         fun yield(item: T) Continue -> (A, i64) = continue(())
 
 --------------------------------------------------------------------------------
@@ -494,12 +495,59 @@ def f() -> (A, i64) =
         name: (identifier)
         type: (identifier)
         value: (integer))
-      (handler_variable
+      (implementation
         name: (identifier)
-        type: (call_expression
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        row: (call_expression
           function: (identifier)
           argument: (identifier))
-        value: (call_expression
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (tuple_expression
+          (identifier)
+          (call_expression
+            function: (identifier))))
+      (implementation
+        name: (identifier)
+        parameters: (parameters)
+        row: (call_expression
+          function: (identifier)
+          argument: (identifier))
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (let_expression
+          pattern: (identifier)
+          value: (call_expression
+            function: (identifier))
+          body: (call_expression
+            function: (identifier)
+            argument: (identifier)
+            argument: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      (implementation
+        name: (identifier)
+        parameters: (parameters)
+        result: (identifier)
+        body: (integer))
+      (implementation
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
+        row: (binary_expression
+          left: (identifier)
+          right: (identifier))
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (call_expression
           function: (identifier)))
       (implementation
         name: (identifier)
@@ -507,53 +555,13 @@ def f() -> (A, i64) =
           (parameter
             name: (identifier)
             type: (identifier)))
-        result: (tuple_expression
-          (identifier)
-          (identifier))
-        body: (tuple_expression
-          (identifier)
-          (identifier)))
-      (implementation
-        name: (identifier)
-        parameters: (parameters)
-        result: (identifier)
-        body: (rebind_expression
-          (continue_expression
-            answer: (identifier))
-          (field_initializer
-            name: (identifier)
-            value: (binary_expression
-              left: (identifier)
-              right: (integer)))
-          (field_initializer
-            name: (identifier)
-            value: (identifier))))
-      (implementation
-        name: (identifier)
-        parameters: (parameters
-          (parameter
-            name: (identifier)
-            type: (identifier)))
         row: (identifier)
         result: (tuple_expression
           (identifier)
           (identifier))
-        body: (tuple_expression
-          (call_expression
-            function: (identifier))
-          (identifier)))
-      (implementation
-        name: (identifier)
-        parameters: (parameters
-          (parameter
-            name: (identifier)
-            type: (identifier)))
-        row: (identifier)
-        result: (tuple_expression
-          (identifier)
-          (identifier))
-        body: (continue_expression
-          answer: (unit))))))
+        body: (call_expression
+          function: (identifier)
+          argument: (unit))))))
 
 ================================================================================
 A handle in a clause takes the clauses after it
@@ -595,14 +603,15 @@ def f() -> i64 =
             body: (integer)))))))
 
 ================================================================================
-Continue with a rebinding in each branch of an if
+Continue is a name, called in each branch of an if
 ================================================================================
 
 def f() -> () =
     handle body() with
-        fun write(bytes: Span(u8)) IO -> () =
-            if full then continue(()) with held = empty()
-            else (flush(); continue(()) with held = all)
+        var held: Vec(u8) = empty()
+        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> () =
+            if full then continue((), empty())
+            else (flush(); continue((), all))
 
 --------------------------------------------------------------------------------
 
@@ -614,6 +623,13 @@ def f() -> () =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
+      (handler_variable
+        name: (identifier)
+        type: (call_expression
+          function: (identifier)
+          argument: (identifier))
+        value: (call_expression
+          function: (identifier)))
       (implementation
         name: (identifier)
         parameters: (parameters
@@ -622,23 +638,26 @@ def f() -> () =
             type: (call_expression
               function: (identifier)
               argument: (identifier))))
-        row: (identifier)
+        row: (binary_expression
+          left: (call_expression
+            function: (identifier)
+            argument: (call_expression
+              function: (identifier)
+              argument: (identifier)))
+          right: (identifier))
         result: (unit)
         body: (if_expression
           condition: (identifier)
-          consequence: (rebind_expression
-            (continue_expression
-              answer: (unit))
-            (field_initializer
-              name: (identifier)
-              value: (call_expression
-                function: (identifier))))
+          consequence: (call_expression
+            function: (identifier)
+            argument: (unit)
+            argument: (call_expression
+              function: (identifier)))
           alternative: (sequence_expression
             (call_expression
               function: (identifier))
-            (rebind_expression
-              (continue_expression
-                answer: (unit))
-              (field_initializer
-                name: (identifier)
-                value: (identifier)))))))))
+            (call_expression
+              function: (identifier)
+              argument: (unit)
+              argument: (identifier))))))))
+

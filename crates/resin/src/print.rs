@@ -262,10 +262,6 @@ fn expr_sexp(expr: &Expr) -> Sexp {
             "update",
             [expr_sexp(value)].into_iter().chain(initializers(fields)),
         ),
-        ExprKind::Continue { answer, rebindings } => {
-            let with = (!rebindings.is_empty()).then(|| list("with", initializers(rebindings)));
-            list("continue", [expr_sexp(answer)].into_iter().chain(with))
-        }
         ExprKind::Call {
             function,
             arguments,
@@ -331,20 +327,17 @@ fn expr_sexp(expr: &Expr) -> Sexp {
         }
         ExprKind::Handle {
             body,
-            variables,
+            variable,
             clauses,
         } => {
-            let variables = variables.iter().map(|variable| {
+            let variable = variable.iter().map(|variable| {
                 let parts = [name(variable.name), expr_sexp(&variable.type_)];
                 list("var", parts.into_iter().chain([expr_sexp(&variable.value)]))
             });
             let clauses = clauses.iter().map(implementation_sexp);
             list(
                 "handle",
-                [expr_sexp(body)]
-                    .into_iter()
-                    .chain(variables)
-                    .chain(clauses),
+                [expr_sexp(body)].into_iter().chain(variable).chain(clauses),
             )
         }
         ExprKind::Lambda { parameters, body } => {

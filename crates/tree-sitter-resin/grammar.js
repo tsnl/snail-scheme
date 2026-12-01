@@ -41,7 +41,7 @@ module.exports = grammar({
     global: _ => [
       'export', 'import', 'def', 'struct', 'enum', 'effect', 'trait', 'impl',
       'fun', 'extern', 'for', 'where', 'let', 'in', 'if', 'then', 'else',
-      'match', 'with', 'handle', 'var', 'continue', 'Fn', 'FnOnce', 'and',
+      'match', 'with', 'handle', 'var', 'Fn', 'FnOnce', 'and',
       'or', 'not', 'true', 'false',
     ],
   },
@@ -224,7 +224,6 @@ module.exports = grammar({
       $.handle_expression,
       $.lambda,
       $.function_type,
-      $.rebind_expression,
     ),
 
     _operand: $ => choice($.binary_expression, $.unary_expression, $._postfix),
@@ -268,6 +267,7 @@ module.exports = grammar({
     ),
 
     // The body, then the handler's state, then one clause for each operation.
+    // A handler has one `var`. More are read, for the compiler to refuse.
     handle_expression: $ => prec.right(seq(
       'handle', field('body', $._expression), 'with',
       repeat($.handler_variable),
@@ -307,15 +307,6 @@ module.exports = grammar({
       optional(seq(field('name', $.identifier), ':')),
       field('type', $._expression),
     ),
-
-    // `continue(answer) with count = count + 1`: resume, with the handler's
-    // state as named from here on.
-    rebind_expression: $ => prec.right(1, seq(
-      $.continue_expression,
-      'with',
-      $.field_initializer,
-      repeat(seq(',', $.field_initializer)),
-    )),
 
     binary_expression: $ => {
       /** @type {[number, RuleOrLiteral][]} */
@@ -397,7 +388,6 @@ module.exports = grammar({
       $.sequence_expression,
       $.array_expression,
       $.update_expression,
-      $.continue_expression,
     ),
 
     unit: _ => seq('(', ')'),
@@ -418,10 +408,6 @@ module.exports = grammar({
     // `{ v with x = 1.0 }`
     update_expression: $ => seq(
       '{', field('value', $._expression), 'with', commas1($.field_initializer), '}',
-    ),
-
-    continue_expression: $ => seq(
-      'continue', '(', field('answer', $._expression), ')',
     ),
 
     // ---- Patterns ----
