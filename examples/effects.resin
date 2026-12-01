@@ -1,8 +1,10 @@
-# Four handlers: an exception, state, a writer that buffers, a generator.
-export { parsed, counted, buffered, collected }
+# Handlers: an exception, state, a writer that buffers, a generator and a
+# coroutine. A clause is a `fun` with its types written. One that takes
+# control says so in its row.
+export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
-    resin.core.array { Array, Slice, append, length, empty, whole }
+    resin.core.vec { Vec, Slice, append, length, empty, whole }
 }
 
 # ---- An exception ----
@@ -10,13 +12,14 @@ import {
 effect Exn =
     raise: Fn(message: String) -> Never
 
-# `raise` answers Never, so its clause is `ctl` and never resumes: `resume`
-# is dropped, and the frames between the raise and this handle are freed
-# with what they owned.
+# The body is `parse(text)`. If it comes to its end, `finish` makes the
+# result. If it raises, the clause leaves the whole `handle` with an Err:
+# `Return` in its row hands it `return`, and the frames between the raise
+# and here are freed with what they owned.
 def parsed(text: Ref(String)) -> Result(i64, String) =
-    handle Exn with
-        ctl raise(message) = Result::Err(message)
-    in Result::Ok(parse(text))
+    handle parse(text) with
+        fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
+        fun raise(message: String) Return -> Never = return(Result::Err(message))
 
 def parse(text: Ref(String)) Exn -> i64 =
     if length(text) == 0 then raise("nothing to parse") else to_i64(text)
@@ -26,46 +29,61 @@ def parse(text: Ref(String)) Exn -> i64 =
 effect Counter =
     next: Fn() -> i64
 
-# The handler owns `count`. Each `next` is answered in place, with no
-# capture, and gives the handler its next state. `counted` has no row: its
-# state is its own business.
+# The handler starts from 0. Each `next` is handed the count and gives it
+# back beside its answer, in place and with no capture. The `handle`
+# evaluates to the body's value and the last count. `counted` has no row:
+# its state is its own business.
 for (A: Type)
 def counted(body: FnOnce() Counter -> A) -> (A, i64) =
-    handle Counter with
-        state count = 0
-        fun next() = (count, count + 1)
-        return(value) = (value, count)
-    in body()
+    handle body() from 0 with
+        fun next(count: i64) -> (i64, i64) = (count, count + 1)
 
 # ---- A stream of writes, buffered ----
 
 effect Write =
     write: Fn(bytes: Slice(u8)) -> ()
 
-# The buffer is the handler's state, which the handler owns. `append` takes
-# it, so nothing else can see the old one, and extends it where it lies
-# while its slot has room. A write is answered in place until the buffer is
-# full, and only then does anything reach the host.
+# The buffer is the handler's state. `append` takes it, so nothing else can
+# see the old one, and extends it where it lies while its slot has room. A
+# write is answered in place until the buffer is full, and only then does
+# anything reach the host. What is left is written once the body is done.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    handle Write with
-        state held = empty()
-        fun write(bytes) =
-            let all = append(held, bytes) in
-            if length(all) < limit then ((), all)
-            else (write_all(out, whole(ref(all))); ((), empty()))
-        return(value) = (write_all(out, whole(ref(held))); value)
-    in body()
+    let (value, held) =
+        handle body() from empty() with
+            fun write(held: Vec(u8), bytes: Slice(u8)) IO -> ((), Vec(u8)) =
+                let all = append(held, bytes) in
+                if length(all) < limit then ((), all)
+                else (write_all(out, whole(ref(all))); ((), empty()))
+    in (write_all(out, whole(ref(held))); value)
 
 # ---- A generator ----
 
 effect Yield(T: Type) =
     yield: Fn(item: T) -> ()
 
-# `ctl` takes the rest of the producer as `resume`, an FnOnce. Calling it
-# hands it over, so calling it twice does not compile.
+# `Continue` hands the clause `continue`: the rest of the producer. Here it
+# is called at once, and its list, which the `handle` would have evaluated
+# to, is consed onto. `continue` is an FnOnce: calling it twice does not
+# compile.
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
-    handle Yield with
-        ctl yield(item) = List::Cons(item, box(resume(())))
-    in (produce(); List::Empty)
+    handle produce() with
+        fun finish(done: ()) -> List(T) = List::Empty
+        fun yield(item: T) Return + Continue -> Never =
+            return(List::Cons(item, box(continue(()))))
+
+# ---- A coroutine ----
+
+# The same producer, pulled one item at a time: `continue` is not called
+# but handed back, to be called when the next item is wanted.
+enum Step(T: Type) =
+    | Done
+    | Next(T, FnOnce() -> Step(T))
+
+for (T: Type)
+def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
+    handle produce() with
+        fun finish(done: ()) -> Step(T) = Step::Done
+        fun yield(item: T) Return + Continue -> Never =
+            return(Step::Next(item, || continue(())))

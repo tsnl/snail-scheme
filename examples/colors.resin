@@ -1,9 +1,9 @@
 # Layout is what is written. A Vec3(f32) is twelve bytes. A Color is a tag
-# and room for its largest case. An Array(Color) is those, side by side.
+# and room for its largest case. A Vec(Color) is those, side by side.
 # All three are made of scalars, so they are Copy.
 export { Vec3, PrimaryColor, Color, ToHex, hex_of_all }
 import {
-    resin.core.array { Array, map }
+    resin.core.vec { Vec, map }
     resin.core.text { hex_byte, concat }
 }
 
@@ -36,7 +36,7 @@ impl Color: ToHex =
         | Color::Primary(primary) -> to_hex(primary)
         | Color::RGB8(rgb) -> to_hex(rgb)
 
-# `colors` is referred to, not taken: the caller keeps its array. Each
+# `colors` is referred to, not taken: the caller keeps its Vec. Each
 # Color is copied out as it is read, and the strings are new.
-def hex_of_all(colors: Ref(Array(Color))) -> Array(String) =
+def hex_of_all(colors: Ref(Vec(Color))) -> Vec(String) =
     map(ref(to_hex), colors)
