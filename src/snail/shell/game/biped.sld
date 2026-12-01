@@ -2,12 +2,17 @@
 (define-library (snail shell game biped)
   (export start-biped!
           drive-biped!
+          save-biped!
+          restore-biped!
           end-biped!
           link-x
           link-height
           link-pitch
           forward-speed
-          pitch-rate)
+          pitch-rate
+          link-spin
+          joint-vx
+          joint-vy)
   (import
    (snail core base))
   (begin
@@ -22,6 +27,8 @@
             (Fn F64 F64 F64 F64 F64 F64 F64 F64 F64 → Unit))
     (extern drive "snail.core.support" "snail:biped/step" (Fn F64 F64 F64 F64 F64 F64 → Unit))
     (extern state "snail.core.support" "snail:biped/state" (Fn I64 I64 → F64))
+    (extern save-biped! "snail.core.support" "snail:biped/save" (Fn → Unit))
+    (extern restore-biped! "snail.core.support" "snail:biped/restore" (Fn → Unit))
     (extern end-biped! "snail.core.support" "snail:biped/end" (Fn → Unit))
 
     ;; Link zero is the pelvis, then hip, knee and ankle on the right and left.
@@ -30,6 +37,9 @@
     (define (link-pitch (i I64)) (→ F64) (state i 2))
     (define (forward-speed) (→ F64) (state 0 3))
     (define (pitch-rate) (→ F64) (state 0 4))
+    (define (link-spin (i I64)) (→ F64) (state i 4))
+    (define (joint-vx (i I64)) (→ F64) (state i 5))
+    (define (joint-vy (i I64)) (→ F64) (state i 6))
 
     (define (start-biped! (ground (Array F64)) (origin F64) (spacing F64) (height F64)
                           (speed F64) (legs (Array F64)) (rates (Array F64))) (→ Unit)

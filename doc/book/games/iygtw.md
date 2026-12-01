@@ -500,6 +500,66 @@ The sheet and animated WebP show the original world-space motion from two
 orthogonal cameras with half-metre floor marks. The hand lowers during the
 reach. An object and its trajectory would be needed to label a pickup.
 
+### Tracking AMASS through contact
+
+The closed-loop study initializes the seven physical links at a captured gait
+phase, then drives six torque-limited motors at 30 Hz. Each control tick advances
+four Rapier substeps. The pelvis has no actuator. The moving reference has a
+fixed clock, floor and world origin for the entire trial. A fall ends the trial.
+
+The planner saves the current physics state, including the contact impulses.
+It tests changes to a short sequence of motor targets, measures link position,
+pitch, pelvis speed and pitch rate, and takes up to three damped Gauss–Newton
+steps. It restores the saved state before applying the first two ticks of the
+selected plan. A foot that misses contact changes the next decision. Increasing
+the preview from 12 to 19 ticks adds a third motor pose to the plan.
+
+The neural policy shares its weights between legs. The 48 inputs per leg
+include both legs’ current tracking errors and velocities, the reference now
+and five ticks ahead, the support estimate, phase, pelvis state and the
+previous correction. A conditional flow maps three latent coordinates to hip,
+knee and ankle corrections. The pilot uses a fixed nonlinear projection of
+width 96, a fitted readout and three Euler steps from zero for repeatable
+inference. It trains the readout on noisy interpolations between Gaussian
+noise and the planned action. Snail Scheme accumulates the regularized
+least-squares system and uses its tensor library for the feature–action product.
+
+The first training stage acts with the planner. Subsequent stages sometimes
+take the network’s action and ask the planner to label the state actually
+reached. Each fit uses all labels collected so far. Validation selects the
+checkpoint by falls, lost ticks, then worst world-space link error. In assisted
+mode the network proposes an action, the planner compares it to the warm
+start, then refines the better candidate. The standalone evaluation uses the
+checkpoint directly.
+
+Build the program, then run the study with Python and Pillow. All reference
+files and outputs stay in the local research dataset directory. A completed
+stage can be resumed with the same seed, inputs and compiled program.
+
+```sh
+./snail-scheme build --target node benches/iygtw/closed-loop-walk.scm
+bank=/mnt/Data/Datasets/iygtw/research-only/amass
+program=build/benches/iygtw/closed-loop-walk/main.mjs
+python3 -B benches/iygtw/motion-bank/amass-closed-loop.py \
+  "$bank/official-walk-v1" "$program" "$(command -v node)" "$bank/my-closed-loop-run" \
+  --seed 1941 --width 96 --stages 5 --test
+```
+
+The study verifies the training-row index and the hash of every packed stride.
+Training uses 45 ACCAD cycles. Six validation and five test cycles from
+TotalCapture have disjoint performers. Each evaluation uses two gait phases
+per cycle. After choosing a planning horizon on validation, the study records
+the held-out paths tick by tick. The one-, three- and eight-second scores
+come from prefixes of the same runs. The test directory contains all ten
+traces per controller, comparison sheets, fixed-camera animations, and the
+checkpoint and program hashes. The command below replays one reference from
+a checkpoint, with an optional physics preview. A bare checkpoint path runs
+the standalone flow. The model name `oracle` runs the planner alone.
+
+```sh
+node "$program" --preview 16 trace "assisted=$checkpoint" "$cycle" 0 240 > walk.tsv
+```
+
 ### Six-motor sagittal baseline
 
 The first experiment uses DeepMimic’s generic 15-joint skeleton. The pelvis pitches, rises and falls in the sagittal plane. Six torque-limited hip, knee and ankle motors track a 38-frame stride. It completed the three held-out courses, although its level-ground speed changed only from 0.87 to 0.92 m/s between commands of 0.8 and 1.2 m/s. Its original playback and the Willowbank cycling prototype have separate entries. [Humanoid skeleton](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/characters/humanoid3d.txt) · [Walking capture](https://github.com/xbpeng/DeepMimic/blob/1f915c52fcd4b95b5f5f15b759ae91bd81e9a801/data/motions/humanoid3d_walk.txt) · [License and credits](../play/iygtw/CREDITS.txt) · [Willowbank prototype](willowbank.md).
