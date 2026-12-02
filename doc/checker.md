@@ -6,7 +6,7 @@ stops where this begins. Everything here is proposed; section 14 lists
 what the owner has to decide.*
 
 The checker is an elaborator in the style of normalization by
-evaluation, as `unit`'s was. Four sentences carry it:
+evaluation, as [`unit`](https://github.com/tsnl/unit)'s was. Four sentences carry it:
 
 1. **Types are expressions.** The grammar already has it so: `Vec(u8)` is
    a call, `(A, i64)` is a tuple, `def Vec3f: Type = Vec3(f32)` is a
@@ -316,7 +316,7 @@ variable: a `for (E: Effect)` parameter, or a metavariable.
   `Exn` is handed a frame to return to (README, section 5), and nothing
   behind a `Ref` can be wrapped.
 
-These are the rules the Scheme prototype checks (PR #1048), restated
+These are the rules the Scheme prototype checks (tsnl/snail-scheme#1048), restated
 over values.
 
 ## 8. Handlers

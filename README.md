@@ -421,8 +421,9 @@ Which NaN a float operation gives is the engine's *(proposed)*.
 arguments do not decide. The compiler does not look at a float's bits
 where it runs a function in a type.
 
-Rows are checked as the Scheme prototype checks them (PR #1048,
-`doc/book/snail-scheme/effects.md`): each top-level definition states its
+Rows are checked as the Scheme prototype checks them
+([tsnl/snail-scheme#1048](https://github.com/tsnl/snail-scheme/pull/1048),
+its `doc/book/snail-scheme/effects.md`): each top-level definition states its
 row; a lambda's row is the least that its body needs; a function value
 fits wherever a row with at least its labels is expected; a row ends in at
 most one row variable, `E: Effect`.
@@ -740,8 +741,8 @@ Proposed: the details. None of it is built, and none of it is measured.*
   mistake in it is kept by the engine inside the program's memory, and
   no further.
 
-**What the Rust spike measured** (branch `spike/rust-backend`,
-`spikes/rust-backend/REPORT.md`, against sketch 5). Every handler of that
+**What the Rust spike measured** (`tsnl/snail-scheme`, branch
+`spike/rust-backend`, `spikes/rust-backend/REPORT.md`, against sketch 5). Every handler of that
 sketch ran as emitted Rust. The numbers are that lowering's, and are
 what this one has to beat.
 
@@ -1136,7 +1137,8 @@ what `|_| 0` does with an owner.
 5. The GPU, and the first application.
 
 **What comes over from `snail-scheme`:** its test programs' expected
-output as fixtures; the row rules of PR #1048; the Rust runtime crates
+output as fixtures; the row rules of tsnl/snail-scheme#1048; the Rust
+runtime crates
 and the wgpu host; the WGSL
 kernels and the tensor library's design; the hosts' JavaScript. Last
 Mile, Hearsay and IYGTW are not ported, and neither is the sockets stack.
