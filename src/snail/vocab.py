@@ -18,6 +18,7 @@ type PrimitiveType = Literal[
     "UInt16",
     "UInt32",
     "UInt64",
+    "USize",
     "Float32",
     "Float64",
     "Text",

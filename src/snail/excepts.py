@@ -43,6 +43,7 @@ type DiagnosticId = Literal[
     "invalid-entry",
     "invalid-escape",
     "invalid-syntax",
+    "literal-out-of-range",
     "missing-annotation",
     "missing-case",
     "missing-field",

@@ -535,11 +535,11 @@ class Program:
                 }
             case t.ArrayType(length=length):
                 return {
-                    "len": View(INT32, lambda ir: lir.Seq(ir, lir.Const(I32, length)))
+                    "len": View(USIZE, lambda ir: lir.Seq(ir, lir.Const(I32, length)))
                 }
             case t.SpanType():
                 span = self.layout_of(receiver)
-                return {"len": View(INT32, lambda ir: lir.Get(span, 2, ir, I32))}
+                return {"len": View(USIZE, lambda ir: lir.Get(span, 2, ir, I32))}
             case _:
                 return {}
 
@@ -916,8 +916,10 @@ class Body:
             case ast.BoolExpr(value=value):
                 return Typed(lir.Const(I32, int(value)), BOOL)
             case ast.IntExpr(value=value):
-                return Typed(lir.Const(I32, value), INT32)
+                return self.integer(value, expected, node.loc)
             case ast.FloatExpr(value=value):
+                if expected == FLOAT32:
+                    return Typed(lir.Const(lir.Scalar("f32"), value), FLOAT32)
                 return Typed(lir.Const(lir.Scalar("f64"), value), FLOAT64)
             case ast.StringExpr(value=value):
                 elements = tuple(lir.Const(I32, b) for b in value.encode("utf-8"))
@@ -973,6 +975,21 @@ class Body:
                 return self.call(owner, None, node, expected)
             case _:
                 raise NotImplementedError()
+
+    def integer(self, value: int, expected: t.Type | None, loc: Loc) -> Typed:
+        """An integer literal is of the integer type expected, or else Int32."""
+        type_ = (
+            expected
+            if isinstance(expected, t.PrimitiveType)
+            and expected.name in builtins.INTEGERS
+            else INT32
+        )
+        if not builtins.literal_fits(value, type_.name):
+            raise TypeCheckError(
+                loc, "literal-out-of-range", f"{value} is not a {t.describe(type_)}"
+            )
+        valtype = builtins.VALTYPES[type_.name]
+        return Typed(lir.Const(lir.Scalar(valtype), value), type_)
 
     def coerce(self, value: Typed, expected: t.Type, loc: Loc) -> lir.Expr:
         """Pass a value where a type is expected: equal, or an array as its span."""
@@ -1085,8 +1102,14 @@ class Body:
             if node.operator == "&&":
                 return Typed(lir.If(left, right, lir.Const(I32, 0)), BOOL)
             return Typed(lir.If(left, lir.Const(I32, 1), right), BOOL)
-        left = self.lower(node.left)
-        right = self.check(node.right, left.type)
+        if is_literal(node.left) and not is_literal(node.right):
+            # `0 == n`: a literal has no effects, so its type can come second.
+            right_ = self.lower(node.right)
+            left = Typed(self.check(node.left, right_.type), right_.type)
+            right = right_.ir
+        else:
+            left = self.lower(node.left)
+            right = self.check(node.right, left.type)
         found: tuple[str, vocab.PrimitiveType] | None
         match left.type:
             case t.PrimitiveType(name=name):
@@ -1486,7 +1509,7 @@ class Body:
                 self.coerce(Typed(lir.Nothing(), UNIT), subject.type, pattern.loc)
                 return None, ()
             case ast.LiteralPattern(value=value):
-                literal = self.lower(value)
+                literal = self.lower(value, subject.type)
                 self.coerce(literal, subject.type, pattern.loc)
                 found = (
                     builtins.binary("==", subject.type.name)
@@ -1637,7 +1660,7 @@ class Body:
     def index(self, node: ast.IndexExpr) -> Typed:
         """An array's element, or a span's, checked against the span's count."""
         receiver = self.lower(node.receiver)
-        index = self.check(node.index, INT32)
+        index = self.check(node.index, USIZE)
         if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
                 node.loc, "not-an-array", f"{t.describe(receiver.type)} is not an array"
@@ -1829,6 +1852,10 @@ def run_then(effects: tuple[lir.Expr, ...], value: lir.Expr) -> lir.Expr:
     return reduce(lambda acc, e: lir.Seq(e, acc), reversed(effects), value)
 
 
+def is_literal(node: ast.Expr) -> bool:
+    return isinstance(node, ast.IntExpr | ast.FloatExpr)
+
+
 def irrefutable(pattern: ast.Pattern) -> bool:
     return isinstance(pattern, ast.WildcardPattern | ast.BindPattern) or (
         isinstance(pattern, ast.LiteralPattern)
@@ -1990,6 +2017,8 @@ ANYWHERE = Loc(
 I32 = lir.Scalar("i32")
 BOOL = t.PrimitiveType("Bool")
 INT32 = t.PrimitiveType("Int32")
+USIZE = t.PrimitiveType("USize")
+FLOAT32 = t.PrimitiveType("Float32")
 FLOAT64 = t.PrimitiveType("Float64")
 TEXT = t.PrimitiveType("Text")
 UNIT = t.PrimitiveType("Unit")

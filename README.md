@@ -65,7 +65,10 @@ array of none of them, is erased: it is never stored, passed or returned, though
 the code that computes it still runs. A function returning `Unit` returns
 nothing.
 
-Integer literals are `Int32` and float literals `Float64`; a primitive type
+Targets are 32-bit, and `USize` is their size: array indices and lengths are
+`USize`. An integer literal takes the integer type its context expects, and is
+otherwise `Int32`; a float literal is `Float32` if expected, else `Float64`. A
+primitive type
 applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
 a call in tail position does not grow the stack.
 

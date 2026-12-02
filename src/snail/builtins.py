@@ -18,6 +18,7 @@ __all__ = [
     "VALTYPES",
     "binary",
     "conversion",
+    "literal_fits",
     "reference_equality",
     "unary",
     "views",
@@ -39,6 +40,8 @@ VALTYPES: Mapping[vocab.PrimitiveType, lir.ValType] = {
     "UInt16": "i32",
     "UInt32": "i32",
     "UInt64": "i64",
+    # Targets are 32-bit: USize sizes memory and counts and indexes arrays.
+    "USize": "i32",
     "Float32": "f32",
     "Float64": "f64",
     "Bool": "i32",
@@ -142,7 +145,13 @@ def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str 
 
 
 SIGNED: tuple[vocab.PrimitiveType, ...] = ("Int8", "Int16", "Int32", "Int64")
-UNSIGNED: tuple[vocab.PrimitiveType, ...] = ("UInt8", "UInt16", "UInt32", "UInt64")
+UNSIGNED: tuple[vocab.PrimitiveType, ...] = (
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "USize",
+)
 INTEGERS = SIGNED + UNSIGNED
 FLOATS: tuple[vocab.PrimitiveType, ...] = ("Float32", "Float64")
 NUMBERS = INTEGERS + FLOATS
@@ -164,6 +173,24 @@ OPCODES: Mapping[vocab.BinaryOperator, str] = {
     "^": "xor",
     "<<": "shl",
 }
+
+
+def literal_fits(value: int, name: vocab.PrimitiveType) -> bool:
+    """Whether an integer literal is a value of the type.
+
+    A literal in an expression is never negative: `-1` negates `1`. A pattern's
+    literal carries its sign.
+    """
+    widths: Mapping[vocab.PrimitiveType, int] = {
+        "Int8": 8,
+        "UInt8": 8,
+        "Int16": 16,
+        "UInt16": 16,
+    }
+    bits = widths.get(name, 64 if VALTYPES[name] == "i64" else 32)
+    if name in UNSIGNED:
+        return 0 <= value < 1 << bits
+    return -(1 << (bits - 1)) <= value < 1 << (bits - 1)
 
 
 def wrap(name: vocab.PrimitiveType, instruction: str) -> str:

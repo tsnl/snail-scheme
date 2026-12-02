@@ -114,6 +114,14 @@ class BackendTests(unittest.TestCase):
                 "invalid-conversion",
             ),
             (
+                "struct Main = impl Main = def main() = let x: UInt8 = 256 in ()",
+                "literal-out-of-range",
+            ),
+            (
+                "struct Main = impl Main = def main() = let x: []Int32 = [1] in let y = x[Int32(0)] in ()",
+                "type-mismatch",
+            ),
+            (
                 "struct Main = impl Main = def main() = []",
                 "missing-annotation",
             ),
@@ -291,6 +299,18 @@ class BackendTests(unittest.TestCase):
                 "8",
             ),
             ("struct Main = impl Main = def main() -> Int32 = Int32(UInt8(300))", "44"),
+            (
+                "struct Main = impl Main = def main() -> Int32 = let x: USize = 3 in Int32(x * 2 - 1)",
+                "5",
+            ),
+            (
+                "struct Main = impl Main = def main() -> Int32 = let b: UInt8 = 200 in Int32(b + 100)",
+                "44",
+            ),
+            (
+                "struct Main = impl Main = def main() -> Int32 = if 2 == USize(2) then 1 else 0",
+                "1",
+            ),
             ("struct Main = impl Main = def main() -> Int32 = Int32(Int8(200))", "-56"),
             (
                 "struct Main = impl Main = def main() -> Int32 = Int32(Float64(7) / 2.0)",
@@ -328,7 +348,7 @@ class BackendTests(unittest.TestCase):
             struct Main =
             impl Main =
                 def id<T>(x: T) -> T = x
-                def count(xs: []Unit) -> Int32 = xs.len()
+                def count(xs: []Unit) -> Int32 = Int32(xs.len())
                 def payload(m: Maybe<Unit>) -> Int32 =
                     match m with
                     | Maybe.Some(()) -> 7
@@ -339,7 +359,7 @@ class BackendTests(unittest.TestCase):
                     let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
                     let units: [3]Unit = [(), (), ()] in
                     let none: [0]Int32 = [] in
-                    m.sum() * 1000 + Main.count(units) * 100 + Main.payload(Maybe.Some(())) * 10 + none.len()
+                    m.sum() * 1000 + Main.count(units) * 100 + Main.payload(Maybe.Some(())) * 10 + Int32(none.len())
             """)
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
@@ -384,11 +404,11 @@ class BackendTests(unittest.TestCase):
         cases = (
             ("struct Main = impl Main = def main() -> Int32 = [4, 8][1]", "8"),
             (
-                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: []Int32 = [4, 8, 15] in a[2] + a.len()",
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: []Int32 = [4, 8, 15] in a[2] + Int32(a.len())",
                 "18",
             ),
             (
-                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = [4, 8].len()",
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32([4, 8].len())",
                 "2",
             ),
             (
@@ -396,11 +416,11 @@ class BackendTests(unittest.TestCase):
                 "7",
             ),
             (
-                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in a.len()",
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in Int32(a.len())",
                 "0",
             ),
             (
-                'struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = "héllo".utf8().len()',
+                'struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32("héllo".utf8().len())',
                 "6",
             ),
             (
