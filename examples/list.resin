@@ -43,7 +43,7 @@ def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
     let cube = |x| x * x * x in
-    let squares = map(&square, xs:clone()) in
+    let squares = map(&square, clone(&xs)) in
     let cubes = map(&cube, xs) in
     let sums = (sum(&squares), sum(&cubes)) in
     drop(squares);

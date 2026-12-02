@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(feedback, "");
         let expected = "(+ (call sum (& (field b items))) (call f (& (call at xs 0))))";
         assert!(tree.contains(expected), "{tree}");
-        let (tree, _) = parsed("def y: u32 = *at(&counts, bin) * 2");
+        let (tree, _) = parsed("def y: u32 = at(&counts, bin).* * 2");
         assert!(
             tree.contains("(* (deref (call at (& counts) bin)) 2)"),
             "{tree}"
@@ -1410,6 +1410,11 @@ mod tests {
 
     #[test]
     fn a_method_call_is_a_call_with_the_receiver_first() {
+        let (tree, feedback) = parsed("def y: u64 = &b.items:length() + &r.*:clone():size()");
+        assert_eq!(feedback, "");
+        let expected =
+            "(+ (call length (& (field b items))) (call size (call clone (& (deref r)))))";
+        assert!(tree.contains(expected), "{tree}");
         let (tree, feedback) = parsed("def x: u64 = xs:append(more):length()");
         assert_eq!(feedback, "");
         let expected = "(module (def x (type u64) (call length (call append xs more))))\n";

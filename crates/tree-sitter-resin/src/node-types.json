@@ -652,6 +652,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -732,6 +736,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -807,6 +815,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -891,6 +903,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -1186,6 +1202,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -1475,6 +1495,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -2052,6 +2076,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -2327,6 +2355,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -3434,6 +3466,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -3509,6 +3545,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -3749,6 +3789,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -5246,6 +5290,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -5271,6 +5319,10 @@
           },
           {
             "type": "path_expression",
+            "named": true
+          },
+          {
+            "type": "reference_expression",
             "named": true
           },
           {
@@ -5642,6 +5694,10 @@
             "named": true
           },
           {
+            "type": "dereference_expression",
+            "named": true
+          },
+          {
             "type": "field_expression",
             "named": true
           },
@@ -5719,6 +5775,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -6333,6 +6393,10 @@
           },
           {
             "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dereference_expression",
             "named": true
           },
           {
@@ -7118,6 +7182,10 @@
   },
   {
     "type": ".",
+    "named": false
+  },
+  {
+    "type": ".*",
     "named": false
   },
   {

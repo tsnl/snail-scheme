@@ -105,7 +105,7 @@ exactly once, and the program writes the drop; `Box` owns; a `Ref` is
 counted, and consuming an object while a `Ref` to it exists stops the
 program, so a `Ref` is never stale; one is made by `&x`, and is
 `Copy`, though a copy of one adds to a count where other copies move
-bits; `x:clone()` is the explicit copy of what is not `Copy`; a
+bits; `clone(&x)` is the explicit copy of what is not `Copy`; a
 reference to a `Box(U)` is a `Ref(U)`; a `Ref` cannot be compared,
 ordered, hashed or printed, and may point at a part of an object; only
 `&` and a path read a place where it lies, and every function takes what
@@ -150,10 +150,11 @@ Proposed: the rest.*
   arm the parts it binds, and `v` is finished. Each part that is an owner
   is used once in its turn, and `_` lets one go. `unbox(b)` gives what
   the box held and frees the box.
-- **`x:clone()`** makes a second one of what is not `Copy`: as deep as
-  `x` owns. It reads `x` and does not take it. Nothing else duplicates a
-  heap object. A continuation has no clone, and neither has a lambda
-  that holds one: a second would run the rest of the body twice.
+- **`clone(&x)`** makes a second one of what is not `Copy`: as deep as
+  `x` owns. It is an ordinary function over a `Ref`, so it does not take
+  `x`. Nothing else duplicates a heap object. A continuation has no
+  clone, and neither has a lambda that holds one: a second would run the
+  rest of the body twice.
 - **Letting go can be more than a free** *(the owner's remark; not
   designed)*. A drop is written, so a type's release can be a function
   with a row of its own, such as `close(file) IO`, and the compiler holds
@@ -190,9 +191,13 @@ Proposed: the rest.*
   consumed, and a `Ref` to one field its whole struct. What there is not
   is a bare pointer into an object: nothing points at a part without
   carrying the count beside it.
-- **`*r` is what a `Ref` points at** *(proposed)*. As a value it is a
-  copy, so what is pointed at has to be `Copy`: `*at(&counts, bin)`. A
-  path through a `Ref` needs no `*`: `r.position.x`.
+- **`r.*` is what a `Ref` points at** *(decided)*. As a value it is a
+  copy, so what is pointed at has to be `Copy`: `at(&counts, bin).*`. A
+  path through a `Ref` needs no `.*`: `r.position.x`.
+- **Nothing is taken through a `Ref`** *(decided)*. `r.*` where what is
+  pointed at is an owner does not compile, whatever the count is: its
+  owner still holds it, and other `Ref`s may be looking. A second one is
+  made by `clone(r)`. The first is had by being handed its owner.
 - **A function that only reads takes a `Ref`**, or a `Span` for a run.
   `sum(&xs)` leaves `xs` with its owner.
 - **A reference to a `Box(U)` is a `Ref(U)`.** It points at what the box
@@ -575,9 +580,12 @@ of anything. A branch of an `if` is one expression *(proposed)*, so a
 sequence there is in parentheses. Otherwise `if c then a else b; d` would
 run `d` on one branch only.
 
-**`xs:append(more)` is `append(xs, more)`** *(decided)*. It is a second
-way to write a call and nothing more: there are no methods. The colon
-touches the name, which is how it is told from the colon of `x: T`.
+**`xs:append(more)` is `append(xs, more)`** *(decided)*. `:` is a second
+way to write a call, with what stands before it as the first argument,
+and nothing more: there are no methods. The colon touches the name, which
+is how it is told from the colon of `x: T`. A `&` is read before it
+*(proposed)*, so `&xs:length()` is `length(&xs)` and `&x:clone()` is
+`clone(&x)`, while `&b.items:length()` still refers to the field.
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements
@@ -681,14 +689,13 @@ written last that is handed a `Ref` to one is refused.
 Whatever a section's head does not list as decided is this sketch's own.
 The parts most worth a second look:
 
-1. **`x:clone()` in place of sketch 12's `copy`** (section 2): the one
+1. **`clone` in place of sketch 12's `copy`** (section 2): the one
    explicit duplicate, of what is not `Copy`.
 2. **What linear ownership asks beyond its rule** (section 2): a value
    nobody holds is refused; an update never lets go of an owner; a local
    that is `Copy` and referred to ends with its frame, with nothing
    written; a release that performs an effect is not designed.
-3. **`*r`**, which reads what a `Ref` points at;
-   **`Ref(Box(U))` is the type `Ref(U)`**; a `Ref` is made only of a
+3. **`Ref(Box(U))` is the type `Ref(U)`**; a `Ref` is made only of a
    place or another `Ref`; and the two plain mistakes are refused when
    compiling: an owner dropped under a `Ref` still to be used, and a
    result built from a `Ref` to a local (section 2).

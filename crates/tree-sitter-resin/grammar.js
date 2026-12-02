@@ -26,7 +26,9 @@ const PREC = {
   add: 5,
   multiply: 6,
   negate: 7,
-  postfix: 8,
+  method: 8,
+  reference: 9,
+  postfix: 10,
 };
 
 /** `rule, rule, rule` with an optional comma after the last. */
@@ -245,7 +247,6 @@ module.exports = grammar({
       $.binary_expression,
       $.unary_expression,
       $.reference_expression,
-      $.dereference_expression,
       $._postfix,
     ),
 
@@ -352,19 +353,15 @@ module.exports = grammar({
 
     // `&x` is a reference to the place `x`: a name, a field or an element
     // of one. It is no function: it does not take what it is given. It
-    // binds looser than what follows a name, so `&b.position` refers to the
-    // field.
-    reference_expression: $ => prec(PREC.negate, seq(
+    // binds looser than a field or a call, so `&b.position` refers to the
+    // field, and tighter than `:`, so `&xs:length()` is `length(&xs)`.
+    reference_expression: $ => prec(PREC.reference, seq(
       '&', field('place', $._postfix),
-    )),
-
-    // `*r` is what the reference `r` points at.
-    dereference_expression: $ => prec(PREC.negate, seq(
-      '*', field('reference', $._postfix),
     )),
 
     _postfix: $ => choice(
       $.call_expression,
+      $.dereference_expression,
       $.method_call_expression,
       $.field_expression,
       $.path_expression,
@@ -378,14 +375,21 @@ module.exports = grammar({
       '(', commas(field('argument', $._expression)), ')',
     )),
 
-    // `xs:append(more)` is `append(xs, more)`. The colon touches the name,
-    // which is how it is told from the colon of `x: T`. So where an
-    // expression is followed by a colon that means "has type" or
-    // "implements", a space follows that colon: `impl A: Show`.
-    method_call_expression: $ => prec(PREC.postfix, seq(
-      field('receiver', $._postfix),
+    // `xs:append(more)` is `append(xs, more)`: another way to write a call,
+    // with what comes before the colon as the first argument. The colon
+    // touches the name, which is how it is told from the colon of `x: T`.
+    // So where an expression is followed by a colon that means "has type"
+    // or "implements", a space follows that colon: `impl A: Show`.
+    method_call_expression: $ => prec(PREC.method, seq(
+      field('receiver', choice($._postfix, $.reference_expression)),
       field('method', $.method_name),
       '(', commas(field('argument', $._expression)), ')',
+    )),
+
+    // `r.*` is what the reference `r` points at. It follows what it
+    // applies to, as a field does, so `at(&xs, i).*` reads left to right.
+    dereference_expression: $ => prec(PREC.postfix, seq(
+      field('reference', $._postfix), '.*',
     )),
 
     field_expression: $ => prec(PREC.postfix, seq(

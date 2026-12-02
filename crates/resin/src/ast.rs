@@ -318,7 +318,7 @@ pub enum ExprKind {
     },
     /// `&x`: a reference to the place `x`, which it does not take.
     Reference(Box<Expr>),
-    /// `*r`: what the reference `r` points at.
+    /// `r.*`: what the reference `r` points at.
     Dereference(Box<Expr>),
     /// `let pattern: type = value in body`
     Let {

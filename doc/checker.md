@@ -257,7 +257,7 @@ trait's member.
 
 ## 6. Places
 
-A function takes what it is handed. Four forms do not take their
+A function takes what it is handed. Three forms do not take their
 operand, and the elaborator has one extra judgment for it:
 
 ```
@@ -267,15 +267,15 @@ place(expression) -> (place term, type)
 - **`&e`** makes a `Ref` to the place `e`.
 - **A path**, `e.x`, reads a field of the place `e`. If `e` is a `Ref`,
   it reads through it.
-- **`*e`** is the place the `Ref` `e` points at.
-- **`e:clone()`** reads the place `e` to make a second one.
+- **`e.*`** is the place the `Ref` `e` points at.
 
 A place is a local, a field of a place, what a place that is a `Box`
-holds, or `*e`. A path or a `*` that ends in a `Copy` part is a read
-that copies; one that ends in an owner is allowed only under `&`, a
-longer path or `clone`. Anything else in a value position takes the
-value. `at`, `length` and `whole` are ordinary functions over a `Ref`
-and need nothing here.
+holds, or `e.*`. A path or a `.*` that ends in a `Copy` part is a read
+that copies. One that ends in an owner is allowed only under `&` or a
+longer path: through a `Ref` it is an error to take it, and that is
+decided by the type alone, never by a count. Anything else in a value
+position takes the value. `at`, `length`, `whole` and `clone` are
+ordinary functions over a `Ref` and need nothing here.
 
 `&e` is the one form that makes a reference, and `Ref` is only a type.
 In a lambda, a name used only under `&` is captured as a `Ref` and any
@@ -497,7 +497,7 @@ the arguments.
 In `squares_and_cubes`, `let square = |x| x * x` gives `square` the type
 of that lambda, `L1`, with parameter type `?T`, result `?T` and row
 `?e`; `*` leaves the constraint that `?T` be a number type.
-`map(&square, xs:clone())` solves `?F = L1` from `Ref(?F)`, and
+`map(&square, clone(&xs))` solves `?F = L1` from `Ref(?F)`, and
 `List(?A)` against `List(i64)` gives `?A = i64`. Then the constraint
 `L1: Fn(i64) ?E -> ?B` is met by the lambda's own instance: so
 `?T = ?B = i64`, a number type, and `?e`, into which nothing flowed, is
@@ -566,9 +566,9 @@ function.
 8. **`for` only on definitions and `impl`s.** A generic function used as
    a value is one copy of it, chosen there. `unit` let the `∀` travel
    with the value.
-9. **`x:clone()` is the one function-shaped form left that does not
-   take its operand** (section 6). `clone(&x)` would make it an ordinary
-   function over a `Ref`, as `at`, `length` and `whole` now are.
+9. **Where a `&` stands against a `:`** (README, section 6): `&x:f()`
+   is `f(&x)`. It is a matter for the grammar alone; the elaborator sees
+   the call.
 10. **Indices and levels**, where `unit` gave every binder a number of
     its own.
 

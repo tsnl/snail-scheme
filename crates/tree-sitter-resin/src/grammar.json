@@ -1370,10 +1370,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "dereference_expression"
-        },
-        {
-          "type": "SYMBOL",
           "name": "_postfix"
         }
       ]
@@ -2250,7 +2246,7 @@
     },
     "reference_expression": {
       "type": "PREC",
-      "value": 7,
+      "value": 9,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2269,33 +2265,16 @@
         ]
       }
     },
-    "dereference_expression": {
-      "type": "PREC",
-      "value": 7,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "*"
-          },
-          {
-            "type": "FIELD",
-            "name": "reference",
-            "content": {
-              "type": "SYMBOL",
-              "name": "_postfix"
-            }
-          }
-        ]
-      }
-    },
     "_postfix": {
       "type": "CHOICE",
       "members": [
         {
           "type": "SYMBOL",
           "name": "call_expression"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "dereference_expression"
         },
         {
           "type": "SYMBOL",
@@ -2325,7 +2304,7 @@
     },
     "call_expression": {
       "type": "PREC",
-      "value": 8,
+      "value": 10,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2411,8 +2390,17 @@
             "type": "FIELD",
             "name": "receiver",
             "content": {
-              "type": "SYMBOL",
-              "name": "_postfix"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_postfix"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "reference_expression"
+                }
+              ]
             }
           },
           {
@@ -2487,9 +2475,30 @@
         ]
       }
     },
+    "dereference_expression": {
+      "type": "PREC",
+      "value": 10,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "reference",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_postfix"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": ".*"
+          }
+        ]
+      }
+    },
     "field_expression": {
       "type": "PREC",
-      "value": 8,
+      "value": 10,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2518,7 +2527,7 @@
     },
     "path_expression": {
       "type": "PREC",
-      "value": 8,
+      "value": 10,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2547,7 +2556,7 @@
     },
     "try_expression": {
       "type": "PREC",
-      "value": 8,
+      "value": 10,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2568,7 +2577,7 @@
     },
     "construct_expression": {
       "type": "PREC",
-      "value": 8,
+      "value": 10,
       "content": {
         "type": "SEQ",
         "members": [

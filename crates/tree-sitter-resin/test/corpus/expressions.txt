@@ -67,6 +67,8 @@ A method call, chained, beside the colons that mean has type and implements
 
 def x: u64 = xs:append(more).items:length()
 
+def y: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()
+
 impl Vec3(u8): Show(u8) =
     fun show(value: Self) -> String = value.x:to_string()
 
@@ -84,6 +86,31 @@ impl Vec3(u8): Show(u8) =
           argument: (identifier))
         field: (identifier))
       method: (method_name)))
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (binary_expression
+      left: (binary_expression
+        left: (method_call_expression
+          receiver: (reference_expression
+            place: (identifier))
+          method: (method_name))
+        right: (dereference_expression
+          reference: (method_call_expression
+            receiver: (reference_expression
+              place: (field_expression
+                value: (identifier)
+                field: (identifier)))
+            method: (method_name)
+            argument: (integer))))
+      right: (unary_expression
+        operand: (method_call_expression
+          receiver: (method_call_expression
+            receiver: (reference_expression
+              place: (dereference_expression
+                reference: (identifier)))
+            method: (method_name))
+          method: (method_name)))))
   (impl_declaration
     type: (call_expression
       function: (identifier)
@@ -110,7 +137,7 @@ A reference to a place, and what a reference points at
 
 def x: i64 = sum(&xs) + f(&b.position, &at(&xs, 0).cells) + -g(&y)
 
-def h() -> Fn(i64) -> i64 = |i| *at(&table, i) * 2 + *r.count
+def h() -> Fn(i64) -> i64 = |i| at(&table, i).* * 2 + r.count.*
 
 --------------------------------------------------------------------------------
 
