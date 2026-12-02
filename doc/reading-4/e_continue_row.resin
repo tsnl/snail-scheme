@@ -1,0 +1,26 @@
+export { Yield, Step, start, pull }
+
+effect Yield(T: Type) =
+    fun yield(item: T) -> ()
+
+enum Step(T: Type) =
+| Done
+| Next(T, FnOnce() -> Step(T))
+
+# The body performs IO; the clause hands `continue` back in a lambda whose
+# row is continue's, which checker.md writes with no row.
+for (T: Type)
+def start(produce: FnOnce() Yield(T) + IO -> ()) IO -> Step(T) =
+    handle produce() with
+        fun drop(done: ()) -> Step(T) = Step.Done
+        fun yield(item: T) Continue -> Step(T) =
+            Step.Next(item, || continue(()))
+
+# No row: pure. Pulling the second item runs the producer, which writes.
+def pull(first: Step(i64)) -> i64 =
+    match first with
+    | Step.Done -> 0
+    | Step.Next(x, rest) ->
+        match rest() with
+        | Step.Done -> x
+        | Step.Next(y, more) -> (drop(more); x + y)

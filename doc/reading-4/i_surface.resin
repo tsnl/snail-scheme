@@ -1,0 +1,20 @@
+export { a, b, c, d, e, g, h }
+
+def a(counts: Vec(u32), bin: u64) -> u32 = &counts:at(bin).*
+
+def b(x: i64) -> i64 = -x:abs()
+
+def c() -> Fn(i64) -> i64 = |_| 0
+
+def d() -> i64 =
+    fun f() -> i64 = handle g() with
+        fun op() -> i64 = 1
+    fun h() -> i64 = 2
+    in
+    f() + h()
+
+def e(r: Ref(Pair)) -> i64 = &r.left:length()
+
+def g(p: Pair) -> i64 = p.left:length()
+
+def h(x: i64) -> i64 = if x > 0 then x else -x; x

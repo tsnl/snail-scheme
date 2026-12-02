@@ -907,9 +907,9 @@ written last that is handed a `Ref` to one is refused.
   by an indirect call. Not measured.
 - **The 64-bit memory in every engine.** An engine checks each access to
   it, which the 32-bit memory spares, and Safari does not have it yet.
-- **A design that has moved since it was last attacked.** Three
-  adversarial readings each found holes, in sketches 4, 6 and 12. Counts,
-  `clone` and a handler's state as it now is are newer than the last.
+- **A design that every reading has found holes in.** Four adversarial
+  readings, of sketches 4, 6, 12 and 19, and the fourth found twenty,
+  none repaired yet (below).
 
 ## Proposed, not yet decided
 
@@ -967,12 +967,75 @@ owner replaced stamps with counts.*
 | 11. An arena's `Handle` is plain data. | Treated as a `Ref` is, but that two can be compared (decided). |
 | 12. Rules too loose to build from. | `Ref(Box(U))` is `Ref(U)`; an unnamed owner that is referred to is kept as a local is; a mark and a row are written `Return + IO`; a literal is a `Str`; `bytes_of` wants a stride of one. `append(xs, whole(xs))` does not compile, and with the span named first it stops. |
 
+## What the fourth reading found
+
+*An independent adversarial reading of sketch 19. Its reader had the
+parser and nothing else: every program parses, and none was run. The
+programs are in [doc/reading-4](doc/reading-4/). Each finding was checked
+against the text above, and all twenty stand. **None is repaired above
+yet.** The second column is what this sketch would do, for the owner to
+decide. For finding 18 the reader's own repair was unsound, and another
+is given.*
+
+**Rules that are decided, and break as written.**
+
+| Finding | What this sketch would do |
+| --- | --- |
+| 1. A clause runs once for each operation, and in the middle of the body, yet may take an owner from around its `handle`. An inner clause calls the outer `continue` twice; a clause drops a `Vec` at every operation; a `Return` clause drops what the body was handed (`d_clause_twice`). | A clause takes nothing from around its `handle`: it copies what is `Copy` and refers to anything else, by a path or `&`. In a `handle` that captures, a clause captures a `Ref` where a lambda would capture the value. An owner a handler needs is its state. A clause mentions no owner that the body takes. |
+| 2. A `Ref` held in a local that is itself referred to is let go at its last direct use, while a `Ref` to the local still reaches it (`j_misc`, `through`). | A `Ref` in a local that is referred to is let go when that local ends. |
+| 3. In `{ c with seen = &c.x, x = 5 }` the `Ref` is made after the count is looked at, and sees the store. The order of the stores is not said (`g_update_ref`). | Every initializer is evaluated, in the order written, before any store. One that refers to the value being updated is refused. |
+| 4. The checker sketch makes `state` and `state_ref` values of type `Fn`, so a lambda calls `state()` twice and `state_ref` leaves the `handle` (`b_state_fn`). | They are not values. Each is only called, and only in its clause's own body. |
+| 5. `continue(answer, next)` with the state not taken loses the old state, and `state()` after `continue` has returned takes a place that is gone (`c_state_after`). | On every path to `continue`, called or handed on, `state()` was called once. After it there is neither `state()` nor `state_ref()`. |
+| 6. `continue` has no row, though calling it runs the rest of the body. A pulled coroutine whose producer performs `IO` is called from a function with the empty row (`e_continue_row`). | `continue` is an `FnOnce(A) R -> H`, where `R` is what the body performs besides the effect handled. A clause that calls it has `R` in its row, so the clause of `counted` is `Continue(i64) + E`. |
+| 7. A `Ref` handed to a function uncounted comes back as its result and outlives the caller's own (`a_uncounted`). | The optimisation holds only where the compiler sees that the callee neither keeps nor returns the `Ref`. |
+| 10. Local `fun`s used as values that call each other need each other's captures, and one that refers to itself is a `Ref` to what does not exist yet (`f_local_funs`). | A local `fun` used as a value captures what its whole group mentions. Inside its own group a local `fun` is only called. |
+| 12. Section 2 has "the program stopping" free what frames own. A stop is a trap, and nothing runs after one (`l_extra`, `stops`). | A stop ends the program. Nothing is freed and no `dispose` runs. |
+| 15. Whether a `Return` clause runs before or after the body's frames are let go is not said, and its arguments may refer into them (`j_misc`, `search`). | The frames are let go when the clause returns. |
+| 18. `f(x)` written last through `f: Ref(Fn ...)`. The `Ref` "exists for as long as the call does", and a tail call leaves nothing to do after it (`l_extra`, `apply`). | The `Ref` goes with the call: the closure's code holds it, and lets it go when it ends. The reader would let it go before the call. Then a closure suspended in a kept `continue` can be dropped and later resumed (`m_tail_ref`). |
+
+**What this sketch proposed for `dispose`, and frees nobody wrote.**
+
+| Finding | What this sketch would do |
+| --- | --- |
+| 8. A `dispose` with a row performs it where nothing shows: `drop(x)` at a type parameter, the drop of a closure that captured the value, a frame abandoned by `?` (`h_dispose`). | `dispose` has the empty row, until a drop that performs is designed. A release that performs an effect is a function that takes the value, as `close(file) IO` is. |
+| 9. A type with a `dispose` is cloned part by part, updated with `with` and taken apart, each of which releases twice or never. A `dispose` that raises is abandoned while it runs (`h_dispose`). | Such a type has no `clone` unless it writes one, and is built, updated and taken apart only in the module that declares it. That needs fields a module can keep to itself, which this sketch does not have. |
+| 11. An `Fn` called as an `FnOnce` is freed by nobody who wrote it. So is what a `handle` with a kept `continue` captured, when its body ends (`h_dispose`, `once`; `l_extra`, `kept`). | An `Fn` called as an `FnOnce` is dropped when that call returns, and section 2 lists it. By finding 1 a clause captures no owner, so a `handle` has none to free. |
+
+**Left open by the checker sketch, or between it and this one.**
+
+| Finding | What this sketch would do |
+| --- | --- |
+| 13. A top-level value whose type is an owner: `def table: Vec(u32)` is handed over by every definition that uses it (`j_misc`). | Such a value is made once and never freed. Its name is a place: it is read by a path or referred to, and taking it is refused. |
+| 14. Through a `Ref`, a path that ends in an owner gives a `Ref` in section 2, and is refused in the checker sketch. The `dispose` example relies on the first. | The checker's rule: such a path is a place, referred to with `&`, as it is through an owner. The example becomes `&log.held:whole()`. A `match` through a `Ref` still binds a `Ref`. |
+| 16. `Ref(?T)` against `Ref(X)` is never solved, and `clone(&b)` of a box fits both `T = i64` and `T = Box(i64)`. | `Ref(?T)` against `Ref(X)` solves `?T` to `X`, so `clone(&b)` is what the box holds. |
+| 17. The second plain mistake, as worded, takes `let r = &b in (b, r)` of a `Box` for a `Ref` to a local, and cannot be decided for a `T` (`j_misc`, `pair`). | It is for a local whose type is known and is not a boxed object. Otherwise the count decides. |
+
+**Purity at the edges.**
+
+| Finding | What this sketch would do |
+| --- | --- |
+| 19. Which NaN an operation gives is the engine's, and `bytes_of` shows its bits. A function run in a type runs on another machine (`k_nan_arena`). | Section 3 says so, as the one thing the arguments do not decide. The compiler refuses to look at a float's bits where it runs a function in a type. |
+| 20. A cloned arena keeps its id, so a handle of one passes the other's check. An id that differs between two calls of `new_arena()` is not pure (`k_nan_arena`). | A handle is an index and a generation, with no id. It is checked against the arena it is used with: exact for memory, and silent on which arena it came from. |
+
+**What the reader tried and could not break:** counts through a tree of
+owners, and an `Arc`'s; a cycle of `Arc`s by a closure, `continue`, a
+handler's state or an arena; the order in which abandoned frames are let
+go; the two kinds of function, once `continue` has its row, with a
+coroutine resumed elsewhere, nested handlers and a `handle` inside a
+function that can be suspended; `Copy` or `Drop` for every type; a tail
+call past a referred-to local; and the reading of `&counts:at(bin).*`,
+`-x:abs()` and `if c then a else b; d`.
+
+**What it suspects and could not show:** a task that waits on a queue
+only its own frames can fill; which types may write an `impl Drop`; an
+`extern` generic in its row; padding in a value the runtime wrote; and
+what `|_| 0` does with an owner.
+
 ## The order of work
 
-1. This sketch. The third adversarial reading was of sketch 12, and
-   what became of its findings is above. Counts, a handler's state as
-   it now is and all of section 5 have not been read that way. A fourth
-   reading, of sketch 18, was started and stopped before it reported.
+1. This sketch. The fourth adversarial reading was of sketch 19, and
+   what it found is above, waiting for the owner. Section 5 was read as
+   a design: nothing of it is built.
 2. The tree-sitter grammar, with a corpus. Done, by hand:
    `crates/tree-sitter-resin/grammar.js`.
 3. The compiler in Rust, emitting WebAssembly. Its front end is

@@ -1,0 +1,11 @@
+export { Cell, wrap, made }
+
+struct Cell { x: i64, seen: Ref(i64), items: Vec(u8) }
+
+def wrap(c: Cell) -> Box(Cell) = box(c)
+
+# The count of `c` is looked at before the initializers run; `&c.x` is
+# made after, and the store of `x = 5` follows.
+def made(c: Cell) -> Box(Cell) =
+    let d = { c with seen = &c.x, x = 5 } in
+    wrap(d)

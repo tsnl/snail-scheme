@@ -1,0 +1,29 @@
+export { bad }
+import {
+    resin.core.vec { Vec, length }
+}
+
+effect Ping =
+    fun ping() -> ()
+
+enum Paused =
+| Done(u64)
+| More(FnOnce() -> Paused)
+
+def apply(f: Ref(Fn() Ping -> u64)) Ping -> u64 = f()
+
+# The auditor's program for finding 18. `apply` calls `f` through a Ref,
+# and the call is written last. If the Ref is let go before the call, the
+# closure's count is zero while its body is suspended in the `continue`
+# that `bad` keeps. `drop(f)` then frees it, and calling `More` later goes
+# on in a closure that is gone. With the Ref held by the closure's code
+# until it ends, `drop(f)` stops the program instead.
+def bad(items: Vec(u8)) -> Paused =
+    let f = || (ping(); &items:length()) in
+    let paused =
+        handle Paused.Done(apply(&f)) with
+            fun ping() Continue -> Paused = Paused.More(|| continue(()))
+    in
+    drop(f);
+    drop(items);
+    paused

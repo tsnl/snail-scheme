@@ -1,0 +1,44 @@
+export { keep_twice, through, table, a, b, Found, search, g, pair, Log, first }
+
+def keep_twice(x: Ref(Ref(i64))) -> Ref(Ref(i64)) = x
+
+# `r` is a Ref, so it is let go after its last use, `&r`; it is also a
+# Copy local that is referred to, which ends with its frame.
+def through(b: Box(i64)) -> i64 =
+    let r = &b in
+    let rr = keep_twice(&r) in
+    drop(b);
+    rr.*.*
+
+# A top-level value whose type is an owner.
+def table: Vec(u32) = vec_fill(256, 0)
+
+def a() -> Vec(u32) = table
+
+def b() -> Vec(u32) = table
+
+effect Found =
+    fun found(at: Ref(Pair)) -> Never
+
+struct Pair { left: i64, right: i64 }
+
+def search() Found -> i64 =
+    let p = Pair { left = 1, right = 2 } in
+    found(&p);
+    0
+
+def g() -> i64 =
+    handle search() with
+        fun found(at: Ref(Pair)) Return -> i64 = at.left
+
+# Refused by the second plain mistake, though it runs: `&b` counts on the box.
+def pair(b: Box(i64)) -> (Box(i64), Ref(i64)) =
+    let r = &b in
+    (b, r)
+
+struct Log { lines: u64, held: Vec(u8), out: Output }
+
+def first(log: Log, text: Str) -> Result(i64, String) =
+    let n = text:to_i64()? in
+    drop(log);
+    Result.Ok(n)

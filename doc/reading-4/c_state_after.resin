@@ -1,0 +1,12 @@
+export { Tick, after }
+
+effect Tick =
+    fun tick() -> ()
+
+def after() -> Vec(u8) =
+    handle (tick(); ()) from empty() with
+        fun drop(value: (), held: Vec(u8)) -> Vec(u8) = held
+        fun tick() Continue(Vec(u8)) -> Vec(u8) =
+            let v = continue((), empty()) in
+            drop(v);
+            state()

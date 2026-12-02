@@ -1,0 +1,53 @@
+export { Log, Fd, Exn, discard, hidden, run_once, Bag, forged, closes }
+
+effect Exn =
+    fun raise(message: String) -> Never
+
+struct Log { lines: u64, held: Vec(u8), out: Output }
+
+impl Drop for Log =
+    fun dispose(log: Ref(Self)) IO -> () =
+        write_all(log.out, log.held:whole())
+
+# Generic, empty row: at T = Log it performs IO.
+for (T: Type)
+def discard(x: T) -> () = drop(x)
+
+# The closure's type does not say it holds a Log; its drop writes.
+def hidden(log: Log) -> () =
+    let f = || log.lines in
+    drop(f)
+
+# An Fn handed where an FnOnce is expected: the call hands it over, and
+# nobody writes the drop of what it captured.
+def run_once(f: FnOnce() -> u64) -> u64 = f()
+
+struct Bag { n: u64, items: Vec(u8) }
+
+def once(bag: Bag) -> u64 = run_once(|| bag.n)
+
+struct Fd { number: i32 }
+
+impl Drop for Fd =
+    fun dispose(fd: Ref(Self)) IO -> () = close(fd.number)
+
+def forged(fd: Fd) IO -> () =
+    let twin = &fd:clone() in
+    let other = { fd with number = 7 } in
+    drop(twin);
+    drop(other)
+
+def closes(fd: Fd) -> i32 =
+    match fd with
+    | Fd { number } -> number
+
+struct Flushing { out: Output }
+
+impl Drop for Flushing =
+    fun dispose(f: Ref(Self)) IO + Exn -> () = raise(to_string("disk full"))
+
+def flushed(f: Flushing) IO + Exn -> () = drop(f)
+
+def outer(f: Flushing) IO -> () =
+    handle flushed(f) with
+        fun raise(message: String) Return -> () = drop(message)

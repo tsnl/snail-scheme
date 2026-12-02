@@ -1,0 +1,26 @@
+export { Tick, Bag, kept, stops, apply, pair_generic }
+
+effect Tick =
+    fun tick() -> ()
+
+struct Bag { n: u64, items: Vec(u8) }
+
+# The handle has a Continue clause, so it captures `bag` by move; the body
+# ends, there is no `drop` clause, and `kept` can no longer drop `bag`.
+def kept(bag: Bag) -> u64 =
+    handle (tick(); 0) with
+        fun tick() Continue -> u64 = (let n = bag.n in continue(()))
+
+struct Log { lines: u64, held: Vec(u8), out: Output }
+
+def stops(log: Log, x: i64) IO -> i64 =
+    let y = x * x in
+    drop(log);
+    y
+
+def apply(f: Ref(Fn(i64) -> i64), x: i64) -> i64 = f(x)
+
+for (T: Type)
+def pair_generic(x: T) -> (T, Ref(T)) =
+    let r = &x in
+    (x, r)

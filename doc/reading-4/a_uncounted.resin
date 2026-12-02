@@ -1,0 +1,10 @@
+export { keep, f }
+
+def keep(r: Ref(i64)) -> Ref(i64) = r
+
+def f(b: Box(i64)) -> i64 =
+    let r = &b in
+    let k = keep(r) in
+    let v = r.* in
+    drop(b);
+    k.* + v

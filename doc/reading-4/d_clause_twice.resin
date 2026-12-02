@@ -1,0 +1,35 @@
+export { Ping, Ask, Exn, twice, dropped_twice, taken_twice }
+
+effect Ping =
+    fun ping() -> ()
+
+effect Ask =
+    fun ask() -> i64
+
+effect Exn =
+    fun raise(message: String) -> Never
+
+# `continue` of the outer clause is called by an inner answering clause,
+# which runs once for each `ping`.
+def twice() -> i64 =
+    handle ask() with
+        fun ask() Continue -> i64 =
+            handle (ping(); ping(); 0) with
+                fun ping() -> () = (let v = continue(1) in ())
+
+# An answering clause takes an owner of the function it is written in.
+def dropped_twice(v: Vec(u8)) -> () =
+    handle (ping(); ping()) with
+        fun ping() -> () = drop(v)
+
+# The body is handed `v`; the clause that leaves drops it too.
+def consume(v: Vec(u8)) Exn -> u64 =
+    let n = &v:length() in
+    if n > 3 then raise(to_string("too long")) else (drop(v); n)
+
+def taken_twice(v: Vec(u8)) -> u64 =
+    handle consume(v) with
+        fun raise(message: String) Return -> u64 =
+            drop(message);
+            drop(v);
+            0

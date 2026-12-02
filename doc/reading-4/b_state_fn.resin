@@ -1,0 +1,22 @@
+export { Tick, twice_taken, escaped }
+
+effect Tick =
+    fun tick() -> ()
+
+def twice_taken() -> () =
+    handle tick() from empty() with
+        fun drop(value: (), held: Vec(u8)) -> () = drop(held)
+        fun tick() Continue(Vec(u8)) -> () =
+            let take = || state() in
+            let a = take() in
+            let b = take() in
+            drop(a);
+            drop(take);
+            continue((), b)
+
+def escaped() -> Option(Fn() -> Ref(i64)) =
+    handle tick() from 7 with
+        fun drop(value: (), count: i64) -> Option(Fn() -> Ref(i64)) = Option.None
+        fun tick() Continue(i64) -> Option(Fn() -> Ref(i64)) =
+            drop(continue);
+            Option.Some(state_ref)
