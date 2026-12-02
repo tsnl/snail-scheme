@@ -1,6 +1,6 @@
 # Resin
 
-*Sketch 17, 1 December 2026. A proposal. Each section says which parts
+*Sketch 18, 1 December 2026. A proposal. Each section says which parts
 the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Earlier sketches are in this branch's history: through sketch 12 a `Ref`
@@ -11,7 +11,9 @@ and `r.*`, a dot for a type's members, `def` at the top level and `fun`
 inside, `xs:append(more)` for a call, `a :? B` to ask whether something
 belongs to a type or a trait, and `from` for what a handler's state
 starts from. In sketch 16 `Fn` and `FnOnce` were traits and no function
-could be stored; they are types again, and traits wait. Of the compiler there is the front end, in
+could be stored; they are types again. Sketch 17 proposed an `Arc` and
+put traits off: the `Arc` is left out for now, and traits stay. Of the
+compiler there is the front end, in
 [crates](crates/): the grammar, the parser and each module's top level.
 The type checker is a sketch of its own,
 [doc/checker.md](doc/checker.md).*
@@ -31,7 +33,7 @@ forgotten and none be used once it is gone. Three sentences carry it:
 3. **Every value has one owner, and memory is laid out as written.** A
    struct's fields lie side by side; a heap object is freed where the
    program says. There is no collector, and a reference keeps nothing
-   alive. What several must own is in an `Arc`, and that is written.
+   alive.
 
 Mutation and effects live in the runtime, which is Rust. Business logic
 lives in Resin.
@@ -63,7 +65,6 @@ out. Proposed: the rest.*
 | `Span(T)` | A `Ref` to its first element, a length and a stride: thirty-two bytes. A read-only view of a run of `T` inside one object. |
 | `String`, `Str` | Library structs around a `Vec(u8)` and a `Span(u8)`, made only from bytes checked to be UTF-8. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. A boxed object like the other two, with a count. |
-| `Arc(T)` | One pointer to a `T` on the heap, which every `Arc` to it owns together *(proposed)*. The object begins with two counts: of the `Arc`s to it, and of the `Ref`s. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
   `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
@@ -166,15 +167,30 @@ Proposed: the rest.*
   `x`. Nothing else duplicates a heap object. A closure or a
   continuation has no clone: its type does not say what it holds, and a
   second `FnOnce` would run twice.
-- **Letting go can be more than a free** *(the owner's remark; not
-  designed)*. A drop is written, so a type's release can be a function
-  with a row of its own, such as `close(file) IO`, and the compiler holds
-  the program to calling it. Still to design: how a type says that
-  `drop` is not enough for it, and what a frame that may be abandoned can
-  hold of such a type. One rule would do for the second. Rows already say
-  which calls can abandon a frame: every one but those with the empty row
-  or `IO` alone. Such a value would not be allowed to be alive across any
-  other.
+- **Letting go can be more than a free** *(the owner's remark, and why
+  he keeps traits; the rest proposed)*. A drop is written, so a type's
+  release can be a function with a row of its own, and the compiler
+  holds the program to calling it. A type says so by implementing
+  `Drop`:
+
+  ```
+  impl Drop for Log =
+      fun drop(log: Self) IO -> () =
+          let Log { out, held } = log in
+          write_all(out, &held:whole());
+          drop(held)
+  ```
+
+  `drop(x)` on a `Log` is a call of this function, with its row. It is
+  handed the value and takes it apart, and each part is handed on or
+  dropped in its turn. A type with no `impl` is dropped part by part. A
+  type made only of `Copy` parts that writes one is an owner from then
+  on, which is how a number that names something outside the program
+  becomes a thing used once. Still to design: what a frame that may be
+  abandoned can hold of such a type. One rule would do. Rows already
+  say which calls can abandon a frame: every one but those with the
+  empty row or `IO` alone. Such a value would not be allowed to be alive
+  across any other.
 
 **Reading without owning.**
 
@@ -288,50 +304,18 @@ thread can be changing. Threads are not in the first compiler.
 
 There is no borrow checker and no lifetime. What a borrow checker
 refuses at compile time, a count reports at run time, where the object
-is consumed.
+is consumed. That is to be tried as it stands *(decided)*. A check when
+the program is compiled is for later, if the stops prove too many.
 
-**Sharing.** *(Proposed. The owner asked whether `Arc` and `Weak` would
-serve: `Arc` does, and `Weak` has nothing to do.)* One owner holds a
-value and everyone else refers to it, unless the value is in an `Arc`.
-
-- **An `Arc(T)` is one owner among several.** `arc(value)` moves a value
-  to the heap and gives the first. `clone(&a)` gives another to the same
-  object and copies nothing, and `drop(a)` lets one go. Each is linear,
-  like any owner: handed over or dropped, in writing. The object begins
-  with a count of them, and the `drop` that takes it to zero drops what
-  the object holds and frees it.
-- **What an `Arc` holds is read and never taken.** A path reads through
-  one as through a `Box`, `&a.part` refers to a part, and `&a:get()` is
-  a `Ref(T)` to the whole. Nothing is moved out and nothing is updated
-  where it lies, since another `Arc` may be reading. A changed version
-  is built from a `clone` of the parts it needs.
-- **`&a` is a `Ref(Arc(T))`**, where `&b` of a `Box` is a `Ref` to what
-  the box holds. An `Arc` is something of its own to refer to, because
-  `clone` is asked of it.
-- **A `Ref` into the object counts on the object**, not on the `Arc` it
-  was reached through. Dropping an `Arc` that is not the last consumes
-  nothing, so it looks at nothing. Dropping the last consumes the
-  object, and stops the program if a `Ref` to it exists.
-- **Nothing asks how many there are.** No function gives the count,
-  takes the value out when the `Arc` is the only one, or updates in
-  place when it is. Each would make what a program does depend on who
-  else holds a value.
-- **No cycle can be made, so there is no `Weak`.** A value never changes
-  and is whole before anything points at it, so an `Arc` points only at
-  what was made before it, and counts free every structure there can
-  be. A pointer back to a parent, which is what `Weak` is for elsewhere,
-  cannot be written at all. And `upgrade` would ask whether any owner
-  is left: a question about the rest of the program, which no argument
-  answers, so it could not have the empty row. The reference that may
-  outlive what it names is a `Handle` into an arena (section 5).
-- **What it is for:** two versions of a structure that share a part, a
-  closure that two structures hold, a table kept and also sent to a
-  task. It costs a word, an add at each `clone` and a subtract at each
-  `drop`, atomic where threads may share it.
-
-A `Ref` keeps nothing alive, but one kept in a long-lived structure does
-keep what it points at from being changed or removed. A table whose
-entries come and go is an arena.
+**No shared ownership yet** *(decided)*. One owner holds a value and
+everyone else refers to it. A `Ref` keeps nothing alive, but one kept in
+a long-lived structure does keep what it points at from being changed or
+removed. A table whose entries come and go is an arena (section 5): it
+hands out `Handle`s, which may outlive what they name. Two structures
+that need the same data either refer to a third that owns it, or one of
+them clones. Sketch 17 worked out an `Arc` with a written `clone` and
+`drop`, and why it would need no `Weak`. It is in this branch's history
+(`d61dae3f7`) for when sharing is wanted.
 
 ## 3. Purity and rows
 
@@ -616,14 +600,10 @@ The syntax, modules, traits with `Self` and associated types, `for (...)
 where ...`, `[derive(...)]`, `?` and generated libraries are the signed
 resin spec, but for `handle`, which is as section 4 has it, and lambdas.
 
-**Traits wait** *(decided: dropped for now)*. `trait`, `impl`, `Self`
-and associated types stay as they are written here and as the grammar
-reads them, and the first checker does not have them. Until it does, a
-generic function is over any type, the one question a `where` asks is
-`T :? Copy`, and a function that needs an operation on a `T` is handed
-it as a closure, as `map` is handed `f`. Operators and `==` are built in
-for the types that have them. Whether traits come back as written is to
-be decided when they are wanted.
+**Traits stay** *(decided)*. Sketch 17 put them off, and the owner
+keeps them, for `Drop` if for nothing else: `Copy` and `Drop` are
+traits, a `where T :? Copy` asks about one, and a type's own release is
+an `impl` of the other (section 2). `Fn` and `FnOnce` are not traits.
 
 **The prelude** is in scope everywhere: the scalar types and their
 conversions, `Box`, `box`, `unbox`, `Ref`, `clone`, `drop`, `String`,
@@ -794,9 +774,10 @@ written last that is handed a `Ref` to one is refused.
 ## Left out on purpose
 
 - Assignment, cells, mutable fields, and a `Mut` effect.
-- A collector. A `Ref`'s count never keeps anything alive.
-- `Weak`, and any question about how many owners a value has.
-- A borrow checker and lifetimes.
+- A collector, and for now shared ownership: no `Arc` and no `Weak`
+  yet. A count never keeps anything alive.
+- A borrow checker and lifetimes, unless the stops at run time prove
+  too many.
 - Bare pointers into objects.
 - The 32-bit memory.
 - Macros, quotation and symbols.
@@ -817,9 +798,6 @@ written last that is handed a `Ref` to one is refused.
 - **Every closure behind a pointer.** A lambda that captures is an
   allocation, and a call of one is indirect, until the compiler copies a
   function for a closure it can see. Not measured.
-- **No traits at first.** Generic code is handed its operations as
-  closures, and the library has one name for each type an operation is
-  for. How far that goes before traits are wanted is not known.
 - **Stopping where an object is consumed.** A program that keeps a `Ref`
   it will never use again is stopped when the object goes. Letting a
   `Ref` go after its last use, and arenas for what may go, are meant to
@@ -865,8 +843,8 @@ The parts most worth a second look:
 8. **`def` at the top level only, and `fun` inside**, a `&` read before
    a `:`, a local `fun` as a closure, the prelude, no recursion at a
    type that grows, and a string literal as a `Str` (section 6).
-9. **`Arc`, and no `Weak`** (section 2): explicit `clone` and `drop`,
-   contents that are only read, and no question about the count.
+9. **A type's own `drop` as an `impl Drop`** (section 2), and a type of
+   `Copy` parts that becomes an owner by writing one.
 
 ## What became of the third reading
 
@@ -909,10 +887,9 @@ owner replaced stamps with counts.*
    3. `Box`, `Vec`, strings, moves and drops;
    4. `Ref`, counts and spans;
    5. closures, `Fn` and `FnOnce`;
-   6. generics, by one copy per use;
+   6. generics and traits, by one copy per use;
    7. rows, then handlers: answering clauses, state, `Return`, `Continue`;
-   8. `extern`, the runtime, and tasks;
-   9. traits, when they are wanted.
+   8. `extern`, the runtime, and tasks.
 4. The standard library, brought over as programs need it.
 5. The GPU, and the first application.
 

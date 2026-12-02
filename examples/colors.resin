@@ -16,9 +16,6 @@ enum Color =
 | Primary(PrimaryColor)
 | RGB8(Vec3(u8))
 
-# A trait, as the sketch writes one and the grammar reads it. The first
-# checker has none (section 6): there these would be three functions with
-# three names.
 trait ToHex =
     fun to_hex(value: Self) -> String
 

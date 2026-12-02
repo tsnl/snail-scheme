@@ -248,9 +248,8 @@ freely, and no use decides a definition's type.
 against `u8` is refused with the range. With nothing expected it gets a
 metavariable that only an integer type (or a float type) may solve, and
 one never solved becomes `i64` (or `f64`). Arithmetic and ordering are
-builtins over the scalar types. `==` on anything else is built in for a
-type whose parts all have it, until there are traits and it is `Eq`'s
-member (section 9).
+builtins over the scalar types. `==` on anything else is the `Eq`
+trait's member.
 
 ## 6. Places
 
@@ -352,11 +351,6 @@ answer, so it is marked or it does not return.
 
 ## 9. Traits
 
-*Not in the first checker: the owner dropped traits for now (README,
-section 6). This is what they would be. Until then `:?` asks whether a
-value has a type and whether a type is `Copy` or `Drop`, a `where` holds
-only the second, and no instance is ever looked for.*
-
 A trait is a static record type, an `impl` is a static value of it, and
 a `where` is a static parameter the compiler fills in.
 
@@ -400,13 +394,19 @@ impl Describe for List(T) = ...          # a function from T's instance
   `bool`. A `where` is such a condition, and its `:?`s joined by `and`
   are the instances the caller supplies. With an operand that is still
   stuck, the answer is stuck too, unless a `where` in scope says it.
-- **`Copy` and `Drop`** are built in, with or without traits, and every
-  type has exactly one of them. `T :? Drop` is `not (T :? Copy)`, so the
-  two can be asked of a stuck type alike and one `where` settles both.
+- **`Copy` and `Drop`** are built-in traits, and every type has exactly
+  one of them. `T :? Drop` is `not (T :? Copy)`, so the two can be asked
+  of a stuck type alike and one `where` settles both.
 - **`Copy`** is decided by a type's shape: scalars, `Ref`s, and
-  aggregates of them. For a stuck type it is known only from a
-  `where T :? Copy`. Otherwise a `T` moves. A closure is never `Copy`,
-  whatever it captured: `Fn(A) E -> B` does not say.
+  aggregates of them, unless the type has an `impl Drop`. For a stuck
+  type it is known only from a `where T :? Copy`. Otherwise a `T` moves.
+  A closure is never `Copy`, whatever it captured: `Fn(A) E -> B` does
+  not say.
+- **`impl Drop for T`** is the one instance of `Drop` a program writes
+  (README, section 2). `drop(x)` at such a `T` elaborates to its member,
+  and carries the member's row; at any other type it is the builtin
+  that drops part by part. Inside the member the value is taken apart,
+  so `drop` of the whole there is refused as a call of itself.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
 
@@ -522,8 +522,7 @@ is an `i64`, and `continue` is an
 the state, and `H`. Its call is the clause's last act, so the clause is
 a call.
 
-**`to_hex`** (`examples/colors.resin`), once there are traits. In
-`impl ToHex for Color`,
+**`to_hex`** (`examples/colors.resin`). In `impl ToHex for Color`,
 `to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds
 `impl ToHex for Vec3(u8)` by its head `Vec3` and argument `u8`. In
 `hex_of_all`, `map(&to_hex, colors)` checks `&to_hex` against
@@ -580,5 +579,5 @@ feedback when they are wrong.
    sixth slice.
 4. Places and the three readings; then the ownership pass.
 5. Closures, `Fn` and `FnOnce`.
-6. Rows, then handlers.
-7. Traits, instances, associated types, `derive`, when they are wanted.
+6. Traits, instances, associated types, `derive`.
+7. Rows, then handlers.
