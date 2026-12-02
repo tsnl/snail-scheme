@@ -1,0 +1,43 @@
+#! Traits, impl blocks, bounds, and a blanket impl.
+
+trait Named =
+    def name(self) -> Text
+    ## A method with a body serves every impl, which cannot replace it.
+    def greeting(self) -> Text = self.name()
+
+struct Point =
+    x: Int32
+    y: Int32
+
+## Composition over inheritance: a labelled point holds a point.
+struct LabelledPoint =
+    point: Point
+    label: Text
+
+impl Point =
+    def total(self) -> Int32 = x + y
+
+impl Named for LabelledPoint =
+    def name(self) -> Text = label
+
+trait Shout =
+    def shout(self) -> Text
+
+## Every Named type can shout its greeting.
+impl<T: Named> Shout for T =
+    def shout(self) -> Text = self.greeting()
+
+struct TraitDemo =
+
+impl TraitDemo =
+    def greet<T: Shout>(value: T) = Print.print_utf8(value.shout().utf8())
+
+    def main() =
+        let point = Point { x = 2, y = 3 } in
+        let labelled = LabelledPoint { point = point, label = "origin-ish\n" } in
+        if labelled.point.total() == 5 then TraitDemo.greet(labelled) else ()
+
+struct Print =
+
+impl Print =
+    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

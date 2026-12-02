@@ -37,12 +37,12 @@ export default grammar({
     inline: $ => [$.param_list],
 
     // A doc prefix may start the next member or the next top-level definition.
-    conflicts: $ => [[$.struct], [$.interface]],
+    conflicts: $ => [[$.struct], [$.trait], [$.impl]],
 
     // Formers delimit definitions and expressions even without newlines.
     reserved: {
         global: _ => [
-            "struct", "self", "interface", "with", "def", "let",
+            "struct", "self", "trait", "impl", "for", "def", "let",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
@@ -57,33 +57,43 @@ export default grammar({
     rules: {
         file: $ => seq(
             repeat(field("docs", $.module_doc)),
-            repeat(choice($.struct, $.interface)),
+            repeat(choice($.struct, $.trait, $.impl)),
         ),
 
         //
         // Definitions
         //
 
-        // A struct inherits nothing: it implements the interfaces it names.
+        // A struct is its fields. Its methods are in impl blocks.
         struct: $ => seq(
             repeat(field("docs", $.definition_doc)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
-            optional(seq("with", field("with_list", $.super_list))),
             "=",
             field("field_list", repeat($.field_decl)),
-            field("def_list", repeat(choice($.def, $.extern))),
         ),
 
-        // An abstract method has no body; a struct implementing the interface
-        // supplies it. A method with a body serves every implementation.
-        interface: $ => seq(
+        // A method without a body is required of each impl; one with a body
+        // serves every impl, which cannot replace it.
+        trait: $ => seq(
             repeat(field("docs", $.definition_doc)),
-            "interface",
+            "trait",
             field("name", $.tid),
             "=",
             repeat1(field("body", choice($.def, $.abstract_def))),
+        ),
+
+        // `impl T =` gives T methods of its own; `impl Trait for T =`
+        // implements a trait for it.
+        impl: $ => seq(
+            repeat(field("docs", $.definition_doc)),
+            "impl",
+            optional(field("formals", $.formal_list)),
+            optional(seq(field("trait", $.type), "for")),
+            field("type", $.type),
+            "=",
+            field("def_list", repeat(choice($.def, $.extern))),
         ),
 
         field_decl: $ => seq(
@@ -106,7 +116,8 @@ export default grammar({
             repeat(field("docs", $.definition_doc)),
             "def",
             field("name", $.lid),
-            field("params", $.self_param_list),
+            optional(field("formals", $.formal_list)),
+            field("params", $.param_list),
             optional(seq("->", field("return_type", $.type))),
         ),
 
@@ -320,7 +331,12 @@ export default grammar({
         // Helpers
         //
 
-        formal_list: $ => seq("<", comma1(field("name", $.tid)), ">"),
+        formal_list: $ => seq("<", comma1(field("formal", $.formal)), ">"),
+        // `T: Show + Eq`: each bound is a trait T implements.
+        formal: $ => seq(
+            field("name", $.tid),
+            optional(seq(":", sep1(field("bound", $.type), "+"))),
+        ),
         type_argument_list: $ => seq("<", comma1(field("type", $.type)), ">"),
 
         param_list: $ => choice($.self_param_list, $.plain_param_list),
@@ -336,13 +352,20 @@ export default grammar({
         ),
 
         argument_list: $ => seq("(", comma(field("argument", $.expr)), ")"),
-        super_list: $ => comma1(field("type", $.type)),
     },
 });
 
 /** @param {RuleOrLiteral} rule */
 function comma(rule) {
     return optional(comma1(rule));
+}
+
+/**
+ * @param {RuleOrLiteral} rule
+ * @param {string} separator
+ */
+function sep1(rule, separator) {
+    return seq(rule, repeat(seq(separator, rule)));
 }
 
 /** @param {RuleOrLiteral} rule */

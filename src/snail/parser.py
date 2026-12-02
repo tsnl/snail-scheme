@@ -93,10 +93,13 @@ class Builder:
                 self.build_as(n, cls) for n in node.children_by_field_name(name)
             )
 
-        def formals() -> tuple[str, ...]:
+        def formals() -> tuple[ast.Formal, ...]:
             n = raw("formals")
             return (
-                tuple(self.text(c) for c in n.children_by_field_name("name"))
+                tuple(
+                    self.build_as(c, ast.Formal)
+                    for c in n.children_by_field_name("formal")
+                )
                 if n
                 else ()
             )
@@ -107,9 +110,9 @@ class Builder:
                     loc=loc,
                     docs=self.docs(node),
                     definitions=tuple(
-                        cast(ast.Struct | ast.Interface, self.build(n))
+                        cast(ast.Struct | ast.Trait | ast.Impl, self.build(n))
                         for n in node.named_children
-                        if n.type in ("struct", "interface")
+                        if n.type in ("struct", "trait", "impl")
                     ),
                 )
             case "struct":
@@ -119,17 +122,28 @@ class Builder:
                     formals_trailing_comma=self.trailing(raw("formals")),
                     docs=self.docs(node),
                     name=text("name"),
-                    with_list=self.items(raw("with_list"), ast.Type),
-                    with_list_trailing_comma=self.trailing(raw("with_list")),
                     field_list=children("field_list", ast.Field),
-                    def_list=children("def_list", ast.Def),
                 )
-            case "interface":
-                return ast.Interface(
+            case "trait":
+                return ast.Trait(
                     loc=loc,
                     docs=self.docs(node),
                     name=text("name"),
                     body=children("body", ast.Def),
+                )
+            case "impl":
+                return ast.Impl(
+                    loc=loc,
+                    formals=formals(),
+                    formals_trailing_comma=self.trailing(raw("formals")),
+                    docs=self.docs(node),
+                    trait=optional_child("trait", ast.Type),
+                    type=child("type", ast.Type),
+                    def_list=children("def_list", ast.Def),
+                )
+            case "formal":
+                return ast.Formal(
+                    loc=loc, name=text("name"), bounds=children("bound", ast.Type)
                 )
             case "field_decl":
                 return ast.Field(

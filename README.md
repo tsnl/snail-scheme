@@ -35,10 +35,15 @@ writes nothing.
 
 ## The language
 
-A struct holds fields and methods, and implements interfaces; nothing inherits.
-An interface's methods without a body are abstract: each implementing struct
-defines them, and an interface value calls them through a vtable. Its methods
-with a body serve every implementation, and a struct may not override them.
+A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a type
+methods of its own, and `impl Shape for Point =` implements a trait. A trait's
+methods without a body are required of each impl; its methods with a body serve
+every impl, which cannot replace them. Generic code states what it needs as
+bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
+bounds' methods alone. A call looks for the method among every impl in scope,
+the type's own before traits'; two that both apply in one tier, a blanket
+`impl<T: Shape> Describe for T` among them, are an error. There are no trait
+objects: every call is resolved when the caller is specialized.
 
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.

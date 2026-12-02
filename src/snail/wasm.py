@@ -8,8 +8,7 @@ are settled here because they are properties of where an expression sits:
 - A `let` or sequence in operand position is wrapped in a block; in a body or a
   branch, its instructions run in line.
 
-All types share one recursion group. Types in one group are distinct even when
-their fields match, so `ref.test` tells structs apart without a tag.
+All types share one recursion group, so types may refer to one another freely.
 """
 
 from collections.abc import Iterator
@@ -31,8 +30,6 @@ def emit(module: lir.Module) -> str:
         if module.layouts
         else "",
         *(emit_import(f) for f in functions if f.link_name is not None),
-        *map(emit_vtable, module.vtables),
-        declare_references(module.vtables),
         *(emit_function(f) for f in functions if f.link_name is None),
         f'(export "main" (func {ident(module.entry)}))',
         byte_accessors(module.layouts),
@@ -52,11 +49,6 @@ def emit_layout(layout: lir.Layout) -> str:
             return f"(type {ident(name)} (struct {spelled}))"
         case lir.Array(name=name, element=element, packed=packed):
             return f"(type {ident(name)} (array {'i8' if packed else value_type(element)}))"
-        case lir.Signature(name=name, parameters=parameters, result=result):
-            spelled = " ".join(f"(param {value_type(p)})" for p in parameters)
-            return (
-                f"(type {ident(name)} (func {spelled} (result {value_type(result)})))"
-            )
 
 
 def emit_import(function: lir.Function) -> str:
@@ -68,27 +60,14 @@ def emit_import(function: lir.Function) -> str:
     )
 
 
-def emit_vtable(vtable: lir.Vtable) -> str:
-    references = " ".join(f"(ref.func {ident(f)})" for f in vtable.functions)
-    layout = ident(vtable.layout)
-    return f"(global {ident(vtable.name)} (ref {layout}) (struct.new {layout} {references}))"
-
-
-def declare_references(vtables: tuple[lir.Vtable, ...]) -> str:
-    """A function taken by `ref.func` must be declared as referenced."""
-    functions = " ".join(ident(f) for v in vtables for f in v.functions)
-    return f"(elem declare func {functions})" if functions else ""
-
-
 def emit_function(function: lir.Function) -> str:
     assert function.body is not None
-    declared = f" (type {ident(function.signature)})" if function.signature else ""
     locals_ = dict(lets(function.body))
     spelled = "".join(
         f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
     )
     body = indent(sequence(function.body, tail=True))
-    return f"(func {ident(function.name)}{declared} {signature(function)}{spelled}\n{body})"
+    return f"(func {ident(function.name)} {signature(function)}{spelled}\n{body})"
 
 
 def signature(function: lir.Function) -> str:
@@ -156,9 +135,6 @@ def instruction(expr: lir.Expr, tail: bool) -> str:
         case lir.Call(function=function, arguments=arguments):
             call = "return_call" if tail else "call"
             return f"({call} {ident(function)} {operands(arguments)})"
-        case lir.CallRef(signature=signature_, callee=callee, arguments=arguments):
-            call = "return_call_ref" if tail else "call_ref"
-            return f"({call} {ident(signature_)} {operands((*arguments, callee))})"
         case lir.New(layout=layout, operands=values):
             return f"(struct.new {ident(layout)} {operands(values)})"
         case lir.NewArray(layout=layout, elements=elements):
@@ -168,12 +144,6 @@ def instruction(expr: lir.Expr, tail: bool) -> str:
         case lir.Index(layout=layout, receiver=receiver, index=index, packed=packed):
             get = "array.get_u" if packed else "array.get"
             return f"({get} {ident(layout)} {operand(receiver)} {operand(index)})"
-        case lir.Global(name=name):
-            return f"(global.get {ident(name)})"
-        case lir.Test(layout=layout, value=value):
-            return f"(ref.test (ref {ident(layout)}) {operand(value)})"
-        case lir.Cast(layout=layout, value=value):
-            return f"(ref.cast (ref null {ident(layout)}) {operand(value)})"
         case lir.Let() | lir.Seq():
             return operand(expr)
 
@@ -188,7 +158,7 @@ def lets(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
 
 def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
     match expr:
-        case lir.Const() | lir.Local() | lir.Global():
+        case lir.Const() | lir.Local():
             return ()
         case lir.Let(value=value, body=body):
             return (value, body)
@@ -200,16 +170,12 @@ def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
             return values
         case lir.Call(arguments=arguments):
             return arguments
-        case lir.CallRef(callee=callee, arguments=arguments):
-            return (*arguments, callee)
         case lir.NewArray(elements=elements):
             return elements
         case lir.Get(receiver=receiver):
             return (receiver,)
         case lir.Index(receiver=receiver, index=index):
             return (receiver, index)
-        case lir.Test(value=value) | lir.Cast(value=value):
-            return (value,)
 
 
 #
@@ -223,10 +189,6 @@ def value_type(type_: lir.Type) -> str:
             return valtype
         case lir.Ref(layout=layout):
             return f"(ref null {ident(layout)})"
-        case lir.Object():
-            return "eqref"
-        case lir.Func(signature=signature_):
-            return f"(ref {ident(signature_)})"
 
 
 def ident(name: str) -> str:

@@ -4,15 +4,20 @@
 struct Box<T> =
     value: T
 
+impl<T> Box<T> =
     def get(self) -> T = self.value
 
     ## A method with its own type parameter.
     def keep<U>(self, other: U) -> U = other
 
 struct Identity =
+
+impl Identity =
     def apply<T>(value: T) -> T = value
 
 struct GenericDemo =
+
+impl GenericDemo =
     def main() =
         let box = Box<Int32> { value = 42 } in
         let nested: Box<Box<Int32>> = Box { value = box } in
@@ -21,4 +26,6 @@ struct GenericDemo =
         if number == 42 then Print.print_utf8(box.keep<Text>(text).utf8()) else ()
 
 struct Print =
+
+impl Print =
     extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

@@ -1,4 +1,6 @@
 struct Fibonacci =
+
+impl Fibonacci =
     def fn(n: Int32) -> Int32 =
         if n <= 1 then
             n
@@ -13,4 +15,6 @@ struct Fibonacci =
         if f0 + f1 == 969323029 then Print.print_utf8("969323029\n".utf8()) else ()
 
 struct Print =
+
+impl Print =
     extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

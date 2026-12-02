@@ -2,28 +2,28 @@
 
 Lowering checks a body only once it knows every type argument, so every type
 here is concrete: there are no type variables, schemes or substitutions. A
-struct or interface type aliases its declaration, and declarations compare by
-identity, so types are nominal.
+struct type aliases its declaration, and declarations compare by identity, so
+types are nominal.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import ast, vocab
 
 __all__ = [
     "ArrayType",
+    "Bundle",
     "Field",
-    "InterfaceDecl",
-    "InterfaceType",
-    "Method",
+    "ImplDecl",
+    "ParamType",
     "PrimitiveType",
     "RecordType",
     "StructDecl",
     "StructType",
+    "TraitDecl",
     "Type",
-    "View",
     "describe",
+    "erase",
 ]
 
 
@@ -46,11 +46,26 @@ def describe(type_: Type) -> str:
         case StructType(declaration=declaration, arguments=arguments):
             spelled = ", ".join(map(describe, arguments))
             return declaration.name + (f"<{spelled}>" if arguments else "")
-        case InterfaceType(declaration=declaration):
-            return declaration.name
+        case ParamType(name=name):
+            return name
 
 
-type Type = PrimitiveType | ArrayType | RecordType | StructType | InterfaceType
+def erase(type_: Type) -> Type:
+    """Replace each type parameter by the type it stands for."""
+    match type_:
+        case ParamType(actual=actual):
+            return erase(actual)
+        case ArrayType(element=element):
+            return ArrayType(erase(element))
+        case RecordType(fields=fields):
+            return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
+        case StructType(declaration=declaration, arguments=arguments):
+            return StructType(declaration, tuple(map(erase, arguments)))
+        case PrimitiveType():
+            return type_
+
+
+type Type = PrimitiveType | ArrayType | RecordType | StructType | ParamType
 
 
 #
@@ -59,8 +74,8 @@ type Type = PrimitiveType | ArrayType | RecordType | StructType | InterfaceType
 
 
 @dataclass(frozen=True, eq=False)
-class InterfaceDecl:
-    node: ast.Interface
+class StructDecl:
+    node: ast.Struct
 
     @property
     def name(self) -> str:
@@ -68,13 +83,34 @@ class InterfaceDecl:
 
 
 @dataclass(frozen=True, eq=False)
-class StructDecl:
-    node: ast.Struct
-    interfaces: tuple[InterfaceDecl, ...]
+class TraitDecl:
+    node: ast.Trait
 
     @property
     def name(self) -> str:
         return self.node.name
+
+
+@dataclass(frozen=True, eq=False)
+class ImplDecl:
+    """An impl block; without a trait it is the anonymous trait of its type."""
+
+    node: ast.Impl
+    trait: TraitDecl | None
+
+
+@dataclass(frozen=True)
+class Bundle:
+    """What is exported together under one name: a declaration and its impls.
+
+    An impl joins the bundle of the type it is for when that type is declared
+    here, and otherwise its trait's. Every bundle is in scope until there are
+    imports.
+    """
+
+    name: str
+    declaration: StructDecl | TraitDecl | None
+    impls: tuple[ImplDecl, ...]
 
 
 #
@@ -86,21 +122,10 @@ class StructDecl:
 class PrimitiveType:
     name: vocab.PrimitiveType
 
-    @property
-    def methods(self) -> Mapping[str, Method | View]:
-        # Builtins describe primitive types, so they import this module.
-        from . import builtins
-
-        return builtins.views(self)
-
 
 @dataclass(frozen=True)
 class ArrayType:
     element: Type
-
-    @property
-    def methods(self) -> Mapping[str, Method | View]:
-        return {}
 
 
 @dataclass(frozen=True)
@@ -113,66 +138,27 @@ class RecordType:
         if list(self.fields) != sorted(self.fields, key=lambda f: f.name):
             raise ValueError("record fields must be sorted by name")
 
-    @property
-    def methods(self) -> Mapping[str, Method | View]:
-        return {}
-
 
 @dataclass(frozen=True)
 class StructType:
     declaration: StructDecl
     arguments: tuple[Type, ...] = ()
 
-    @property
-    def methods(self) -> Mapping[str, Method | View]:
-        """Its own methods, then the bodies its interfaces give every implementation.
-
-        Declarations guarantee the two never share a name: nothing overrides.
-        """
-        inherited = {
-            m.name: Method(InterfaceType(i), m)
-            for i in self.declaration.interfaces
-            for m in i.node.body
-            if m.body is not None
-        }
-        own = {m.name: Method(self, m) for m in self.declaration.node.def_list}
-        return inherited | own
-
 
 @dataclass(frozen=True)
-class InterfaceType:
-    declaration: InterfaceDecl
+class ParamType:
+    """A type parameter inside the body it parameterizes.
 
-    @property
-    def methods(self) -> Mapping[str, Method | View]:
-        return {m.name: Method(self, m) for m in self.declaration.node.body}
+    It stands for `actual`, which decides its layout, but it is a type of its
+    own: it equals no other type, and it has the methods of its bounds alone.
+    """
 
-
-#
-# Members
-#
+    name: str
+    bounds: tuple[TraitDecl, ...]
+    actual: Type
 
 
 @dataclass(frozen=True)
 class Field:
     name: str
     type: Type
-
-
-@dataclass(frozen=True)
-class Method:
-    """A method in source, with the struct or interface that declares it."""
-
-    owner: StructType | InterfaceType
-    node: ast.Def
-
-    @property
-    def is_abstract(self) -> bool:
-        return self.node.body is None and self.node.link_name is None
-
-
-@dataclass(frozen=True)
-class View:
-    """A builtin method that returns its receiver unchanged, typed anew."""
-
-    result: Type

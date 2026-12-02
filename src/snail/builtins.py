@@ -49,8 +49,9 @@ VALTYPES: Mapping[vocab.PrimitiveType, lir.ValType] = {
 BYTES = t.ArrayType(t.PrimitiveType("UInt8"))
 
 
-def views(type_: t.PrimitiveType) -> Mapping[str, t.View]:
-    return {"utf8": t.View(BYTES)} if type_.name == "Text" else {}
+def views(type_: t.PrimitiveType) -> Mapping[str, t.Type]:
+    """Builtin methods that return their receiver unchanged, typed anew."""
+    return {"utf8": BYTES} if type_.name == "Text" else {}
 
 
 def unary(operator: vocab.UnaryOperator, name: vocab.PrimitiveType) -> str | None:

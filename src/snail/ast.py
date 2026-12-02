@@ -26,11 +26,12 @@ __all__ = [
     "Field",
     "File",
     "FloatExpr",
+    "Formal",
     "IdType",
     "IfExpr",
+    "Impl",
     "IndexExpr",
     "IntExpr",
-    "Interface",
     "LetExpr",
     "LidExpr",
     "MethodCallExpr",
@@ -44,6 +45,7 @@ __all__ = [
     "StaticMethodCallExpr",
     "StringExpr",
     "Struct",
+    "Trait",
     "Type",
     "UnaryExpr",
 ]
@@ -66,7 +68,7 @@ class BaseNode:
 
 @dataclass(frozen=True, kw_only=True)
 class File(BaseNode):
-    definitions: tuple[Struct | Interface, ...] = ()
+    definitions: tuple[Struct | Trait | Impl, ...] = ()
     docs: tuple[str, ...] = ()
 
 
@@ -77,25 +79,42 @@ class File(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Struct(BaseNode):
-    """A record type with methods; it implements the interfaces in its with list."""
+    """A record type, named; its methods are in impl blocks."""
 
-    formals: tuple[str, ...] = ()
+    formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
-    with_list_trailing_comma: bool = False
     docs: tuple[str, ...] = ()
     name: str
-    with_list: tuple[Type, ...] = ()
     field_list: tuple[Field, ...] = ()
-    def_list: tuple[Def, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class Interface(BaseNode):
-    """Methods; those without a body are abstract and dispatch through a vtable."""
+class Trait(BaseNode):
+    """Methods; those without a body are required of each impl."""
 
     docs: tuple[str, ...] = ()
     name: str
     body: tuple[Def, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Impl(BaseNode):
+    """Methods for a type: its own, or with `trait`, a trait's for it."""
+
+    formals: tuple[Formal, ...] = ()
+    formals_trailing_comma: bool = False
+    docs: tuple[str, ...] = ()
+    trait: Type | None = None
+    type: Type
+    def_list: tuple[Def, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Formal(BaseNode):
+    """A type parameter and the traits its argument must implement."""
+
+    name: str
+    bounds: tuple[Type, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -110,7 +129,7 @@ class Def(BaseNode):
 
     link_name: str | None = None
     has_self: bool = False
-    formals: tuple[str, ...] = ()
+    formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
     params_trailing_comma: bool = False
     docs: tuple[str, ...] = ()

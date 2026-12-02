@@ -1,6 +1,8 @@
 #! Summarize an array using recursion and a record.
 
 struct ArrayMath =
+
+impl ArrayMath =
     def sum(values: Array<Int32>, index: Int32, count: Int32) -> Int32 =
         if index >= count then 0 else
             values[index] + ArrayMath.sum(values, index + 1, count)
@@ -9,6 +11,8 @@ struct ArrayMath =
         { first = values[0], total = ArrayMath.sum(values, 0, 3) }
 
 struct CollectionDemo =
+
+impl CollectionDemo =
     def main() =
         let summary = ArrayMath.summarize([10, 20, 30]) in
         if summary.first == 10 && summary.total == 60 then
@@ -17,4 +21,6 @@ struct CollectionDemo =
             Print.print_utf8("wrong\n".utf8())
 
 struct Print =
+
+impl Print =
     extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"
