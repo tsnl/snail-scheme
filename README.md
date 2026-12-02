@@ -1,6 +1,6 @@
 # `snail`
 
-A tiny, portable, and versatile object-oriented programming language.
+A tiny, portable, and versatile object-oriented, pure functional programming language.
 
 Development targets Python 3.14 only. Run `make` to generate the parser, install
 dependencies into the virtual environment, and check the code. The default

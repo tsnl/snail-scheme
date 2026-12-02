@@ -1,0 +1,25 @@
+#! Interfaces, inheritance, fields, method lookup, and downcast bindings.
+
+interface Named =
+    def name(self) -> Text
+
+class Point =
+    x: Int32
+    y: Int32
+
+    def total(self) -> Int32 = self.x + self.y
+
+## Fields of the superclass are initialized by name too.
+class NamedPoint extends Point with Named =
+    label: Text
+
+    def name(self) -> Text = self.label
+    def doubled(self) -> Int32 = self.total() * 2
+
+class ClassDemo =
+    def main() =
+        let point = NamedPoint { y = 3, label = "origin-ish", x = 2 } in
+        if named: NamedPoint = point then
+            { name = named.name(), total = named.doubled() }
+        else
+            { name = "unknown", total = 0 }

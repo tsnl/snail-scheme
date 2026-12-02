@@ -1,0 +1,21 @@
+#! Polymorphic classes, methods, and named construction.
+
+## A value with its type preserved.
+class Box<T> =
+    value: T
+
+    def get(self) -> T = self.value
+
+    ## A method with its own type parameter.
+    def keep<U>(self, other: U) -> U = other
+
+class Identity =
+    def apply<T>(value: T) -> T = value
+
+class GenericDemo =
+    def main() =
+        let box = Box<Int32> { value = 42 } in
+        let nested: Box<Box<Int32>> = Box { value = box } in
+        let number = Identity.apply<Int32>(nested.get().get()) in
+        let text = Identity.apply("hello") in
+        { number = number, text = box.keep<Text>(text) }

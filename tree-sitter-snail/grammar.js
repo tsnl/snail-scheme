@@ -11,7 +11,6 @@ const PREC = {
     binding: -3,
     conditional: -2,
     sequence: -1,
-    assignment: 0,
     logical_or: 1,
     logical_and: 2,
     bitwise_or: 3,
@@ -29,21 +28,22 @@ const PREC = {
 export default grammar({
     name: "snail",
 
-    extras: $ => [/\s/, $.comment],
+    extras: $ => [/\s/, $._comment],
 
     word: $ => $.lid,
+
+    // A doc prefix may start the next member or the next top-level definition.
+    conflicts: $ => [[$.class], [$.interface]],
 
     // Formers delimit definitions and expressions even without newlines.
     reserved: {
         global: _ => [
-            "class", "interface", "extends", "with", "def", "let",
-            "if", "then", "else", "in", "mut", "true", "false",
+            "class", "self", "interface", "extends", "with", "def", "let",
+            "if", "then", "else", "in", "true", "false",
         ],
     },
 
     supertypes: $ => [
-        $.file_def,
-        $.member_def,
         $.expr,
         $.primary_expr,
         $.postfix_expr,
@@ -53,52 +53,49 @@ export default grammar({
     ],
 
     rules: {
-        source_file: $ => repeat($.file_def),
+        file: $ => seq(
+            repeat(field("docs", $.module_doc)),
+            repeat(choice($.class, $.interface)),
+        ),
 
         //
         // Definitions
         //
 
-        file_def: $ => choice($.class_def, $.interface_def),
-
-        class_def: $ => seq(
+        class: $ => seq(
+            repeat(field("docs", $.definition_doc)),
             "class",
             field("name", $.tid),
+            optional(field("formals", $.formal_list)),
             optional(seq("extends", field("super", $.type))),
             optional(seq("with", field("with_list", $.super_list))),
             "=",
-            repeat1(field("body", $.member_def)),
+            field("field_list", repeat($.field_decl)),
+            field("def_list", repeat($.def)),
         ),
 
-        interface_def: $ => seq(
+        interface: $ => seq(
+            repeat(field("docs", $.definition_doc)),
             "interface",
             field("name", $.tid),
             optional(seq("extends", field("super", $.super_list))),
             "=",
-            repeat1(field("body", $.member_def)),
+            repeat1(field("body", choice($.def, $.field_decl))),
         ),
 
-        member_def: $ => choice($.method_def, $.let_def),
+        field_decl: $ => seq(
+            repeat(field("docs", $.definition_doc)),
+            field("declaration", $.param),
+        ),
 
-        method_def: $ => seq(
+        def: $ => seq(
+            repeat(field("docs", $.definition_doc)),
             "def",
             field("name", $.lid),
+            optional(field("formals", $.formal_list)),
             field("params", $.param_list),
             optional(seq("->", field("return_type", $.type))),
             optional(seq("=", field("body", $.expr))),
-        ),
-
-        let_def: $ => seq(
-            "let",
-            field("pattern", $.pattern),
-            choice(
-                seq(
-                    ":",
-                    field("type", $.type),
-                    optional(seq("=", field("value", $.expr))),
-                ),
-                seq("=", field("value", $.expr)),
-            ),
         ),
 
         //
@@ -109,7 +106,6 @@ export default grammar({
             $.postfix_expr,
             $.unary_expr,
             $.binary_expr,
-            $.assignment_expr,
             $.sequence_expr,
         ),
 
@@ -137,28 +133,19 @@ export default grammar({
             field("value", $.expr),
         ),
 
-        // Patterns nest through explicitly renamed record fields.
-        pattern: $ => choice($.id_pattern, $.record_pattern),
-        id_pattern: $ => seq(
-            optional(field("is_mutable", "mut")),
-            field("name", choice($.lid, $.hole)),
-        ),
-        record_pattern: $ => seq("{", comma($.record_pattern_field), "}"),
-        record_pattern_field: $ => choice(
-            field("pattern", $.id_pattern),
-            seq(field("name", $.lid), "=", field("pattern", $.pattern)),
-        ),
-
         int_expr: $ => field("value", $.int_literal),
         float_expr: $ => field("value", $.float_literal),
         string_expr: $ => field("value", $.string_literal),
-        lid_expr: $ => field("name", $.lid),
+        lid_expr: $ => field("name", choice($.lid, "self")),
 
         // An empty pair of parentheses is the unit expression.
         paren_expr: $ => seq("(", optional(field("value", $.expr)), ")"),
 
         let_expr: $ => prec.right(PREC.binding, seq(
-            field("binding", $.let_def),
+            "let",
+            field("bind", $.param),
+            "=",
+            field("init", $.expr),
             "in",
             field("body", $.expr),
         )),
@@ -173,10 +160,10 @@ export default grammar({
         )),
         if_condition: $ => choice(
             field("expr_condition", $.expr),
-            field("cast_condition", $.downcast_condition),
+            field("cast_condition", $.downcast_binding),
         ),
 
-        downcast_condition: $ => seq(
+        downcast_binding: $ => seq(
             field("name", $.lid),
             ":",
             field("type", $.type),
@@ -185,31 +172,36 @@ export default grammar({
         ),
 
         postfix_expr: $ => choice(
-            $.primary_expr, $.uid_call_expr,
-            $.function_call_expr,
+            $.primary_expr, $.construction_expr,
+            $.index_expr,
             $.method_call_expr,
             $.dot_expr,
         ),
 
-        uid_call_expr: $ => prec.left(PREC.postfix, seq(
-            field("type", $.tid),
-            field("arguments", $.argument_list),
+        construction_expr: $ => prec.left(PREC.postfix, seq(
+            field("type", $.id_type),
+            "{",
+            comma(field("field", $.record_field)),
+            "}",
         )),
 
-        function_call_expr: $ => prec.left(PREC.postfix, seq(
-            field("function", $.postfix_expr),
-            field("arguments", $.argument_list),
+        index_expr: $ => prec.left(PREC.postfix, seq(
+            field("receiver", $.postfix_expr),
+            "[",
+            field("index", $.expr),
+            "]",
         )),
 
         method_call_expr: $ => prec.left(PREC.postfix + 1, seq(
-            field("receiver", choice($.postfix_expr, $.tid)),
+            field("receiver", choice($.postfix_expr, $.id_type)),
             ".",
             field("method", $.lid),
+            optional(field("type_arguments", $.type_argument_list)),
             field("arguments", $.argument_list),
         )),
 
         dot_expr: $ => prec.left(PREC.postfix, seq(
-            field("receiver", choice($.postfix_expr, $.tid)),
+            field("receiver", choice($.postfix_expr, $.id_type)),
             ".",
             field("member", $.lid),
         )),
@@ -244,12 +236,6 @@ export default grammar({
             return choice(...choice_arms);
         },
 
-        assignment_expr: $ => prec.right(PREC.assignment, seq(
-            field("left", $.expr),
-            field("operator", ":="),
-            field("right", $.expr),
-        )),
-
         sequence_expr: $ => prec.left(PREC.sequence, seq(
             field("left", $.expr),
             field("operator", ";"),
@@ -263,12 +249,15 @@ export default grammar({
         type: $ => choice($.primary_type, $.postfix_type),
         primary_type: $ => choice($.id_type, $.primitive_type, $.record_type),
         record_type: $ => seq("{", comma($.param), "}"),
-        id_type: $ => field("name", $.tid),
+        id_type: $ => seq(
+            field("name", $.tid),
+            optional(field("arguments", $.type_argument_list)),
+        ),
 
         primitive_type: _ => choice(
-            "int8", "int16", "int32", "int64",
-            "uint8", "uint16", "uint32", "uint64",
-            "float32", "float64", "string", "bool", "unit",
+            "Int8", "Int16", "Int32", "Int64",
+            "UInt8", "UInt16", "UInt32", "UInt64",
+            "Float32", "Float64", "Text", "Bool", "Unit",
         ),
 
         postfix_type: $ => $.array_type,
@@ -296,17 +285,27 @@ export default grammar({
             '"',
         )),
 
-        comment: _ => token(seq("#", /[^\r\n]*/)),
+        module_doc: _ => token(seq("#!", /[^\r\n]*/)),
+        definition_doc: _ => token(seq("##", /[^\r\n]*/)),
+        _comment: _ => token(seq("#", optional(seq(/[^!#\r\n]/, /[^\r\n]*/)))),
 
         //
         // Helpers
         //
 
-        param_list: $ => seq("(", comma($.param), ")"),
+        formal_list: $ => seq("<", comma1(field("name", $.tid)), ">"),
+        type_argument_list: $ => seq("<", comma1(field("type", $.type)), ">"),
+
+        param_list: $ => seq("(", choice(
+            seq(field("self", "self"), optional(choice(
+                field("trailing_comma", ","),
+                seq(",", comma1($.param)),
+            ))),
+            comma($.param),
+        ), ")"),
         param: $ => seq(
-            field("pattern", $.pattern),
-            ":",
-            field("type", $.type),
+            field("name", $.lid),
+            optional(seq(":", field("type", $.type))),
         ),
 
         argument_list: $ => seq("(", comma(field("argument", $.expr)), ")"),
@@ -321,5 +320,9 @@ function comma(rule) {
 
 /** @param {RuleOrLiteral} rule */
 function comma1(rule) {
-    return seq(rule, repeat(seq(",", rule)));
+    return seq(
+        rule,
+        repeat(seq(",", rule)),
+        optional(field("trailing_comma", ",")),
+    );
 }

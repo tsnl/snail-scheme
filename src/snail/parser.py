@@ -1,0 +1,339 @@
+"""Parse Snail source into immutable syntax nodes."""
+
+import ast as python_ast
+from typing import cast
+
+import tree_sitter
+import tree_sitter_snail
+
+from . import ast, source, vocab
+from .excepts import UserError
+
+__all__ = ["ParseError", "Parser"]
+
+
+#
+# Public API
+#
+
+
+class ParseError(UserError):
+    pass
+
+
+class Parser:
+    """Reuse one Tree-sitter parser across independent source files."""
+
+    def __init__(self) -> None:
+        self.tree_sitter_parser: tree_sitter.Parser = tree_sitter.Parser(
+            tree_sitter.Language(tree_sitter_snail.language())
+        )
+
+    def parse(self, source: source.File) -> ast.File:
+        """Parse the supplied text without performing file I/O."""
+        root = self.tree_sitter_parser.parse(source.text.encode("utf-8")).root_node
+        builder = Builder(source)
+        check_syntax(root, builder)
+        result = builder.build(root)
+        if not isinstance(result, ast.File):
+            raise NotImplementedError()
+        return result
+
+
+#
+# Syntax validation and AST construction
+#
+
+
+def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
+    """Raise a located error for the first invalid or missing syntax node."""
+    if not root.has_error:
+        return
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.is_error or node.is_missing:
+            message = f"expected {node.type}" if node.is_missing else "invalid syntax"
+            raise ParseError(builder.loc(node), message)
+        pending.extend(reversed([child for child in node.children if child.has_error]))
+    raise ParseError(builder.loc(root), "invalid syntax")
+
+
+class Builder:
+    def __init__(self, file: source.File) -> None:
+        self.file = file
+
+    def build(self, node: tree_sitter.Node) -> ast.BaseNode:
+        loc = self.loc(node)
+
+        kind = node.type
+
+        def raw(name: str) -> tree_sitter.Node | None:
+            return node.child_by_field_name(name)
+
+        def required(name: str) -> tree_sitter.Node:
+            result = raw(name)
+            if result is None:
+                raise NotImplementedError()
+            return result
+
+        def text(name: str) -> str:
+            return self.text(required(name))
+
+        def child[T: ast.BaseNode](name: str, cls: type[T]) -> T:
+            return self.build_as(required(name), cls)
+
+        def optional_child[T: ast.BaseNode](name: str, cls: type[T]) -> T | None:
+            value = raw(name)
+            return self.build_as(value, cls) if value is not None else None
+
+        def children[T: ast.BaseNode](name: str, cls: type[T]) -> tuple[T, ...]:
+            return tuple(
+                self.build_as(n, cls) for n in node.children_by_field_name(name)
+            )
+
+        def receiver() -> ast.PostfixExpr | ast.IdType:
+            value = child("receiver", ast.BaseNode)
+            assert isinstance(value, ast.PostfixExpr | ast.IdType)
+            return value
+
+        def formals() -> tuple[str, ...]:
+            n = raw("formals")
+            return (
+                tuple(self.text(c) for c in n.children_by_field_name("name"))
+                if n
+                else ()
+            )
+
+        match kind:
+            case "file":
+                return ast.File(
+                    loc=loc,
+                    docs=self.docs(node),
+                    definitions=tuple(
+                        cast(ast.Class | ast.Interface, self.build(n))
+                        for n in node.named_children
+                        if n.type in ("class", "interface")
+                    ),
+                )
+            case "class":
+                return ast.Class(
+                    loc=loc,
+                    formals=formals(),
+                    formals_trailing_comma=self.trailing(raw("formals")),
+                    docs=self.docs(node),
+                    name=text("name"),
+                    super=optional_child("super", ast.Type),
+                    with_list=self.items(raw("with_list"), ast.Type),
+                    with_list_trailing_comma=self.trailing(raw("with_list")),
+                    field_list=children("field_list", ast.Field),
+                    def_list=children("def_list", ast.Def),
+                )
+            case "interface":
+                return ast.Interface(
+                    loc=loc,
+                    docs=self.docs(node),
+                    name=text("name"),
+                    super=self.items(raw("super"), ast.Type),
+                    super_trailing_comma=self.trailing(raw("super")),
+                    body=tuple(
+                        cast(ast.Def | ast.Field, self.build(n))
+                        for n in node.children_by_field_name("body")
+                    ),
+                )
+            case "field_decl":
+                return ast.Field(
+                    loc=loc,
+                    docs=self.docs(node),
+                    declaration=child("declaration", ast.Param),
+                )
+            case "def":
+                return ast.Def(
+                    loc=loc,
+                    formals=formals(),
+                    formals_trailing_comma=self.trailing(raw("formals")),
+                    docs=self.docs(node),
+                    name=text("name"),
+                    has_self=required("params").child_by_field_name("self") is not None,
+                    params=self.items(raw("params"), ast.Param),
+                    params_trailing_comma=self.trailing(raw("params")),
+                    return_type=optional_child("return_type", ast.Type),
+                    body=optional_child("body", ast.Expr),
+                )
+            case "param":
+                return ast.Param(
+                    loc=loc, name=text("name"), type=optional_child("type", ast.Type)
+                )
+            case "int_expr":
+                return ast.IntExpr(loc=loc, value=int(text("value")))
+            case "float_expr":
+                return ast.FloatExpr(loc=loc, value=float(text("value")))
+            case "string_expr":
+                try:
+                    value = cast(object, python_ast.literal_eval(text("value")))
+                    assert isinstance(value, str)
+                except (SyntaxError, ValueError) as error:
+                    raise ParseError(loc, "invalid string escape") from error
+                return ast.StringExpr(loc=loc, value=value)
+            case "bool_expr":
+                return ast.BoolExpr(loc=loc, value=text("value") == "true")
+            case "lid_expr":
+                return ast.LidExpr(loc=loc, name=text("name"))
+            case "array_expr":
+                return ast.ArrayExpr(
+                    loc=loc,
+                    elements=children("element", ast.Expr),
+                    trailing_comma=self.trailing(node),
+                )
+            case "record_expr":
+                return ast.RecordExpr(
+                    loc=loc,
+                    fields=self.items(node, ast.RecordField),
+                    trailing_comma=self.trailing(node),
+                )
+            case "record_field":
+                return ast.RecordField(
+                    loc=loc, name=text("name"), value=child("value", ast.Expr)
+                )
+            case "paren_expr":
+                return ast.ParenExpr(loc=loc, value=optional_child("value", ast.Expr))
+            case "let_expr":
+                return ast.LetExpr(
+                    loc=loc,
+                    bind=child("bind", ast.Param),
+                    init=child("init", ast.Expr),
+                    body=child("body", ast.Expr),
+                )
+            case "if_expr":
+                return ast.IfExpr(
+                    loc=loc,
+                    condition=child("condition", ast.IfCondition),
+                    consequence=child("consequence", ast.Expr),
+                    alternative=child("alternative", ast.Expr),
+                )
+            case "if_condition":
+                if raw("expr_condition") is not None:
+                    return ast.ExprCondition(
+                        loc=loc, expr_condition=child("expr_condition", ast.Expr)
+                    )
+                return ast.CastCondition(
+                    loc=loc, cast_condition=child("cast_condition", ast.DowncastBinding)
+                )
+            case "downcast_binding":
+                return ast.DowncastBinding(
+                    loc=loc,
+                    name=text("name"),
+                    type=child("type", ast.Type),
+                    value=child("value", ast.Expr),
+                )
+            case "construction_expr":
+                return ast.ConstructionExpr(
+                    loc=loc,
+                    type=child("type", ast.IdType),
+                    fields=children("field", ast.RecordField),
+                    trailing_comma=self.trailing(node),
+                )
+            case "method_call_expr":
+                return ast.MethodCallExpr(
+                    loc=loc,
+                    type_arguments=self.items(raw("type_arguments"), ast.Type),
+                    type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
+                    receiver=receiver(),
+                    method=text("method"),
+                    arguments=self.items(raw("arguments"), ast.Expr),
+                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                )
+            case "index_expr":
+                return ast.IndexExpr(
+                    loc=loc,
+                    receiver=child("receiver", ast.PostfixExpr),
+                    index=child("index", ast.Expr),
+                )
+            case "dot_expr":
+                return ast.DotExpr(loc=loc, receiver=receiver(), member=text("member"))
+            case "unary_expr":
+                return ast.UnaryExpr(
+                    loc=loc,
+                    operator=cast(vocab.UnaryOperator, text("operator")),
+                    operand=child("operand", ast.Expr),
+                )
+            case "binary_expr":
+                return ast.BinaryExpr(
+                    loc=loc,
+                    left=child("left", ast.Expr),
+                    operator=cast(vocab.BinaryOperator, text("operator")),
+                    right=child("right", ast.Expr),
+                )
+            case "sequence_expr":
+                return ast.SequenceExpr(
+                    loc=loc,
+                    left=child("left", ast.Expr),
+                    right=child("right", ast.Expr),
+                )
+            case "id_type" | "tid":
+                return ast.IdType(
+                    loc=loc,
+                    name=text("name") if kind == "id_type" else self.text(node),
+                    arguments=self.items(raw("arguments"), ast.Type),
+                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                )
+            case "primitive_type":
+                return ast.PrimitiveType(
+                    loc=loc, name=cast(vocab.PrimitiveType, self.text(node))
+                )
+            case "record_type":
+                return ast.RecordType(
+                    loc=loc,
+                    fields=self.items(node, ast.Param),
+                    trailing_comma=self.trailing(node),
+                )
+            case "array_type":
+                return ast.ArrayType(loc=loc, element=child("element", ast.Type))
+            case _:
+                raise NotImplementedError()
+
+    def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:
+        # Strip the marker and at most one conventional separating space.
+        return tuple(
+            self.text(doc)[2:].removeprefix(" ")
+            for doc in node.children_by_field_name("docs")
+        )
+
+    def items[T: ast.BaseNode](
+        self,
+        node: tree_sitter.Node | None,
+        cls: type[T],
+    ) -> tuple[T, ...]:
+        return (
+            tuple(self.build_as(child, cls) for child in node.named_children)
+            if node
+            else ()
+        )
+
+    def build_as[T: ast.BaseNode](self, node: tree_sitter.Node, cls: type[T]) -> T:
+        value = self.build(node)
+        if not isinstance(value, cls):
+            raise NotImplementedError()
+        return value
+
+    def loc(self, node: tree_sitter.Node) -> source.Loc:
+        return source.Loc(
+            self.file,
+            source.Span(
+                source.Cursor(
+                    node.start_byte, node.start_point.row, node.start_point.column
+                ),
+                source.Cursor(node.end_byte, node.end_point.row, node.end_point.column),
+            ),
+        )
+
+    @staticmethod
+    def trailing(node: tree_sitter.Node | None) -> bool:
+        return (
+            node is not None and node.child_by_field_name("trailing_comma") is not None
+        )
+
+    @staticmethod
+    def text(node: tree_sitter.Node) -> str:
+        assert node.text is not None
+        return node.text.decode("utf-8")
