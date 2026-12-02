@@ -637,18 +637,18 @@ items:span(0, half, 2)                 # a span is Copy, and handed as it is
 text:to_i64()?
 ```
 
-**The colon of a call touches the name after it**, which is how it is
-told from the colon of `x: T`. So a colon that means "has type" or
-"implements" and follows an expression is followed by a space. There are
-three such places:
+**The rule is an expression, a colon, a name and its arguments**
+*(decided)*, and nothing else has that shape, so spaces do not matter. A
+colon also gives a type or a trait to what stands before it, and in the
+three places where what stands before it could be an expression, that
+reading is taken first:
 
-- `impl A: Show` and `where (C.Item: Repr)`. Without the space neither
-  parses.
-- `Fn(item: Vec(u8))`. Without the space, `item:Vec(u8)` would be a call
-  and the parameter would have no name. The compiler refuses that and
-  says to write the space.
+- a parameter of `Fn(...)` or `FnOnce(...)`, which are keywords that
+  read their own parameters: `Fn(item: Vec(u8))` names `item`;
+- the head of an `impl`: `impl List(T): Describe`;
+- a `where`: `where (C.Item: Repr)`.
 
-So a missing space is always an error and never a different meaning.
+A call written with a colon in one of those places is in parentheses.
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements

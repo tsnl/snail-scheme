@@ -82,10 +82,10 @@ impl Vec3(u8): Show(u8) =
       receiver: (field_expression
         value: (method_call_expression
           receiver: (identifier)
-          method: (method_name)
+          method: (identifier)
           argument: (identifier))
         field: (identifier))
-      method: (method_name)))
+      method: (identifier)))
   (definition
     name: (identifier)
     type: (identifier)
@@ -94,14 +94,14 @@ impl Vec3(u8): Show(u8) =
         left: (method_call_expression
           receiver: (reference_expression
             place: (identifier))
-          method: (method_name))
+          method: (identifier))
         right: (dereference_expression
           reference: (method_call_expression
             receiver: (reference_expression
               place: (field_expression
                 value: (identifier)
                 field: (identifier)))
-            method: (method_name)
+            method: (identifier)
             argument: (integer))))
       right: (unary_expression
         operand: (try_expression
@@ -110,8 +110,8 @@ impl Vec3(u8): Show(u8) =
               receiver: (reference_expression
                 place: (dereference_expression
                   reference: (identifier)))
-              method: (method_name))
-            method: (method_name))))))
+              method: (identifier))
+            method: (identifier))))))
   (impl_declaration
     type: (call_expression
       function: (identifier)
@@ -130,7 +130,74 @@ impl Vec3(u8): Show(u8) =
         receiver: (field_expression
           value: (identifier)
           field: (identifier))
-        method: (method_name)))))
+        method: (identifier)))))
+
+================================================================================
+A colon that gives a type or a trait is read before a call
+================================================================================
+
+for (C: Type)
+where (C: Container, C.Item:Convert(u8))
+impl List(C):Describe(C) =
+    fun describe(items: Self) -> String = items : first() : show()
+
+def f(g: Fn(item:Vec(u8), Vec(u8)) -> u64) -> u64 = 0
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (impl_declaration
+    generics: (generics
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      (constraint
+        type: (identifier)
+        trait: (identifier))
+      (constraint
+        type: (field_expression
+          value: (identifier)
+          field: (identifier))
+        trait: (call_expression
+          function: (identifier)
+          argument: (identifier))))
+    type: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    trait: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    (function
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      result: (identifier)
+      body: (method_call_expression
+        receiver: (method_call_expression
+          receiver: (identifier)
+          method: (identifier))
+        method: (identifier))))
+  (definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (function_type
+          (function_type_parameter
+            name: (identifier)
+            type: (call_expression
+              function: (identifier)
+              argument: (identifier)))
+          (function_type_parameter
+            type: (call_expression
+              function: (identifier)
+              argument: (identifier)))
+          result: (identifier))))
+    result: (identifier)
+    body: (integer)))
 
 ================================================================================
 A reference to a place, and what a reference points at

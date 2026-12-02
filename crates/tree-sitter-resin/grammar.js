@@ -33,6 +33,7 @@ const PREC = {
   method: 8,
   reference: 9,
   postfix: 10,
+  annotated: 11,
 };
 
 /** `rule, rule, rule` with an optional comma after the last. */
@@ -258,8 +259,11 @@ module.exports = grammar({
       $._postfix,
     ),
 
-    // What a result type may be without parentheses.
-    _type: $ => choice($.function_type, $._postfix),
+    // What a result type may be without parentheses, and what stands on
+    // either side of the colon in the head of an `impl` and in a `where`.
+    // There a colon after it gives it a trait: that reading comes before a
+    // call, which would be written in parentheses.
+    _type: $ => choice($.function_type, prec(PREC.annotated, $._postfix)),
 
     let_expression: $ => prec.right(seq(
       'let',
@@ -335,8 +339,12 @@ module.exports = grammar({
       field('result', $._type),
     )),
 
-    function_type_parameter: $ => seq(
-      optional(seq(field('name', $.identifier), ':')),
+    // A name and a colon here name the parameter, before anything else is
+    // tried: `Fn(item:Vec(u8))` has a parameter `item`.
+    function_type_parameter: $ => choice(
+      prec(1, seq(
+        field('name', $.identifier), ':', field('type', $._expression),
+      )),
       field('type', $._expression),
     ),
 
@@ -385,13 +393,15 @@ module.exports = grammar({
     )),
 
     // `xs:append(more)` is `append(xs, more)`: another way to write a call,
-    // with what stands before the colon as the first argument. The colon
-    // touches the name, which is how it is told from the colon of `x: T`.
-    // So where an expression is followed by a colon that means "has type"
-    // or "implements", a space follows that colon: `impl A: Show`.
+    // with what stands before the colon as the first argument. The rule is
+    // an expression, a colon, a name and its arguments, and nothing else
+    // has that shape. In the three places where a colon gives a type or a
+    // trait to what stands before it, that reading is taken first: a
+    // parameter of `Fn(...)`, the head of an `impl`, and a `where`.
     method_call_expression: $ => prec(PREC.method, seq(
       field('receiver', choice($._postfix, $.reference_expression)),
-      field('method', $.method_name),
+      ':',
+      field('method', $.identifier),
       '(', commas(field('argument', $._expression)), ')',
     )),
 
@@ -494,9 +504,6 @@ module.exports = grammar({
     // ---- Tokens ----
 
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
-
-    // `:append`, one token.
-    method_name: _ => token(seq(':', /[A-Za-z_][A-Za-z0-9_]*/)),
 
     integer: _ => token(choice(
       /[0-9][0-9_]*/,

@@ -1,3 +1,0 @@
-tests/feedback/colon_in_function_type.resin:3:13: syntax error: this colon touches the name after it, so it is a call: write a space after the colon to name the parameter
-3 | def f(g: Fn(item:Vec(u8)) -> u64) -> u64 = 0
-  |             ^^^^^^^^^^^^

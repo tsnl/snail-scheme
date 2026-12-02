@@ -5342,7 +5342,7 @@
         "required": true,
         "types": [
           {
-            "type": "method_name",
+            "type": "identifier",
             "named": true
           }
         ]
@@ -7262,10 +7262,6 @@
   {
     "type": "match",
     "named": false
-  },
-  {
-    "type": "method_name",
-    "named": true
   },
   {
     "type": "not",

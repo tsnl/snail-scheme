@@ -880,25 +880,12 @@ impl Lowering<'_> {
     /// no later pass knows which was written.
     fn method_call(&mut self, node: Node<'_>) -> ExprKind {
         let receiver = self.field_expr(node, "receiver");
-        let function = match node.child_by_field_name("method") {
-            Some(method) => self.method_name(method),
-            None => self.absent(node, "a name"),
-        };
+        let function = self.field_expr(node, "method");
         let mut arguments = vec![receiver];
         arguments.extend(self.exprs(field_children(node, "argument")));
         ExprKind::Call {
             function: Box::new(function),
             arguments,
-        }
-    }
-
-    /// A `method_name` token is the colon and the name: `:append`.
-    fn method_name(&mut self, node: Node<'_>) -> Expr {
-        let token = self.span(node);
-        let name = self.text(node).trim_start_matches(':');
-        Expr {
-            span: Span::new(self.source, token.start + 1, token.end),
-            kind: ExprKind::Name(Symbol::intern(name)),
         }
     }
 
@@ -1030,22 +1017,8 @@ impl Lowering<'_> {
         }
     }
 
-    /// `item: T`, or `T` alone. A colon that touches the name after it is
-    /// a call, so `Fn(item:Vec(u8))` would be a parameter with no name,
-    /// of type `Vec(item, u8)`. Nobody means that, and it is refused.
     fn function_type_parameter(&mut self, node: Node<'_>) -> FunctionTypeParameter {
         let name = node.child_by_field_name("name");
-        let type_ = node.child_by_field_name("type");
-        let call_of_a_name = type_.filter(|type_| {
-            let receiver = type_.child_by_field_name("receiver");
-            type_.kind() == "method_call_expression"
-                && receiver.is_some_and(|receiver| receiver.kind() == "identifier")
-        });
-        if let (None, Some(call)) = (name, call_of_a_name) {
-            let message = "this colon touches the name after it, so it is a call: \
-                           write a space after the colon to name the parameter";
-            self.error(self.span(call), message);
-        }
         FunctionTypeParameter {
             span: self.span(node),
             name: name.map(|name| self.name(name)),
