@@ -1,0 +1,48 @@
+{
+    "name": "tree-sitter-snail",
+    "version": "0.1.0",
+    "description": "Snail grammar for tree-sitter",
+    "type": "module",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/tree-sitter/tree-sitter-snail.git"
+    },
+    "license": "MIT",
+    "author": {
+        "name": "Nikhil Idiculla",
+        "email": "nikhil.idiculla@gmail.com"
+    },
+    "main": "bindings/node",
+    "types": "bindings/node",
+    "keywords": [
+        "incremental",
+        "parsing",
+        "tree-sitter",
+        "snail"
+    ],
+    "files": [
+        "grammar.js",
+        "tree-sitter.json",
+        "src/**",
+        "*.wasm"
+    ],
+    "dependencies": {},
+    "devDependencies": {
+        "prebuildify": "^6.0.1",
+        "tree-sitter": "^0.25.0",
+        "tree-sitter-cli": "^0.27.1"
+    },
+    "peerDependencies": {
+        "tree-sitter": "^0.25.0"
+    },
+    "peerDependenciesMeta": {
+        "tree-sitter": {
+            "optional": true
+        }
+    },
+    "scripts": {
+        "prestart": "tree-sitter build --wasm",
+        "start": "tree-sitter playground",
+        "test": "node --test bindings/node/*_test.js"
+    }
+}

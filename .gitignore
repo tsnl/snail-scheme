@@ -1,0 +1,26 @@
+# Tree-sitter generated
+tree-sitter-snail/src
+tree-sitter-snail/bindings
+
+# Python artifacts
+.venv/
+dist/
+*.egg-info
+*.whl
+__pycache__
+
+# Node artifacts
+build/
+prebuilds/
+node_modules/
+
+# Grammar volatiles
+*.wasm
+*.obj
+*.o
+
+# Archives
+*.tar.gz
+*.tgz
+*.zip
+*.jar

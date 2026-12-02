@@ -1,0 +1,42 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "snail",
+      "camelcase": "Snail",
+      "title": "Snail",
+      "scope": "source.snail",
+      "file-types": [
+        "snail"
+      ],
+      "injection-regex": "^snail$",
+      "class-name": "TreeSitterSnail"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Snail grammar for tree-sitter",
+    "authors": [
+      {
+        "name": "Nikhil Idiculla",
+        "email": "nikhil.idiculla@gmail.com",
+        "url": ""
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/tree-sitter/tree-sitter-snail",
+      "funding": ""
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "java": false,
+    "node": false,
+    "python": true,
+    "rust": false,
+    "swift": false,
+    "zig": false
+  }
+}

@@ -1,0 +1,22 @@
+class Fibonacci =
+    def fn(n: int) -> int =
+        # No 'if' without 'else' supported
+        if n <= 1 then
+            n
+        else
+            var f0 = fibonacci(n - 1);
+            var f1 = fibonacci(n - 2);
+            f0 + f1
+
+    def main() =
+        var f0 = Fibonacci.fn(42);
+        var f1 = Fibonacci.fn(44);
+        f0 + f1
+
+class MyNextClass extends Fibonacci =
+    var field1: T1
+    var field2: T2
+
+    def placeholder() =
+        ()
+

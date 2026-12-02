@@ -1,0 +1,24 @@
+[project]
+name = "snail"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [{ name = "Nikhil Idiculla", email = "nikhil.idiculla@gmail.com" }]
+requires-python = ">=3.13"
+dependencies = [
+    "tree-sitter>=0.27.0",
+    "tree-sitter-snail",
+]
+
+[project.scripts]
+snail = "snail.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.workspace]
+members = ["tree-sitter-snail", "."]
+
+[tool.uv.sources]
+tree-sitter-snail = { workspace = true }

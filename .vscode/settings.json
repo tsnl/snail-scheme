@@ -1,0 +1,5 @@
+{
+    "editor.formatOnSave": true,
+    "nixEnvSelector.nixFile": "${workspaceFolder}/shell.nix",
+    "nixEnvSelector.useFlakes": false
+}
