@@ -16,7 +16,7 @@
 //!
 //! 1. its own declarations, and as names of their own, each operation of
 //!    its effects and each function of its traits, since both are called
-//!    as plain functions. An enum's cases are not: `List::Cons` is found
+//!    as plain functions. An enum's cases are not: `List.Cons` is found
 //!    through `List`. Nor are a trait's associated types: `Self::Item`;
 //! 2. the names it imports;
 //! 3. the prelude, which the first two shadow.
@@ -24,7 +24,7 @@
 //! A name may come from one of these only once, but for one case (README,
 //! section 4): operations of different effects may share a name. Then the
 //! bare name is ambiguous in that module, the scope keeps every candidate,
-//! and the checker asks for the effect to be written, `Exn::raise`.
+//! and the checker asks for the effect to be written, `Exn.raise`.
 
 use std::collections::HashMap;
 

@@ -82,9 +82,9 @@ Constructor patterns with and without arguments
 
 def f() -> i64 =
     match x with
-    | List::Empty -> 0
-    | List::Cons(Option::Some(y), rest) -> 1
-    | a::b::C() -> 2
+    | List.Empty -> 0
+    | List.Cons(Option.Some(y), rest) -> 1
+    | a.b.C() -> 2
 
 --------------------------------------------------------------------------------
 
@@ -128,7 +128,7 @@ Struct patterns by name and by path
 def f() -> i64 =
     match x with
     | Vec3 { x, y = 0.0, z = _ } -> 0
-    | Shape::Circle { radius, } -> 1
+    | Shape.Circle { radius, } -> 1
     | Empty {} -> 2
 
 --------------------------------------------------------------------------------

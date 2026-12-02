@@ -360,7 +360,7 @@ a `where` is a static parameter the compiler fills in.
 trait Container =                        # Container(Self: Type) : Kind
     Item: Type
     Mapped: Fn(B: Type) -> Type
-    first_item: Fn(container: Self) -> Option(Self::Item)
+    first_item: Fn(container: Self) -> Option(Self.Item)
 
 impl Numbers: Container = ...            # an Instance of Container(Numbers)
 
@@ -375,18 +375,20 @@ impl List(T): Describe = ...             # a function from T's instance
 - **Finding an instance** looks at the evaluated type's head. A declared
   or built-in type: the one `impl` of that trait whose head matches, its
   own `for` parameters solved by matching and its `where` found in turn.
-  A stuck type, such as `T` or `C::Item`: a `where` in the context.
+  A stuck type, such as `T` or `C.Item`: a `where` in the context.
   `impl` heads may not overlap; that is checked when they are declared.
   A constraint whose type is still a metavariable waits until it is
   solved.
-- **An associated type is a member that is a type.** `C::Item` under
+- **An associated type is a member that is a type.** `C.Item` under
   `where (C: Container)` evaluates to a stuck `Member` of the instance
   variable. With `C` known it evaluates to `i64`. `Mapped(B)` is a call
   of a static function. Nothing in the checker is special to associated
   types or to generic ones.
-- **`A::b` in general** is decided by what `A` evaluates to: an enum's
-  case, an effect's operation (`Exn::raise`), or a member of the one
-  trait in scope that `A` implements and that has a `b`.
+- **`a.b` in general** is decided by what `a` is. A value of a struct
+  type: its field. Otherwise `a` is a type or an effect, and `b` is a
+  member of it: an enum's case, an effect's operation (`Exn.raise`), or
+  a member of the one trait in scope that `a` implements and that has a
+  `b`. The elaborator infers `a` first, and its type says which.
 - **`Fn` and `FnOnce`** are built-in traits with the signature as their
   arguments. Each lambda written is a type of its own, `LambdaType`,
   applied to the static variables in scope where it stands, and the

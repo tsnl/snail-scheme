@@ -35,10 +35,10 @@
 
 (call_expression function: (identifier) @function.call)
 (method_call_expression method: (method_name) @function.call)
-(call_expression function: (path_expression name: (identifier) @function.call))
+(call_expression function: (field_expression field: (identifier) @function.call))
 ((call_expression function: (identifier) @constructor)
   (#match? @constructor "^[A-Z]"))
-((path_expression name: (identifier) @constructor)
+((field_expression field: (identifier) @constructor)
   (#match? @constructor "^[A-Z]"))
 (path (identifier) @constructor .)
 
@@ -67,4 +67,4 @@
 ] @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
-["," ";" ":" "." "::"] @punctuation.delimiter
+["," ";" ":" "."] @punctuation.delimiter

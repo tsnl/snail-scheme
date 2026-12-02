@@ -364,7 +364,6 @@ module.exports = grammar({
       $.dereference_expression,
       $.method_call_expression,
       $.field_expression,
-      $.path_expression,
       $.try_expression,
       $.construct_expression,
       $._primary,
@@ -394,11 +393,6 @@ module.exports = grammar({
 
     field_expression: $ => prec(PREC.postfix, seq(
       field('value', $._postfix), '.', field('field', $.identifier),
-    )),
-
-    // `Color::Primary`, `Self::Item`, `Exn::raise`.
-    path_expression: $ => prec(PREC.postfix, seq(
-      field('scope', $._postfix), '::', field('name', $.identifier),
     )),
 
     // `e?` gives the `Ok` value, or returns the `Err` from the function.
@@ -463,14 +457,14 @@ module.exports = grammar({
       $.boolean,
     ),
 
-    // A case is always written with its enum: `List::Cons(x, rest)`. A bare
+    // A case is always written with its enum: `List.Cons(x, rest)`. A bare
     // name in a pattern binds.
     constructor_pattern: $ => seq(
       field('constructor', $.path),
       optional(seq('(', commas(field('argument', $._pattern)), ')')),
     ),
 
-    path: $ => seq($.identifier, repeat1(seq('::', $.identifier))),
+    path: $ => seq($.identifier, repeat1(seq('.', $.identifier))),
 
     tuple_pattern: $ => seq(
       '(', $._pattern, repeat1(seq(',', $._pattern)), optional(','), ')',

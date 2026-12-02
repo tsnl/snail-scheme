@@ -295,11 +295,6 @@ pub enum ExprKind {
         value: Box<Expr>,
         field: Name,
     },
-    /// `List::Cons`, `Self::Item`, `Exn::raise`.
-    Path {
-        scope: Box<Expr>,
-        name: Name,
-    },
     /// `e?`
     Try(Box<Expr>),
     /// `Vec3 { x = 1.0, y = 2.0, z = 3.0 }`
@@ -461,7 +456,7 @@ pub enum PatternKind {
     Binding(Symbol),
     /// `-1`, `"text"`, `'c'`, `true`.
     Literal { negated: bool, literal: Literal },
-    /// `List::Cons(x, rest)`, or `Color::Red` with no parentheses, when
+    /// `List.Cons(x, rest)`, or `Color.Red` with no parentheses, when
     /// `arguments` is `None`.
     Constructor {
         constructor: Path,
@@ -478,7 +473,7 @@ pub enum PatternKind {
     },
 }
 
-/// `List::Cons`: names joined by `::`. A struct pattern's may be one name.
+/// `List.Cons`: names joined by dots. A struct pattern's may be one name.
 #[derive(Clone, Debug)]
 pub struct Path {
     pub span: Span,

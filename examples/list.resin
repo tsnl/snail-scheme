@@ -15,8 +15,8 @@ enum List(T: Type) =
 for (A: Type, B: Type, E: Effect)
 def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
     match xs with
-    | List::Empty -> List::Empty
-    | List::Cons(x, rest) -> List::Cons(f(x), box(map(f, unbox(rest))))
+    | List.Empty -> List.Empty
+    | List.Cons(x, rest) -> List.Cons(f(x), box(map(f, unbox(rest))))
 
 # `sum` only reads, so it takes a Ref. Matching through a Ref gives a copy
 # of `x`, which is Copy, and a Ref into the tail's box in place of the one
@@ -24,14 +24,14 @@ def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
 def sum(xs: Ref(List(i64))) -> i64 =
     def go(rest: Ref(List(i64)), total: i64) -> i64 =
         match rest with
-        | List::Empty -> total
-        | List::Cons(x, tail) -> go(tail, total + x)
+        | List.Empty -> total
+        | List.Cons(x, tail) -> go(tail, total + x)
     in
     go(xs, 0)
 
 def range(from: i64, to: i64) -> List(i64) =
-    if from >= to then List::Empty
-    else List::Cons(from, box(range(from + 1, to)))
+    if from >= to then List.Empty
+    else List.Cons(from, box(range(from + 1, to)))
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # clone, which is written. Handing `xs` to both does not compile.

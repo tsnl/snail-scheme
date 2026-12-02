@@ -198,7 +198,7 @@ def h() -> Fn(i64) -> i64 = |i| at(&table, i).* * 2 + r.count.*
 Postfix chains
 ================================================================================
 
-def x: i64 = f(a)(b).c::D::e?
+def x: i64 = f(a)(b).c.D.e?
 
 --------------------------------------------------------------------------------
 
@@ -207,17 +207,17 @@ def x: i64 = f(a)(b).c::D::e?
     name: (identifier)
     type: (identifier)
     body: (try_expression
-      value: (path_expression
-        scope: (path_expression
-          scope: (field_expression
+      value: (field_expression
+        value: (field_expression
+          value: (field_expression
             value: (call_expression
               function: (call_expression
                 function: (identifier)
                 argument: (identifier))
               argument: (identifier))
             field: (identifier))
-          name: (identifier))
-        name: (identifier)))))
+          field: (identifier))
+        field: (identifier)))))
 
 ================================================================================
 Construction and update

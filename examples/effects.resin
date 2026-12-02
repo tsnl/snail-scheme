@@ -20,9 +20,9 @@ effect Exn =
 # with what they owned.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun drop(value: i64) -> Result(i64, String) = Result::Ok(value)
+        fun drop(value: i64) -> Result(i64, String) = Result.Ok(value)
         fun raise(message: String) Return -> Result(i64, String) =
-            Result::Err(message)
+            Result.Err(message)
 
 # A Str is a reference and so is Copy: `text` is used twice, and only the
 # first use adds to a count. The message is a literal, which is a Str
@@ -88,6 +88,6 @@ effect Yield(T: Type) =
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
-        fun drop(done: ()) -> List(T) = List::Empty
+        fun drop(done: ()) -> List(T) = List.Empty
         fun yield(item: T) Continue -> List(T) =
-            List::Cons(item, box(continue(())))
+            List.Cons(item, box(continue(())))

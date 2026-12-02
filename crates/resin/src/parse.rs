@@ -729,10 +729,6 @@ impl Lowering<'_> {
                 value: self.boxed(node, "value"),
                 field: self.name_field(node, "field"),
             },
-            "path_expression" => ExprKind::Path {
-                scope: self.boxed(node, "scope"),
-                name: self.name_field(node, "name"),
-            },
             "try_expression" => ExprKind::Try(self.boxed(node, "value")),
             "construct_expression" => ExprKind::Construct {
                 type_: self.boxed(node, "type"),
@@ -1251,7 +1247,7 @@ impl Lowering<'_> {
         PatternKind::Struct { type_, fields }
     }
 
-    /// A `path` node, `List::Cons`, or a lone name, as a struct pattern's
+    /// A `path` node, `List.Cons`, or a lone name, as a struct pattern's
     /// type may be.
     fn path(&mut self, node: Option<Node<'_>>, parent: Node<'_>) -> Path {
         let Some(node) = node else {

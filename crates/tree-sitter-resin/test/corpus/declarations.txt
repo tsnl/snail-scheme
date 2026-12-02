@@ -34,7 +34,7 @@ Generics with a where clause
 ================================================================================
 
 for (A: Type, E: Effect)
-where (A: Ord, C::Item: Convert(B))
+where (A: Ord, C.Item: Convert(B))
 def f(x: A) E -> A = x
 
 --------------------------------------------------------------------------------
@@ -53,9 +53,9 @@ def f(x: A) E -> A = x
         type: (identifier)
         trait: (identifier))
       (constraint
-        type: (path_expression
-          scope: (identifier)
-          name: (identifier))
+        type: (field_expression
+          value: (identifier)
+          field: (identifier))
         trait: (call_expression
           function: (identifier)
           argument: (identifier))))
@@ -169,7 +169,7 @@ A trait with an associated type, a generic one and a function
 trait Container =
     Item: Type
     Mapped: Fn(B: Type) -> Type
-    first_item: Fn(container: Self) -> Option(Self::Item)
+    first_item: Fn(container: Self) -> Option(Self.Item)
 
 --------------------------------------------------------------------------------
 
@@ -194,9 +194,9 @@ trait Container =
           type: (identifier))
         result: (call_expression
           function: (identifier)
-          argument: (path_expression
-            scope: (identifier)
-            name: (identifier)))))))
+          argument: (field_expression
+            value: (identifier)
+            field: (identifier)))))))
 
 ================================================================================
 An impl with generics, type members and functions
@@ -207,7 +207,7 @@ where (T: Describe)
 impl List(T): Container =
     Item = T
     Mapped(B: Type) = List(B)
-    fun first_item(container: Self) -> Option(T) = Option::None
+    fun first_item(container: Self) -> Option(T) = Option.None
 
 --------------------------------------------------------------------------------
 
@@ -246,9 +246,9 @@ impl List(T): Container =
       result: (call_expression
         function: (identifier)
         argument: (identifier))
-      body: (path_expression
-        scope: (identifier)
-        name: (identifier)))))
+      body: (field_expression
+        value: (identifier)
+        field: (identifier)))))
 
 ================================================================================
 Externs with and without a symbol

@@ -272,7 +272,6 @@ fn expr_sexp(expr: &Expr) -> Sexp {
                 .chain(arguments.iter().map(expr_sexp)),
         ),
         ExprKind::Field { value, field } => list("field", [expr_sexp(value), name(*field)]),
-        ExprKind::Path { scope, name: last } => list("path", [expr_sexp(scope), name(*last)]),
         ExprKind::Try(value) => list("try", [expr_sexp(value)]),
         ExprKind::Construct { type_, fields } => list(
             "construct",
@@ -450,7 +449,7 @@ fn path_text(path: &Path) -> String {
         .iter()
         .map(|name| name.symbol.text())
         .collect();
-    segments.join("::")
+    segments.join(".")
 }
 
 fn dotted(segments: &[Name]) -> String {

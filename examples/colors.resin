@@ -27,15 +27,15 @@ impl Vec3(u8): ToHex =
 impl PrimaryColor: ToHex =
     fun to_hex(value: Self) -> String =
         match value with
-        | PrimaryColor::Red -> to_string("#ff0000")
-        | PrimaryColor::Green -> to_string("#00ff00")
-        | PrimaryColor::Blue -> to_string("#0000ff")
+        | PrimaryColor.Red -> to_string("#ff0000")
+        | PrimaryColor.Green -> to_string("#00ff00")
+        | PrimaryColor.Blue -> to_string("#0000ff")
 
 impl Color: ToHex =
     fun to_hex(value: Self) -> String =
         match value with
-        | Color::Primary(primary) -> to_hex(primary)
-        | Color::RGB8(rgb) -> to_hex(rgb)
+        | Color.Primary(primary) -> to_hex(primary)
+        | Color.RGB8(rgb) -> to_hex(rgb)
 
 # `colors` is a span, not the Vec: the caller keeps its Vec. Each Color
 # is copied out as it is read, and the strings are new: a literal is a

@@ -333,15 +333,15 @@ effect Yield(T: Type) =
 `handle body with clauses` runs `body` with one clause for each operation
 of one effect. The clauses name the operations; no label is written. So
 an operation's name must mean one effect where it is used: when two
-effects in scope share one, it is written `Exn::raise`. No operation is
+effects in scope share one, it is written `Exn.raise`. No operation is
 named `drop`.
 
 ```
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun drop(value: i64) -> Result(i64, String) = Result::Ok(value)
+        fun drop(value: i64) -> Result(i64, String) = Result.Ok(value)
         fun raise(message: String) Return -> Result(i64, String) =
-            Result::Err(message)
+            Result.Err(message)
 ```
 
 **A clause answers its operation.** Its name, parameters and result are
@@ -369,9 +369,9 @@ value is then the value of the whole `handle`, so its result type is the
   for (T: Type)
   def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
       handle produce() with
-          fun drop(done: ()) -> List(T) = List::Empty
+          fun drop(done: ()) -> List(T) = List.Empty
           fun yield(item: T) Continue -> List(T) =
-              List::Cons(item, box(continue(())))
+              List.Cons(item, box(continue(())))
   ```
 
   What it cannot be yet is kept in a data structure: its type cannot be
@@ -571,6 +571,12 @@ only start the next `match` arm, and a bar where an expression starts can
 only be a lambda. Then `fun` means one thing: it implements something
 already declared, a trait's member in an `impl` or an operation in a
 `handle`.
+
+**A dot reaches a type's members** *(decided)*, as it reaches a value's
+fields: `PrimaryColor.Red` is a case, `Exn.raise` an operation and
+`Self.Item` an associated type. Types are expressions, so one form
+serves, and what stands before the dot says which is meant. There is no
+`::`. In a pattern a dotted name is always a case: `List.Cons(x, rest)`.
 
 **An `enum`'s cases are written under it** *(decided, a convention)*:
 one to a line, each bar at the margin of `enum`, as a `match`'s arms
