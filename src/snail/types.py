@@ -20,6 +20,7 @@ __all__ = [
     "ParamType",
     "PrimitiveType",
     "RecordType",
+    "SpanType",
     "StructDecl",
     "StructType",
     "TraitDecl",
@@ -39,8 +40,10 @@ def describe(type_: Type) -> str:
     match type_:
         case PrimitiveType(name=name):
             return name
-        case ArrayType(element=element):
-            return f"Array<{describe(element)}>"
+        case ArrayType(element=element, length=length):
+            return f"[{length}]{describe(element)}"
+        case SpanType(element=element):
+            return f"[]{describe(element)}"
         case RecordType(fields=fields):
             return (
                 "{" + ", ".join(f"{f.name}: {describe(f.type)}" for f in fields) + "}"
@@ -60,8 +63,10 @@ def erase(type_: Type) -> Type:
     match type_:
         case ParamType(actual=actual):
             return erase(actual)
-        case ArrayType(element=element):
-            return ArrayType(erase(element))
+        case ArrayType(element=element, length=length):
+            return ArrayType(erase(element), length)
+        case SpanType(element=element):
+            return SpanType(erase(element))
         case RecordType(fields=fields):
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
@@ -72,7 +77,15 @@ def erase(type_: Type) -> Type:
             return type_
 
 
-type Type = PrimitiveType | ArrayType | RecordType | StructType | EnumType | ParamType
+type Type = (
+    PrimitiveType
+    | ArrayType
+    | SpanType
+    | RecordType
+    | StructType
+    | EnumType
+    | ParamType
+)
 
 
 #
@@ -141,6 +154,16 @@ class PrimitiveType:
 
 @dataclass(frozen=True)
 class ArrayType:
+    """`[n]T`: exactly `length` values."""
+
+    element: Type
+    length: int
+
+
+@dataclass(frozen=True)
+class SpanType:
+    """`[]T`: a view of some count of values held by an array."""
+
     element: Type
 
 

@@ -45,8 +45,8 @@ VALTYPES: Mapping[vocab.PrimitiveType, lir.ValType] = {
     "Unit": "i32",
 }
 
-# Text is represented by its UTF-8 bytes.
-BYTES = t.ArrayType(t.PrimitiveType("UInt8"))
+# Text wraps a span of its UTF-8 bytes, and is represented as one.
+BYTES = t.SpanType(t.PrimitiveType("UInt8"))
 
 
 def views(type_: t.PrimitiveType) -> Mapping[str, t.Type]:
@@ -80,8 +80,7 @@ def binary(
     `&&` and `||` are control flow, not instructions; lowering handles them.
     """
     if name == "Text":
-        equality = reference_equality(operator)
-        return (equality, "Bool") if equality else None
+        return None
     v = VALTYPES[name]
     sign = "_u" if name in UNSIGNED else "_s" if name in SIGNED else ""
     if operator in ("==", "!=") and name != "Unit":

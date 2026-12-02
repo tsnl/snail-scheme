@@ -359,7 +359,13 @@ class Builder:
                     trailing_comma=self.trailing(node),
                 )
             case "array_type":
-                return ast.ArrayType(loc=loc, element=child("element", ast.Type))
+                return ast.ArrayType(
+                    loc=loc,
+                    element=child("element", ast.Type),
+                    length=optional_child("length", ast.Const),
+                )
+            case "const":
+                return ast.Const(loc=loc, value=int(text("value")))
             case _:
                 raise NotImplementedError()
 

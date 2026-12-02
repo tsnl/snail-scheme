@@ -51,18 +51,21 @@ def format_lir(module: Module) -> str:
 class Module:
     layouts: tuple[Layout, ...]
     functions: tuple[Function, ...]
-    entry: str
 
 
 @dataclass(frozen=True)
 class Function:
-    """A function with a body, or an import when it has a link name instead."""
+    """A function with a body, or an import when it has a link name instead.
+
+    An exported function is visible to the host under its export name.
+    """
 
     name: str
     parameters: tuple[Local, ...]
     result: Type
     body: Expr | None
     link_name: str | None = None
+    export: str | None = None
 
 
 #

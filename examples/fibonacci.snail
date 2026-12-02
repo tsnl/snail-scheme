@@ -17,4 +17,4 @@ impl Fibonacci =
 struct Print =
 
 impl Print =
-    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"
+    extern print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"

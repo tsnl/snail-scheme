@@ -61,16 +61,21 @@ Runtime functions are declared inside structs:
 
 ```snail
 struct Print =
-    extern print_utf8(text: Array<UInt8>) from "snail_runtime__print_utf8"
+    extern print_utf8(text: []UInt8) from "snail_runtime__print_utf8"
 ```
 
 Externs cannot declare `self`, and default to a `Unit` return type. The compiler
 trusts the declared signature; instantiation fails on an import the runtime does
 not supply.
 
-`Text` is represented by an immutable UTF-8 GC byte array. `text.utf8()` exposes
-that backing array without copying. The JS runtime reads it through exported
-length and byte accessors, since GC arrays are opaque to JavaScript.
+`[3]Int32` holds three values, its length a constant written in the type.
+`[]Int32` is a span: a view of some count of values held by an array, and an
+array passes where a span is expected. Indexing a span checks its count. Both
+have `len()`.
+
+`Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
+without copying. The JS runtime reads it through exported length and byte
+accessors, since GC arrays are opaque to JavaScript.
 
 ## Compiler passes
 

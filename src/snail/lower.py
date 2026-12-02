@@ -13,7 +13,7 @@ has it. A method is found in the impls in scope, the type's own before traits',
 and two candidates in one tier are a conflict.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
 from pathlib import Path
@@ -51,8 +51,40 @@ def lower(files: tuple[ast.File, ...], entry: str) -> lir.Module:
     root = Specialization(main, ())
     program.request(root)
     program.drain()
+    program.functions[root.name] = replace(program.functions[root.name], export="main")
     return lir.Module(
-        tuple(program.layouts.values()), tuple(program.functions.values()), root.name
+        tuple(program.layouts.values()),
+        (*program.functions.values(), *byte_accessors(program)),
+    )
+
+
+def byte_accessors(program: Program) -> tuple[lir.Function, ...]:
+    """Let the runtime read a span of bytes, which JavaScript cannot see into."""
+    span = t.describe(builtins.BYTES)
+    if span not in program.layouts:
+        return ()
+    storage = program.storage(UINT8)
+    bytes_ = lir.Local("bytes", lir.Ref(span))
+    index = lir.Local("index", I32)
+    position = lir.Builtin(
+        "(i32.add {0} {1})", (lir.Get(span, 1, bytes_, I32), index), I32
+    )
+    root = lir.Get(span, 0, bytes_, lir.Ref(storage))
+    return (
+        lir.Function(
+            "snail_bytes_length",
+            (bytes_,),
+            I32,
+            lir.Get(span, 2, bytes_, I32),
+            export="snail_bytes_length",
+        ),
+        lir.Function(
+            "snail_bytes_get",
+            (bytes_, index),
+            I32,
+            lir.Index(storage, root, position, I32, packed=True),
+            export="snail_bytes_get",
+        ),
     )
 
 
@@ -219,9 +251,10 @@ class Method:
 
 @dataclass(frozen=True)
 class View:
-    """A builtin method that returns its receiver unchanged, typed anew."""
+    """A builtin method, lowered in place from its receiver."""
 
     result: t.Type
+    apply: Callable[[lir.Expr], lir.Expr]
 
 
 @dataclass(frozen=True)
@@ -449,10 +482,8 @@ class Program:
         Every impl in a tier is tried, even after one matches, so that two that
         would both apply, a blanket impl among them, are reported.
         """
-        views: Mapping[str, t.Type] = (
-            builtins.views(receiver) if isinstance(receiver, t.PrimitiveType) else {}
-        )
-        own = tuple(View(views[name]) for _ in (0,) if name in views)
+        views = self.views(receiver)
+        own = tuple(views[name] for _ in (0,) if name in views)
         for tier in (False, True):
             found = own + tuple(
                 m
@@ -479,6 +510,24 @@ class Program:
                 return found[0]
             own = ()
         return None
+
+    def views(self, receiver: t.Type) -> Mapping[str, View]:
+        """Builtin methods: Text's bytes, and an array's or a span's length."""
+        match receiver:
+            case t.PrimitiveType():
+                return {
+                    name: View(result, lambda ir: ir)
+                    for name, result in builtins.views(receiver).items()
+                }
+            case t.ArrayType(length=length):
+                return {
+                    "len": View(INT32, lambda ir: lir.Seq(ir, lir.Const(I32, length)))
+                }
+            case t.SpanType():
+                span = self.layout_of(receiver)
+                return {"len": View(INT32, lambda ir: lir.Get(span, 2, ir, I32))}
+            case _:
+                return {}
 
     def through_bounds(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
         """A bound's method, from the impl of that trait for the type it stands for."""
@@ -575,26 +624,41 @@ class Program:
 
     def layout_of(self, type_: t.Type) -> str:
         type_ = t.erase(type_)
+        if isinstance(type_, t.ArrayType):
+            return self.storage(type_.element)
         name = t.describe(type_)
         if name in self.layouts or name in self.laying_out:
             return name
         self.laying_out.add(name)
         match type_:
-            case t.ArrayType(element=element):
-                layout = lir.Array(
-                    name,
-                    self.ir_type(element),
-                    packed=element == builtins.BYTES.element,
-                )
+            case t.SpanType(element=element):
+                fields = (lir.Ref(self.storage(element)), I32, I32)
+                layout = lir.Struct(name, fields)
             case t.RecordType() | t.StructType():
                 fields = self.fields(type_)
                 layout = lir.Struct(name, tuple(self.ir_type(f.type) for f in fields))
             case t.EnumType():
                 return self.lay_out_enum(type_, name)
             case t.PrimitiveType() | t.ParamType():
-                raise AssertionError("primitives are not laid out")
+                raise AssertionError("not laid out here")
         self.layouts[name] = layout
         return name
+
+    def storage(self, element: t.Type) -> str:
+        """The array that holds values of a type, for every length and span."""
+        element = t.erase(element)
+        name = f"array {t.describe(element)}"
+        if name not in self.layouts:
+            stored = self.ir_type(element)
+            packed = element == builtins.BYTES.element
+            self.layouts[name] = lir.Array(name, stored, packed=packed)
+        return name
+
+    def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
+        """A span over all of an array: from 0, for its length."""
+        layout = self.layout_of(t.SpanType(type_.element))
+        operands = (array, lir.Const(I32, 0), lir.Const(I32, type_.length))
+        return lir.New(layout, operands, lir.Ref(layout))
 
     def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
         """The enum is a struct holding a tag; each case extends it with a payload."""
@@ -772,7 +836,11 @@ class Body:
             case ast.StringExpr(value=value):
                 elements = tuple(lir.Const(I32, b) for b in value.encode("utf-8"))
                 return Typed(
-                    lir.NewArray(self.program.layout_of(builtins.BYTES), elements), TEXT
+                    self.program.span(
+                        lir.NewArray(self.program.storage(UINT8), elements),
+                        t.ArrayType(UINT8, len(elements)),
+                    ),
+                    TEXT,
                 )
             case ast.LidExpr(name=name):
                 return self.scope.lookup_value(name, node.loc)
@@ -817,9 +885,15 @@ class Body:
                 raise NotImplementedError()
 
     def coerce(self, value: Typed, expected: t.Type, loc: Loc) -> lir.Expr:
-        """Pass a value where a type is expected; types must be equal."""
+        """Pass a value where a type is expected: equal, or an array as its span."""
         if value.type == expected:
             return value.ir
+        if (
+            isinstance(value.type, t.ArrayType)
+            and isinstance(expected, t.SpanType)
+            and expected.element == value.type.element
+        ):
+            return self.program.span(value.ir, value.type)
         raise TypeCheckError(
             loc, f"expected {t.describe(expected)}, found {t.describe(value.type)}"
         )
@@ -839,7 +913,7 @@ class Body:
                 self.program.check_bounds(declaration.node.formals, arguments, loc)
                 for argument in arguments:
                     self.check_struct_bounds(argument, loc)
-            case t.ArrayType(element=element):
+            case t.ArrayType(element=element) | t.SpanType(element=element):
                 self.check_struct_bounds(element, loc)
             case t.RecordType(fields=fields):
                 for f in fields:
@@ -921,10 +995,10 @@ class Body:
         match left.type:
             case t.PrimitiveType(name=name):
                 found = builtins.binary(node.operator, name)
-            case t.StructType() | t.ArrayType() | t.RecordType():
+            case t.StructType() | t.RecordType():
                 equality = builtins.reference_equality(node.operator)
                 found = (equality, "Bool") if equality else None
-            case t.ParamType() | t.EnumType():
+            case t.ParamType() | t.EnumType() | t.ArrayType() | t.SpanType():
                 found = None
         if found is None:
             raise undefined(node.operator, left.type, node.loc)
@@ -956,17 +1030,20 @@ class Body:
     #
 
     def array(self, node: ast.ArrayExpr, expected: t.Type | None) -> Typed:
-        if isinstance(expected, t.ArrayType):
-            type_ = expected
-            elements = tuple(self.check(e, expected.element) for e in node.elements)
+        """An array of the elements; it becomes a span where one is expected."""
+        count = len(node.elements)
+        if isinstance(expected, t.ArrayType | t.SpanType):
+            element = expected.element
+            elements = tuple(self.check(e, element) for e in node.elements)
         elif node.elements:
             first = self.lower(node.elements[0])
-            type_ = t.ArrayType(first.type)
+            element = first.type
             rest = tuple(self.check(e, first.type) for e in node.elements[1:])
             elements = (first.ir, *rest)
         else:
             raise TypeCheckError(node.loc, "annotate the type of an empty array")
-        return Typed(lir.NewArray(self.program.layout_of(type_), elements), type_)
+        storage = self.program.storage(element)
+        return Typed(lir.NewArray(storage, elements), t.ArrayType(element, count))
 
     def record(self, node: ast.RecordExpr, expected: t.Type | None) -> Typed:
         unique(tuple((f.name, f.loc) for f in node.fields), "field")
@@ -1319,22 +1396,37 @@ class Body:
         )
 
     def index(self, node: ast.IndexExpr) -> Typed:
+        """An array's element, or a span's, checked against the span's count."""
         receiver = self.lower(node.receiver)
-        if not isinstance(receiver.type, t.ArrayType):
+        index = self.check(node.index, INT32)
+        if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
                 node.loc, f"{t.describe(receiver.type)} is not an array"
             )
         element = receiver.type.element
-        layout = self.program.layout_of(receiver.type)
+        storage = self.program.storage(element)
+        stored = self.program.ir_type(element)
+        packed = t.erase(element) == UINT8
+        if isinstance(receiver.type, t.ArrayType):
+            return Typed(
+                lir.Index(storage, receiver.ir, index, stored, packed), element
+            )
+        span = self.program.layout_of(receiver.type)
+        site = binding_site("span", node.loc)
+        held = lir.Local(site, lir.Ref(span))
+        at = lir.Local(site + ".index", I32)
+        position = lir.Builtin(
+            "(i32.add {0} {1})", (lir.Get(span, 1, held, I32), at), I32
+        )
+        outside = lir.Builtin(
+            "(i32.ge_u {0} {1})", (at, lir.Get(span, 2, held, I32)), I32
+        )
+        read = lir.Index(
+            storage, lir.Get(span, 0, held, lir.Ref(storage)), position, stored, packed
+        )
+        checked = lir.If(outside, lir.Unreachable(stored), read)
         return Typed(
-            lir.Index(
-                layout,
-                receiver.ir,
-                self.check(node.index, INT32),
-                self.program.ir_type(element),
-                packed=element == builtins.BYTES.element,
-            ),
-            element,
+            lir.Let(held.name, receiver.ir, lir.Let(at.name, index, checked)), element
         )
 
     #
@@ -1356,7 +1448,7 @@ class Body:
         if isinstance(method, View):
             if receiver is None or node.arguments or node.type_arguments:
                 raise TypeCheckError(node.loc, f"{node.method} takes only a receiver")
-            return Typed(receiver.ir, method.result)
+            return Typed(method.apply(receiver.ir), method.result)
         if method.node.has_self != (receiver is not None):
             message = (
                 "instance method requires a value receiver"
@@ -1459,8 +1551,12 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
     match node:
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
-        case ast.ArrayType(element=element):
-            return t.ArrayType(resolve(element, scope))
+        case ast.ArrayType(element=element, length=None):
+            return t.SpanType(resolve(element, scope))
+        case ast.ArrayType(element=element, length=ast.Const(value=length)):
+            if not 0 <= length < 2**31:
+                raise TypeCheckError(node.loc, f"an array cannot hold {length} values")
+            return t.ArrayType(resolve(element, scope), length)
         case ast.RecordType(fields=fields):
             unique(tuple((p.name, p.loc) for p in fields), "field")
             resolved = (t.Field(p.name, resolve(p.type, scope)) for p in fields)
@@ -1533,6 +1629,8 @@ def bind_formals(
                 zip(patterns, actuals, strict=True),
                 bound,
             )
+        case ast.ArrayType(element=element, length=None), t.SpanType():
+            return bind_formals(element, actual.element, formals, bound)
         case ast.ArrayType(element=element), t.ArrayType():
             return bind_formals(element, actual.element, formals, bound)
         case ast.RecordType(fields=fields), t.RecordType():
@@ -1569,6 +1667,7 @@ INT32 = t.PrimitiveType("Int32")
 FLOAT64 = t.PrimitiveType("Float64")
 TEXT = t.PrimitiveType("Text")
 UNIT = t.PrimitiveType("Unit")
+UINT8 = t.PrimitiveType("UInt8")
 
 
 def binding_site(name: str, loc: Loc) -> str:

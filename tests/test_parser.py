@@ -94,9 +94,9 @@ class ParserTests(unittest.TestCase):
         file = parse_text(
             textwrap.dedent("""\
             struct A =
-            x: Array<{
+            x: [3]{
                 v: Text,
-            }>
+            }
             impl<T: I + J> J for Pair<T, A> =
             def f(
                 arg: UInt32,
@@ -108,6 +108,7 @@ class ParserTests(unittest.TestCase):
         impl = expect(file.definitions[1], ast.Impl)
         trait = expect(file.definitions[2], ast.Trait)
         array = expect(struct.field_list[0].declaration.type, ast.ArrayType)
+        self.assertEqual(expect(array.length, ast.Const).value, 3)
         record = expect(array.element, ast.RecordType)
         self.assertTrue(record.trailing_comma)
         self.assertEqual(expect(record.fields[0].type, ast.PrimitiveType).name, "Text")

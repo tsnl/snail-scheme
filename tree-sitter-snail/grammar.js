@@ -382,7 +382,16 @@ export default grammar({
             "Float32", "Float64", "Text", "Bool", "Unit",
         ),
 
-        array_type: $ => seq("Array", "<", field("element", $.type), ">"),
+        // `[3]Int32` holds three; `[]Int32` is a span, a view of any count.
+        array_type: $ => seq(
+            "[",
+            optional(field("length", $.const)),
+            "]",
+            field("element", $.type),
+        ),
+
+        // A constant known when the program is compiled. Only Int64 for now.
+        const: $ => field("value", $.int_literal),
 
         //
         // Terminals

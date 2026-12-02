@@ -45,7 +45,7 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'struct Print = impl Print = extern print_utf8(text: Array<UInt8>) from "print" struct Main = impl Main = def main() = Print.print_utf8("hello".utf8())'
+            'struct Print = impl Print = extern print_utf8(text: []UInt8) from "print" struct Main = impl Main = def main() = Print.print_utf8("hello".utf8())'
         )
         _, print_impl, _, main_impl = file.definitions
         assert isinstance(print_impl, ast.Impl)
@@ -135,6 +135,14 @@ class BackendTests(unittest.TestCase):
                 "h is not a method of I",
             ),
             ("struct S = impl Int32 for S =", "expected a trait"),
+            (
+                "struct Main = impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
+                "expected [2]Int32, found [3]Int32",
+            ),
+            (
+                "struct Main = impl Main = def main() = let a: []Int32 = [1] in let b: [1]Int32 = a in ()",
+                "expected [1]Int32, found []Int32",
+            ),
             ("struct S = impl<T> S =", "T does not appear in the impl's type"),
             ("struct S<T: Int32> = x: T", "expected a trait"),
             (
@@ -287,9 +295,35 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(execute(compile_text(text)), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_span_index_is_checked(self) -> None:
+        program = "struct Main = impl Main = def main() -> Int32 = let a: []Int32 = [1] in a[1]"
+        with self.assertRaises(subprocess.CalledProcessError):
+            execute(compile_text(program))
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_records_arrays_and_specializations(self) -> None:
         cases = (
             ("struct Main = impl Main = def main() -> Int32 = [4, 8][1]", "8"),
+            (
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: []Int32 = [4, 8, 15] in a[2] + a.len()",
+                "18",
+            ),
+            (
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = [4, 8].len()",
+                "2",
+            ),
+            (
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9])",
+                "7",
+            ),
+            (
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in a.len()",
+                "0",
+            ),
+            (
+                'struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = "héllo".utf8().len()',
+                "6",
+            ),
             (
                 "struct Main = impl Main = def main() -> Int32 = (if true then {b=2, a=1} else {a=3, b=4}).a",
                 "1",
@@ -428,7 +462,7 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
-        text = 'struct Main = impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print = impl Print = extern print_utf8(text: Array<UInt8>) from "snail_runtime__print_utf8"'
+        text = 'struct Main = impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print = impl Print = extern print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
         file = parse(text)
         module = lower.lower((file,), "Main")
         assert NODE is not None
@@ -482,7 +516,7 @@ class BackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "hello.snail"
             path.write_text(
-                'struct Main = impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print = impl Print = extern print_utf8(text: Array<UInt8>) from "snail_runtime__print_utf8"'
+                'struct Main = impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print = impl Print = extern print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
             )
             command = [sys.executable, "-m", "snail.cli", "run", str(path), "Main"]
             result = subprocess.run(

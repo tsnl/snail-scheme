@@ -31,8 +31,6 @@ def emit(module: lir.Module) -> str:
         else "",
         *(emit_import(f) for f in functions if f.link_name is not None),
         *(emit_function(f) for f in functions if f.link_name is None),
-        f'(export "main" (func {ident(module.entry)}))',
-        byte_accessors(module.layouts),
     )
     return "(module\n" + "\n".join(s for s in sections if s) + ")\n"
 
@@ -71,7 +69,10 @@ def emit_function(function: lir.Function) -> str:
         f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
     )
     body = indent(sequence(function.body, tail=True))
-    return f"(func {ident(function.name)} {signature(function)}{spelled}\n{body})"
+    export = f" (export {quote(function.export)})" if function.export else ""
+    return (
+        f"(func {ident(function.name)}{export} {signature(function)}{spelled}\n{body})"
+    )
 
 
 def signature(function: lir.Function) -> str:
@@ -79,20 +80,6 @@ def signature(function: lir.Function) -> str:
         f"(param {ident(p.name)} {value_type(p.type)})" for p in function.parameters
     )
     return f"{parameters} (result {value_type(function.result)})"
-
-
-def byte_accessors(layouts: tuple[lir.Layout, ...]) -> str:
-    """Let the runtime read byte arrays, which are opaque to JavaScript."""
-    bytes_ = next((a for a in layouts if isinstance(a, lir.Array) and a.packed), None)
-    if bytes_ is None:
-        return ""
-    name = ident(bytes_.name)
-    return (
-        f'(func (export "snail_bytes_length") (param $bytes (ref null {name})) (result i32)\n'
-        f"  (array.len (local.get $bytes)))\n"
-        f'(func (export "snail_bytes_get") (param $bytes (ref null {name})) (param $index i32) (result i32)\n'
-        f"  (array.get_u {name} (local.get $bytes) (local.get $index)))"
-    )
 
 
 #

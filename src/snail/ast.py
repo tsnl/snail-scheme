@@ -21,6 +21,7 @@ __all__ = [
     "BoolExpr",
     "CaseExpr",
     "CasePattern",
+    "Const",
     "ConstructionExpr",
     "ConversionExpr",
     "Def",
@@ -358,7 +359,17 @@ class PrimitiveType(Type):
 
 @dataclass(frozen=True, kw_only=True)
 class ArrayType(Type):
+    """`[n]T` holds n values; `[]T`, with no length, is a span of any count."""
+
     element: Type
+    length: Const | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Const(BaseNode):
+    """A constant known when the program is compiled; only Int64 for now."""
+
+    value: int
 
 
 #
