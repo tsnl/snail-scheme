@@ -6,8 +6,8 @@ enum List(T: Type) =
 | Empty
 | Cons(T, Box(List(T)))
 
-# `f` is a Ref to the caller's function, whatever its type: `map` is
-# copied for it, and `f(x)` is a direct call.
+# `f` is a Ref to the caller's closure, which the caller keeps: calling
+# an `Fn` only reads it, so one Ref serves every element.
 # `map` is handed `xs` and takes it apart: the list had one owner, and
 # that owner is this call. Each Cons it opens is freed before the Cons it
 # builds is made, so the allocator can hand the same storage back when an
@@ -37,10 +37,9 @@ def range(low: i64, high: i64) -> List(i64) =
 # clone, which is written. Handing `xs` to both does not compile.
 # `&xs:clone()` is `clone(&xs)` and `&squares:sum()` is `sum(&squares)`:
 # both functions only read, so each is handed a Ref, and that is written.
-# The two lambdas captured nothing, so they are Copy and nothing is
-# written for them. The two lists are owners that nothing takes, so each
-# is dropped, and that is written. Each Ref is gone when the call it was
-# handed to returns, which is before its list is dropped.
+# Both lambdas and both lists are owners that nothing takes, so each is
+# dropped, and that is written too. Each Ref is gone when the call it was
+# handed to returns, which is before its owner is dropped.
 def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
@@ -48,6 +47,8 @@ def squares_and_cubes(n: i64) -> (i64, i64) =
     let squares = map(&square, &xs:clone()) in
     let cubes = map(&cube, xs) in
     let sums = (&squares:sum(), &cubes:sum()) in
+    drop(square);
+    drop(cube);
     drop(squares);
     drop(cubes);
     sums
