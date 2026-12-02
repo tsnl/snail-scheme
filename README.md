@@ -16,7 +16,7 @@ every construct to be a feature introduced in Python 3.14.
 
 ## Compile and run
 
-Put Binaryen's `wasm-as`, `wasm-opt`, and `wasm-merge` on `PATH`. Node must
+Put Binaryen's `wasm-as` and `wasm-opt` on `PATH`. Node must
 support WasmGC. The compiler takes a source file and the class containing a
 zero-argument static `main` method:
 
@@ -26,13 +26,10 @@ uv run snail run examples/hello_world.snail HelloWorld
 uv run snail build examples/hello_world.snail HelloWorld --target browser
 ```
 
-Outputs are written under `build/snail/<filename_stem>-<path_hash>-<entry>/`,
-relative to the current directory. The path hash is the first eight hex characters
-of SHA-256 over the resolved absolute source filepath (UTF-8), not its contents.
-`build` prints the generated artifact path. `run` builds and executes NodeJS
-bundles, or serves browser bundles over localhost and opens the browser (Ctrl-C
-to stop). Both commands share `--target` and `--emit`; an intermediate emission
-stops at that stage without execution. There is no output-path override.
+Outputs are written under `build/snail/`. `build` prints the generated artifact
+path. `run` builds and executes NodeJS bundles, or serves browser bundles over
+localhost and opens the browser (Ctrl-C to stop). `--emit` stops at an
+intermediate stage without execution.
 
 The Node bundle contains `<entry>.wasm` and `<entry>.mjs`; the browser bundle adds
 `<entry>.html`. Serve the browser bundle over HTTP. Both targets use platform-specific runtimes with a shared implementation. `--emit ast`, `--emit check`, `--emit lir`, and
@@ -50,14 +47,8 @@ class Print =
 ```
 
 Externs require typed parameters, cannot declare `self`, and default to a `Unit`
-return type. Use `-> T` for other results. The compiler trusts the declared
-signature; Wasm linking/instantiation validates compatibility. Imports use the
-`snail_runtime` module name. Runtime construction and linking are internal: the
-compiler copies its bundled JS runtime and source map automatically. When a bundled
-`runtime.wat` is present, it assembles that module and links it with `wasm-merge`
-before optimization and validation. No runtime-path CLI flag is exposed.
-Remaining imports are supplied
-by the bundled TypeScript runtime; unknown imports fail at instantiation.
+return type. The compiler trusts the declared signature; instantiation fails on
+an import the runtime does not supply.
 
 `Text` is represented by an immutable UTF-8 GC byte array. `text.utf8()` exposes
 that backing array without copying. The JS runtime reads it through exported

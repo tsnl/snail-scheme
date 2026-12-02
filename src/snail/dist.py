@@ -34,32 +34,16 @@ def build(
     wasm_path = output.with_suffix(".wasm")
     script_path = output.with_suffix(".mjs")
     html_path = output.with_suffix(".html") if target == "browser" else None
+    runtime = load_runtime(loc, target)
     with tempfile.TemporaryDirectory(prefix="snail-") as directory:
-        temporary = Path(directory)
-        source = temporary / "input.wat"
-        binary = temporary / "input.wasm"
-        linked = temporary / "linked.wasm"
-        runtime = build_runtime(temporary, loc, target)
+        source = Path(directory) / "input.wat"
+        binary = Path(directory) / "input.wasm"
         source.write_text(wat)
         run(("wasm-as", str(source), "-o", str(binary), "--all-features"), loc)
-        if runtime.binary is not None:
-            run(
-                (
-                    "wasm-merge",
-                    str(binary),
-                    "snail",
-                    str(runtime.binary),
-                    "snail_runtime",
-                    "-o",
-                    str(linked),
-                    "--all-features",
-                ),
-                loc,
-            )
         run(
             (
                 "wasm-opt",
-                str(linked if runtime.binary else binary),
+                str(binary),
                 "-o",
                 str(wasm_path),
                 "-O1",
@@ -119,11 +103,10 @@ class Bundle:
 @dataclass(frozen=True)
 class Runtime:
     javascript: str
-    binary: Path | None = None
     source_map: str | None = None
 
 
-def build_runtime(directory: Path, loc: Loc, target: vocab.Target) -> Runtime:
+def load_runtime(loc: Loc, target: vocab.Target) -> Runtime:
     assets = Path(__file__).with_name("runtime")
     try:
         javascript = (assets / f"{target}.min.js").read_text(encoding="utf-8")
@@ -133,12 +116,7 @@ def build_runtime(directory: Path, loc: Loc, target: vocab.Target) -> Runtime:
             loc,
             "runtime assets are missing; run make runtime before building the compiler wheel",
         ) from error
-    source = Path(__file__).with_name("runtime.wat")
-    if not source.is_file():
-        return Runtime(javascript, source_map=source_map)
-    binary = directory / "runtime.wasm"
-    run(("wasm-as", str(source), "-o", str(binary), "--all-features"), loc)
-    return Runtime(javascript, binary, source_map)
+    return Runtime(javascript, source_map)
 
 
 #

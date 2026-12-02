@@ -22,9 +22,7 @@ __all__ = ["BackendTests"]
 
 WASM_AS = shutil.which("wasm-as")
 NODE = shutil.which("node")
-HAS_TOOLS = all(
-    shutil.which(name) for name in ("wasm-as", "wasm-opt", "wasm-merge", "node")
-)
+HAS_TOOLS = all(shutil.which(name) for name in ("wasm-as", "wasm-opt", "node"))
 
 #
 # Compiler and integration tests
@@ -264,100 +262,6 @@ class BackendTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("RuntimeError", result.stderr)
-
-    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_runtime_linking_and_signature_validation(self) -> None:
-        module = compile_text(
-            'class Main = extern answer() -> Int32 from "answer" def main() = Main.answer()'
-        )
-        assert WASM_AS is not None and NODE is not None
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            runtime = path / "runtime.wat"
-            binary = path / "runtime.wasm"
-            runtime.write_text(
-                '(module (func (export "answer") (result i32) (i32.const 42)))'
-            )
-            subprocess.run(
-                (WASM_AS, str(runtime), "-o", str(binary), "--all-features"),
-                check=True,
-                capture_output=True,
-            )
-            javascript = (
-                Path(dist.__file__).with_name("runtime") / "nodejs.min.js"
-            ).read_text()
-            self.enterContext(
-                patch.object(
-                    dist, "build_runtime", return_value=dist.Runtime(javascript, binary)
-                )
-            )
-            bundle = dist.build(
-                wasm.emit(module), path / "linked", "nodejs", module.loc
-            )
-            result = subprocess.run(
-                (
-                    NODE,
-                    "--input-type=module",
-                    "-e",
-                    f"const m = await import({str(bundle.script)!r}); console.log(m.main());",
-                ),
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.stdout.strip(), "42")
-            runtime.write_text(
-                '(module (func (export "answer") (result f64) (f64.const 42)))'
-            )
-            subprocess.run(
-                (WASM_AS, str(runtime), "-o", str(binary), "--all-features"),
-                check=True,
-                capture_output=True,
-            )
-            with self.assertRaises(UserError):
-                dist.build(wasm.emit(module), path / "bad", "nodejs", module.loc)
-
-    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_linked_gc_array_abi(self) -> None:
-        module = compile_text(
-            'class Main = extern length(bytes: Array(UInt8)) -> Int32 from "length" def main() = let record = {text="hello"} in Main.length(record.text.utf8())'
-        )
-        assert WASM_AS is not None and NODE is not None
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            runtime = path / "runtime.wat"
-            binary = path / "runtime.wasm"
-            runtime.write_text(
-                '(module (type $bytes (array i8)) (func (export "length") (param $value (ref null $bytes)) (result i32) (array.len (local.get $value))))'
-            )
-            subprocess.run(
-                (WASM_AS, str(runtime), "-o", str(binary), "--all-features"),
-                check=True,
-                capture_output=True,
-            )
-            javascript = (
-                Path(dist.__file__).with_name("runtime") / "nodejs.min.js"
-            ).read_text()
-            self.enterContext(
-                patch.object(
-                    dist, "build_runtime", return_value=dist.Runtime(javascript, binary)
-                )
-            )
-            bundle = dist.build(
-                wasm.emit(module), path / "linked", "nodejs", module.loc
-            )
-            result = subprocess.run(
-                (
-                    NODE,
-                    "--input-type=module",
-                    "-e",
-                    f"const m = await import({str(bundle.script)!r}); console.log(m.main());",
-                ),
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.stdout.strip(), "5")
 
 
 #
