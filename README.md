@@ -1,15 +1,18 @@
 # Resin
 
-*Sketch 14, 1 December 2026. A proposal. Each section says which parts
+*Sketch 15, 1 December 2026. A proposal. Each section says which parts
 the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Earlier sketches are in this branch's history: through sketch 12 a `Ref`
 was checked against a random stamp and since sketch 13 it is counted;
-through sketch 13 an owner was dropped for the program, and since this
-one the program drops it. Of
-the compiler there is the front end, in [crates](crates/): the grammar,
-the parser and each module's top level. The type checker is a sketch of
-its own, [doc/checker.md](doc/checker.md).*
+through sketch 13 an owner was dropped for the program, and since
+sketch 14 the program drops it. Since then the surface has moved: `&x`
+and `r.*`, a dot for a type's members, `def` at the top level and `fun`
+inside, `xs:append(more)` for a call, and `::` for membership in the
+type system. Of the compiler there is the front end, in
+[crates](crates/): the grammar, the parser and each module's top level.
+The type checker is a sketch of its own,
+[doc/checker.md](doc/checker.md).*
 
 Resin is a pure functional language with effect handlers. Its compiler
 emits Rust, and `rustc` builds that for WebAssembly's linear memory or
@@ -32,7 +35,7 @@ Mutation and effects live in the runtime, which is Rust. Business logic
 lives in Resin.
 
 ```
-def fibonacci(n: i32) -> i32 =
+def fibonacci(n :: i32) -> i32 =
     if n <= 1 then n else fibonacci(n - 1) + fibonacci(n - 2)
 ```
 
@@ -60,9 +63,9 @@ out. Proposed: the rest.*
 | A lambda | What it captured, side by side, as a struct's fields are. Its code is known from its type, which is its own. `Fn(A) E -> B` and `FnOnce(A) E -> B` are traits it implements, not types. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
-  `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
+  `enum List(T :: Type) = Empty | Cons(T, Box(List(T)))`.
 - **An array's length is part of its type**, written as a number or as a
-  parameter, `for (T: Type, n: usize)`. A function over arrays of any
+  parameter, `for (T :: Type, n :: usize)`. A function over arrays of any
   length is copied once for each length it is used at, as a generic
   function is for each type. Lengths are not computed: there is no
   `Array(T, n + m)` yet.
@@ -290,7 +293,7 @@ clones.
 
 *Decided.*
 
-`def f(x: A) IO + Exn -> B` may perform `IO` and `Exn`. No row is the
+`def f(x :: A) IO + Exn -> B` may perform `IO` and `Exn`. No row is the
 empty row. `IO`, reaching the host through the runtime, is the only
 built-in label; every other is declared by an `effect`. There is no `Mut`
 and no way to write one.
@@ -305,7 +308,7 @@ Rows are checked as the Scheme prototype checks them (PR #1048,
 `doc/book/snail-scheme/effects.md`): each top-level definition states its
 row; a lambda's row is the least that its body needs; a function value
 fits wherever a row with at least its labels is expected; a row ends in at
-most one row variable, `E: Effect`.
+most one row variable, `E :: Effect`.
 
 A row holds an effect's name once: `Yield(i64)` and `Yield(String)`
 cannot both be in one row.
@@ -324,10 +327,10 @@ state. Proposed: the rules below.*
 
 ```
 effect Exn =
-    fun raise(message: String) -> Never
+    fun raise(message :: String) -> Never
 
-effect Yield(T: Type) =
-    fun yield(item: T) -> ()
+effect Yield(T :: Type) =
+    fun yield(item :: T) -> ()
 ```
 
 `handle body with clauses` runs `body` with one clause for each operation
@@ -337,10 +340,10 @@ effects in scope share one, it is written `Exn.raise`. No operation is
 named `drop`.
 
 ```
-def parsed(text: Str) -> Result(i64, String) =
+def parsed(text :: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun drop(value: i64) -> Result(i64, String) = Result.Ok(value)
-        fun raise(message: String) Return -> Result(i64, String) =
+        fun drop(value :: i64) -> Result(i64, String) = Result.Ok(value)
+        fun raise(message :: String) Return -> Result(i64, String) =
             Result.Err(message)
 ```
 
@@ -366,11 +369,11 @@ value is then the value of the whole `handle`, so its result type is the
   handed to a function, or captured by a lambda.
 
   ```
-  for (T: Type)
-  def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
+  for (T :: Type)
+  def collected(produce :: FnOnce() Yield(T) -> ()) -> List(T) =
       handle produce() with
-          fun drop(done: ()) -> List(T) = List.Empty
-          fun yield(item: T) Continue -> List(T) =
+          fun drop(done :: ()) -> List(T) = List.Empty
+          fun yield(item :: T) Continue -> List(T) =
               List.Cons(item, box(continue(())))
   ```
 
@@ -406,25 +409,27 @@ the next state as well:
 - `continue(answer, state)` fills the place and resumes.
 
 ```
-for (A: Type, E: Effect)
-def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
+for (A :: Type, E :: Effect)
+def counted(body :: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
-        var count: i64 = 0
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
+        var count :: i64 = 0
+        fun drop(value :: A, count :: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 ```
 
 ```
-for (A: Type)
-def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
+for (A :: Type)
+def buffered(
+    out :: Output, limit :: u64, body :: FnOnce() Write + IO -> A,
+) IO -> A =
     handle body() with
-        var held: Vec(u8) = empty()
-        fun drop(value: A, held: Vec(u8)) IO -> A =
+        var held :: Vec(u8) = empty()
+        fun drop(value :: A, held :: Vec(u8)) IO -> A =
             write_all(out, &held:whole());
             drop(held);
             value
-        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
+        fun write(bytes :: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
             if &all:length() < limit then continue((), all)
             else (
@@ -575,21 +580,21 @@ that has lost its place finds it again there. A function written inside
 something is a `fun`:
 
 - **declared** in a `trait` or an `effect`, with no body:
-  `fun yield(item: T) -> ()`;
+  `fun yield(item :: T) -> ()`;
 - **defined** in an `impl` or a `handle`: the same line, and a body;
 - **local**, one or more before `in`, each able to call each:
 
   ```
-  def fast_fibonacci(n: i32) -> i32 =
-      fun recur(i: i32, x0: i32, x1: i32) -> i32 =
+  def fast_fibonacci(n :: i32) -> i32 =
+      fun recur(i :: i32, x0 :: i32, x1 :: i32) -> i32 =
           if i == n then x0 else recur(i + 1, x1, x0 + x1)
       in
       recur(0, 0, 1)
   ```
 
-A local value is a `let`. A member that is not a function keeps its
-colon: `Item: Type` in a trait, `Item = i64` in an `impl`. An `extern`
-is declared like a function: `extern length(xs: Ref(Vec(T))) -> u64`.
+A local value is a `let`. A member that is not a function is written
+`Item :: Type` in a trait and `Item = i64` in an `impl`. An `extern` is
+declared like a function: `extern length(xs :: Ref(Vec(T))) -> u64`.
 `for (...)` stands before a `def`, an `impl` or an `extern` only, so it
 too always begins a top-level item; a local `fun` uses the parameters of
 the `def` it is in.
@@ -602,8 +607,8 @@ only be a lambda.
 **A dot reaches a type's members** *(decided)*, as it reaches a value's
 fields: `PrimaryColor.Red` is a case, `Exn.raise` an operation and
 `Self.Item` an associated type. Types are expressions, so one form
-serves, and what stands before the dot says which is meant. There is no
-`::`. In a pattern a dotted name is always a case: `List.Cons(x, rest)`.
+serves, and what stands before the dot says which is meant. In a pattern
+a dotted name is always a case: `List.Cons(x, rest)`.
 
 **An `enum`'s cases are written under it** *(decided, a convention)*:
 one to a line, each bar at the margin of `enum`, as a `match`'s arms
@@ -638,36 +643,44 @@ text:to_i64()?
 ```
 
 **The rule is an expression, a colon, a name and its arguments**
-*(decided)*, and nothing else has that shape, so spaces do not matter. A
-colon also gives a type to the name before it: `x: T`. Only in a
-parameter of `Fn(...)` or `FnOnce(...)` could that name be taken for an
-expression. Those are keywords that read their own parameters, so there
-the name is read first: `Fn(item: Vec(u8))` names `item`.
+*(decided)*. Nothing else is written with a single colon, so spaces do
+not matter.
 
-**`a :: B` asks whether `a` belongs to `B`** *(decided)*. It is a
-question with a `bool` for its answer, where `a: B` is a statement. The
-compiler answers it; nothing is looked at when the program runs.
+**`::` is membership in the type system, wherever it stands**
+*(decided)*.
 
-- a value and a type: `x :: i64`, whether that is `x`'s type;
-- a type and a trait: `T :: Ord`, whether `T` implements it;
-- two traits, or two rows *(proposed)*: whether whatever belongs to the
-  first belongs to the second, as `Fn(A) -> B :: FnOnce(A) -> B`.
+- **After a name that is being introduced, it says what the name's type
+  is.** A parameter, a field, a `let`, a `def`, a `var`:
+  `def area(shape :: Shape) -> f64`, `let half :: u64 = n / 2 in`,
+  `struct Mat4 { cells :: Array(f32, 16) }`, `for (T :: Type)`.
+- **Between two expressions, it asks**, and the answer is a `bool`. The
+  compiler answers it; nothing is looked at when the program runs.
+  - a value and a type: `x :: i64`, whether that is `x`'s type;
+  - a type and a trait: `T :: Ord`, whether `T` implements it;
+  - two traits, or two rows *(proposed)*: whether whatever belongs to
+    the first belongs to the second, as
+    `Fn(A) -> B :: FnOnce(A) -> B`.
 
-One sentence covers them *(proposed)*: `a :: B` is true when `a` fits
-where a `B` is asked for.
+  One sentence covers the three *(proposed)*: `a :: B` is true when `a`
+  fits where a `B` is asked for.
+
+The two never meet. A name that is being introduced is no expression
+yet, so `x :: T` after it can only say. The one place that needs a rule
+is a parameter of `Fn(...)` or `FnOnce(...)`, which may or may not be
+named: those are keywords that read their own parameters, and a name
+followed by `::` there is the parameter's name: `Fn(item :: Vec(u8))`.
 
 **`where` is followed by a condition** *(decided)*, as `if` is, and the
 definition is for the types that meet it:
 
 ```
-for (C: Type)
+for (C :: Type)
 where C :: Container and C.Item :: Convert(u8)
-def doubled(container: C) -> C = ...
+def doubled(container :: C) -> C = ...
 ```
 
 **An `impl` names its trait and then its type** *(decided)*:
-`impl Describe for List(T) = ...`, and `impl Convert(B) for A`. Neither
-it nor a `where` uses a colon any more.
+`impl Describe for List(T) = ...`, and `impl Convert(B) for A`.
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements
@@ -677,10 +690,10 @@ Calling through `Fn` reads the function, so it may be called any number
 of times, through its owner or a `Ref`. Calling through `FnOnce` hands it
 over.
 
-- **A parameter written `f: Fn(A) E -> B`** takes the caller's function,
+- **A parameter written `f :: Fn(A) E -> B`** takes the caller's function,
   whatever its type, and the callee is copied for it as a generic
   function is copied for a type. The same holds under a `Ref`:
-  `f: Ref(Fn(A) E -> B)`. So a call of `f` is a direct call, which
+  `f :: Ref(Fn(A) E -> B)`. So a call of `f` is a direct call, which
   `rustc` can inline, and the state of an effectful `f` has a known
   type, so it needs no box.
 - **A lambda's value is what it captured**, laid out as a struct of

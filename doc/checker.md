@@ -9,7 +9,7 @@ The checker is an elaborator in the style of normalization by
 evaluation, as `unit`'s was. Four sentences carry it:
 
 1. **Types are expressions.** The grammar already has it so: `Vec(u8)` is
-   a call, `(A, i64)` is a tuple, `def Vec3f: Type = Vec3(f32)` is a
+   a call, `(A, i64)` is a tuple, `def Vec3f :: Type = Vec3(f32)` is a
    definition. So checking a program means evaluating part of it.
 2. **There are two stages.** What is known when the program is compiled
    is static: types, rows, an array's length, which `impl` is meant.
@@ -41,22 +41,22 @@ which is where its type is.
 
 | Static | Dynamic |
 | --- | --- |
-| A `for` parameter: `for (T: Type, n: usize)`. | Any other parameter whose type is a run-time type. |
-| A parameter whose type exists only at compile time: `B: Type` in `Mapped(B: Type)`. | `let`, `match` and lambda bindings of run-time values. |
-| A declaration's parameters: `struct Vec3(T: Type)`, `effect Yield(T: Type)`. | |
-| A definition whose type exists only at compile time: `def Vec3f: Type`. | A definition of a run-time type: `def pi: f64`. |
+| A `for` parameter: `for (T :: Type, n :: usize)`. | Any other parameter whose type is a run-time type. |
+| A parameter whose type exists only at compile time: `B :: Type` in `Mapped(B :: Type)`. | `let`, `match` and lambda bindings of run-time values. |
+| A declaration's parameters: `struct Vec3(T :: Type)`, `effect Yield(T :: Type)`. | |
+| A definition whose type exists only at compile time: `def Vec3f :: Type`. | A definition of a run-time type: `def pi :: f64`. |
 
 There are two sorts. **`Type`** is the sort of types whose values exist
 when the program runs: `i64`, `Vec(u8)`, a lambda's own type. Every such
 type has a layout. **`Kind`** is the sort of what exists only in the
 compiler: `Type` itself, `Effect`, and function types over them such as
-`Fn(B: Type) -> Type`. `Kind` has no name in the language, since nothing
+`Fn(B :: Type) -> Type`. `Kind` has no name in the language, since nothing
 abstracts over it. `Fn(A) E -> B` between run-time types is neither: it
 is a trait (section 9).
 
 A binder is static when it is written in a `for` list or a declaration's
 parameter list, or when its type has sort `Kind`. So in
-`def Command(D: Type, F: Type, M: Type) -> Type` every parameter is
+`def Command(D :: Type, F :: Type, M :: Type) -> Type` every parameter is
 static, and no code is emitted for `Command`: each call of it is
 evaluated where it stands. A function type with a static parameter has
 sort `Kind` itself: such a function is never a value at run time, only
@@ -68,10 +68,10 @@ row) is evaluated by the checker, so it may mention only static binders,
 top-level definitions, and calls of functions with the empty row.
 
 ```
-for (T: Type, n: usize)
-def first(xs: Array(T, n)) -> T = ...          # the type depends on n
+for (T :: Type, n :: usize)
+def first(xs :: Array(T, n)) -> T = ...          # the type depends on n
 
-def bad(n: usize) -> Array(f32, n) = ...       # refused: n is dynamic
+def bad(n :: usize) -> Array(f32, n) = ...       # refused: n is dynamic
 ```
 
 The core language has one dependent function type and does not know
@@ -84,7 +84,7 @@ the empty row has no effect to perform at compile time, so any of them
 may be called in a type. It may not return, so evaluation is budgeted: a
 depth limit, and a clean message naming the call that ran away, as
 `unit` had. Top-level values are pure, so a static position may read
-`def width: usize = 16`.
+`def width :: usize = 16`.
 
 ## 3. Core terms
 
@@ -166,7 +166,7 @@ enum Elimination { Call(Vec<Value>), Field(FieldIndex), Member(MemberIndex),
 ```
 
 - **A stuck value is a variable with what was done to it.** Under
-  `for (T: Type)`, `T` evaluates to `Stuck(Variable(level))`, and
+  `for (T :: Type)`, `T` evaluates to `Stuck(Variable(level))`, and
   `Vec(T)` to `Data { Vec, [T] }`. `n + 1` with `n` static and unknown
   is stuck on `n` with one `Operator` in its spine. This is what `unit`
   called a neutral, except that the head here is usually a rigid
@@ -219,10 +219,11 @@ it is a tuple of two values. `()` is the unit type or the unit value the
 same way. `IO + E` is a row because `Effect` is expected.
 
 **`for` parameters are solved at each use.** A reference to
-`map : for (A: Type, B: Type, E: Effect) Fn(...) E -> List(B)` makes one
-metavariable for each of `A`, `B` and `E`. In a call the result type is
+`map :: for (A :: Type, B :: Type, E :: Effect) Fn(...) E -> List(B)`
+makes one metavariable for each of `A`, `B` and `E`. In a call the
+result type is
 unified with the expected type first, then each argument is checked, so
-`var held: Vec(u8) = empty()` solves `empty`'s `T` from the left. A
+`var held :: Vec(u8) = empty()` solves `empty`'s `T` from the left. A
 metavariable still unsolved when its definition has been checked is an
 error at the reference: "cannot tell what `T` is here".
 
@@ -296,7 +297,7 @@ struct Row { labels: Vec<Value>, tail: Option<Neutral> }
 
 The labels are `IO` or a declared effect applied to its arguments, kept
 sorted by effect, at most one for each effect. The tail is a row
-variable: a `for (E: Effect)` parameter, or a metavariable.
+variable: a `for (E :: Effect)` parameter, or a metavariable.
 
 - **`+` is union.** Two labels of one effect unify their arguments, so
   `Yield(i64) + Yield(String)` is refused. Two different tails are
@@ -310,7 +311,7 @@ variable: a `for (E: Effect)` parameter, or a metavariable.
   the enclosing definition has been checked each one becomes the union
   of what flowed into it. Then every inclusion is checked.
 - **Inclusion, not equality, wherever a function is handed over.** A
-  parameter `f: Fn(A) E -> B` asks for a type that implements that
+  parameter `f :: Fn(A) E -> B` asks for a type that implements that
   trait, and a function whose row is included in `E` does. Nothing is
   wrapped: the callee is copied for the function it is given.
 
@@ -324,7 +325,7 @@ them out of a clause's row before it evaluates the rest.
 
 1. The clauses other than `drop` name the operations of exactly one
    effect. Its parameters become metavariables: `Yield(?T)`.
-2. The `var`, if there is one, `var x: S = e`, checks `e` against `S`.
+2. The `var`, if there is one, `var x :: S = e`, checks `e` against `S`.
 3. `body` is checked with ambient row `Yield(?T) + R`. Its type is `B`.
 4. The `handle`'s type `H` is what is expected of it, or the `drop`
    clause's result, or `B` when there is none. That clause takes a `B`,
@@ -338,9 +339,9 @@ them out of a clause's row before it evaluates the rest.
 7. A clause marked `Return` has result `H`.
 8. A clause marked `Continue` has result `H`, and three names in scope
    that are not names anywhere else. For an operation that answers `A`:
-   `continue: FnOnce(answer: A) -> H`, or with state
-   `FnOnce(answer: A, state: S) -> H`; `state: Fn() -> S`; and
-   `state_ref: Fn() -> Ref(S)`.
+   `continue :: FnOnce(answer :: A) -> H`, or with state
+   `FnOnce(answer :: A, state :: S) -> H`; `state :: Fn() -> S`; and
+   `state_ref :: Fn() -> Ref(S)`.
 
 `continue` is an owner like any `FnOnce`: called, handed on or dropped,
 once. So nothing here says that it runs once: the ownership pass does.
@@ -357,14 +358,14 @@ A trait is a static record type, an `impl` is a static value of it, and
 a `where` is a static parameter the compiler fills in.
 
 ```
-trait Container =                        # Container(Self: Type) : Kind
-    Item: Type
-    fun Mapped(B: Type) -> Type
-    fun first_item(container: Self) -> Option(Self.Item)
+trait Container =                        # Container(Self :: Type) :: Kind
+    Item :: Type
+    fun Mapped(B :: Type) -> Type
+    fun first_item(container :: Self) -> Option(Self.Item)
 
 impl Container for Numbers = ...         # an Instance of Container(Numbers)
 
-for (T: Type) where T :: Describe
+for (T :: Type) where T :: Describe
 impl Describe for List(T) = ...          # a function from T's instance
 ```
 
@@ -404,7 +405,7 @@ impl Describe for List(T) = ...          # a function from T's instance
   is such a type that captured nothing.
   - A parameter whose type is written `Fn(A) E -> B`, alone or under a
     `Ref`, adds a static parameter `F` and the constraint
-    `F: Fn(A) E -> B`, and the parameter's type is `F`.
+    `F :: Fn(A) E -> B`, and the parameter's type is `F`.
   - A lambda checked against such a parameter takes its parameter types
     and its ambient row from the constraint, so `|x| x * x` needs no
     annotation. `f(x)` is the member of the instance, called directly.
@@ -492,13 +493,13 @@ back end starts from it: lambdas as structs, which functions are
 **`map`** (`examples/list.resin`).
 
 ```
-for (A: Type, B: Type, E: Effect)
-def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) = ...
+for (A :: Type, B :: Type, E :: Effect)
+def map(f :: Ref(Fn(A) E -> B), xs :: List(A)) E -> List(B) = ...
 ```
 
 `Fn(A) E -> B` in a parameter is a trait, so the signature gains a
-static parameter and a constraint that nobody wrote: `F: Type`, with
-`F: Fn(A) E -> B`, and `f: Ref(F)`. In the body, `f(x)` is a call of
+static parameter and a constraint that nobody wrote: `F :: Type`, with
+`F :: Fn(A) E -> B`, and `f :: Ref(F)`. In the body, `f(x)` is a call of
 `F`'s member through the `Ref`; its row is `E`, which is the ambient
 row. `map(f, unbox(rest))` makes `?A ?B ?E ?F`, solved to `A B E F` by
 the arguments.
@@ -508,18 +509,18 @@ of that lambda, `L1`, with parameter type `?T`, result `?T` and row
 `?e`; `*` leaves the constraint that `?T` be a number type.
 `map(&square, clone(&xs))` solves `?F = L1` from `Ref(?F)`, and
 `List(?A)` against `List(i64)` gives `?A = i64`. Then the constraint
-`L1: Fn(i64) ?E -> ?B` is met by the lambda's own instance: so
+`L1 :: Fn(i64) ?E -> ?B` is met by the lambda's own instance: so
 `?T = ?B = i64`, a number type, and `?e`, into which nothing flowed, is
 the empty row, which any `?E` includes.
 
 **`counted`** (`examples/effects.resin`).
 
 ```
-for (A: Type, E: Effect)
-def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
+for (A :: Type, E :: Effect)
+def counted(body :: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
-        var count: i64 = 0
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
+        var count :: i64 = 0
+        fun drop(value :: A, count :: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 ```
@@ -530,17 +531,17 @@ is `A`; `drop` takes an `A` and the state, an `i64`, and gives
 `(A, i64)`, which is `H` and the result expected. `next` is marked
 `Continue(i64)`, and `i64` is the `var`'s type. There `state()` is an
 `i64`, and `continue` is an
-`FnOnce(answer: i64, state: i64) -> (A, i64)`: the operation's result,
+`FnOnce(answer :: i64, state :: i64) -> (A, i64)`: the operation's result,
 the state, and `H`. Its call is the clause's last act, so the clause is
 a call.
 
 **`to_hex`** (`examples/colors.resin`). In `impl ToHex for Color`,
-`to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds
+`to_hex(rgb)` with `rgb :: Vec3(u8)` solves `Self = Vec3(u8)` and finds
 `impl ToHex for Vec3(u8)` by its head `Vec3` and argument `u8`. In
 `hex_of_all`, `map(&to_hex, colors)` checks `&to_hex` against
-`Ref(?F)` with `?F: Fn(?A) ?E -> ?B` first. `to_hex` used as a value is
+`Ref(?F)` with `?F :: Fn(?A) ?E -> ?B` first. `to_hex` used as a value is
 the member for some `Self`, so `Self = ?A`, `?B = String`, and the
-constraint `?A: ToHex` waits. Then `colors: Span(Color)` solves `?A`,
+constraint `?A :: ToHex` waits. Then `colors :: Span(Color)` solves `?A`,
 the constraint finds `impl ToHex for Color`, and `?F` is that `impl`'s
 function.
 
@@ -559,7 +560,7 @@ function.
    says lengths are not computed yet; this would compute them and prove
    nothing about them.
 4. **A static parameter beside dynamic ones**:
-   `def zeros(T: Type, n: usize) -> Vec(T)` falls out of section 2 and
+   `def zeros(T :: Type, n :: usize) -> Vec(T)` falls out of section 2 and
    would be allowed. `for` parameters are always solved, never written
    at a call.
 5. **An integer literal nobody constrains is an `i64`**, a float an

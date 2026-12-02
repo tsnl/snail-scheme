@@ -11,8 +11,8 @@ import {
 # has what stands before it as its first argument. `at` only reads, so it
 # is handed a Ref, and that is written. `counts:set(bin, ...)` hands the
 # Vec over.
-def histogram(samples: Span(u8)) -> Vec(u32) =
-    fun count(i: u64, counts: Vec(u32)) -> Vec(u32) =
+def histogram(samples :: Span(u8)) -> Vec(u32) =
+    fun count(i :: u64, counts :: Vec(u32)) -> Vec(u32) =
         if i == samples:length() then counts
         else
             let bin = to_u64(samples:at(i).*) in
@@ -24,14 +24,14 @@ def histogram(samples: Span(u8)) -> Vec(u32) =
 # A span is a Ref to its first element, a length and a stride. It copies
 # nothing. While it exists its Vec cannot be updated or dropped: the
 # program stops if it is.
-for (T: Type)
-def every_other(items: Span(T)) -> Span(T) =
+for (T :: Type)
+def every_other(items :: Span(T)) -> Span(T) =
     let half = (items:length() + 1) / 2 in
     items:span(0, half, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
-def prefix_sums(values: Vec(f64)) -> Vec(f64) =
-    fun go(i: u64, running: f64, sums: Vec(f64)) -> Vec(f64) =
+def prefix_sums(values :: Vec(f64)) -> Vec(f64) =
+    fun go(i :: u64, running :: f64, sums :: Vec(f64)) -> Vec(f64) =
         if i == &sums:length() then sums
         else
             let next = running + &sums:at(i).* in
@@ -41,7 +41,7 @@ def prefix_sums(values: Vec(f64)) -> Vec(f64) =
 
 # An Array's length is in its type, so it lies inline and needs no heap: a
 # Mat4 is sixty-four bytes, and Copy.
-struct Mat4 { cells: Array(f32, 16) }
+struct Mat4 { cells :: Array(f32, 16) }
 
 def identity() -> Mat4 =
     Mat4 { cells = [1.0, 0.0, 0.0, 0.0,
@@ -52,15 +52,15 @@ def identity() -> Mat4 =
 # One function reads a run of values wherever it lies: all of a Vec, or
 # the Array inside a Mat4 in a local, which has a count beside it so that
 # it can be referred to.
-def total(values: Span(f32)) -> f32 =
-    fun go(i: u64, sum: f32) -> f32 =
+def total(values :: Span(f32)) -> f32 =
+    fun go(i :: u64, sum :: f32) -> f32 =
         if i == values:length() then sum else go(i + 1, sum + values:at(i).*)
     in
     go(0, 0.0)
 
 # `samples` is this function's to let go, and it says where. `matrix` is
 # Copy: it ends with the frame.
-def totals(samples: Vec(f32), matrix: Mat4) -> (f32, f32) =
+def totals(samples :: Vec(f32), matrix :: Mat4) -> (f32, f32) =
     let sums = (total(&samples:whole()), total(&matrix.cells:whole())) in
     drop(samples);
     sums

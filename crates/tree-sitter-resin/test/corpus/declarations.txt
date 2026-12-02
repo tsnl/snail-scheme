@@ -2,8 +2,8 @@
 A value and a function with a row
 ================================================================================
 
-def pi: f64 = 3.14
-def write(out: Output, bytes: Span(u8)) IO + Exn -> () = bytes
+def pi :: f64 = 3.14
+def write(out :: Output, bytes :: Span(u8)) IO + Exn -> () = bytes
 
 --------------------------------------------------------------------------------
 
@@ -33,9 +33,9 @@ def write(out: Output, bytes: Span(u8)) IO + Exn -> () = bytes
 Generics with a where clause
 ================================================================================
 
-for (A: Type, E: Effect)
+for (A :: Type, E :: Effect)
 where A :: Ord and C.Item :: Convert(B)
-def f(x: A) E -> A = x
+def f(x :: A) E -> A = x
 
 --------------------------------------------------------------------------------
 
@@ -73,7 +73,7 @@ def f(x: A) E -> A = x
 A struct with and without parameters
 ================================================================================
 
-struct Vec3(T: Type) { x: T, y: T, z: T, }
+struct Vec3(T :: Type) { x :: T, y :: T, z :: T, }
 struct Empty {}
 
 --------------------------------------------------------------------------------
@@ -102,7 +102,7 @@ Enums with and without a leading bar
 ================================================================================
 
 enum PrimaryColor = Red | Green | Blue
-enum List(T: Type) =
+enum List(T :: Type) =
 | Empty
 | Cons(T, Box(List(T)))
 
@@ -138,8 +138,8 @@ enum List(T: Type) =
 An effect with a parameter
 ================================================================================
 
-effect Yield(T: Type) =
-    fun yield(item: T) -> ()
+effect Yield(T :: Type) =
+    fun yield(item :: T) -> ()
     fun done() -> ()
 
 --------------------------------------------------------------------------------
@@ -168,9 +168,9 @@ A trait with an associated type, a generic one and a function
 ================================================================================
 
 trait Container =
-    Item: Type
-    fun Mapped(B: Type) -> Type
-    fun first_item(container: Self) -> Option(Self.Item)
+    Item :: Type
+    fun Mapped(B :: Type) -> Type
+    fun first_item(container :: Self) -> Option(Self.Item)
 
 --------------------------------------------------------------------------------
 
@@ -203,12 +203,12 @@ trait Container =
 An impl with generics, type members and functions
 ================================================================================
 
-for (T: Type)
+for (T :: Type)
 where T :: Describe
 impl Container for List(T) =
     Item = T
-    fun Mapped(B: Type) -> Type = List(B)
-    fun first_item(container: Self) -> Option(T) = Option.None
+    fun Mapped(B :: Type) -> Type = List(B)
+    fun first_item(container :: Self) -> Option(T) = Option.None
 
 --------------------------------------------------------------------------------
 
@@ -256,8 +256,8 @@ impl Container for List(T) =
 Externs with and without a symbol
 ================================================================================
 
-extern char_upcase(c: char) -> char = ("resin.core.support", "upper")
-for (T: Type)
+extern char_upcase(c :: char) -> char = ("resin.core.support", "upper")
+for (T :: Type)
 extern size_of() -> usize
 
 --------------------------------------------------------------------------------
@@ -289,7 +289,7 @@ Attributes with and without arguments
 
 [derive(Eq, Repr)]
 [inline]
-struct Vec3(T: Type) { x: T }
+struct Vec3(T :: Type) { x :: T }
 
 --------------------------------------------------------------------------------
 
@@ -315,6 +315,6 @@ A keyword is not a name
 :error
 ================================================================================
 
-def in(x: i32) -> i32 = let then = x in then
+def in(x :: i32) -> i32 = let then = x in then
 
 --------------------------------------------------------------------------------

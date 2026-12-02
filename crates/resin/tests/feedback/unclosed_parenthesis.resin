@@ -1,4 +1,4 @@
 # The `(` is never closed. The next definition is still read.
-def f(x: i32) -> i32 = (x + 1
+def f(x :: i32) -> i32 = (x + 1
 
-def g(a: i32, a: i32) -> i32 = a
+def g(a :: i32, a :: i32) -> i32 = a

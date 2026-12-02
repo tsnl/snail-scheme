@@ -540,7 +540,7 @@ impl Lowering<'_> {
         })
     }
 
-    /// A `parameters` node: `(x: A, y: B)`.
+    /// A `parameters` node: `(x :: A, y :: B)`.
     fn parameters(&mut self, node: Node<'_>) -> Vec<Parameter> {
         let parameters: Vec<Parameter> = children_of_kind(node, "parameter")
             .into_iter()
@@ -1366,21 +1366,21 @@ mod tests {
 
     #[test]
     fn integers_are_cooked_in_every_base() {
-        let (tree, feedback) = parsed("def x: Array(u8, 3) = [1_000, 0xff, 0b1_01]");
+        let (tree, feedback) = parsed("def x :: Array(u8, 3) = [1_000, 0xff, 0b1_01]");
         assert_eq!(feedback, "");
         assert!(tree.contains("(array 1000 255 5)"), "{tree}");
     }
 
     #[test]
     fn escapes_are_decoded_and_a_bad_one_is_reported_where_it_is() {
-        let (tree, feedback) = parsed(r#"def s: Str = "a\n\x41\u{e9}\q""#);
+        let (tree, feedback) = parsed(r#"def s :: Str = "a\n\x41\u{e9}\q""#);
         assert!(tree.contains("\"a\\nAé\u{fffd}\""), "{tree}");
-        assert!(feedback.starts_with("test.resin:1:28: syntax error: unknown escape `\\q`"));
+        assert!(feedback.starts_with("test.resin:1:30: syntax error: unknown escape `\\q`"));
     }
 
     #[test]
     fn parentheses_leave_no_node() {
-        let (tree, _) = parsed("def x: (i64, i64) = ((1); (2, 3))");
+        let (tree, _) = parsed("def x :: (i64, i64) = ((1); (2, 3))");
         let expected = "(module (def x (type (tuple i64 i64)) (sequence 1 (tuple 2 3))))\n";
         assert_eq!(tree, expected);
     }
@@ -1397,11 +1397,11 @@ mod tests {
 
     #[test]
     fn a_reference_takes_the_whole_path_after_it() {
-        let (tree, feedback) = parsed("def x: i64 = sum(&b.items) + f(&at(xs, 0))");
+        let (tree, feedback) = parsed("def x :: i64 = sum(&b.items) + f(&at(xs, 0))");
         assert_eq!(feedback, "");
         let expected = "(+ (call sum (& (field b items))) (call f (& (call at xs 0))))";
         assert!(tree.contains(expected), "{tree}");
-        let (tree, _) = parsed("def y: u32 = at(&counts, bin).* * 2");
+        let (tree, _) = parsed("def y :: u32 = at(&counts, bin).* * 2");
         assert!(
             tree.contains("(* (deref (call at (& counts) bin)) 2)"),
             "{tree}"
@@ -1410,17 +1410,17 @@ mod tests {
 
     #[test]
     fn a_call_written_with_a_colon_is_a_call_with_the_receiver_first() {
-        let (tree, feedback) = parsed("def x: u64 = xs:append(more):length()");
+        let (tree, feedback) = parsed("def x :: u64 = xs:append(more):length()");
         assert_eq!(feedback, "");
         let expected = "(module (def x (type u64) (call length (call append xs more))))\n";
         assert_eq!(tree, expected);
-        let (tree, feedback) = parsed("def y: u64 = &b.items:at(0).*");
+        let (tree, feedback) = parsed("def y :: u64 = &b.items:at(0).*");
         assert_eq!(feedback, "");
         assert!(
             tree.contains("(deref (call at (& (field b items)) 0))"),
             "{tree}"
         );
-        let (tree, _) = parsed("def z: u64 = &r.*:clone():size()");
+        let (tree, _) = parsed("def z :: u64 = &r.*:clone():size()");
         assert!(
             tree.contains("(call size (call clone (& (deref r))))"),
             "{tree}"
@@ -1430,7 +1430,7 @@ mod tests {
     #[test]
     fn continue_is_a_name_and_a_handler_has_one_var() {
         let text = "def f() -> () = handle g() with
-            var n: i64 = 0
+            var n :: i64 = 0
             fun next() Continue(i64) -> () = continue(state(), 1)";
         let (tree, feedback) = parsed(text);
         assert_eq!(feedback, "");
@@ -1440,7 +1440,7 @@ mod tests {
 
     #[test]
     fn a_name_bound_twice_in_one_pattern_is_reported() {
-        let (_, feedback) = parsed("def f(p: (i64, i64)) -> i64 = let (x, x) = p in x");
+        let (_, feedback) = parsed("def f(p :: (i64, i64)) -> i64 = let (x, x) = p in x");
         assert!(feedback.contains("binding `x` appears twice"), "{feedback}");
         assert!(feedback.contains("note: the first is here"), "{feedback}");
     }

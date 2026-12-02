@@ -4,23 +4,23 @@ tests/feedback/duplicate_names.resin:3:13: syntax error: exported name `f` appea
   tests/feedback/duplicate_names.resin:3:10: note: the first is here
   3 | export { f, f }
     |          ^
-tests/feedback/duplicate_names.resin:5:15: syntax error: parameter `T` appears twice
-5 | for (T: Type, T: Type)
-  |               ^
+tests/feedback/duplicate_names.resin:5:17: syntax error: parameter `T` appears twice
+5 | for (T :: Type, T :: Type)
+  |                 ^
   tests/feedback/duplicate_names.resin:5:6: note: the first is here
-  5 | for (T: Type, T: Type)
+  5 | for (T :: Type, T :: Type)
     |      ^
-tests/feedback/duplicate_names.resin:6:15: syntax error: parameter `x` appears twice
-6 | def f(x: i32, x: i32) -> i32 = x
-  |               ^
+tests/feedback/duplicate_names.resin:6:17: syntax error: parameter `x` appears twice
+6 | def f(x :: i32, x :: i32) -> i32 = x
+  |                 ^
   tests/feedback/duplicate_names.resin:6:7: note: the first is here
-  6 | def f(x: i32, x: i32) -> i32 = x
+  6 | def f(x :: i32, x :: i32) -> i32 = x
     |       ^
-tests/feedback/duplicate_names.resin:8:24: syntax error: field `x` appears twice
-8 | struct Point { x: f64, x: f64 }
-  |                        ^
+tests/feedback/duplicate_names.resin:8:26: syntax error: field `x` appears twice
+8 | struct Point { x :: f64, x :: f64 }
+  |                          ^
   tests/feedback/duplicate_names.resin:8:16: note: the first is here
-  8 | struct Point { x: f64, x: f64 }
+  8 | struct Point { x :: f64, x :: f64 }
     |                ^
 tests/feedback/duplicate_names.resin:10:20: syntax error: variant `Red` appears twice
 10 | enum Color = Red | Red
@@ -35,10 +35,10 @@ tests/feedback/duplicate_names.resin:14:9: syntax error: operation `ask` appears
   13 |     fun ask() -> i32
      |         ^^^
 tests/feedback/duplicate_names.resin:18:9: syntax error: member `show` appears twice
-18 |     fun show(value: Self) -> String
+18 |     fun show(value :: Self) -> String
    |         ^^^^
   tests/feedback/duplicate_names.resin:17:9: note: the first is here
-  17 |     fun show(value: Self) -> String
+  17 |     fun show(value :: Self) -> String
      |         ^^^^
 tests/feedback/duplicate_names.resin:21:13: syntax error: binding `a` appears twice
 21 |     let (a, a) = pair in
@@ -64,12 +64,12 @@ tests/feedback/duplicate_names.resin:27:44: syntax error: parameter `a` appears 
   tests/feedback/duplicate_names.resin:27:41: note: the first is here
   27 | def lambdas() -> Fn(i32, i32) -> i32 = |a, a| a
      |                                         ^
-tests/feedback/duplicate_names.resin:29:25: syntax error: parameter `a` appears twice
-29 | def types(f: Fn(a: i32, a: i32) -> i32) -> i32 = 0
-   |                         ^
-  tests/feedback/duplicate_names.resin:29:17: note: the first is here
-  29 | def types(f: Fn(a: i32, a: i32) -> i32) -> i32 = 0
-     |                 ^
+tests/feedback/duplicate_names.resin:29:29: syntax error: parameter `a` appears twice
+29 | def types(f :: Fn(a :: i32, a :: i32) -> i32) -> i32 = 0
+   |                             ^
+  tests/feedback/duplicate_names.resin:29:19: note: the first is here
+  29 | def types(f :: Fn(a :: i32, a :: i32) -> i32) -> i32 = 0
+     |                   ^
 tests/feedback/duplicate_names.resin:33:9: syntax error: local function `h` appears twice
 33 |     fun h() -> i32 = 2
    |         ^

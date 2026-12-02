@@ -1,4 +1,4 @@
 # Text that is no item, between two that are.
 def f() -> i32 = 1
 this is not ) an item
-def g(a: i32, a: i32) -> i32 = a
+def g(a :: i32, a :: i32) -> i32 = a

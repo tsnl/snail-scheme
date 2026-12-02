@@ -3,10 +3,10 @@
 # rest are built into the compiler; these two are ordinary enums.
 export { Option, Result }
 
-enum Option(T: Type) =
+enum Option(T :: Type) =
 | None
 | Some(T)
 
-enum Result(T: Type, E: Type) =
+enum Result(T :: Type, E :: Type) =
 | Ok(T)
 | Err(E)

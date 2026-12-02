@@ -12,22 +12,22 @@ import {
 # ---- An exception ----
 
 effect Exn =
-    fun raise(message: String) -> Never
+    fun raise(message :: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `drop` makes the
 # result. If it raises, `Return` makes the clause's value the value of
 # the whole `handle`, and the frames between the raise and here are freed
 # with what they owned.
-def parsed(text: Str) -> Result(i64, String) =
+def parsed(text :: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun drop(value: i64) -> Result(i64, String) = Result.Ok(value)
-        fun raise(message: String) Return -> Result(i64, String) =
+        fun drop(value :: i64) -> Result(i64, String) = Result.Ok(value)
+        fun raise(message :: String) Return -> Result(i64, String) =
             Result.Err(message)
 
 # A Str is a reference and so is Copy: `text` is used twice, and only the
 # first use adds to a count. The message is a literal, which is a Str
 # too. Making a String of it allocates, and that is written.
-def parse(text: Str) Exn -> i64 =
+def parse(text :: Str) Exn -> i64 =
     if text:byte_length() == 0 then raise(to_string("nothing to parse"))
     else text:to_i64()
 
@@ -42,18 +42,18 @@ effect Counter =
 # place and nothing is captured. When the body ends, `drop` is handed its
 # value and the state. `Counter` is not in `counted`'s row: its state is
 # its own business. Whatever else the body performs passes through as `E`.
-for (A: Type, E: Effect)
-def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
+for (A :: Type, E :: Effect)
+def counted(body :: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
-        var count: i64 = 0
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
+        var count :: i64 = 0
+        fun drop(value :: A, count :: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 
 # ---- A stream of writes, buffered ----
 
 effect Write =
-    fun write(bytes: Span(u8)) -> ()
+    fun write(bytes :: Span(u8)) -> ()
 
 # The buffer is the handler's state. `write` takes it, so nothing else can
 # see the old one, and `append` extends it where it lies while there is
@@ -62,15 +62,17 @@ effect Write =
 # dropped. `drop` is handed the state when the body ends: it writes what
 # is left and lets the buffer go. A body that comes to its end abandons
 # nothing, so nothing is freed that the program did not drop.
-for (A: Type)
-def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
+for (A :: Type)
+def buffered(
+    out :: Output, limit :: u64, body :: FnOnce() Write + IO -> A,
+) IO -> A =
     handle body() with
-        var held: Vec(u8) = empty()
-        fun drop(value: A, held: Vec(u8)) IO -> A =
+        var held :: Vec(u8) = empty()
+        fun drop(value :: A, held :: Vec(u8)) IO -> A =
             write_all(out, &held:whole());
             drop(held);
             value
-        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
+        fun write(bytes :: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
             if &all:length() < limit then continue((), all)
             else (
@@ -81,17 +83,17 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
 
 # ---- A generator ----
 
-effect Yield(T: Type) =
-    fun yield(item: T) -> ()
+effect Yield(T :: Type) =
+    fun yield(item :: T) -> ()
 
 # `Continue` gives the clause `continue`: the rest of the producer, as a
 # function that may be called once. Here it is called at once, and its
 # list, which the `handle` would have evaluated to, is consed onto.
 # `produce` is the caller's function, whatever its type: `collected` is
 # copied for it, and the call is direct.
-for (T: Type)
-def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
+for (T :: Type)
+def collected(produce :: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
-        fun drop(done: ()) -> List(T) = List.Empty
-        fun yield(item: T) Continue -> List(T) =
+        fun drop(done :: ()) -> List(T) = List.Empty
+        fun yield(item :: T) Continue -> List(T) =
             List.Cons(item, box(continue(())))

@@ -1,7 +1,7 @@
 # A `let` without its `in`. The definition after the mistake is still
 # read: its duplicate parameter is reported too.
-def f(x: i32) -> i32 =
+def f(x :: i32) -> i32 =
     let y = x + 1
     y * 2
 
-def g(a: i32, a: i32) -> i32 = a
+def g(a :: i32, a :: i32) -> i32 = a

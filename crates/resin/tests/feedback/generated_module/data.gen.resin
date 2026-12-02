@@ -1,1 +1,1 @@
-def generate() -> String = "def table: i32 = 1"
+def generate() -> String = "def table :: i32 = 1"

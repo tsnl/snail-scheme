@@ -1,6 +1,6 @@
 # A handler has one `var`: its state.
 def handled() -> i32 =
     handle ask() with
-        var n: i32 = 0
-        var m: i32 = 1
+        var n :: i32 = 0
+        var m :: i32 = 1
         fun ask() -> i32 = 0
