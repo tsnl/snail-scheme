@@ -123,18 +123,18 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "trait I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
-                "struct S = impl I for S = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
+                "struct S = impl S: I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
                 "g would override I.g",
             ),
             (
-                "trait I = def f(self) -> Int32 struct S = impl I for S =",
+                "trait I = def f(self) -> Int32 struct S = impl S: I =",
                 "does not define f",
             ),
             (
-                "trait I = def f(self) -> Int32 struct S = impl I for S = def h(self) = ()",
+                "trait I = def f(self) -> Int32 struct S = impl S: I = def h(self) = ()",
                 "h is not a method of I",
             ),
-            ("struct S = impl Int32 for S =", "expected a trait"),
+            ("struct S = impl S: Int32 =", "expected a trait"),
             (
                 "struct Main = impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
                 "expected [2]Int32, found [3]Int32",
@@ -146,13 +146,13 @@ class BackendTests(unittest.TestCase):
             ("struct S = impl<T> S =", "T does not appear in the impl's type"),
             ("struct S<T: Int32> = x: T", "expected a trait"),
             (
-                "trait I = def f(self) -> Int32 struct S = impl I for S = def f(self) = () "
+                "trait I = def f(self) -> Int32 struct S = impl S: I = def f(self) = () "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
                 "f must take () -> Int32 to implement I",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = "
-                "impl I for S = def f(self) -> Int32 = 1 impl<T> I for T = def f(self) -> Int32 = 2 "
+                "impl S: I = def f(self) -> Int32 = 1 impl<T> T: I = def f(self) -> Int32 = 2 "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
                 "S.f is ambiguous",
             ),
@@ -223,17 +223,17 @@ class BackendTests(unittest.TestCase):
             ),
             # A type parameter is opaque: it has its bounds' methods alone.
             (
-                "trait I = def f(self) -> Int32 struct S = x: Int32 impl I for S = def f(self) -> Int32 = x struct Main = impl Main = "
+                "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v.x def main() = let y = Main.g(S { x = 1 }) in ()",
                 "T has no field 'x'",
             ),
             (
-                "trait I = def f(self) -> Int32 struct S = x: Int32 impl I for S = def f(self) -> Int32 = x struct Main = impl Main = "
+                "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v def main() = let y = Main.g(S { x = 1 }) in ()",
                 "expected Int32, found T",
             ),
             (
-                "trait I = def f(self) -> Int32 struct S = x: Int32 impl I for S = def f(self) -> Int32 = x struct Main = impl Main = "
+                "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T>(v: T) -> Int32 = v.f() def main() = let y = Main.g(S { x = 1 }) in ()",
                 "T has no method 'f'",
             ),
@@ -439,16 +439,16 @@ class BackendTests(unittest.TestCase):
                 h: Int32
             struct Box<T: Shape> =
                 value: T
-            impl Shape for Square =
+            impl Square: Shape =
                 def area(self) -> Int32 = side * side
-            impl Shape for Rect =
+            impl Rect: Shape =
                 def area(self) -> Int32 = w * h
             impl Rect =
                 def square(side: Int32) -> Rect = Rect { w = side, h = side }
                 ## The type's own method wins over the trait's.
                 def twice(self) -> Int32 = 7
             ## A blanket impl: every Shape describes itself.
-            impl<T: Shape> Describe for T =
+            impl<T: Shape> T: Describe =
                 def size(self) -> Int32 = self.area() + 1
             impl<T: Shape> Box<T> =
                 def area(self) -> Int32 = value.area()

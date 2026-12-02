@@ -36,13 +36,13 @@ writes nothing.
 ## The language
 
 A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a type
-methods of its own, and `impl Shape for Point =` implements a trait. A trait's
+methods of its own, and `impl Point: Shape =` implements a trait. A trait's
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
 bounds' methods alone. A call looks for the method among every impl in scope,
 the type's own before traits'; two that both apply in one tier, a blanket
-`impl<T: Shape> Describe for T` among them, are an error. There are no trait
+`impl<T: Shape> T: Describe` among them, are an error. There are no trait
 objects: every call is resolved when the caller is specialized.
 
 An enum is one of its cases, each with its own payload: `enum List<T> = Nil |

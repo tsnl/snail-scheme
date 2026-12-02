@@ -17,14 +17,14 @@ struct LabelledPoint =
 impl Point =
     def total(self) -> Int32 = x + y
 
-impl Named for LabelledPoint =
+impl LabelledPoint: Named =
     def name(self) -> Text = label
 
 trait Shout =
     def shout(self) -> Text
 
 ## Every Named type can shout its greeting.
-impl<T: Named> Shout for T =
+impl<T: Named> T: Shout =
     def shout(self) -> Text = self.greeting()
 
 struct TraitDemo =

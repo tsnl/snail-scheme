@@ -97,7 +97,7 @@ class ParserTests(unittest.TestCase):
             x: [3]{
                 v: Text,
             }
-            impl<T: I + J> J for Pair<T, A> =
+            impl<T: I + J> Pair<T, A>: J =
             def f(
                 arg: UInt32,
             ) -> Bool = true
@@ -365,7 +365,7 @@ class ParserTests(unittest.TestCase):
             "trait I = x: Int32",
             "struct A = def f() = 1",
             "struct A with I =",
-            "impl A for =",
+            "impl A: =",
             "struct A = impl A = def f() = Array(1)",
         ]:
             with self.subTest(text=text), self.assertRaises(ParseError) as raised:
