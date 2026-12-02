@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-__all__ = ["BinaryOperator", "PrimitiveType", "UnaryOperator"]
+__all__ = ["BinaryOperator", "PrimitiveType", "Target", "UnaryOperator"]
 
 #
 # Public API
@@ -47,3 +47,6 @@ type BinaryOperator = Literal[
     "/",
     "%",
 ]
+
+
+type Target = Literal["browser", "nodejs"]

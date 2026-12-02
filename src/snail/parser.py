@@ -1,6 +1,7 @@
 """Parse Snail source into immutable syntax nodes."""
 
 import ast as python_ast
+from dataclasses import dataclass, field
 from typing import cast
 
 import tree_sitter
@@ -21,13 +22,15 @@ class ParseError(UserError):
     pass
 
 
+@dataclass(frozen=True)
 class Parser:
     """Reuse one Tree-sitter parser across independent source files."""
 
-    def __init__(self) -> None:
-        self.tree_sitter_parser: tree_sitter.Parser = tree_sitter.Parser(
+    tree_sitter_parser: tree_sitter.Parser = field(
+        default_factory=lambda: tree_sitter.Parser(
             tree_sitter.Language(tree_sitter_snail.language())
         )
+    )
 
     def parse(self, source: source.File) -> ast.File:
         """Parse the supplied text without performing file I/O."""
@@ -49,19 +52,17 @@ def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
     """Raise a located error for the first invalid or missing syntax node."""
     if not root.has_error:
         return
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node.is_error or node.is_missing:
-            message = f"expected {node.type}" if node.is_missing else "invalid syntax"
-            raise ParseError(builder.loc(node), message)
-        pending.extend(reversed([child for child in node.children if child.has_error]))
+    if root.is_error or root.is_missing:
+        message = f"expected {root.type}" if root.is_missing else "invalid syntax"
+        raise ParseError(builder.loc(root), message)
+    for child in root.children:
+        check_syntax(child, builder)
     raise ParseError(builder.loc(root), "invalid syntax")
 
 
+@dataclass(frozen=True)
 class Builder:
-    def __init__(self, file: source.File) -> None:
-        self.file = file
+    file: source.File
 
     def build(self, node: tree_sitter.Node) -> ast.BaseNode:
         loc = self.loc(node)
@@ -91,11 +92,6 @@ class Builder:
             return tuple(
                 self.build_as(n, cls) for n in node.children_by_field_name(name)
             )
-
-        def receiver() -> ast.PostfixExpr | ast.IdType:
-            value = child("receiver", ast.BaseNode)
-            assert isinstance(value, ast.PostfixExpr | ast.IdType)
-            return value
 
         def formals() -> tuple[str, ...]:
             n = raw("formals")
@@ -147,9 +143,12 @@ class Builder:
                     docs=self.docs(node),
                     declaration=child("declaration", ast.Param),
                 )
-            case "def":
+            case "def" | "extern":
                 return ast.Def(
                     loc=loc,
+                    link_name=cast(str, python_ast.literal_eval(text("link_name")))
+                    if kind == "extern"
+                    else None,
                     formals=formals(),
                     formals_trailing_comma=self.trailing(raw("formals")),
                     docs=self.docs(node),
@@ -238,7 +237,17 @@ class Builder:
                     loc=loc,
                     type_arguments=self.items(raw("type_arguments"), ast.Type),
                     type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
-                    receiver=receiver(),
+                    receiver=child("receiver", ast.PostfixExpr),
+                    method=text("method"),
+                    arguments=self.items(raw("arguments"), ast.Expr),
+                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                )
+            case "static_method_call_expr":
+                return ast.StaticMethodCallExpr(
+                    loc=loc,
+                    type_arguments=self.items(raw("type_arguments"), ast.Type),
+                    type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
+                    receiver=child("receiver", ast.IdType),
                     method=text("method"),
                     arguments=self.items(raw("arguments"), ast.Expr),
                     arguments_trailing_comma=self.trailing(raw("arguments")),
@@ -250,7 +259,11 @@ class Builder:
                     index=child("index", ast.Expr),
                 )
             case "dot_expr":
-                return ast.DotExpr(loc=loc, receiver=receiver(), member=text("member"))
+                return ast.DotExpr(
+                    loc=loc,
+                    receiver=child("receiver", ast.PostfixExpr),
+                    member=text("member"),
+                )
             case "unary_expr":
                 return ast.UnaryExpr(
                     loc=loc,

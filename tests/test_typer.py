@@ -213,7 +213,6 @@ class TypeTests(unittest.TestCase):
         for text in (
             "class A = def f() = self",
             "class A = x: Int32 def f() = x",
-            "class A = x: Int32 def f() = A.x",
             "class A = def f(self) = 1 def g() = A.f()",
             "class A = def f() = 1 def g() = A {}.f()",
         ):

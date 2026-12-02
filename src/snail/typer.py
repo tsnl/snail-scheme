@@ -221,6 +221,13 @@ class SignaturePass:
         )
 
     def visit_def(self, node: ast.Def, context: Context) -> t.Method:
+        if node.link_name is not None:
+            if node.has_self:
+                raise TypeCheckError(node.loc, "extern methods cannot declare self")
+            if not node.link_name or any(p.type is None for p in node.params):
+                raise TypeCheckError(
+                    node.loc, "extern methods require a link name and parameter types"
+                )
         formals, local = bind_formals(node.formals, context, node.loc)
         unique(tuple(p.name for p in node.params), node.loc)
         visitor = TypeVisitor(local)
@@ -231,6 +238,8 @@ class SignaturePass:
             ),
             result=visitor.visit(node.return_type)
             if node.return_type
+            else t.PrimitiveType(name="Unit")
+            if node.link_name is not None
             else t.VarType(loc=node.loc),
         )
         return t.Method(
@@ -433,6 +442,8 @@ class ExprVisitor:
                 return self.visit_dot_expr(node)
             case ast.IndexExpr():
                 return self.visit_index_expr(node)
+            case ast.StaticMethodCallExpr():
+                return self.visit_static_method_call_expr(node)
             case ast.MethodCallExpr():
                 return self.visit_method_call_expr(node)
             case _:
@@ -576,9 +587,7 @@ class ExprVisitor:
         return sub.rewrite(type_), sub
 
     def visit_dot_expr(self, node: ast.DotExpr) -> ExprResult:
-        if isinstance(node.receiver, ast.IdType):
-            raise TypeCheckError(node.loc, "field access requires a value receiver")
-        receiver, sub = self.receiver(node.receiver)
+        receiver, sub = self.visit_expr(node.receiver)
         field = find_field(receiver, node.member, self.context.rewrite(sub), node.loc)
         return field.type, sub
 
@@ -594,10 +603,26 @@ class ExprVisitor:
         return sub.rewrite(element), sub
 
     def visit_method_call_expr(self, node: ast.MethodCallExpr) -> ExprResult:
-        receiver, sub = self.receiver(node.receiver)
+        receiver, sub = self.visit_expr(node.receiver)
+        return self.visit_call(node, receiver, sub)
+
+    def visit_static_method_call_expr(
+        self,
+        node: ast.StaticMethodCallExpr,
+    ) -> ExprResult:
+        return self.visit_call(
+            node, TypeVisitor(self.context).visit(node.receiver), t.Substitution()
+        )
+
+    def visit_call(
+        self,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        receiver: t.Type,
+        sub: t.Substitution,
+    ) -> ExprResult:
         context = self.context.rewrite(sub)
         method = find_method(receiver, node.method, context, node.loc)
-        if method.has_self == isinstance(node.receiver, ast.IdType):
+        if method.has_self == isinstance(node, ast.StaticMethodCallExpr):
             message = (
                 "instance method requires a value receiver"
                 if method.has_self
@@ -631,17 +656,6 @@ class ExprVisitor:
         sub = reduce(step, zip(signature.arguments, values, strict=True), sub)
         return sub.rewrite(signature.result), sub
 
-    def receiver(self, node: ast.PostfixExpr | ast.IdType) -> ExprResult:
-        if isinstance(node, ast.IdType):
-            type_ = TypeVisitor(self.context).visit(node)
-            if not isinstance(type_, t.ClassType):
-                raise TypeCheckError(
-                    node.loc,
-                    "method receiver must be a class or instance",
-                )
-            return type_, t.Substitution()
-        return self.visit_expr(node)
-
     def visit_many(
         self,
         nodes: tuple[ast.Expr, ...],
@@ -669,6 +683,19 @@ def find_field(type_: t.Type, name: str, context: Context, loc: Loc) -> t.Field:
 
 
 def find_method(type_: t.Type, name: str, context: Context, loc: Loc) -> t.Method:
+    if isinstance(type_, t.PrimitiveType) and type_.name == "Text" and name == "utf8":
+        return t.Method(
+            loc,
+            name,
+            t.Scheme(
+                (),
+                t.MethodType(
+                    arguments=(),
+                    result=t.ArrayType(element=t.PrimitiveType(name="UInt8")),
+                ),
+            ),
+            True,
+        )
     _, methods = members(type_, context, loc)
     found = next((m for m in methods if m.name == name), None)
     if found is None:

@@ -1,0 +1,5 @@
+class HelloWorld =
+    def main() = Print.print_utf8("Hello, world!\n".utf8())
+
+class Print =
+    extern print_utf8(utf8_text: Array(UInt8)) from "snail_runtime__print_utf8"

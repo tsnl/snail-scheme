@@ -48,6 +48,7 @@ __all__ = [
     "RecordField",
     "RecordType",
     "SequenceExpr",
+    "StaticMethodCallExpr",
     "StringExpr",
     "Type",
     "UnaryExpr",
@@ -110,6 +111,7 @@ class Field(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Def(BaseNode):
+    link_name: str | None = None
     has_self: bool = False
     formals: tuple[str, ...] = ()
     formals_trailing_comma: bool = False
@@ -247,14 +249,24 @@ class MethodCallExpr(PostfixExpr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
-    receiver: PostfixExpr | IdType
+    receiver: PostfixExpr
+    method: str
+    arguments: tuple[Expr, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class StaticMethodCallExpr(PostfixExpr):
+    type_arguments: tuple[Type, ...] = ()
+    type_arguments_trailing_comma: bool = False
+    arguments_trailing_comma: bool = False
+    receiver: IdType
     method: str
     arguments: tuple[Expr, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
 class DotExpr(PostfixExpr):
-    receiver: PostfixExpr | IdType
+    receiver: PostfixExpr
     member: str
 
 

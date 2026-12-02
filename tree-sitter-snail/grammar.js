@@ -39,7 +39,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "class", "self", "interface", "extends", "with", "def", "let",
-            "if", "then", "else", "in", "true", "false",
+            "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
 
@@ -71,7 +71,7 @@ export default grammar({
             optional(seq("with", field("with_list", $.super_list))),
             "=",
             field("field_list", repeat($.field_decl)),
-            field("def_list", repeat($.def)),
+            field("def_list", repeat(choice($.def, $.extern))),
         ),
 
         interface: $ => seq(
@@ -80,7 +80,7 @@ export default grammar({
             field("name", $.tid),
             optional(seq("extends", field("super", $.super_list))),
             "=",
-            repeat1(field("body", choice($.def, $.field_decl))),
+            repeat1(field("body", choice($.def, $.extern, $.field_decl))),
         ),
 
         field_decl: $ => seq(
@@ -96,6 +96,16 @@ export default grammar({
             field("params", $.param_list),
             optional(seq("->", field("return_type", $.type))),
             optional(seq("=", field("body", $.expr))),
+        ),
+
+        extern: $ => seq(
+            repeat(field("docs", $.definition_doc)),
+            "extern",
+            field("name", $.lid),
+            field("params", $.param_list),
+            optional(seq("->", field("return_type", $.type))),
+            "from",
+            field("link_name", $.string_literal),
         ),
 
         //
@@ -175,6 +185,7 @@ export default grammar({
             $.primary_expr, $.construction_expr,
             $.index_expr,
             $.method_call_expr,
+            $.static_method_call_expr,
             $.dot_expr,
         ),
 
@@ -193,7 +204,15 @@ export default grammar({
         )),
 
         method_call_expr: $ => prec.left(PREC.postfix + 1, seq(
-            field("receiver", choice($.postfix_expr, $.id_type)),
+            field("receiver", $.postfix_expr),
+            ".",
+            field("method", $.lid),
+            optional(field("type_arguments", $.type_argument_list)),
+            field("arguments", $.argument_list),
+        )),
+
+        static_method_call_expr: $ => prec.left(PREC.postfix + 1, seq(
+            field("receiver", $.id_type),
             ".",
             field("method", $.lid),
             optional(field("type_arguments", $.type_argument_list)),
@@ -201,7 +220,7 @@ export default grammar({
         )),
 
         dot_expr: $ => prec.left(PREC.postfix, seq(
-            field("receiver", choice($.postfix_expr, $.id_type)),
+            field("receiver", $.postfix_expr),
             ".",
             field("member", $.lid),
         )),

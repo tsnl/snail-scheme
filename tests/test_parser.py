@@ -4,6 +4,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from snail import ast, source
@@ -158,7 +159,9 @@ class ParserTests(unittest.TestCase):
             """),
             ast.IndexExpr,
         )
-        call = expect(expect(node.receiver, ast.DotExpr).receiver, ast.MethodCallExpr)
+        call = expect(
+            expect(node.receiver, ast.DotExpr).receiver, ast.StaticMethodCallExpr
+        )
         self.assertEqual(expect(call.receiver, ast.IdType).name, "Factory")
         self.assertTrue(call.arguments_trailing_comma)
         constructor = expect(call.arguments[0], ast.ConstructionExpr)
@@ -203,7 +206,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(method.formals, ("U",))
         self.assertTrue(method.formals_trailing_comma)
         self.assertTrue(expect(method.body, ast.ConstructionExpr).trailing_comma)
-        call = expect(main.def_list[0].body, ast.MethodCallExpr)
+        call = expect(main.def_list[0].body, ast.StaticMethodCallExpr)
         self.assertTrue(call.type_arguments_trailing_comma)
         outer = expect(call.type_arguments[0], ast.IdType)
         inner = expect(outer.arguments[0], ast.IdType)
@@ -251,6 +254,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(static.params), 1)
         for text in (
             "module M =",
+            "class A = def f() = A.x",
             "class A = def f(x, self) = x",
             "class A = def f(self: A) = self",
             "class A = def f(self, self) = self",
@@ -298,6 +302,99 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(file.loc.source.text.encode(), path.read_bytes())
             self.assertEqual(parser.parse(source.File(path, "")).definitions, ())
 
+    def test_cli_requires_entry_and_uses_explicit_emit(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "examples/fibonacci.snail"
+        command = [sys.executable, "-m", "snail.cli", "build", str(path)]
+        missing = subprocess.run(
+            [*command, "--emit", "ast"], capture_output=True, text=True
+        )
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("entry", missing.stderr)
+        old_target = subprocess.run(
+            [*command, "Fibonacci", "--target", "node", "--emit", "ast"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(old_target.returncode, 2)
+        removed_runtime = subprocess.run(
+            [*command, "Fibonacci", "--runtime-wasm", "runtime.wasm"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(removed_runtime.returncode, 2)
+        no_command = subprocess.run(
+            [sys.executable, "-m", "snail.cli", str(path), "Fibonacci"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(no_command.returncode, 2)
+        intermediate = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "snail.cli",
+                "run",
+                str(path),
+                "Fibonacci",
+                "--emit",
+                "ast",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(intermediate.returncode, 0, intermediate.stderr)
+        self.assertTrue(Path(intermediate.stdout.strip()).is_file())
+        for target in ("nodejs", "browser"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    [*command, "Fibonacci", "--target", target, "--emit", "ast"],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("File(", Path(result.stdout.strip()).read_text())
+
+    def test_cli_output_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for parent in ("one", "two"):
+                path = root / parent / "example.part.snail"
+                path.parent.mkdir()
+                path.write_text(
+                    "class Main = def main() = 1 class Other = def main() = 2"
+                )
+                digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
+                for entry in ("Main", "Other"):
+                    for mode in ("ast", "lir", "wat"):
+                        command = [
+                            sys.executable,
+                            "-m",
+                            "snail.cli",
+                            "build",
+                            str(path),
+                            entry,
+                            "--emit",
+                            mode,
+                        ]
+                        result = subprocess.run(
+                            command, cwd=root, capture_output=True, text=True
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        expected = (
+                            Path("build/snail")
+                            / f"example.part-{digest}-{entry}"
+                            / f"{entry}.{mode}"
+                        )
+                        self.assertEqual(result.stdout.strip(), str(expected))
+                        self.assertTrue((root / expected).is_file())
+                removed = subprocess.run(
+                    [*command, "-o", "elsewhere"],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(removed.returncode, 2)
+
     def test_example_and_cli(self) -> None:
         path = Path(__file__).resolve().parents[1] / "examples/fibonacci.snail"
         self.assertEqual(
@@ -309,17 +406,35 @@ class ParserTests(unittest.TestCase):
             1,
         )
         result = subprocess.run(
-            [sys.executable, "-m", "snail.cli", str(path)],
+            [
+                sys.executable,
+                "-m",
+                "snail.cli",
+                "build",
+                str(path),
+                "Fibonacci",
+                "--emit",
+                "ast",
+            ],
             capture_output=True,
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("File(", result.stdout)
+        self.assertIn("File(", Path(result.stdout.strip()).read_text())
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.snail"
             bad.write_text("class A = def f() = [")
             result = subprocess.run(
-                [sys.executable, "-m", "snail.cli", str(bad)],
+                [
+                    sys.executable,
+                    "-m",
+                    "snail.cli",
+                    "build",
+                    str(bad),
+                    "A",
+                    "--emit",
+                    "ast",
+                ],
                 capture_output=True,
                 text=True,
             )
