@@ -1,7 +1,7 @@
-#! Polymorphic classes, methods, and named construction.
+#! Polymorphic structs, methods, and named construction.
 
 ## A value with its type preserved.
-class Box<T> =
+struct Box<T> =
     value: T
 
     def get(self) -> T = self.value
@@ -9,10 +9,10 @@ class Box<T> =
     ## A method with its own type parameter.
     def keep<U>(self, other: U) -> U = other
 
-class Identity =
+struct Identity =
     def apply<T>(value: T) -> T = value
 
-class GenericDemo =
+struct GenericDemo =
     def main() =
         let box = Box<Int32> { value = 42 } in
         let nested: Box<Box<Int32>> = Box { value = box } in

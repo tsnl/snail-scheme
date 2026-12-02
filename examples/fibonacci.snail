@@ -1,4 +1,4 @@
-class Fibonacci =
+struct Fibonacci =
     def fn(n: Int32) -> Int32 =
         if n <= 1 then
             n

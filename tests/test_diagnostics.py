@@ -5,9 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from snail import cli, source
-from snail.excepts import UserError
+from snail.excepts import TypeCheckError, UserError
 from snail.parser import ParseError, Parser
-from snail.typer import TypeCheckError
 
 __all__ = ["DiagnosticTests"]
 

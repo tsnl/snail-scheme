@@ -3,6 +3,7 @@
 Grammar list wrappers become tuples, identifiers become strings, and literal
 values are decoded. Parentheses are retained; an empty pair represents unit.
 All nodes carry their own source location. No parsing or type checking lives here.
+Precedence levels of the grammar are not classes here: an operand is any Expr.
 """
 
 from dataclasses import dataclass
@@ -18,8 +19,8 @@ __all__ = [
     "BinaryExpr",
     "BoolExpr",
     "CastCondition",
-    "Class",
     "ConstructionExpr",
+    "ConversionExpr",
     "Def",
     "DotExpr",
     "DowncastBinding",
@@ -39,10 +40,6 @@ __all__ = [
     "MethodCallExpr",
     "Param",
     "ParenExpr",
-    "PostfixExpr",
-    "PostfixType",
-    "PrimaryExpr",
-    "PrimaryType",
     "PrimitiveType",
     "RecordExpr",
     "RecordField",
@@ -50,6 +47,7 @@ __all__ = [
     "SequenceExpr",
     "StaticMethodCallExpr",
     "StringExpr",
+    "Struct",
     "Type",
     "UnaryExpr",
 ]
@@ -72,7 +70,7 @@ class BaseNode:
 
 @dataclass(frozen=True, kw_only=True)
 class File(BaseNode):
-    definitions: tuple[Class | Interface, ...] = ()
+    definitions: tuple[Struct | Interface, ...] = ()
     docs: tuple[str, ...] = ()
 
 
@@ -82,13 +80,14 @@ class File(BaseNode):
 
 
 @dataclass(frozen=True, kw_only=True)
-class Class(BaseNode):
+class Struct(BaseNode):
+    """A record type with methods; it implements the interfaces in its with list."""
+
     formals: tuple[str, ...] = ()
     formals_trailing_comma: bool = False
     with_list_trailing_comma: bool = False
     docs: tuple[str, ...] = ()
     name: str
-    super: Type | None = None
     with_list: tuple[Type, ...] = ()
     field_list: tuple[Field, ...] = ()
     def_list: tuple[Def, ...] = ()
@@ -96,11 +95,11 @@ class Class(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Interface(BaseNode):
-    super_trailing_comma: bool = False
+    """Methods; those without a body are abstract and dispatch through a vtable."""
+
     docs: tuple[str, ...] = ()
     name: str
-    body: tuple[Def | Field, ...]
-    super: tuple[Type, ...] = ()
+    body: tuple[Def, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -111,6 +110,8 @@ class Field(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Def(BaseNode):
+    """A method, an extern (with a link name), or an abstract method (neither)."""
+
     link_name: str | None = None
     has_self: bool = False
     formals: tuple[str, ...] = ()
@@ -134,28 +135,18 @@ class Expr(BaseNode):
 
 
 @dataclass(frozen=True, kw_only=True)
-class PostfixExpr(Expr):
-    pass
-
-
-@dataclass(frozen=True, kw_only=True)
-class PrimaryExpr(PostfixExpr):
-    pass
-
-
-@dataclass(frozen=True, kw_only=True)
-class BoolExpr(PrimaryExpr):
+class BoolExpr(Expr):
     value: bool
 
 
 @dataclass(frozen=True, kw_only=True)
-class ArrayExpr(PrimaryExpr):
+class ArrayExpr(Expr):
     trailing_comma: bool = False
     elements: tuple[Expr, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class RecordExpr(PrimaryExpr):
+class RecordExpr(Expr):
     trailing_comma: bool = False
     fields: tuple[RecordField, ...] = ()
 
@@ -167,39 +158,40 @@ class RecordField(BaseNode):
 
 
 @dataclass(frozen=True, kw_only=True)
-class IntExpr(PrimaryExpr):
+class IntExpr(Expr):
     value: int
 
 
 @dataclass(frozen=True, kw_only=True)
-class FloatExpr(PrimaryExpr):
+class FloatExpr(Expr):
     value: float
 
 
 @dataclass(frozen=True, kw_only=True)
-class StringExpr(PrimaryExpr):
+class StringExpr(Expr):
     value: str
 
 
 @dataclass(frozen=True, kw_only=True)
-class LidExpr(PrimaryExpr):
+class LidExpr(Expr):
     name: str
 
 
 @dataclass(frozen=True, kw_only=True)
-class ParenExpr(PrimaryExpr):
+class ParenExpr(Expr):
     value: Expr | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
-class LetExpr(PrimaryExpr):
-    bind: Param
+class LetExpr(Expr):
+    name: str
+    type: Type | None = None
     init: Expr
     body: Expr
 
 
 @dataclass(frozen=True, kw_only=True)
-class IfExpr(PrimaryExpr):
+class IfExpr(Expr):
     condition: IfCondition
     consequence: Expr
     alternative: Expr
@@ -232,30 +224,36 @@ class DowncastBinding(BaseNode):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ConstructionExpr(PostfixExpr):
+class ConversionExpr(Expr):
+    type: PrimitiveType
+    value: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConstructionExpr(Expr):
     type: IdType
     fields: tuple[RecordField, ...] = ()
     trailing_comma: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
-class IndexExpr(PostfixExpr):
-    receiver: PostfixExpr
+class IndexExpr(Expr):
+    receiver: Expr
     index: Expr
 
 
 @dataclass(frozen=True, kw_only=True)
-class MethodCallExpr(PostfixExpr):
+class MethodCallExpr(Expr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
-    receiver: PostfixExpr
+    receiver: Expr
     method: str
     arguments: tuple[Expr, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class StaticMethodCallExpr(PostfixExpr):
+class StaticMethodCallExpr(Expr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
@@ -265,8 +263,8 @@ class StaticMethodCallExpr(PostfixExpr):
 
 
 @dataclass(frozen=True, kw_only=True)
-class DotExpr(PostfixExpr):
-    receiver: PostfixExpr
+class DotExpr(Expr):
+    receiver: Expr
     member: str
 
 
@@ -301,35 +299,25 @@ class Type(BaseNode):
 
 
 @dataclass(frozen=True, kw_only=True)
-class PrimaryType(Type):
-    pass
-
-
-@dataclass(frozen=True, kw_only=True)
-class RecordType(PrimaryType):
+class RecordType(Type):
     trailing_comma: bool = False
     fields: tuple[Param, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class IdType(PrimaryType):
+class IdType(Type):
     name: str
     arguments: tuple[Type, ...] = ()
     arguments_trailing_comma: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
-class PrimitiveType(PrimaryType):
+class PrimitiveType(Type):
     name: vocab.PrimitiveType
 
 
 @dataclass(frozen=True, kw_only=True)
-class PostfixType(Type):
-    pass
-
-
-@dataclass(frozen=True, kw_only=True)
-class ArrayType(PostfixType):
+class ArrayType(Type):
     element: Type
 
 
@@ -341,4 +329,4 @@ class ArrayType(PostfixType):
 @dataclass(frozen=True, kw_only=True)
 class Param(BaseNode):
     name: str
-    type: Type | None = None
+    type: Type

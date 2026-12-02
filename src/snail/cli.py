@@ -7,7 +7,7 @@ from pathlib import Path
 from pprint import pformat
 from typing import cast
 
-from . import dist, lir, lower, source, typer, vocab, wasm
+from . import dist, lir, lower, source, vocab, wasm
 from .excepts import UserError
 from .parser import Parser
 
@@ -48,10 +48,9 @@ def main() -> None:
                 output.with_suffix(".ast"), pformat(tree, sort_dicts=False) + "\n"
             )
             return
-        program = typer.check((tree,))
+        module = lower.lower((tree,), entry)
         if mode == "check":
             return
-        module = lower.lower(program, entry)
         if mode == "lir":
             write_output(output.with_suffix(".lir"), lir.format_lir(module))
             return

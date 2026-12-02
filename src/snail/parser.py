@@ -107,19 +107,18 @@ class Builder:
                     loc=loc,
                     docs=self.docs(node),
                     definitions=tuple(
-                        cast(ast.Class | ast.Interface, self.build(n))
+                        cast(ast.Struct | ast.Interface, self.build(n))
                         for n in node.named_children
-                        if n.type in ("class", "interface")
+                        if n.type in ("struct", "interface")
                     ),
                 )
-            case "class":
-                return ast.Class(
+            case "struct":
+                return ast.Struct(
                     loc=loc,
                     formals=formals(),
                     formals_trailing_comma=self.trailing(raw("formals")),
                     docs=self.docs(node),
                     name=text("name"),
-                    super=optional_child("super", ast.Type),
                     with_list=self.items(raw("with_list"), ast.Type),
                     with_list_trailing_comma=self.trailing(raw("with_list")),
                     field_list=children("field_list", ast.Field),
@@ -130,12 +129,7 @@ class Builder:
                     loc=loc,
                     docs=self.docs(node),
                     name=text("name"),
-                    super=self.items(raw("super"), ast.Type),
-                    super_trailing_comma=self.trailing(raw("super")),
-                    body=tuple(
-                        cast(ast.Def | ast.Field, self.build(n))
-                        for n in node.children_by_field_name("body")
-                    ),
+                    body=children("body", ast.Def),
                 )
             case "field_decl":
                 return ast.Field(
@@ -143,7 +137,7 @@ class Builder:
                     docs=self.docs(node),
                     declaration=child("declaration", ast.Param),
                 )
-            case "def" | "extern":
+            case "def" | "extern" | "abstract_def":
                 return ast.Def(
                     loc=loc,
                     link_name=cast(str, python_ast.literal_eval(text("link_name")))
@@ -161,7 +155,7 @@ class Builder:
                 )
             case "param":
                 return ast.Param(
-                    loc=loc, name=text("name"), type=optional_child("type", ast.Type)
+                    loc=loc, name=text("name"), type=child("type", ast.Type)
                 )
             case "int_expr":
                 return ast.IntExpr(loc=loc, value=int(text("value")))
@@ -199,7 +193,8 @@ class Builder:
             case "let_expr":
                 return ast.LetExpr(
                     loc=loc,
-                    bind=child("bind", ast.Param),
+                    name=text("name"),
+                    type=optional_child("type", ast.Type),
                     init=child("init", ast.Expr),
                     body=child("body", ast.Expr),
                 )
@@ -225,6 +220,12 @@ class Builder:
                     type=child("type", ast.Type),
                     value=child("value", ast.Expr),
                 )
+            case "conversion_expr":
+                return ast.ConversionExpr(
+                    loc=loc,
+                    type=child("type", ast.PrimitiveType),
+                    value=child("value", ast.Expr),
+                )
             case "construction_expr":
                 return ast.ConstructionExpr(
                     loc=loc,
@@ -237,7 +238,7 @@ class Builder:
                     loc=loc,
                     type_arguments=self.items(raw("type_arguments"), ast.Type),
                     type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
-                    receiver=child("receiver", ast.PostfixExpr),
+                    receiver=child("receiver", ast.Expr),
                     method=text("method"),
                     arguments=self.items(raw("arguments"), ast.Expr),
                     arguments_trailing_comma=self.trailing(raw("arguments")),
@@ -255,13 +256,13 @@ class Builder:
             case "index_expr":
                 return ast.IndexExpr(
                     loc=loc,
-                    receiver=child("receiver", ast.PostfixExpr),
+                    receiver=child("receiver", ast.Expr),
                     index=child("index", ast.Expr),
                 )
             case "dot_expr":
                 return ast.DotExpr(
                     loc=loc,
-                    receiver=child("receiver", ast.PostfixExpr),
+                    receiver=child("receiver", ast.Expr),
                     member=text("member"),
                 )
             case "unary_expr":

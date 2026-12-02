@@ -8,7 +8,7 @@ default: sync check
 #
 
 sync: tree-sitter-snail
-	uv sync
+	uv sync --reinstall-package tree-sitter-snail
 
 tree-sitter-snail:
 	cd tree-sitter-snail && tree-sitter generate

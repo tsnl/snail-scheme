@@ -32,13 +32,17 @@ export default grammar({
 
     word: $ => $.lid,
 
+    // A parameter list is one of its two forms, so a def and an abstract def
+    // share their prefix until a body's "=" tells them apart.
+    inline: $ => [$.param_list],
+
     // A doc prefix may start the next member or the next top-level definition.
-    conflicts: $ => [[$.class], [$.interface]],
+    conflicts: $ => [[$.struct], [$.interface]],
 
     // Formers delimit definitions and expressions even without newlines.
     reserved: {
         global: _ => [
-            "class", "self", "interface", "extends", "with", "def", "let",
+            "struct", "self", "interface", "with", "def", "let",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
@@ -48,39 +52,38 @@ export default grammar({
         $.primary_expr,
         $.postfix_expr,
         $.type,
-        $.primary_type,
-        $.postfix_type,
     ],
 
     rules: {
         file: $ => seq(
             repeat(field("docs", $.module_doc)),
-            repeat(choice($.class, $.interface)),
+            repeat(choice($.struct, $.interface)),
         ),
 
         //
         // Definitions
         //
 
-        class: $ => seq(
+        // A struct inherits nothing: it implements the interfaces it names.
+        struct: $ => seq(
             repeat(field("docs", $.definition_doc)),
-            "class",
+            "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
-            optional(seq("extends", field("super", $.type))),
             optional(seq("with", field("with_list", $.super_list))),
             "=",
             field("field_list", repeat($.field_decl)),
             field("def_list", repeat(choice($.def, $.extern))),
         ),
 
+        // An abstract method has no body; a struct implementing the interface
+        // supplies it. A method with a body serves every implementation.
         interface: $ => seq(
             repeat(field("docs", $.definition_doc)),
             "interface",
             field("name", $.tid),
-            optional(seq("extends", field("super", $.super_list))),
             "=",
-            repeat1(field("body", choice($.def, $.extern, $.field_decl))),
+            repeat1(field("body", choice($.def, $.abstract_def))),
         ),
 
         field_decl: $ => seq(
@@ -95,14 +98,23 @@ export default grammar({
             optional(field("formals", $.formal_list)),
             field("params", $.param_list),
             optional(seq("->", field("return_type", $.type))),
-            optional(seq("=", field("body", $.expr))),
+            "=",
+            field("body", $.expr),
+        ),
+
+        abstract_def: $ => seq(
+            repeat(field("docs", $.definition_doc)),
+            "def",
+            field("name", $.lid),
+            field("params", $.self_param_list),
+            optional(seq("->", field("return_type", $.type))),
         ),
 
         extern: $ => seq(
             repeat(field("docs", $.definition_doc)),
             "extern",
             field("name", $.lid),
-            field("params", $.param_list),
+            field("params", $.plain_param_list),
             optional(seq("->", field("return_type", $.type))),
             "from",
             field("link_name", $.string_literal),
@@ -130,6 +142,7 @@ export default grammar({
             $.paren_expr,
             $.let_expr,
             $.if_expr,
+            $.conversion_expr,
         ),
 
         bool_expr: _ => field("value", choice("true", "false")),
@@ -153,7 +166,8 @@ export default grammar({
 
         let_expr: $ => prec.right(PREC.binding, seq(
             "let",
-            field("bind", $.param),
+            field("name", $.lid),
+            optional(seq(":", field("type", $.type))),
             "=",
             field("init", $.expr),
             "in",
@@ -171,6 +185,14 @@ export default grammar({
         if_condition: $ => choice(
             field("expr_condition", $.expr),
             field("cast_condition", $.downcast_binding),
+        ),
+
+        // A primitive type applied to a value converts it.
+        conversion_expr: $ => seq(
+            field("type", $.primitive_type),
+            "(",
+            field("value", $.expr),
+            ")",
         ),
 
         downcast_binding: $ => seq(
@@ -265,8 +287,7 @@ export default grammar({
         // Type specifiers
         //
 
-        type: $ => choice($.primary_type, $.postfix_type),
-        primary_type: $ => choice($.id_type, $.primitive_type, $.record_type),
+        type: $ => choice($.id_type, $.primitive_type, $.record_type, $.array_type),
         record_type: $ => seq("{", comma($.param), "}"),
         id_type: $ => seq(
             field("name", $.tid),
@@ -279,8 +300,7 @@ export default grammar({
             "Float32", "Float64", "Text", "Bool", "Unit",
         ),
 
-        postfix_type: $ => $.array_type,
-        array_type: $ => seq("Array", "(", field("element", $.type), ")"),
+        array_type: $ => seq("Array", "<", field("element", $.type), ">"),
 
         //
         // Terminals
@@ -315,16 +335,16 @@ export default grammar({
         formal_list: $ => seq("<", comma1(field("name", $.tid)), ">"),
         type_argument_list: $ => seq("<", comma1(field("type", $.type)), ">"),
 
-        param_list: $ => seq("(", choice(
-            seq(field("self", "self"), optional(choice(
-                field("trailing_comma", ","),
-                seq(",", comma1($.param)),
-            ))),
-            comma($.param),
-        ), ")"),
+        param_list: $ => choice($.self_param_list, $.plain_param_list),
+        self_param_list: $ => seq("(", field("self", "self"), optional(choice(
+            field("trailing_comma", ","),
+            seq(",", comma1($.param)),
+        )), ")"),
+        plain_param_list: $ => seq("(", comma($.param), ")"),
         param: $ => seq(
             field("name", $.lid),
-            optional(seq(":", field("type", $.type))),
+            ":",
+            field("type", $.type),
         ),
 
         argument_list: $ => seq("(", comma(field("argument", $.expr)), ")"),

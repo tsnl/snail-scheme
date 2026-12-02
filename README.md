@@ -16,8 +16,8 @@ every construct to be a feature introduced in Python 3.14.
 
 ## Compile and run
 
-Put Binaryen's `wasm-as` and `wasm-opt` on `PATH`. Node must
-support WasmGC. The compiler takes a source file and the class containing a
+Put Binaryen's `wasm-as` and `wasm-opt` on `PATH`. Node must support WasmGC and
+tail calls. The compiler takes a source file and the struct containing a
 zero-argument static `main` method:
 
 ```sh
@@ -26,28 +26,38 @@ uv run snail run examples/hello_world.snail HelloWorld
 uv run snail build examples/hello_world.snail HelloWorld --target browser
 ```
 
-Outputs are written under `build/snail/`. `build` prints the generated artifact
-path. `run` builds and executes NodeJS bundles, or serves browser bundles over
-localhost and opens the browser (Ctrl-C to stop). `--emit` stops at an
-intermediate stage without execution.
+Outputs are written under `build/snail/`. `build` prints the generated entry
+point. `run` builds and executes NodeJS bundles, or serves browser bundles over
+localhost and opens the browser (Ctrl-C to stop). Targets are `nodejs` (the
+default) and `browser`. `--emit ast`, `--emit lir` and `--emit wat` stop at that
+stage and write it beside the bundle; `--emit check` stops after lowering and
+writes nothing.
 
-Serve the browser bundle over HTTP. `--emit ast`, `--emit check`, `--emit lir`, and
-`--emit wat` write intermediate artifacts (`.ast`, `.lir`, or `.wat`) to that
-same directory. `--emit check` only validates and writes no artifact. Both positional arguments are always
-required, including for `--emit ast`. Targets are `nodejs` (the default) and
-`browser`; `--emit bundle` is the default output.
+## The language
 
-Static invocations have their own syntax node (`Type.method()`); field access
-always needs a value receiver. Runtime functions are declared inside classes:
+A struct holds fields and methods, and implements interfaces; nothing inherits.
+An interface's methods without a body are abstract: each implementing struct
+defines them, and an interface value calls them through a vtable. Its methods
+with a body serve every implementation, and a struct may not override them.
+`if s: Square = shape then ... else ...` downcasts an interface value to a struct
+that implements it.
+
+Parameters and fields state their types. A `let` and a method's result may leave
+theirs to be inferred; a method whose result depends on itself must state it.
+Integer literals are `Int32` and float literals `Float64`; a primitive type
+applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
+a call in tail position does not grow the stack.
+
+Runtime functions are declared inside structs:
 
 ```snail
-class Print =
-    extern print_utf8(text: Array(UInt8)) from "snail_runtime__print_utf8"
+struct Print =
+    extern print_utf8(text: Array<UInt8>) from "snail_runtime__print_utf8"
 ```
 
-Externs require typed parameters, cannot declare `self`, and default to a `Unit`
-return type. The compiler trusts the declared signature; instantiation fails on
-an import the runtime does not supply.
+Externs cannot declare `self`, and default to a `Unit` return type. The compiler
+trusts the declared signature; instantiation fails on an import the runtime does
+not supply.
 
 `Text` is represented by an immutable UTF-8 GC byte array. `text.utf8()` exposes
 that backing array without copying. The JS runtime reads it through exported
@@ -55,28 +65,17 @@ length and byte accessors, since GC arrays are opaque to JavaScript.
 
 ## Compiler passes
 
-- `lir.py` defines frozen dataclasses for functions,
-  basic blocks, named SSA values/instructions, and block parameters. Classes
-  become boxed record layouts. `--emit lir` prints a compact textual form.
-- `lower.py` specializes reachable methods and desugars expressions into that IR.
-- `wasm.py` translates that IR to WasmGC WAT. A simple block-dispatch loop handles
-  control flow, and GC structs/arrays hold aggregate values. Recursive type
-  groups are emitted separately so independently built runtime types can link.
-- `dist.py` handles subprocesses and bundle files.
-
-The initial backend specializes direct calls; it does not implement virtual
-interface dispatch. Inherited methods receive a projected base record. Reference
-equality is identity equality. Downcasts currently require boxed reference
-types. Unresolved types need annotations; polymorphic literal aggregates can be
-specialized at each use, while polymorphic computed bindings need a concrete
-annotation. A specialization limit diagnoses unbounded polymorphic recursion.
-
-AST, types, and finished LIR are immutable; the lowering builder mutates local
-lists to avoid copying accumulated instructions on every emission. The Python
-program is not referentially transparent: Tree-sitter retains internal
-state, type-variable UUIDs are fresh, and the CLI/distribution layer performs
-I/O and launches subprocesses. Self-hosting will also require the language and
-runtime to support the compiler's algorithms and these interfaces.
+- `parser.py` builds the immutable syntax tree of `ast.py` from Tree-sitter's.
+- `lower.py` checks and lowers together. Starting from `main`, it lowers each
+  method a call reaches, once per set of type arguments, so every type it checks
+  is concrete (`types.py`). A generic body's errors appear per specialization,
+  and a method nothing reaches is never checked. `builtins.py` holds the
+  primitive types' representations, operators and conversions.
+- `lir.py` is the lowered program: functions whose bodies are expression trees
+  over Wasm representations. `--emit lir` prints it.
+- `wasm.py` prints that IR as WasmGC text.
+- `dist.py` assembles and optimizes the module with Binaryen and writes the
+  bundle.
 
 Run `uv run python -m unittest discover -s tests`. Backend execution tests require
 Binaryen and Node on `PATH`; otherwise those integration tests are skipped.

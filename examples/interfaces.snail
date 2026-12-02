@@ -1,0 +1,30 @@
+#! Interfaces, virtual dispatch, interface methods, and downcasts.
+
+interface Named =
+    def name(self) -> Text
+    ## A method with a body serves every implementation and overrides nothing.
+    def greeting(self) -> Text = self.name()
+
+struct Point with Named =
+    x: Int32
+    y: Int32
+
+    def name(self) -> Text = "point"
+    def total(self) -> Int32 = self.x + self.y
+
+## Composition over inheritance: a labelled point holds a point.
+struct LabelledPoint with Named =
+    point: Point
+    label: Text
+
+    def name(self) -> Text = self.label
+    def doubled(self) -> Int32 = self.point.total() * 2
+
+struct ClassDemo =
+    def describe(named: Named) -> Int32 =
+        if labelled: LabelledPoint = named then labelled.doubled() else 0
+
+    def main() =
+        let point = Point { x = 2, y = 3 } in
+        let named: Named = LabelledPoint { point = point, label = "origin-ish" } in
+        { name = named.greeting(), total = ClassDemo.describe(named), other = ClassDemo.describe(point) }
