@@ -293,6 +293,7 @@ fn expr_sexp(expr: &Expr) -> Sexp {
             };
             list(head, [expr_sexp(operand)])
         }
+        ExprKind::Reference(place) => list("&", [expr_sexp(place)]),
         ExprKind::Let {
             pattern,
             type_,

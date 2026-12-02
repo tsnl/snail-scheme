@@ -723,6 +723,7 @@ impl Lowering<'_> {
                 arguments: self.exprs(field_children(node, "argument")),
             },
             "method_call_expression" => self.method_call(node),
+            "reference_expression" => ExprKind::Reference(self.boxed(node, "place")),
             "field_expression" => ExprKind::Field {
                 value: self.boxed(node, "value"),
                 field: self.name_field(node, "field"),
@@ -1391,6 +1392,14 @@ mod tests {
         assert_eq!(tree, expected);
         let (tree, _) = parsed("def g() -> T = if c then a else b; d");
         assert!(tree.contains("(sequence (if c a b) d)"), "{tree}");
+    }
+
+    #[test]
+    fn a_reference_takes_the_whole_path_after_it() {
+        let (tree, feedback) = parsed("def x: i64 = sum(&b.items) + f(&at(xs, 0))");
+        assert_eq!(feedback, "");
+        let expected = "(+ (call sum (& (field b items))) (call f (& (call at xs 0))))";
+        assert!(tree.contains(expected), "{tree}");
     }
 
     #[test]

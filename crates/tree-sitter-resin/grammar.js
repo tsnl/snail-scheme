@@ -241,7 +241,12 @@ module.exports = grammar({
       $.function_type,
     ),
 
-    _operand: $ => choice($.binary_expression, $.unary_expression, $._postfix),
+    _operand: $ => choice(
+      $.binary_expression,
+      $.unary_expression,
+      $.reference_expression,
+      $._postfix,
+    ),
 
     // What a result type may be without parentheses.
     _type: $ => choice($.function_type, $._postfix),
@@ -343,6 +348,14 @@ module.exports = grammar({
       prec(PREC.not, seq(field('operator', 'not'), field('operand', $._operand))),
       prec(PREC.negate, seq(field('operator', '-'), field('operand', $._operand))),
     ),
+
+    // `&x` is a reference to the place `x`: a name, a field or an element
+    // of one. It is no function: it does not take what it is given. It
+    // binds looser than what follows a name, so `&b.position` refers to the
+    // field.
+    reference_expression: $ => prec(PREC.negate, seq(
+      '&', field('place', $._postfix),
+    )),
 
     _postfix: $ => choice(
       $.call_expression,

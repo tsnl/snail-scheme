@@ -1366,6 +1366,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "reference_expression"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_postfix"
         }
       ]
@@ -2239,6 +2243,27 @@
           }
         }
       ]
+    },
+    "reference_expression": {
+      "type": "PREC",
+      "value": 7,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "&"
+          },
+          {
+            "type": "FIELD",
+            "name": "place",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_postfix"
+            }
+          }
+        ]
+      }
     },
     "_postfix": {
       "type": "CHOICE",

@@ -257,7 +257,7 @@ trait's member.
 
 ## 6. Places
 
-`Ref(b.position)`, `at(xs, i).position.x`, `length(xs)`, `whole(xs)` and
+`&b.position`, `at(xs, i).position.x`, `length(xs)`, `whole(xs)` and
 `x:clone()` do not take what they are given. The README has it that only
 built-in operations read through an owner. So the elaborator knows them,
 and has one extra judgment for the expression they are applied to:
@@ -267,14 +267,15 @@ place(expression) -> (place term, type)
 ```
 
 A place is a local, a field of a place, an element of a place, or what a
-place that is a `Box` holds. `Ref(e)` and `whole(e)` accept a place, or
+place that is a `Box` holds. `&e` and `whole(e)` accept a place, or
 any expression that is a `Ref`, whose object is elsewhere. A path that
 ends in a `Copy` part is a read that copies. Anything else in a value
 position takes the value.
 
-`Ref(e)` is the type when a type is expected, and a reference to the
-place `e` otherwise. A place is never a type, so the two cannot be
-confused.
+`&e` is the one form that makes a reference, and `Ref` is only a type.
+In a lambda, a name used only under `&` is captured as a `Ref` and any
+other use captures the value, so the elaborator knows what a lambda
+holds, and whether it is `Copy`, when it has read its body.
 
 The three readings of an occurrence (copy, take, read in place) are
 decided here, because they depend on types: whether the part is known to
@@ -491,7 +492,7 @@ the arguments.
 In `squares_and_cubes`, `let square = |x| x * x` gives `square` the type
 of that lambda, `L1`, with parameter type `?T`, result `?T` and row
 `?e`; `*` leaves the constraint that `?T` be a number type.
-`map(Ref(square), xs:clone())` solves `?F = L1` from `Ref(?F)`, and
+`map(&square, xs:clone())` solves `?F = L1` from `Ref(?F)`, and
 `List(?A)` against `List(i64)` gives `?A = i64`. Then the constraint
 `L1: Fn(i64) ?E -> ?B` is met by the lambda's own instance: so
 `?T = ?B = i64`, a number type, and `?e`, into which nothing flowed, is
@@ -522,7 +523,7 @@ a call.
 **`to_hex`** (`examples/colors.resin`). In `impl Color: ToHex`,
 `to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds
 `impl Vec3(u8): ToHex` by its head `Vec3` and argument `u8`. In
-`hex_of_all`, `map(Ref(to_hex), colors)` checks `Ref(to_hex)` against
+`hex_of_all`, `map(&to_hex, colors)` checks `&to_hex` against
 `Ref(?F)` with `?F: Fn(?A) ?E -> ?B` first. `to_hex` used as a value is
 the member for some `Self`, so `Self = ?A`, `?B = String`, and the
 constraint `?A: ToHex` waits. Then `colors: Span(Color)` solves `?A`,

@@ -41,4 +41,4 @@ impl Color: ToHex =
 # is copied out as it is read, and the strings are new: a literal is a
 # Str, and a String made from one is allocated, which is written.
 def hex_of_all(colors: Span(Color)) -> Vec(String) =
-    map(Ref(to_hex), colors)
+    map(&to_hex, colors)

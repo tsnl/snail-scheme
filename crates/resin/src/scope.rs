@@ -185,7 +185,7 @@ pub enum Builtin {
     /// `box`
     MakeBox,
     Unbox,
-    /// The type `Ref(T)`, and `Ref(x)`, a reference to the place `x`.
+    /// The type `Ref(T)`. A reference itself is made by `&x`.
     Ref,
     Clone,
     Drop,

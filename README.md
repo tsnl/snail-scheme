@@ -102,7 +102,7 @@ out. Proposed: the rest.*
 *Decided: owners are linear: each is handed over, taken apart or dropped
 exactly once, and the program writes the drop; `Box` owns; a `Ref` is
 counted, and consuming an object while a `Ref` to it exists stops the
-program, so a `Ref` is never stale; one is made by `Ref(x)`, and is
+program, so a `Ref` is never stale; one is made by `&x`, and is
 `Copy`, though a copy of one adds to a count where other copies move
 bits; `x:clone()` is the explicit copy of what is not `Copy`; a
 reference to a `Box(U)` is a `Ref(U)`; a `Ref` cannot be compared,
@@ -172,16 +172,17 @@ the rest.*
   can be read further by a longer path, and is taken only by taking the
   whole apart. Only these built-in operations read this way: a function a
   program defines takes a `Ref`.
-- **Through a `Ref`.** `Ref(b)` is a reference to what the box `b` holds,
-  `Ref(at(xs, i))` to an element of the `Vec` `xs`, `Ref(x)` to a local,
-  and `Ref(b.position)` to a part of any of them. What stands inside is a
-  place: a name, a field or an element of a place, or what a `Box` there
-  holds. Or it is a `Ref`, wherever that comes from, since its object is
-  elsewhere: `whole(state_ref())`. A value with no name is not a place,
-  so `Ref(f(x))` is refused and `let` names it first. A `Ref` may be
-  stored, returned and captured.
+- **Through a `Ref`.** `&b` is a reference to what the box `b` holds,
+  `&at(xs, i)` to an element of the `Vec` `xs`, `&x` to a local, and
+  `&b.position` to a part of any of them. `&` is an operator and no
+  function: it does not take what it is given, and `Ref(T)` is the type
+  of what it makes. What follows it is a place: a name, a field or an
+  element of a place, or what a `Box` there holds. A value with no name
+  is not a place, so `&f(x)` is refused and `let` names it first.
+  `whole` takes a place too, or a `Ref` to one: `whole(state_ref())`. A
+  `Ref` may be stored, returned and captured.
 - **A function that only reads takes a `Ref`**, or a `Span` for a run.
-  `sum(Ref(xs))` leaves `xs` with its owner.
+  `sum(&xs)` leaves `xs` with its owner.
 - **A reference to a `Box(U)` is a `Ref(U)`.** It points at what the box
   holds. `Ref(Box(U))` is not a type of its own: it is `Ref(U)`, in
   generic code too *(proposed)*. A box has one owner and never changes,
@@ -196,7 +197,7 @@ referred to stops the program. Proposed: the rest.)*
   a `Vec`'s buffer. A local that is referred to has one too, beside it
   in its frame, and a lambda in a local is no different.
 - **A `Ref` is two words:** where the count is, and where the value is.
-  `Ref(x)` adds one to the count, a copy of a `Ref` adds one, and letting
+  `&x` adds one to the count, a copy of a `Ref` adds one, and letting
   one go takes one away. The last use of a `Ref` is not a copy: it hands
   that `Ref` over. So a `Ref` used once changes the count where it is
   made and where it ends, and nowhere between.
@@ -225,9 +226,9 @@ referred to stops the program. Proposed: the rest.)*
   then.
 - **A plain mistake is refused when compiling** *(proposed)*. An owner
   dropped while a `Ref` made from it in the same function is still to be
-  used: `let r = Ref(b) in (drop(b); f(r))`. And a function whose result
+  used: `let r = &b in (drop(b); f(r))`. And a function whose result
   is built from a `Ref` to one of its own locals, with no call in
-  between: `let m = identity() in Ref(m)`, or a lambda that captures
+  between: `let m = identity() in &m`, or a lambda that captures
   such a `Ref` and is returned. On that path the program would always
   stop. Where the `Ref` has been through a call, only the callee's body
   says whether the result still holds it, and that is left to the count.
@@ -584,8 +585,11 @@ over.
   those. Capturing a `Copy` value copies it, and capturing an owner
   moves it in. A lambda that captured only `Copy` values is `Copy`:
   nothing is allocated for it, and nothing is written when it is done
-  with. One that captured an owner is an owner. A lambda that should
-  only look captures a `Ref`.
+  with. One that captured an owner is an owner.
+- **What a lambda captures is written in its body** *(proposed)*. A name
+  it uses only as `&x` is captured as a `Ref`, made where the lambda is
+  written, and `x` stays where it was. Any other use captures `x`
+  itself. A `handle` that captures does the same.
 - **A lambda's type cannot be written.** A lambda goes wherever a type
   is worked out for it: into a `let`, through a parameter such as the
   one above, into a struct that has a type parameter for it. It cannot

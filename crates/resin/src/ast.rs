@@ -316,6 +316,8 @@ pub enum ExprKind {
         operator: UnaryOperator,
         operand: Box<Expr>,
     },
+    /// `&x`: a reference to the place `x`, which it does not take.
+    Reference(Box<Expr>),
     /// `let pattern: type = value in body`
     Let {
         pattern: Box<Pattern>,
