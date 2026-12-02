@@ -572,6 +572,16 @@ only be a lambda. Then `fun` means one thing: it implements something
 already declared, a trait's member in an `impl` or an operation in a
 `handle`.
 
+**An `enum`'s cases are written under it** *(decided, a convention)*:
+one to a line, each bar at the margin of `enum`, as a `match`'s arms
+stand under `match`. Indentation still means nothing.
+
+```
+enum Color =
+| Primary(PrimaryColor)
+| RGB8(Vec3(u8))
+```
+
 **A sequence is written `a; b; c`** *(decided)*: each in turn, and its
 value is the last. It needs no parentheses where a body stands: after the
 `=` of a `def` or a `fun`, after `in`, in a `match` arm and in a lambda.

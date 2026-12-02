@@ -4,9 +4,9 @@
 export { Option, Result }
 
 enum Option(T: Type) =
-    | None
-    | Some(T)
+| None
+| Some(T)
 
 enum Result(T: Type, E: Type) =
-    | Ok(T)
-    | Err(E)
+| Ok(T)
+| Err(E)

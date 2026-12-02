@@ -13,8 +13,8 @@ struct Vec3(T: Type) { x: T, y: T, z: T }
 enum PrimaryColor = Red | Green | Blue
 
 enum Color =
-    | Primary(PrimaryColor)
-    | RGB8(Vec3(u8))
+| Primary(PrimaryColor)
+| RGB8(Vec3(u8))
 
 trait ToHex =
     to_hex: Fn(value: Self) -> String

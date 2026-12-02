@@ -102,8 +102,8 @@ Enums with and without a leading bar
 
 enum PrimaryColor = Red | Green | Blue
 enum List(T: Type) =
-    | Empty
-    | Cons(T, Box(List(T)))
+| Empty
+| Cons(T, Box(List(T)))
 
 --------------------------------------------------------------------------------
 

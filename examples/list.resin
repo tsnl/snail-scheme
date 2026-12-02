@@ -3,8 +3,8 @@
 export { List, map, sum, range, squares_and_cubes }
 
 enum List(T: Type) =
-    | Empty
-    | Cons(T, Box(List(T)))
+| Empty
+| Cons(T, Box(List(T)))
 
 # `f` is a Ref to the caller's function, whatever its type: `map` is
 # copied for it, and `f(x)` is a direct call.
