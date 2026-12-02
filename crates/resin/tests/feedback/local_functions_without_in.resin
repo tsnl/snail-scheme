@@ -1,4 +1,4 @@
 # Local functions end with `in` before the body that uses them.
-def f(x :: i32) -> i32 =
+def f(x: i32) -> i32 =
     fun g() -> i32 = x
     g()

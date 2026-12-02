@@ -20,7 +20,7 @@ tests/feedback/scope_errors/main.resin:5:13: scope error: `shared` is imported f
   4 |     library { shared, f, missing }
     |               ^^^^^^
 tests/feedback/scope_errors/main.resin:9:8: scope error: `f` is declared twice
-9 | struct f { x :: i32 }
+9 | struct f { x: i32 }
   |        ^
   tests/feedback/scope_errors/main.resin:8:5: note: the first declaration is here
   8 | def f() -> i32 = 1

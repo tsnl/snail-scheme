@@ -97,7 +97,7 @@ pub struct Attribute {
     pub arguments: Vec<Expr>,
 }
 
-/// `for (A :: Type, E :: Effect) where A :: Ord`
+/// `for (A: Type, E: Effect) where (A: Ord)`
 #[derive(Clone, Debug)]
 pub struct Generics {
     pub span: Span,
@@ -105,7 +105,7 @@ pub struct Generics {
     pub condition: Option<Expr>,
 }
 
-/// `x :: A`, in any parameter list but a lambda's and a function type's.
+/// `x: A`, in any parameter list but a lambda's and a function type's.
 #[derive(Clone, Debug)]
 pub struct Parameter {
     pub span: Span,
@@ -113,7 +113,7 @@ pub struct Parameter {
     pub type_: Expr,
 }
 
-/// `def f(x :: A) E -> B = body` or `def pi :: f64 = 3.14`, at the top level.
+/// `def f(x: A) E -> B = body` or `def pi: f64 = 3.14`, at the top level.
 #[derive(Clone, Debug)]
 pub struct Definition {
     pub span: Span,
@@ -125,13 +125,13 @@ pub struct Definition {
 
 #[derive(Clone, Debug)]
 pub enum DefinitionKind {
-    /// `(x :: A) E -> B`
+    /// `(x: A) E -> B`
     Function(Header),
     /// `: f64`, the type of a value.
     Value(Expr),
 }
 
-/// What a function takes, performs and gives: `(x :: A) E -> B`. No row is
+/// What a function takes, performs and gives: `(x: A) E -> B`. No row is
 /// the empty row. The grammar calls this `_signature`; a `Signature` here
 /// is the grammar's `signature`, a member that is declared and not defined.
 #[derive(Clone, Debug)]
@@ -141,7 +141,7 @@ pub struct Header {
     pub result: Expr,
 }
 
-/// `struct Vec3(T :: Type) { x :: T, y :: T, z :: T }`. `parameters` is `None`
+/// `struct Vec3(T: Type) { x: T, y: T, z: T }`. `parameters` is `None`
 /// when no parentheses are written.
 #[derive(Clone, Debug)]
 pub struct StructDeclaration {
@@ -158,7 +158,7 @@ pub struct FieldDeclaration {
     pub type_: Expr,
 }
 
-/// `enum List(T :: Type) = Empty | Cons(T, Box(List(T)))`
+/// `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`
 #[derive(Clone, Debug)]
 pub struct EnumDeclaration {
     pub span: Span,
@@ -176,7 +176,7 @@ pub struct Variant {
     pub payload: Option<Vec<Expr>>,
 }
 
-/// `effect Yield(T :: Type) = fun yield(item :: T) -> ()`
+/// `effect Yield(T: Type) = fun yield(item: T) -> ()`
 #[derive(Clone, Debug)]
 pub struct EffectDeclaration {
     pub span: Span,
@@ -185,7 +185,7 @@ pub struct EffectDeclaration {
     pub operations: Vec<FunctionDeclaration>,
 }
 
-/// `trait ToHex = fun to_hex(value :: Self) -> String`
+/// `trait ToHex = fun to_hex(value: Self) -> String`
 #[derive(Clone, Debug)]
 pub struct TraitDeclaration {
     pub span: Span,
@@ -209,7 +209,7 @@ impl TraitMember {
     }
 }
 
-/// `fun yield(item :: T) -> ()`: a function that is declared and not
+/// `fun yield(item: T) -> ()`: a function that is declared and not
 /// defined, an effect's operation or a trait's function. The `Function`
 /// that defines it, in a `handle` or an `impl`, repeats it with a body.
 #[derive(Clone, Debug)]
@@ -219,7 +219,7 @@ pub struct FunctionDeclaration {
     pub header: Header,
 }
 
-/// `Item :: Type`: a trait's member that is not a function.
+/// `Item: Type`: a trait's member that is not a function.
 #[derive(Clone, Debug)]
 pub struct Signature {
     pub span: Span,
@@ -227,7 +227,7 @@ pub struct Signature {
     pub type_: Expr,
 }
 
-/// `impl ToHex for Vec3(u8) = fun to_hex(value :: Self) -> String = ...`
+/// `impl Vec3(u8): ToHex = fun to_hex(value: Self) -> String = ...`
 #[derive(Clone, Debug)]
 pub struct ImplDeclaration {
     pub span: Span,
@@ -251,7 +251,7 @@ pub struct TypeMember {
     pub value: Expr,
 }
 
-/// `fun name(x :: A) E -> B = body`: a function written inside something.
+/// `fun name(x: A) E -> B = body`: a function written inside something.
 /// In an `impl` it defines a trait's function, in a `handle` an
 /// operation's clause, and before `in` a local function. In a clause the
 /// row may hold a mark, `Return` or `Continue(T)`; that is the checker's
@@ -264,7 +264,7 @@ pub struct Function {
     pub body: Expr,
 }
 
-/// `extern name(x :: A) IO -> B = symbol`: a function the runtime has.
+/// `extern name(x: A) IO -> B = symbol`: a function the runtime has.
 #[derive(Clone, Debug)]
 pub struct ExternDeclaration {
     pub span: Span,
@@ -331,7 +331,7 @@ pub enum ExprKind {
     Reference(Box<Expr>),
     /// `r.*`: what the reference `r` points at.
     Dereference(Box<Expr>),
-    /// `let pattern :: type = value in body`
+    /// `let pattern: type = value in body`
     Let {
         pattern: Box<Pattern>,
         type_: Option<Box<Expr>>,
@@ -359,12 +359,12 @@ pub enum ExprKind {
         variable: Option<Box<HandlerVariable>>,
         clauses: Vec<Function>,
     },
-    /// `|x, y :: T| body`, and `|| body` with no parameters.
+    /// `|x, y: T| body`, and `|| body` with no parameters.
     Lambda {
         parameters: Vec<LambdaParameter>,
         body: Box<Expr>,
     },
-    /// `Fn(A) E -> B` or `FnOnce(item :: T) -> ()`.
+    /// `Fn(A) E -> B` or `FnOnce(item: T) -> ()`.
     FunctionType {
         kind: FunctionKind,
         parameters: Vec<FunctionTypeParameter>,
@@ -430,7 +430,7 @@ pub struct MatchArm {
     pub body: Expr,
 }
 
-/// `var count :: i64 = 0`: the handler's state and where it starts. A
+/// `var count: i64 = 0`: the handler's state and where it starts. A
 /// handler has at most one.
 #[derive(Clone, Debug)]
 pub struct HandlerVariable {
@@ -440,7 +440,7 @@ pub struct HandlerVariable {
     pub value: Expr,
 }
 
-/// `x`, or `x :: T`.
+/// `x`, or `x: T`.
 #[derive(Clone, Debug)]
 pub struct LambdaParameter {
     pub span: Span,
@@ -448,7 +448,7 @@ pub struct LambdaParameter {
     pub type_: Option<Expr>,
 }
 
-/// `T`, or `item :: T`.
+/// `T`, or `item: T`.
 #[derive(Clone, Debug)]
 pub struct FunctionTypeParameter {
     pub span: Span,

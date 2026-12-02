@@ -336,7 +336,7 @@ fn declared_names(module: &ast::Module, first_item: usize) -> Vec<(Name, Binding
     names
 }
 
-/// `fun Mapped(B :: Type) -> Type` declares a type, as `Item :: Type` does.
+/// `fun Mapped(B: Type) -> Type` declares a type, as `Item: Type` does.
 /// Both are reached through the type they belong to, `Self.Item`, and are
 /// not names of their own.
 fn gives_a_type(function: &ast::FunctionDeclaration) -> bool {

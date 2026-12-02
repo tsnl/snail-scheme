@@ -8,7 +8,7 @@ import {
 }
 
 [derive(Eq, Repr)]
-struct Vec3(T :: Type) { x :: T, y :: T, z :: T }
+struct Vec3(T: Type) { x: T, y: T, z: T }
 
 enum PrimaryColor = Red | Green | Blue
 
@@ -17,22 +17,22 @@ enum Color =
 | RGB8(Vec3(u8))
 
 trait ToHex =
-    fun to_hex(value :: Self) -> String
+    fun to_hex(value: Self) -> String
 
 impl ToHex for Vec3(u8) =
-    fun to_hex(value :: Self) -> String =
+    fun to_hex(value: Self) -> String =
         concat([to_string("#"), hex_byte(value.x), hex_byte(value.y),
                 hex_byte(value.z)])
 
 impl ToHex for PrimaryColor =
-    fun to_hex(value :: Self) -> String =
+    fun to_hex(value: Self) -> String =
         match value with
         | PrimaryColor.Red -> to_string("#ff0000")
         | PrimaryColor.Green -> to_string("#00ff00")
         | PrimaryColor.Blue -> to_string("#0000ff")
 
 impl ToHex for Color =
-    fun to_hex(value :: Self) -> String =
+    fun to_hex(value: Self) -> String =
         match value with
         | Color.Primary(primary) -> primary:to_hex()
         | Color.RGB8(rgb) -> rgb:to_hex()
@@ -40,5 +40,5 @@ impl ToHex for Color =
 # `colors` is a span, not the Vec: the caller keeps its Vec. Each Color
 # is copied out as it is read, and the strings are new: a literal is a
 # Str, and a String made from one is allocated, which is written.
-def hex_of_all(colors :: Span(Color)) -> Vec(String) =
+def hex_of_all(colors: Span(Color)) -> Vec(String) =
     map(&to_hex, colors)

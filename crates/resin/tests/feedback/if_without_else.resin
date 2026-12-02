@@ -1,6 +1,6 @@
 # An `if` always has two branches. One with no `else` is still read, so
 # the definition after the mistake is too: its duplicate parameter is
 # reported as well.
-def f(x :: bool) -> i32 = if x then 1
+def f(x: bool) -> i32 = if x then 1
 
-def g(a :: i32, a :: i32) -> i32 = a
+def g(a: i32, a: i32) -> i32 = a

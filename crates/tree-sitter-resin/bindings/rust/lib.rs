@@ -35,7 +35,7 @@ mod tests {
     fn the_language_loads_into_a_parser() {
         let mut parser = Parser::new();
         parser.set_language(&language()).unwrap();
-        let tree = parser.parse("def x :: i32 = 1", None).unwrap();
+        let tree = parser.parse("def x: i32 = 1", None).unwrap();
         assert!(!tree.root_node().has_error());
     }
 

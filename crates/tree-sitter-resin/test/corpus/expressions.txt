@@ -2,7 +2,7 @@
 Precedence of the binary and unary operators
 ================================================================================
 
-def x :: bool = not a or b and c == d + e * -f % g
+def x: bool = not a or b and c == d + e * -f % g
 
 --------------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ def x :: bool = not a or b and c == d + e * -f % g
 Each comparison and arithmetic operator, left to right
 ================================================================================
 
-def x :: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
+def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
 
 --------------------------------------------------------------------------------
 
@@ -65,12 +65,12 @@ def x :: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
 A call written with a colon, chained, with a reference read before it
 ================================================================================
 
-def x :: u64 = xs:append(more).items:length()
+def x: u64 = xs:append(more).items:length()
 
-def y :: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()?
+def y: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()?
 
 impl Show(u8) for Vec3(u8) =
-    fun show(value :: Self) -> String = value.x:to_string()
+    fun show(value: Self) -> String = value.x:to_string()
 
 --------------------------------------------------------------------------------
 
@@ -136,12 +136,12 @@ impl Show(u8) for Vec3(u8) =
 A where is a condition, an impl names its trait first, and Fn reads its own parameters
 ================================================================================
 
-for (C :: Type)
+for (C: Type)
 where C :: Container and C.Item :: Convert(u8)
 impl Describe(C) for List(C) =
-    fun describe(items :: Self) -> String = items : first() : show()
+    fun describe(items: Self) -> String = items : first() : show()
 
-def f(g :: Fn(item :: Vec(u8), Vec(u8)) -> u64) -> u64 = 0
+def f(g: Fn(item:Vec(u8), Vec(u8)) -> u64) -> u64 = 0
 
 --------------------------------------------------------------------------------
 
@@ -204,7 +204,7 @@ def f(g :: Fn(item :: Vec(u8), Vec(u8)) -> u64) -> u64 = 0
 A reference to a place, and what a reference points at
 ================================================================================
 
-def x :: i64 = sum(&xs) + f(&b.position, &at(&xs, 0).cells) + -g(&y)
+def x: i64 = sum(&xs) + f(&b.position, &at(&xs, 0).cells) + -g(&y)
 
 def h() -> Fn(i64) -> i64 = |i| at(&table, i).* * 2 + r.count.*
 
@@ -267,7 +267,7 @@ def h() -> Fn(i64) -> i64 = |i| at(&table, i).* * 2 + r.count.*
 Postfix chains
 ================================================================================
 
-def x :: i64 = f(a)(b).c.D.e?
+def x: i64 = f(a)(b).c.D.e?
 
 --------------------------------------------------------------------------------
 
@@ -292,7 +292,7 @@ def x :: i64 = f(a)(b).c.D.e?
 Construction and update
 ================================================================================
 
-def x :: Vec3(f32) = { Vec3 { x = 1.0, y = 2.0, z = 3.0 } with x = 0.0, y = 1.0 }
+def x: Vec3(f32) = { Vec3 { x = 1.0, y = 2.0, z = 3.0 } with x = 0.0, y = 1.0 }
 
 --------------------------------------------------------------------------------
 
@@ -325,7 +325,7 @@ def x :: Vec3(f32) = { Vec3 { x = 1.0, y = 2.0, z = 3.0 } with x = 0.0, y = 1.0 
 Unit, parentheses, tuples, sequences and arrays
 ================================================================================
 
-def x :: (i64, i64) = ((); (a); (a, b,); [1, 2,]; [])
+def x: (i64, i64) = ((); (a); (a, b,); [1, 2,]; [])
 
 --------------------------------------------------------------------------------
 
@@ -355,7 +355,7 @@ def x :: (i64, i64) = ((); (a); (a, b,); [1, 2,]; [])
 A sequence needs no parentheses where a body stands
 ================================================================================
 
-def f(x :: i64) IO -> i64 =
+def f(x: i64) IO -> i64 =
     print(x);
     let y = x + 1 in
     print(y);
@@ -466,7 +466,7 @@ Let, with and without a type, extends to the right
 ================================================================================
 
 def f() -> i64 =
-    let x :: i64 = 1 in
+    let x: i64 = 1 in
     let (a, b) = pair in
     x + a
 
@@ -494,9 +494,9 @@ def f() -> i64 =
 A group of local functions
 ================================================================================
 
-def f(n :: i32) -> i32 =
-    fun even(i :: i32) -> bool = if i == 0 then true else odd(i - 1)
-    fun odd(i :: i32) -> bool = if i == 0 then false else even(i - 1)
+def f(n: i32) -> i32 =
+    fun even(i: i32) -> bool = if i == 0 then true else odd(i - 1)
+    fun odd(i: i32) -> bool = if i == 0 then false else even(i - 1)
     in
     even(n)
 
@@ -669,7 +669,7 @@ def f() -> i64 =
     match x with
     | A -> || 1
     | B -> |x| x + 1
-    | C -> |x :: i64, y| x
+    | C -> |x: i64, y| x
 
 --------------------------------------------------------------------------------
 
@@ -706,7 +706,7 @@ def f() -> i64 =
 Function types with and without rows and named parameters
 ================================================================================
 
-def f(a :: Fn(A) -> B, b :: FnOnce(item :: T, U) Yield(T) + E -> Fn() -> ()) -> () = ()
+def f(a: Fn(A) -> B, b: FnOnce(item: T, U) Yield(T) + E -> Fn() -> ()) -> () = ()
 
 --------------------------------------------------------------------------------
 
@@ -744,13 +744,13 @@ A handle with state, and clauses that answer and take control
 
 def f() -> (A, i64) =
     handle body() with
-        var count :: i64 = 0
-        fun drop(value :: A, count :: i64) -> (A, i64) = (value, count)
+        var count: i64 = 0
+        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
         fun ask() -> i64 = 5
-        fun raise(message :: String) Return + IO -> (A, i64) = fail()
-        fun yield(item :: T) Continue -> (A, i64) = continue(())
+        fun raise(message: String) Return + IO -> (A, i64) = fail()
+        fun yield(item: T) Continue -> (A, i64) = continue(())
 
 --------------------------------------------------------------------------------
 
@@ -880,8 +880,8 @@ Continue is a name, called in each branch of an if
 
 def f() -> () =
     handle body() with
-        var held :: Vec(u8) = empty()
-        fun write(bytes :: Span(u8)) Continue(Vec(u8)) + IO -> () =
+        var held: Vec(u8) = empty()
+        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> () =
             if full then continue((), empty())
             else (flush(); continue((), all))
 

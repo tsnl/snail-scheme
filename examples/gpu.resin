@@ -9,12 +9,12 @@ import {
 
 # 24 bytes: three f32, two f32, one u32. This is the vertex layout.
 struct Vertex {
-    position :: Array(f32, 3),
-    uv :: Array(f32, 2),
-    material :: u32,
+    position: Array(f32, 3),
+    uv: Array(f32, 2),
+    material: u32,
 }
 
 # No packing step, no staging array and no copy on this side of the host.
 # The caller keeps its vertices.
-def upload(gpu :: Gpu, buffer :: Buffer, vertices :: Span(Vertex)) IO -> () =
+def upload(gpu: Gpu, buffer: Buffer, vertices: Span(Vertex)) IO -> () =
     write_buffer(gpu, buffer, 0, bytes_of(vertices))

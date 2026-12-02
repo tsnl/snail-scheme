@@ -1,12 +1,12 @@
-tests/feedback/bad_escapes.resin:2:28: syntax error: unknown escape `\q`: expected one of `\n \r \t \0 \\ \" \' \x \u`
-2 | def s :: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
-  |                            ^^
-tests/feedback/bad_escapes.resin:2:35: syntax error: `\xff` is above `\x7f`: write it as `\u{ff}`
-2 | def s :: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
-  |                                   ^^^^
-tests/feedback/bad_escapes.resin:2:44: syntax error: `\u{110000}` is not a Unicode scalar value
-2 | def s :: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
-  |                                            ^^^^^^^^^^
-tests/feedback/bad_escapes.resin:3:18: syntax error: unknown escape `\z`: expected one of `\n \r \t \0 \\ \" \' \x \u`
-3 | def c :: char = '\z'
-  |                  ^^
+tests/feedback/bad_escapes.resin:2:26: syntax error: unknown escape `\q`: expected one of `\n \r \t \0 \\ \" \' \x \u`
+2 | def s: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
+  |                          ^^
+tests/feedback/bad_escapes.resin:2:33: syntax error: `\xff` is above `\x7f`: write it as `\u{ff}`
+2 | def s: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
+  |                                 ^^^^
+tests/feedback/bad_escapes.resin:2:42: syntax error: `\u{110000}` is not a Unicode scalar value
+2 | def s: Str = "tab\there, \q and \xff and \u{110000} and \u{41}"
+  |                                          ^^^^^^^^^^
+tests/feedback/bad_escapes.resin:3:16: syntax error: unknown escape `\z`: expected one of `\n \r \t \0 \\ \" \' \x \u`
+3 | def c: char = '\z'
+  |                ^^
