@@ -192,6 +192,7 @@ class Builder:
                     loc=loc,
                     docs=self.docs(node),
                     name=text("name"),
+                    supers=children("super", ast.Type),
                     body=children("body", ast.Def),
                 )
             case "impl":

@@ -182,12 +182,12 @@ class ParserTests(unittest.TestCase):
             textwrap.dedent("""\
             ## Box docs
             struct Box<
-                T,
+                T: Any,
             > = value: T
-            for<T> impl Box<T> =
+            for<T: Any> impl Box<T> =
             ## Method docs
             def convert<
-                U,
+                U: Any,
             >(
                 x: U,
             ) -> Box<U> = Box<U> {
@@ -218,7 +218,7 @@ class ParserTests(unittest.TestCase):
 
     def test_generic_parameter_suffixes(self) -> None:
         file = parse_text(
-            "struct Pair<T, U> = for<T, U> impl Pair<T, U> = def choose<V>(self, value: V) = value"
+            "struct Pair<T: Any, U: Any> = for<T: Any, U: Any> impl Pair<T, U> = def choose<V: Any>(self, value: V) = value"
         )
         pair = expect(file.definitions[0], ast.Struct)
         self.assertEqual([f.name for f in pair.formals], ["T", "U"])
@@ -241,8 +241,8 @@ class ParserTests(unittest.TestCase):
     def test_self_parameter_and_formal_convention(self) -> None:
         file = parse_text(
             textwrap.dedent("""\
-            struct Box<T> = value: T
-            for<T> impl Box<T> =
+            struct Box<T: Any> = value: T
+            for<T: Any> impl Box<T> =
                 def get(
                     self,
                 ) = self.value
@@ -288,7 +288,7 @@ class ParserTests(unittest.TestCase):
     def test_enums_and_matches(self) -> None:
         file = parse_text(
             textwrap.dedent("""\
-            enum List<T> =
+            enum List<T: Any> =
             | Empty
             | Cons(T, List<T>)
             impl A = def f() = match List.Empty with

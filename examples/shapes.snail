@@ -5,7 +5,7 @@ enum Shape =
 | Rect(Int32, Int32)
 | Empty
 
-enum List<T> = Nil | Cons(T, List<T>)
+enum List<T: Any> = Nil | Cons(T, List<T>)
 
 impl Shape =
     ## Areas in whole units, with pi taken as 3.

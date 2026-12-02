@@ -95,14 +95,17 @@ export default grammar({
             optional(seq("(", comma1(field("payload", $.type)), ")")),
         ),
 
+        // `trait Eq: PartialEq =`: a type that implements Eq implements
+        // PartialEq too, and a bound of Eq gives PartialEq's methods.
         // A method without a body is required of each impl; one with a body
         // serves every impl, which cannot replace it.
         trait: $ => seq(
             repeat(field("docs", $.definition_doc)),
             "trait",
             field("name", $.tid),
+            optional(seq(":", sep1(field("super", $.type), "+"))),
             "=",
-            repeat1(field("body", choice($.def, $.abstract_def))),
+            repeat(field("body", choice($.def, $.abstract_def))),
         ),
 
         // `impl T =` gives T methods of its own; `impl T: Trait =` implements

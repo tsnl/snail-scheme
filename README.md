@@ -40,12 +40,15 @@ methods of its own, and `impl Point: Shape =` implements a trait. A trait's
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
-bounds' methods alone. A call looks for the method among every impl in scope,
+bounds' methods alone. Every type parameter has a bound; `T: Any` asks for
+nothing, since every type implements `Any`. `trait Eq: PartialEq =` makes
+`PartialEq` a supertrait: implementing `Eq` requires it, and a bound of `Eq`
+gives its methods. Proving a bound that depends on itself is an error. A call looks for the method among every impl in scope,
 the type's own before traits'; two that both apply in one tier, a blanket
 `for<T: Shape> impl T: Describe` among them, are an error. There are no trait
 objects: every call is resolved when the caller is specialized.
 
-An enum is one of its cases, each with its own payload: `enum List<T> = Nil |
+An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil |
 Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`, in
 expressions and in `match` arms, which test literals, cases and struct fields and
 bind names. A match must cover every value. Bitwise `|` binds loosest of the

@@ -73,7 +73,7 @@ class BackendTests(unittest.TestCase):
                 def unused() = false + 1
             struct Identity =
             impl Identity =
-                def id<T>(value: T) -> T = value
+                def id<T: Any>(value: T) -> T = value
             """)
         )
         self.assertEqual(
@@ -94,7 +94,7 @@ class BackendTests(unittest.TestCase):
                 "invalid-entry",
             ),
             (
-                "struct Main<T> = value: T for<T> impl Main<T> = def main() = 0",
+                "struct Main<T: Any> = value: T for<T: Any> impl Main<T> = def main() = 0",
                 "invalid-entry",
             ),
             (
@@ -143,6 +143,17 @@ class BackendTests(unittest.TestCase):
                 "not-a-trait-method",
             ),
             ("struct S = impl S: Int32 =", "not-a-trait"),
+            ("struct Box<T> = value: T", "unbounded-type-parameter"),
+            ("trait E: Missing =", "missing-symbol"),
+            (
+                "trait P = def p(self) -> Int32 trait E: P = struct S = impl S: E = "
+                "struct Main = impl Main = def g<T: E>(x: T) = () def main() = Main.g(S {})",
+                "unsatisfied-bound",
+            ),
+            (
+                "trait A = def a(self) -> Int32 trait B = def b(self) -> Int32 for<T: B> impl T: A = def a(self) -> Int32 = self.b() for<T: A> impl T: B = def b(self) -> Int32 = self.a() struct Main = impl Main = def main() = let x = 1.a() in ()",
+                "bound-cycle",
+            ),
             (
                 "struct Main = impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
                 "type-mismatch",
@@ -151,7 +162,7 @@ class BackendTests(unittest.TestCase):
                 "struct Main = impl Main = def main() = let a: []Int32 = [1] in let b: [1]Int32 = a in ()",
                 "type-mismatch",
             ),
-            ("struct S = for<T> impl S =", "unconstrained-type-parameter"),
+            ("struct S = for<T: Any> impl S =", "unconstrained-type-parameter"),
             ("struct S<T: Int32> = x: T", "not-a-trait"),
             (
                 "trait I = def f(self) -> Int32 struct S = impl S: I = def f(self) = () "
@@ -160,7 +171,7 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = "
-                "impl S: I = def f(self) -> Int32 = 1 for<T> impl T: I = def f(self) -> Int32 = 2 "
+                "impl S: I = def f(self) -> Int32 = 1 for<T: Any> impl T: I = def f(self) -> Int32 = 2 "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
                 "ambiguous-method",
             ),
@@ -210,7 +221,7 @@ class BackendTests(unittest.TestCase):
                 "pattern-mismatch",
             ),
             (
-                "enum L<T> = E | N(T) struct Main = impl Main = def main() = let x = L.E in ()",
+                "enum L<T: Any> = E | N(T) struct Main = impl Main = def main() = let x = L.E in ()",
                 "cannot-infer",
             ),
             (
@@ -242,17 +253,17 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
-                "def g<T>(v: T) -> Int32 = v.f() def main() = let y = Main.g(S { x = 1 }) in ()",
+                "def g<T: Any>(v: T) -> Int32 = v.f() def main() = let y = Main.g(S { x = 1 }) in ()",
                 "missing-method",
             ),
             (
-                "struct Box<T> = value: T for<T> impl Box<T> = def make<U>() -> Box<U> = Box<U> { value = 1 } "
+                "struct Box<T: Any> = value: T for<T: Any> impl Box<T> = def make<U: Any>() -> Box<U> = Box<U> { value = 1 } "
                 "struct Main = impl Main = def main() = let b = Box<Int32>.make() in ()",
                 "cannot-infer",
             ),
             (
-                "struct Box<T> = value: T "
-                "struct Main = impl Main = def grow<T>(x: T) = Main.grow(Box { value = x }) "
+                "struct Box<T: Any> = value: T "
+                "struct Main = impl Main = def grow<T: Any>(x: T) = Main.grow(Box { value = x }) "
                 "def main() = Main.grow(1)",
                 "specialization-limit",
             ),
@@ -342,12 +353,12 @@ class BackendTests(unittest.TestCase):
                 b: Int32
                 c: Marker
                 d: Int32
-            enum Maybe<T> = None | Some(T)
+            enum Maybe<T: Any> = None | Some(T)
             impl Mixed =
                 def sum(self) -> Int32 = b + d
             struct Main =
             impl Main =
-                def id<T>(x: T) -> T = x
+                def id<T: Any>(x: T) -> T = x
                 def count(xs: []Unit) -> Int32 = Int32(xs.len())
                 def payload(m: Maybe<Unit>) -> Int32 =
                     match m with
@@ -379,7 +390,7 @@ class BackendTests(unittest.TestCase):
             struct Main =
             impl Main =
                 def apply(f: Fn(Int32) -> Int32, x: Int32) -> Int32 = f(x)
-                def twice<T>(f: Fn(T) -> T, x: T) -> T = f(f(x))
+                def twice<T: Any>(f: Fn(T) -> T, x: T) -> T = f(f(x))
                 def compose(f: Fn(Int32) -> Int32, g: Fn(Int32) -> Int32) -> Fn(Int32) -> Int32 = |x| g(f(x))
                 def count(n: Int32, step: Fn(Int32) -> Int32) -> Int32 = if n == 0 then 0 else step(Main.count(n - 1, step))
                 def main() -> Int32 =
@@ -428,11 +439,11 @@ class BackendTests(unittest.TestCase):
                 "1",
             ),
             (
-                "struct Box<T> = value: T for<T> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
+                "struct Box<T: Any> = value: T for<T: Any> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
                 "2",
             ),
             (
-                "struct Identity = impl Identity = def id<T>(x: T) -> T = x struct Main = impl Main = def main() -> Int32 = let first = Identity.id(4) in if Identity.id(true) then first else 0",
+                "struct Identity = impl Identity = def id<T: Any>(x: T) -> T = x struct Main = impl Main = def main() -> Int32 = let first = Identity.id(4) in if Identity.id(true) then first else 0",
                 "4",
             ),
             (
@@ -474,11 +485,16 @@ class BackendTests(unittest.TestCase):
                 def area(self) -> Int32 = value.area()
             impl Int32 =
                 def doubled(self) -> Int32 = self * 2
+            trait Sized: Shape =
+            impl Square: Sized =
             struct Main =
             impl Main =
                 def total<S: Shape>(shape: S) -> Int32 = shape.twice()
+                def sized<S: Sized>(shape: S) -> Int32 = shape.area() + 1
             """)
         cases = (
+            # A bound of a trait gives its supertraits' methods too.
+            ("def main() -> Int32 = Main.sized(Square { side = 2 })", "5"),
             ("def main() -> Int32 = Main.total(Square { side = 3 })", "18"),
             ("def main() -> Int32 = Rect.square(2).twice()", "7"),
             ("def main() -> Int32 = Main.total(Rect.square(2))", "8"),
@@ -501,11 +517,11 @@ class BackendTests(unittest.TestCase):
             | Red
             | Green
             | Rgb(Int32, Int32, Int32)
-            enum List<T> = Empty | Cons(T, List<T>)
+            enum List<T: Any> = Empty | Cons(T, List<T>)
             struct Point =
                 x: Int32
                 y: Int32
-            for<T> impl List<T> =
+            for<T: Any> impl List<T> =
                 def length(self) -> Int32 =
                     match self with
                     | List.Empty -> 0

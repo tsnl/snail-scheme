@@ -1,19 +1,19 @@
 #! Polymorphic structs, methods, and named construction.
 
 ## A value with its type preserved.
-struct Box<T> =
+struct Box<T: Any> =
     value: T
 
-for<T> impl Box<T> =
+for<T: Any> impl Box<T> =
     def get(self) -> T = self.value
 
     ## A method with its own type parameter.
-    def keep<U>(self, other: U) -> U = other
+    def keep<U: Any>(self, other: U) -> U = other
 
 struct Identity =
 
 impl Identity =
-    def apply<T>(value: T) -> T = value
+    def apply<T: Any>(value: T) -> T = value
 
 struct GenericDemo =
 

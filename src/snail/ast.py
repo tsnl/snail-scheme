@@ -124,11 +124,15 @@ class EnumCase(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Trait(BaseNode):
-    """Methods; those without a body are required of each impl."""
+    """Methods; those without a body are required of each impl.
+
+    A trait's supertraits must be implemented by every type that implements it.
+    """
 
     docs: tuple[str, ...] = ()
     name: str
-    body: tuple[Def, ...]
+    supers: tuple[Type, ...] = ()
+    body: tuple[Def, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

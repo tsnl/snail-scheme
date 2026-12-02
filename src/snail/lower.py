@@ -113,8 +113,13 @@ class Declarations:
 
 
 def declare(files: tuple[ast.File, ...]) -> Declarations:
-    """Name every struct, trait and impl, and check what holds regardless of types."""
-    nodes = tuple(d for file in files for d in file.definitions)
+    """Name every struct, trait and impl, and check what holds regardless of types.
+
+    `Any` is declared here too: every type implements it, so it is the bound
+    of a type parameter that needs nothing.
+    """
+    any_ = ast.Trait(loc=files[0].loc, name="Any")
+    nodes = (any_, *(d for file in files for d in file.definitions))
     named = tuple(n for n in nodes if not isinstance(n, ast.Impl))
     unique(tuple((n.name, n.loc) for n in named), "definition")
     types: dict[str, Declaration] = {}
@@ -133,8 +138,17 @@ def declare(files: tuple[ast.File, ...]) -> Declarations:
             types[node.name] = t.TraitDecl(node)
     impls = tuple(declare_impl(n, types) for n in nodes if isinstance(n, ast.Impl))
     for formal in (f for n in nodes for f in formals_of(n)):
+        if not formal.bounds:
+            raise TypeCheckError(
+                formal.loc,
+                "unbounded-type-parameter",
+                f"{formal.name} needs a bound; write {formal.name}: Any",
+            )
         for bound in formal.bounds:
             trait_named(bound, types)
+    for trait in (n for n in nodes if isinstance(n, ast.Trait)):
+        for node in trait.supers:
+            trait_named(node, types)
     return Declarations(types, bundle(types, impls))
 
 
@@ -209,6 +223,8 @@ def trait_named(
     node: ast.Type,
     types: Mapping[str, Declaration],
 ) -> t.TraitDecl:
+    if isinstance(node, ast.IdType) and node.name not in types:
+        raise TypeCheckError(node.loc, "missing-symbol", f"unknown trait {node.name!r}")
     found = types.get(node.name) if isinstance(node, ast.IdType) else None
     if not isinstance(found, t.TraitDecl) or (
         isinstance(node, ast.IdType) and node.arguments
@@ -435,8 +451,25 @@ class Program:
         return found
 
     def parameter(self, formal: ast.Formal, actual: t.Type) -> t.ParamType:
+        """A rigid type parameter, bounded by its traits and theirs."""
         bounds = tuple(trait_named(b, self.declarations.types) for b in formal.bounds)
-        return t.ParamType(formal.name, bounds, actual)
+        closure = dict.fromkeys(
+            (*bounds, *(s for b in bounds for s in self.supertraits(b)))
+        )
+        return t.ParamType(formal.name, tuple(closure), actual)
+
+    def supertraits(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
+        """Every trait a trait requires, directly or through another."""
+        found: dict[t.TraitDecl, None] = {}
+        pending = [trait_named(n, self.declarations.types) for n in trait.node.supers]
+        while pending:
+            super_ = pending.pop()
+            if super_ is not trait and super_ not in found:
+                found[super_] = None
+                pending.extend(
+                    trait_named(n, self.declarations.types) for n in super_.node.supers
+                )
+        return tuple(found)
 
     #
     # A method as its caller sees it
@@ -591,14 +624,31 @@ class Program:
                 trait = trait_named(node, self.declarations.types)
                 if not self.implements(bound[formal.name], trait):
                     return None
+        trait = impl.trait
+        for super_ in self.supertraits(trait) if trait else ():
+            if not self.implements(receiver, super_):
+                assert trait is not None
+                raise TypeCheckError(
+                    impl.node.loc,
+                    "unsatisfied-bound",
+                    f"{t.describe(receiver)} implements {trait.name}"
+                    f" but not {super_.name}, which it requires",
+                )
         return tuple((f.name, bound[f.name]) for f in formals)
 
     def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
-        if isinstance(type_, t.ParamType) and trait in type_.bounds:
+        """Whether an impl applies; asking this again while asking it is an error."""
+        if trait.name == "Any" or (
+            isinstance(type_, t.ParamType) and trait in type_.bounds
+        ):
             return True
         key = (t.describe(type_), trait.name)
         if key in self.matching:
-            return False
+            raise TypeCheckError(
+                trait.node.loc,
+                "bound-cycle",
+                f"whether {t.describe(type_)} implements {trait.name} depends on itself",
+            )
         self.matching.add(key)
         try:
             return any(
