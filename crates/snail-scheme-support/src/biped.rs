@@ -8,6 +8,7 @@ struct Biped {
     world: PhysicsWorld,
     pelvis: RigidBodyHandle,
     legs: [Leg; 2],
+    ground_impulses: [f64; 2],
 }
 
 #[derive(Clone)]
@@ -18,6 +19,10 @@ struct Leg {
 
 // Origins are the anatomical joints. Offsetting each collider below its joint
 // gives the dynamic body the corresponding centre of mass and inertia.
+const SAGITTAL: LockedAxes = LockedAxes::TRANSLATION_LOCKED_Z
+    .union(LockedAxes::ROTATION_LOCKED_X)
+    .union(LockedAxes::ROTATION_LOCKED_Y);
+const TORQUE_LIMIT: [f64; 3] = [160.0, 125.0, 90.0];
 const THIGH: f64 = 0.421546;
 const SHIN: f64 = 0.409870;
 // The toe and heel used to place a walker at reset are the round box below.
@@ -26,13 +31,7 @@ const SOLE_HALF: Vector = Vector::new(0.104, 0.021, 0.04);
 const BEVEL: f64 = 0.012;
 
 fn segment(world: &mut PhysicsWorld, pose: Pose, collider: ColliderBuilder) -> RigidBodyHandle {
-    let body = world.insert_body(
-        RigidBodyBuilder::dynamic()
-            .pose(pose)
-            .enabled_translations(true, true, false)
-            .enabled_rotations(false, false, true)
-            .can_sleep(false),
-    );
+    let body = world.insert_body(RigidBodyBuilder::dynamic().pose(pose).can_sleep(false));
     world.insert_collider(collider.friction(0.9), Some(body));
     body
 }
@@ -62,7 +61,7 @@ impl Leg {
                 .limits(limits)
                 .contacts_enabled(false)
                 .motor_model(MotorModel::ForceBased)
-                .motor_max_force([160.0, 125.0, 90.0][i]);
+                .motor_max_force(TORQUE_LIMIT[i]);
             let handle = world.insert_impulse_joint(parent, child, joint);
             parent = child;
             attach = -Vector::Y * [THIGH, SHIN, 0.0][i];
@@ -98,6 +97,9 @@ impl Biped {
                 .translation(Vector::Y * 0.24)
                 .mass(28.0),
         );
+        // The six hinges already confine the feet to the sagittal plane. Locking
+        // the same axes on a sole makes Rapier lose its tangential ground impulse.
+        world.bodies[pelvis].set_locked_axes(SAGITTAL, true);
         let legs = [
             Leg::new(&mut world, pelvis, 1.0, angles[0]),
             Leg::new(&mut world, pelvis, -1.0, angles[1]),
@@ -106,6 +108,7 @@ impl Biped {
             world,
             pelvis,
             legs,
+            ground_impulses: [0.0; 2],
         }
     }
 
@@ -116,6 +119,7 @@ impl Biped {
         Self {
             pelvis: self.pelvis,
             legs: self.legs.clone(),
+            ground_impulses: self.ground_impulses,
             world: PhysicsWorld {
                 gravity: w.gravity,
                 integration_parameters: w.integration_parameters,
@@ -169,12 +173,60 @@ impl Biped {
         self.world.insert_collider(shape.friction(0.9), None);
     }
 
+    // Sum the vertical normal impulse from static ground over one control tick.
+    fn substep(&mut self) {
+        self.world.step();
+        for (leg, impulse) in self.legs.iter().zip(&mut self.ground_impulses) {
+            let foot = self.world.bodies[leg.links[2]].colliders()[0];
+            for pair in self.world.narrow_phase.contact_pairs_with(foot) {
+                let other = if pair.collider1 == foot {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
+                if self.world.colliders[other].parent().is_none() {
+                    *impulse += pair.total_impulse().y.abs();
+                }
+            }
+        }
+    }
+
     fn step(&mut self, angles: [[f64; 3]; 2]) {
         for (leg, targets) in self.legs.iter().zip(angles) {
             leg.drive(&mut self.world, targets);
         }
+        self.ground_impulses = [0.0; 2];
         for _ in 0..4 {
-            self.world.step();
+            self.substep();
+        }
+    }
+
+    fn torque_step(&mut self, torques: [[f64; 3]; 2]) {
+        // The joint limit remains active. The position motor supplies no torque.
+        for leg in &self.legs {
+            for handle in leg.joints {
+                self.world
+                    .impulse_joints
+                    .get_mut(handle, false)
+                    .unwrap()
+                    .data
+                    .motor_axes = JointAxesMask::empty();
+            }
+        }
+        self.ground_impulses = [0.0; 2];
+        let dt = self.world.integration_parameters.dt;
+        for _ in 0..4 {
+            for (leg, torques) in self.legs.iter().zip(torques) {
+                let mut parent = self.pelvis;
+                for ((child, torque), limit) in leg.links.into_iter().zip(torques).zip(TORQUE_LIMIT)
+                {
+                    let impulse = Vector::Z * (torque.clamp(-limit, limit) * dt);
+                    self.world.bodies[parent].apply_torque_impulse(-impulse, true);
+                    self.world.bodies[child].apply_torque_impulse(impulse, true);
+                    parent = child;
+                }
+            }
+            self.substep();
         }
     }
 
@@ -233,6 +285,30 @@ pub extern "C" fn start(
     la: f64,
 ) {
     let mut trial = Biped::new(height, pitch, [[rh, rk, ra], [lh, lk, la]]);
+    // Published policies were fitted with a plane lock on every segment.
+    for leg in &trial.legs {
+        for handle in leg.links {
+            trial.world.bodies[handle].set_locked_axes(SAGITTAL, true);
+        }
+    }
+    start_on_profile(trial);
+}
+
+#[unsafe(export_name = "snail:biped/start-v2")]
+pub extern "C" fn start_v2(
+    height: f64,
+    pitch: f64,
+    rh: f64,
+    rk: f64,
+    ra: f64,
+    lh: f64,
+    lk: f64,
+    la: f64,
+) {
+    start_on_profile(Biped::new(height, pitch, [[rh, rk, ra], [lh, lk, la]]));
+}
+
+fn start_on_profile(mut trial: Biped) {
     PROFILE.with_borrow_mut(|points| {
         trial.ground(points);
         points.clear();
@@ -280,10 +356,27 @@ pub extern "C" fn step(rh: f64, rk: f64, ra: f64, lh: f64, lk: f64, la: f64) {
     TRIAL.with_borrow_mut(|t| t.as_mut().unwrap().step([[rh, rk, ra], [lh, lk, la]]));
 }
 
+#[unsafe(export_name = "snail:biped/torque-step")]
+pub extern "C" fn torque_step(rh: f64, rk: f64, ra: f64, lh: f64, lk: f64, la: f64) {
+    TRIAL.with_borrow_mut(|t| {
+        t.as_mut()
+            .unwrap()
+            .torque_step([[rh, rk, ra], [lh, lk, la]])
+    });
+}
+
 #[unsafe(export_name = "snail:biped/state")]
 pub extern "C" fn state(link: i64, axis: i64) -> f64 {
     TRIAL.with_borrow(|t| {
-        let b = t.as_ref().unwrap().body(link as usize);
+        let trial = t.as_ref().unwrap();
+        if axis == 7 {
+            return match link {
+                3 => trial.ground_impulses[0],
+                6 => trial.ground_impulses[1],
+                _ => 0.0,
+            };
+        }
+        let b = trial.body(link as usize);
         match axis {
             0 => b.translation().x,
             1 => b.translation().y,
@@ -321,6 +414,91 @@ pub extern "C" fn end() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_torque_is_bounded_and_disables_position_motors() {
+        let mut bounded = Biped::new(3.0, 0.0, [[0.0; 3]; 2]);
+        bounded.step([[0.2, -0.3, 0.1]; 2]);
+        let mut high = bounded.branch();
+        let mut passive = bounded.branch();
+        bounded.torque_step([[160.0, -125.0, 90.0]; 2]);
+        high.torque_step([[500.0, -500.0, 500.0]; 2]);
+        passive.torque_step([[0.0; 3]; 2]);
+        for i in 0..7 {
+            assert_eq!(bounded.body(i).position(), high.body(i).position());
+        }
+        assert_ne!(passive.body(3).angvel(), high.body(3).angvel());
+        for leg in passive.legs {
+            for joint in leg.joints {
+                assert!(
+                    passive
+                        .world
+                        .impulse_joints
+                        .get(joint)
+                        .unwrap()
+                        .data
+                        .motor_axes
+                        .is_empty()
+                );
+            }
+        }
+    }
+
+    // Reproduce the neutral-pose diagnostic from the actuator experiment.
+    #[test]
+    #[ignore = "research experiment, run explicitly when reviewing standing"]
+    fn report_neutral_standing_solver_sensitivity() {
+        let ground: Vec<_> = (0..49).map(|i| (0.5 * i as f64 - 2.0, 0.0)).collect();
+        for iterations in [4, 8, 16, 32] {
+            let mut walker = Biped::new(1.0, 0.0, [[0.0; 3]; 2]);
+            walker.world.integration_parameters.num_solver_iterations = iterations;
+            walker.ground(&ground);
+            for tick in 1..=90 {
+                walker.step([[0.0; 3]; 2]);
+                let torso = walker.body(0);
+                let axis = torso.rotation() * Vector::X;
+                let fallen = torso.translation().y < 0.59 || axis.y.atan2(axis.x).abs() > 0.95;
+                if fallen || tick == 90 {
+                    println!("iterations={iterations} ticks={tick} fallen={fallen}");
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sole_impulses_require_ground_contact_and_survive_a_branch() {
+        let mut walker = Biped::new(1.0, 0.0, [[0.0; 3]; 2]);
+        walker.step([[0.0; 3]; 2]);
+        assert_eq!(walker.ground_impulses, [0.0; 2]);
+        walker.ground(&[(-2.0, 0.0), (2.0, 0.0)]);
+        walker.step([[0.0; 3]; 2]);
+        assert!(walker.ground_impulses.iter().all(|impulse| *impulse > 0.0));
+        assert_eq!(walker.ground_impulses, walker.branch().ground_impulses);
+    }
+
+    #[test]
+    fn a_sliding_sole_brakes_on_the_ground() {
+        let mut world = PhysicsWorld::default();
+        world.integration_parameters.dt = 1.0 / 120.0;
+        let foot = segment(
+            &mut world,
+            Pose::from_translation(Vector::Y * 0.052),
+            ColliderBuilder::round_cuboid(SOLE_HALF.x, SOLE_HALF.y, SOLE_HALF.z, BEVEL),
+        );
+        world.insert_collider(
+            ColliderBuilder::cuboid(5.0, 0.2, 1.0)
+                .translation(-Vector::Y * 0.2)
+                .friction(0.9),
+            None,
+        );
+        world.bodies[foot].set_linvel(Vector::X, true);
+        for _ in 0..90 {
+            world.step();
+        }
+        assert!(world.bodies[foot].linvel().x.abs() < 0.01);
+        assert!(world.bodies[foot].translation().x < 0.12);
+    }
 
     #[test]
     fn motors_cannot_propel_an_airborne_walker() {

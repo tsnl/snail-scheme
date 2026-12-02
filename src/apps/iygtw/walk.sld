@@ -8,6 +8,7 @@
           course-x
           reset-walk!
           reset-walk-at-speed!
+          reset-hinged-walk-at-speed!
           step-walk!
           fallen?
           joint-error walk-reward next-phase policy-size initial-policy read-policy trained-policy)
@@ -58,13 +59,27 @@
       (reset-walk-at-speed! ground clip phase (/ (● clip length) (● clip duration))))
     (define (reset-walk-at-speed! (ground (Array F64)) (clip Stride) (phase F64) (speed F64))
       (→ Unit)
+      (reset-on-walk! #f ground clip phase speed))
+    (define (reset-hinged-walk-at-speed! (ground (Array F64)) (clip Stride) (phase F64) (speed F64))
+      (→ Unit)
+      (reset-on-walk! #t ground clip phase speed))
+    (define (reset-on-walk! (hinges Bool)
+                            (ground (Array F64))
+                            (clip Stride)
+                            (phase F64)
+                            (speed F64))
+      (→ Unit)
       (let* ((pose (reference-pose clip phase))
              (dt (/ (● clip duration) (i64->f64 (● clip frames))))
              (next (reference-pose clip (+ phase (/ dt (● clip duration)))))
              (rates
               (array-generate 8 (lambda (i) (/ (- (array-ref next i) (array-ref pose i)) dt)))))
-        (start-biped! ground (course-x 0) 0.5 (+ (course-height ground 0.0) (array-ref pose 7))
-                      speed pose rates)))
+        (start-biped-with-constraints! hinges
+                                       ground
+                                       (course-x 0)
+                                       0.5
+                                       (+ (course-height ground 0.0) (array-ref pose 7))
+                                       speed pose rates)))
     (define (next-phase (clip Stride) (phase F64) (command F64)) (→ F64)
       (let ((p (+ phase (/ command (* 30.0 (● clip length)))))) (- p (floor p))))
     (define (clamp (x F64) (lo F64) (hi F64)) (→ F64) (max lo (min x hi)))
