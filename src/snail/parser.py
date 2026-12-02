@@ -201,24 +201,9 @@ class Builder:
             case "if_expr":
                 return ast.IfExpr(
                     loc=loc,
-                    condition=child("condition", ast.IfCondition),
+                    condition=child("condition", ast.Expr),
                     consequence=child("consequence", ast.Expr),
                     alternative=child("alternative", ast.Expr),
-                )
-            case "if_condition":
-                if raw("expr_condition") is not None:
-                    return ast.ExprCondition(
-                        loc=loc, expr_condition=child("expr_condition", ast.Expr)
-                    )
-                return ast.CastCondition(
-                    loc=loc, cast_condition=child("cast_condition", ast.DowncastBinding)
-                )
-            case "downcast_binding":
-                return ast.DowncastBinding(
-                    loc=loc,
-                    name=text("name"),
-                    type=child("type", ast.Type),
-                    value=child("value", ast.Expr),
                 )
             case "conversion_expr":
                 return ast.ConversionExpr(

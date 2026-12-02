@@ -18,19 +18,15 @@ __all__ = [
     "BaseNode",
     "BinaryExpr",
     "BoolExpr",
-    "CastCondition",
     "ConstructionExpr",
     "ConversionExpr",
     "Def",
     "DotExpr",
-    "DowncastBinding",
     "Expr",
-    "ExprCondition",
     "Field",
     "File",
     "FloatExpr",
     "IdType",
-    "IfCondition",
     "IfExpr",
     "IndexExpr",
     "IntExpr",
@@ -192,35 +188,9 @@ class LetExpr(Expr):
 
 @dataclass(frozen=True, kw_only=True)
 class IfExpr(Expr):
-    condition: IfCondition
+    condition: Expr
     consequence: Expr
     alternative: Expr
-
-
-@dataclass(frozen=True, kw_only=True)
-class IfCondition(BaseNode):
-    pass
-
-
-@dataclass(frozen=True, kw_only=True)
-class ExprCondition(IfCondition):
-    expr_condition: Expr
-
-
-@dataclass(frozen=True, kw_only=True)
-class CastCondition(IfCondition):
-    """The cast alternative of an if condition."""
-
-    cast_condition: DowncastBinding
-
-
-@dataclass(frozen=True, kw_only=True)
-class DowncastBinding(BaseNode):
-    """Bind name to value narrowed to type when the cast succeeds."""
-
-    name: str
-    type: Type
-    value: Expr
 
 
 @dataclass(frozen=True, kw_only=True)

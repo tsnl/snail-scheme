@@ -155,7 +155,6 @@ class Program:
     functions: dict[str, lir.Function] = field(default_factory=dict)
     layouts: dict[str, lir.Layout] = field(default_factory=dict)
     vtables: dict[str, lir.Vtable] = field(default_factory=dict)
-    results: dict[str, t.Type] = field(default_factory=dict)
     started: set[str] = field(default_factory=set)
     laying_out: set[str] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
@@ -187,19 +186,14 @@ class Program:
             )
         )
         locals_ = tuple(lir.Local(n, self.ir_type(type_)) for n, type_ in parameters)
-        declared = self.declared_result(specialization)
-        body: lir.Expr | None = None
-        if node.body is None:
-            assert declared is not None
-            result = declared
-        else:
-            lowering = Body(self, self.body_scope(specialization, parameters))
-            if declared is None:
-                lowered = lowering.lower(node.body)
-                result, body = lowered.type, lowered.ir
-            else:
-                result, body = declared, lowering.check(node.body, declared)
-        self.results[specialization.name] = result
+        result = self.result(specialization)
+        body = (
+            None
+            if node.body is None
+            else Body(self, self.body_scope(specialization, parameters)).check(
+                node.body, result
+            )
+        )
         self.functions[specialization.name] = lir.Function(
             specialization.name, locals_, self.ir_type(result), body, node.link_name
         )
@@ -243,25 +237,12 @@ class Program:
         scope = self.type_scope(specialization)
         return tuple(resolve(p.type, scope) for p in specialization.method.node.params)
 
-    def declared_result(self, specialization: Specialization) -> t.Type | None:
+    def result(self, specialization: Specialization) -> t.Type:
+        """The declared result type; a method that declares none returns Unit."""
         node = specialization.method.node
-        if node.return_type is not None:
-            return resolve(node.return_type, self.type_scope(specialization))
-        return UNIT if node.body is None else None
-
-    def result(self, specialization: Specialization, loc: Loc) -> t.Type:
-        """The declared result, or else the type of the body, lowering it now."""
-        declared = self.declared_result(specialization)
-        if declared is not None:
-            return declared
-        if specialization.name not in self.results:
-            if specialization.name in self.started:
-                raise TypeCheckError(
-                    loc,
-                    f"{specialization.name} needs a return type: its result depends on itself",
-                )
-            self.specialize(specialization)
-        return self.results[specialization.name]
+        if node.return_type is None:
+            return UNIT
+        return resolve(node.return_type, self.type_scope(specialization))
 
     #
     # Representations
@@ -340,7 +321,7 @@ class Program:
         name = specialization.name
         if name not in self.layouts:
             parameters = tuple(map(self.ir_type, self.parameter_types(specialization)))
-            result = self.ir_type(self.result(specialization, method.node.loc))
+            result = self.ir_type(self.result(specialization))
             self.layouts[name] = lir.Signature(
                 name, (lir.Object(), *parameters), result
             )
@@ -404,7 +385,7 @@ class Program:
     ) -> tuple[tuple[t.Type, ...], t.Type]:
         return (
             self.parameter_types(specialization),
-            self.result(specialization, specialization.method.node.loc),
+            self.result(specialization),
         )
 
 
@@ -568,65 +549,21 @@ class Body:
         return Typed(lir.Let(local.name, value.ir, body.ir), body.type)
 
     def if_expr(self, node: ast.IfExpr, expected: t.Type | None) -> Typed:
-        if isinstance(node.condition, ast.ExprCondition):
-            condition = self.check(node.condition.expr_condition, BOOL)
-            then, otherwise = self.branches(node, self, expected)
-            return Typed(lir.If(condition, then.ir, otherwise.ir), then.type)
-        assert isinstance(node.condition, ast.CastCondition)
-        return self.downcast(node, node.condition.cast_condition, expected)
-
-    def downcast(
-        self,
-        node: ast.IfExpr,
-        binding: ast.DowncastBinding,
-        expected: t.Type | None,
-    ) -> Typed:
-        """Test an interface value's object against a struct that implements it."""
-        value = self.lower(binding.value)
-        target = self.type_of(binding.type)
-        if not isinstance(value.type, t.InterfaceType):
-            raise TypeCheckError(
-                binding.value.loc,
-                f"only an interface value can be downcast, not {t.describe(value.type)}",
-            )
-        if not (
-            isinstance(target, t.StructType)
-            and value.type.declaration in target.declaration.interfaces
-        ):
-            raise TypeCheckError(
-                binding.type.loc,
-                f"{t.describe(target)} is not a struct implementing {t.describe(value.type)}",
-            )
-        site = binding_site(binding.name, binding.loc)
-        layout = self.program.layout_of(target)
-        object_ = lir.Local(site + ".object", lir.Object())
-        narrowed = lir.Local(site, lir.Ref(layout))
-        then, otherwise = self.branches(
-            node, self.bind(binding.name, Typed(narrowed, target)), expected
-        )
-        holder = self.program.layout_of(value.type)
-        tested = lir.If(
-            lir.Test(layout, object_),
-            lir.Let(narrowed.name, lir.Cast(layout, object_), then.ir),
-            otherwise.ir,
-        )
-        return Typed(
-            lir.Let(object_.name, lir.Get(holder, 0, value.ir, lir.Object()), tested),
-            then.type,
-        )
+        condition = self.check(node.condition, BOOL)
+        then, otherwise = self.branches(node, expected)
+        return Typed(lir.If(condition, then.ir, otherwise.ir), then.type)
 
     def branches(
         self,
         node: ast.IfExpr,
-        consequence: Body,
         expected: t.Type | None,
     ) -> tuple[Typed, Typed]:
         if expected is not None:
             return (
-                Typed(consequence.check(node.consequence, expected), expected),
+                Typed(self.check(node.consequence, expected), expected),
                 Typed(self.check(node.alternative, expected), expected),
             )
-        then = consequence.lower(node.consequence)
+        then = self.lower(node.consequence)
         otherwise = self.lower(node.alternative)
         if then.type != otherwise.type:
             raise TypeCheckError(
@@ -863,7 +800,7 @@ class Body:
             if receiver
             else ()
         )
-        result = self.program.result(specialization, node.loc)
+        result = self.program.result(specialization)
         self.program.request(specialization)
         return Typed(
             lir.Call(
@@ -933,7 +870,7 @@ class Body:
         interface = method.owner
         assert isinstance(interface, t.InterfaceType)
         specialization, arguments = self.arguments(method, node, None)
-        result = self.program.result(specialization, node.loc)
+        result = self.program.result(specialization)
         holder = self.program.layout_of(interface)
         vtable = holder + ".vtable"
         slot = abstract_methods(interface).index(method)

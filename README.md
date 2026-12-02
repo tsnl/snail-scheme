@@ -39,11 +39,9 @@ A struct holds fields and methods, and implements interfaces; nothing inherits.
 An interface's methods without a body are abstract: each implementing struct
 defines them, and an interface value calls them through a vtable. Its methods
 with a body serve every implementation, and a struct may not override them.
-`if s: Square = shape then ... else ...` downcasts an interface value to a struct
-that implements it.
 
-Parameters and fields state their types. A `let` and a method's result may leave
-theirs to be inferred; a method whose result depends on itself must state it.
+Parameters and fields state their types. A `let` may leave its type to be
+inferred; a method that states no result returns `Unit`.
 Integer literals are `Int32` and float literals `Float64`; a primitive type
 applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
 a call in tail position does not grow the stack.

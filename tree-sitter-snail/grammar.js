@@ -176,16 +176,12 @@ export default grammar({
 
         if_expr: $ => prec.right(PREC.conditional, seq(
             "if",
-            field("condition", $.if_condition),
+            field("condition", $.expr),
             "then",
             field("consequence", $.expr),
             "else",
             field("alternative", $.expr),
         )),
-        if_condition: $ => choice(
-            field("expr_condition", $.expr),
-            field("cast_condition", $.downcast_binding),
-        ),
 
         // A primitive type applied to a value converts it.
         conversion_expr: $ => seq(
@@ -193,14 +189,6 @@ export default grammar({
             "(",
             field("value", $.expr),
             ")",
-        ),
-
-        downcast_binding: $ => seq(
-            field("name", $.lid),
-            ":",
-            field("type", $.type),
-            "=",
-            field("value", $.expr),
         ),
 
         postfix_expr: $ => choice(

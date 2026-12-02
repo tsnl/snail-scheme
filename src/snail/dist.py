@@ -42,7 +42,17 @@ def build(
         source = Path(directory) / "input.wat"
         binary = Path(directory) / "input.wasm"
         source.write_text(wat)
-        run(("wasm-as", str(source), "-o", str(binary), "--all-features"), loc)
+        run(
+            (
+                "wasm-as",
+                str(source),
+                "-o",
+                str(binary),
+                "--all-features",
+                "--disable-custom-descriptors",
+            ),
+            loc,
+        )
         run(
             (
                 "wasm-opt",
@@ -51,6 +61,7 @@ def build(
                 str(wasm_path),
                 "-O1",
                 "--all-features",
+                "--disable-custom-descriptors",
             ),
             loc,
         )

@@ -1,4 +1,4 @@
-#! Interfaces, virtual dispatch, interface methods, and downcasts.
+#! Interfaces, virtual dispatch, and interface methods.
 
 interface Named =
     def name(self) -> Text
@@ -21,10 +21,10 @@ struct LabelledPoint with Named =
     def doubled(self) -> Int32 = self.point.total() * 2
 
 struct ClassDemo =
-    def describe(named: Named) -> Int32 =
-        if labelled: LabelledPoint = named then labelled.doubled() else 0
-
     def main() =
         let point = Point { x = 2, y = 3 } in
-        let named: Named = LabelledPoint { point = point, label = "origin-ish" } in
-        { name = named.greeting(), total = ClassDemo.describe(named), other = ClassDemo.describe(point) }
+        let named: Named = LabelledPoint { point = point, label = "origin-ish\n" } in
+        Print.print_utf8(named.greeting().utf8())
+
+struct Print =
+    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

@@ -17,5 +17,8 @@ struct GenericDemo =
         let box = Box<Int32> { value = 42 } in
         let nested: Box<Box<Int32>> = Box { value = box } in
         let number = Identity.apply<Int32>(nested.get().get()) in
-        let text = Identity.apply("hello") in
-        { number = number, text = box.keep<Text>(text) }
+        let text = Identity.apply("hello\n") in
+        if number == 42 then Print.print_utf8(box.keep<Text>(text).utf8()) else ()
+
+struct Print =
+    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

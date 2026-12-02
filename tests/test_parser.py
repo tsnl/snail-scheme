@@ -126,15 +126,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(sequence.right, ast.UnaryExpr).operator, "-")
 
     def test_condition_variants(self) -> None:
-        node = expression(
-            "if x: T = value then x.run() else if true then 1 else 2", ast.IfExpr
-        )
-        condition = expect(node.condition, ast.CastCondition)
-        self.assertEqual(condition.cast_condition.name, "x")
-        self.assertEqual(expect(condition.cast_condition.type, ast.IdType).name, "T")
+        node = expression("if x then x.run() else if true then 1 else 2", ast.IfExpr)
+        self.assertIsInstance(node.condition, ast.LidExpr)
         self.assertIsInstance(
-            expect(node.alternative, ast.IfExpr).condition, ast.ExprCondition
+            expect(node.alternative, ast.IfExpr).condition, ast.BoolExpr
         )
+        with self.assertRaises(ParseError):
+            expression("if x: T = value then 1 else 2", ast.IfExpr)
 
     def test_calls_indices_and_records(self) -> None:
         node = expression(
@@ -383,7 +381,7 @@ class ParserTests(unittest.TestCase):
                 path = root / parent / "example.part.snail"
                 path.parent.mkdir()
                 path.write_text(
-                    "struct Main = def main() = 1 struct Other = def main() = 2"
+                    "struct Main = def main() = () struct Other = def main() = ()"
                 )
                 digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
                 for entry in ("Main", "Other"):
@@ -425,7 +423,7 @@ class ParserTests(unittest.TestCase):
                     source.File(path, path.read_bytes().decode("utf-8"))
                 ).definitions
             ),
-            1,
+            2,
         )
         result = subprocess.run(
             [

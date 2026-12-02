@@ -68,7 +68,7 @@ class BackendTests(unittest.TestCase):
         module = compile_text(
             textwrap.dedent("""\
             struct Main =
-                def main() = Identity.id(1) + Identity.id(2)
+                def main() -> Int32 = Identity.id(1) + Identity.id(2)
                 def unused() = false + 1
             struct Identity =
                 def id<T>(value: T) -> T = value
@@ -98,43 +98,29 @@ class BackendTests(unittest.TestCase):
             ("struct Main = def main() = Int32(true)", "cannot convert Bool to Int32"),
             ("struct Main = def main() = []", "annotate the type of an empty array"),
             (
-                "struct Main = def main() = if true then 1 else false",
+                "struct Main = def main() = let x = if true then 1 else false in ()",
                 "branches have types",
-            ),
-            (
-                "struct Main = def f(n: Int32) = Main.f(n) def main() = Main.f(1)",
-                "needs a return type",
             ),
             (
                 "interface I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
                 "struct S with I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3 "
-                "struct Main = def main() = 0",
+                "struct Main = def main() = ()",
                 "S.g would override I.g",
             ),
             (
                 "interface I = def f(self) -> Int32 struct S with I = x: Int32 "
-                "struct Main = def main() = let i: I = S { x = 1 } in 0",
+                "struct Main = def main() = let i: I = S { x = 1 } in ()",
                 "S does not implement I.f",
             ),
             (
                 "interface I = def f(self) -> Int32 struct S with I = def f(self) = true "
-                "struct Main = def main() = let i: I = S {} in 0",
+                "struct Main = def main() = let i: I = S {} in ()",
                 "S.f must take () -> Int32 to implement I",
             ),
             (
                 "interface I = def f(self) -> Int32 struct S = x: Int32 "
-                "struct Main = def main() = let i: I = S { x = 1 } in 0",
+                "struct Main = def main() = let i: I = S { x = 1 } in ()",
                 "expected I, found S",
-            ),
-            (
-                "interface I = def f(self) -> Int32 struct S with I = def f(self) -> Int32 = 1 "
-                "struct T = x: Int32 "
-                "struct Main = def main() = let i: I = S {} in if t: T = i then 1 else 0",
-                "T is not a struct implementing I",
-            ),
-            (
-                "struct S = x: Int32 struct Main = def main() = if s: S = S { x = 1 } then 1 else 0",
-                "only an interface value can be downcast",
             ),
             (
                 "struct S with Int32 = x: Int32",
@@ -142,12 +128,12 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "struct Box<T> = value: T def make<U>() -> Box<U> = Box<U> { value = 1 } "
-                "struct Main = def main() = Box<Int32>.make()",
+                "struct Main = def main() = let b = Box<Int32>.make() in ()",
                 "cannot infer U",
             ),
             (
                 "struct Box<T> = value: T "
-                "struct Main = def grow<T>(x: T) -> Int32 = Main.grow(Box { value = x }) "
+                "struct Main = def grow<T>(x: T) = Main.grow(Box { value = x }) "
                 "def main() = Main.grow(1)",
                 "more than 512 specializations",
             ),
@@ -160,34 +146,46 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_numeric_control_flow_and_recursion(self) -> None:
         cases = (
-            ("struct Main = def main() = 2 + 3 * 4", "14"),
-            ("struct Main = def main() = let x = 1 in (let x = 2 in x) + x", "3"),
+            ("struct Main = def main() -> Int32 = 2 + 3 * 4", "14"),
             (
-                "struct Main = def main() = let x = 1 in (if false then let x = 2 in x else x) + x",
+                "struct Main = def main() -> Int32 = let x = 1 in (let x = 2 in x) + x",
+                "3",
+            ),
+            (
+                "struct Main = def main() -> Int32 = let x = 1 in (if false then let x = 2 in x else x) + x",
                 "2",
             ),
-            ("struct Main = def main() = if !(1.5 > 2.0) then 1 else 0", "1"),
+            ("struct Main = def main() -> Int32 = if !(1.5 > 2.0) then 1 else 0", "1"),
             (
-                "struct Main = def main() = if false then 7 else if true then 9 else 11",
+                "struct Main = def main() -> Int32 = if false then 7 else if true then 9 else 11",
                 "9",
             ),
-            ("struct Main = def main() = if false && (1 / 0 == 0) then 7 else 9", "9"),
-            ("struct Main = def main() = if true || (1 / 0 == 0) then 7 else 9", "7"),
             (
-                "struct Main = def fib(n: Int32) -> Int32 = if n <= 1 then n else Main.fib(n - 1) + Main.fib(n - 2) def main() = Main.fib(10)",
+                "struct Main = def main() -> Int32 = if false && (1 / 0 == 0) then 7 else 9",
+                "9",
+            ),
+            (
+                "struct Main = def main() -> Int32 = if true || (1 / 0 == 0) then 7 else 9",
+                "7",
+            ),
+            (
+                "struct Main = def fib(n: Int32) -> Int32 = if n <= 1 then n else Main.fib(n - 1) + Main.fib(n - 2) def main() -> Int32 = Main.fib(10)",
                 "55",
             ),
-            ("struct Main = def main() = let x = if true then 4 else 5 in x * 2", "8"),
-            ("struct Main = def main() = Int32(UInt8(300))", "44"),
-            ("struct Main = def main() = Int32(Int8(200))", "-56"),
-            ("struct Main = def main() = Int32(Float64(7) / 2.0)", "3"),
             (
-                "struct Main = def main() = Int32(Int64(1) << Int64(40) >> Int64(38))",
+                "struct Main = def main() -> Int32 = let x = if true then 4 else 5 in x * 2",
+                "8",
+            ),
+            ("struct Main = def main() -> Int32 = Int32(UInt8(300))", "44"),
+            ("struct Main = def main() -> Int32 = Int32(Int8(200))", "-56"),
+            ("struct Main = def main() -> Int32 = Int32(Float64(7) / 2.0)", "3"),
+            (
+                "struct Main = def main() -> Int32 = Int32(Int64(1) << Int64(40) >> Int64(38))",
                 "4",
             ),
             # Tail calls keep a deep loop from exhausting the stack.
             (
-                "struct Main = def loop(n: Int32, acc: Int32) -> Int32 = if n == 0 then acc else Main.loop(n - 1, acc + 1) def main() = Main.loop(1000000, 0)",
+                "struct Main = def loop(n: Int32, acc: Int32) -> Int32 = if n == 0 then acc else Main.loop(n - 1, acc + 1) def main() -> Int32 = Main.loop(1000000, 0)",
                 "1000000",
             ),
         )
@@ -198,21 +196,21 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_records_arrays_and_specializations(self) -> None:
         cases = (
-            ("struct Main = def main() = [4, 8][1]", "8"),
+            ("struct Main = def main() -> Int32 = [4, 8][1]", "8"),
             (
-                "struct Main = def main() = (if true then {b=2, a=1} else {a=3, b=4}).a",
+                "struct Main = def main() -> Int32 = (if true then {b=2, a=1} else {a=3, b=4}).a",
                 "1",
             ),
             (
-                "struct Box<T> = value: T def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = def main() = Box {value=1}.copy(2).get()",
+                "struct Box<T> = value: T def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
                 "2",
             ),
             (
-                "struct Identity = def id<T>(x: T) -> T = x struct Main = def main() = let first = Identity.id(4) in if Identity.id(true) then first else 0",
+                "struct Identity = def id<T>(x: T) -> T = x struct Main = def main() -> Int32 = let first = Identity.id(4) in if Identity.id(true) then first else 0",
                 "4",
             ),
             (
-                "struct Pair = left: Int32 right: Int32 def sum(self) -> Int32 = left + right struct Main = def main() = Pair {right=4, left=3}.sum()",
+                "struct Pair = left: Int32 right: Int32 def sum(self) -> Int32 = left + right struct Main = def main() -> Int32 = Pair {right=4, left=3}.sum()",
                 "7",
             ),
         )
@@ -221,7 +219,7 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(execute(compile_text(text)), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_interfaces_dispatch_and_downcast(self) -> None:
+    def test_interfaces_and_dispatch(self) -> None:
         shapes = textwrap.dedent("""\
             interface Shape =
                 def area(self) -> Int32
@@ -229,28 +227,22 @@ class BackendTests(unittest.TestCase):
             struct Square with Shape =
                 side: Int32
                 def area(self) -> Int32 = side * side
-            ## Same fields as Square: a downcast still tells them apart.
-            struct Other with Shape =
-                side: Int32
-                def area(self) -> Int32 = 0
             struct Rect with Shape =
                 w: Int32
                 h: Int32
                 def area(self) -> Int32 = w * h
             struct Main =
-                def side(shape: Shape) -> Int32 =
-                    if s: Square = shape then s.side else -1
             """)
         cases = (
-            ("def main() = let s: Shape = Rect { w = 2, h = 5 } in s.area()", "10"),
-            ("def main() = Square { side = 3 }.twice()", "18"),
             (
-                "def main() = let a: Array<Shape> = [Square { side = 3 }, Rect { w = 2, h = 5 }] in a[0].twice() + a[1].twice()",
+                "def main() -> Int32 = let s: Shape = Rect { w = 2, h = 5 } in s.area()",
+                "10",
+            ),
+            ("def main() -> Int32 = Square { side = 3 }.twice()", "18"),
+            (
+                "def main() -> Int32 = let a: Array<Shape> = [Square { side = 3 }, Rect { w = 2, h = 5 }] in a[0].twice() + a[1].twice()",
                 "38",
             ),
-            ("def main() = Main.side(Square { side = 3 })", "3"),
-            ("def main() = Main.side(Other { side = 3 })", "-1"),
-            ("def main() = Main.side(Rect { w = 1, h = 1 })", "-1"),
         )
         for main, expected in cases:
             with self.subTest(main=main):
@@ -337,7 +329,7 @@ class BackendTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "hello")
-            path.write_text("struct Main = def main() = 1 / 0")
+            path.write_text("struct Main = def main() = let x = 1 / 0 in ()")
             result = subprocess.run(
                 command, cwd=directory, capture_output=True, text=True
             )
@@ -357,7 +349,14 @@ def execute(module: lir.Module) -> str:
         wat, binary = path / "input.wat", path / "input.wasm"
         wat.write_text(wasm.emit(module))
         subprocess.run(
-            (WASM_AS, str(wat), "-o", str(binary), "--all-features"),
+            (
+                WASM_AS,
+                str(wat),
+                "-o",
+                str(binary),
+                "--all-features",
+                "--disable-custom-descriptors",
+            ),
             check=True,
             capture_output=True,
             text=True,

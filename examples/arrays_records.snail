@@ -10,5 +10,11 @@ struct ArrayMath =
 
 struct CollectionDemo =
     def main() =
-        let values = [10, 20, 30] in
-        ArrayMath.summarize(values)
+        let summary = ArrayMath.summarize([10, 20, 30]) in
+        if summary.first == 10 && summary.total == 60 then
+            Print.print_utf8("first 10, total 60\n".utf8())
+        else
+            Print.print_utf8("wrong\n".utf8())
+
+struct Print =
+    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"
