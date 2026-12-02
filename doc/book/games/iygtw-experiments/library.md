@@ -42,3 +42,5 @@ The single held-out completion was KIT/4 at frame 24 of `093e09f0b9c9e97d79a633a
 On the prespecified held-out KIT walk, the independent planner fell from all three starts at ticks 66, 56 and 44. At frame 12 the two learned policies fell at ticks 22 and 23. The planner’s fixed-camera replay shows a step, lag behind the moving target, and a backward fall. This result leaves accurate tracking of that capture unproven on this rig.
 
 The next experiment is to inspect the pelvis and soles **after** Rapier places the body, and identify starts that require a chair or other support. On one fully grounded standing-to-first-step reference, measure root advance and swing-foot landing at the first contact, then require three-second tracking before scaling again. Keep the current library frozen as the comparison set.
+
+The [single-reference first-step experiment](one.md#can-a-network-take-the-first-step-from-rest) subsequently identified a foot friction error in this version of the sagittal rig. The panel scores above describe the original physics.

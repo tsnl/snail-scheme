@@ -60,3 +60,19 @@ python3 -B "$experiment/compare-panels.py" "$bank/runs/hundred-256" "$bank/runs/
 ```
 
 To inspect first-tick falls, run `reset-audit.py SEED_DIRECTORY PROJECTED_REFERENCES` with the same physics build. For each failing neutral-action start it reports the stored pelvis height, the target height after Rapier grounds the feet, and the simulated height and pitch at the first tick. The larger study uses `$bank/runs/thousand-256/thousand/angle/307` as its seed directory.
+
+## Stand to first step
+
+Use the pinned ACCAD Female1Walking B1 start at frame zero from either thousand-clip projection directory. Both model variants use unassisted 30 Hz position-motor rollouts in Rapier. The default trains all 108 weights. Pass `--model readout` to freeze the hidden projection and fit 27 output weights. Run each seed in its own output directory. The control uses the same reference with zero residual.
+
+```sh
+./snail-scheme build --target node benches/iygtw/closed-loop-walk.scm
+ref="$bank/upright-thousand-references/0a2652c125d9f8ce5a0b6ca6.wpt"
+for model in network readout; do
+  for seed in 307 308; do
+    python3 -B "$experiment/first-step.py" "$ref" "$bank/first-step-v2/$model-$seed" --model "$model" --seed "$seed"
+  done
+done
+```
+
+Each run saves its receipt, four resumable checkpoints, raw per-link poses, and left/right ground impulses in N·s per 30 Hz tick. `first-step.webp` compares the zero-residual and trained policies using the same world camera. `reset-3.webp` compares the trained network at two starting poses. `result.json` scores the training reset and four alternative reset frames. Use a fresh directory to repeat training. All captures, checkpoints and replays stay in the private research dataset.

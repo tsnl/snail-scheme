@@ -12,7 +12,7 @@
  (apps iygtw walking policy-samples)
  (snail shell game biped)
  (apps iygtw walking reference)
- (only (apps iygtw walk) reset-walk! reset-walk-at-speed! fallen?))
+ (only (apps iygtw walk) reset-walk! reset-walk-at-speed! reset-hinged-walk-at-speed! fallen?))
 
 ;; ---- Reference frames ----
 
@@ -855,9 +855,148 @@
                          (actor net)
                          (samples (concatenate (map group (iota groups))))))
 
+;; ---- Single-clip feedback experiment ----
+
+;; World-space sole clearance of a rounded foot on this level floor.
+(define (sole (sites (Array F64)) (link I64)) (→ F64)
+  (let* ((i (* 3 link)) (a (array-ref sites (+ i 2))) (s (sin a)))
+    (- (+ (array-ref sites (+ i 1)) (* 0.047 s))
+       (+ (* 0.104 (abs s)) (+ (* 0.043 (cos a)) 0.012)))))
+
+(define (feedback-readout (weights (Array F64)) (joint I64) (features (Array F64))) (→ F64)
+  (let ((hidden (array-generate 9 (lambda (i)
+                                    (+ (array-ref features i)
+                                       (squash (dot weights (+ 27 (* 9 i)) features)))))))
+    (dot weights (* 9 joint) hidden)))
+
+;; The two legs share nine residual hidden units and a readout per joint type.
+;; A constant input supplies the biases. Only the 30 Hz actor drives the motors.
+(define (feedback-action (weights (Array F64)) (w Walk) (first I64) (k I64)) (→ (Array F64))
+  (let* ((pose (● (frame-at w k) pose)) (goal (● (frame-at w (+ k 1)) pose))
+         (at (● (frame-at w k) sites)) (ahead (● (frame-at w (+ k 3)) sites))
+         (x (travel w first (- k first))) (error (squash (* 4.0 (- (link-x 0) x))))
+         (pitch (squash (* 3.0 (- (link-pitch 0) (array-ref pose 6)))))
+         (spin
+          (squash (* 0.35 (- (pitch-rate) (* 30.0 (- (array-ref goal 6) (array-ref pose 6)))))))
+         (speed (squash (- (joint-vx 0) (speed-at w k)))))
+    (array-generate 6 (lambda (j)
+                        (let* ((foot (if (< j 3) 3 6))
+                               (swing (limit (* 50.0 (sole ahead foot)) 0.0 1.0))
+                               (rate (squash (* 3.0 (- (array-ref goal j) (array-ref pose j)))))
+                               (offset
+                                (squash (* 6.0 (- (link-x foot) (+ x (array-ref at (* 3 foot)))))))
+                               (features (list->array (list 1.0
+                                                            pitch
+                                                            spin
+                                                            error
+                                                            speed
+                                                            rate
+                                                            swing
+                                                            offset
+                                                            (* swing error)))))
+                          (bounded-motor j
+                                         (+ (array-ref goal j)
+                                            (feedback-readout weights (modulo j 3) features))))))))
+
+(define (squared (x F64)) (→ F64) (* x x))
+(define (sole-loss (goal (Array F64)) (body (Array F64)) (foot I64)) (→ F64)
+  (+ (* 2.0 (squared (- (sole body foot) (sole goal foot))))
+     (* 0.04 (squared (- (array-ref body (+ (* 3 foot) 2)) (array-ref goal (+ (* 3 foot) 2)))))))
+
+(define (feedback-reward (goal (Array F64)) (body (Array F64)) (offset F64)) (→ F64)
+  (let* ((peak (● (measure goal body offset) second))
+         (trunk (squared (- (array-ref body 2) (array-ref goal 2))))
+         (loss
+          (+ (+ (squared peak) (* 0.3 trunk)) (+ (sole-loss goal body 3) (sole-loss goal body 6)))))
+    (/ 1.0 (+ 1.0 (* 60.0 loss)))))
+
+(define (first-step-rollout (out Output-Port) (trace Bool) (weights (Array F64))
+                            (w Walk) (first I64) (ticks I64)) (→ F64)
+                            (unless (and (= (array-length weights) 108) (>= first 0) (> ticks 0)
+                                         (< (+ first ticks) (● w clip frames)))
+                              (panic "invalid feedback rollout"))
+                            (let ((floor (make-array 49 0.0)))
+                              (reset-hinged-walk-at-speed! floor
+                                                           (● w clip)
+                                                           (/ (i64->f64 first)
+                                                              (i64->f64 (● w clip frames)))
+                                                           (speed-at w first))
+                              (let loop ((i 0) (value 0.0))
+                                (drive-biped! (feedback-action weights w first (+ first i)))
+                                (let* ((tick (+ i 1)) (goal (● (frame-at w (+ first tick)) sites))
+                                       (body (sites))
+                                       (offset (travel w first tick))
+                                       (fell (fallen? floor))
+                                       (score (+ value (feedback-reward goal body offset))))
+                                  (when trace
+                                    (write-frame out tick fell goal body offset)
+                                    (write-line out
+                                                (string-join (list "contact"
+                                                                   (show tick)
+                                                                   (f64->string (ground-impulse 3))
+                                                                   (f64->string (ground-impulse 6)))
+                                                             "\t")))
+                                  (if (or fell (= tick ticks)) (begin (end-biped!) score)
+                                      (loop tick score))))))
+
+(define (feedback-weights (fs Fs) (path String)) (→ (Array F64))
+  (cond ((string=? path "zero") (make-array 108 0.0))
+        ((string=? path "fresh")
+         (array-generate 108 (lambda (j) (if (and (< j 27) (= (modulo j 9) 5)) 0.45 0.0))))
+        (else (deserialize (read-bytes fs path)))))
+
+(define (mutation (w (Array F64)) (active I64) (seed I64) (scale F64)) (→ (Array F64))
+  (array-generate (array-length w) (lambda (j)
+                                     (let* ((s (+ seed (* 2 j)))
+                                            (z (* (sqrt (* -2.0 (log (uniform-open s))))
+                                                  (cos (* (* 2.0 pi) (uniform-open (+ s 1)))))))
+                                       (if (< j active)
+                                           (+ (array-ref w j) (* scale z))
+                                           (array-ref w j))))))
+
+;; Select each generation on complete unassisted rollouts from the same reset.
+(define (fit-first-step (fs Fs) (out Output-Port) (w Walk) (weights (Array F64)) (ticks I64)
+                        (seed I64) (first I64) (count I64) (active I64) (dest String)) (→ Unit)
+                        (define (score (candidate (Array F64))) (→ F64)
+                          (first-step-rollout out #f candidate w 0 ticks))
+                        (unless (and (>= first 0) (> count 0)) (panic "invalid generation range"))
+                        (let generation ((g first) (base weights) (value (score weights)))
+                          (if (= g (+ first count)) (write-bytes fs dest (serialize base))
+                              (let candidates ((i 0) (best base) (v value))
+                                (if (= i 18)
+                                    (begin
+                                      (write-line out
+                                                  (string-join (list (show (+ g 1)) (f64->string v))
+                                                               "\t"))
+                                      (generation (+ g 1) best v))
+                                    (let* ((s (+ seed (+ (* g 104729) (* i 373))))
+                                           (step (* 0.16
+                                                    (case (modulo g 3)
+                                                      ((0) 1.0)
+                                                      ((1) 0.4)
+                                                      (else 0.12))))
+                                           (candidate (mutation base active s step))
+                                           (v2 (score candidate)))
+                                      (if (> v2 v) (candidates (+ i 1) candidate v2)
+                                          (candidates (+ i 1) best v))))))))
+
 (define (run (args (List String)) (fs Fs) (out Output-Port) (h I64)) (→ Unit)
   (unless (> h 2) (panic "motor preview needs at least three ticks"))
   (match args
+    ((Cons "first-step-trace" (Cons ref (Cons model (Cons first (Cons ticks (Nil))))))
+     (write-line out "tick\tfallen\tlink\tgoal_x\tgoal_y\tgoal_pitch\tx\ty\tpitch")
+     (first-step-rollout out #t (feedback-weights fs model) (finite-walk (read-bytes fs ref))
+                         (integer first) (integer ticks))
+     (unit))
+    ((Cons "first-step-fit"
+           (Cons ref
+                 (Cons model
+                       (Cons ticks
+                             (Cons seed (Cons first (Cons count (Cons mode (Cons dest (Nil))))))))))
+     (fit-first-step fs out (finite-walk (read-bytes fs ref)) (feedback-weights fs model)
+                     (integer ticks) (integer seed) (integer first) (integer count)
+                     (cond ((string=? mode "network") 108) ((string=? mode "readout") 27)
+                           (else (panic "expected network or readout"))) dest))
     ((Cons "single-init" (Cons seed (Cons dest (Nil))))
      (write-bytes fs dest (serialize (empty-flow 66 96 (integer seed)))))
     ((Cons "single-trace" (Cons mode (Cons model (Cons ref (Cons first (Cons ticks (Nil)))))))
