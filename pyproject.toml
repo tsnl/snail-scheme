@@ -22,3 +22,43 @@ members = ["tree-sitter-snail", "."]
 
 [tool.uv.sources]
 tree-sitter-snail = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9", "F", # Syntax errors and undefined/unused names.
+    "I",                    # Import sorting.
+    "UP",                   # Modern Python syntax, including PEP 695 generics.
+    "ANN",                  # Require annotations and reject Any annotations.
+    "B", "SIM", "C4",       # Bug prevention and simpler idioms.
+    "RUF",                  # Ruff's additional checks.
+    "TID251",               # Enforce the banned imports below.
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations" = { msg = "Use Python 3.14's native deferred annotations." }
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true
+
+[tool.basedpyright]
+include = ["src", "tests"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+reportAny = "error"
+reportExplicitAny = "error"
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
