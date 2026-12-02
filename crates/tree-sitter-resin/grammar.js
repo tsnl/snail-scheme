@@ -245,6 +245,7 @@ module.exports = grammar({
       $.binary_expression,
       $.unary_expression,
       $.reference_expression,
+      $.dereference_expression,
       $._postfix,
     ),
 
@@ -355,6 +356,11 @@ module.exports = grammar({
     // field.
     reference_expression: $ => prec(PREC.negate, seq(
       '&', field('place', $._postfix),
+    )),
+
+    // `*r` is what the reference `r` points at.
+    dereference_expression: $ => prec(PREC.negate, seq(
+      '*', field('reference', $._postfix),
     )),
 
     _postfix: $ => choice(

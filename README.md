@@ -72,9 +72,10 @@ out. Proposed: the rest.*
 - **A `Span(T)` is the one way to read a run of values** *(decided; the
   details proposed)*. It views all of a `Vec`, part of one, or an `Array`
   wherever it lies, and a function that only reads takes one whatever the
-  run lies in. `whole(xs)` is the span of everything in a `Vec` or an
-  `Array`, `span(s, start, length, stride)` narrows one, `at(s, i)` reads
-  an element and `length(s)` counts them. The stride counts elements, so
+  run lies in. `whole(&xs)` is the span of everything in a `Vec` or an
+  `Array`, `span(s, start, length, stride)` narrows one, `at(s, i)` is a
+  `Ref` to an element and `length(s)` counts them. The stride counts
+  elements, so
   every other element is a span. A `Vec` is still what is handed over to
   be extended. It may move then, so it cannot be extended while a span
   into it exists.
@@ -106,9 +107,10 @@ program, so a `Ref` is never stale; one is made by `&x`, and is
 `Copy`, though a copy of one adds to a count where other copies move
 bits; `x:clone()` is the explicit copy of what is not `Copy`; a
 reference to a `Box(U)` is a `Ref(U)`; a `Ref` cannot be compared,
-ordered, hashed or printed; only built-in operations read through an
-owner; a `Box` and a `Ref` may both be sent to another thread. Proposed:
-the rest.*
+ordered, hashed or printed, and may point at a part of an object; only
+`&` and a path read a place where it lies, and every function takes what
+it is handed; a `Box` and a `Ref` may both be sent to another thread.
+Proposed: the rest.*
 
 **Owning.**
 
@@ -131,7 +133,7 @@ the rest.*
   by a `continue` that is dropped, by `?` returning early, or by the
   program stopping. These are the only frees that nobody wrote.
 - **A value nobody holds is refused.** An owner that is only read where
-  it stands, as in `length(make())`, or thrown away, as in
+  it stands, as in `make().size`, or thrown away, as in
   `(set(xs, 0, 1); 0)`, would be lost. `let` names it, and then it is
   handed on or dropped. So no result is discarded without saying so.
 - **An update is always a store.** `{ v with x = e }` and `set(xs, i, v)`
@@ -164,14 +166,16 @@ the rest.*
 
 **Reading without owning.**
 
-- **Through its owner.** `b.x`, `at(xs, i)` and `length(xs)` read a value
-  where it lies without taking it, and a path such as
-  `at(xs, i).position.x` reads through several. The compiler lends the
-  place to that one operation; no type names the loan and nothing can
-  keep it. A `Copy` part comes out as a copy. A part that is not `Copy`
-  can be read further by a longer path, and is taken only by taking the
-  whole apart. Only these built-in operations read this way: a function a
-  program defines takes a `Ref`.
+- **By a path.** `b.x` reads a field where it lies without taking `b`,
+  and a longer path reads through several: `b.position.x`. A `Copy` part
+  comes out as a copy. A part that is not `Copy` can be read further by
+  a longer path or referred to by `&`, and is taken only by taking the
+  whole apart.
+- **A path and `&` are the only forms that do not take what they are
+  given** *(decided)*. Every function takes its arguments. So one that
+  only reads is handed a `Ref`, and that is written: `length(&xs)`,
+  `at(&xs, i)`, `whole(&xs)`. No function is special for reading in
+  place, in the library or out of it.
 - **Through a `Ref`.** `&b` is a reference to what the box `b` holds,
   `&at(xs, i)` to an element of the `Vec` `xs`, `&x` to a local, and
   `&b.position` to a part of any of them. `&` is an operator and no
@@ -179,8 +183,16 @@ the rest.*
   of what it makes. What follows it is a place: a name, a field or an
   element of a place, or what a `Box` there holds. A value with no name
   is not a place, so `&f(x)` is refused and `let` names it first.
-  `whole` takes a place too, or a `Ref` to one: `whole(state_ref())`. A
-  `Ref` may be stored, returned and captured.
+  A `Ref` may be stored, returned and captured.
+- **A `Ref` may point at a part** *(decided)*: a field, an element, a
+  part of a part. That is why it is two words. The count is the whole
+  object's, so a `Ref` to one element keeps its whole `Vec` from being
+  consumed, and a `Ref` to one field its whole struct. What there is not
+  is a bare pointer into an object: nothing points at a part without
+  carrying the count beside it.
+- **`*r` is what a `Ref` points at** *(proposed)*. As a value it is a
+  copy, so what is pointed at has to be `Copy`: `*at(&counts, bin)`. A
+  path through a `Ref` needs no `*`: `r.position.x`.
 - **A function that only reads takes a `Ref`**, or a `Span` for a run.
   `sum(&xs)` leaves `xs` with its owner.
 - **A reference to a `Box(U)` is a `Ref(U)`.** It points at what the box
@@ -219,7 +231,7 @@ referred to stops the program. Proposed: the rest.)*
   `Ref` the same `match` binds adds one.
 - **A `Ref` is let go after its last use.** It is `Copy`, so nothing is
   written for it. So
-  `let s = whole(xs) in let n = length(s) in append(xs, more)` runs: `s`
+  `let s = whole(&xs) in let n = length(s) in append(xs, more)` runs: `s`
   is gone before `append` looks.
 - **A local that is `Copy` and referred to** has nothing to drop
   *(proposed)*. It ends with its frame, and must not be referred to
@@ -404,13 +416,13 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun drop(value: A, held: Vec(u8)) IO -> A =
-            write_all(out, whole(held));
+            write_all(out, whole(&held));
             drop(held);
             value
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
-            if length(all) < limit then continue((), all)
-            else (write_all(out, whole(all)); drop(all); continue((), empty()))
+            if length(&all) < limit then continue((), all)
+            else (write_all(out, whole(&all)); drop(all); continue((), empty()))
 ```
 
 - **Nothing is assigned.** A clause takes the state as a value and hands
@@ -675,7 +687,8 @@ The parts most worth a second look:
    nobody holds is refused; an update never lets go of an owner; a local
    that is `Copy` and referred to ends with its frame, with nothing
    written; a release that performs an effect is not designed.
-3. **`Ref(Box(U))` is the type `Ref(U)`**; a `Ref` is made only of a
+3. **`*r`**, which reads what a `Ref` points at;
+   **`Ref(Box(U))` is the type `Ref(U)`**; a `Ref` is made only of a
    place or another `Ref`; and the two plain mistakes are refused when
    compiling: an owner dropped under a `Ref` still to be used, and a
    result built from a `Ref` to a local (section 2).

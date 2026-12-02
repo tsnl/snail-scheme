@@ -724,6 +724,7 @@ impl Lowering<'_> {
             },
             "method_call_expression" => self.method_call(node),
             "reference_expression" => ExprKind::Reference(self.boxed(node, "place")),
+            "dereference_expression" => ExprKind::Dereference(self.boxed(node, "reference")),
             "field_expression" => ExprKind::Field {
                 value: self.boxed(node, "value"),
                 field: self.name_field(node, "field"),
@@ -1400,6 +1401,11 @@ mod tests {
         assert_eq!(feedback, "");
         let expected = "(+ (call sum (& (field b items))) (call f (& (call at xs 0))))";
         assert!(tree.contains(expected), "{tree}");
+        let (tree, _) = parsed("def y: u32 = *at(&counts, bin) * 2");
+        assert!(
+            tree.contains("(* (deref (call at (& counts) bin)) 2)"),
+            "{tree}"
+        );
     }
 
     #[test]

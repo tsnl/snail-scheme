@@ -257,20 +257,25 @@ trait's member.
 
 ## 6. Places
 
-`&b.position`, `at(xs, i).position.x`, `length(xs)`, `whole(xs)` and
-`x:clone()` do not take what they are given. The README has it that only
-built-in operations read through an owner. So the elaborator knows them,
-and has one extra judgment for the expression they are applied to:
+A function takes what it is handed. Four forms do not take their
+operand, and the elaborator has one extra judgment for it:
 
 ```
 place(expression) -> (place term, type)
 ```
 
-A place is a local, a field of a place, an element of a place, or what a
-place that is a `Box` holds. `&e` and `whole(e)` accept a place, or
-any expression that is a `Ref`, whose object is elsewhere. A path that
-ends in a `Copy` part is a read that copies. Anything else in a value
-position takes the value.
+- **`&e`** makes a `Ref` to the place `e`.
+- **A path**, `e.x`, reads a field of the place `e`. If `e` is a `Ref`,
+  it reads through it.
+- **`*e`** is the place the `Ref` `e` points at.
+- **`e:clone()`** reads the place `e` to make a second one.
+
+A place is a local, a field of a place, what a place that is a `Box`
+holds, or `*e`. A path or a `*` that ends in a `Copy` part is a read
+that copies; one that ends in an owner is allowed only under `&`, a
+longer path or `clone`. Anything else in a value position takes the
+value. `at`, `length` and `whole` are ordinary functions over a `Ref`
+and need nothing here.
 
 `&e` is the one form that makes a reference, and `Ref` is only a type.
 In a lambda, a name used only under `&` is captured as a `Ref` and any
@@ -561,11 +566,9 @@ function.
 8. **`for` only on definitions and `impl`s.** A generic function used as
    a value is one copy of it, chosen there. `unit` let the `∀` travel
    with the value.
-9. **How the library's built-in readers are declared** (section 6):
-   `clone` is in the prelude, but `at`, `length`, `whole`, `span` and
-   `set` are imported from `resin.core.vec` in the examples, and the
-   compiler has to know them. Proposed: they are builtins which that
-   module exports.
+9. **`x:clone()` is the one function-shaped form left that does not
+   take its operand** (section 6). `clone(&x)` would make it an ordinary
+   function over a `Ref`, as `at`, `length` and `whole` now are.
 10. **Indices and levels**, where `unit` gave every binder a number of
     its own.
 

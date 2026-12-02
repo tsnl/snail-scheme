@@ -105,12 +105,12 @@ impl Vec3(u8): Show(u8) =
         method: (method_name)))))
 
 ================================================================================
-A reference to a place
+A reference to a place, and what a reference points at
 ================================================================================
 
-def x: i64 = sum(&xs) + f(&b.position, &at(xs, 0).cells) + -g(&y)
+def x: i64 = sum(&xs) + f(&b.position, &at(&xs, 0).cells) + -g(&y)
 
-def h() -> Fn(i64) -> i64 = |i| at(&table, i)
+def h() -> Fn(i64) -> i64 = |i| *at(&table, i) * 2 + *r.count
 
 --------------------------------------------------------------------------------
 
@@ -134,7 +134,8 @@ def h() -> Fn(i64) -> i64 = |i| at(&table, i)
             place: (field_expression
               value: (call_expression
                 function: (identifier)
-                argument: (identifier)
+                argument: (reference_expression
+                  place: (identifier))
                 argument: (integer))
               field: (identifier)))))
       right: (unary_expression
@@ -152,11 +153,19 @@ def h() -> Fn(i64) -> i64 = |i| at(&table, i)
     body: (lambda
       (lambda_parameter
         name: (identifier))
-      body: (call_expression
-        function: (identifier)
-        argument: (reference_expression
-          place: (identifier))
-        argument: (identifier)))))
+      body: (binary_expression
+        left: (binary_expression
+          left: (dereference_expression
+            reference: (call_expression
+              function: (identifier)
+              argument: (reference_expression
+                place: (identifier))
+              argument: (identifier)))
+          right: (integer))
+        right: (dereference_expression
+          reference: (field_expression
+            value: (identifier)
+            field: (identifier)))))))
 
 ================================================================================
 Postfix chains
