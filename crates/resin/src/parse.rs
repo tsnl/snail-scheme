@@ -741,6 +741,7 @@ impl Lowering<'_> {
                 function: self.boxed(node, "function"),
                 arguments: self.exprs(field_children(node, "argument")),
             },
+            "method_call_expression" => self.method_call(node),
             "reference_expression" => ExprKind::Reference(self.boxed(node, "place")),
             "dereference_expression" => ExprKind::Dereference(self.boxed(node, "reference")),
             "field_expression" => ExprKind::Field {
@@ -875,6 +876,32 @@ impl Lowering<'_> {
         ExprKind::Sequence(items)
     }
 
+    /// `xs:append(more)` is `append(xs, more)`, and is built as that call:
+    /// no later pass knows which was written.
+    fn method_call(&mut self, node: Node<'_>) -> ExprKind {
+        let receiver = self.field_expr(node, "receiver");
+        let function = match node.child_by_field_name("method") {
+            Some(method) => self.method_name(method),
+            None => self.absent(node, "a name"),
+        };
+        let mut arguments = vec![receiver];
+        arguments.extend(self.exprs(field_children(node, "argument")));
+        ExprKind::Call {
+            function: Box::new(function),
+            arguments,
+        }
+    }
+
+    /// A `method_name` token is the colon and the name: `:append`.
+    fn method_name(&mut self, node: Node<'_>) -> Expr {
+        let token = self.span(node);
+        let name = self.text(node).trim_start_matches(':');
+        Expr {
+            span: Span::new(self.source, token.start + 1, token.end),
+            kind: ExprKind::Name(Symbol::intern(name)),
+        }
+    }
+
     /// The grammar reads an `if` with no `else`, so that the text after it
     /// is read too. It is refused here, at its keyword.
     fn if_expression(&mut self, node: Node<'_>) -> ExprKind {
@@ -1003,6 +1030,29 @@ impl Lowering<'_> {
         }
     }
 
+    /// `item: T`, or `T` alone. A colon that touches the name after it is
+    /// a call, so `Fn(item:Vec(u8))` would be a parameter with no name,
+    /// of type `Vec(item, u8)`. Nobody means that, and it is refused.
+    fn function_type_parameter(&mut self, node: Node<'_>) -> FunctionTypeParameter {
+        let name = node.child_by_field_name("name");
+        let type_ = node.child_by_field_name("type");
+        let call_of_a_name = type_.filter(|type_| {
+            let receiver = type_.child_by_field_name("receiver");
+            type_.kind() == "method_call_expression"
+                && receiver.is_some_and(|receiver| receiver.kind() == "identifier")
+        });
+        if let (None, Some(call)) = (name, call_of_a_name) {
+            let message = "this colon touches the name after it, so it is a call: \
+                           write a space after the colon to name the parameter";
+            self.error(self.span(call), message);
+        }
+        FunctionTypeParameter {
+            span: self.span(node),
+            name: name.map(|name| self.name(name)),
+            type_: self.field_expr(node, "type"),
+        }
+    }
+
     fn function_type(&mut self, node: Node<'_>) -> ExprKind {
         let kind = match node.child_by_field_name("kind").map(|token| token.kind()) {
             Some("FnOnce") => FunctionKind::FnOnce,
@@ -1011,13 +1061,7 @@ impl Lowering<'_> {
         let parameters: Vec<FunctionTypeParameter> =
             children_of_kind(node, "function_type_parameter")
                 .into_iter()
-                .map(|parameter| FunctionTypeParameter {
-                    span: self.span(parameter),
-                    name: parameter
-                        .child_by_field_name("name")
-                        .map(|name| self.name(name)),
-                    type_: self.field_expr(parameter, "type"),
-                })
+                .map(|parameter| self.function_type_parameter(parameter))
                 .collect();
         let names = parameters.iter().filter_map(|parameter| parameter.name);
         self.check_unique(names, "parameter");
@@ -1397,14 +1441,20 @@ mod tests {
     }
 
     #[test]
-    fn a_call_after_a_dot_is_a_call_of_a_field_for_the_checker_to_read() {
-        let (tree, feedback) = parsed("def x: u64 = xs.append(more).length()");
+    fn a_call_written_with_a_colon_is_a_call_with_the_receiver_first() {
+        let (tree, feedback) = parsed("def x: u64 = xs:append(more):length()");
         assert_eq!(feedback, "");
-        let expected = "(call (field (call (field xs append) more) length))";
-        assert!(tree.contains(expected), "{tree}");
-        let (tree, _) = parsed("def y: u64 = r.*.clone().size");
+        let expected = "(module (def x (type u64) (call length (call append xs more))))\n";
+        assert_eq!(tree, expected);
+        let (tree, feedback) = parsed("def y: u64 = &b.items:at(0).*");
+        assert_eq!(feedback, "");
         assert!(
-            tree.contains("(field (call (field (deref r) clone)) size)"),
+            tree.contains("(deref (call at (& (field b items)) 0))"),
+            "{tree}"
+        );
+        let (tree, _) = parsed("def z: u64 = &r.*:clone():size()");
+        assert!(
+            tree.contains("(call size (call clone (& (deref r))))"),
             "{tree}"
         );
     }

@@ -30,7 +30,9 @@ const PREC = {
   add: 5,
   multiply: 6,
   negate: 7,
-  postfix: 8,
+  method: 8,
+  reference: 9,
+  postfix: 10,
 };
 
 /** `rule, rule, rule` with an optional comma after the last. */
@@ -362,25 +364,34 @@ module.exports = grammar({
     // `&x` is a reference to the place `x`: a name, a field or an element
     // of one. It is no function: it does not take what it is given. It
     // binds looser than a field or a call, so `&b.position` refers to the
-    // field: `&b.position.x` is a reference to `x`.
-    reference_expression: $ => prec(PREC.negate, seq(
+    // field, and tighter than `:`, so `&xs:length()` is `length(&xs)`.
+    reference_expression: $ => prec(PREC.reference, seq(
       '&', field('place', $._postfix),
     )),
 
     _postfix: $ => choice(
       $.call_expression,
       $.dereference_expression,
+      $.method_call_expression,
       $.field_expression,
       $.try_expression,
       $.construct_expression,
       $._primary,
     ),
 
-    // `f(x)`, and `xs.append(more)`, which the compiler reads as
-    // `append(xs, more)` when `append` is a function and no member of `xs`.
-    // The grammar does not tell them apart: both are a call.
     call_expression: $ => prec(PREC.postfix, seq(
       field('function', $._postfix),
+      '(', commas(field('argument', $._expression)), ')',
+    )),
+
+    // `xs:append(more)` is `append(xs, more)`: another way to write a call,
+    // with what stands before the colon as the first argument. The colon
+    // touches the name, which is how it is told from the colon of `x: T`.
+    // So where an expression is followed by a colon that means "has type"
+    // or "implements", a space follows that colon: `impl A: Show`.
+    method_call_expression: $ => prec(PREC.method, seq(
+      field('receiver', choice($._postfix, $.reference_expression)),
+      field('method', $.method_name),
       '(', commas(field('argument', $._expression)), ')',
     )),
 
@@ -483,6 +494,9 @@ module.exports = grammar({
     // ---- Tokens ----
 
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+
+    // `:append`, one token.
+    method_name: _ => token(seq(':', /[A-Za-z_][A-Za-z0-9_]*/)),
 
     integer: _ => token(choice(
       /[0-9][0-9_]*/,

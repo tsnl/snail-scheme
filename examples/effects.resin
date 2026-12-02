@@ -28,8 +28,8 @@ def parsed(text: Str) -> Result(i64, String) =
 # first use adds to a count. The message is a literal, which is a Str
 # too. Making a String of it allocates, and that is written.
 def parse(text: Str) Exn -> i64 =
-    if text.byte_length() == 0 then raise(to_string("nothing to parse"))
-    else text.to_i64()
+    if text:byte_length() == 0 then raise(to_string("nothing to parse"))
+    else text:to_i64()
 
 # ---- State ----
 
@@ -67,13 +67,17 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun drop(value: A, held: Vec(u8)) IO -> A =
-            write_all(out, held.whole());
+            write_all(out, &held:whole());
             drop(held);
             value
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
-            if all.length() < limit then continue((), all)
-            else (write_all(out, all.whole()); drop(all); continue((), empty()))
+            if &all:length() < limit then continue((), all)
+            else (
+                write_all(out, &all:whole());
+                drop(all);
+                continue((), empty())
+            )
 
 # ---- A generator ----
 

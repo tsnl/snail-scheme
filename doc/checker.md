@@ -257,7 +257,7 @@ trait's member.
 
 ## 6. Places
 
-A function takes what it is handed. Four forms do not take their
+A function takes what it is handed. Three forms do not take their
 operand, and the elaborator has one extra judgment for it:
 
 ```
@@ -268,9 +268,6 @@ place(expression) -> (place term, type)
 - **A path**, `e.x`, reads a field of the place `e`. If `e` is a `Ref`,
   it reads through it.
 - **`e.*`** is the place the `Ref` `e` points at.
-- **`e.f(args)`**, when `f` is a function in scope whose first parameter
-  is a `Ref` and `e` is not one, refers to the place `e`: it elaborates
-  to `f(&e, args)`. Any other first parameter takes `e` as a value.
 
 A place is a local, a field of a place, what a place that is a `Box`
 holds, or `e.*`. A path or a `.*` that ends in a `Copy` part is a read
@@ -392,11 +389,6 @@ impl List(T): Describe = ...             # a function from T's instance
   member of it: an enum's case, an effect's operation (`Exn.raise`), or
   a member of the one trait in scope that `a` implements and that has a
   `b`. The elaborator infers `a` first, and its type says which.
-- **`a.f(args)`** is read in this order. If `a` is a type or an effect
-  with a member `f`, it is that member's call. Otherwise, if `f` is a
-  function in scope, it is `f(a, args)`, with `a` referred to when `f`
-  asks for a `Ref` (section 6). Otherwise it is an error, which says
-  that a field holding a function is called as `(a.f)(args)`.
 - **`Fn` and `FnOnce`** are built-in traits with the signature as their
   arguments. Each lambda written is a type of its own, `LambdaType`,
   applied to the static variables in scope where it stands, and the
@@ -576,10 +568,9 @@ function.
 8. **`for` only on definitions and `impl`s.** A generic function used as
    a value is one copy of it, chosen there. `unit` let the `∀` travel
    with the value.
-9. **The order in which `a.f(args)` is read** (section 9): a member of
-   a type first, then a function in scope, and a field only in
-   parentheses. A function and a field of one name: the function wins
-   after a `(`.
+9. **`a:f(args)` never reaches the elaborator**: the parser has made it
+   `f(a, args)`. So nothing here refers to a receiver unasked, and
+   `a.f(args)` is always the call of a member or of a field.
 10. **Indices and levels**, where `unit` gave every binder a number of
     its own.
 

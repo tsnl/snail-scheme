@@ -7,16 +7,17 @@ import {
 # `counts` is handed down the loop, so every `set` is a store: a Vec has
 # one owner, and here it is always this call. `samples` is a view of
 # somebody else's bytes. `at` gives a Ref to an element and `.*` reads it.
-# `counts.at(bin)` is `at(&counts, bin)`: `at` asks for a Ref, so the Vec
-# before the dot is referred to and not taken. `counts.set(bin, ...)` is
-# `set(counts, bin, ...)`: `set` asks for the Vec, so it is handed over.
+# `&counts:at(bin)` is `at(&counts, bin)`: a call written with a colon
+# has what stands before it as its first argument. `at` only reads, so it
+# is handed a Ref, and that is written. `counts:set(bin, ...)` hands the
+# Vec over.
 def histogram(samples: Span(u8)) -> Vec(u32) =
     fun count(i: u64, counts: Vec(u32)) -> Vec(u32) =
-        if i == samples.length() then counts
+        if i == samples:length() then counts
         else
-            let bin = to_u64(samples.at(i).*) in
-            let seen = counts.at(bin).* in
-            count(i + 1, counts.set(bin, seen + 1))
+            let bin = to_u64(samples:at(i).*) in
+            let seen = &counts:at(bin).* in
+            count(i + 1, counts:set(bin, seen + 1))
     in
     count(0, vec_fill(256, 0))
 
@@ -25,16 +26,16 @@ def histogram(samples: Span(u8)) -> Vec(u32) =
 # program stops if it is.
 for (T: Type)
 def every_other(items: Span(T)) -> Span(T) =
-    let half = (items.length() + 1) / 2 in
-    items.span(0, half, 2)
+    let half = (items:length() + 1) / 2 in
+    items:span(0, half, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =
     fun go(i: u64, running: f64, sums: Vec(f64)) -> Vec(f64) =
-        if i == sums.length() then sums
+        if i == &sums:length() then sums
         else
-            let next = running + sums.at(i).* in
-            go(i + 1, next, sums.set(i, next))
+            let next = running + &sums:at(i).* in
+            go(i + 1, next, sums:set(i, next))
     in
     go(0, 0.0, values)
 
@@ -53,13 +54,13 @@ def identity() -> Mat4 =
 # it can be referred to.
 def total(values: Span(f32)) -> f32 =
     fun go(i: u64, sum: f32) -> f32 =
-        if i == values.length() then sum else go(i + 1, sum + values.at(i).*)
+        if i == values:length() then sum else go(i + 1, sum + values:at(i).*)
     in
     go(0, 0.0)
 
 # `samples` is this function's to let go, and it says where. `matrix` is
 # Copy: it ends with the frame.
 def totals(samples: Vec(f32), matrix: Mat4) -> (f32, f32) =
-    let sums = (total(samples.whole()), total(matrix.cells.whole())) in
+    let sums = (total(&samples:whole()), total(&matrix.cells:whole())) in
     drop(samples);
     sums

@@ -1,0 +1,5 @@
+# A colon that touches the name after it is a call. In a function type
+# that would read a named parameter as an unnamed one, so it is refused.
+def f(g: Fn(item:Vec(u8)) -> u64) -> u64 = 0
+
+def h(g: Fn(item: Vec(u8)) -> u64) -> u64 = 0

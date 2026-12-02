@@ -177,11 +177,6 @@ Proposed: the rest.*
   only reads is handed a `Ref`, and that is written: `length(&xs)`,
   `at(&xs, i)`, `whole(&xs)`. No function is special for reading in
   place, in the library or out of it.
-- **But for what stands before a dot** *(decided)*. `xs.length()` is
-  `length(&xs)`: a call written with a dot refers to its first argument
-  when the function asks for a `Ref`, as a method call does in most
-  languages. It is the one `&` that is not written, and an argument's
-  always is (section 6).
 - **Through a `Ref`.** `&b` is a reference to what the box `b` holds,
   `&at(xs, i)` to an element of the `Vec` `xs`, `&x` to a local, and
   `&b.position` to a part of any of them. `&` is an operator and no
@@ -197,12 +192,12 @@ Proposed: the rest.*
   is a bare pointer into an object: nothing points at a part without
   carrying the count beside it.
 - **`r.*` is what a `Ref` points at** *(decided)*. As a value it is a
-  copy, so what is pointed at has to be `Copy`: `counts.at(bin).*`. A
+  copy, so what is pointed at has to be `Copy`: `&counts:at(bin).*`. A
   path through a `Ref` needs no `.*`: `r.position.x`.
 - **Nothing is taken through a `Ref`** *(decided)*. `r.*` where what is
   pointed at is an owner does not compile, whatever the count is: its
   owner still holds it, and other `Ref`s may be looking. A second one is
-  made by `r.clone()`. The first is had by being handed its owner.
+  made by `r:clone()`. The first is had by being handed its owner.
 - **A function that only reads takes a `Ref`**, or a `Span` for a run.
   `sum(&xs)` leaves `xs` with its owner.
 - **A reference to a `Box(U)` is a `Ref(U)`.** It points at what the box
@@ -426,13 +421,17 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun drop(value: A, held: Vec(u8)) IO -> A =
-            write_all(out, held.whole());
+            write_all(out, &held:whole());
             drop(held);
             value
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
-            if all.length() < limit then continue((), all)
-            else (write_all(out, all.whole()); drop(all); continue((), empty()))
+            if &all:length() < limit then continue((), all)
+            else (
+                write_all(out, &all:whole());
+                drop(all);
+                continue((), empty())
+            )
 ```
 
 - **Nothing is assigned.** A clause takes the state as a value and hands
@@ -624,30 +623,32 @@ of anything. A branch of an `if` is one expression *(proposed)*, so a
 sequence there is in parentheses. Otherwise `if c then a else b; d` would
 run `d` on one branch only.
 
-**`xs.append(more)` is `append(xs, more)`** *(decided)*. A call written
-with a dot is a second way to write a call, with what stands before the
-dot as the first argument. There are no methods: `append` is whatever
-function of that name is in scope. What stands before the dot is handed
-over as it is, unless the function asks for a `Ref` to it; then it is
-referred to. That is the convention of most languages, and the one place
-a `&` is not written *(decided)*.
+**`xs:append(more)` is `append(xs, more)`** *(decided)*. `:` is a second
+way to write a call, with what stands before it as the first argument,
+and nothing more: there are no methods, and the parser alone turns one
+into the other. A dot is for fields and members only. A `&` is read
+before a `:` *(proposed)*, so a function that only reads is still handed
+its `Ref` in writing:
 
 ```
-let seen = counts.at(bin).* in         # at(&counts, bin).*
-if all.length() < limit then ...       # length(&all)
-map(&square, xs.clone())               # clone(&xs); an argument's & is written
-items.span(0, half, 2)                 # a span is Copy, and handed as it is
-text.to_i64()?
+let seen = &counts:at(bin).* in        # at(&counts, bin).*
+if &all:length() < limit then ...      # length(&all)
+items:span(0, half, 2)                 # a span is Copy, and handed as it is
+text:to_i64()?
 ```
 
-The grammar reads `a.f(args)` as one thing, and the checker decides which
-it is *(proposed)*, in this order:
+**The colon of a call touches the name after it**, which is how it is
+told from the colon of `x: T`. So a colon that means "has type" or
+"implements" and follows an expression is followed by a space. There are
+three such places:
 
-1. `a` is a type or an effect and `f` is one of its members: that member.
-   `List.Cons(x, rest)`, `Exn.raise(message)`.
-2. `f` is a function in scope: `f(a, args)`, or `f(&a, args)` when its
-   first parameter is a `Ref` and `a` is not one.
-3. A field that holds a function is called in parentheses: `(a.f)(args)`.
+- `impl A: Show` and `where (C.Item: Repr)`. Without the space neither
+  parses.
+- `Fn(item: Vec(u8))`. Without the space, `item:Vec(u8)` would be a call
+  and the parameter would have no name. The compiler refuses that and
+  says to write the space.
+
+So a missing space is always an error and never a different meaning.
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements
@@ -669,10 +670,9 @@ over.
   nothing is allocated for it, and nothing is written when it is done
   with. One that captured an owner is an owner.
 - **What a lambda captures is written in its body** *(proposed)*. A name
-  it only refers to, as `&x` or before the dot of a call that asks for a
-  `Ref`, is captured as a `Ref`, made where the lambda is written, and
-  `x` stays where it was. Any other use captures `x` itself. A `handle`
-  that captures does the same.
+  it uses only as `&x` is captured as a `Ref`, made where the lambda is
+  written, and `x` stays where it was. Any other use captures `x`
+  itself. A `handle` that captures does the same.
 - **A lambda's type cannot be written.** A lambda goes wherever a type
   is worked out for it: into a `let`, through a parameter such as the
   one above, into a struct that has a type parameter for it. It cannot
@@ -773,10 +773,9 @@ The parts most worth a second look:
 7. **Which functions become `async`**, a clause that only leaves as an
    early return, a `Wait` label for tasks, and an arena's generations
    (section 5).
-8. **`def` at the top level only, and `fun` inside**, the order in
-   which `a.f(args)` is read, a local `fun` as a lambda, the prelude, no
-   recursion at a type that grows, and a string literal as a `Str`
-   (section 6).
+8. **`def` at the top level only, and `fun` inside**, a `&` read before
+   a `:`, a local `fun` as a lambda, the prelude, no recursion at a type
+   that grows, and a string literal as a `Str` (section 6).
 
 ## What became of the third reading
 

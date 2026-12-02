@@ -62,14 +62,15 @@ def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
           right: (identifier))))))
 
 ================================================================================
-A call after a dot, chained, with what can follow a call
+A call written with a colon, chained, with a reference read before it
 ================================================================================
 
-def x: u64 = xs.append(more).length()
+def x: u64 = xs:append(more).items:length()
 
-def y: bool = a + b.f(c) == counts.at(bin).*
+def y: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()?
 
-def z: u64 = if c then b.items.at(0).* else r.*.clone().size()?
+impl Vec3(u8): Show(u8) =
+    fun show(value: Self) -> String = value.x:to_string()
 
 --------------------------------------------------------------------------------
 
@@ -77,53 +78,59 @@ def z: u64 = if c then b.items.at(0).* else r.*.clone().size()?
   (definition
     name: (identifier)
     type: (identifier)
-    body: (call_expression
-      function: (field_expression
-        value: (call_expression
-          function: (field_expression
-            value: (identifier)
-            field: (identifier))
+    body: (method_call_expression
+      receiver: (field_expression
+        value: (method_call_expression
+          receiver: (identifier)
+          method: (method_name)
           argument: (identifier))
-        field: (identifier))))
+        field: (identifier))
+      method: (method_name)))
   (definition
     name: (identifier)
     type: (identifier)
     body: (binary_expression
       left: (binary_expression
-        left: (identifier)
-        right: (call_expression
-          function: (field_expression
-            value: (identifier)
-            field: (identifier))
-          argument: (identifier)))
-      right: (dereference_expression
-        reference: (call_expression
-          function: (field_expression
-            value: (identifier)
-            field: (identifier))
-          argument: (identifier)))))
-  (definition
-    name: (identifier)
-    type: (identifier)
-    body: (if_expression
-      condition: (identifier)
-      consequence: (dereference_expression
-        reference: (call_expression
-          function: (field_expression
-            value: (field_expression
-              value: (identifier)
-              field: (identifier))
-            field: (identifier))
-          argument: (integer)))
-      alternative: (try_expression
-        value: (call_expression
-          function: (field_expression
-            value: (call_expression
-              function: (field_expression
-                value: (dereference_expression
-                  reference: (identifier))
+        left: (method_call_expression
+          receiver: (reference_expression
+            place: (identifier))
+          method: (method_name))
+        right: (dereference_expression
+          reference: (method_call_expression
+            receiver: (reference_expression
+              place: (field_expression
+                value: (identifier)
                 field: (identifier)))
-            field: (identifier)))))))
+            method: (method_name)
+            argument: (integer))))
+      right: (unary_expression
+        operand: (try_expression
+          value: (method_call_expression
+            receiver: (method_call_expression
+              receiver: (reference_expression
+                place: (dereference_expression
+                  reference: (identifier)))
+              method: (method_name))
+            method: (method_name))))))
+  (impl_declaration
+    type: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    trait: (call_expression
+      function: (identifier)
+      argument: (identifier))
+    (function
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (identifier)))
+      result: (identifier)
+      body: (method_call_expression
+        receiver: (field_expression
+          value: (identifier)
+          field: (identifier))
+        method: (method_name)))))
 
 ================================================================================
 A reference to a place, and what a reference points at
