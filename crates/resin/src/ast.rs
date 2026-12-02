@@ -97,7 +97,7 @@ pub struct Attribute {
     pub arguments: Vec<Expr>,
 }
 
-/// `for (A: Type, E: Effect) where (A: Ord)`
+/// `for (A: Type, E: Effect) where A :? Ord`
 #[derive(Clone, Debug)]
 pub struct Generics {
     pub span: Span,
@@ -353,10 +353,11 @@ pub enum ExprKind {
         value: Box<Expr>,
         arms: Vec<MatchArm>,
     },
-    /// `handle body with var ... fun ...`
+    /// `handle body from state with fun ...`: `state` is what the
+    /// handler's state starts from, if it has one.
     Handle {
         body: Box<Expr>,
-        variable: Option<Box<HandlerVariable>>,
+        state: Option<Box<Expr>>,
         clauses: Vec<Function>,
     },
     /// `|x, y: T| body`, and `|| body` with no parameters.
@@ -393,7 +394,7 @@ pub enum BinaryOperator {
     LessOrEqual,
     Greater,
     GreaterOrEqual,
-    /// `a :: B`: whether `a` belongs to `B`.
+    /// `a :? B`: whether `a` belongs to `B`.
     BelongsTo,
     Add,
     Subtract,
@@ -428,16 +429,6 @@ pub struct MatchArm {
     pub span: Span,
     pub pattern: Pattern,
     pub body: Expr,
-}
-
-/// `var count: i64 = 0`: the handler's state and where it starts. A
-/// handler has at most one.
-#[derive(Clone, Debug)]
-pub struct HandlerVariable {
-    pub span: Span,
-    pub name: Name,
-    pub type_: Expr,
-    pub value: Expr,
 }
 
 /// `x`, or `x: T`.

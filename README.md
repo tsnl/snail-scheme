@@ -1,6 +1,6 @@
 # Resin
 
-*Sketch 15, 1 December 2026. A proposal. Each section says which parts
+*Sketch 16, 1 December 2026. A proposal. Each section says which parts
 the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Earlier sketches are in this branch's history: through sketch 12 a `Ref`
@@ -8,8 +8,9 @@ was checked against a random stamp and since sketch 13 it is counted;
 through sketch 13 an owner was dropped for the program, and since
 sketch 14 the program drops it. Since then the surface has moved: `&x`
 and `r.*`, a dot for a type's members, `def` at the top level and `fun`
-inside, `xs:append(more)` for a call, and `::` to ask whether something
-belongs to a type or a trait. Of the compiler there is the front end, in
+inside, `xs:append(more)` for a call, `a :? B` to ask whether something
+belongs to a type or a trait, and `from` for what a handler's state
+starts from. Of the compiler there is the front end, in
 [crates](crates/): the grammar, the parser and each module's top level.
 The type checker is a sketch of its own,
 [doc/checker.md](doc/checker.md).*
@@ -117,17 +118,22 @@ Proposed: the rest.*
 
 **Owning.**
 
+- **Every type is `Copy` or `Drop`: one of the two, never both and
+  never neither** *(decided)*. Which it is follows from what it is made
+  of. A value of a `Copy` type is never dropped by the program, and a
+  value of a `Drop` type always is, unless it is handed over. In generic
+  code a type is `Drop` unless a `where T :? Copy` says otherwise.
 - **Small values copy.** A scalar and a `Ref` are `Copy`, and so is a
   struct, enum, tuple or array made only of those: using one copies it,
   and nothing is written when it is done with. A scalar is copied as
   bits. A `Ref` is copied by adding to a count (below), so `Copy` does
   not mean plain data: that is what `bytes_of` takes, and it is narrower.
-- **Everything else is an owner, and is used exactly once.** Using a
-  `Box`, a `Vec`, a `String`, or anything that holds one, a lambda that
-  captured one among them, hands it over, and the old name is finished.
-  Using it again does not compile.
-  Neither does leaving it: on every path through a function, an owner is
-  handed over, taken apart or dropped.
+- **Everything else is an owner, is `Drop`, and is used exactly once.**
+  Using a `Box`, a `Vec`, a `String`, or anything that holds one, a
+  lambda that captured one among them, hands it over, and the old name
+  is finished. Using it again does not compile. Neither does leaving it:
+  on every path through a function, an owner is handed over, taken apart
+  or dropped.
 - **`drop(x)` lets go.** It frees `x`'s storage, after what `x` owns. A
   `_` in a pattern does the same to what it matches: `let _ = x in`, or
   `| (first, _) -> first`. Nothing else frees, but for a frame that is
@@ -242,8 +248,8 @@ referred to stops the program. Proposed: the rest.)*
   `let s = whole(&xs) in let n = length(s) in append(xs, more)` runs: `s`
   is gone before `append` looks.
 - **A local that is `Copy` and referred to** has nothing to drop
-  *(proposed)*. It ends with its frame, and must not be referred to
-  then.
+  *(decided)*: no `Copy` value is ever dropped by the program. It ends
+  with its frame, and must not be referred to then.
 - **A plain mistake is refused when compiling** *(proposed)*. An owner
   dropped while a `Ref` made from it in the same function is still to be
   used: `let r = &b in (drop(b); f(r))`. And a function whose result
@@ -319,9 +325,10 @@ cannot both be in one row.
 is a `fun` with its types written; a clause that takes control says so
 where its row is written, and its value is then the `handle`'s; resuming
 happens at most once; `continue` is an ordinary function and not a
-keyword; a handler's state is one `var` on the `handle`, which a clause
-marked `Continue(T)` reads with `state_ref()`, takes with `state()` and
-hands back to `continue(answer, state)`; cheap tail resumption; the
+keyword; a handler's state starts from what is written after `from`,
+and a clause marked `Continue(T)` reads it with `state_ref()`, takes it
+with `state()` and hands the next one to `continue(answer, state)`;
+cheap tail resumption; the
 clause for a body that comes to its end is named `drop` and is handed the
 state. Proposed: the rules below.*
 
@@ -399,10 +406,10 @@ the body's value, and the handler's state if it has one, and gives the
 `handle`'s value. It is how a handler is let go, as `drop(x)` is how a
 value is. Without one, the body's value is the `handle`'s.
 
-**State.** A handler may have one `var`, written before its clauses: a
-name, a type and the value it starts from. A clause marked `Continue(T)`,
-where `T` is that type, has two more functions, and its `continue` takes
-the next state as well:
+**State.** A handler may have a state. What it starts from is written
+after `from`: `handle body() from 0 with ...`. It has no name. A clause
+marked `Continue(T)`, where `T` is the state's type, has two more
+functions, and its `continue` takes the next state as well:
 
 - `state_ref()` is a `Ref(T)` to the state;
 - `state()` takes the state, and its place is empty from then on;
@@ -411,8 +418,7 @@ the next state as well:
 ```
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() with
-        var count: i64 = 0
+    handle body() from 0 with
         fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
@@ -421,8 +427,7 @@ def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
 ```
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    handle body() with
-        var held: Vec(u8) = empty()
+    handle body() from empty() with
         fun drop(value: A, held: Vec(u8)) IO -> A =
             write_all(out, &held:whole());
             drop(held);
@@ -456,8 +461,6 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
   `handle` sees the state, so what should outlive it goes into the
   `handle`'s value.
 - **A clause with no mark** answers, and the state is as it was.
-- **The `var`'s name** is for the reader. Clauses reach the state through
-  the functions.
 
 This is state passing, and it reads as state passing: a clause is a
 function from the state and its arguments to its answer and the next
@@ -606,7 +609,7 @@ only be a lambda.
 fields: `PrimaryColor.Red` is a case, `Exn.raise` an operation and
 `Self.Item` an associated type. Types are expressions, so one form
 serves, and what stands before the dot says which is meant. There is no
-`::`. In a pattern a dotted name is always a case: `List.Cons(x, rest)`.
+`:?`. In a pattern a dotted name is always a case: `List.Cons(x, rest)`.
 
 **An `enum`'s cases are written under it** *(decided, a convention)*:
 one to a line, each bar at the margin of `enum`, as a `match`'s arms
@@ -644,7 +647,7 @@ text:to_i64()?
 *(decided)*, and nothing else has that shape.
 
 **A colon also gives a type to the name before it** *(decided)*: `x: T`,
-in a parameter, a field, a `let`, a `def` and a `var`. The two colons
+in a parameter, a field, a `let` and a `def`. The two colons
 are one token, and spaces do not matter to either. They cannot be
 confused, because a name that is being introduced is no expression yet.
 The one place that needs a rule is a parameter of `Fn(...)` or
@@ -652,16 +655,16 @@ The one place that needs a rule is a parameter of `Fn(...)` or
 read their own parameters, so there the name is read first:
 `Fn(item: Vec(u8))` names `item`.
 
-**`a :: B` asks whether `a` belongs to `B`** *(decided)*. It is a
+**`a :? B` asks whether `a` belongs to `B`** *(decided)*. It is a
 question with a `bool` for its answer, where `a: B` is a statement. The
 compiler answers it; nothing is looked at when the program runs.
 
-- a value and a type: `x :: i64`, whether that is `x`'s type;
-- a type and a trait: `T :: Ord`, whether `T` implements it;
+- a value and a type: `x :? i64`, whether that is `x`'s type;
+- a type and a trait: `T :? Ord`, whether `T` implements it;
 - two traits, or two rows *(proposed)*: whether whatever belongs to the
-  first belongs to the second, as `Fn(A) -> B :: FnOnce(A) -> B`.
+  first belongs to the second, as `Fn(A) -> B :? FnOnce(A) -> B`.
 
-One sentence covers them *(proposed)*: `a :: B` is true when `a` fits
+One sentence covers them *(proposed)*: `a :? B` is true when `a` fits
 where a `B` is asked for.
 
 **`where` is followed by a condition** *(decided)*, as `if` is, and the
@@ -669,7 +672,7 @@ definition is for the types that meet it:
 
 ```
 for (C: Type)
-where C :: Container and C.Item :: Convert(u8)
+where C :? Container and C.Item :? Convert(u8)
 def doubled(container: C) -> C = ...
 ```
 
@@ -704,8 +707,8 @@ over.
   is worked out for it: into a `let`, through a parameter such as the
   one above, into a struct that has a type parameter for it. It cannot
   be the result of a `def`, a field of a type of its own in a
-  declaration, or a `var`, since those state their types. In that sense
-  functions are not first-class *(decided)*.
+  declaration, or a handler's state, since those state their types. In
+  that sense functions are not first-class *(decided)*.
 - **No boxed closures yet** *(decided)*. One type for every function of
   a signature, held through a pointer, would let a function be stored
   and returned. It is left for later. Until then a continuation cannot
@@ -746,6 +749,10 @@ written last that is handed a `Ref` to one is refused.
 - Macros, quotation and symbols.
 - Continuations that run twice.
 - A drop that nobody wrote, but for a frame that is abandoned.
+- Named `impl`s. An `impl` has no name, is imported by nobody, and
+  applies everywhere in the program; two that overlap are an error
+  wherever they are written. So two libraries that each write the same
+  `impl` cannot be used together, and nothing here prevents that.
 - Trait objects, supertraits and methods.
 
 ## What this bets on
@@ -782,9 +789,8 @@ The parts most worth a second look:
 1. **`clone` in place of sketch 12's `copy`** (section 2): the one
    explicit duplicate, of what is not `Copy`.
 2. **What linear ownership asks beyond its rule** (section 2): a value
-   nobody holds is refused; an update never lets go of an owner; a local
-   that is `Copy` and referred to ends with its frame, with nothing
-   written; a release that performs an effect is not designed.
+   nobody holds is refused; an update never lets go of an owner; a
+   release that performs an effect is not designed.
 3. **`Ref(Box(U))` is the type `Ref(U)`**; a `Ref` is made only of a
    place or another `Ref`; and the two plain mistakes are refused when
    compiling: an owner dropped under a `Ref` still to be used, and a
@@ -795,8 +801,8 @@ The parts most worth a second look:
    release build could disagree.
 6. **The rules for a handler's state** (section 4): `state()` once on a
    path, checked when compiled; a clause that leaves marked
-   `Continue(T)` to reach the state; a `var` whose name no clause uses;
-   a `handle` with a `Continue` clause capturing as a lambda does.
+   `Continue(T)` to reach the state; a `handle` with a `Continue`
+   clause capturing as a lambda does.
 7. **Which functions become `async`**, a clause that only leaves as an
    early return, a `Wait` label for tasks, and an arena's generations
    (section 5).
@@ -816,7 +822,7 @@ owner replaced stamps with counts.*
 | 1. A `handle` with a `Continue` clause outlives its function, and its body reads that function's locals. | Such a `handle` captures as a lambda does (section 4, proposed). |
 | 2. An update's stamp changes too late. | There are no stamps. The count is looked at where the first part is taken (section 2). |
 | 3. What a closure captured lies in no stamped object. | A lambda is a value like a struct of what it captured, and lies wherever one does (decided). |
-| 4. A `var` is read after it is gone, or freed twice. | The state is taken with `state()` and handed back to `continue` (decided; the rules proposed). |
+| 4. A handler's `var` is read after it is gone, or freed twice. | The state is taken with `state()` and handed back to `continue` (decided; the rules proposed). |
 | 5. `rustc` does not keep unused bytes zero. | `#[repr(C)]`, with the padding written out (decided). |
 | 6. A suspended function's spilled locals are in `rustc`'s memory. | Gone with stamps: nothing is read after it is freed. |
 | 7. A stale `Ref` to a closure buys a jump. | Gone with stamps: a `Ref` is never stale. The runtime's objects are named by handles. |

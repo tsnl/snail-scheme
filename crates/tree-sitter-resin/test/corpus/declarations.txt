@@ -34,7 +34,7 @@ Generics with a where clause
 ================================================================================
 
 for (A: Type, E: Effect)
-where A :: Ord and C.Item :: Convert(B)
+where A :? Ord and C.Item :? Convert(B)
 def f(x: A) E -> A = x
 
 --------------------------------------------------------------------------------
@@ -204,7 +204,7 @@ An impl with generics, type members and functions
 ================================================================================
 
 for (T: Type)
-where T :: Describe
+where T :? Describe
 impl Container for List(T) =
     Item = T
     fun Mapped(B: Type) -> Type = List(B)

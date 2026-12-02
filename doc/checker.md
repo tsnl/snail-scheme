@@ -222,7 +222,7 @@ same way. `IO + E` is a row because `Effect` is expected.
 `map : for (A: Type, B: Type, E: Effect) Fn(...) E -> List(B)` makes one
 metavariable for each of `A`, `B` and `E`. In a call the result type is
 unified with the expected type first, then each argument is checked, so
-`var held: Vec(u8) = empty()` solves `empty`'s `T` from the left. A
+`let held: Vec(u8) = empty() in` solves `empty`'s `T` from the left. A
 metavariable still unsolved when its definition has been checked is an
 error at the reference: "cannot tell what `T` is here".
 
@@ -320,15 +320,16 @@ them out of a clause's row before it evaluates the rest.
 
 ## 8. Handlers
 
-`handle body with var clauses`, checked with ambient row `R`:
+`handle body from start with clauses`, checked with ambient row `R`:
 
 1. The clauses other than `drop` name the operations of exactly one
    effect. Its parameters become metavariables: `Yield(?T)`.
-2. The `var`, if there is one, `var x: S = e`, checks `e` against `S`.
+2. `start`, if it is there, is checked against `S`: the `T` that the
+   clauses write in `Continue(T)`, which has to be one type.
 3. `body` is checked with ambient row `Yield(?T) + R`. Its type is `B`.
 4. The `handle`'s type `H` is what is expected of it, or the `drop`
    clause's result, or `B` when there is none. That clause takes a `B`,
-   and after it an `S` when there is a `var`.
+   and after it an `S` when the handler has a state.
 5. A clause's row is evaluated after its mark is taken out. The mark is
    nothing, `Return`, `Continue`, or `Continue(T)` with `T` convertible
    to `S`. The rest must be included in `R`: a clause runs outside its
@@ -364,12 +365,12 @@ trait Container =                        # Container(Self: Type) : Kind
 
 impl Container for Numbers = ...         # an Instance of Container(Numbers)
 
-for (T: Type) where T :: Describe
+for (T: Type) where T :? Describe
 impl Describe for List(T) = ...          # a function from T's instance
 ```
 
 - **A member used as a function** has the type its trait gives it, with
-  `Self` as one more `for` parameter and `Self :: Trait` as its `where`.
+  `Self` as one more `for` parameter and `Self :? Trait` as its `where`.
   `to_hex(rgb)` solves `Self` to `Vec3(u8)` from the argument, then finds
   the instance, and elaborates to `Member(instance, to_hex)`.
 - **Finding an instance** looks at the evaluated type's head. A declared
@@ -380,7 +381,7 @@ impl Describe for List(T) = ...          # a function from T's instance
   A constraint whose type is still a metavariable waits until it is
   solved.
 - **An associated type is a member that is a type.** `C.Item` under
-  `where C :: Container` evaluates to a stuck `Member` of the instance
+  `where C :? Container` evaluates to a stuck `Member` of the instance
   variable. With `C` known it evaluates to `i64`. `Mapped(B)` is a call
   of a static function. Nothing in the checker is special to associated
   types or to generic ones.
@@ -389,11 +390,11 @@ impl Describe for List(T) = ...          # a function from T's instance
   member of it: an enum's case, an effect's operation (`Exn.raise`), or
   a member of the one trait in scope that `a` implements and that has a
   `b`. The elaborator infers `a` first, and its type says which.
-- **`a :: B`** is the checker's own judgments, asked as a question: for
+- **`a :? B`** is the checker's own judgments, asked as a question: for
   a value and a type, whether `a` checks against `B`; for a type and a
   trait, whether an instance is found; for two traits or two rows,
   whether the first is included in the second. Its answer is a static
-  `bool`. A `where` is such a condition, and its `::`s joined by `and`
+  `bool`. A `where` is such a condition, and its `:?`s joined by `and`
   are the instances the caller supplies. With an operand that is still
   stuck, the answer is stuck too, unless a `where` in scope says it.
 - **`Fn` and `FnOnce`** are built-in traits with the signature as their
@@ -411,9 +412,12 @@ impl Describe for List(T) = ...          # a function from T's instance
   - A lambda's type has no name, so it reaches a signature only through
     a type parameter. Nothing here needs a function type between
     run-time types, and there are no boxed closures to give one.
+- **`Copy` and `Drop`** are built-in traits, and every type has exactly
+  one of them. `T :? Drop` is `not (T :? Copy)`, so the two can be asked
+  of a stuck type alike and one `where` settles both.
 - **`Copy`** is a built-in trait decided by a type's shape: scalars,
   `Ref`s, and aggregates of them. For a stuck type it is known only from
-  a `where T :: Copy`. Otherwise a `T` moves. A `LambdaType` is `Copy`
+  a `where T :? Copy`. Otherwise a `T` moves. A `LambdaType` is `Copy`
   when everything it captured is.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
@@ -517,8 +521,7 @@ the empty row, which any `?E` includes.
 ```
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() with
-        var count: i64 = 0
+    handle body() from 0 with
         fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
@@ -528,8 +531,8 @@ def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
 is the ambient row inside the `handle`, `Counter + R` with `R = E`. `B`
 is `A`; `drop` takes an `A` and the state, an `i64`, and gives
 `(A, i64)`, which is `H` and the result expected. `next` is marked
-`Continue(i64)`, and `i64` is the `var`'s type. There `state()` is an
-`i64`, and `continue` is an
+`Continue(i64)`, and `0` is checked against that `i64`. There `state()`
+is an `i64`, and `continue` is an
 `FnOnce(answer: i64, state: i64) -> (A, i64)`: the operation's result,
 the state, and `H`. Its call is the clause's last act, so the clause is
 a call.
@@ -570,7 +573,7 @@ function.
    The compiler calls a static function itself, so that one needs no
    trait.
 7. **Generic definitions are checked once, as written**, so ownership
-   needs `where T :: Copy` to copy a `T`. The alternative checks each
+   needs `where T :? Copy` to copy a `T`. The alternative checks each
    copy and reports errors in terms of a use.
 8. **`for` only on definitions and `impl`s.** A generic function used as
    a value is one copy of it, chosen there. `unit` let the `∀` travel

@@ -76,9 +76,9 @@ tests/feedback/duplicate_names.resin:33:9: syntax error: local function `h` appe
   tests/feedback/duplicate_names.resin:32:9: note: the first is here
   32 |     fun h() -> i32 = 1
      |         ^
-tests/feedback/duplicate_names.resin:40:13: syntax error: clause `ask` appears twice
-40 |         fun ask() -> i32 = 0
+tests/feedback/duplicate_names.resin:39:13: syntax error: clause `ask` appears twice
+39 |         fun ask() -> i32 = 0
    |             ^^^
-  tests/feedback/duplicate_names.resin:39:13: note: the first is here
-  39 |         fun ask() -> i32 = 1
+  tests/feedback/duplicate_names.resin:38:13: note: the first is here
+  38 |         fun ask() -> i32 = 1
      |             ^^^

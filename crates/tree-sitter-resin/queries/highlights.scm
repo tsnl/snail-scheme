@@ -28,7 +28,6 @@
 (field_expression field: (identifier) @property)
 (parameter name: (identifier) @variable.parameter)
 (lambda_parameter name: (identifier) @variable.parameter)
-(handler_variable name: (identifier) @variable)
 (attribute name: (identifier) @attribute)
 (module_path (identifier) @module)
 
@@ -57,14 +56,14 @@
 [
   "export" "import" "def" "struct" "enum" "effect" "trait" "impl" "fun"
   "extern" "for" "where" "let" "in" "if" "then" "else" "match" "with"
-  "handle" "var" "Fn" "FnOnce"
+  "handle" "from" "Fn" "FnOnce"
 ] @keyword
 
 ["and" "or" "not"] @keyword.operator
 
 [
   "+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "=" "->" "?" "|" "||"
-  "&" ".*" "::"
+  "&" ".*" ":?"
 ] @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket

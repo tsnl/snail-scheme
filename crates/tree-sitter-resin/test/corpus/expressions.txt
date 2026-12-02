@@ -137,7 +137,7 @@ A where is a condition, an impl names its trait first, and Fn reads its own para
 ================================================================================
 
 for (C: Type)
-where C :: Container and C.Item :: Convert(u8)
+where C :? Container and C.Item :? Convert(u8)
 impl Describe(C) for List(C) =
     fun describe(items: Self) -> String = items : first() : show()
 
@@ -743,8 +743,7 @@ A handle with state, and clauses that answer and take control
 ================================================================================
 
 def f() -> (A, i64) =
-    handle body() with
-        var count: i64 = 0
+    handle body() from 0 with
         fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
@@ -764,10 +763,7 @@ def f() -> (A, i64) =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
-      (handler_variable
-        name: (identifier)
-        type: (identifier)
-        value: (integer))
+      state: (integer)
       (function
         name: (identifier)
         parameters: (parameters
@@ -879,8 +875,7 @@ Continue is a name, called in each branch of an if
 ================================================================================
 
 def f() -> () =
-    handle body() with
-        var held: Vec(u8) = empty()
+    handle body() from empty() with
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> () =
             if full then continue((), empty())
             else (flush(); continue((), all))
@@ -895,13 +890,8 @@ def f() -> () =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
-      (handler_variable
-        name: (identifier)
-        type: (call_expression
-          function: (identifier)
-          argument: (identifier))
-        value: (call_expression
-          function: (identifier)))
+      state: (call_expression
+        function: (identifier))
       (function
         name: (identifier)
         parameters: (parameters

@@ -36,7 +36,7 @@ def parse(text: Str) Exn -> i64 =
 effect Counter =
     fun next() -> i64
 
-# The handler's state is its `var`. A clause marked `Continue(i64)` takes
+# The handler's state starts from 0. A clause marked `Continue(i64)` takes
 # it with `state()` and hands the next one to `continue`, with its answer.
 # `continue` is the clause's last act, so each `next` is answered in
 # place and nothing is captured. When the body ends, `drop` is handed its
@@ -44,8 +44,7 @@ effect Counter =
 # its own business. Whatever else the body performs passes through as `E`.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() with
-        var count: i64 = 0
+    handle body() from 0 with
         fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
@@ -64,8 +63,7 @@ effect Write =
 # nothing, so nothing is freed that the program did not drop.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    handle body() with
-        var held: Vec(u8) = empty()
+    handle body() from empty() with
         fun drop(value: A, held: Vec(u8)) IO -> A =
             write_all(out, &held:whole());
             drop(held);

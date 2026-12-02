@@ -327,17 +327,14 @@ fn expr_sexp(expr: &Expr) -> Sexp {
         }
         ExprKind::Handle {
             body,
-            variable,
+            state,
             clauses,
         } => {
-            let variable = variable.iter().map(|variable| {
-                let parts = [name(variable.name), expr_sexp(&variable.type_)];
-                list("var", parts.into_iter().chain([expr_sexp(&variable.value)]))
-            });
+            let state = state.iter().map(|state| list("from", [expr_sexp(state)]));
             let clauses = clauses.iter().map(function_sexp);
             list(
                 "handle",
-                [expr_sexp(body)].into_iter().chain(variable).chain(clauses),
+                [expr_sexp(body)].into_iter().chain(state).chain(clauses),
             )
         }
         ExprKind::Lambda { parameters, body } => {
@@ -395,7 +392,7 @@ fn binary_operator(operator: BinaryOperator) -> &'static str {
         BinaryOperator::LessOrEqual => "<=",
         BinaryOperator::Greater => ">",
         BinaryOperator::GreaterOrEqual => ">=",
-        BinaryOperator::BelongsTo => "::",
+        BinaryOperator::BelongsTo => ":?",
         BinaryOperator::Add => "+",
         BinaryOperator::Subtract => "-",
         BinaryOperator::Multiply => "*",

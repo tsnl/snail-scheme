@@ -52,7 +52,7 @@ module.exports = grammar({
     global: _ => [
       'export', 'import', 'def', 'struct', 'enum', 'effect', 'trait', 'impl',
       'fun', 'extern', 'for', 'where', 'let', 'in', 'if', 'then', 'else',
-      'match', 'with', 'handle', 'var', 'Fn', 'FnOnce', 'and',
+      'match', 'with', 'handle', 'from', 'Fn', 'FnOnce', 'and',
       'or', 'not', 'true', 'false',
     ],
   },
@@ -100,7 +100,7 @@ module.exports = grammar({
       ']',
     ),
 
-    // `for (A: Type, E: Effect) where A :: Ord and A :: Convert(B)`. What
+    // `for (A: Type, E: Effect) where A :? Ord and A :? Convert(B)`. What
     // follows `where` is a condition, as what follows `if` is.
     generics: $ => seq(
       'for',
@@ -296,22 +296,14 @@ module.exports = grammar({
       field('pattern', $._pattern), '->', field('body', $._body),
     ),
 
-    // The body, then the handler's state, then one clause for each operation.
-    // A handler has one `var`. More are read, for the compiler to refuse.
+    // The body, then what the handler's state starts from, if it has one,
+    // then one clause for each operation.
     handle_expression: $ => prec.right(seq(
-      'handle', field('body', $._expression), 'with',
-      repeat($.handler_variable),
+      'handle', field('body', $._expression),
+      optional(seq('from', field('state', $._expression))),
+      'with',
       repeat1($.function),
     )),
-
-    handler_variable: $ => seq(
-      'var',
-      field('name', $.identifier),
-      ':',
-      field('type', $._expression),
-      '=',
-      field('value', $._expression),
-    ),
 
     // `|x| x + 1`, and `|| e` when it takes nothing.
     lambda: $ => prec.right(seq(
@@ -347,9 +339,9 @@ module.exports = grammar({
       const table = [
         [PREC.or, 'or'],
         [PREC.and, 'and'],
-        // `a :: B` asks whether `a` belongs to `B`: a value to a type, a
+        // `a :? B` asks whether `a` belongs to `B`: a value to a type, a
         // type to a trait. It is a question, where `a: B` is a statement.
-        [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=', '::')],
+        [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=', ':?')],
         [PREC.add, choice('+', '-')],
         [PREC.multiply, choice('*', '/', '%')],
       ];

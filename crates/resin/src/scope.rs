@@ -188,18 +188,23 @@ pub enum Builtin {
     /// The type `Ref(T)`. A reference itself is made by `&x`.
     Ref,
     Clone,
+    /// `drop`
+    DropValue,
+    /// The two traits that every type has exactly one of.
+    Copy,
     Drop,
     String,
     Str,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 40] = {
+    pub const ALL: [Builtin; 42] = {
         use Builtin::*;
         [
             I8, I16, I32, I64, U8, U16, U32, U64, Usize, F16, F32, F64, Bool, Char, ToI8, ToI16,
             ToI32, ToI64, ToU8, ToU16, ToU32, ToU64, ToUsize, ToF16, ToF32, ToF64, ToChar, Type,
-            Effect, Never, IO, Array, Box, MakeBox, Unbox, Ref, Clone, Drop, String, Str,
+            Effect, Never, IO, Array, Box, MakeBox, Unbox, Ref, Clone, DropValue, Copy, Drop,
+            String, Str,
         ]
     };
 
@@ -243,7 +248,9 @@ impl Builtin {
             Unbox => "unbox",
             Ref => "Ref",
             Clone => "clone",
-            Drop => "drop",
+            DropValue => "drop",
+            Copy => "Copy",
+            Drop => "Drop",
             String => "String",
             Str => "Str",
         }
