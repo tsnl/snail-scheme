@@ -284,6 +284,42 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(node.body, ast.ConversionExpr).type.name, "Float32")
         self.assertIsNone(expression("let x = 1 in x", ast.LetExpr).type)
 
+    def test_enums_and_matches(self) -> None:
+        file = parse_text(
+            textwrap.dedent("""\
+            enum List<T> =
+            | Empty
+            | Cons(T, List<T>)
+            impl A = def f() = match List.Empty with
+                | List.Cons(-1, _) -> 1 | 2
+                | Point { x, y = () } -> x
+                | other -> List<Int32>.Cons(1, List.Empty)
+            """)
+        )
+        list_ = expect(file.definitions[0], ast.Enum)
+        self.assertEqual([c.name for c in list_.cases], ["Empty", "Cons"])
+        self.assertEqual(len(list_.cases[1].payload), 2)
+        body = expect(
+            expect(file.definitions[1], ast.Impl).def_list[0].body, ast.MatchExpr
+        )
+        self.assertIsInstance(body.value, ast.CaseExpr)
+        first, second, third = body.arms
+        cons = expect(first.pattern, ast.CasePattern)
+        self.assertEqual((cons.type, cons.case), ("List", "Cons"))
+        self.assertEqual(
+            expect(
+                expect(cons.arguments[0], ast.LiteralPattern).value, ast.IntExpr
+            ).value,
+            -1,
+        )
+        self.assertIsInstance(cons.arguments[1], ast.WildcardPattern)
+        self.assertEqual(expect(first.body, ast.BinaryExpr).operator, "|")
+        point = expect(second.pattern, ast.StructPattern)
+        self.assertIsNone(point.fields[0].pattern)
+        self.assertIsInstance(point.fields[1].pattern, ast.LiteralPattern)
+        self.assertEqual(expect(third.pattern, ast.BindPattern).name, "other")
+        self.assertEqual(expect(third.body, ast.CaseExpr).case, "Cons")
+
     def test_trait_members(self) -> None:
         file = parse_text("trait I = def f(self) -> Int32 def g(self, x: Int32) = x")
         trait = expect(file.definitions[0], ast.Trait)

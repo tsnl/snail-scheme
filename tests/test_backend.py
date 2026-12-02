@@ -163,6 +163,40 @@ class BackendTests(unittest.TestCase):
                 "struct Main = impl Main = def main() = let i: I = S {} in ()",
                 "I is a trait, not a type",
             ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
+                "def main() = let x = Main.f(C.A) in ()",
+                "this match does not cover every C",
+            ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B(0) -> 2 "
+                "def main() = let x = Main.f(C.A) in ()",
+                "this match does not cover every C",
+            ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.D in ()",
+                "C has no case D",
+            ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.B in ()",
+                "B takes 1 values, not 0",
+            ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.A == C.A in ()",
+                "operator == is not defined for C",
+            ),
+            (
+                "enum C = A | B(Int32) struct Main = impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
+                "a Int32 is never a C",
+            ),
+            (
+                'enum C = A | B(Int32) struct Main = impl Main = def main() = match "a" with | "a" -> () | _ -> ()',
+                "cannot match Text by value",
+            ),
+            (
+                "enum L<T> = E | N(T) struct Main = impl Main = def main() = let x = L.E in ()",
+                "cannot infer T",
+            ),
             # A type parameter is opaque: it has its bounds' methods alone.
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl I for S = def f(self) -> Int32 = x struct Main = impl Main = "
@@ -328,6 +362,55 @@ class BackendTests(unittest.TestCase):
                 )
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_enums_and_match(self) -> None:
+        enums = textwrap.dedent("""\
+            enum Color =
+            | Red
+            | Green
+            | Rgb(Int32, Int32, Int32)
+            enum List<T> = Empty | Cons(T, List<T>)
+            struct Point =
+                x: Int32
+                y: Int32
+            impl<T> List<T> =
+                def length(self) -> Int32 =
+                    match self with
+                    | List.Empty -> 0
+                    | List.Cons(_, rest) -> 1 + rest.length()
+            impl Color =
+                def score(self) -> Int32 =
+                    match self with
+                    | Color.Red -> 1
+                    | Color.Green -> 2 | 8
+                    | Color.Rgb(r, 0, b) -> r + b
+                    | Color.Rgb(r, g, _) -> r * g
+            struct Main =
+            impl Main =
+                def at(p: Point) -> Int32 =
+                    match p with
+                    | Point { x = 0, y } -> y
+                    | Point { x, y = 1 } -> x * 10
+                    | _ -> -1
+            """)
+        cases = (
+            ("List.Cons(1, List.Cons(2, List<Int32>.Empty)).length()", "2"),
+            ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
+            ("Color.Red.score()", "1"),
+            ("Color.Green.score()", "10"),
+            ("Color.Rgb(2, 0, 5).score()", "7"),
+            ("Color.Rgb(2, 3, 5).score()", "6"),
+            ("Main.at(Point { x = 0, y = 4 })", "4"),
+            ("Main.at(Point { x = 3, y = 1 })", "30"),
+            ("Main.at(Point { x = 3, y = 2 })", "-1"),
+            ("match true with | true -> 1 | false -> 0", "1"),
+            ("match 5 with | 4 -> 0 | n -> n * 2", "10"),
+        )
+        for main, expected in cases:
+            with self.subTest(main=main):
+                program = enums + "    def main() -> Int32 = " + main
+                self.assertEqual(execute(compile_text(program)), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {
@@ -336,6 +419,7 @@ class BackendTests(unittest.TestCase):
             "generics": "GenericDemo",
             "hello_world": "HelloWorld",
             "traits": "TraitDemo",
+            "shapes": "ShapeDemo",
         }
         for path in sorted(examples.glob("*.snail")):
             with self.subTest(path=path.name):

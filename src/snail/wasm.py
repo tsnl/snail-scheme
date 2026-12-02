@@ -44,9 +44,13 @@ def emit(module: lir.Module) -> str:
 
 def emit_layout(layout: lir.Layout) -> str:
     match layout:
-        case lir.Struct(name=name, fields=fields):
-            spelled = " ".join(f"(field {value_type(f)})" for f in fields)
-            return f"(type {ident(name)} (struct {spelled}))"
+        case lir.Struct(name=name, fields=fields, parent=parent, open=open_):
+            spelled = f"(struct {' '.join(f'(field {value_type(f)})' for f in fields)})"
+            if parent is not None:
+                spelled = f"(sub final {ident(parent)} {spelled})"
+            elif open_:
+                spelled = f"(sub {spelled})"
+            return f"(type {ident(name)} {spelled})"
         case lir.Array(name=name, element=element, packed=packed):
             return f"(type {ident(name)} (array {'i8' if packed else value_type(element)}))"
 
@@ -141,6 +145,10 @@ def instruction(expr: lir.Expr, tail: bool) -> str:
             return f"(array.new_fixed {ident(layout)} {len(elements)} {operands(elements)})"
         case lir.Get(layout=layout, index=index, receiver=receiver):
             return f"(struct.get {ident(layout)} {index} {operand(receiver)})"
+        case lir.Cast(layout=layout, value=value):
+            return f"(ref.cast (ref null {ident(layout)}) {operand(value)})"
+        case lir.Unreachable():
+            return "(unreachable)"
         case lir.Index(layout=layout, receiver=receiver, index=index, packed=packed):
             get = "array.get_u" if packed else "array.get"
             return f"({get} {ident(layout)} {operand(receiver)} {operand(index)})"
@@ -158,7 +166,7 @@ def lets(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
 
 def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
     match expr:
-        case lir.Const() | lir.Local():
+        case lir.Const() | lir.Local() | lir.Unreachable():
             return ()
         case lir.Let(value=value, body=body):
             return (value, body)
@@ -176,6 +184,8 @@ def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
             return (receiver,)
         case lir.Index(receiver=receiver, index=index):
             return (receiver, index)
+        case lir.Cast(value=value):
+            return (value,)
 
 
 #

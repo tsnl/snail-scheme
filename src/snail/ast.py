@@ -17,13 +17,19 @@ __all__ = [
     "ArrayType",
     "BaseNode",
     "BinaryExpr",
+    "BindPattern",
     "BoolExpr",
+    "CaseExpr",
+    "CasePattern",
     "ConstructionExpr",
     "ConversionExpr",
     "Def",
     "DotExpr",
+    "Enum",
+    "EnumCase",
     "Expr",
     "Field",
+    "FieldPattern",
     "File",
     "FloatExpr",
     "Formal",
@@ -34,9 +40,13 @@ __all__ = [
     "IntExpr",
     "LetExpr",
     "LidExpr",
+    "LiteralPattern",
+    "MatchArm",
+    "MatchExpr",
     "MethodCallExpr",
     "Param",
     "ParenExpr",
+    "Pattern",
     "PrimitiveType",
     "RecordExpr",
     "RecordField",
@@ -45,9 +55,11 @@ __all__ = [
     "StaticMethodCallExpr",
     "StringExpr",
     "Struct",
+    "StructPattern",
     "Trait",
     "Type",
     "UnaryExpr",
+    "WildcardPattern",
 ]
 
 
@@ -68,7 +80,7 @@ class BaseNode:
 
 @dataclass(frozen=True, kw_only=True)
 class File(BaseNode):
-    definitions: tuple[Struct | Trait | Impl, ...] = ()
+    definitions: tuple[Struct | Enum | Trait | Impl, ...] = ()
     docs: tuple[str, ...] = ()
 
 
@@ -86,6 +98,23 @@ class Struct(BaseNode):
     docs: tuple[str, ...] = ()
     name: str
     field_list: tuple[Field, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Enum(BaseNode):
+    """A value that is one of its cases, each with its own payload."""
+
+    formals: tuple[Formal, ...] = ()
+    formals_trailing_comma: bool = False
+    docs: tuple[str, ...] = ()
+    name: str
+    cases: tuple[EnumCase, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class EnumCase(BaseNode):
+    name: str
+    payload: tuple[Type, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -213,6 +242,28 @@ class IfExpr(Expr):
 
 
 @dataclass(frozen=True, kw_only=True)
+class MatchExpr(Expr):
+    value: Expr
+    arms: tuple[MatchArm, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class MatchArm(BaseNode):
+    pattern: Pattern
+    body: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
+class CaseExpr(Expr):
+    """`Color.Red`, or with a payload `Color.Rgb(1, 2, 3)`."""
+
+    type: IdType
+    case: str
+    arguments: tuple[Expr, ...] = ()
+    arguments_trailing_comma: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
 class ConversionExpr(Expr):
     type: PrimitiveType
     value: Expr
@@ -319,3 +370,52 @@ class ArrayType(Type):
 class Param(BaseNode):
     name: str
     type: Type
+
+
+#
+# Patterns
+#
+
+
+@dataclass(frozen=True, kw_only=True)
+class Pattern(BaseNode):
+    pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class WildcardPattern(Pattern):
+    pass
+
+
+@dataclass(frozen=True, kw_only=True)
+class BindPattern(Pattern):
+    name: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class LiteralPattern(Pattern):
+    """A literal to compare with: an int, float, string, Bool or `()`."""
+
+    value: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
+class CasePattern(Pattern):
+    type: str
+    case: str
+    arguments: tuple[Pattern, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class StructPattern(Pattern):
+    type: str
+    fields: tuple[FieldPattern, ...] = ()
+    trailing_comma: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class FieldPattern(BaseNode):
+    """`name = pattern`, or `name` alone to bind the field to its own name."""
+
+    name: str
+    pattern: Pattern | None = None

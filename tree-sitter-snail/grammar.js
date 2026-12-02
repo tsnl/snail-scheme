@@ -8,12 +8,15 @@
 // @ts-check
 
 const PREC = {
+    match: -4,
     binding: -3,
     conditional: -2,
     sequence: -1,
+    // A bar is also what separates match arms, so bitwise or binds loosest:
+    // an arm's body then ends at a bar unless the next arm cannot follow.
+    bitwise_or: 0,
     logical_or: 1,
     logical_and: 2,
-    bitwise_or: 3,
     bitwise_xor: 4,
     bitwise_and: 5,
     equality: 6,
@@ -37,12 +40,13 @@ export default grammar({
     inline: $ => [$.param_list],
 
     // A doc prefix may start the next member or the next top-level definition.
-    conflicts: $ => [[$.struct], [$.trait], [$.impl]],
+    conflicts: $ => [[$.struct], [$.trait], [$.impl], [$.binary_expr, $.match_arm]],
 
     // Formers delimit definitions and expressions even without newlines.
     reserved: {
         global: _ => [
-            "struct", "self", "trait", "impl", "for", "def", "let",
+            "struct", "enum", "self", "trait", "impl", "for", "def", "let",
+            "match", "with",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
@@ -57,7 +61,7 @@ export default grammar({
     rules: {
         file: $ => seq(
             repeat(field("docs", $.module_doc)),
-            repeat(choice($.struct, $.trait, $.impl)),
+            repeat(choice($.struct, $.enum, $.trait, $.impl)),
         ),
 
         //
@@ -72,6 +76,23 @@ export default grammar({
             optional(field("formals", $.formal_list)),
             "=",
             field("field_list", repeat($.field_decl)),
+        ),
+
+        // `enum Color = Red | Green | Rgb(UInt8, UInt8, UInt8)`, the first bar
+        // optional, so each case may start a line.
+        enum: $ => seq(
+            repeat(field("docs", $.definition_doc)),
+            "enum",
+            field("name", $.tid),
+            optional(field("formals", $.formal_list)),
+            "=",
+            optional("|"),
+            sep1(field("case", $.enum_case), "|"),
+        ),
+
+        enum_case: $ => seq(
+            field("name", $.tid),
+            optional(seq("(", comma1(field("payload", $.type)), ")")),
         ),
 
         // A method without a body is required of each impl; one with a body
@@ -153,7 +174,61 @@ export default grammar({
             $.paren_expr,
             $.let_expr,
             $.if_expr,
+            $.match_expr,
             $.conversion_expr,
+        ),
+
+        // An arm's body may contain a bitwise or; the parser keeps both
+        // readings of a bar until the next arm's "->" settles it. A match in
+        // an arm that is not the last is written in parentheses.
+        match_expr: $ => prec.right(PREC.match, seq(
+            "match",
+            field("value", $.expr),
+            "with",
+            optional("|"),
+            sep1(field("arm", $.match_arm), "|"),
+        )),
+
+        match_arm: $ => seq(
+            field("pattern", $.pattern),
+            "->",
+            field("body", $.expr),
+        ),
+
+        // A case is always written with its enum: `List.Cons(x, rest)`. A bare
+        // name binds.
+        pattern: $ => choice(
+            $.hole,
+            $.lid,
+            $.literal_pattern,
+            $.case_pattern,
+            $.struct_pattern,
+        ),
+
+        literal_pattern: $ => choice(
+            seq(optional(field("negative", "-")), field("value", choice($.int_literal, $.float_literal))),
+            field("value", choice($.string_literal, "true", "false")),
+            seq("(", ")"),
+        ),
+
+        case_pattern: $ => seq(
+            field("type", $.tid),
+            ".",
+            field("case", $.tid),
+            optional(seq("(", comma1(field("argument", $.pattern)), ")")),
+        ),
+
+        // `Point { x, y = 0 }`: `x` alone binds the field to its own name.
+        struct_pattern: $ => seq(
+            field("type", $.tid),
+            "{",
+            comma(field("field", $.field_pattern)),
+            "}",
+        ),
+
+        field_pattern: $ => seq(
+            field("name", $.lid),
+            optional(seq("=", field("pattern", $.pattern))),
         ),
 
         bool_expr: _ => field("value", choice("true", "false")),
@@ -203,12 +278,20 @@ export default grammar({
         ),
 
         postfix_expr: $ => choice(
-            $.primary_expr, $.construction_expr,
+            $.primary_expr, $.construction_expr, $.case_expr,
             $.index_expr,
             $.method_call_expr,
             $.static_method_call_expr,
             $.dot_expr,
         ),
+
+        // `Color.Red`, or with a payload `Color.Rgb(1, 2, 3)`.
+        case_expr: $ => prec.left(PREC.postfix + 1, seq(
+            field("type", $.id_type),
+            ".",
+            field("case", $.tid),
+            optional(field("arguments", $.argument_list)),
+        )),
 
         construction_expr: $ => prec.left(PREC.postfix, seq(
             field("type", $.id_type),

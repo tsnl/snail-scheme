@@ -1,0 +1,33 @@
+#! Enums, match, and a recursive list.
+
+enum Shape =
+| Circle(Int32)
+| Rect(Int32, Int32)
+| Empty
+
+enum List<T> = Nil | Cons(T, List<T>)
+
+impl Shape =
+    ## Areas in whole units, with pi taken as 3.
+    def area(self) -> Int32 =
+        match self with
+        | Shape.Circle(r) -> 3 * r * r
+        | Shape.Rect(w, h) -> w * h
+        | Shape.Empty -> 0
+
+struct ShapeDemo =
+
+impl ShapeDemo =
+    def total(shapes: List<Shape>, sum: Int32) -> Int32 =
+        match shapes with
+        | List.Nil -> sum
+        | List.Cons(shape, rest) -> ShapeDemo.total(rest, sum + shape.area())
+
+    def main() =
+        let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
+        if ShapeDemo.total(shapes, 0) == 24 then Print.print_utf8("total area 24\n".utf8()) else ()
+
+struct Print =
+
+impl Print =
+    extern print_utf8(utf8_text: Array<UInt8>) from "snail_runtime__print_utf8"

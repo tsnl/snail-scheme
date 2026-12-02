@@ -110,9 +110,11 @@ class Builder:
                     loc=loc,
                     docs=self.docs(node),
                     definitions=tuple(
-                        cast(ast.Struct | ast.Trait | ast.Impl, self.build(n))
+                        cast(
+                            ast.Struct | ast.Enum | ast.Trait | ast.Impl, self.build(n)
+                        )
                         for n in node.named_children
-                        if n.type in ("struct", "trait", "impl")
+                        if n.type in ("struct", "enum", "trait", "impl")
                     ),
                 )
             case "struct":
@@ -123,6 +125,67 @@ class Builder:
                     docs=self.docs(node),
                     name=text("name"),
                     field_list=children("field_list", ast.Field),
+                )
+            case "enum":
+                return ast.Enum(
+                    loc=loc,
+                    formals=formals(),
+                    formals_trailing_comma=self.trailing(raw("formals")),
+                    docs=self.docs(node),
+                    name=text("name"),
+                    cases=children("case", ast.EnumCase),
+                )
+            case "enum_case":
+                return ast.EnumCase(
+                    loc=loc, name=text("name"), payload=children("payload", ast.Type)
+                )
+            case "match_expr":
+                return ast.MatchExpr(
+                    loc=loc,
+                    value=child("value", ast.Expr),
+                    arms=children("arm", ast.MatchArm),
+                )
+            case "match_arm":
+                return ast.MatchArm(
+                    loc=loc,
+                    pattern=child("pattern", ast.Pattern),
+                    body=child("body", ast.Expr),
+                )
+            case "case_expr":
+                return ast.CaseExpr(
+                    loc=loc,
+                    type=child("type", ast.IdType),
+                    case=text("case"),
+                    arguments=self.items(raw("arguments"), ast.Expr),
+                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                )
+            case "pattern":
+                return self.build(node.named_children[0])
+            case "hole":
+                return ast.WildcardPattern(loc=loc)
+            case "lid":
+                return ast.BindPattern(loc=loc, name=self.text(node))
+            case "literal_pattern":
+                return ast.LiteralPattern(loc=loc, value=self.literal(node, loc))
+            case "case_pattern":
+                return ast.CasePattern(
+                    loc=loc,
+                    type=text("type"),
+                    case=text("case"),
+                    arguments=children("argument", ast.Pattern),
+                )
+            case "struct_pattern":
+                return ast.StructPattern(
+                    loc=loc,
+                    type=text("type"),
+                    fields=children("field", ast.FieldPattern),
+                    trailing_comma=self.trailing(node),
+                )
+            case "field_pattern":
+                return ast.FieldPattern(
+                    loc=loc,
+                    name=text("name"),
+                    pattern=optional_child("pattern", ast.Pattern),
                 )
             case "trait":
                 return ast.Trait(
@@ -176,12 +239,7 @@ class Builder:
             case "float_expr":
                 return ast.FloatExpr(loc=loc, value=float(text("value")))
             case "string_expr":
-                try:
-                    value = cast(object, python_ast.literal_eval(text("value")))
-                    assert isinstance(value, str)
-                except (SyntaxError, ValueError) as error:
-                    raise ParseError(loc, "invalid string escape") from error
-                return ast.StringExpr(loc=loc, value=value)
+                return ast.StringExpr(loc=loc, value=self.string(text("value"), loc))
             case "bool_expr":
                 return ast.BoolExpr(loc=loc, value=text("value") == "true")
             case "lid_expr":
@@ -304,6 +362,31 @@ class Builder:
                 return ast.ArrayType(loc=loc, element=child("element", ast.Type))
             case _:
                 raise NotImplementedError()
+
+    def literal(self, node: tree_sitter.Node, loc: source.Loc) -> ast.Expr:
+        """The expression a literal pattern compares with."""
+        value = node.child_by_field_name("value")
+        if value is None:
+            return ast.ParenExpr(loc=loc)
+        sign = -1 if node.child_by_field_name("negative") is not None else 1
+        text = self.text(value)
+        match value.type:
+            case "int_literal":
+                return ast.IntExpr(loc=loc, value=sign * int(text))
+            case "float_literal":
+                return ast.FloatExpr(loc=loc, value=sign * float(text))
+            case "string_literal":
+                return ast.StringExpr(loc=loc, value=self.string(text, loc))
+            case _:
+                return ast.BoolExpr(loc=loc, value=text == "true")
+
+    def string(self, text: str, loc: source.Loc) -> str:
+        try:
+            value = cast(object, python_ast.literal_eval(text))
+            assert isinstance(value, str)
+        except (SyntaxError, ValueError) as error:
+            raise ParseError(loc, "invalid string escape") from error
+        return value
 
     def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:
         # Strip the marker and at most one conventional separating space.

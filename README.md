@@ -45,6 +45,12 @@ the type's own before traits'; two that both apply in one tier, a blanket
 `impl<T: Shape> Describe for T` among them, are an error. There are no trait
 objects: every call is resolved when the caller is specialized.
 
+An enum is one of its cases, each with its own payload: `enum List<T> = Nil |
+Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`, in
+expressions and in `match` arms, which test literals, cases and struct fields and
+bind names. A match must cover every value. Bitwise `|` binds loosest of the
+binary operators, so an arm's body ends at the next bar; write `(x | y) == z`.
+
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
 Integer literals are `Int32` and float literals `Float64`; a primitive type

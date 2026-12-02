@@ -13,6 +13,8 @@ from . import ast, vocab
 __all__ = [
     "ArrayType",
     "Bundle",
+    "EnumDecl",
+    "EnumType",
     "Field",
     "ImplDecl",
     "ParamType",
@@ -43,7 +45,10 @@ def describe(type_: Type) -> str:
             return (
                 "{" + ", ".join(f"{f.name}: {describe(f.type)}" for f in fields) + "}"
             )
-        case StructType(declaration=declaration, arguments=arguments):
+        case (
+            StructType(declaration=declaration, arguments=arguments)
+            | EnumType(declaration=declaration, arguments=arguments)
+        ):
             spelled = ", ".join(map(describe, arguments))
             return declaration.name + (f"<{spelled}>" if arguments else "")
         case ParamType(name=name):
@@ -61,11 +66,13 @@ def erase(type_: Type) -> Type:
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
             return StructType(declaration, tuple(map(erase, arguments)))
+        case EnumType(declaration=declaration, arguments=arguments):
+            return EnumType(declaration, tuple(map(erase, arguments)))
         case PrimitiveType():
             return type_
 
 
-type Type = PrimitiveType | ArrayType | RecordType | StructType | ParamType
+type Type = PrimitiveType | ArrayType | RecordType | StructType | EnumType | ParamType
 
 
 #
@@ -76,6 +83,15 @@ type Type = PrimitiveType | ArrayType | RecordType | StructType | ParamType
 @dataclass(frozen=True, eq=False)
 class StructDecl:
     node: ast.Struct
+
+    @property
+    def name(self) -> str:
+        return self.node.name
+
+
+@dataclass(frozen=True, eq=False)
+class EnumDecl:
+    node: ast.Enum
 
     @property
     def name(self) -> str:
@@ -109,7 +125,7 @@ class Bundle:
     """
 
     name: str
-    declaration: StructDecl | TraitDecl | None
+    declaration: StructDecl | EnumDecl | TraitDecl | None
     impls: tuple[ImplDecl, ...]
 
 
@@ -142,6 +158,12 @@ class RecordType:
 @dataclass(frozen=True)
 class StructType:
     declaration: StructDecl
+    arguments: tuple[Type, ...] = ()
+
+
+@dataclass(frozen=True)
+class EnumType:
+    declaration: EnumDecl
     arguments: tuple[Type, ...] = ()
 
 

@@ -13,6 +13,7 @@ __all__ = [
     "Array",
     "Builtin",
     "Call",
+    "Cast",
     "Const",
     "Expr",
     "Function",
@@ -30,6 +31,7 @@ __all__ = [
     "Seq",
     "Struct",
     "Type",
+    "Unreachable",
     "ValType",
     "format_lir",
 ]
@@ -88,8 +90,12 @@ type Type = Scalar | Ref
 
 @dataclass(frozen=True)
 class Struct:
+    """A struct, final unless open; a case of an enum names the enum as parent."""
+
     name: str
     fields: tuple[Type, ...]
+    parent: str | None = None
+    open: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,12 +179,11 @@ class Call:
 
 @dataclass(frozen=True)
 class New:
+    """Allocate a struct; an enum's case is typed as its enum."""
+
     layout: str
     operands: tuple[Expr, ...]
-
-    @property
-    def type(self) -> Type:
-        return Ref(self.layout)
+    type: Type
 
 
 @dataclass(frozen=True)
@@ -208,8 +213,39 @@ class Index:
     packed: bool = False
 
 
+@dataclass(frozen=True)
+class Cast:
+    """Narrow an enum to the case its tag says it is."""
+
+    layout: str
+    value: Expr
+
+    @property
+    def type(self) -> Type:
+        return Ref(self.layout)
+
+
+@dataclass(frozen=True)
+class Unreachable:
+    """A trap, where checking proved control cannot arrive."""
+
+    type: Type
+
+
 type Expr = (
-    Const | Local | Let | Seq | If | Builtin | Call | New | NewArray | Get | Index
+    Const
+    | Local
+    | Let
+    | Seq
+    | If
+    | Builtin
+    | Call
+    | New
+    | NewArray
+    | Get
+    | Index
+    | Cast
+    | Unreachable
 )
 
 
@@ -220,8 +256,9 @@ type Expr = (
 
 def format_layout(layout: Layout) -> str:
     match layout:
-        case Struct(name=name, fields=fields):
-            return f"struct {name} {{ {', '.join(map(format_type, fields))} }}"
+        case Struct(name=name, fields=fields, parent=parent):
+            extends = f" <: {parent}" if parent else ""
+            return f"struct {name}{extends} {{ {', '.join(map(format_type, fields))} }}"
         case Array(name=name, element=element, packed=packed):
             return f"array {name} {{ {'i8' if packed else format_type(element)} }}"
 
@@ -276,6 +313,10 @@ def format_expr(expr: Expr, indent: str) -> str:
             return f"{format_expr(receiver, inner)}.{index}"
         case Index(receiver=receiver, index=index):
             return f"{format_expr(receiver, inner)}[{format_expr(index, inner)}]"
+        case Cast(layout=layout, value=value):
+            return f"(cast {layout} {format_expr(value, inner)})"
+        case Unreachable():
+            return "unreachable"
 
 
 def format_list(exprs: tuple[Expr, ...], indent: str) -> str:

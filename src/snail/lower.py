@@ -16,8 +16,9 @@ and two candidates in one tier are a conflict.
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
+from pathlib import Path
 
-from . import ast, builtins, lir, vocab
+from . import ast, builtins, lir, source, vocab
 from . import types as t
 from .excepts import TypeCheckError, UserError
 from .source import Loc
@@ -60,9 +61,12 @@ def lower(files: tuple[ast.File, ...], entry: str) -> lir.Module:
 #
 
 
+type Declaration = t.StructDecl | t.EnumDecl | t.TraitDecl
+
+
 @dataclass(frozen=True)
 class Declarations:
-    types: Mapping[str, t.StructDecl | t.TraitDecl]
+    types: Mapping[str, Declaration]
     bundles: Mapping[str, t.Bundle]
 
     @property
@@ -76,13 +80,17 @@ def declare(files: tuple[ast.File, ...]) -> Declarations:
     nodes = tuple(d for file in files for d in file.definitions)
     named = tuple(n for n in nodes if not isinstance(n, ast.Impl))
     unique(tuple((n.name, n.loc) for n in named), "definition")
-    types: dict[str, t.StructDecl | t.TraitDecl] = {}
+    types: dict[str, Declaration] = {}
     for node in named:
         if isinstance(node, ast.Struct):
             fields = tuple((f.declaration.name, f.loc) for f in node.field_list)
             unique(fields, "field")
             unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
             types[node.name] = t.StructDecl(node)
+        elif isinstance(node, ast.Enum):
+            unique(tuple((c.name, c.loc) for c in node.cases), "case")
+            unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
+            types[node.name] = t.EnumDecl(node)
         else:
             check_members(node.body)
             types[node.name] = t.TraitDecl(node)
@@ -95,7 +103,7 @@ def declare(files: tuple[ast.File, ...]) -> Declarations:
 
 def declare_impl(
     node: ast.Impl,
-    types: Mapping[str, t.StructDecl | t.TraitDecl],
+    types: Mapping[str, Declaration],
 ) -> t.ImplDecl:
     """An impl of a trait defines exactly its abstract methods: it overrides nothing."""
     check_members(node.def_list)
@@ -125,7 +133,7 @@ def declare_impl(
 
 
 def bundle(
-    types: Mapping[str, t.StructDecl | t.TraitDecl],
+    types: Mapping[str, Declaration],
     impls: tuple[t.ImplDecl, ...],
 ) -> Mapping[str, t.Bundle]:
     """Group each impl with the type it is for, or else with its trait."""
@@ -133,7 +141,7 @@ def bundle(
     for impl in impls:
         head = impl.node.type
         if isinstance(head, ast.IdType) and isinstance(
-            types.get(head.name), t.StructDecl
+            types.get(head.name), t.StructDecl | t.EnumDecl
         ):
             name = head.name
         elif impl.trait is not None:
@@ -156,7 +164,7 @@ def check_members(defs: tuple[ast.Def, ...]) -> None:
 
 def trait_named(
     node: ast.Type,
-    types: Mapping[str, t.StructDecl | t.TraitDecl],
+    types: Mapping[str, Declaration],
 ) -> t.TraitDecl:
     found = types.get(node.name) if isinstance(node, ast.IdType) else None
     if not isinstance(found, t.TraitDecl) or (
@@ -166,7 +174,9 @@ def trait_named(
     return found
 
 
-def formals_of(node: ast.Struct | ast.Trait | ast.Impl) -> tuple[ast.Formal, ...]:
+def formals_of(
+    node: ast.Struct | ast.Enum | ast.Trait | ast.Impl,
+) -> tuple[ast.Formal, ...]:
     defs = node.body if isinstance(node, ast.Trait) else ()
     if isinstance(node, ast.Impl):
         defs = node.def_list
@@ -376,7 +386,7 @@ class Program:
 
     def self_type(self, specialization: Specialization) -> t.Type:
         found = self.type_scope(specialization).types["Self"]
-        assert not isinstance(found, t.StructDecl | t.TraitDecl)
+        assert not isinstance(found, t.StructDecl | t.EnumDecl | t.TraitDecl)
         return found
 
     def parameter(self, formal: ast.Formal, actual: t.Type) -> t.ParamType:
@@ -579,10 +589,99 @@ class Program:
             case t.RecordType() | t.StructType():
                 fields = self.fields(type_)
                 layout = lir.Struct(name, tuple(self.ir_type(f.type) for f in fields))
+            case t.EnumType():
+                return self.lay_out_enum(type_, name)
             case t.PrimitiveType() | t.ParamType():
                 raise AssertionError("primitives are not laid out")
         self.layouts[name] = layout
         return name
+
+    def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
+        """The enum is a struct holding a tag; each case extends it with a payload."""
+        self.layouts[name] = lir.Struct(name, (I32,), open=True)
+        for case, payload in self.cases(type_):
+            fields = (I32, *map(self.ir_type, payload))
+            self.layouts[f"{name}.{case}"] = lir.Struct(
+                f"{name}.{case}", fields, parent=name
+            )
+        return name
+
+    def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Type, ...]], ...]:
+        """Each case's name and payload types, at the enum's type arguments."""
+        formals = (f.name for f in type_.declaration.node.formals)
+        scope = Scope(
+            {
+                **self.declarations.types,
+                **dict(zip(formals, type_.arguments, strict=True)),
+            }
+        )
+        return tuple(
+            (c.name, tuple(resolve(p, scope) for p in c.payload))
+            for c in type_.declaration.node.cases
+        )
+
+    def exhaustive(
+        self, rows: tuple[tuple[ast.Pattern, ...], ...], types: tuple[t.Type, ...]
+    ) -> bool:
+        """Whether some row matches every tuple of values of these types.
+
+        The first column splits by what its type can be: each case of an enum,
+        each Bool, the fields of a struct. A row whose first pattern matches
+        anything stays in every split; a type with no such split, like Int32,
+        keeps only those rows. A column that no row tests is not split, which
+        is also what ends the descent into a recursive enum.
+        """
+        if not types:
+            return bool(rows)
+        first, rest = types[0], types[1:]
+
+        def anything(width: int) -> tuple[tuple[ast.Pattern, ...], ...]:
+            wild = (ast.WildcardPattern(loc=ANYWHERE),) * width
+            return tuple(wild + r[1:] for r in rows if irrefutable(r[0]))
+
+        if all(irrefutable(r[0]) for r in rows):
+            return self.exhaustive(anything(0), rest)
+        match first:
+            case t.EnumType():
+                return all(
+                    self.exhaustive(
+                        tuple(
+                            r[0].arguments + r[1:]
+                            for r in rows
+                            if isinstance(r[0], ast.CasePattern) and r[0].case == case
+                        )
+                        + anything(len(payload)),
+                        payload + rest,
+                    )
+                    for case, payload in self.cases(first)
+                )
+            case t.PrimitiveType(name="Bool"):
+                return all(
+                    self.exhaustive(
+                        tuple(
+                            r[1:]
+                            for r in rows
+                            if isinstance(r[0], ast.LiteralPattern)
+                            and r[0].value == ast.BoolExpr(loc=r[0].value.loc, value=b)
+                        )
+                        + anything(0),
+                        rest,
+                    )
+                    for b in (True, False)
+                )
+            case t.StructType():
+                fields = self.fields(first)
+                return self.exhaustive(
+                    tuple(
+                        tuple(field_pattern(r[0], f.name) for f in fields) + r[1:]
+                        for r in rows
+                        if isinstance(r[0], ast.StructPattern)
+                    )
+                    + anything(len(fields)),
+                    tuple(f.type for f in fields) + rest,
+                )
+            case _:
+                return self.exhaustive(anything(0), rest)
 
     def fields(self, type_: t.Type) -> tuple[t.Field, ...]:
         match type_:
@@ -625,10 +724,10 @@ class Scope:
     expression that reads it.
     """
 
-    types: Mapping[str, t.Type | t.StructDecl | t.TraitDecl]
+    types: Mapping[str, t.Type | Declaration]
     values: Mapping[str, Typed] = field(default_factory=dict[str, Typed])
 
-    def lookup_type(self, name: str, loc: Loc) -> t.Type | t.StructDecl | t.TraitDecl:
+    def lookup_type(self, name: str, loc: Loc) -> t.Type | Declaration:
         if name not in self.types:
             raise TypeCheckError(loc, f"unknown type {name!r}")
         return self.types[name]
@@ -698,6 +797,10 @@ class Body:
                 return self.array(node, expected)
             case ast.RecordExpr():
                 return self.record(node, expected)
+            case ast.CaseExpr():
+                return self.case(node, expected)
+            case ast.MatchExpr():
+                return self.match(node, expected)
             case ast.ConstructionExpr():
                 return self.construct(node, expected)
             case ast.DotExpr():
@@ -729,7 +832,10 @@ class Body:
 
     def check_struct_bounds(self, type_: t.Type, loc: Loc) -> None:
         match type_:
-            case t.StructType(declaration=declaration, arguments=arguments):
+            case (
+                t.StructType(declaration=declaration, arguments=arguments)
+                | t.EnumType(declaration=declaration, arguments=arguments)
+            ):
                 self.program.check_bounds(declaration.node.formals, arguments, loc)
                 for argument in arguments:
                     self.check_struct_bounds(argument, loc)
@@ -818,7 +924,7 @@ class Body:
             case t.StructType() | t.ArrayType() | t.RecordType():
                 equality = builtins.reference_equality(node.operator)
                 found = (equality, "Bool") if equality else None
-            case t.ParamType():
+            case t.ParamType() | t.EnumType():
                 found = None
         if found is None:
             raise undefined(node.operator, left.type, node.loc)
@@ -926,6 +1032,256 @@ class Body:
         )
         return Typed(self.build(type_, node.fields, values), type_)
 
+    def case(self, node: ast.CaseExpr, expected: t.Type | None) -> Typed:
+        """Build an enum's case; type arguments are written, expected, or read off."""
+        declaration = self.scope.lookup_type(node.type.name, node.type.loc)
+        if isinstance(declaration, t.EnumDecl) and not node.type.arguments:
+            formals = tuple(f.name for f in declaration.node.formals)
+            if not formals:
+                type_: t.Type = t.EnumType(declaration)
+            elif (
+                isinstance(expected, t.EnumType) and expected.declaration is declaration
+            ):
+                type_ = expected
+            else:
+                found = next(
+                    (c for c in declaration.node.cases if c.name == node.case), None
+                )
+                if found is None or len(found.payload) != len(node.arguments):
+                    raise TypeCheckError(
+                        node.loc, f"{node.case} does not fit {node.type.name}"
+                    )
+                values, arguments = self.deduce_arguments(
+                    formals, found.payload, node.arguments, (), node.loc
+                )
+                type_ = t.EnumType(declaration, arguments)
+                return self.build_case(type_, node, values)
+        else:
+            type_ = self.type_of(node.type)
+        return self.build_case(type_, node, None)
+
+    def build_case(
+        self,
+        type_: t.Type,
+        node: ast.CaseExpr,
+        synthesized: tuple[Typed, ...] | None,
+    ) -> Typed:
+        if not isinstance(type_, t.EnumType):
+            raise TypeCheckError(node.loc, f"{t.describe(type_)} is not an enum")
+        self.check_struct_bounds(type_, node.loc)
+        tag, payload = self.find_case(type_, node.case, node.loc)
+        if len(node.arguments) != len(payload):
+            raise TypeCheckError(
+                node.loc,
+                f"{node.case} takes {len(payload)} values, not {len(node.arguments)}",
+            )
+        if synthesized is None:
+            values = tuple(
+                self.check(a, ty) for a, ty in zip(node.arguments, payload, strict=True)
+            )
+        else:
+            values = tuple(
+                self.coerce(v, ty, a.loc)
+                for a, v, ty in zip(node.arguments, synthesized, payload, strict=True)
+            )
+        enum = self.program.layout_of(type_)
+        layout = f"{enum}.{node.case}"
+        return Typed(
+            lir.New(layout, (lir.Const(I32, tag), *values), lir.Ref(enum)), type_
+        )
+
+    def deduce_arguments(
+        self,
+        formals: tuple[str, ...],
+        patterns: tuple[ast.Type, ...],
+        arguments: tuple[ast.Expr, ...],
+        seed: tuple[tuple[ast.Type, t.Type], ...],
+        loc: Loc,
+    ) -> tuple[tuple[Typed, ...], tuple[t.Type, ...]]:
+        """Lower arguments left to right, reading type parameters off each.
+
+        Each argument is lowered with its parameter's type as a hint once the
+        parameters it mentions are known, so `Cons(x, Nil)` learns `T` from
+        `x` before it needs it for `Nil`.
+        """
+        names = frozenset(formals)
+        bound: Mapping[str, t.Type] = reduce(
+            lambda acc, pair: bind_formals(pair[0], pair[1], names, acc), seed, {}
+        )
+        values: list[Typed] = []
+        for pattern, argument in zip(patterns, arguments, strict=True):
+            known = mentioned_names(pattern) & names <= bound.keys()
+            hint = (
+                resolve(pattern, Scope({**self.scope.types, **bound}))
+                if known
+                else None
+            )
+            value = self.lower(argument, hint)
+            bound = bind_formals(pattern, value.type, names, bound)
+            values.append(value)
+        missing = tuple(f for f in formals if f not in bound)
+        if missing:
+            raise TypeCheckError(
+                loc, f"cannot infer {', '.join(missing)}; write the type arguments"
+            )
+        return tuple(values), tuple(bound[f] for f in formals)
+
+    def find_case(
+        self, type_: t.EnumType, name: str, loc: Loc
+    ) -> tuple[int, tuple[t.Type, ...]]:
+        """A case's tag, its position in the enum, and its payload types."""
+        for tag, (case, payload) in enumerate(self.program.cases(type_)):
+            if case == name:
+                return tag, payload
+        raise TypeCheckError(loc, f"{t.describe(type_)} has no case {name}")
+
+    #
+    # Matching
+    #
+
+    def match(self, node: ast.MatchExpr, expected: t.Type | None) -> Typed:
+        """Test each arm's pattern in turn; checking proved one of them matches."""
+        value = self.lower(node.value)
+        subject = Typed(
+            lir.Local(
+                binding_site("match", node.loc), self.program.ir_type(value.type)
+            ),
+            value.type,
+        )
+        if not self.program.exhaustive(
+            tuple((arm.pattern,) for arm in node.arms), (value.type,)
+        ):
+            raise TypeCheckError(
+                node.loc, f"this match does not cover every {t.describe(value.type)}"
+            )
+        arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
+        result = expected
+        bodies: list[lir.Expr] = []
+        for arm, (_, bindings) in zip(node.arms, arms, strict=True):
+            body = self.bind_all(bindings)
+            if result is None:
+                lowered = body.lower(arm.body)
+                result, ir = lowered.type, lowered.ir
+            else:
+                ir = body.check(arm.body, result)
+            bodies.append(self.with_bindings(bindings, ir))
+        assert result is not None
+        chain: lir.Expr = lir.Unreachable(self.program.ir_type(result))
+        for (condition, _), body in reversed(tuple(zip(arms, bodies, strict=True))):
+            chain = body if condition is None else lir.If(condition, body, chain)
+        assert isinstance(subject.ir, lir.Local)
+        return Typed(lir.Let(subject.ir.name, value.ir, chain), result)
+
+    def test(
+        self, pattern: ast.Pattern, subject: Typed
+    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
+        """The condition under which a pattern matches, if any, and what it binds."""
+        match pattern:
+            case ast.WildcardPattern():
+                return None, ()
+            case ast.BindPattern():
+                return None, ((pattern, subject),)
+            case ast.LiteralPattern(value=ast.ParenExpr()):
+                self.coerce(Typed(lir.Const(I32, 0), UNIT), subject.type, pattern.loc)
+                return None, ()
+            case ast.LiteralPattern(value=value):
+                literal = self.lower(value)
+                self.coerce(literal, subject.type, pattern.loc)
+                found = (
+                    builtins.binary("==", subject.type.name)
+                    if isinstance(subject.type, t.PrimitiveType)
+                    and subject.type.name != "Text"
+                    else None
+                )
+                if found is None:
+                    raise TypeCheckError(
+                        pattern.loc, f"cannot match {t.describe(subject.type)} by value"
+                    )
+                return lir.Builtin(found[0], (subject.ir, literal.ir), I32), ()
+            case ast.CasePattern():
+                return self.test_case(pattern, subject)
+            case ast.StructPattern():
+                return self.test_struct(pattern, subject)
+            case _:
+                raise NotImplementedError()
+
+    def test_case(
+        self, pattern: ast.CasePattern, subject: Typed
+    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
+        type_ = subject.type
+        if not isinstance(type_, t.EnumType) or type_.declaration.name != pattern.type:
+            raise TypeCheckError(
+                pattern.loc, f"a {t.describe(subject.type)} is never a {pattern.type}"
+            )
+        tag, payload = self.find_case(type_, pattern.case, pattern.loc)
+        if len(pattern.arguments) != len(payload):
+            raise TypeCheckError(
+                pattern.loc, f"{pattern.case} holds {len(payload)} values"
+            )
+        enum = self.program.layout_of(type_)
+        layout = f"{enum}.{pattern.case}"
+        is_case = lir.Builtin(
+            f"(i32.eq {{0}} (i32.const {tag}))",
+            (lir.Get(enum, 0, subject.ir, I32),),
+            I32,
+        )
+        narrowed = lir.Cast(layout, subject.ir)
+        parts = tuple(
+            self.test(
+                argument,
+                Typed(lir.Get(layout, 1 + i, narrowed, self.program.ir_type(ty)), ty),
+            )
+            for i, (argument, ty) in enumerate(
+                zip(pattern.arguments, payload, strict=True)
+            )
+        )
+        return conjunction((is_case, *(c for c, _ in parts))), tuple(
+            b for _, bindings in parts for b in bindings
+        )
+
+    def test_struct(
+        self, pattern: ast.StructPattern, subject: Typed
+    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
+        type_ = subject.type
+        if (
+            not isinstance(type_, t.StructType)
+            or type_.declaration.name != pattern.type
+        ):
+            raise TypeCheckError(
+                pattern.loc, f"a {t.describe(subject.type)} is never a {pattern.type}"
+            )
+        fields = self.program.fields(type_)
+        names = {f.name: i for i, f in enumerate(fields)}
+        layout = self.program.layout_of(type_)
+        parts: list[
+            tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
+        ] = []
+        for f in pattern.fields:
+            if f.name not in names:
+                raise TypeCheckError(f.loc, f"{pattern.type} has no field {f.name!r}")
+            ty = fields[names[f.name]].type
+            get = lir.Get(layout, names[f.name], subject.ir, self.program.ir_type(ty))
+            inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
+            parts.append(self.test(inner, Typed(get, ty)))
+        return conjunction(tuple(c for c, _ in parts)), tuple(
+            b for _, bindings in parts for b in bindings
+        )
+
+    def bind_all(self, bindings: tuple[tuple[ast.BindPattern, Typed], ...]) -> Body:
+        unique(tuple((b.name, b.loc) for b, _ in bindings), "binding")
+        body = self
+        for b, value in bindings:
+            local = lir.Local(binding_site(b.name, b.loc), value.ir.type)
+            body = body.bind(b.name, Typed(local, value.type))
+        return body
+
+    def with_bindings(
+        self, bindings: tuple[tuple[ast.BindPattern, Typed], ...], body: lir.Expr
+    ) -> lir.Expr:
+        for b, value in reversed(bindings):
+            body = lir.Let(binding_site(b.name, b.loc), value.ir, body)
+        return body
+
     def build(
         self,
         type_: t.Type,
@@ -936,12 +1292,14 @@ class Body:
         layout = self.program.layout_of(type_)
         order = tuple(f.name for f in self.program.fields(type_))
         if tuple(f.name for f in fields) == order:
-            return lir.New(layout, values)
+            return lir.New(layout, values, lir.Ref(layout))
         temporaries = {
             f.name: lir.Local(binding_site(f.name, f.loc), v.type)
             for f, v in zip(fields, values, strict=True)
         }
-        built: lir.Expr = lir.New(layout, tuple(temporaries[n] for n in order))
+        built: lir.Expr = lir.New(
+            layout, tuple(temporaries[n] for n in order), lir.Ref(layout)
+        )
         for f, value in reversed(tuple(zip(fields, values, strict=True))):
             built = lir.Let(temporaries[f.name].name, value, built)
         return built
@@ -1049,13 +1407,9 @@ class Body:
                 self.check(a, ty) for a, ty in zip(node.arguments, types, strict=True)
             )
             return Specialization.at(method, type_arguments), values, result
-        synthesized = tuple(self.lower(a) for a in node.arguments)
         hint = ((view.return_type, expected),) if view.return_type and expected else ()
-        patterns = tuple(p.type for p in view.params)
-        type_arguments = deduce(
-            formals,
-            tuple(zip(patterns, (v.type for v in synthesized), strict=True)) + hint,
-            node.loc,
+        synthesized, type_arguments = self.deduce_arguments(
+            formals, tuple(p.type for p in view.params), node.arguments, hint, node.loc
         )
         self.program.check_bounds(view.formals, type_arguments, node.loc)
         types, result = self.program.caller_signature(method, type_arguments)
@@ -1066,6 +1420,36 @@ class Body:
         return Specialization.at(method, type_arguments), values, result
 
 
+#
+# Exhaustiveness
+#
+
+
+def conjunction(conditions: tuple[lir.Expr | None, ...]) -> lir.Expr | None:
+    """All of the conditions, in order; None when there are none."""
+    present = tuple(c for c in conditions if c is not None)
+    if not present:
+        return None
+    return reduce(
+        lambda acc, c: lir.If(acc, c, lir.Const(I32, 0)), present[1:], present[0]
+    )
+
+
+def irrefutable(pattern: ast.Pattern) -> bool:
+    return isinstance(pattern, ast.WildcardPattern | ast.BindPattern) or (
+        isinstance(pattern, ast.LiteralPattern)
+        and isinstance(pattern.value, ast.ParenExpr)
+    )
+
+
+def field_pattern(pattern: ast.StructPattern, name: str) -> ast.Pattern:
+    for f in pattern.fields:
+        if f.name == name:
+            return f.pattern or ast.BindPattern(loc=f.loc, name=name)
+    return ast.WildcardPattern(loc=pattern.loc)
+
+
+#
 #
 # Types from syntax
 #
@@ -1090,6 +1474,15 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 ):
                     return t.StructType(found, resolved)
                 case t.StructDecl(node=declaration):
+                    raise TypeCheckError(
+                        node.loc,
+                        f"{name} expects {len(declaration.formals)} type arguments",
+                    )
+                case t.EnumDecl(node=declaration) if len(resolved) == len(
+                    declaration.formals
+                ):
+                    return t.EnumType(found, resolved)
+                case t.EnumDecl(node=declaration):
                     raise TypeCheckError(
                         node.loc,
                         f"{name} expects {len(declaration.formals)} type arguments",
@@ -1132,9 +1525,9 @@ def bind_formals(
     match pattern, actual:
         case ast.IdType(name=name), _ if name in formals:
             return bound if name in bound else {**bound, name: actual}
-        case ast.IdType(arguments=patterns), t.StructType(arguments=actuals) if len(
-            patterns
-        ) == len(actuals):
+        case ast.IdType(arguments=patterns), t.StructType(
+            arguments=actuals
+        ) | t.EnumType(arguments=actuals) if len(patterns) == len(actuals):
             return reduce(
                 lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
                 zip(patterns, actuals, strict=True),
@@ -1163,6 +1556,12 @@ def bind_formals(
 
 
 SPECIALIZATION_LIMIT = 512
+
+# Where a pattern the checker makes up stands: it is never reported.
+ANYWHERE = Loc(
+    source.File(Path("<checker>"), ""),
+    source.Span(source.Cursor(0, 0, 0), source.Cursor(0, 0, 0)),
+)
 
 I32 = lir.Scalar("i32")
 BOOL = t.PrimitiveType("Bool")
