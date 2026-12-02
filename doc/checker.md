@@ -263,11 +263,9 @@ place(expression) -> (place term, type)
 
 A place is a local, a field of a place, an element of a place, or what a
 place that is a `Box` holds. `Ref(e)` and `whole(e)` accept a place, or
-any expression that is a `Ref`, whose object is elsewhere. Given an
-owner with no name, they bind it to a hidden local of the enclosing
-`let`, clause or function, which is then a place. A path that ends in a
-`Copy` part is a read that copies. Anything else in a value position
-takes the value.
+any expression that is a `Ref`, whose object is elsewhere. A path that
+ends in a `Copy` part is a read that copies. Anything else in a value
+position takes the value.
 
 `Ref(e)` is the type when a type is expected, and a reference to the
 place `e` otherwise. A place is never a type, so the two cannot be
@@ -333,10 +331,11 @@ them out of a clause's row before it evaluates the rest.
    `state_ref: Fn() -> Ref(S)`. `finish` marked `Continue(S)` has the
    last two.
 
-`continue` is an affine value like any `FnOnce`, so nothing here says
-that it runs once: the ownership pass does. That pass also checks that
-`state()` is called at most once on a path, and decides what a clause
-costs from where `continue` is called (README, section 4).
+`continue` is an owner like any `FnOnce`: called, handed on or dropped,
+once. So nothing here says that it runs once: the ownership pass does.
+That pass also checks that `state()` is called at most once on a path,
+and decides what a clause costs from where `continue` is called (README,
+section 4).
 
 A clause for an operation that answers `Never`, such as `raise`, cannot
 answer, so it is marked or it does not return.
@@ -406,11 +405,13 @@ decides what the README's section 2 says in terms of names:
 
 - a name taken is finished; a later use is an error that points at the
   take;
+- an owner is handed over, taken apart or dropped on every path; one
+  still held at the end of a path is an error there;
 - which fields of a value have been taken, for `{ v with x = e }`;
-- where each value is let go: after its last use, or for a local that
-  is referred to, at the end of its name;
-- where a `Ref` is copied, which adds to a count, and where an object is
-  consumed, which looks at one;
+- where a `Ref` is let go, after its last use, and where one is copied,
+  which adds to a count;
+- that no owner is dropped while a `Ref` made from it in the same
+  function is still to be used;
 - which locals are referred to and so have a count;
 - that no result is built from a `Ref` to a local of the same function,
   where that can be seen without looking into a call;
@@ -419,8 +420,12 @@ decides what the README's section 2 says in terms of names:
 - that `state()` is called at most once on a path, and what a clause
   does with `continue`.
 
+It inserts no drop: the program wrote them, and this pass only checks.
+So a call written last is a tail call with nothing after it.
+
 It checks generic definitions as they are written, once. So what it
-needs to know of a type variable has to be in a `where`.
+needs to know of a type variable has to be in a `where`, and a `T` it
+knows nothing of is an owner.
 
 Five findings of the third reading are settled here and nowhere else:
 what a `handle` captures (1), where an update looks at the count (2),

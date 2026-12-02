@@ -54,5 +54,8 @@ def total(values: Span(f32)) -> f32 =
     in
     go(0, 0.0)
 
+# `samples` is this function's to let go, and it says where. `matrix` is
+# Copy: it ends with the frame.
 def totals(samples: Vec(f32), matrix: Mat4) -> (f32, f32) =
-    (total(whole(samples)), total(whole(matrix.cells)))
+    let sums = (total(whole(samples)), total(whole(matrix.cells))) in
+    (drop(samples); sums)

@@ -58,18 +58,19 @@ effect Write =
 # The buffer is the handler's state. `write` takes it, so nothing else can
 # see the old one, and `append` extends it where it lies while there is
 # room. A write is answered in place until the buffer is full, and only
-# then does anything reach the host. `finish` only reads what is left, so
-# it asks for a Ref.
+# then does anything reach the host, and the buffer that was written is
+# dropped. `finish` writes what is left and lets the state go: a body
+# that comes to its end abandons nothing, so nothing is freed for it.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
         fun finish(value: A) Continue(Vec(u8)) + IO -> A =
-            (write_all(out, whole(state_ref())); value)
+            (write_all(out, whole(state_ref())); drop(state()); value)
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
             if length(all) < limit then continue((), all)
-            else (write_all(out, whole(all)); continue((), empty()))
+            else (write_all(out, whole(all)); drop(all); continue((), empty()))
 
 # ---- A generator ----
 

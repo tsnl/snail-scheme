@@ -33,13 +33,14 @@ def range(from: i64, to: i64) -> List(i64) =
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # clone, which is written. Handing `xs` to both does not compile.
-# `squares` and `cubes` are referred to, so each has a count beside it in
-# this frame. Nothing is allocated for that, and each Ref is gone when
-# `sum` returns, before the lists are dropped.
+# Both lambdas and both lists are owners that nothing takes, so each is
+# dropped, and that is written too. Each Ref is gone when the call it was
+# handed to returns, which is before its owner is dropped.
 def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
     let cube = |x| x * x * x in
     let squares = map(Ref(square), xs:clone()) in
     let cubes = map(Ref(cube), xs) in
-    (sum(Ref(squares)), sum(Ref(cubes)))
+    let sums = (sum(Ref(squares)), sum(Ref(cubes))) in
+    (drop(square); drop(cube); drop(squares); drop(cubes); sums)

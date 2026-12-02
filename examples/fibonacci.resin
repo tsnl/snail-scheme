@@ -1,5 +1,5 @@
 # Nothing here touches the heap: an i32 is its four bytes, and `recur` is a
-# loop, since a call in tail position reuses its frame.
+# loop, since a call written last reuses its frame.
 export { fibonacci, fast_fibonacci }
 
 def fibonacci(n: i32) -> i32 =
