@@ -1,4 +1,0 @@
-# Local definitions end with `in` before the body that uses them.
-def f(x: i32) -> i32 =
-    def g() -> i32 = x
-    g()

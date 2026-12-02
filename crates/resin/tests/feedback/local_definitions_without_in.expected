@@ -1,3 +1,0 @@
-tests/feedback/local_definitions_without_in.resin:3:23: syntax error: expected `in` after these local definitions
-3 |     def g() -> i32 = x
-  |                       ^

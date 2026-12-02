@@ -22,7 +22,7 @@ def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) =
 # of `x`, which is Copy, and a Ref into the tail's box in place of the one
 # matched, so the walk changes no count.
 def sum(xs: Ref(List(i64))) -> i64 =
-    def go(rest: Ref(List(i64)), total: i64) -> i64 =
+    fun go(rest: Ref(List(i64)), total: i64) -> i64 =
         match rest with
         | List.Empty -> total
         | List.Cons(x, tail) -> go(tail, total + x)

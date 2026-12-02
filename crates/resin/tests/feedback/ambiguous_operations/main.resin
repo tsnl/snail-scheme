@@ -5,6 +5,6 @@ import {
 }
 
 effect Fail =
-    raise: Fn() -> Never
+    fun raise() -> Never
 
 def failed() Fail -> i32 = Fail.raise()

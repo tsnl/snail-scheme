@@ -17,7 +17,7 @@ enum Color =
 | RGB8(Vec3(u8))
 
 trait ToHex =
-    to_hex: Fn(value: Self) -> String
+    fun to_hex(value: Self) -> String
 
 impl Vec3(u8): ToHex =
     fun to_hex(value: Self) -> String =

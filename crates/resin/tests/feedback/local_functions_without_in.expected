@@ -1,0 +1,3 @@
+tests/feedback/local_functions_without_in.resin:3:23: syntax error: expected `in` after these local functions
+3 |     fun g() -> i32 = x
+  |                       ^

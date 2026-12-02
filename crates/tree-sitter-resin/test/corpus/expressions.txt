@@ -62,15 +62,14 @@ def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
           right: (identifier))))))
 
 ================================================================================
-A method call, chained, beside the colons that mean has type and implements
+A pipe, chained: it binds as a call does
 ================================================================================
 
-def x: u64 = xs:append(more).items:length()
+def x: u64 = xs |> append(more) |> length()
 
-def y: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()
+def y: bool = a + b |> f(c) == &xs |> length()
 
-impl Vec3(u8): Show(u8) =
-    fun show(value: Self) -> String = value.x:to_string()
+def z: u64 = if c then &b.items |> at(0).* else r.* |> clone() |> Sizes.of()?
 
 --------------------------------------------------------------------------------
 
@@ -78,58 +77,48 @@ impl Vec3(u8): Show(u8) =
   (definition
     name: (identifier)
     type: (identifier)
-    body: (method_call_expression
-      receiver: (field_expression
-        value: (method_call_expression
-          receiver: (identifier)
-          method: (method_name)
-          argument: (identifier))
-        field: (identifier))
-      method: (method_name)))
+    body: (pipe_expression
+      left: (pipe_expression
+        left: (identifier)
+        function: (identifier)
+        argument: (identifier))
+      function: (identifier)))
   (definition
     name: (identifier)
     type: (identifier)
     body: (binary_expression
       left: (binary_expression
-        left: (method_call_expression
-          receiver: (reference_expression
-            place: (identifier))
-          method: (method_name))
-        right: (dereference_expression
-          reference: (method_call_expression
-            receiver: (reference_expression
-              place: (field_expression
-                value: (identifier)
-                field: (identifier)))
-            method: (method_name)
-            argument: (integer))))
-      right: (unary_expression
-        operand: (method_call_expression
-          receiver: (method_call_expression
-            receiver: (reference_expression
-              place: (dereference_expression
-                reference: (identifier)))
-            method: (method_name))
-          method: (method_name)))))
-  (impl_declaration
-    type: (call_expression
-      function: (identifier)
-      argument: (identifier))
-    trait: (call_expression
-      function: (identifier)
-      argument: (identifier))
-    (implementation
-      name: (identifier)
-      parameters: (parameters
-        (parameter
-          name: (identifier)
-          type: (identifier)))
-      result: (identifier)
-      body: (method_call_expression
-        receiver: (field_expression
-          value: (identifier)
-          field: (identifier))
-        method: (method_name)))))
+        left: (identifier)
+        right: (pipe_expression
+          left: (identifier)
+          function: (identifier)
+          argument: (identifier)))
+      right: (pipe_expression
+        left: (reference_expression
+          place: (identifier))
+        function: (identifier))))
+  (definition
+    name: (identifier)
+    type: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (dereference_expression
+        reference: (pipe_expression
+          left: (reference_expression
+            place: (field_expression
+              value: (identifier)
+              field: (identifier)))
+          function: (identifier)
+          argument: (integer)))
+      alternative: (try_expression
+        value: (pipe_expression
+          left: (pipe_expression
+            left: (dereference_expression
+              reference: (identifier))
+            function: (identifier))
+          function: (path
+            (identifier)
+            (identifier)))))))
 
 ================================================================================
 A reference to a place, and what a reference points at
@@ -422,12 +411,12 @@ def f() -> i64 =
           right: (identifier))))))
 
 ================================================================================
-A group of local definitions
+A group of local functions
 ================================================================================
 
 def f(n: i32) -> i32 =
-    def even(i: i32) -> bool = if i == 0 then true else odd(i - 1)
-    def odd(i: i32) -> bool = if i == 0 then false else even(i - 1)
+    fun even(i: i32) -> bool = if i == 0 then true else odd(i - 1)
+    fun odd(i: i32) -> bool = if i == 0 then false else even(i - 1)
     in
     even(n)
 
@@ -441,8 +430,8 @@ def f(n: i32) -> i32 =
         name: (identifier)
         type: (identifier)))
     result: (identifier)
-    body: (local_definitions
-      (definition
+    body: (local_functions
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -459,7 +448,7 @@ def f(n: i32) -> i32 =
             argument: (binary_expression
               left: (identifier)
               right: (integer)))))
-      (definition
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -699,7 +688,7 @@ def f() -> (A, i64) =
         name: (identifier)
         type: (identifier)
         value: (integer))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -714,7 +703,7 @@ def f() -> (A, i64) =
         body: (tuple_expression
           (identifier)
           (identifier)))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters)
         row: (call_expression
@@ -733,12 +722,12 @@ def f() -> (A, i64) =
             argument: (binary_expression
               left: (identifier)
               right: (integer)))))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters)
         result: (identifier)
         body: (integer))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -752,7 +741,7 @@ def f() -> (A, i64) =
           (identifier))
         body: (call_expression
           function: (identifier)))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -787,19 +776,19 @@ def f() -> i64 =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters)
         result: (identifier)
         body: (handle_expression
           body: (call_expression
             function: (identifier))
-          (implementation
+          (function
             name: (identifier)
             parameters: (parameters)
             result: (identifier)
             body: (integer))
-          (implementation
+          (function
             name: (identifier)
             parameters: (parameters)
             result: (identifier)
@@ -833,7 +822,7 @@ def f() -> () =
           argument: (identifier))
         value: (call_expression
           function: (identifier)))
-      (implementation
+      (function
         name: (identifier)
         parameters: (parameters
           (parameter

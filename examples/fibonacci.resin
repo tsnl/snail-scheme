@@ -6,7 +6,7 @@ def fibonacci(n: i32) -> i32 =
     if n <= 1 then n else fibonacci(n - 1) + fibonacci(n - 2)
 
 def fast_fibonacci(n: i32) -> i32 =
-    def recur(i: i32, x0: i32, x1: i32) -> i32 =
+    fun recur(i: i32, x0: i32, x1: i32) -> i32 =
         if i == n then x0 else recur(i + 1, x1, x0 + x1)
     in
     recur(0, 0, 1)

@@ -12,7 +12,7 @@ import {
 # ---- An exception ----
 
 effect Exn =
-    raise: Fn(message: String) -> Never
+    fun raise(message: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `drop` makes the
 # result. If it raises, `Return` makes the clause's value the value of
@@ -34,7 +34,7 @@ def parse(text: Str) Exn -> i64 =
 # ---- State ----
 
 effect Counter =
-    next: Fn() -> i64
+    fun next() -> i64
 
 # The handler's state is its `var`. A clause marked `Continue(i64)` takes
 # it with `state()` and hands the next one to `continue`, with its answer.
@@ -53,7 +53,7 @@ def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
 # ---- A stream of writes, buffered ----
 
 effect Write =
-    write: Fn(bytes: Span(u8)) -> ()
+    fun write(bytes: Span(u8)) -> ()
 
 # The buffer is the handler's state. `write` takes it, so nothing else can
 # see the old one, and `append` extends it where it lies while there is
@@ -78,7 +78,7 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
 # ---- A generator ----
 
 effect Yield(T: Type) =
-    yield: Fn(item: T) -> ()
+    fun yield(item: T) -> ()
 
 # `Continue` gives the clause `continue`: the rest of the producer, as a
 # function that may be called once. Here it is called at once, and its

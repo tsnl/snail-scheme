@@ -17,7 +17,7 @@
 //! 1. its own declarations, and as names of their own, each operation of
 //!    its effects and each function of its traits, since both are called
 //!    as plain functions. An enum's cases are not: `List.Cons` is found
-//!    through `List`. Nor are a trait's associated types: `Self::Item`;
+//!    through `List`. Nor are a trait's associated types: `Self.Item`;
 //! 2. the names it imports;
 //! 3. the prelude, which the first two shadow.
 //!
@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{self, DeclarationKind, ExprKind, Name};
+use crate::ast::{self, DeclarationKind, ExprKind, Name, TraitMember};
 use crate::feedback::{Feedback, Kind, Report};
 use crate::load::{Loaded, ModuleName};
 use crate::source::{SourceId, Span};
@@ -315,15 +315,15 @@ fn declared_names(module: &ast::Module, first_item: usize) -> Vec<(Name, Binding
             }
             DeclarationKind::Trait(trait_) => {
                 let members = trait_.members.iter().enumerate();
-                let functions = members.filter(|(_, member)| !is_associated_type(member));
-                let functions = functions.map(|(index, member)| {
-                    (
-                        member.name,
-                        Binding::Member(Member {
+                let functions = members.filter_map(|(index, member)| match member {
+                    TraitMember::Function(function) if !gives_a_type(function) => {
+                        let member = Member {
                             trait_: item,
                             index,
-                        }),
-                    )
+                        };
+                        Some((function.name, Binding::Member(member)))
+                    }
+                    _ => None,
                 });
                 names.extend(functions);
                 trait_.name
@@ -336,15 +336,11 @@ fn declared_names(module: &ast::Module, first_item: usize) -> Vec<(Name, Binding
     names
 }
 
-/// `Item: Type` and `Mapped: Fn(B: Type) -> Type` declare types, which are
-/// reached through a path, `Self::Item`, and are not names of their own.
-fn is_associated_type(member: &ast::Signature) -> bool {
-    let is_type =
-        |expr: &ast::Expr| matches!(&expr.kind, ExprKind::Name(name) if name.text() == "Type");
-    match &member.type_.kind {
-        ExprKind::FunctionType { result, .. } => is_type(result),
-        _ => is_type(&member.type_),
-    }
+/// `fun Mapped(B: Type) -> Type` declares a type, as `Item: Type` does.
+/// Both are reached through the type they belong to, `Self.Item`, and are
+/// not names of their own.
+fn gives_a_type(function: &ast::FunctionDeclaration) -> bool {
+    matches!(&function.header.result.kind, ExprKind::Name(name) if name.text() == "Type")
 }
 
 // ---- Building one scope ----

@@ -1,4 +1,4 @@
 export { Exn, raise }
 
 effect Exn =
-    raise: Fn(message: String) -> Never
+    fun raise(message: String) -> Never

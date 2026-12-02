@@ -138,8 +138,8 @@ An effect with a parameter
 ================================================================================
 
 effect Yield(T: Type) =
-    yield: Fn(item: T) -> ()
-    done: Fn() -> ()
+    fun yield(item: T) -> ()
+    fun done() -> ()
 
 --------------------------------------------------------------------------------
 
@@ -150,17 +150,17 @@ effect Yield(T: Type) =
       (parameter
         name: (identifier)
         type: (identifier)))
-    (signature
+    (function_declaration
       name: (identifier)
-      type: (function_type
-        (function_type_parameter
+      parameters: (parameters
+        (parameter
           name: (identifier)
-          type: (identifier))
-        result: (unit)))
-    (signature
+          type: (identifier)))
+      result: (unit))
+    (function_declaration
       name: (identifier)
-      type: (function_type
-        result: (unit)))))
+      parameters: (parameters)
+      result: (unit))))
 
 ================================================================================
 A trait with an associated type, a generic one and a function
@@ -168,8 +168,8 @@ A trait with an associated type, a generic one and a function
 
 trait Container =
     Item: Type
-    Mapped: Fn(B: Type) -> Type
-    first_item: Fn(container: Self) -> Option(Self.Item)
+    fun Mapped(B: Type) -> Type
+    fun first_item(container: Self) -> Option(Self.Item)
 
 --------------------------------------------------------------------------------
 
@@ -179,24 +179,24 @@ trait Container =
     (signature
       name: (identifier)
       type: (identifier))
-    (signature
+    (function_declaration
       name: (identifier)
-      type: (function_type
-        (function_type_parameter
+      parameters: (parameters
+        (parameter
           name: (identifier)
-          type: (identifier))
-        result: (identifier)))
-    (signature
+          type: (identifier)))
+      result: (identifier))
+    (function_declaration
       name: (identifier)
-      type: (function_type
-        (function_type_parameter
+      parameters: (parameters
+        (parameter
           name: (identifier)
-          type: (identifier))
-        result: (call_expression
-          function: (identifier)
-          argument: (field_expression
-            value: (identifier)
-            field: (identifier)))))))
+          type: (identifier)))
+      result: (call_expression
+        function: (identifier)
+        argument: (field_expression
+          value: (identifier)
+          field: (identifier))))))
 
 ================================================================================
 An impl with generics, type members and functions
@@ -206,7 +206,7 @@ for (T: Type)
 where (T: Describe)
 impl List(T): Container =
     Item = T
-    Mapped(B: Type) = List(B)
+    fun Mapped(B: Type) -> Type = List(B)
     fun first_item(container: Self) -> Option(T) = Option.None
 
 --------------------------------------------------------------------------------
@@ -228,16 +228,17 @@ impl List(T): Container =
     (type_member
       name: (identifier)
       value: (identifier))
-    (type_member
+    (function
       name: (identifier)
       parameters: (parameters
         (parameter
           name: (identifier)
           type: (identifier)))
-      value: (call_expression
+      result: (identifier)
+      body: (call_expression
         function: (identifier)
         argument: (identifier)))
-    (implementation
+    (function
       name: (identifier)
       parameters: (parameters
         (parameter
@@ -254,19 +255,20 @@ impl List(T): Container =
 Externs with and without a symbol
 ================================================================================
 
-extern char_upcase: Fn(char) -> char = ("resin.core.support", "upper")
+extern char_upcase(c: char) -> char = ("resin.core.support", "upper")
 for (T: Type)
-extern size_of: Fn() -> usize
+extern size_of() -> usize
 
 --------------------------------------------------------------------------------
 
 (source_file
   (extern_declaration
     name: (identifier)
-    type: (function_type
-      (function_type_parameter
-        type: (identifier))
-      result: (identifier))
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    result: (identifier)
     symbol: (tuple_expression
       (string)
       (string)))
@@ -277,8 +279,8 @@ extern size_of: Fn() -> usize
           name: (identifier)
           type: (identifier))))
     name: (identifier)
-    type: (function_type
-      result: (identifier))))
+    parameters: (parameters)
+    result: (identifier)))
 
 ================================================================================
 Attributes with and without arguments

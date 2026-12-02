@@ -359,8 +359,8 @@ a `where` is a static parameter the compiler fills in.
 ```
 trait Container =                        # Container(Self: Type) : Kind
     Item: Type
-    Mapped: Fn(B: Type) -> Type
-    first_item: Fn(container: Self) -> Option(Self.Item)
+    fun Mapped(B: Type) -> Type
+    fun first_item(container: Self) -> Option(Self.Item)
 
 impl Numbers: Container = ...            # an Instance of Container(Numbers)
 
@@ -444,7 +444,7 @@ decides what the README's section 2 says in terms of names:
 - which locals are referred to and so have a count;
 - that no result is built from a `Ref` to a local of the same function,
   where that can be seen without looking into a call;
-- whether a lambda or a local `def` gives away a capture, which leaves
+- whether a lambda or a local `fun` gives away a capture, which leaves
   it `FnOnce` and not `Fn`;
 - that `state()` is called at most once on a path, and what a clause
   does with `continue`.
@@ -458,7 +458,7 @@ knows nothing of is an owner.
 
 Five findings of the third reading are settled here and nowhere else:
 what a `handle` captures (1), where an update looks at the count (2),
-the state taken and handed back (4), `continue` in a local `def` (9),
+the state taken and handed back (4), `continue` in a local `fun` (9),
 and a tail call past a referred-to local (10).
 
 ## 12. After that: one copy for each use
@@ -559,7 +559,7 @@ function.
    `f64`.
 6. **`Fn(...)` means two things by stage** (sections 2 and 9): a trait
    between run-time types, and a type of sort `Kind` when its
-   parameters or result are static, as in `Mapped: Fn(B: Type) -> Type`.
+   parameters or result are static, as a higher-kinded parameter's is.
    The compiler calls a static function itself, so that one needs no
    trait.
 7. **Generic definitions are checked once, as written**, so ownership
@@ -580,7 +580,7 @@ Each step ends in programs that are checked, and refused with the right
 feedback when they are wrong.
 
 1. Core, values, `eval`, `quote`, `conv`, contexts. Functions over
-   scalars, `let`, `if`, local `def`s, literals.
+   scalars, `let`, `if`, local `fun`s, literals.
 2. Tuples, structs, enums, `Array(T, n)`, `match` and coverage.
 3. `for`, metavariables, static definitions, and the specializer. `Box`,
    `Option` and `Vec` are generic, so this cannot wait for the README's

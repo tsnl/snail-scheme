@@ -28,18 +28,18 @@ tests/feedback/duplicate_names.resin:10:20: syntax error: variant `Red` appears 
   tests/feedback/duplicate_names.resin:10:14: note: the first is here
   10 | enum Color = Red | Red
      |              ^^^
-tests/feedback/duplicate_names.resin:14:5: syntax error: operation `ask` appears twice
-14 |     ask: Fn() -> i32
-   |     ^^^
-  tests/feedback/duplicate_names.resin:13:5: note: the first is here
-  13 |     ask: Fn() -> i32
-     |     ^^^
-tests/feedback/duplicate_names.resin:18:5: syntax error: member `show` appears twice
-18 |     show: Fn(value: Self) -> String
-   |     ^^^^
-  tests/feedback/duplicate_names.resin:17:5: note: the first is here
-  17 |     show: Fn(value: Self) -> String
-     |     ^^^^
+tests/feedback/duplicate_names.resin:14:9: syntax error: operation `ask` appears twice
+14 |     fun ask() -> i32
+   |         ^^^
+  tests/feedback/duplicate_names.resin:13:9: note: the first is here
+  13 |     fun ask() -> i32
+     |         ^^^
+tests/feedback/duplicate_names.resin:18:9: syntax error: member `show` appears twice
+18 |     fun show(value: Self) -> String
+   |         ^^^^
+  tests/feedback/duplicate_names.resin:17:9: note: the first is here
+  17 |     fun show(value: Self) -> String
+     |         ^^^^
 tests/feedback/duplicate_names.resin:21:13: syntax error: binding `a` appears twice
 21 |     let (a, a) = pair in
    |             ^
@@ -70,11 +70,11 @@ tests/feedback/duplicate_names.resin:29:25: syntax error: parameter `a` appears 
   tests/feedback/duplicate_names.resin:29:17: note: the first is here
   29 | def types(f: Fn(a: i32, a: i32) -> i32) -> i32 = 0
      |                 ^
-tests/feedback/duplicate_names.resin:33:9: syntax error: local definition `h` appears twice
-33 |     def h() -> i32 = 2
+tests/feedback/duplicate_names.resin:33:9: syntax error: local function `h` appears twice
+33 |     fun h() -> i32 = 2
    |         ^
   tests/feedback/duplicate_names.resin:32:9: note: the first is here
-  32 |     def h() -> i32 = 1
+  32 |     fun h() -> i32 = 1
      |         ^
 tests/feedback/duplicate_names.resin:40:13: syntax error: clause `ask` appears twice
 40 |         fun ask() -> i32 = 0

@@ -105,11 +105,14 @@ fn declaration_sexp(declaration: &Declaration) -> Sexp {
         DeclarationKind::Struct(declaration) => struct_sexp(declaration),
         DeclarationKind::Enum(declaration) => enum_sexp(declaration),
         DeclarationKind::Effect(declaration) => {
-            let members = declaration.operations.iter().map(signature_sexp);
+            let members = declaration.operations.iter().map(function_declaration_sexp);
             named("effect", declaration.name, &declaration.parameters, members)
         }
         DeclarationKind::Trait(declaration) => {
-            let members = declaration.members.iter().map(signature_sexp);
+            let members = declaration.members.iter().map(|member| match member {
+                TraitMember::Function(function) => function_declaration_sexp(function),
+                TraitMember::Value(value) => signature_sexp(value),
+            });
             named("trait", declaration.name, &declaration.parameters, members)
         }
         DeclarationKind::Impl(declaration) => impl_sexp(declaration),
@@ -216,13 +219,10 @@ fn impl_sexp(declaration: &ImplDeclaration) -> Sexp {
     let type_ = list("type", [expr_sexp(&declaration.type_)]);
     let trait_ = list("trait", [expr_sexp(&declaration.trait_)]);
     let members = declaration.members.iter().map(|member| match member {
-        ImplMember::Type(member) => named(
-            "type-member",
-            member.name,
-            &member.parameters,
-            [expr_sexp(&member.value)],
-        ),
-        ImplMember::Function(implementation) => implementation_sexp(implementation),
+        ImplMember::Type(member) => {
+            list("type-member", [name(member.name), expr_sexp(&member.value)])
+        }
+        ImplMember::Function(function) => function_sexp(function),
     });
     list(
         "impl",
@@ -230,21 +230,26 @@ fn impl_sexp(declaration: &ImplDeclaration) -> Sexp {
     )
 }
 
-fn implementation_sexp(implementation: &Implementation) -> Sexp {
-    let header = header_sexp(&implementation.header);
-    let parts = [name(implementation.name)].into_iter().chain(header);
-    list("fun", parts.chain([expr_sexp(&implementation.body)]))
+fn function_sexp(function: &Function) -> Sexp {
+    let header = header_sexp(&function.header);
+    let parts = [name(function.name)].into_iter().chain(header);
+    list("fun", parts.chain([expr_sexp(&function.body)]))
+}
+
+fn function_declaration_sexp(function: &FunctionDeclaration) -> Sexp {
+    let header = header_sexp(&function.header);
+    list("fun", [name(function.name)].into_iter().chain(header))
 }
 
 fn extern_sexp(declaration: &ExternDeclaration) -> Sexp {
     let generics = declaration.generics.as_ref().map(generics_sexp);
-    let type_ = list("type", [expr_sexp(&declaration.type_)]);
+    let header = header_sexp(&declaration.header);
     let symbol = declaration
         .symbol
         .iter()
         .map(|symbol| list("symbol", [expr_sexp(symbol)]));
     let parts = [name(declaration.name)].into_iter().chain(generics);
-    list("extern", parts.chain([type_]).chain(symbol))
+    list("extern", parts.chain(header).chain(symbol))
 }
 
 // ---- Expressions ----
@@ -304,9 +309,9 @@ fn expr_sexp(expr: &Expr) -> Sexp {
             let parts = [pattern_sexp(pattern)].into_iter().chain(type_);
             list("let", parts.chain([expr_sexp(value), expr_sexp(body)]))
         }
-        ExprKind::LocalDefinitions { definitions, body } => {
-            let definitions = definitions.iter().map(definition_sexp);
-            list("local-definitions", definitions.chain([expr_sexp(body)]))
+        ExprKind::LocalFunctions { functions, body } => {
+            let functions = functions.iter().map(function_sexp);
+            list("local-functions", functions.chain([expr_sexp(body)]))
         }
         ExprKind::If {
             condition,
@@ -335,7 +340,7 @@ fn expr_sexp(expr: &Expr) -> Sexp {
                 let parts = [name(variable.name), expr_sexp(&variable.type_)];
                 list("var", parts.into_iter().chain([expr_sexp(&variable.value)]))
             });
-            let clauses = clauses.iter().map(implementation_sexp);
+            let clauses = clauses.iter().map(function_sexp);
             list(
                 "handle",
                 [expr_sexp(body)].into_iter().chain(variable).chain(clauses),

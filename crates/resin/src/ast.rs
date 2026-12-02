@@ -121,8 +121,7 @@ pub struct Parameter {
     pub type_: Expr,
 }
 
-/// `def f(x: A) E -> B = body` or `def pi: f64 = 3.14`, at the top level
-/// or in a group of local definitions.
+/// `def f(x: A) E -> B = body` or `def pi: f64 = 3.14`, at the top level.
 #[derive(Clone, Debug)]
 pub struct Definition {
     pub span: Span,
@@ -185,26 +184,50 @@ pub struct Variant {
     pub payload: Option<Vec<Expr>>,
 }
 
-/// `effect Yield(T: Type) = yield: Fn(item: T) -> ()`
+/// `effect Yield(T: Type) = fun yield(item: T) -> ()`
 #[derive(Clone, Debug)]
 pub struct EffectDeclaration {
     pub span: Span,
     pub name: Name,
     pub parameters: Option<Vec<Parameter>>,
-    pub operations: Vec<Signature>,
+    pub operations: Vec<FunctionDeclaration>,
 }
 
-/// `trait ToHex = to_hex: Fn(value: Self) -> String`
+/// `trait ToHex = fun to_hex(value: Self) -> String`
 #[derive(Clone, Debug)]
 pub struct TraitDeclaration {
     pub span: Span,
     pub name: Name,
     pub parameters: Option<Vec<Parameter>>,
-    pub members: Vec<Signature>,
+    pub members: Vec<TraitMember>,
 }
 
-/// A member that is declared and not defined: `raise: Fn(message: String)
-/// -> Never`, or an associated type, `Item: Type`.
+#[derive(Clone, Debug)]
+pub enum TraitMember {
+    Function(FunctionDeclaration),
+    Value(Signature),
+}
+
+impl TraitMember {
+    pub fn name(&self) -> Name {
+        match self {
+            TraitMember::Function(function) => function.name,
+            TraitMember::Value(value) => value.name,
+        }
+    }
+}
+
+/// `fun yield(item: T) -> ()`: a function that is declared and not
+/// defined, an effect's operation or a trait's function. The `Function`
+/// that defines it, in a `handle` or an `impl`, repeats it with a body.
+#[derive(Clone, Debug)]
+pub struct FunctionDeclaration {
+    pub span: Span,
+    pub name: Name,
+    pub header: Header,
+}
+
+/// `Item: Type`: a trait's member that is not a function.
 #[derive(Clone, Debug)]
 pub struct Signature {
     pub span: Span,
@@ -225,36 +248,37 @@ pub struct ImplDeclaration {
 #[derive(Clone, Debug)]
 pub enum ImplMember {
     Type(TypeMember),
-    Function(Implementation),
+    Function(Function),
 }
 
-/// `Item = i64`, or `Mapped(B: Type) = List(B)`.
+/// `Item = i64`
 #[derive(Clone, Debug)]
 pub struct TypeMember {
     pub span: Span,
     pub name: Name,
-    pub parameters: Option<Vec<Parameter>>,
     pub value: Expr,
 }
 
-/// `fun name(x: A) E -> B = body`: a trait's function in an `impl`, or a
-/// clause of a `handle`. In a clause the row may hold a mark, `Return` or
-/// `Continue(T)`; that is the checker's to read.
+/// `fun name(x: A) E -> B = body`: a function written inside something.
+/// In an `impl` it defines a trait's function, in a `handle` an
+/// operation's clause, and before `in` a local function. In a clause the
+/// row may hold a mark, `Return` or `Continue(T)`; that is the checker's
+/// to read.
 #[derive(Clone, Debug)]
-pub struct Implementation {
+pub struct Function {
     pub span: Span,
     pub name: Name,
     pub header: Header,
     pub body: Expr,
 }
 
-/// `extern name: Fn(...) IO -> ... = symbol`
+/// `extern name(x: A) IO -> B = symbol`: a function the runtime has.
 #[derive(Clone, Debug)]
 pub struct ExternDeclaration {
     pub span: Span,
     pub generics: Option<Generics>,
     pub name: Name,
-    pub type_: Expr,
+    pub header: Header,
     pub symbol: Option<Expr>,
 }
 
@@ -322,10 +346,10 @@ pub enum ExprKind {
         value: Box<Expr>,
         body: Box<Expr>,
     },
-    /// `def f(...) = ... def g(...) = ... in body`: one group, in which
+    /// `fun f(...) = ... fun g(...) = ... in body`: one group, in which
     /// each may call each.
-    LocalDefinitions {
-        definitions: Vec<Definition>,
+    LocalFunctions {
+        functions: Vec<Function>,
         body: Box<Expr>,
     },
     If {
@@ -341,7 +365,7 @@ pub enum ExprKind {
     Handle {
         body: Box<Expr>,
         variable: Option<Box<HandlerVariable>>,
-        clauses: Vec<Implementation>,
+        clauses: Vec<Function>,
     },
     /// `|x, y: T| body`, and `|| body` with no parameters.
     Lambda {

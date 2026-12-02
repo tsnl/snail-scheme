@@ -10,12 +10,12 @@ struct Point { x: f64, x: f64 }
 enum Color = Red | Red
 
 effect Ask =
-    ask: Fn() -> i32
-    ask: Fn() -> i32
+    fun ask() -> i32
+    fun ask() -> i32
 
 trait Show =
-    show: Fn(value: Self) -> String
-    show: Fn(value: Self) -> String
+    fun show(value: Self) -> String
+    fun show(value: Self) -> String
 
 def patterns(pair: (i32, i32), point: Point) -> i32 =
     let (a, a) = pair in
@@ -29,8 +29,8 @@ def lambdas() -> Fn(i32, i32) -> i32 = |a, a| a
 def types(f: Fn(a: i32, a: i32) -> i32) -> i32 = 0
 
 def locals() -> i32 =
-    def h() -> i32 = 1
-    def h() -> i32 = 2
+    fun h() -> i32 = 1
+    fun h() -> i32 = 2
     in h()
 
 def handled() -> i32 =

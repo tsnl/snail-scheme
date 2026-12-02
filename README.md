@@ -324,10 +324,10 @@ state. Proposed: the rules below.*
 
 ```
 effect Exn =
-    raise: Fn(message: String) -> Never
+    fun raise(message: String) -> Never
 
 effect Yield(T: Type) =
-    yield: Fn(item: T) -> ()
+    fun yield(item: T) -> ()
 ```
 
 `handle body with clauses` runs `body` with one clause for each operation
@@ -505,7 +505,7 @@ but that two can be compared. Proposed: the details.*
 - **A clause that only leaves** *(proposed, not measured)* might be
   lowered as an early return through each call, as `?` is. Then only a
   clause that keeps `continue` would make a function `async`.
-- `extern name: Fn(...) IO -> ...` declares a function of the runtime,
+- `extern name(...) IO -> ...` declares a function of the runtime,
   and the emitted code calls the Rust function it names. The runtime
   shares the program's memory, so it reads a `Span(u8)` where it lies.
 - **The runtime owns everything that changes:** the task queues and
@@ -565,12 +565,35 @@ conversions, `Box`, `box`, `unbox`, `Ref`, `clone`, `drop`, `String`,
 itself at a type that grows with each call. The copies would never end,
 and the compiler refuses it.
 
+**`def` is a definition at the top level, and nothing else**
+*(proposed)*. So every `def` begins a new item, and a reader or a parser
+that has lost its place finds it again there. A function written inside
+something is a `fun`:
+
+- **declared** in a `trait` or an `effect`, with no body:
+  `fun yield(item: T) -> ()`;
+- **defined** in an `impl` or a `handle`: the same line, and a body;
+- **local**, one or more before `in`, each able to call each:
+
+  ```
+  def fast_fibonacci(n: i32) -> i32 =
+      fun recur(i: i32, x0: i32, x1: i32) -> i32 =
+          if i == n then x0 else recur(i + 1, x1, x0 + x1)
+      in
+      recur(0, 0, 1)
+  ```
+
+A local value is a `let`. A member that is not a function keeps its
+colon: `Item: Type` in a trait, `Item = i64` in an `impl`. An `extern`
+is declared like a function: `extern length(xs: Ref(Vec(T))) -> u64`.
+`for (...)` stands before a `def`, an `impl` or an `extern` only, so it
+too always begins a top-level item; a local `fun` uses the parameters of
+the `def` it is in.
+
 **A lambda is written `|x| x + 1`**, and `||` when it takes nothing
 *(decided)*. There is no `|` operator, so a bar after an expression can
 only start the next `match` arm, and a bar where an expression starts can
-only be a lambda. Then `fun` means one thing: it implements something
-already declared, a trait's member in an `impl` or an operation in a
-`handle`.
+only be a lambda.
 
 **A dot reaches a type's members** *(decided)*, as it reaches a value's
 fields: `PrimaryColor.Red` is a case, `Exn.raise` an operation and
@@ -596,12 +619,19 @@ of anything. A branch of an `if` is one expression *(proposed)*, so a
 sequence there is in parentheses. Otherwise `if c then a else b; d` would
 run `d` on one branch only.
 
-**`xs:append(more)` is `append(xs, more)`** *(decided)*. `:` is a second
-way to write a call, with what stands before it as the first argument,
-and nothing more: there are no methods. The colon touches the name, which
-is how it is told from the colon of `x: T`. A `&` is read before it
-*(proposed)*, so `&xs:length()` is `length(&xs)` and `&x:clone()` is
-`clone(&x)`, while `&b.items:length()` still refers to the field.
+**`xs |> append(more)` is `append(xs, more)`** *(decided)*. `|>` is a
+second way to write a call, with what stands before it in front of the
+arguments, and nothing more: there are no methods. It binds as a call
+does *(proposed)*, tighter than arithmetic, so that what can follow a
+call can follow a step: `text |> parse()?`, `&b.items |> at(0).*`. So a
+sum is piped in parentheses: `(a + b) |> f()`. A `&` is read before it:
+`&xs |> length()` is `length(&xs)`.
+
+```
+items
+|> span(0, half, 2)
+|> total()
+```
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements
@@ -639,7 +669,7 @@ over.
   at a time; a table of callbacks cannot be built; and a function cannot
   build a closure around its own argument at each turn of a recursion,
   since that is a type that grows.
-- **A local `def`** that is used as a value is a lambda *(proposed)*.
+- **A local `fun`** that is used as a value is a lambda *(proposed)*.
   One that gives away something it captured implements only `FnOnce`,
   so it can be called once and cannot call itself.
 - **A top-level function** used as a value captured nothing, so it is
@@ -654,7 +684,7 @@ proposed)*. A call written last in a function reuses that function's
 frame, always. Nothing can be left to do after it: every owner was
 handed over or dropped before it, because there is nowhere later to
 write that. Written last means the function's body; the body of a `let`
-or of local definitions that stands there; either branch of an `if` or
+or of local functions that stands there; either branch of an `if` or
 any arm of a `match` there; and the last expression of a sequence there.
 A call bound by `let` is never one, even when its name is returned at
 once, and that is how a function keeps its frame. A local that is `Copy`
@@ -726,8 +756,9 @@ The parts most worth a second look:
 7. **Which functions become `async`**, a clause that only leaves as an
    early return, a `Wait` label for tasks, and an arena's generations
    (section 5).
-8. **A local `def` as a lambda**, the prelude, no recursion at a type
-   that grows, and a string literal as a `Str` (section 6).
+8. **`def` at the top level only, and `fun` inside**, how tightly a
+   pipe binds, a local `fun` as a lambda, the prelude, no recursion at a
+   type that grows, and a string literal as a `Str` (section 6).
 
 ## What became of the third reading
 
@@ -746,7 +777,7 @@ owner replaced stamps with counts.*
 | 6. A suspended function's spilled locals are in `rustc`'s memory. | Gone with stamps: nothing is read after it is freed. |
 | 7. A stale `Ref` to a closure buys a jump. | Gone with stamps: a `Ref` is never stale. The runtime's objects are named by handles. |
 | 8. Which functions are plain is not decided one effect at a time. | Decided by going round the whole program (section 5, proposed). |
-| 9. `continue` runs twice through a local `def`. | `continue` is an owner whose type implements `FnOnce`, and a local `def` used as a value is a lambda (sections 4 and 6). |
+| 9. `continue` runs twice through a local `def`. | `continue` is an owner whose type implements `FnOnce`, and a local `fun` used as a value is a lambda (sections 4 and 6). |
 | 10. A tail call hands on a `Ref` to a local. | Refused: a call written last always reuses its frame (section 6). |
 | 11. An arena's `Handle` is plain data. | Treated as a `Ref` is, but that two can be compared (decided). |
 | 12. Rules too loose to build from. | `Ref(Box(U))` is `Ref(U)`; an unnamed owner that is referred to is kept as a local is; a mark and a row are written `Return + IO`; a literal is a `Str`; `bytes_of` wants a stride of one. `append(xs, whole(xs))` does not compile, and with the span named first it stops. |

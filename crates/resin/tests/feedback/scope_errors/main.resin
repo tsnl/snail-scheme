@@ -10,7 +10,7 @@ struct f { x: i32 }
 
 trait Show =
     Item: Type
-    show: Fn(value: Self) -> String
+    fun show(value: Self) -> String
 
 # The prelude is shadowed, not collided with.
 enum Option = Nothing

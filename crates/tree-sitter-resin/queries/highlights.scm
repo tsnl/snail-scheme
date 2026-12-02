@@ -13,8 +13,9 @@
 (definition name: (identifier) @function)
 (definition name: (identifier) @constant
   type: (_))
-(implementation name: (identifier) @function)
-(signature name: (identifier) @function)
+(function name: (identifier) @function)
+(function_declaration name: (identifier) @function)
+(signature name: (identifier) @type)
 (extern_declaration name: (identifier) @function)
 (struct_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)
@@ -34,7 +35,8 @@
 ; ---- Calls ----
 
 (call_expression function: (identifier) @function.call)
-(method_call_expression method: (method_name) @function.call)
+(pipe_expression function: (identifier) @function.call)
+(pipe_expression function: (path (identifier) @function.call .))
 (call_expression function: (field_expression field: (identifier) @function.call))
 ((call_expression function: (identifier) @constructor)
   (#match? @constructor "^[A-Z]"))
@@ -63,7 +65,7 @@
 
 [
   "+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "=" "->" "?" "|" "||"
-  "&" ".*"
+  "&" ".*" "|>"
 ] @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket

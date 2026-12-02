@@ -10,7 +10,7 @@ import {
 # `&counts` says that `at` does not take the Vec: every function takes
 # what it is handed, so one that only reads is handed a Ref.
 def histogram(samples: Span(u8)) -> Vec(u32) =
-    def count(i: u64, counts: Vec(u32)) -> Vec(u32) =
+    fun count(i: u64, counts: Vec(u32)) -> Vec(u32) =
         if i == length(samples) then counts
         else
             let bin = to_u64(at(samples, i).*) in
@@ -21,16 +21,16 @@ def histogram(samples: Span(u8)) -> Vec(u32) =
 
 # A span is a Ref to its first element, a length and a stride. It copies
 # nothing. While it exists its Vec cannot be updated or dropped: the
-# program stops if it is. `items:span(0, half, 2)` is
+# program stops if it is. `items |> span(0, half, 2)` is
 # `span(items, 0, half, 2)`: a second way to write a call.
 for (T: Type)
 def every_other(items: Span(T)) -> Span(T) =
-    let half = (items:length() + 1) / 2 in
-    items:span(0, half, 2)
+    let half = (length(items) + 1) / 2 in
+    items |> span(0, half, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =
-    def go(i: u64, running: f64, sums: Vec(f64)) -> Vec(f64) =
+    fun go(i: u64, running: f64, sums: Vec(f64)) -> Vec(f64) =
         if i == length(&sums) then sums
         else
             let next = running + at(&sums, i).* in
@@ -52,7 +52,7 @@ def identity() -> Mat4 =
 # the Array inside a Mat4 in a local, which has a count beside it so that
 # it can be referred to.
 def total(values: Span(f32)) -> f32 =
-    def go(i: u64, sum: f32) -> f32 =
+    fun go(i: u64, sum: f32) -> f32 =
         if i == length(values) then sum else go(i + 1, sum + at(values, i).*)
     in
     go(0, 0.0)

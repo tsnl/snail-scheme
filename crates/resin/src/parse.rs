@@ -120,7 +120,7 @@ enum Open<'t> {
     If(Node<'t>),
     Match(Node<'t>),
     Handle(Node<'t>),
-    LocalDefinitions(Node<'t>),
+    LocalFunctions(Node<'t>),
 }
 
 impl<'a> Lowering<'a> {
@@ -169,9 +169,9 @@ impl<'a> Lowering<'a> {
                 Open::Handle(keyword) => {
                     (keyword, "expected `with` after the body of this `handle`")
                 }
-                Open::LocalDefinitions(last) => {
+                Open::LocalFunctions(last) => {
                     let span = self.span(last).after();
-                    return self.error(span, "expected `in` after these local definitions");
+                    return self.error(span, "expected `in` after these local functions");
                 }
             };
             return self.error(self.span(keyword), message);
@@ -244,8 +244,10 @@ fn unfinished_form(node: Node<'_>, in_expression: bool) -> Option<Open<'_>> {
             ("if", _) => open.push(Open::If(child)),
             ("match", _) => open.push(Open::Match(child)),
             ("handle", _) => open.push(Open::Handle(child)),
-            ("definition", _) if in_expression => open.push(Open::LocalDefinitions(child)),
-            ("in", Some(Open::Let(_) | Open::LocalDefinitions(_))) => drop(open.pop()),
+            ("function", None | Some(Open::Let(_) | Open::LocalFunctions(_))) if in_expression => {
+                open.push(Open::LocalFunctions(child))
+            }
+            ("in", Some(Open::Let(_) | Open::LocalFunctions(_))) => drop(open.pop()),
             ("then", Some(Open::If(_))) => drop(open.pop()),
             ("with", Some(Open::Match(_) | Open::Handle(_))) => drop(open.pop()),
             _ => {}
@@ -606,7 +608,12 @@ impl Lowering<'_> {
     }
 
     fn effect_declaration(&mut self, node: Node<'_>) -> EffectDeclaration {
-        let operations = self.signatures(node, "operation");
+        let operations: Vec<FunctionDeclaration> = children_of_kind(node, "function_declaration")
+            .into_iter()
+            .map(|operation| self.function_declaration(operation))
+            .collect();
+        let names = operations.iter().map(|operation| operation.name);
+        self.check_unique(names, "operation");
         EffectDeclaration {
             span: self.span(node),
             name: self.name_field(node, "name"),
@@ -616,7 +623,17 @@ impl Lowering<'_> {
     }
 
     fn trait_declaration(&mut self, node: Node<'_>) -> TraitDeclaration {
-        let members = self.signatures(node, "member");
+        let members: Vec<TraitMember> = children(node)
+            .into_iter()
+            .filter_map(|member| match member.kind() {
+                "function_declaration" => {
+                    Some(TraitMember::Function(self.function_declaration(member)))
+                }
+                "signature" => Some(TraitMember::Value(self.signature(member))),
+                _ => None,
+            })
+            .collect();
+        self.check_unique(members.iter().map(TraitMember::name), "member");
         TraitDeclaration {
             span: self.span(node),
             name: self.name_field(node, "name"),
@@ -625,17 +642,20 @@ impl Lowering<'_> {
         }
     }
 
-    fn signatures(&mut self, node: Node<'_>, what: &str) -> Vec<Signature> {
-        let signatures: Vec<Signature> = children_of_kind(node, "signature")
-            .into_iter()
-            .map(|signature| Signature {
-                span: self.span(signature),
-                name: self.name_field(signature, "name"),
-                type_: self.field_expr(signature, "type"),
-            })
-            .collect();
-        self.check_unique(signatures.iter().map(|signature| signature.name), what);
-        signatures
+    fn function_declaration(&mut self, node: Node<'_>) -> FunctionDeclaration {
+        FunctionDeclaration {
+            span: self.span(node),
+            name: self.name_field(node, "name"),
+            header: self.header(node),
+        }
+    }
+
+    fn signature(&mut self, node: Node<'_>) -> Signature {
+        Signature {
+            span: self.span(node),
+            name: self.name_field(node, "name"),
+            type_: self.field_expr(node, "type"),
+        }
     }
 
     fn impl_declaration(&mut self, node: Node<'_>) -> ImplDeclaration {
@@ -643,7 +663,7 @@ impl Lowering<'_> {
             .into_iter()
             .filter_map(|member| match member.kind() {
                 "type_member" => Some(ImplMember::Type(self.type_member(member))),
-                "implementation" => Some(ImplMember::Function(self.implementation(member))),
+                "function" => Some(ImplMember::Function(self.function(member))),
                 _ => None,
             })
             .collect();
@@ -665,13 +685,12 @@ impl Lowering<'_> {
         TypeMember {
             span: self.span(node),
             name: self.name_field(node, "name"),
-            parameters: self.optional_parameters(node),
             value: self.field_expr(node, "value"),
         }
     }
 
-    fn implementation(&mut self, node: Node<'_>) -> Implementation {
-        Implementation {
+    fn function(&mut self, node: Node<'_>) -> Function {
+        Function {
             span: self.span(node),
             name: self.name_field(node, "name"),
             header: self.header(node),
@@ -684,7 +703,7 @@ impl Lowering<'_> {
             span: self.span(node),
             generics: self.generics(node),
             name: self.name_field(node, "name"),
-            type_: self.field_expr(node, "type"),
+            header: self.header(node),
             symbol: node
                 .child_by_field_name("symbol")
                 .map(|symbol| self.expr(symbol)),
@@ -722,7 +741,7 @@ impl Lowering<'_> {
                 function: self.boxed(node, "function"),
                 arguments: self.exprs(field_children(node, "argument")),
             },
-            "method_call_expression" => self.method_call(node),
+            "pipe_expression" => self.pipe(node),
             "reference_expression" => ExprKind::Reference(self.boxed(node, "place")),
             "dereference_expression" => ExprKind::Dereference(self.boxed(node, "reference")),
             "field_expression" => ExprKind::Field {
@@ -737,7 +756,7 @@ impl Lowering<'_> {
             "binary_expression" => self.binary(node),
             "unary_expression" => self.unary(node),
             "let_expression" => self.let_expression(node),
-            "local_definitions" => self.local_definitions(node),
+            "local_functions" => self.local_functions(node),
             "if_expression" => self.if_expression(node),
             "match_expression" => self.match_expression(node),
             "handle_expression" => self.handle_expression(node),
@@ -857,30 +876,39 @@ impl Lowering<'_> {
         ExprKind::Sequence(items)
     }
 
-    /// `xs:append(more)` is `append(xs, more)`, and is built as that call:
-    /// no later pass knows which was written.
-    fn method_call(&mut self, node: Node<'_>) -> ExprKind {
-        let receiver = self.field_expr(node, "receiver");
-        let function = match node.child_by_field_name("method") {
-            Some(method) => self.method_name(method),
-            None => self.absent(node, "a name"),
+    /// `xs |> append(more)` is `append(xs, more)`, and is built as that
+    /// call: no later pass knows which was written.
+    fn pipe(&mut self, node: Node<'_>) -> ExprKind {
+        let piped = self.field_expr(node, "left");
+        let function = match node.child_by_field_name("function") {
+            Some(function) if function.kind() == "path" => self.dotted_name(function),
+            Some(function) => self.expr(function),
+            None => self.absent(node, "a function"),
         };
-        let mut arguments = vec![receiver];
-        arguments.extend(self.exprs(field_children(node, "argument")));
+        let rest = self.exprs(field_children(node, "argument"));
         ExprKind::Call {
             function: Box::new(function),
-            arguments,
+            arguments: std::iter::once(piped).chain(rest).collect(),
         }
     }
 
-    /// A `method_name` token is the colon and the name: `:append`.
-    fn method_name(&mut self, node: Node<'_>) -> Expr {
-        let token = self.span(node);
-        let name = self.text(node).trim_start_matches(':');
-        Expr {
-            span: Span::new(self.source, token.start + 1, token.end),
-            kind: ExprKind::Name(Symbol::intern(name)),
+    /// `Sizes.of` after a pipe is a `path` node. As an expression it is a
+    /// field of a name.
+    fn dotted_name(&mut self, node: Node<'_>) -> Expr {
+        let mut names = children_of_kind(node, "identifier").into_iter();
+        let Some(first) = names.next() else {
+            return self.absent(node, "a name");
+        };
+        let mut expr = self.expr(first);
+        for field in names {
+            let span = Span::new(self.source, expr.span.start, field.end_byte() as u32);
+            let kind = ExprKind::Field {
+                value: Box::new(expr),
+                field: self.name(field),
+            };
+            expr = Expr { span, kind };
         }
+        expr
     }
 
     /// The grammar reads an `if` with no `else`, so that the text after it
@@ -925,15 +953,15 @@ impl Lowering<'_> {
         }
     }
 
-    fn local_definitions(&mut self, node: Node<'_>) -> ExprKind {
-        let definitions: Vec<Definition> = children_of_kind(node, "definition")
+    fn local_functions(&mut self, node: Node<'_>) -> ExprKind {
+        let functions: Vec<Function> = children_of_kind(node, "function")
             .into_iter()
-            .map(|definition| self.definition(definition))
+            .map(|function| self.function(function))
             .collect();
-        let names = definitions.iter().map(|definition| definition.name);
-        self.check_unique(names, "local definition");
-        ExprKind::LocalDefinitions {
-            definitions,
+        let names = functions.iter().map(|function| function.name);
+        self.check_unique(names, "local function");
+        ExprKind::LocalFunctions {
+            functions,
             body: self.boxed(node, "body"),
         }
     }
@@ -958,9 +986,9 @@ impl Lowering<'_> {
 
     fn handle_expression(&mut self, node: Node<'_>) -> ExprKind {
         let variable = self.handler_variable(node).map(Box::new);
-        let clauses: Vec<Implementation> = children_of_kind(node, "implementation")
+        let clauses: Vec<Function> = children_of_kind(node, "function")
             .into_iter()
-            .map(|clause| self.implementation(clause))
+            .map(|clause| self.function(clause))
             .collect();
         self.check_unique(clauses.iter().map(|clause| clause.name), "clause");
         ExprKind::Handle {
@@ -1405,16 +1433,16 @@ mod tests {
     }
 
     #[test]
-    fn a_method_call_is_a_call_with_the_receiver_first() {
-        let (tree, feedback) = parsed("def y: u64 = &b.items:length() + &r.*:clone():size()");
+    fn a_pipe_is_a_call_with_what_came_before_it_first() {
+        let (tree, feedback) = parsed("def x: bool = a + b |> f(c) == &xs |> length()");
         assert_eq!(feedback, "");
-        let expected =
-            "(+ (call length (& (field b items))) (call size (call clone (& (deref r)))))";
+        let expected = "(== (+ a (call f b c)) (call length (& xs)))";
         assert!(tree.contains(expected), "{tree}");
-        let (tree, feedback) = parsed("def x: u64 = xs:append(more):length()");
+        let (tree, feedback) =
+            parsed("def y: i64 = text |> parse()? + r.* |> clone() |> Sizes.of()");
         assert_eq!(feedback, "");
-        let expected = "(module (def x (type u64) (call length (call append xs more))))\n";
-        assert_eq!(tree, expected);
+        let expected = "(+ (try (call parse text)) (call (field Sizes of) (call clone (deref r))))";
+        assert!(tree.contains(expected), "{tree}");
     }
 
     #[test]

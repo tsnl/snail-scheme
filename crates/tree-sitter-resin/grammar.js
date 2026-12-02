@@ -3,8 +3,12 @@
  *
  * Indentation means nothing. A form that begins with a keyword and has no
  * closing one (`let`, `if`, `match`, `handle`, a lambda, a function type,
- * a local `def`) extends as far to the right as it can, and is an operand
- * of an operator only in parentheses.
+ * local functions) extends as far to the right as it can, and is an
+ * operand of an operator only in parentheses.
+ *
+ * `def` is a definition at the top level and nothing else. A function
+ * written inside something is a `fun`: declared in a `trait` or an
+ * `effect`, defined in an `impl` or a `handle`, or local, before `in`.
  *
  * Types are expressions: `Vec(u8)` is a call and `(A, i64)` is a tuple.
  * So there is one expression grammar and no type grammar.
@@ -26,7 +30,7 @@ const PREC = {
   add: 5,
   multiply: 6,
   negate: 7,
-  method: 8,
+  pipe: 8,
   reference: 9,
   postfix: 10,
 };
@@ -114,8 +118,7 @@ module.exports = grammar({
     ),
 
     // A function, `def f(x: A) E -> B = body`, or a value, `def pi: f64 = 3.14`.
-    // At the top level it is an item. In an expression, one or more of them
-    // before `in` are local and may call each other.
+    // It stands at the top level only, so every `def` begins a new item.
     definition: $ => seq(
       optional(field('generics', $.generics)),
       'def',
@@ -164,7 +167,7 @@ module.exports = grammar({
       field('name', $.identifier),
       optional(field('parameters', $.parameters)),
       '=',
-      repeat($.signature),
+      repeat($.function_declaration),
     ),
 
     trait_declaration: $ => seq(
@@ -172,11 +175,18 @@ module.exports = grammar({
       field('name', $.identifier),
       optional(field('parameters', $.parameters)),
       '=',
-      repeat($.signature),
+      repeat(choice($.function_declaration, $.signature)),
     ),
 
-    // A member that is declared and not defined: an effect's operation, a
-    // trait's function or its associated type.
+    // `fun yield(item: T) -> ()`: a function that is declared and not
+    // defined, an effect's operation or a trait's function. The `fun` that
+    // defines it, in a `handle` or an `impl`, repeats this line and adds a
+    // body.
+    function_declaration: $ => seq(
+      'fun', field('name', $.identifier), $._signature,
+    ),
+
+    // `Item: Type`: a trait's member that is not a function.
     signature: $ => seq(
       field('name', $.identifier), ':', field('type', $._expression),
     ),
@@ -188,20 +198,18 @@ module.exports = grammar({
       ':',
       field('trait', $._type),
       '=',
-      repeat(choice($.type_member, $.implementation)),
+      repeat(choice($.type_member, $.function)),
     ),
 
-    // `Item = i64`, or `Mapped(B: Type) = List(B)`.
+    // `Item = i64`
     type_member: $ => seq(
-      field('name', $.identifier),
-      optional(field('parameters', $.parameters)),
-      '=',
-      field('value', $._expression),
+      field('name', $.identifier), '=', field('value', $._expression),
     ),
 
-    // `fun` implements what is already declared: a trait's function in an
-    // `impl`, or an effect's operation in a `handle`.
-    implementation: $ => seq(
+    // `fun name(x: A) E -> B = body`: a function written inside something.
+    // In an `impl` it defines a trait's function, in a `handle` an
+    // operation's clause, and before `in` a local function.
+    function: $ => seq(
       'fun',
       field('name', $.identifier),
       $._signature,
@@ -209,12 +217,12 @@ module.exports = grammar({
       field('body', $._body),
     ),
 
+    // `extern length(xs: Ref(Vec(T))) -> u64`: a function the runtime has.
     extern_declaration: $ => seq(
       optional(field('generics', $.generics)),
       'extern',
       field('name', $.identifier),
-      ':',
-      field('type', $._expression),
+      $._signature,
       optional(seq('=', field('symbol', $._expression))),
     ),
 
@@ -235,7 +243,7 @@ module.exports = grammar({
     // A form with no closing keyword. It ends where its last part ends.
     _open: $ => choice(
       $.let_expression,
-      $.local_definitions,
+      $.local_functions,
       $.if_expression,
       $.match_expression,
       $.handle_expression,
@@ -263,8 +271,10 @@ module.exports = grammar({
       field('body', $._body),
     )),
 
-    local_definitions: $ => prec.right(seq(
-      repeat1($.definition), 'in', field('body', $._body),
+    // `fun a(...) = ... fun b(...) = ... in body`: one group, in which each
+    // may call each.
+    local_functions: $ => prec.right(seq(
+      repeat1($.function), 'in', field('body', $._body),
     )),
 
     // An `if` has two branches. One with no `else` is read all the same, so
@@ -293,7 +303,7 @@ module.exports = grammar({
     handle_expression: $ => prec.right(seq(
       'handle', field('body', $._expression), 'with',
       repeat($.handler_variable),
-      repeat1($.implementation),
+      repeat1($.function),
     )),
 
     handler_variable: $ => seq(
@@ -354,7 +364,8 @@ module.exports = grammar({
     // `&x` is a reference to the place `x`: a name, a field or an element
     // of one. It is no function: it does not take what it is given. It
     // binds looser than a field or a call, so `&b.position` refers to the
-    // field, and tighter than `:`, so `&xs:length()` is `length(&xs)`.
+    // field, and tighter than a pipe, so `&xs |> length()` is
+    // `length(&xs)`.
     reference_expression: $ => prec(PREC.reference, seq(
       '&', field('place', $._postfix),
     )),
@@ -362,7 +373,7 @@ module.exports = grammar({
     _postfix: $ => choice(
       $.call_expression,
       $.dereference_expression,
-      $.method_call_expression,
+      $.pipe_expression,
       $.field_expression,
       $.try_expression,
       $.construct_expression,
@@ -374,14 +385,15 @@ module.exports = grammar({
       '(', commas(field('argument', $._expression)), ')',
     )),
 
-    // `xs:append(more)` is `append(xs, more)`: another way to write a call,
-    // with what comes before the colon as the first argument. The colon
-    // touches the name, which is how it is told from the colon of `x: T`.
-    // So where an expression is followed by a colon that means "has type"
-    // or "implements", a space follows that colon: `impl A: Show`.
-    method_call_expression: $ => prec(PREC.method, seq(
-      field('receiver', choice($._postfix, $.reference_expression)),
-      field('method', $.method_name),
+    // `xs |> append(more)` is `append(xs, more)`: another way to write a
+    // call, with what stands before the pipe in front of the arguments. It
+    // binds as a call does, tighter than arithmetic, so that what follows a
+    // call can follow a step: `text |> parse()?`, `&xs |> at(0).*`. A sum
+    // is piped in parentheses: `(a + b) |> f()`.
+    pipe_expression: $ => prec(PREC.pipe, seq(
+      field('left', choice($._postfix, $.reference_expression)),
+      '|>',
+      field('function', choice($.identifier, $.path)),
       '(', commas(field('argument', $._expression)), ')',
     )),
 
@@ -484,9 +496,6 @@ module.exports = grammar({
     // ---- Tokens ----
 
     identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
-
-    // `:append`, one token.
-    method_name: _ => token(seq(':', /[A-Za-z_][A-Za-z0-9_]*/)),
 
     integer: _ => token(choice(
       /[0-9][0-9_]*/,

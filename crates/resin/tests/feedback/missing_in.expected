@@ -1,9 +1,3 @@
 tests/feedback/missing_in.resin:4:5: syntax error: expected `in` after the value of this `let`
 4 |     let y = x + 1
   |     ^^^
-tests/feedback/missing_in.resin:7:15: syntax error: parameter `a` appears twice
-7 | def g(a: i32, a: i32) -> i32 = a
-  |               ^
-  tests/feedback/missing_in.resin:7:7: note: the first is here
-  7 | def g(a: i32, a: i32) -> i32 = a
-    |       ^
