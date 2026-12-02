@@ -24,7 +24,7 @@ trait Shout =
     def shout(self) -> Text
 
 ## Every Named type can shout its greeting.
-impl<T: Named> T: Shout =
+for<T: Named> impl T: Shout =
     def shout(self) -> Text = self.greeting()
 
 struct TraitDemo =

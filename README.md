@@ -42,7 +42,7 @@ every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
 bounds' methods alone. A call looks for the method among every impl in scope,
 the type's own before traits'; two that both apply in one tier, a blanket
-`impl<T: Shape> T: Describe` among them, are an error. There are no trait
+`for<T: Shape> impl T: Describe` among them, are an error. There are no trait
 objects: every call is resolved when the caller is specialized.
 
 An enum is one of its cases, each with its own payload: `enum List<T> = Nil |

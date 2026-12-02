@@ -4,7 +4,7 @@
 struct Box<T> =
     value: T
 
-impl<T> Box<T> =
+for<T> impl Box<T> =
     def get(self) -> T = self.value
 
     ## A method with its own type parameter.

@@ -45,7 +45,7 @@ export default grammar({
     // Formers delimit definitions and expressions even without newlines.
     reserved: {
         global: _ => [
-            "struct", "enum", "self", "trait", "impl", "def", "let",
+            "struct", "enum", "self", "trait", "impl", "for", "def", "let",
             "match", "with",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
@@ -106,11 +106,11 @@ export default grammar({
         ),
 
         // `impl T =` gives T methods of its own; `impl T: Trait =` implements
-        // a trait for it.
+        // a trait for it. Type parameters come first: `for<T: Show> impl ...`.
         impl: $ => seq(
             repeat(field("docs", $.definition_doc)),
+            optional(seq("for", field("formals", $.formal_list))),
             "impl",
-            optional(field("formals", $.formal_list)),
             field("type", $.type),
             optional(seq(":", field("trait", $.type))),
             "=",

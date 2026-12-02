@@ -97,7 +97,7 @@ class ParserTests(unittest.TestCase):
             x: [3]{
                 v: Text,
             }
-            impl<T: I + J> Pair<T, A>: J =
+            for<T: I + J> impl Pair<T, A>: J =
             def f(
                 arg: UInt32,
             ) -> Bool = true
@@ -184,7 +184,7 @@ class ParserTests(unittest.TestCase):
             struct Box<
                 T,
             > = value: T
-            impl<T> Box<T> =
+            for<T> impl Box<T> =
             ## Method docs
             def convert<
                 U,
@@ -218,7 +218,7 @@ class ParserTests(unittest.TestCase):
 
     def test_generic_parameter_suffixes(self) -> None:
         file = parse_text(
-            "struct Pair<T, U> = impl<T, U> Pair<T, U> = def choose<V>(self, value: V) = value"
+            "struct Pair<T, U> = for<T, U> impl Pair<T, U> = def choose<V>(self, value: V) = value"
         )
         pair = expect(file.definitions[0], ast.Struct)
         self.assertEqual([f.name for f in pair.formals], ["T", "U"])
@@ -242,7 +242,7 @@ class ParserTests(unittest.TestCase):
         file = parse_text(
             textwrap.dedent("""\
             struct Box<T> = value: T
-            impl<T> Box<T> =
+            for<T> impl Box<T> =
                 def get(
                     self,
                 ) = self.value
@@ -366,6 +366,7 @@ class ParserTests(unittest.TestCase):
             "struct A = def f() = 1",
             "struct A with I =",
             "impl A: =",
+            "impl<T> A<T> =",
             "struct A = impl A = def f() = Array(1)",
         ]:
             with self.subTest(text=text), self.assertRaises(ParseError) as raised:

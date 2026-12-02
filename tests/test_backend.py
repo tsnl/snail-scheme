@@ -94,7 +94,7 @@ class BackendTests(unittest.TestCase):
                 "entry main must be static",
             ),
             (
-                "struct Main<T> = value: T impl<T> Main<T> = def main() = 0",
+                "struct Main<T> = value: T for<T> impl Main<T> = def main() = 0",
                 "non-generic struct",
             ),
             (
@@ -143,7 +143,7 @@ class BackendTests(unittest.TestCase):
                 "struct Main = impl Main = def main() = let a: []Int32 = [1] in let b: [1]Int32 = a in ()",
                 "expected [1]Int32, found []Int32",
             ),
-            ("struct S = impl<T> S =", "T does not appear in the impl's type"),
+            ("struct S = for<T> impl S =", "T does not appear in the impl's type"),
             ("struct S<T: Int32> = x: T", "expected a trait"),
             (
                 "trait I = def f(self) -> Int32 struct S = impl S: I = def f(self) = () "
@@ -152,7 +152,7 @@ class BackendTests(unittest.TestCase):
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = "
-                "impl S: I = def f(self) -> Int32 = 1 impl<T> T: I = def f(self) -> Int32 = 2 "
+                "impl S: I = def f(self) -> Int32 = 1 for<T> impl T: I = def f(self) -> Int32 = 2 "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
                 "S.f is ambiguous",
             ),
@@ -238,7 +238,7 @@ class BackendTests(unittest.TestCase):
                 "T has no method 'f'",
             ),
             (
-                "struct Box<T> = value: T impl<T> Box<T> = def make<U>() -> Box<U> = Box<U> { value = 1 } "
+                "struct Box<T> = value: T for<T> impl Box<T> = def make<U>() -> Box<U> = Box<U> { value = 1 } "
                 "struct Main = impl Main = def main() = let b = Box<Int32>.make() in ()",
                 "cannot infer U",
             ),
@@ -408,7 +408,7 @@ class BackendTests(unittest.TestCase):
                 "1",
             ),
             (
-                "struct Box<T> = value: T impl<T> Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
+                "struct Box<T> = value: T for<T> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main = impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
                 "2",
             ),
             (
@@ -448,9 +448,9 @@ class BackendTests(unittest.TestCase):
                 ## The type's own method wins over the trait's.
                 def twice(self) -> Int32 = 7
             ## A blanket impl: every Shape describes itself.
-            impl<T: Shape> T: Describe =
+            for<T: Shape> impl T: Describe =
                 def size(self) -> Int32 = self.area() + 1
-            impl<T: Shape> Box<T> =
+            for<T: Shape> impl Box<T> =
                 def area(self) -> Int32 = value.area()
             impl Int32 =
                 def doubled(self) -> Int32 = self * 2
@@ -485,7 +485,7 @@ class BackendTests(unittest.TestCase):
             struct Point =
                 x: Int32
                 y: Int32
-            impl<T> List<T> =
+            for<T> impl List<T> =
                 def length(self) -> Int32 =
                     match self with
                     | List.Empty -> 0
