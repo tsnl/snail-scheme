@@ -3,7 +3,7 @@
 # program's memory and reads the span where it lies.
 export { Vertex, upload }
 import {
-    resin.core.vec { Vec, Span, bytes_of }
+    resin.core.vec { Span, bytes_of }
     resin.gpu { Gpu, Buffer, write_buffer }
 }
 

@@ -21,11 +21,12 @@ def histogram(samples: Span(u8)) -> Vec(u32) =
 
 # A span is a Ref to its first element, a length and a stride. It copies
 # nothing. While it exists its Vec cannot be updated or dropped: the
-# program stops if it is.
+# program stops if it is. `items:span(0, half, 2)` is
+# `span(items, 0, half, 2)`: a second way to write a call.
 for (T: Type)
 def every_other(items: Span(T)) -> Span(T) =
-    let half = (length(items) + 1) / 2 in
-    span(items, 0, half, 2)
+    let half = (items:length() + 1) / 2 in
+    items:span(0, half, 2)
 
 # Handed the Vec, gives it back with each element replaced where it lies.
 def prefix_sums(values: Vec(f64)) -> Vec(f64) =
