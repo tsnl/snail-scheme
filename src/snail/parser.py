@@ -54,10 +54,10 @@ def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
         return
     if root.is_error or root.is_missing:
         message = f"expected {root.type}" if root.is_missing else "invalid syntax"
-        raise ParseError(builder.loc(root), message)
+        raise ParseError(builder.loc(root), "invalid-syntax", message)
     for child in root.children:
         check_syntax(child, builder)
-    raise ParseError(builder.loc(root), "invalid syntax")
+    raise ParseError(builder.loc(root), "invalid-syntax", "invalid syntax")
 
 
 @dataclass(frozen=True)
@@ -414,7 +414,7 @@ class Builder:
             value = cast(object, python_ast.literal_eval(text))
             assert isinstance(value, str)
         except (SyntaxError, ValueError) as error:
-            raise ParseError(loc, "invalid string escape") from error
+            raise ParseError(loc, "invalid-escape", "invalid string escape") from error
         return value
 
     def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:

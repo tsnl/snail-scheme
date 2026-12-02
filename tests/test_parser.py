@@ -372,7 +372,7 @@ class ParserTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ParseError) as raised:
                 parse_text(text)
             self.assertEqual(raised.exception.loc.source.path, Path("test.snail"))
-            self.assertTrue(raised.exception.message)
+            self.assertEqual(raised.exception.id, "invalid-syntax")
 
     def test_file_reading_preserves_crlf_and_supplied_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -31,9 +31,9 @@ class DiagnosticTests(unittest.TestCase):
             source.Span(source.Cursor(0, 0, 0), source.Cursor(0, 0, 0)),
         )
         for error_type in (UserError, ParseError, TypeCheckError):
-            error = error_type(loc, "example diagnostic")
+            error = error_type(loc, "type-mismatch", "example diagnostic")
             self.assertIs(error.loc, loc)
-            self.assertEqual(error.message, "example diagnostic")
+            self.assertEqual(error.id, "type-mismatch")
             stderr = io.StringIO()
             with (
                 self.subTest(error_type=error_type),
@@ -45,7 +45,10 @@ class DiagnosticTests(unittest.TestCase):
             ):
                 cli.main()
             self.assertEqual(raised.exception.code, 1)
-            self.assertEqual(stderr.getvalue(), "input.snail:1:1: example diagnostic\n")
+            self.assertEqual(
+                stderr.getvalue(),
+                "input.snail:1:1: error[type-mismatch]: example diagnostic\n",
+            )
 
 
 if __name__ == "__main__":

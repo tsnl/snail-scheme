@@ -68,7 +68,9 @@ def main() -> None:
             raise SystemExit(dist.execute(bundle, tree.loc))
         print(bundle.entry)
     except UserError as error:
-        args_parser.exit(1, f"{error.loc.as_link()}: {error.message}\n")
+        args_parser.exit(
+            1, f"{error.loc.as_link()}: error[{error.id}]: {error.message}\n"
+        )
     except (OSError, UnicodeError) as error:
         args_parser.exit(1, f"{error}\n")
 

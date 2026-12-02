@@ -88,7 +88,7 @@ def execute(bundle: Bundle, loc: Loc) -> int:
                 check=False,
             ).returncode
         except OSError as error:
-            raise UserError(loc, f"cannot run node: {error}") from error
+            raise UserError(loc, "tool-failed", f"cannot run node: {error}") from error
         except KeyboardInterrupt:
             return 130
     handler = partial(
@@ -118,10 +118,13 @@ def run(command: tuple[str, ...], loc: Loc) -> None:
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
     except OSError as error:
-        raise UserError(loc, f"cannot run {command[0]}: {error}") from error
+        raise UserError(
+            loc, "tool-failed", f"cannot run {command[0]}: {error}"
+        ) from error
     if result.returncode:
         raise UserError(
             loc,
+            "tool-failed",
             f"{command[0]} failed:\n{result.stderr.strip() or result.stdout.strip()}",
         )
 

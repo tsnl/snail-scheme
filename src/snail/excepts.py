@@ -1,10 +1,11 @@
 """Structured user-facing errors; presentation belongs to the CLI."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 from .source import Loc
 
-__all__ = ["TypeCheckError", "UserError"]
+__all__ = ["DiagnosticId", "TypeCheckError", "UserError"]
 
 
 #
@@ -14,9 +15,58 @@ __all__ = ["TypeCheckError", "UserError"]
 
 @dataclass(frozen=True)
 class UserError(Exception):
+    """A located error, identified by a stable ID that tests and tools match on."""
+
     loc: Loc
+    id: DiagnosticId
     message: str
 
 
 class TypeCheckError(UserError):
     pass
+
+
+#
+# Diagnostic IDs
+#
+
+
+type DiagnosticId = Literal[
+    "ambiguous-method",
+    "argument-count",
+    "array-too-long",
+    "bound-cycle",
+    "cannot-infer",
+    "duplicate-name",
+    "field-mismatch",
+    "invalid-conversion",
+    "invalid-entry",
+    "invalid-escape",
+    "invalid-syntax",
+    "missing-annotation",
+    "missing-case",
+    "missing-field",
+    "missing-implementation",
+    "missing-method",
+    "missing-symbol",
+    "non-exhaustive-match",
+    "not-a-closure",
+    "not-a-struct",
+    "not-a-trait",
+    "not-a-trait-method",
+    "not-an-array",
+    "not-an-enum",
+    "override",
+    "pattern-mismatch",
+    "receiver-mismatch",
+    "signature-mismatch",
+    "specialization-limit",
+    "tool-failed",
+    "trait-as-type",
+    "type-argument-count",
+    "type-mismatch",
+    "unbounded-type-parameter",
+    "unconstrained-type-parameter",
+    "undefined-operator",
+    "unsatisfied-bound",
+]

@@ -38,7 +38,9 @@ def lower(files: tuple[ast.File, ...], entry: str) -> lir.Module:
     program = Program(declare(files))
     declaration = program.declarations.types.get(entry)
     if not isinstance(declaration, t.StructDecl) or declaration.node.formals:
-        raise UserError(files[0].loc, "entry point must be a non-generic struct")
+        raise UserError(
+            files[0].loc, "invalid-entry", "entry point must be a non-generic struct"
+        )
     main = program.lookup(t.StructType(declaration), "main", declaration.node.loc)
     if (
         not isinstance(main, Method)
@@ -48,6 +50,7 @@ def lower(files: tuple[ast.File, ...], entry: str) -> lir.Module:
     ):
         raise UserError(
             declaration.node.loc,
+            "invalid-entry",
             "entry main must be static, non-generic, and take no arguments",
         )
     root = Specialization(main, ())
@@ -146,7 +149,9 @@ def declare_impl(
     for formal in node.formals:
         if formal.name not in mentioned:
             raise TypeCheckError(
-                formal.loc, f"{formal.name} does not appear in the impl's type"
+                formal.loc,
+                "unconstrained-type-parameter",
+                f"{formal.name} does not appear in the impl's type",
             )
     if node.trait is None:
         return t.ImplDecl(node, None)
@@ -154,15 +159,19 @@ def declare_impl(
     members = {m.name: m for m in trait.node.body}
     for d in node.def_list:
         if d.name not in members:
-            raise TypeCheckError(d.loc, f"{d.name} is not a method of {trait.name}")
+            raise TypeCheckError(
+                d.loc, "not-a-trait-method", f"{d.name} is not a method of {trait.name}"
+            )
         if members[d.name].body is not None:
             raise TypeCheckError(
-                d.loc, f"{d.name} would override {trait.name}.{d.name}"
+                d.loc, "override", f"{d.name} would override {trait.name}.{d.name}"
             )
     defined = {d.name for d in node.def_list}
     for name, member in members.items():
         if member.body is None and name not in defined:
-            raise TypeCheckError(node.loc, f"this impl does not define {name}")
+            raise TypeCheckError(
+                node.loc, "missing-implementation", f"this impl does not define {name}"
+            )
     return t.ImplDecl(node, trait)
 
 
@@ -204,7 +213,7 @@ def trait_named(
     if not isinstance(found, t.TraitDecl) or (
         isinstance(node, ast.IdType) and node.arguments
     ):
-        raise TypeCheckError(node.loc, "expected a trait")
+        raise TypeCheckError(node.loc, "not-a-trait", "expected a trait")
     return found
 
 
@@ -318,6 +327,7 @@ class Program:
         if len(self.started) == SPECIALIZATION_LIMIT:
             raise TypeCheckError(
                 specialization.method.node.loc,
+                "specialization-limit",
                 f"more than {SPECIALIZATION_LIMIT} specializations;"
                 " does a generic method call itself at a growing type?",
             )
@@ -364,6 +374,7 @@ class Program:
             spelled = ", ".join(map(t.describe, parameters))
             raise TypeCheckError(
                 method.node.loc,
+                "signature-mismatch",
                 f"{method.node.name} must take ({spelled}) -> {t.describe(result)}"
                 f" to implement {trait.name}",
             )
@@ -505,7 +516,9 @@ class Program:
                     for m in found
                 )
                 raise TypeCheckError(
-                    loc, f"{t.describe(receiver)}.{name} is ambiguous: {places}"
+                    loc,
+                    "ambiguous-method",
+                    f"{t.describe(receiver)}.{name} is ambiguous: {places}",
                 )
             if found:
                 return found[0]
@@ -605,6 +618,7 @@ class Program:
                 if not self.implements(argument, trait):
                     raise TypeCheckError(
                         loc,
+                        "unsatisfied-bound",
                         f"{t.describe(argument)} does not implement {trait.name},"
                         f" which {formal.name} requires",
                     )
@@ -861,12 +875,12 @@ class Scope:
 
     def lookup_type(self, name: str, loc: Loc) -> t.Type | Declaration:
         if name not in self.types:
-            raise TypeCheckError(loc, f"unknown type {name!r}")
+            raise TypeCheckError(loc, "missing-symbol", f"unknown type {name!r}")
         return self.types[name]
 
     def lookup_value(self, name: str, loc: Loc) -> Typed:
         if name not in self.values:
-            raise TypeCheckError(loc, f"unknown name {name!r}")
+            raise TypeCheckError(loc, "missing-symbol", f"unknown name {name!r}")
         return self.values[name]
 
     def define_value(self, name: str, value: Typed) -> Scope:
@@ -971,7 +985,9 @@ class Body:
         ):
             return self.program.span(value.ir, value.type)
         raise TypeCheckError(
-            loc, f"expected {t.describe(expected)}, found {t.describe(value.type)}"
+            loc,
+            "type-mismatch",
+            f"expected {t.describe(expected)}, found {t.describe(value.type)}",
         )
 
     def type_of(self, node: ast.Type) -> t.Type:
@@ -1039,6 +1055,7 @@ class Body:
         if then.type != otherwise.type:
             raise TypeCheckError(
                 node.loc,
+                "type-mismatch",
                 f"branches have types {t.describe(then.type)} and {t.describe(otherwise.type)}",
             )
         return then, otherwise
@@ -1104,6 +1121,7 @@ class Body:
         if template is None:
             raise TypeCheckError(
                 node.loc,
+                "invalid-conversion",
                 f"cannot convert {t.describe(value.type)} to {t.describe(target)}",
             )
         return Typed(
@@ -1126,7 +1144,9 @@ class Body:
             rest = tuple(self.check(e, first.type) for e in node.elements[1:])
             elements = (first.ir, *rest)
         else:
-            raise TypeCheckError(node.loc, "annotate the type of an empty array")
+            raise TypeCheckError(
+                node.loc, "missing-annotation", "annotate the type of an empty array"
+            )
         type_ = t.ArrayType(element, count)
         if self.program.zero_size(type_):
             return Typed(run_then(elements, lir.Nothing()), type_)
@@ -1165,13 +1185,17 @@ class Body:
         """Build a struct; type arguments are written, expected, or read off fields."""
         declaration = self.scope.lookup_type(node.type.name, node.type.loc)
         if not isinstance(declaration, t.StructDecl):
-            raise TypeCheckError(node.loc, "only a struct can be constructed")
+            raise TypeCheckError(
+                node.loc, "not-a-struct", "only a struct can be constructed"
+            )
         formals = tuple(f.name for f in declaration.node.formals)
         unique(tuple((f.name, f.loc) for f in node.fields), "field")
         declared = tuple(f.declaration for f in declaration.node.field_list)
         if {f.name for f in node.fields} != {p.name for p in declared}:
             raise TypeCheckError(
-                node.loc, "construction must give exactly the declared fields"
+                node.loc,
+                "field-mismatch",
+                "construction must give exactly the declared fields",
             )
         synthesized: Mapping[str, Typed] = {}
         if node.type.arguments or not declaration.node.formals:
@@ -1214,7 +1238,9 @@ class Body:
                 )
                 if found is None or len(found.payload) != len(node.arguments):
                     raise TypeCheckError(
-                        node.loc, f"{node.case} does not fit {node.type.name}"
+                        node.loc,
+                        "missing-case",
+                        f"{node.case} does not fit {node.type.name}",
                     )
                 values, arguments = self.deduce_arguments(
                     formals, found.payload, node.arguments, (), node.loc
@@ -1232,12 +1258,15 @@ class Body:
         synthesized: tuple[Typed, ...] | None,
     ) -> Typed:
         if not isinstance(type_, t.EnumType):
-            raise TypeCheckError(node.loc, f"{t.describe(type_)} is not an enum")
+            raise TypeCheckError(
+                node.loc, "not-an-enum", f"{t.describe(type_)} is not an enum"
+            )
         self.check_struct_bounds(type_, node.loc)
         tag, payload = self.find_case(type_, node.case, node.loc)
         if len(node.arguments) != len(payload):
             raise TypeCheckError(
                 node.loc,
+                "argument-count",
                 f"{node.case} takes {len(payload)} values, not {len(node.arguments)}",
             )
         if synthesized is None:
@@ -1287,7 +1316,9 @@ class Body:
         missing = tuple(f for f in formals if f not in bound)
         if missing:
             raise TypeCheckError(
-                loc, f"cannot infer {', '.join(missing)}; write the type arguments"
+                loc,
+                "cannot-infer",
+                f"cannot infer {', '.join(missing)}; write the type arguments",
             )
         return tuple(values), tuple(bound[f] for f in formals)
 
@@ -1358,7 +1389,9 @@ class Body:
             return self.type_of(param.type)
         if hint is None:
             raise TypeCheckError(
-                param.loc, f"annotate {param.name}: nothing here says its type"
+                param.loc,
+                "missing-annotation",
+                f"annotate {param.name}: nothing here says its type",
             )
         return hint.params[index]
 
@@ -1367,12 +1400,14 @@ class Body:
         callee = self.lower(node.callee)
         if not isinstance(callee.type, t.FnType):
             raise TypeCheckError(
-                node.loc, f"{t.describe(callee.type)} is not a closure"
+                node.loc, "not-a-closure", f"{t.describe(callee.type)} is not a closure"
             )
         params, result = callee.type.params, callee.type.result
         if len(node.arguments) != len(params):
             raise TypeCheckError(
-                node.loc, f"this closure takes {len(params)} arguments"
+                node.loc,
+                "argument-count",
+                f"this closure takes {len(params)} arguments",
             )
         arguments = tuple(
             self.check(a, ty) for a, ty in zip(node.arguments, params, strict=True)
@@ -1395,7 +1430,9 @@ class Body:
         for tag, (case, payload) in enumerate(self.program.cases(type_)):
             if case == name:
                 return tag, payload
-        raise TypeCheckError(loc, f"{t.describe(type_)} has no case {name}")
+        raise TypeCheckError(
+            loc, "missing-case", f"{t.describe(type_)} has no case {name}"
+        )
 
     #
     # Matching
@@ -1414,7 +1451,9 @@ class Body:
             tuple((arm.pattern,) for arm in node.arms), (value.type,)
         ):
             raise TypeCheckError(
-                node.loc, f"this match does not cover every {t.describe(value.type)}"
+                node.loc,
+                "non-exhaustive-match",
+                f"this match does not cover every {t.describe(value.type)}",
             )
         arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
         result = expected
@@ -1457,7 +1496,9 @@ class Body:
                 )
                 if found is None:
                     raise TypeCheckError(
-                        pattern.loc, f"cannot match {t.describe(subject.type)} by value"
+                        pattern.loc,
+                        "pattern-mismatch",
+                        f"cannot match {t.describe(subject.type)} by value",
                     )
                 return lir.Builtin(found[0], (subject.ir, literal.ir), I32), ()
             case ast.CasePattern():
@@ -1473,12 +1514,16 @@ class Body:
         type_ = subject.type
         if not isinstance(type_, t.EnumType) or type_.declaration.name != pattern.type:
             raise TypeCheckError(
-                pattern.loc, f"a {t.describe(subject.type)} is never a {pattern.type}"
+                pattern.loc,
+                "pattern-mismatch",
+                f"a {t.describe(subject.type)} is never a {pattern.type}",
             )
         tag, payload = self.find_case(type_, pattern.case, pattern.loc)
         if len(pattern.arguments) != len(payload):
             raise TypeCheckError(
-                pattern.loc, f"{pattern.case} holds {len(payload)} values"
+                pattern.loc,
+                "argument-count",
+                f"{pattern.case} holds {len(payload)} values",
             )
         enum = self.program.layout_of(type_)
         layout = f"{enum}.{pattern.case}"
@@ -1510,7 +1555,9 @@ class Body:
             or type_.declaration.name != pattern.type
         ):
             raise TypeCheckError(
-                pattern.loc, f"a {t.describe(subject.type)} is never a {pattern.type}"
+                pattern.loc,
+                "pattern-mismatch",
+                f"a {t.describe(subject.type)} is never a {pattern.type}",
             )
         fields = self.program.fields(type_)
         names = {f.name: i for i, f in enumerate(fields)}
@@ -1519,7 +1566,9 @@ class Body:
         ] = []
         for f in pattern.fields:
             if f.name not in names:
-                raise TypeCheckError(f.loc, f"{pattern.type} has no field {f.name!r}")
+                raise TypeCheckError(
+                    f.loc, "missing-field", f"{pattern.type} has no field {f.name!r}"
+                )
             ty = fields[names[f.name]].type
             get = self.program.get_field(type_, names[f.name], subject.ir)
             inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
@@ -1576,7 +1625,9 @@ class Body:
         index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
         if index is None:
             raise TypeCheckError(
-                node.loc, f"{t.describe(receiver.type)} has no field {node.member!r}"
+                node.loc,
+                "missing-field",
+                f"{t.describe(receiver.type)} has no field {node.member!r}",
             )
         return Typed(
             self.program.get_field(receiver.type, index, receiver.ir),
@@ -1589,7 +1640,7 @@ class Body:
         index = self.check(node.index, INT32)
         if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
-                node.loc, f"{t.describe(receiver.type)} is not an array"
+                node.loc, "not-an-array", f"{t.describe(receiver.type)} is not an array"
             )
         element = receiver.type.element
         storage = self.program.storage(element)
@@ -1631,11 +1682,15 @@ class Body:
         method = self.program.lookup(owner, node.method, node.loc)
         if method is None:
             raise TypeCheckError(
-                node.loc, f"{t.describe(owner)} has no method {node.method!r}"
+                node.loc,
+                "missing-method",
+                f"{t.describe(owner)} has no method {node.method!r}",
             )
         if isinstance(method, View):
             if receiver is None or node.arguments or node.type_arguments:
-                raise TypeCheckError(node.loc, f"{node.method} takes only a receiver")
+                raise TypeCheckError(
+                    node.loc, "argument-count", f"{node.method} takes only a receiver"
+                )
             return Typed(method.apply(receiver.ir), method.result)
         if method.node.has_self != (receiver is not None):
             message = (
@@ -1643,7 +1698,7 @@ class Body:
                 if method.node.has_self
                 else "static method requires a type receiver"
             )
-            raise TypeCheckError(node.loc, message)
+            raise TypeCheckError(node.loc, "receiver-mismatch", message)
         specialization, arguments, result = self.arguments(method, node, expected)
         receivers = (receiver.ir,) if receiver else ()
         self.program.request(specialization)
@@ -1672,13 +1727,16 @@ class Body:
         if len(node.arguments) != len(view.params):
             raise TypeCheckError(
                 node.loc,
+                "argument-count",
                 f"{node.method} expects {len(view.params)} arguments,"
                 f" got {len(node.arguments)}",
             )
         if node.type_arguments or not formals:
             if len(node.type_arguments) != len(formals):
                 raise TypeCheckError(
-                    node.loc, f"{node.method} expects {len(formals)} type arguments"
+                    node.loc,
+                    "type-argument-count",
+                    f"{node.method} expects {len(formals)} type arguments",
                 )
             type_arguments = tuple(map(self.type_of, node.type_arguments))
             self.program.check_bounds(view.formals, type_arguments, node.loc)
@@ -1799,7 +1857,9 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
             return t.SpanType(resolve(element, scope))
         case ast.ArrayType(element=element, length=ast.Const(value=length)):
             if not 0 <= length < 2**31:
-                raise TypeCheckError(node.loc, f"an array cannot hold {length} values")
+                raise TypeCheckError(
+                    node.loc, "array-too-long", f"an array cannot hold {length} values"
+                )
             return t.ArrayType(resolve(element, scope), length)
         case ast.RecordType(fields=fields):
             unique(tuple((p.name, p.loc) for p in fields), "field")
@@ -1820,6 +1880,7 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 case t.StructDecl(node=declaration):
                     raise TypeCheckError(
                         node.loc,
+                        "type-argument-count",
                         f"{name} expects {len(declaration.formals)} type arguments",
                     )
                 case t.EnumDecl(node=declaration) if len(resolved) == len(
@@ -1829,12 +1890,19 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 case t.EnumDecl(node=declaration):
                     raise TypeCheckError(
                         node.loc,
+                        "type-argument-count",
                         f"{name} expects {len(declaration.formals)} type arguments",
                     )
                 case t.TraitDecl():
-                    raise TypeCheckError(node.loc, f"{name} is a trait, not a type")
+                    raise TypeCheckError(
+                        node.loc, "trait-as-type", f"{name} is a trait, not a type"
+                    )
                 case _ if resolved:
-                    raise TypeCheckError(node.loc, f"{name} takes no type arguments")
+                    raise TypeCheckError(
+                        node.loc,
+                        "type-argument-count",
+                        f"{name} takes no type arguments",
+                    )
                 case _:
                     return found
         case _:
@@ -1855,7 +1923,9 @@ def deduce(
     missing = tuple(f for f in formals if f not in bound)
     if missing:
         raise TypeCheckError(
-            loc, f"cannot infer {', '.join(missing)}; write the type arguments"
+            loc,
+            "cannot-infer",
+            f"cannot infer {', '.join(missing)}; write the type arguments",
         )
     return tuple(bound[f] for f in formals)
 
@@ -1933,7 +2003,9 @@ def binding_site(name: str, loc: Loc) -> str:
 
 def undefined(operator: str, type_: t.Type, loc: Loc) -> TypeCheckError:
     return TypeCheckError(
-        loc, f"operator {operator} is not defined for {t.describe(type_)}"
+        loc,
+        "undefined-operator",
+        f"operator {operator} is not defined for {t.describe(type_)}",
     )
 
 
@@ -1941,5 +2013,5 @@ def unique(names: tuple[tuple[str, Loc], ...], what: str) -> None:
     seen: set[str] = set()
     for name, loc in names:
         if name in seen:
-            raise TypeCheckError(loc, f"duplicate {what} {name!r}")
+            raise TypeCheckError(loc, "duplicate-name", f"duplicate {what} {name!r}")
         seen.add(name)

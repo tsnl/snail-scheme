@@ -87,172 +87,172 @@ class BackendTests(unittest.TestCase):
         cases = (
             (
                 "struct Main = impl Main = def main(self) = 0",
-                "entry main must be static",
+                "invalid-entry",
             ),
             (
                 "struct Main = impl Main = def main(x: Int32) = x",
-                "entry main must be static",
+                "invalid-entry",
             ),
             (
                 "struct Main<T> = value: T for<T> impl Main<T> = def main() = 0",
-                "non-generic struct",
+                "invalid-entry",
             ),
             (
                 "struct Main = impl Main = def main() = 1.5 & 2.5",
-                "operator & is not defined for Float64",
+                "undefined-operator",
             ),
             (
                 "struct Main = impl Main = def main() = -true",
-                "operator - is not defined for Bool",
+                "undefined-operator",
             ),
             (
                 'struct Main = impl Main = def main() = "a" + "b"',
-                "operator + is not defined for Text",
+                "undefined-operator",
             ),
             (
                 "struct Main = impl Main = def main() = Int32(true)",
-                "cannot convert Bool to Int32",
+                "invalid-conversion",
             ),
             (
                 "struct Main = impl Main = def main() = []",
-                "annotate the type of an empty array",
+                "missing-annotation",
             ),
             (
                 "struct Main = impl Main = def main() = let x = if true then 1 else false in ()",
-                "branches have types",
+                "type-mismatch",
             ),
             (
                 "trait I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
                 "struct S = impl S: I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
-                "g would override I.g",
+                "override",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = impl S: I =",
-                "does not define f",
+                "missing-implementation",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = impl S: I = def h(self) = ()",
-                "h is not a method of I",
+                "not-a-trait-method",
             ),
-            ("struct S = impl S: Int32 =", "expected a trait"),
+            ("struct S = impl S: Int32 =", "not-a-trait"),
             (
                 "struct Main = impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
-                "expected [2]Int32, found [3]Int32",
+                "type-mismatch",
             ),
             (
                 "struct Main = impl Main = def main() = let a: []Int32 = [1] in let b: [1]Int32 = a in ()",
-                "expected [1]Int32, found []Int32",
+                "type-mismatch",
             ),
-            ("struct S = for<T> impl S =", "T does not appear in the impl's type"),
-            ("struct S<T: Int32> = x: T", "expected a trait"),
+            ("struct S = for<T> impl S =", "unconstrained-type-parameter"),
+            ("struct S<T: Int32> = x: T", "not-a-trait"),
             (
                 "trait I = def f(self) -> Int32 struct S = impl S: I = def f(self) = () "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
-                "f must take () -> Int32 to implement I",
+                "signature-mismatch",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = "
                 "impl S: I = def f(self) -> Int32 = 1 for<T> impl T: I = def f(self) -> Int32 = 2 "
                 "struct Main = impl Main = def main() = let x = S {}.f() in ()",
-                "S.f is ambiguous",
+                "ambiguous-method",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = struct Main = "
                 "impl Main = def g<T: I>(x: T) = () def main() = Main.g(S {})",
-                "S does not implement I, which T requires",
+                "unsatisfied-bound",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = struct B<T: I> = x: T "
                 "struct Main = impl Main = def main() = let b = B { x = S {} } in ()",
-                "S does not implement I, which T requires",
+                "unsatisfied-bound",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = "
                 "struct Main = impl Main = def main() = let i: I = S {} in ()",
-                "I is a trait, not a type",
+                "trait-as-type",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
                 "def main() = let x = Main.f(C.A) in ()",
-                "this match does not cover every C",
+                "non-exhaustive-match",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B(0) -> 2 "
                 "def main() = let x = Main.f(C.A) in ()",
-                "this match does not cover every C",
+                "non-exhaustive-match",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.D in ()",
-                "C has no case D",
+                "missing-case",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.B in ()",
-                "B takes 1 values, not 0",
+                "argument-count",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def main() = let x = C.A == C.A in ()",
-                "operator == is not defined for C",
+                "undefined-operator",
             ),
             (
                 "enum C = A | B(Int32) struct Main = impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
-                "a Int32 is never a C",
+                "pattern-mismatch",
             ),
             (
                 'enum C = A | B(Int32) struct Main = impl Main = def main() = match "a" with | "a" -> () | _ -> ()',
-                "cannot match Text by value",
+                "pattern-mismatch",
             ),
             (
                 "enum L<T> = E | N(T) struct Main = impl Main = def main() = let x = L.E in ()",
-                "cannot infer T",
+                "cannot-infer",
             ),
             (
                 "struct Main = impl Main = def main() = let f = |x| x in ()",
-                "annotate x: nothing here says its type",
+                "missing-annotation",
             ),
             (
                 "struct Main = impl Main = def main() = let x = 1 in let y = x(2) in ()",
-                "Int32 is not a closure",
+                "not-a-closure",
             ),
             (
                 "struct Main = impl Main = def main() = let f = |x: Int32| x in let y = f() in ()",
-                "this closure takes 1 arguments",
+                "argument-count",
             ),
             (
                 "struct Main = impl Main = def main() = let f: Fn(Int32) -> Bool = |x| x in ()",
-                "expected Bool, found Int32",
+                "type-mismatch",
             ),
             # A type parameter is opaque: it has its bounds' methods alone.
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v.x def main() = let y = Main.g(S { x = 1 }) in ()",
-                "T has no field 'x'",
+                "missing-field",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v def main() = let y = Main.g(S { x = 1 }) in ()",
-                "expected Int32, found T",
+                "type-mismatch",
             ),
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl S: I = def f(self) -> Int32 = x struct Main = impl Main = "
                 "def g<T>(v: T) -> Int32 = v.f() def main() = let y = Main.g(S { x = 1 }) in ()",
-                "T has no method 'f'",
+                "missing-method",
             ),
             (
                 "struct Box<T> = value: T for<T> impl Box<T> = def make<U>() -> Box<U> = Box<U> { value = 1 } "
                 "struct Main = impl Main = def main() = let b = Box<Int32>.make() in ()",
-                "cannot infer U",
+                "cannot-infer",
             ),
             (
                 "struct Box<T> = value: T "
                 "struct Main = impl Main = def grow<T>(x: T) = Main.grow(Box { value = x }) "
                 "def main() = Main.grow(1)",
-                "more than 512 specializations",
+                "specialization-limit",
             ),
         )
-        for text, message in cases:
+        for text, id_ in cases:
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
                 compile_text(text)
-            self.assertIn(message, raised.exception.message)
+            self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_numeric_control_flow_and_recursion(self) -> None:
