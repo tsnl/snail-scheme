@@ -299,8 +299,9 @@ where its row is written, and its value is then the `handle`'s; resuming
 happens at most once; `continue` is an ordinary function and not a
 keyword; a handler's state is one `var` on the `handle`, which a clause
 marked `Continue(T)` reads with `state_ref()`, takes with `state()` and
-hands back to `continue(answer, state)`; cheap tail resumption; the name
-`finish`. Proposed: the rules below.*
+hands back to `continue(answer, state)`; cheap tail resumption; the
+clause for a body that comes to its end is named `drop` and is handed the
+state. Proposed: the rules below.*
 
 ```
 effect Exn =
@@ -314,12 +315,12 @@ effect Yield(T: Type) =
 of one effect. The clauses name the operations; no label is written. So
 an operation's name must mean one effect where it is used: when two
 effects in scope share one, it is written `Exn::raise`. No operation is
-named `finish`.
+named `drop`.
 
 ```
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
+        fun drop(value: i64) -> Result(i64, String) = Result::Ok(value)
         fun raise(message: String) Return -> Result(i64, String) =
             Result::Err(message)
 ```
@@ -353,7 +354,7 @@ value is then the value of the whole `handle`, so its result type is the
   for (T: Type)
   def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
       handle produce() with
-          fun finish(done: ()) -> Step(T) = Step::Done
+          fun drop(done: ()) -> Step(T) = Step::Done
           fun yield(item: T) Continue -> Step(T) =
               Step::Next(item, || continue(()))
   ```
@@ -370,9 +371,10 @@ nothing is captured. Dropped: the body's frames are freed, as under
 `Return`. Kept, or called with more to do afterwards: the rest of the
 body is saved first.
 
-**`finish`** is the clause for a body that comes to its end: it is handed
-the body's value and gives the `handle`'s. Without one, the body's value
-is the `handle`'s.
+**`drop`** is the clause for a body that comes to its end. It is handed
+the body's value, and the handler's state if it has one, and gives the
+`handle`'s value. It is how a handler is let go, as `drop(x)` is how a
+value is. Without one, the body's value is the `handle`'s.
 
 **State.** A handler may have one `var`, written before its clauses: a
 name, a type and the value it starts from. A clause marked `Continue(T)`,
@@ -388,7 +390,7 @@ for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 ```
@@ -398,8 +400,10 @@ for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
-        fun finish(value: A) Continue(Vec(u8)) + IO -> A =
-            (write_all(out, whole(state_ref())); drop(state()); value)
+        fun drop(value: A, held: Vec(u8)) IO -> A =
+            write_all(out, whole(held));
+            drop(held);
+            value
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
             if length(all) < limit then continue((), all)
@@ -418,11 +422,11 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
   rest of the body and the handler with it, and frees whatever state the
   clause did not take. A clause marked `Return` says the same in its
   mark.
-- **`finish`** marked `Continue(T)` has `state()` and `state_ref()` and
-  no `continue`: nothing is left to resume. Nothing is abandoned when a
-  body comes to its end, so a state that is an owner is `finish`'s to
-  take, and a handler with such a state has a `finish`. Nothing outside
-  the `handle` sees the state, so what should outlive it goes into the
+- **The `drop` clause is handed the state as an argument**, after the
+  body's value. Nothing is abandoned when a body comes to its end, so a
+  state that is an owner is this clause's to hand on or drop, and a
+  handler with such a state has a `drop` clause. Nothing outside the
+  `handle` sees the state, so what should outlive it goes into the
   `handle`'s value.
 - **A clause with no mark** answers, and the state is as it was.
 - **The `var`'s name** is for the reader. Clauses reach the state through
@@ -546,6 +550,14 @@ only be a lambda. Then `fun` means one thing: it implements something
 already declared, a trait's member in an `impl` or an operation in a
 `handle`.
 
+**A sequence is written `a; b; c`** *(decided)*: each in turn, and its
+value is the last. It needs no parentheses where a body stands: after the
+`=` of a `def` or a `fun`, after `in`, in a `match` arm and in a lambda.
+Such a body takes as much of a sequence as there is, as it takes as much
+of anything. A branch of an `if` is one expression *(proposed)*, so a
+sequence there is in parentheses. Otherwise `if c then a else b; d` would
+run `d` on one branch only.
+
 **`xs:append(more)` is `append(xs, more)`** *(decided)*. It is a second
 way to write a call and nothing more: there are no methods. The colon
 touches the name, which is how it is told from the colon of `x: T`.
@@ -638,9 +650,9 @@ The parts most worth a second look:
    check out of release builds unless asked, and then a debug and a
    release build could disagree.
 6. **The rules for a handler's state** (section 4): `state()` once on a
-   path, checked when compiled; `finish`, and a clause that leaves,
-   marked `Continue(T)` to reach the state; a `var` whose name no clause
-   uses; a `handle` with a `Continue` clause capturing as a lambda does.
+   path, checked when compiled; a clause that leaves marked
+   `Continue(T)` to reach the state; a `var` whose name no clause uses;
+   a `handle` with a `Continue` clause capturing as a lambda does.
 7. **Which functions become `async`**, a clause that only leaves as an
    early return, a `Wait` label for tasks, and an arena's generations
    (section 5).

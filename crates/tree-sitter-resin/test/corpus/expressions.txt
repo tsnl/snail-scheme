@@ -176,17 +176,131 @@ def x: (i64, i64) = ((); (a); (a, b,); [1, 2,]; [])
     type: (tuple_expression
       (identifier)
       (identifier))
+    body: (parenthesized_expression
+      (sequence_expression
+        first: (unit)
+        rest: (sequence_expression
+          first: (parenthesized_expression
+            (identifier))
+          rest: (sequence_expression
+            first: (tuple_expression
+              (identifier)
+              (identifier))
+            rest: (sequence_expression
+              first: (array_expression
+                (integer)
+                (integer))
+              rest: (array_expression))))))))
+
+================================================================================
+A sequence needs no parentheses where a body stands
+================================================================================
+
+def f(x: i64) IO -> i64 =
+    print(x);
+    let y = x + 1 in
+    print(y);
+    match y with
+    | 0 -> print(0); 0
+    | _ -> print(1); y
+
+def g() -> Fn(i64) IO -> i64 = |a| print(a); a
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (identifier)))
+    row: (identifier)
+    result: (identifier)
     body: (sequence_expression
-      (unit)
-      (parenthesized_expression
-        (identifier))
-      (tuple_expression
-        (identifier)
-        (identifier))
-      (array_expression
-        (integer)
-        (integer))
-      (array_expression))))
+      first: (call_expression
+        function: (identifier)
+        argument: (identifier))
+      rest: (let_expression
+        pattern: (identifier)
+        value: (binary_expression
+          left: (identifier)
+          right: (integer))
+        body: (sequence_expression
+          first: (call_expression
+            function: (identifier)
+            argument: (identifier))
+          rest: (match_expression
+            value: (identifier)
+            (match_arm
+              pattern: (literal_pattern
+                (integer))
+              body: (sequence_expression
+                first: (call_expression
+                  function: (identifier)
+                  argument: (integer))
+                rest: (integer)))
+            (match_arm
+              pattern: (wildcard_pattern)
+              body: (sequence_expression
+                first: (call_expression
+                  function: (identifier)
+                  argument: (integer))
+                rest: (identifier))))))))
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    result: (function_type
+      (function_type_parameter
+        type: (identifier))
+      row: (identifier)
+      result: (identifier))
+    body: (lambda
+      (lambda_parameter
+        name: (identifier))
+      body: (sequence_expression
+        first: (call_expression
+          function: (identifier)
+          argument: (identifier))
+        rest: (identifier)))))
+
+================================================================================
+A branch of an if takes no sequence
+================================================================================
+
+def f() IO -> i64 = if c then a else b; d
+
+def g() IO -> i64 = if c then (a; b) else (d; e)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    row: (identifier)
+    result: (identifier)
+    body: (sequence_expression
+      first: (if_expression
+        condition: (identifier)
+        consequence: (identifier)
+        alternative: (identifier))
+      rest: (identifier)))
+  (definition
+    name: (identifier)
+    parameters: (parameters)
+    row: (identifier)
+    result: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (parenthesized_expression
+        (sequence_expression
+          first: (identifier)
+          rest: (identifier)))
+      alternative: (parenthesized_expression
+        (sequence_expression
+          first: (identifier)
+          rest: (identifier))))))
 
 ================================================================================
 Let, with and without a type, extends to the right
@@ -472,7 +586,7 @@ A handle with state, and clauses that answer and take control
 def f() -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
         fun ask() -> i64 = 5
@@ -500,17 +614,16 @@ def f() -> (A, i64) =
         parameters: (parameters
           (parameter
             name: (identifier)
+            type: (identifier))
+          (parameter
+            name: (identifier)
             type: (identifier)))
-        row: (call_expression
-          function: (identifier)
-          argument: (identifier))
         result: (tuple_expression
           (identifier)
           (identifier))
         body: (tuple_expression
           (identifier)
-          (call_expression
-            function: (identifier))))
+          (identifier)))
       (implementation
         name: (identifier)
         parameters: (parameters)
@@ -653,11 +766,11 @@ def f() -> () =
             argument: (unit)
             argument: (call_expression
               function: (identifier)))
-          alternative: (sequence_expression
-            (call_expression
-              function: (identifier))
-            (call_expression
-              function: (identifier)
-              argument: (unit)
-              argument: (identifier))))))))
-
+          alternative: (parenthesized_expression
+            (sequence_expression
+              first: (call_expression
+                function: (identifier))
+              rest: (call_expression
+                function: (identifier)
+                argument: (unit)
+                argument: (identifier)))))))))

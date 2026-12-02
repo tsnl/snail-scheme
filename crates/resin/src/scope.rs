@@ -373,9 +373,9 @@ impl<'r> Builder<'r> {
 
     fn declare_all(&mut self, declared: Vec<(Name, Binding)>) {
         for (name, binding) in declared {
-            if matches!(binding, Binding::Operation(_)) && name.symbol.text() == "finish" {
+            if matches!(binding, Binding::Operation(_)) && name.symbol.text() == "drop" {
                 let message =
-                    "no operation may be named `finish`, the name of a handler's last clause";
+                    "no operation may be named `drop`, the name of a handler's last clause";
                 self.report
                     .add(Feedback::error(Kind::Scope, name.span, message));
                 continue;

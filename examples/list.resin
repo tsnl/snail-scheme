@@ -43,4 +43,8 @@ def squares_and_cubes(n: i64) -> (i64, i64) =
     let squares = map(Ref(square), xs:clone()) in
     let cubes = map(Ref(cube), xs) in
     let sums = (sum(Ref(squares)), sum(Ref(cubes))) in
-    (drop(square); drop(cube); drop(squares); drop(cubes); sums)
+    drop(square);
+    drop(cube);
+    drop(squares);
+    drop(cubes);
+    sums

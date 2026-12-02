@@ -712,7 +712,7 @@ impl Lowering<'_> {
             "unit" => ExprKind::Unit,
             "parenthesized_expression" => return self.only_child(node),
             "tuple_expression" => ExprKind::Tuple(self.exprs(children(node))),
-            "sequence_expression" => ExprKind::Sequence(self.exprs(children(node))),
+            "sequence_expression" => self.sequence(node),
             "array_expression" => ExprKind::Array(self.exprs(children(node))),
             "update_expression" => ExprKind::Update {
                 value: self.boxed(node, "value"),
@@ -842,6 +842,21 @@ impl Lowering<'_> {
             operator,
             operand: self.boxed(node, "operand"),
         }
+    }
+
+    /// The grammar reads `a; b; c` as `a; (b; c)`. Here it is one list.
+    fn sequence(&mut self, node: Node<'_>) -> ExprKind {
+        let mut items = vec![self.field_expr(node, "first")];
+        let mut rest = node.child_by_field_name("rest");
+        while let Some(next) = rest.filter(|next| next.kind() == "sequence_expression") {
+            items.push(self.field_expr(next, "first"));
+            rest = next.child_by_field_name("rest");
+        }
+        items.push(match rest {
+            Some(last) => self.expr(last),
+            None => self.absent(node, "an expression"),
+        });
+        ExprKind::Sequence(items)
     }
 
     /// `xs:append(more)` is `append(xs, more)`, and is built as that call:
@@ -1366,6 +1381,16 @@ mod tests {
         let (tree, _) = parsed("def x: (i64, i64) = ((1); (2, 3))");
         let expected = "(module (def x (type (tuple i64 i64)) (sequence 1 (tuple 2 3))))\n";
         assert_eq!(tree, expected);
+    }
+
+    #[test]
+    fn a_body_takes_the_whole_of_a_sequence_and_a_branch_takes_none() {
+        let (tree, feedback) = parsed("def f() -> T = let y = 1 in a; b; c");
+        assert_eq!(feedback, "");
+        let expected = "(module (def f (parameters) (result T) (let y 1 (sequence a b c))))\n";
+        assert_eq!(tree, expected);
+        let (tree, _) = parsed("def g() -> T = if c then a else b; d");
+        assert!(tree.contains("(sequence (if c a b) d)"), "{tree}");
     }
 
     #[test]

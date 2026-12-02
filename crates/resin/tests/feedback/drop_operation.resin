@@ -1,0 +1,5 @@
+# `drop` is the clause for a body that comes to its end, so no operation
+# can have the name.
+effect Stream =
+    drop: Fn() -> ()
+    next: Fn() -> i64

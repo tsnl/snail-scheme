@@ -1,0 +1,3 @@
+tests/feedback/drop_operation.resin:4:5: scope error: no operation may be named `drop`, the name of a handler's last clause
+4 |     drop: Fn() -> ()
+  |     ^^^^

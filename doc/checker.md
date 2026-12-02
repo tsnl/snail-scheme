@@ -311,12 +311,13 @@ them out of a clause's row before it evaluates the rest.
 
 `handle body with var clauses`, checked with ambient row `R`:
 
-1. The clauses other than `finish` name the operations of exactly one
+1. The clauses other than `drop` name the operations of exactly one
    effect. Its parameters become metavariables: `Yield(?T)`.
 2. The `var`, if there is one, `var x: S = e`, checks `e` against `S`.
 3. `body` is checked with ambient row `Yield(?T) + R`. Its type is `B`.
-4. The `handle`'s type `H` is what is expected of it, or `finish`'s
-   result, or `B` when there is no `finish`. `finish` takes a `B`.
+4. The `handle`'s type `H` is what is expected of it, or the `drop`
+   clause's result, or `B` when there is none. That clause takes a `B`,
+   and after it an `S` when there is a `var`.
 5. A clause's row is evaluated after its mark is taken out. The mark is
    nothing, `Return`, `Continue`, or `Continue(T)` with `T` convertible
    to `S`. The rest must be included in `R`: a clause runs outside its
@@ -328,8 +329,7 @@ them out of a clause's row before it evaluates the rest.
    that are not names anywhere else. For an operation that answers `A`:
    `continue: FnOnce(answer: A) -> H`, or with state
    `FnOnce(answer: A, state: S) -> H`; `state: Fn() -> S`; and
-   `state_ref: Fn() -> Ref(S)`. `finish` marked `Continue(S)` has the
-   last two.
+   `state_ref: Fn() -> Ref(S)`.
 
 `continue` is an owner like any `FnOnce`: called, handed on or dropped,
 once. So nothing here says that it runs once: the ownership pass does.
@@ -480,16 +480,17 @@ for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 ```
 
 `next` names `Counter`. The body `body()` has row `Counter + E`, which
 is the ambient row inside the `handle`, `Counter + R` with `R = E`. `B`
-is `A`; `finish` takes an `A` and gives `(A, i64)`, which is `H` and the
-result expected. Both clauses are marked `Continue(i64)`, and `i64` is
-the `var`'s type. In `next`, `state()` is an `i64`, and `continue` is an
+is `A`; `drop` takes an `A` and the state, an `i64`, and gives
+`(A, i64)`, which is `H` and the result expected. `next` is marked
+`Continue(i64)`, and `i64` is the `var`'s type. There `state()` is an
+`i64`, and `continue` is an
 `FnOnce(answer: i64, state: i64) -> (A, i64)`: the operation's result,
 the state, and `H`. Its call is the clause's last act, so the clause is
 a call.

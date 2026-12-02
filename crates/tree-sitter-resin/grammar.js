@@ -8,6 +8,11 @@
  *
  * Types are expressions: `Vec(u8)` is a call and `(A, i64)` is a tuple.
  * So there is one expression grammar and no type grammar.
+ *
+ * A sequence, `a; b; c`, needs no parentheses where a body stands: after
+ * the `=` of a `def` or a `fun`, after `in`, in a `match` arm and in a
+ * lambda. Anywhere else it is written in parentheses, and that includes
+ * a branch of an `if`, so that `if c then a else b; d` runs `d` always.
  */
 
 /// <reference types="tree-sitter-cli/dsl" />
@@ -115,7 +120,7 @@ module.exports = grammar({
       field('name', $.identifier),
       choice($._signature, seq(':', field('type', $._expression))),
       '=',
-      field('body', $._expression),
+      field('body', $._body),
     ),
 
     // `(x: A) E -> B`. No row is the empty row.
@@ -199,7 +204,7 @@ module.exports = grammar({
       field('name', $.identifier),
       $._signature,
       '=',
-      field('body', $._expression),
+      field('body', $._body),
     ),
 
     extern_declaration: $ => seq(
@@ -214,6 +219,16 @@ module.exports = grammar({
     // ---- Expressions ----
 
     _expression: $ => choice($._open, $._operand),
+
+    // What stands where a body does: an expression, or several in turn.
+    _body: $ => choice($.sequence_expression, $._expression),
+
+    // `a; b; c` evaluates each and is the last. It is read as `a; (b; c)`,
+    // and a body takes as much of a sequence as there is: `|x| a; b` is
+    // `|x| (a; b)`.
+    sequence_expression: $ => prec.right(1, seq(
+      field('first', $._expression), ';', field('rest', $._body),
+    )),
 
     // A form with no closing keyword. It ends where its last part ends.
     _open: $ => choice(
@@ -238,11 +253,11 @@ module.exports = grammar({
       '=',
       field('value', $._expression),
       'in',
-      field('body', $._expression),
+      field('body', $._body),
     )),
 
     local_definitions: $ => prec.right(seq(
-      repeat1($.definition), 'in', field('body', $._expression),
+      repeat1($.definition), 'in', field('body', $._body),
     )),
 
     // An `if` has two branches. One with no `else` is read all the same, so
@@ -263,7 +278,7 @@ module.exports = grammar({
     )),
 
     match_arm: $ => seq(
-      field('pattern', $._pattern), '->', field('body', $._expression),
+      field('pattern', $._pattern), '->', field('body', $._body),
     ),
 
     // The body, then the handler's state, then one clause for each operation.
@@ -286,7 +301,7 @@ module.exports = grammar({
     // `|x| x + 1`, and `|| e` when it takes nothing.
     lambda: $ => prec.right(seq(
       choice('||', seq('|', commas($.lambda_parameter), '|')),
-      field('body', $._expression),
+      field('body', $._body),
     )),
 
     lambda_parameter: $ => seq(
@@ -385,22 +400,16 @@ module.exports = grammar({
       $.unit,
       $.parenthesized_expression,
       $.tuple_expression,
-      $.sequence_expression,
       $.array_expression,
       $.update_expression,
     ),
 
     unit: _ => seq('(', ')'),
 
-    parenthesized_expression: $ => seq('(', $._expression, ')'),
+    parenthesized_expression: $ => seq('(', $._body, ')'),
 
     tuple_expression: $ => seq(
       '(', $._expression, repeat1(seq(',', $._expression)), optional(','), ')',
-    ),
-
-    // `(a; b; c)` evaluates each and is the last.
-    sequence_expression: $ => seq(
-      '(', $._expression, repeat1(seq(';', $._expression)), ')',
     ),
 
     array_expression: $ => seq('[', commas($._expression), ']'),

@@ -58,4 +58,5 @@ def total(values: Span(f32)) -> f32 =
 # Copy: it ends with the frame.
 def totals(samples: Vec(f32), matrix: Mat4) -> (f32, f32) =
     let sums = (total(whole(samples)), total(whole(matrix.cells))) in
-    (drop(samples); sums)
+    drop(samples);
+    sums

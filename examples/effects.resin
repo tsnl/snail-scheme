@@ -14,13 +14,13 @@ import {
 effect Exn =
     raise: Fn(message: String) -> Never
 
-# The body is `parse(text)`. If it comes to its end, `finish` makes the
+# The body is `parse(text)`. If it comes to its end, `drop` makes the
 # result. If it raises, `Return` makes the clause's value the value of
 # the whole `handle`, and the frames between the raise and here are freed
 # with what they owned.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
-        fun finish(value: i64) -> Result(i64, String) = Result::Ok(value)
+        fun drop(value: i64) -> Result(i64, String) = Result::Ok(value)
         fun raise(message: String) Return -> Result(i64, String) =
             Result::Err(message)
 
@@ -39,14 +39,14 @@ effect Counter =
 # The handler's state is its `var`. A clause marked `Continue(i64)` takes
 # it with `state()` and hands the next one to `continue`, with its answer.
 # `continue` is the clause's last act, so each `next` is answered in
-# place and nothing is captured. `Counter` is not in `counted`'s row: its
-# state is its own business. Whatever else the body performs passes
-# through as `E`.
+# place and nothing is captured. When the body ends, `drop` is handed its
+# value and the state. `Counter` is not in `counted`'s row: its state is
+# its own business. Whatever else the body performs passes through as `E`.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
     handle body() with
         var count: i64 = 0
-        fun finish(value: A) Continue(i64) -> (A, i64) = (value, state())
+        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
         fun next() Continue(i64) -> (A, i64) =
             let count = state() in continue(count, count + 1)
 
@@ -59,14 +59,17 @@ effect Write =
 # see the old one, and `append` extends it where it lies while there is
 # room. A write is answered in place until the buffer is full, and only
 # then does anything reach the host, and the buffer that was written is
-# dropped. `finish` writes what is left and lets the state go: a body
-# that comes to its end abandons nothing, so nothing is freed for it.
+# dropped. `drop` is handed the state when the body ends: it writes what
+# is left and lets the buffer go. A body that comes to its end abandons
+# nothing, so nothing is freed that the program did not drop.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
     handle body() with
         var held: Vec(u8) = empty()
-        fun finish(value: A) Continue(Vec(u8)) + IO -> A =
-            (write_all(out, whole(state_ref())); drop(state()); value)
+        fun drop(value: A, held: Vec(u8)) IO -> A =
+            write_all(out, whole(held));
+            drop(held);
+            value
         fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
             let all = append(state(), bytes) in
             if length(all) < limit then continue((), all)
@@ -83,7 +86,7 @@ effect Yield(T: Type) =
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
-        fun finish(done: ()) -> List(T) = List::Empty
+        fun drop(done: ()) -> List(T) = List::Empty
         fun yield(item: T) Continue -> List(T) =
             List::Cons(item, box(continue(())))
 
@@ -100,6 +103,6 @@ enum Step(T: Type) =
 for (T: Type)
 def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
     handle produce() with
-        fun finish(done: ()) -> Step(T) = Step::Done
+        fun drop(done: ()) -> Step(T) = Step::Done
         fun yield(item: T) Continue -> Step(T) =
             Step::Next(item, || continue(()))
