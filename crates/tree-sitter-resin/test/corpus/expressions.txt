@@ -62,14 +62,14 @@ def x: bool = a - b - c < d != (e <= f) and g > h and i >= j / k
           right: (identifier))))))
 
 ================================================================================
-A pipe, chained: it binds as a call does
+A call after a dot, chained, with what can follow a call
 ================================================================================
 
-def x: u64 = xs |> append(more) |> length()
+def x: u64 = xs.append(more).length()
 
-def y: bool = a + b |> f(c) == &xs |> length()
+def y: bool = a + b.f(c) == counts.at(bin).*
 
-def z: u64 = if c then &b.items |> at(0).* else r.* |> clone() |> Sizes.of()?
+def z: u64 = if c then b.items.at(0).* else r.*.clone().size()?
 
 --------------------------------------------------------------------------------
 
@@ -77,48 +77,53 @@ def z: u64 = if c then &b.items |> at(0).* else r.* |> clone() |> Sizes.of()?
   (definition
     name: (identifier)
     type: (identifier)
-    body: (pipe_expression
-      left: (pipe_expression
-        left: (identifier)
-        function: (identifier)
-        argument: (identifier))
-      function: (identifier)))
+    body: (call_expression
+      function: (field_expression
+        value: (call_expression
+          function: (field_expression
+            value: (identifier)
+            field: (identifier))
+          argument: (identifier))
+        field: (identifier))))
   (definition
     name: (identifier)
     type: (identifier)
     body: (binary_expression
       left: (binary_expression
         left: (identifier)
-        right: (pipe_expression
-          left: (identifier)
-          function: (identifier)
+        right: (call_expression
+          function: (field_expression
+            value: (identifier)
+            field: (identifier))
           argument: (identifier)))
-      right: (pipe_expression
-        left: (reference_expression
-          place: (identifier))
-        function: (identifier))))
+      right: (dereference_expression
+        reference: (call_expression
+          function: (field_expression
+            value: (identifier)
+            field: (identifier))
+          argument: (identifier)))))
   (definition
     name: (identifier)
     type: (identifier)
     body: (if_expression
       condition: (identifier)
       consequence: (dereference_expression
-        reference: (pipe_expression
-          left: (reference_expression
-            place: (field_expression
+        reference: (call_expression
+          function: (field_expression
+            value: (field_expression
               value: (identifier)
-              field: (identifier)))
-          function: (identifier)
+              field: (identifier))
+            field: (identifier))
           argument: (integer)))
       alternative: (try_expression
-        value: (pipe_expression
-          left: (pipe_expression
-            left: (dereference_expression
-              reference: (identifier))
-            function: (identifier))
-          function: (path
-            (identifier)
-            (identifier)))))))
+        value: (call_expression
+          function: (field_expression
+            value: (call_expression
+              function: (field_expression
+                value: (dereference_expression
+                  reference: (identifier))
+                field: (identifier)))
+            field: (identifier)))))))
 
 ================================================================================
 A reference to a place, and what a reference points at

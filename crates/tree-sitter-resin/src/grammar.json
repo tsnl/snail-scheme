@@ -2252,7 +2252,7 @@
     },
     "reference_expression": {
       "type": "PREC",
-      "value": 9,
+      "value": 7,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2284,10 +2284,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "pipe_expression"
-        },
-        {
-          "type": "SYMBOL",
           "name": "field_expression"
         },
         {
@@ -2306,7 +2302,7 @@
     },
     "call_expression": {
       "type": "PREC",
-      "value": 10,
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2316,114 +2312,6 @@
             "content": {
               "type": "SYMBOL",
               "name": "_postfix"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "("
-          },
-          {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "FIELD",
-                    "name": "argument",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "_expression"
-                    }
-                  },
-                  {
-                    "type": "REPEAT",
-                    "content": {
-                      "type": "SEQ",
-                      "members": [
-                        {
-                          "type": "STRING",
-                          "value": ","
-                        },
-                        {
-                          "type": "FIELD",
-                          "name": "argument",
-                          "content": {
-                            "type": "SYMBOL",
-                            "name": "_expression"
-                          }
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": ","
-                      },
-                      {
-                        "type": "BLANK"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
-          },
-          {
-            "type": "STRING",
-            "value": ")"
-          }
-        ]
-      }
-    },
-    "pipe_expression": {
-      "type": "PREC",
-      "value": 8,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "FIELD",
-            "name": "left",
-            "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "_postfix"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "reference_expression"
-                }
-              ]
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "|>"
-          },
-          {
-            "type": "FIELD",
-            "name": "function",
-            "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "identifier"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "path"
-                }
-              ]
             }
           },
           {
@@ -2492,7 +2380,7 @@
     },
     "dereference_expression": {
       "type": "PREC",
-      "value": 10,
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2513,7 +2401,7 @@
     },
     "field_expression": {
       "type": "PREC",
-      "value": 10,
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2542,7 +2430,7 @@
     },
     "try_expression": {
       "type": "PREC",
-      "value": 10,
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [
@@ -2563,7 +2451,7 @@
     },
     "construct_expression": {
       "type": "PREC",
-      "value": 10,
+      "value": 8,
       "content": {
         "type": "SEQ",
         "members": [

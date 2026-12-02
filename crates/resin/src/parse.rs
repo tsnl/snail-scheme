@@ -741,7 +741,6 @@ impl Lowering<'_> {
                 function: self.boxed(node, "function"),
                 arguments: self.exprs(field_children(node, "argument")),
             },
-            "pipe_expression" => self.pipe(node),
             "reference_expression" => ExprKind::Reference(self.boxed(node, "place")),
             "dereference_expression" => ExprKind::Dereference(self.boxed(node, "reference")),
             "field_expression" => ExprKind::Field {
@@ -874,41 +873,6 @@ impl Lowering<'_> {
             None => self.absent(node, "an expression"),
         });
         ExprKind::Sequence(items)
-    }
-
-    /// `xs |> append(more)` is `append(xs, more)`, and is built as that
-    /// call: no later pass knows which was written.
-    fn pipe(&mut self, node: Node<'_>) -> ExprKind {
-        let piped = self.field_expr(node, "left");
-        let function = match node.child_by_field_name("function") {
-            Some(function) if function.kind() == "path" => self.dotted_name(function),
-            Some(function) => self.expr(function),
-            None => self.absent(node, "a function"),
-        };
-        let rest = self.exprs(field_children(node, "argument"));
-        ExprKind::Call {
-            function: Box::new(function),
-            arguments: std::iter::once(piped).chain(rest).collect(),
-        }
-    }
-
-    /// `Sizes.of` after a pipe is a `path` node. As an expression it is a
-    /// field of a name.
-    fn dotted_name(&mut self, node: Node<'_>) -> Expr {
-        let mut names = children_of_kind(node, "identifier").into_iter();
-        let Some(first) = names.next() else {
-            return self.absent(node, "a name");
-        };
-        let mut expr = self.expr(first);
-        for field in names {
-            let span = Span::new(self.source, expr.span.start, field.end_byte() as u32);
-            let kind = ExprKind::Field {
-                value: Box::new(expr),
-                field: self.name(field),
-            };
-            expr = Expr { span, kind };
-        }
-        expr
     }
 
     /// The grammar reads an `if` with no `else`, so that the text after it
@@ -1433,16 +1397,16 @@ mod tests {
     }
 
     #[test]
-    fn a_pipe_is_a_call_with_what_came_before_it_first() {
-        let (tree, feedback) = parsed("def x: bool = a + b |> f(c) == &xs |> length()");
+    fn a_call_after_a_dot_is_a_call_of_a_field_for_the_checker_to_read() {
+        let (tree, feedback) = parsed("def x: u64 = xs.append(more).length()");
         assert_eq!(feedback, "");
-        let expected = "(== (+ a (call f b c)) (call length (& xs)))";
+        let expected = "(call (field (call (field xs append) more) length))";
         assert!(tree.contains(expected), "{tree}");
-        let (tree, feedback) =
-            parsed("def y: i64 = text |> parse()? + r.* |> clone() |> Sizes.of()");
-        assert_eq!(feedback, "");
-        let expected = "(+ (try (call parse text)) (call (field Sizes of) (call clone (deref r))))";
-        assert!(tree.contains(expected), "{tree}");
+        let (tree, _) = parsed("def y: u64 = r.*.clone().size");
+        assert!(
+            tree.contains("(field (call (field (deref r) clone)) size)"),
+            "{tree}"
+        );
     }
 
     #[test]

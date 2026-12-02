@@ -30,9 +30,7 @@ const PREC = {
   add: 5,
   multiply: 6,
   negate: 7,
-  pipe: 8,
-  reference: 9,
-  postfix: 10,
+  postfix: 8,
 };
 
 /** `rule, rule, rule` with an optional comma after the last. */
@@ -364,36 +362,25 @@ module.exports = grammar({
     // `&x` is a reference to the place `x`: a name, a field or an element
     // of one. It is no function: it does not take what it is given. It
     // binds looser than a field or a call, so `&b.position` refers to the
-    // field, and tighter than a pipe, so `&xs |> length()` is
-    // `length(&xs)`.
-    reference_expression: $ => prec(PREC.reference, seq(
+    // field: `&b.position.x` is a reference to `x`.
+    reference_expression: $ => prec(PREC.negate, seq(
       '&', field('place', $._postfix),
     )),
 
     _postfix: $ => choice(
       $.call_expression,
       $.dereference_expression,
-      $.pipe_expression,
       $.field_expression,
       $.try_expression,
       $.construct_expression,
       $._primary,
     ),
 
+    // `f(x)`, and `xs.append(more)`, which the compiler reads as
+    // `append(xs, more)` when `append` is a function and no member of `xs`.
+    // The grammar does not tell them apart: both are a call.
     call_expression: $ => prec(PREC.postfix, seq(
       field('function', $._postfix),
-      '(', commas(field('argument', $._expression)), ')',
-    )),
-
-    // `xs |> append(more)` is `append(xs, more)`: another way to write a
-    // call, with what stands before the pipe in front of the arguments. It
-    // binds as a call does, tighter than arithmetic, so that what follows a
-    // call can follow a step: `text |> parse()?`, `&xs |> at(0).*`. A sum
-    // is piped in parentheses: `(a + b) |> f()`.
-    pipe_expression: $ => prec(PREC.pipe, seq(
-      field('left', choice($._postfix, $.reference_expression)),
-      '|>',
-      field('function', choice($.identifier, $.path)),
       '(', commas(field('argument', $._expression)), ')',
     )),
 

@@ -35,6 +35,9 @@ def range(from: i64, to: i64) -> List(i64) =
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # clone, which is written. Handing `xs` to both does not compile.
+# `xs.clone()` is `clone(&xs)` and `squares.sum()` is `sum(&squares)`:
+# both functions ask for a Ref, so what stands before the dot is referred
+# to. An argument's `&` is always written: `&square`.
 # The two lambdas captured nothing, so they are Copy and nothing is
 # written for them. The two lists are owners that nothing takes, so each
 # is dropped, and that is written. Each Ref is gone when the call it was
@@ -43,9 +46,9 @@ def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
     let cube = |x| x * x * x in
-    let squares = map(&square, clone(&xs)) in
+    let squares = map(&square, xs.clone()) in
     let cubes = map(&cube, xs) in
-    let sums = (sum(&squares), sum(&cubes)) in
+    let sums = (squares.sum(), cubes.sum()) in
     drop(squares);
     drop(cubes);
     sums

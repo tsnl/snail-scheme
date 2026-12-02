@@ -35,8 +35,6 @@
 ; ---- Calls ----
 
 (call_expression function: (identifier) @function.call)
-(pipe_expression function: (identifier) @function.call)
-(pipe_expression function: (path (identifier) @function.call .))
 (call_expression function: (field_expression field: (identifier) @function.call))
 ((call_expression function: (identifier) @constructor)
   (#match? @constructor "^[A-Z]"))
@@ -65,7 +63,7 @@
 
 [
   "+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "=" "->" "?" "|" "||"
-  "&" ".*" "|>"
+  "&" ".*"
 ] @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket

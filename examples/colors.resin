@@ -34,8 +34,8 @@ impl PrimaryColor: ToHex =
 impl Color: ToHex =
     fun to_hex(value: Self) -> String =
         match value with
-        | Color.Primary(primary) -> to_hex(primary)
-        | Color.RGB8(rgb) -> to_hex(rgb)
+        | Color.Primary(primary) -> primary.to_hex()
+        | Color.RGB8(rgb) -> rgb.to_hex()
 
 # `colors` is a span, not the Vec: the caller keeps its Vec. Each Color
 # is copied out as it is read, and the strings are new: a literal is a
