@@ -26,7 +26,3 @@ node_modules/
 *.tgz
 *.zip
 *.jar
-
-# Built TypeScript runtimes (included in Python distributions)
-src/snail/runtime/*.min.js
-src/snail/runtime/*.min.js.map

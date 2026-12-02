@@ -61,6 +61,3 @@ reportAny = "error"
 reportExplicitAny = "error"
 reportIgnoreCommentWithoutRule = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
-
-[tool.uv.build-backend]
-source-include = ["src/runtime/**", "package.json", "package-lock.json", "tsconfig.json", "Makefile"]

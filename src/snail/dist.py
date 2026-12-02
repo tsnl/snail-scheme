@@ -2,8 +2,10 @@
 
 import html
 import json
+import shutil
 import subprocess
 import tempfile
+import textwrap
 import webbrowser
 from contextlib import suppress
 from dataclasses import dataclass
@@ -30,11 +32,12 @@ def build(
     target: vocab.Target,
     loc: Loc,
 ) -> Bundle:
+    """Write <output>.wasm, the target's runtime modules, and an entry beside them.
+
+    The entry is main.mjs for NodeJS and <output>.html for the browser.
+    """
     output.parent.mkdir(parents=True, exist_ok=True)
     wasm_path = output.with_suffix(".wasm")
-    script_path = output.with_suffix(".mjs")
-    html_path = output.with_suffix(".html") if target == "browser" else None
-    runtime = load_runtime(loc, target)
     with tempfile.TemporaryDirectory(prefix="snail-") as directory:
         source = Path(directory) / "input.wat"
         binary = Path(directory) / "input.wasm"
@@ -51,25 +54,26 @@ def build(
             ),
             loc,
         )
-    runtime_name = f"{target}.min.mjs"
-    output.with_name(runtime_name).write_text(runtime.javascript, encoding="utf-8")
-    if runtime.source_map is not None:
-        output.with_name(f"{target}.min.js.map").write_text(
-            runtime.source_map, encoding="utf-8"
+    for module in ("common", target):
+        name = f"snail_runtime_{module}.mjs"
+        shutil.copyfile(Path(__file__).with_name(name), output.with_name(name))
+    start = START.format(target=target, wasm=json.dumps("./" + wasm_path.name))
+    if target == "nodejs":
+        entry = output.with_name("main.mjs")
+        entry.write_text(start, encoding="utf-8")
+    else:
+        entry = output.with_suffix(".html")
+        entry.write_text(
+            PAGE.format(title=html.escape(output.name), start=start), encoding="utf-8"
         )
-    script_path.write_text(loader(wasm_path.name, runtime_name), encoding="utf-8")
-    if html_path is not None:
-        html_path.write_text(
-            f'<!doctype html>\n<meta charset="utf-8">\n<title>{html.escape(output.name)}</title>\n<pre id="output"></pre>\n<script type="module" src="./{html.escape(script_path.name, quote=True)}"></script>\n'
-        )
-    return Bundle(wasm_path, script_path, html_path)
+    return Bundle(wasm_path, entry)
 
 
 def execute(bundle: Bundle, loc: Loc) -> int:
-    if bundle.html is None:
+    if bundle.entry.suffix == ".mjs":
         try:
             return subprocess.run(
-                ("node", "--enable-source-maps", str(bundle.script.resolve())),
+                ("node", str(bundle.entry.resolve())),
                 check=False,
             ).returncode
         except OSError as error:
@@ -77,10 +81,10 @@ def execute(bundle: Bundle, loc: Loc) -> int:
         except KeyboardInterrupt:
             return 130
     handler = partial(
-        SimpleHTTPRequestHandler, directory=str(bundle.html.parent.resolve())
+        SimpleHTTPRequestHandler, directory=str(bundle.entry.parent.resolve())
     )
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        url = f"http://127.0.0.1:{server.server_port}/{quote(bundle.html.name)}"
+        url = f"http://127.0.0.1:{server.server_port}/{quote(bundle.entry.name)}"
         print(f"Serving {url} (Ctrl-C to stop)", flush=True)
         webbrowser.open(url)
         with suppress(KeyboardInterrupt):
@@ -91,36 +95,11 @@ def execute(bundle: Bundle, loc: Loc) -> int:
 @dataclass(frozen=True)
 class Bundle:
     wasm: Path
-    script: Path
-    html: Path | None
+    entry: Path
 
 
 #
-# Bundled runtime build
-#
-
-
-@dataclass(frozen=True)
-class Runtime:
-    javascript: str
-    source_map: str | None = None
-
-
-def load_runtime(loc: Loc, target: vocab.Target) -> Runtime:
-    assets = Path(__file__).with_name("runtime")
-    try:
-        javascript = (assets / f"{target}.min.js").read_text(encoding="utf-8")
-        source_map = (assets / f"{target}.min.js.map").read_text(encoding="utf-8")
-    except FileNotFoundError as error:
-        raise UserError(
-            loc,
-            "runtime assets are missing; run make runtime before building the compiler wheel",
-        ) from error
-    return Runtime(javascript, source_map)
-
-
-#
-# Tool and loader helpers
+# Tool invocation
 #
 
 
@@ -136,10 +115,27 @@ def run(command: tuple[str, ...], loc: Loc) -> None:
         )
 
 
-def loader(filename: str, runtime_name: str) -> str:
-    return (
-        f"import {{ instantiate }} from {json.dumps('./' + runtime_name)};\n"
-        f"export const instance = await instantiate(new URL({json.dumps('./' + filename)}, import.meta.url));\n"
-        "export const main = instance.exports.main;\n"
-        "main();\n"
-    )
+#
+# Entry points
+#
+
+# Instantiate the program with the target's runtime and start it.
+START = textwrap.dedent(
+    """\
+    import {{ instantiate }} from "./snail_runtime_{target}.mjs";
+
+    const instance = await instantiate(new URL({wasm}, import.meta.url));
+    instance.exports.main();
+    """
+)
+
+PAGE = textwrap.dedent(
+    """\
+    <!doctype html>
+    <meta charset="utf-8">
+    <title>{title}</title>
+    <pre id="output"></pre>
+    <script type="module">
+    {start}</script>
+    """
+)

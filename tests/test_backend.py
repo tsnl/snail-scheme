@@ -1,5 +1,4 @@
 import dataclasses
-import json
 import shutil
 import subprocess
 import sys
@@ -9,7 +8,6 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import Mock, patch
 
 from snail import ast, dist, lir, lower, parser, source, typer, vocab, wasm
@@ -32,9 +30,7 @@ HAS_TOOLS = all(shutil.which(name) for name in ("wasm-as", "wasm-opt", "node"))
 class BackendTests(unittest.TestCase):
     def test_browser_runner(self) -> None:
         module = compile_text("class Main = def main() = 0")
-        bundle = dist.Bundle(
-            Path("build/main.wasm"), Path("build/main.mjs"), Path("build/main.html")
-        )
+        bundle = dist.Bundle(Path("build/main.wasm"), Path("build/main.html"))
         serve = Mock(side_effect=KeyboardInterrupt)
         instance = SimpleNamespace(server_port=12345, serve_forever=serve)
         with (
@@ -191,39 +187,24 @@ class BackendTests(unittest.TestCase):
                 bundle = dist.build(
                     wasm.emit(module), Path(directory) / target, target, module.loc
                 )
-                command = (NODE, str(bundle.script))
+                command = (NODE, str(bundle.entry))
                 if target == "browser":
+                    runtime = bundle.entry.with_name("snail_runtime_browser.mjs")
                     harness = (
                         'const {readFile} = await import("node:fs/promises");'
                         "globalThis.fetch = async url => new Response(await readFile(url));"
                         "globalThis.document = {getElementById: () => ({append: text => process.stdout.write(text)}), createTextNode: text => text};"
-                        f"await import({str(bundle.script)!r});"
+                        f"const {{instantiate}} = await import({str(runtime)!r});"
+                        f"(await instantiate({str(bundle.wasm)!r})).exports.main();"
                     )
                     command = (NODE, "--input-type=module", "-e", harness)
+                    self.assertIn(
+                        'from "./snail_runtime_browser.mjs"', bundle.entry.read_text()
+                    )
                 result = subprocess.run(
                     command, capture_output=True, text=True, check=True
                 )
                 self.assertEqual(result.stdout, "héllo 🌍\ndone")
-                runtime_script = bundle.script.with_name(f"{target}.min.mjs")
-                runtime_map = bundle.script.with_name(f"{target}.min.js.map")
-                self.assertIn(
-                    f"sourceMappingURL={target}.min.js.map", runtime_script.read_text()
-                )
-                mapping = cast(dict[str, object], json.loads(runtime_map.read_text()))
-                sources = cast(list[str], mapping["sources"])
-                contents = cast(list[str], mapping["sourcesContent"])
-                self.assertTrue(any(name.endswith("common.ts") for name in sources))
-                self.assertTrue(any(name.endswith(f"{target}.ts") for name in sources))
-                self.assertTrue(
-                    any("snail_runtime__print_utf8" in text for text in contents)
-                )
-                if target == "browser":
-                    self.assertNotIn("node:fs", runtime_script.read_text())
-                else:
-                    self.assertNotIn("document", runtime_script.read_text())
-                if target == "browser":
-                    assert bundle.html is not None
-                    self.assertIn('src="./browser.mjs"', bundle.html.read_text())
             path = Path(directory) / "hello.snail"
             path.write_text(text)
             result = subprocess.run(
@@ -241,7 +222,9 @@ class BackendTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(Path(result.stdout.strip()).with_suffix(".wasm").is_file())
+            self.assertTrue(
+                Path(result.stdout.strip()).with_name("Main.wasm").is_file()
+            )
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_run_command(self) -> None:

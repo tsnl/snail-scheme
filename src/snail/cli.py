@@ -67,7 +67,7 @@ def main() -> None:
         )
         if command == "run":
             raise SystemExit(dist.execute(bundle, tree.loc))
-        print(bundle.html or bundle.script)
+        print(bundle.entry)
     except UserError as error:
         args_parser.exit(1, f"{error.loc.as_link()}: {error.message}\n")
     except (OSError, UnicodeError) as error:

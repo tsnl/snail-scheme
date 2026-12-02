@@ -1,10 +1,14 @@
-import { instantiate as instantiateCommon } from "./common";
+import { instantiate as instantiateCommon } from "./snail_runtime_common.mjs";
 
 //
 // Browser entry point
 //
 
-export async function instantiate(url: URL): Promise<WebAssembly.Instance> {
+/**
+ * @param {URL} url
+ * @returns {Promise<WebAssembly.Instance>}
+ */
+export async function instantiate(url) {
     const response = await fetch(url);
     if (!response.ok) {
         throw new Error(`Cannot load Wasm: ${response.status} ${response.statusText}`);
@@ -16,7 +20,7 @@ export async function instantiate(url: URL): Promise<WebAssembly.Instance> {
 // Browser output
 //
 
-function write(text: string): void {
+function write(text) {
     const output = document.getElementById("output");
     if (output) output.append(document.createTextNode(text));
     else console.log(text);
