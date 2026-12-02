@@ -33,7 +33,6 @@ const PREC = {
   method: 8,
   reference: 9,
   postfix: 10,
-  annotated: 11,
 };
 
 /** `rule, rule, rule` with an optional comma after the last. */
@@ -101,15 +100,12 @@ module.exports = grammar({
       ']',
     ),
 
-    // `for (A: Type, E: Effect) where (A: Ord)`
+    // `for (A: Type, E: Effect) where A :: Ord and A :: Convert(B)`. What
+    // follows `where` is a condition, as what follows `if` is.
     generics: $ => seq(
       'for',
       field('parameters', $.parameters),
-      optional(seq('where', '(', commas($.constraint), ')')),
-    ),
-
-    constraint: $ => seq(
-      field('type', $._type), ':', field('trait', $._type),
+      optional(seq('where', field('condition', $._operand))),
     ),
 
     parameters: $ => seq('(', commas($.parameter), ')'),
@@ -195,9 +191,9 @@ module.exports = grammar({
     impl_declaration: $ => seq(
       optional(field('generics', $.generics)),
       'impl',
-      field('type', $._type),
-      ':',
       field('trait', $._type),
+      'for',
+      field('type', $._type),
       '=',
       repeat(choice($.type_member, $.function)),
     ),
@@ -259,11 +255,9 @@ module.exports = grammar({
       $._postfix,
     ),
 
-    // What a result type may be without parentheses, and what stands on
-    // either side of the colon in the head of an `impl` and in a `where`.
-    // There a colon after it gives it a trait: that reading comes before a
-    // call, which would be written in parentheses.
-    _type: $ => choice($.function_type, prec(PREC.annotated, $._postfix)),
+    // What a result type may be without parentheses, and the trait and the
+    // type in the head of an `impl`.
+    _type: $ => choice($.function_type, $._postfix),
 
     let_expression: $ => prec.right(seq(
       'let',
@@ -353,7 +347,9 @@ module.exports = grammar({
       const table = [
         [PREC.or, 'or'],
         [PREC.and, 'and'],
-        [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=')],
+        // `a :: B` asks whether `a` belongs to `B`: a value to a type, a
+        // type to a trait. It is a question, where `a: B` is a statement.
+        [PREC.compare, choice('==', '!=', '<', '<=', '>', '>=', '::')],
         [PREC.add, choice('+', '-')],
         [PREC.multiply, choice('*', '/', '%')],
       ];
@@ -395,9 +391,9 @@ module.exports = grammar({
     // `xs:append(more)` is `append(xs, more)`: another way to write a call,
     // with what stands before the colon as the first argument. The rule is
     // an expression, a colon, a name and its arguments, and nothing else
-    // has that shape. In the three places where a colon gives a type or a
-    // trait to what stands before it, that reading is taken first: a
-    // parameter of `Fn(...)`, the head of an `impl`, and a `where`.
+    // has that shape. A colon also gives a type to the name before it, and
+    // only in a parameter of `Fn(...)` can that name be taken for an
+    // expression; there the parameter's name is read first.
     method_call_expression: $ => prec(PREC.method, seq(
       field('receiver', choice($._postfix, $.reference_expression)),
       ':',

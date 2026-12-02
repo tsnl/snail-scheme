@@ -19,19 +19,19 @@ enum Color =
 trait ToHex =
     fun to_hex(value: Self) -> String
 
-impl Vec3(u8): ToHex =
+impl ToHex for Vec3(u8) =
     fun to_hex(value: Self) -> String =
         concat([to_string("#"), hex_byte(value.x), hex_byte(value.y),
                 hex_byte(value.z)])
 
-impl PrimaryColor: ToHex =
+impl ToHex for PrimaryColor =
     fun to_hex(value: Self) -> String =
         match value with
         | PrimaryColor.Red -> to_string("#ff0000")
         | PrimaryColor.Green -> to_string("#00ff00")
         | PrimaryColor.Blue -> to_string("#0000ff")
 
-impl Color: ToHex =
+impl ToHex for Color =
     fun to_hex(value: Self) -> String =
         match value with
         | Color.Primary(primary) -> primary:to_hex()

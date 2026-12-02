@@ -34,7 +34,7 @@ Generics with a where clause
 ================================================================================
 
 for (A: Type, E: Effect)
-where (A: Ord, C.Item: Convert(B))
+where A :: Ord and C.Item :: Convert(B)
 def f(x: A) E -> A = x
 
 --------------------------------------------------------------------------------
@@ -49,16 +49,17 @@ def f(x: A) E -> A = x
         (parameter
           name: (identifier)
           type: (identifier)))
-      (constraint
-        type: (identifier)
-        trait: (identifier))
-      (constraint
-        type: (field_expression
-          value: (identifier)
-          field: (identifier))
-        trait: (call_expression
-          function: (identifier)
-          argument: (identifier))))
+      condition: (binary_expression
+        left: (binary_expression
+          left: (identifier)
+          right: (identifier))
+        right: (binary_expression
+          left: (field_expression
+            value: (identifier)
+            field: (identifier))
+          right: (call_expression
+            function: (identifier)
+            argument: (identifier)))))
     name: (identifier)
     parameters: (parameters
       (parameter
@@ -203,8 +204,8 @@ An impl with generics, type members and functions
 ================================================================================
 
 for (T: Type)
-where (T: Describe)
-impl List(T): Container =
+where T :: Describe
+impl Container for List(T) =
     Item = T
     fun Mapped(B: Type) -> Type = List(B)
     fun first_item(container: Self) -> Option(T) = Option.None
@@ -218,13 +219,13 @@ impl List(T): Container =
         (parameter
           name: (identifier)
           type: (identifier)))
-      (constraint
-        type: (identifier)
-        trait: (identifier)))
+      condition: (binary_expression
+        left: (identifier)
+        right: (identifier)))
+    trait: (identifier)
     type: (call_expression
       function: (identifier)
       argument: (identifier))
-    trait: (identifier)
     (type_member
       name: (identifier)
       value: (identifier))

@@ -69,7 +69,7 @@ def x: u64 = xs:append(more).items:length()
 
 def y: u64 = &xs:length() + &b.items:at(0).* + -&r.*:clone():size()?
 
-impl Vec3(u8): Show(u8) =
+impl Show(u8) for Vec3(u8) =
     fun show(value: Self) -> String = value.x:to_string()
 
 --------------------------------------------------------------------------------
@@ -113,10 +113,10 @@ impl Vec3(u8): Show(u8) =
               method: (identifier))
             method: (identifier))))))
   (impl_declaration
-    type: (call_expression
+    trait: (call_expression
       function: (identifier)
       argument: (identifier))
-    trait: (call_expression
+    type: (call_expression
       function: (identifier)
       argument: (identifier))
     (function
@@ -133,12 +133,12 @@ impl Vec3(u8): Show(u8) =
         method: (identifier)))))
 
 ================================================================================
-A colon that gives a type or a trait is read before a call
+A where is a condition, an impl names its trait first, and Fn reads its own parameters
 ================================================================================
 
 for (C: Type)
-where (C: Container, C.Item:Convert(u8))
-impl List(C):Describe(C) =
+where C :: Container and C.Item :: Convert(u8)
+impl Describe(C) for List(C) =
     fun describe(items: Self) -> String = items : first() : show()
 
 def f(g: Fn(item:Vec(u8), Vec(u8)) -> u64) -> u64 = 0
@@ -152,20 +152,21 @@ def f(g: Fn(item:Vec(u8), Vec(u8)) -> u64) -> u64 = 0
         (parameter
           name: (identifier)
           type: (identifier)))
-      (constraint
-        type: (identifier)
-        trait: (identifier))
-      (constraint
-        type: (field_expression
-          value: (identifier)
-          field: (identifier))
-        trait: (call_expression
-          function: (identifier)
-          argument: (identifier))))
-    type: (call_expression
+      condition: (binary_expression
+        left: (binary_expression
+          left: (identifier)
+          right: (identifier))
+        right: (binary_expression
+          left: (field_expression
+            value: (identifier)
+            field: (identifier))
+          right: (call_expression
+            function: (identifier)
+            argument: (identifier)))))
+    trait: (call_expression
       function: (identifier)
       argument: (identifier))
-    trait: (call_expression
+    type: (call_expression
       function: (identifier)
       argument: (identifier))
     (function

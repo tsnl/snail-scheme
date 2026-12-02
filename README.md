@@ -558,7 +558,7 @@ under a second.
 ## 6. Functions, traits and the rest of the surface
 
 The syntax, modules, traits with `Self` and associated types, `for (...)
-where (...)`, `[derive(...)]`, `?` and generated libraries are the signed
+where ...`, `[derive(...)]`, `?` and generated libraries are the signed
 resin spec, but for `handle`, which is as section 4 has it, and lambdas.
 
 **The prelude** is in scope everywhere: the scalar types and their
@@ -639,16 +639,35 @@ text:to_i64()?
 
 **The rule is an expression, a colon, a name and its arguments**
 *(decided)*, and nothing else has that shape, so spaces do not matter. A
-colon also gives a type or a trait to what stands before it, and in the
-three places where what stands before it could be an expression, that
-reading is taken first:
+colon also gives a type to the name before it: `x: T`. Only in a
+parameter of `Fn(...)` or `FnOnce(...)` could that name be taken for an
+expression. Those are keywords that read their own parameters, so there
+the name is read first: `Fn(item: Vec(u8))` names `item`.
 
-- a parameter of `Fn(...)` or `FnOnce(...)`, which are keywords that
-  read their own parameters: `Fn(item: Vec(u8))` names `item`;
-- the head of an `impl`: `impl List(T): Describe`;
-- a `where`: `where (C.Item: Repr)`.
+**`a :: B` asks whether `a` belongs to `B`** *(decided)*. It is a
+question with a `bool` for its answer, where `a: B` is a statement. The
+compiler answers it; nothing is looked at when the program runs.
 
-A call written with a colon in one of those places is in parentheses.
+- a value and a type: `x :: i64`, whether that is `x`'s type;
+- a type and a trait: `T :: Ord`, whether `T` implements it;
+- two traits, or two rows *(proposed)*: whether whatever belongs to the
+  first belongs to the second, as `Fn(A) -> B :: FnOnce(A) -> B`.
+
+One sentence covers them *(proposed)*: `a :: B` is true when `a` fits
+where a `B` is asked for.
+
+**`where` is followed by a condition** *(decided)*, as `if` is, and the
+definition is for the types that meet it:
+
+```
+for (C: Type)
+where C :: Container and C.Item :: Convert(u8)
+def doubled(container: C) -> C = ...
+```
+
+**An `impl` names its trait and then its type** *(decided)*:
+`impl Describe for List(T) = ...`, and `impl Convert(B) for A`. Neither
+it nor a `where` uses a colon any more.
 
 **`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
 its own, and so has every function. That type implements

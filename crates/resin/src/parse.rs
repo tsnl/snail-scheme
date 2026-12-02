@@ -531,18 +531,12 @@ impl Lowering<'_> {
 
     fn generics(&mut self, node: Node<'_>) -> Option<Generics> {
         let generics = node.child_by_field_name("generics")?;
-        let constraints = children_of_kind(generics, "constraint").into_iter();
-        let constraints = constraints.map(|constraint| Constraint {
-            span: self.span(constraint),
-            type_: self.field_expr(constraint, "type"),
-            trait_: self.field_expr(constraint, "trait"),
-        });
-        let constraints = constraints.collect();
+        let condition = generics.child_by_field_name("condition");
         let parameters = generics.child_by_field_name("parameters");
         Some(Generics {
             span: self.span(generics),
             parameters: parameters.map_or(Vec::new(), |list| self.parameters(list)),
-            constraints,
+            condition: condition.map(|condition| self.expr(condition)),
         })
     }
 
@@ -833,6 +827,7 @@ impl Lowering<'_> {
             Some("<=") => BinaryOperator::LessOrEqual,
             Some(">") => BinaryOperator::Greater,
             Some(">=") => BinaryOperator::GreaterOrEqual,
+            Some("::") => BinaryOperator::BelongsTo,
             Some("+") => BinaryOperator::Add,
             Some("-") => BinaryOperator::Subtract,
             Some("*") => BinaryOperator::Multiply,

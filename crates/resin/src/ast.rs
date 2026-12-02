@@ -102,15 +102,7 @@ pub struct Attribute {
 pub struct Generics {
     pub span: Span,
     pub parameters: Vec<Parameter>,
-    pub constraints: Vec<Constraint>,
-}
-
-/// `A: Ord`: the type, then the trait it implements.
-#[derive(Clone, Debug)]
-pub struct Constraint {
-    pub span: Span,
-    pub type_: Expr,
-    pub trait_: Expr,
+    pub condition: Option<Expr>,
 }
 
 /// `x: A`, in any parameter list but a lambda's and a function type's.
@@ -401,6 +393,8 @@ pub enum BinaryOperator {
     LessOrEqual,
     Greater,
     GreaterOrEqual,
+    /// `a :: B`: whether `a` belongs to `B`.
+    BelongsTo,
     Add,
     Subtract,
     Multiply,

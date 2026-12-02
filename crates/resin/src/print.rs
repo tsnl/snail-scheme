@@ -171,14 +171,8 @@ fn header_sexp(header: &Header) -> Vec<Sexp> {
 
 fn generics_sexp(generics: &Generics) -> Sexp {
     let parameters = generics.parameters.iter().map(parameter_sexp);
-    let constraints = generics.constraints.iter().map(|constraint| {
-        Sexp::List(vec![
-            expr_sexp(&constraint.type_),
-            expr_sexp(&constraint.trait_),
-        ])
-    });
-    let constraints: Vec<Sexp> = constraints.collect();
-    let where_ = (!constraints.is_empty()).then(|| list("where", constraints));
+    let condition = generics.condition.iter();
+    let where_ = condition.map(|condition| list("where", [expr_sexp(condition)]));
     list("for", parameters.chain(where_))
 }
 
@@ -401,6 +395,7 @@ fn binary_operator(operator: BinaryOperator) -> &'static str {
         BinaryOperator::LessOrEqual => "<=",
         BinaryOperator::Greater => ">",
         BinaryOperator::GreaterOrEqual => ">=",
+        BinaryOperator::BelongsTo => "::",
         BinaryOperator::Add => "+",
         BinaryOperator::Subtract => "-",
         BinaryOperator::Multiply => "*",
