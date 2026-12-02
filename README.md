@@ -53,6 +53,12 @@ binary operators, so an arm's body ends at the next bar; write `(x | y) == z`.
 
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
+
+A type of size zero, such as `Unit`, a struct of nothing but such types, or an
+array of none of them, is erased: it is never stored, passed or returned, though
+the code that computes it still runs. A function returning `Unit` returns
+nothing.
+
 Integer literals are `Int32` and float literals `Float64`; a primitive type
 applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
 a call in tail position does not grow the stack.

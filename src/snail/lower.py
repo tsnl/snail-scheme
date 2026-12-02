@@ -298,6 +298,7 @@ class Program:
     layouts: dict[str, lir.Layout] = field(default_factory=dict)
     started: set[str] = field(default_factory=set)
     laying_out: set[str] = field(default_factory=set)
+    sizes: dict[str, bool] = field(default_factory=dict)
     matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
 
@@ -378,9 +379,7 @@ class Program:
         ):
             receiver = lir.Local("self", self.ir_type(receiver_type))
             for index, f in enumerate(self.fields(receiver_type)):
-                get = lir.Get(
-                    self.layout_of(receiver_type), index, receiver, self.ir_type(f.type)
-                )
+                get = self.get_field(receiver_type, index, receiver)
                 scope = scope.define_value(f.name, Typed(get, f.type))
         for name, type_ in parameters:
             scope = scope.define_value(
@@ -613,7 +612,12 @@ class Program:
     #
 
     def ir_type(self, type_: t.Type) -> lir.Type:
-        """The Wasm representation of a type, laying out every reference it reaches."""
+        """The Wasm representation of a type, laying out every reference it reaches.
+
+        A type of size zero has none: it is erased wherever it would be stored.
+        """
+        if self.zero_size(type_):
+            return lir.Empty()
         match t.erase(type_):
             case t.PrimitiveType(name="Text"):
                 return self.ir_type(builtins.BYTES)
@@ -621,6 +625,55 @@ class Program:
                 return lir.Scalar(builtins.VALTYPES[name])
             case _:
                 return lir.Ref(self.layout_of(type_))
+
+    def zero_size(self, type_: t.Type) -> bool:
+        """Unit, an array of none or of zero-size values, or a struct of them.
+
+        A struct that holds itself is not, though it is never built: it is
+        taken to be sized while its own fields are asked.
+        """
+        type_ = t.erase(type_)
+        match type_:
+            case t.PrimitiveType(name=name):
+                return name == "Unit"
+            case t.ArrayType(element=element, length=length):
+                return length == 0 or self.zero_size(element)
+            case t.StructType() | t.RecordType():
+                name = t.describe(type_)
+                if name not in self.sizes:
+                    self.sizes[name] = False
+                    fields = self.fields(type_)
+                    self.sizes[name] = all(self.zero_size(f.type) for f in fields)
+                return self.sizes[name]
+            case _:
+                return False
+
+    def get_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
+        """Read a struct's or a record's field; one of size zero is not stored."""
+        fields = self.fields(type_)
+        return self.get_slot(
+            self.layout_of(type_), tuple(f.type for f in fields), 0, index, receiver
+        )
+
+    def get_slot(
+        self,
+        layout: str,
+        types: tuple[t.Type, ...],
+        first: int,
+        index: int,
+        receiver: lir.Expr,
+    ) -> lir.Expr:
+        """Read the value at `index` among `types`, stored from slot `first` on."""
+        stored = self.ir_type(types[index])
+        if isinstance(stored, lir.Empty):
+            return lir.Seq(receiver, lir.Nothing())
+        slot = first + sum(not self.zero_size(ty) for ty in types[:index])
+        return lir.Get(layout, slot, receiver, stored)
+
+    def stored(self, types: tuple[t.Type, ...]) -> tuple[lir.Type, ...]:
+        return tuple(
+            ir for ir in map(self.ir_type, types) if not isinstance(ir, lir.Empty)
+        )
 
     def layout_of(self, type_: t.Type) -> str:
         type_ = t.erase(type_)
@@ -636,7 +689,7 @@ class Program:
                 layout = lir.Struct(name, fields)
             case t.RecordType() | t.StructType():
                 fields = self.fields(type_)
-                layout = lir.Struct(name, tuple(self.ir_type(f.type) for f in fields))
+                layout = lir.Struct(name, self.stored(tuple(f.type for f in fields)))
             case t.EnumType():
                 return self.lay_out_enum(type_, name)
             case t.PrimitiveType() | t.ParamType():
@@ -650,13 +703,17 @@ class Program:
         name = f"array {t.describe(element)}"
         if name not in self.layouts:
             stored = self.ir_type(element)
-            packed = element == builtins.BYTES.element
+            # Values of size zero are not stored: their array is a stand-in.
+            packed = element == builtins.BYTES.element or isinstance(stored, lir.Empty)
+            stored = I32 if isinstance(stored, lir.Empty) else stored
             self.layouts[name] = lir.Array(name, stored, packed=packed)
         return name
 
     def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
         """A span over all of an array: from 0, for its length."""
         layout = self.layout_of(t.SpanType(type_.element))
+        if isinstance(array.type, lir.Empty):
+            array = lir.Seq(array, lir.NewArray(self.storage(type_.element), ()))
         operands = (array, lir.Const(I32, 0), lir.Const(I32, type_.length))
         return lir.New(layout, operands, lir.Ref(layout))
 
@@ -664,7 +721,7 @@ class Program:
         """The enum is a struct holding a tag; each case extends it with a payload."""
         self.layouts[name] = lir.Struct(name, (I32,), open=True)
         for case, payload in self.cases(type_):
-            fields = (I32, *map(self.ir_type, payload))
+            fields = (I32, *self.stored(payload))
             self.layouts[f"{name}.{case}"] = lir.Struct(
                 f"{name}.{case}", fields, parent=name
             )
@@ -845,7 +902,7 @@ class Body:
             case ast.LidExpr(name=name):
                 return self.scope.lookup_value(name, node.loc)
             case ast.ParenExpr(value=None):
-                return Typed(lir.Const(I32, 0), UNIT)
+                return Typed(lir.Nothing(), UNIT)
             case ast.ParenExpr(value=value) if value is not None:
                 return self.lower(value, expected)
             case ast.LetExpr():
@@ -995,9 +1052,13 @@ class Body:
         match left.type:
             case t.PrimitiveType(name=name):
                 found = builtins.binary(node.operator, name)
-            case t.StructType() | t.RecordType():
+            case t.StructType() | t.RecordType() if not self.program.zero_size(
+                left.type
+            ):
                 equality = builtins.reference_equality(node.operator)
                 found = (equality, "Bool") if equality else None
+            case t.StructType() | t.RecordType():
+                found = None
             case t.ParamType() | t.EnumType() | t.ArrayType() | t.SpanType():
                 found = None
         if found is None:
@@ -1042,8 +1103,11 @@ class Body:
             elements = (first.ir, *rest)
         else:
             raise TypeCheckError(node.loc, "annotate the type of an empty array")
+        type_ = t.ArrayType(element, count)
+        if self.program.zero_size(type_):
+            return Typed(run_then(elements, lir.Nothing()), type_)
         storage = self.program.storage(element)
-        return Typed(lir.NewArray(storage, elements), t.ArrayType(element, count))
+        return Typed(lir.NewArray(storage, elements), type_)
 
     def record(self, node: ast.RecordExpr, expected: t.Type | None) -> Typed:
         unique(tuple((f.name, f.loc) for f in node.fields), "field")
@@ -1259,7 +1323,7 @@ class Body:
             case ast.BindPattern():
                 return None, ((pattern, subject),)
             case ast.LiteralPattern(value=ast.ParenExpr()):
-                self.coerce(Typed(lir.Const(I32, 0), UNIT), subject.type, pattern.loc)
+                self.coerce(Typed(lir.Nothing(), UNIT), subject.type, pattern.loc)
                 return None, ()
             case ast.LiteralPattern(value=value):
                 literal = self.lower(value)
@@ -1306,7 +1370,7 @@ class Body:
         parts = tuple(
             self.test(
                 argument,
-                Typed(lir.Get(layout, 1 + i, narrowed, self.program.ir_type(ty)), ty),
+                Typed(self.program.get_slot(layout, payload, 1, i, narrowed), ty),
             )
             for i, (argument, ty) in enumerate(
                 zip(pattern.arguments, payload, strict=True)
@@ -1329,7 +1393,6 @@ class Body:
             )
         fields = self.program.fields(type_)
         names = {f.name: i for i, f in enumerate(fields)}
-        layout = self.program.layout_of(type_)
         parts: list[
             tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
         ] = []
@@ -1337,7 +1400,7 @@ class Body:
             if f.name not in names:
                 raise TypeCheckError(f.loc, f"{pattern.type} has no field {f.name!r}")
             ty = fields[names[f.name]].type
-            get = lir.Get(layout, names[f.name], subject.ir, self.program.ir_type(ty))
+            get = self.program.get_field(type_, names[f.name], subject.ir)
             inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
             parts.append(self.test(inner, Typed(get, ty)))
         return conjunction(tuple(c for c, _ in parts)), tuple(
@@ -1365,7 +1428,12 @@ class Body:
         fields: tuple[ast.RecordField, ...],
         values: tuple[lir.Expr, ...],
     ) -> lir.Expr:
-        """Construct in layout order, but evaluate the fields in source order."""
+        """Construct in layout order, but evaluate the fields in source order.
+
+        A struct of size zero is not built: its fields are evaluated, in order.
+        """
+        if self.program.zero_size(type_):
+            return run_then(values, lir.Nothing())
         layout = self.program.layout_of(type_)
         order = tuple(f.name for f in self.program.fields(type_))
         if tuple(f.name for f in fields) == order:
@@ -1389,10 +1457,9 @@ class Body:
             raise TypeCheckError(
                 node.loc, f"{t.describe(receiver.type)} has no field {node.member!r}"
             )
-        type_ = fields[index].type
-        layout = self.program.layout_of(receiver.type)
         return Typed(
-            lir.Get(layout, index, receiver.ir, self.program.ir_type(type_)), type_
+            self.program.get_field(receiver.type, index, receiver.ir),
+            fields[index].type,
         )
 
     def index(self, node: ast.IndexExpr) -> Typed:
@@ -1525,6 +1592,11 @@ def conjunction(conditions: tuple[lir.Expr | None, ...]) -> lir.Expr | None:
     return reduce(
         lambda acc, c: lir.If(acc, c, lir.Const(I32, 0)), present[1:], present[0]
     )
+
+
+def run_then(effects: tuple[lir.Expr, ...], value: lir.Expr) -> lir.Expr:
+    """Evaluate each expression for its effects, in order, then answer value."""
+    return reduce(lambda acc, e: lir.Seq(e, acc), reversed(effects), value)
 
 
 def irrefutable(pattern: ast.Pattern) -> bool:

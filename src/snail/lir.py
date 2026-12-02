@@ -15,6 +15,7 @@ __all__ = [
     "Call",
     "Cast",
     "Const",
+    "Empty",
     "Expr",
     "Function",
     "Get",
@@ -26,6 +27,7 @@ __all__ = [
     "Module",
     "New",
     "NewArray",
+    "Nothing",
     "Ref",
     "Scalar",
     "Seq",
@@ -88,7 +90,16 @@ class Ref:
     layout: str
 
 
-type Type = Scalar | Ref
+@dataclass(frozen=True)
+class Empty:
+    """The representation of a type of size zero: nothing at all.
+
+    A value of it is never stored, passed or returned, but the expression
+    that makes it still runs.
+    """
+
+
+type Type = Scalar | Ref | Empty
 
 
 @dataclass(frozen=True)
@@ -122,6 +133,15 @@ type Layout = Struct | Array
 class Const:
     type: Scalar
     value: int | float
+
+
+@dataclass(frozen=True)
+class Nothing:
+    """The value of a type of size zero, such as `()`."""
+
+    @property
+    def type(self) -> Type:
+        return Empty()
 
 
 @dataclass(frozen=True)
@@ -237,6 +257,7 @@ class Unreachable:
 
 type Expr = (
     Const
+    | Nothing
     | Local
     | Let
     | Seq
@@ -283,6 +304,8 @@ def format_type(type_: Type) -> str:
             return valtype
         case Ref(layout=layout):
             return f"%{layout}"
+        case Empty():
+            return "empty"
 
 
 def format_expr(expr: Expr, indent: str) -> str:
@@ -291,6 +314,8 @@ def format_expr(expr: Expr, indent: str) -> str:
     match expr:
         case Const(value=value):
             return str(value)
+        case Nothing():
+            return "()"
         case Local(name=name):
             return name
         case Let(name=name, value=value, body=body):

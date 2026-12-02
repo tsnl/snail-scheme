@@ -54,7 +54,7 @@ class BackendTests(unittest.TestCase):
         self.assertIsInstance(main_impl.def_list[0].body, ast.StaticMethodCallExpr)
         module = lower.lower((file,), "Main")
         extern = next(f for f in module.functions if f.link_name is not None)
-        self.assertEqual(extern.result, lir.Scalar("i32"))
+        self.assertEqual(extern.result, lir.Empty())
         for text in (
             'impl A = extern f(self) from "f"',
             'impl A = extern f(x) from "f"',
@@ -293,6 +293,44 @@ class BackendTests(unittest.TestCase):
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(execute(compile_text(text)), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_zero_size_types_are_erased(self) -> None:
+        program = textwrap.dedent("""\
+            struct Marker =
+            struct Wrapped =
+                marker: Marker
+                nothing: Unit
+            struct Mixed =
+                a: Unit
+                b: Int32
+                c: Marker
+                d: Int32
+            enum Maybe<T> = None | Some(T)
+            impl Mixed =
+                def sum(self) -> Int32 = b + d
+            struct Main =
+            impl Main =
+                def id<T>(x: T) -> T = x
+                def count(xs: []Unit) -> Int32 = xs.len()
+                def payload(m: Maybe<Unit>) -> Int32 =
+                    match m with
+                    | Maybe.Some(()) -> 7
+                    | Maybe.None -> 0
+                def main() -> Int32 =
+                    let u = () in
+                    let w = Wrapped { marker = Marker {}, nothing = Main.id(u) } in
+                    let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
+                    let units: [3]Unit = [(), (), ()] in
+                    let none: [0]Int32 = [] in
+                    m.sum() * 1000 + Main.count(units) * 100 + Main.payload(Maybe.Some(())) * 10 + none.len()
+            """)
+        module = compile_text(program)
+        self.assertEqual(execute(module), "7370")
+        wat = wasm.emit(module)
+        self.assertIn('(type $"Wrapped" (struct ))', wat)
+        self.assertIn('(type $"Mixed" (struct (field i32) (field i32)))', wat)
+        self.assertNotIn("Marker", wat.split("(func")[1])
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:

@@ -64,7 +64,7 @@ def emit_import(function: lir.Function) -> str:
 
 def emit_function(function: lir.Function) -> str:
     assert function.body is not None
-    locals_ = dict(lets(function.body))
+    locals_ = {n: t for n, t in lets(function.body) if not isinstance(t, lir.Empty)}
     spelled = "".join(
         f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
     )
@@ -77,9 +77,16 @@ def emit_function(function: lir.Function) -> str:
 
 def signature(function: lir.Function) -> str:
     parameters = " ".join(
-        f"(param {ident(p.name)} {value_type(p.type)})" for p in function.parameters
+        f"(param {ident(p.name)} {value_type(p.type)})"
+        for p in function.parameters
+        if not isinstance(p.type, lir.Empty)
     )
-    return f"{parameters} (result {value_type(function.result)})"
+    return f"{parameters}{result(function.result)}"
+
+
+def result(type_: lir.Type) -> str:
+    """A result clause; a type of size zero has none."""
+    return "" if isinstance(type_, lir.Empty) else f" (result {value_type(type_)})"
 
 
 #
@@ -88,17 +95,37 @@ def signature(function: lir.Function) -> str:
 
 
 def sequence(expr: lir.Expr, tail: bool) -> tuple[str, ...]:
-    """Instructions that leave the expression's value on the stack."""
+    """Instructions that leave the expression's value on the stack.
+
+    A value of size zero leaves nothing, but what computes it still runs.
+    """
     match expr:
+        case lir.Let(value=value, body=body) if isinstance(value.type, lir.Empty):
+            return (*sequence(value, tail=False), *sequence(body, tail))
         case lir.Let(name=name, value=value, body=body):
             return (
                 f"(local.set {ident(name)} {operand(value)})",
                 *sequence(body, tail),
             )
         case lir.Seq(first=first, then=then):
-            return (f"(drop {operand(first)})", *sequence(then, tail))
+            return (*discard(first), *sequence(then, tail))
+        case lir.New(operands=values) if isinstance(expr.type, lir.Empty):
+            return tuple(i for v in values for i in discard(v))
+        case lir.NewArray(elements=values) if isinstance(expr.type, lir.Empty):
+            return tuple(i for v in values for i in discard(v))
+        case lir.Index(receiver=receiver, index=index) if isinstance(
+            expr.type, lir.Empty
+        ):
+            return (*discard(receiver), *discard(index))
         case _:
             return (instruction(expr, tail),)
+
+
+def discard(expr: lir.Expr) -> tuple[str, ...]:
+    """Run an expression for its effects alone."""
+    if isinstance(expr.type, lir.Empty):
+        return sequence(expr, tail=False)
+    return (f"(drop {operand(expr)})",)
 
 
 def operand(expr: lir.Expr) -> str:
@@ -106,18 +133,24 @@ def operand(expr: lir.Expr) -> str:
     instructions = sequence(expr, tail=False)
     if len(instructions) == 1:
         return instructions[0]
-    return f"(block (result {value_type(expr.type)})\n{indent(instructions)})"
+    if not instructions:
+        return "(nop)"
+    return f"(block{result(expr.type)}\n{indent(instructions)})"
 
 
 def instruction(expr: lir.Expr, tail: bool) -> str:
     match expr:
         case lir.Const(type=type_, value=value):
             return f"({type_.valtype}.const {value})"
+        case lir.Nothing():
+            return "(nop)"
+        case lir.Local(type=lir.Empty()):
+            return "(nop)"
         case lir.Local(name=name):
             return f"(local.get {ident(name)})"
         case lir.If(condition=condition, then=then, otherwise=otherwise):
             return (
-                f"(if (result {value_type(expr.type)}) {operand(condition)}\n"
+                f"(if{result(expr.type)} {operand(condition)}\n"
                 f"  (then\n{indent(sequence(then, tail), 2)})\n"
                 f"  (else\n{indent(sequence(otherwise, tail), 2)}))"
             )
@@ -153,7 +186,7 @@ def lets(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
 
 def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
     match expr:
-        case lir.Const() | lir.Local() | lir.Unreachable():
+        case lir.Const() | lir.Nothing() | lir.Local() | lir.Unreachable():
             return ()
         case lir.Let(value=value, body=body):
             return (value, body)
@@ -186,6 +219,8 @@ def value_type(type_: lir.Type) -> str:
             return valtype
         case lir.Ref(layout=layout):
             return f"(ref null {ident(layout)})"
+        case lir.Empty():
+            raise AssertionError("a value of size zero has no Wasm type")
 
 
 def ident(name: str) -> str:
