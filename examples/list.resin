@@ -6,6 +6,8 @@ enum List(T: Type) =
     | Empty
     | Cons(T, Box(List(T)))
 
+# `f` is a Ref to the caller's function, whatever its type: `map` is
+# copied for it, and `f(x)` is a direct call.
 # `map` is handed `xs` and takes it apart: the list had one owner, and
 # that owner is this call. Each Cons it opens is freed before the Cons it
 # builds is made, so the allocator can hand the same storage back when an
@@ -33,9 +35,10 @@ def range(from: i64, to: i64) -> List(i64) =
 
 # One list, wanted twice. The first `map` would take it, so it is given a
 # clone, which is written. Handing `xs` to both does not compile.
-# Both lambdas and both lists are owners that nothing takes, so each is
-# dropped, and that is written too. Each Ref is gone when the call it was
-# handed to returns, which is before its owner is dropped.
+# The two lambdas captured nothing, so they are Copy and nothing is
+# written for them. The two lists are owners that nothing takes, so each
+# is dropped, and that is written. Each Ref is gone when the call it was
+# handed to returns, which is before its list is dropped.
 def squares_and_cubes(n: i64) -> (i64, i64) =
     let xs = range(0, n) in
     let square = |x| x * x in
@@ -43,8 +46,6 @@ def squares_and_cubes(n: i64) -> (i64, i64) =
     let squares = map(Ref(square), xs:clone()) in
     let cubes = map(Ref(cube), xs) in
     let sums = (sum(Ref(squares)), sum(Ref(cubes))) in
-    drop(square);
-    drop(cube);
     drop(squares);
     drop(cubes);
     sums

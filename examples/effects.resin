@@ -1,7 +1,7 @@
-# Handlers: an exception, state, a writer that buffers, a generator and a
-# coroutine. A clause is a `fun` with its types written. One that takes
-# control says so where its row goes, and its value is the `handle`'s.
-export { parsed, counted, buffered, collected, Step, start }
+# Handlers: an exception, state, a writer that buffers and a generator. A
+# clause is a `fun` with its types written. One that takes control says
+# so where its row goes, and its value is the `handle`'s.
+export { parsed, counted, buffered, collected }
 import {
     resin.core.io { Output, write_all }
     resin.core.string { byte_length, to_i64, to_string }
@@ -83,26 +83,11 @@ effect Yield(T: Type) =
 # `Continue` gives the clause `continue`: the rest of the producer, as a
 # function that may be called once. Here it is called at once, and its
 # list, which the `handle` would have evaluated to, is consed onto.
+# `produce` is the caller's function, whatever its type: `collected` is
+# copied for it, and the call is direct.
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
         fun drop(done: ()) -> List(T) = List::Empty
         fun yield(item: T) Continue -> List(T) =
             List::Cons(item, box(continue(())))
-
-# ---- A coroutine ----
-
-# The same producer, pulled one item at a time: `continue` is not called
-# but handed back in a lambda, to be called when the next item is wanted.
-# The `handle` goes with it: it has a `Continue` clause, so it owns what
-# it mentions, as a lambda does.
-enum Step(T: Type) =
-    | Done
-    | Next(T, FnOnce() -> Step(T))
-
-for (T: Type)
-def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
-    handle produce() with
-        fun drop(done: ()) -> Step(T) = Step::Done
-        fun yield(item: T) Continue -> Step(T) =
-            Step::Next(item, || continue(()))

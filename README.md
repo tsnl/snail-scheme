@@ -57,7 +57,7 @@ out. Proposed: the rest.*
 | `Ref(T)` | Two words: where its object's count is, and where the `T` is. A counted reference: while one exists, its object cannot be consumed. |
 | `Span(T)` | A `Ref` to its first element, a length and a stride: thirty-two bytes. A read-only view of a run of `T` inside one object. |
 | `String`, `Str` | Library structs around a `Vec(u8)` and a `Span(u8)`, made only from bytes checked to be UTF-8. |
-| `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. A boxed object like the other two, with a count. |
+| A lambda | What it captured, side by side, as a struct's fields are. Its code is known from its type, which is its own. `Fn(A) E -> B` and `FnOnce(A) E -> B` are traits it implements, not types. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
   `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
@@ -105,10 +105,10 @@ counted, and consuming an object while a `Ref` to it exists stops the
 program, so a `Ref` is never stale; one is made by `Ref(x)`, and is
 `Copy`, though a copy of one adds to a count where other copies move
 bits; `x:clone()` is the explicit copy of what is not `Copy`; a
-reference to a `Box(U)` is a `Ref(U)`; a `Box`, a `Vec` and a closure
-are the three boxed objects; a `Ref` cannot be compared, ordered, hashed
-or printed; only built-in operations read through an owner; a `Box` and
-a `Ref` may both be sent to another thread. Proposed: the rest.*
+reference to a `Box(U)` is a `Ref(U)`; a `Ref` cannot be compared,
+ordered, hashed or printed; only built-in operations read through an
+owner; a `Box` and a `Ref` may both be sent to another thread. Proposed:
+the rest.*
 
 **Owning.**
 
@@ -118,8 +118,9 @@ a `Ref` may both be sent to another thread. Proposed: the rest.*
   bits. A `Ref` is copied by adding to a count (below), so `Copy` does
   not mean plain data: that is what `bytes_of` takes, and it is narrower.
 - **Everything else is an owner, and is used exactly once.** Using a
-  `Box`, a `Vec`, a `String`, a closure, or anything that holds one hands
-  it over, and the old name is finished. Using it again does not compile.
+  `Box`, a `Vec`, a `String`, or anything that holds one, a lambda that
+  captured one among them, hands it over, and the old name is finished.
+  Using it again does not compile.
   Neither does leaving it: on every path through a function, an owner is
   handed over, taken apart or dropped.
 - **`drop(x)` lets go.** It frees `x`'s storage, after what `x` owns. A
@@ -149,8 +150,8 @@ a `Ref` may both be sent to another thread. Proposed: the rest.*
   the box held and frees the box.
 - **`x:clone()`** makes a second one of what is not `Copy`: as deep as
   `x` owns. It reads `x` and does not take it. Nothing else duplicates a
-  heap object. A closure or a continuation has no clone: its type does
-  not say what it holds, and a second `FnOnce` would run twice.
+  heap object. A continuation has no clone, and neither has a lambda
+  that holds one: a second would run the rest of the body twice.
 - **Letting go can be more than a free** *(the owner's remark; not
   designed)*. A drop is written, so a type's release can be a function
   with a row of its own, such as `close(file) IO`, and the compiler holds
@@ -191,9 +192,9 @@ a `Ref` may both be sent to another thread. Proposed: the rest.*
 **The count.** *(Decided: a `Ref` is counted, and consuming what is
 referred to stops the program. Proposed: the rest.)*
 
-- **The three boxed objects begin with a count**: what a `Box` holds, a
-  `Vec`'s buffer, and a closure. A local that is referred to has one
-  too, beside it in its frame.
+- **The two boxed objects begin with a count**: what a `Box` holds, and
+  a `Vec`'s buffer. A local that is referred to has one too, beside it
+  in its frame, and a lambda in a local is no different.
 - **A `Ref` is two words:** where the count is, and where the value is.
   `Ref(x)` adds one to the count, a copy of a `Ref` adds one, and letting
   one go takes one away. The last use of a `Ref` is not a copy: it hands
@@ -233,7 +234,7 @@ referred to stops the program. Proposed: the rest.)*
   To decide it when compiling, every function would have to say which of
   its arguments its result may refer to: that is a borrow checker, with
   lifetimes.
-- **A closure called through a `Ref`** cannot be dropped during the
+- **A function called through a `Ref`** cannot be dropped during the
   call: the `Ref` exists for as long as the call does.
 - **A `Ref` answers no question about itself.** Nothing asks how many
   there are. A `Ref` is not compared, ordered, hashed or printed: it has
@@ -342,22 +343,23 @@ value is then the value of the whole `handle`, so its result type is the
 - **`Continue`**: the clause is given `continue`, the rest of the body as
   a function it may call once. `continue(answer)` runs the rest of the
   body with `answer` as the operation's value, and gives back what the
-  `handle` then evaluates to. It is an `FnOnce` like any other: it may
-  be kept, handed on or captured by a lambda, and called after the
-  `handle` has returned. That is a coroutine:
+  `handle` then evaluates to. Its type is its own and implements
+  `FnOnce`, like any function's: it may be called later in the clause,
+  handed to a function, or captured by a lambda.
 
   ```
-  enum Step(T: Type) =
-      | Done
-      | Next(T, FnOnce() -> Step(T))
-
   for (T: Type)
-  def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
+  def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
       handle produce() with
-          fun drop(done: ()) -> Step(T) = Step::Done
-          fun yield(item: T) Continue -> Step(T) =
-              Step::Next(item, || continue(()))
+          fun drop(done: ()) -> List(T) = List::Empty
+          fun yield(item: T) Continue -> List(T) =
+              List::Cons(item, box(continue(())))
   ```
+
+  What it cannot be yet is kept in a data structure: its type cannot be
+  written, and there are no boxed closures (section 6). So a coroutine
+  that is pulled, one `continue` handed back for each item, waits for
+  those. Sketch 13's `Step` was one.
 
 - **They are marks, not labels.** No function's row holds `Return` or
   `Continue`, so `continue` cannot be reached from a function a clause
@@ -440,7 +442,7 @@ state costs purity nothing.
 
 **What a `handle` captures** *(proposed)*. A `handle` with a `Continue`
 clause can outlive the function it is written in, when `continue` is
-kept. So it is a closure: its body and its clauses capture what they
+kept. So it captures: its body and its clauses take what they
 mention as a lambda does, by copy or by move, and `continue` owns all of
 it, with the state. Once a clause has used `continue`, it may use nothing
 the handler captured that is not `Copy`. Any other `handle` ends before
@@ -523,7 +525,9 @@ under a second.
   call allocates, suspended or not.
 - A closure with a non-empty row returns a boxed future. `map` with a
   callback that performs one operation costs 20 ns and two allocations an
-  element, against 2.8 ns and none when pure.
+  element, against 2.8 ns and none when pure. The spike held every
+  closure through a pointer. With `Fn` a trait the callback's type is
+  known and nothing is boxed; that is not measured.
 - A function generic in its row is emitted twice.
 - Every read through a `Ref` is `unsafe` in the emitted code, so the
   program's memory safety is this compiler's to get right.
@@ -562,21 +566,44 @@ run `d` on one branch only.
 way to write a call and nothing more: there are no methods. The colon
 touches the name, which is how it is told from the colon of `x: T`.
 
-**Two function types** *(proposed)*. Calling an `Fn(A) E -> B` reads it,
-so it may be called any number of times, through its owner or a `Ref`.
-Calling an `FnOnce(A) E -> B` hands it over. An `Fn` fits where an
-`FnOnce` is expected. A closure that gives away something it captured is
-an `FnOnce`, and so is one that uses `continue`. Both are types, not
-traits: every closure is one pointer, so one type serves all closures of
-a signature, and a list of callbacks needs no trait objects. A top-level
-function used as a value is a closure that captured nothing and is never
-freed, so nothing ever looks at its count.
+**`Fn` and `FnOnce` are traits** *(decided)*. Every lambda has a type of
+its own, and so has every function. That type implements
+`FnOnce(A) E -> B`, and `Fn(A) E -> B` as well unless calling it gives
+away something it captured, as a lambda that calls `continue` does.
+Calling through `Fn` reads the function, so it may be called any number
+of times, through its owner or a `Ref`. Calling through `FnOnce` hands it
+over.
 
-A closure owns what it captures. Capturing a `Copy` value copies it,
-capturing anything else moves it in, and a closure that should only look
-captures a `Ref`. A local `def` is a closure as a lambda is *(proposed)*:
-one that gives away something it captured, such as `continue`, is an
-`FnOnce`, which can be called once and so cannot call itself.
+- **A parameter written `f: Fn(A) E -> B`** takes the caller's function,
+  whatever its type, and the callee is copied for it as a generic
+  function is copied for a type. The same holds under a `Ref`:
+  `f: Ref(Fn(A) E -> B)`. So a call of `f` is a direct call, which
+  `rustc` can inline, and the state of an effectful `f` has a known
+  type, so it needs no box.
+- **A lambda's value is what it captured**, laid out as a struct of
+  those. Capturing a `Copy` value copies it, and capturing an owner
+  moves it in. A lambda that captured only `Copy` values is `Copy`:
+  nothing is allocated for it, and nothing is written when it is done
+  with. One that captured an owner is an owner. A lambda that should
+  only look captures a `Ref`.
+- **A lambda's type cannot be written.** A lambda goes wherever a type
+  is worked out for it: into a `let`, through a parameter such as the
+  one above, into a struct that has a type parameter for it. It cannot
+  be the result of a `def`, a field of a type of its own in a
+  declaration, or a `var`, since those state their types. In that sense
+  functions are not first-class *(decided)*.
+- **No boxed closures yet** *(decided)*. One type for every function of
+  a signature, held through a pointer, would let a function be stored
+  and returned. It is left for later. Until then a continuation cannot
+  be kept in a data structure, so a producer cannot be pulled one item
+  at a time; a table of callbacks cannot be built; and a function cannot
+  build a closure around its own argument at each turn of a recursion,
+  since that is a type that grows.
+- **A local `def`** that is used as a value is a lambda *(proposed)*.
+  One that gives away something it captured implements only `FnOnce`,
+  so it can be called once and cannot call itself.
+- **A top-level function** used as a value captured nothing, so it is
+  `Copy`.
 
 **A string literal is a `Str`** *(proposed)*: a span of bytes in the
 program's constant data, which is never consumed. A `String` made from
@@ -610,9 +637,13 @@ written last that is handed a `Ref` to one is refused.
 ## What this bets on
 
 - **Writing every drop.** A value built, read and thrown away costs a
-  `drop`, and so does every local lambda. `squares_and_cubes` in
-  [list.resin](examples/list.resin) has four. Whether that reads well in
-  a program of any size is not known.
+  `drop`. `squares_and_cubes` in [list.resin](examples/list.resin) has
+  two. Whether that reads well in a program of any size is not known.
+- **Functions that cannot be stored.** Without boxed closures a
+  continuation is not kept, and a callback is not put in a table. How
+  soon a real program needs them is not known.
+- **One copy of a function for each function it is handed.** The cost in
+  code size and in `rustc`'s time is not measured.
 - **Stopping where an object is consumed.** A program that keeps a `Ref`
   it will never use again is stopped when the object goes. Letting a
   `Ref` go after its last use, and arenas for what may go, are meant to
@@ -624,8 +655,7 @@ written last that is handed a `Ref` to one is refused.
 - **`rustc` making the emitted code fast.** The spike measured handlers,
   not programs. Nothing of any size has been compiled.
 - **`async` for every function that can be suspended.** Effectful
-  recursion and effectful closures allocate on each call until something
-  better is built.
+  recursion allocates on each call until something better is built.
 - **A design that has moved since it was last attacked.** Three
   adversarial readings each found holes, in sketches 4, 6 and 12. Counts,
   `clone` and a handler's state as it now is are newer than the last.
@@ -656,9 +686,8 @@ The parts most worth a second look:
 7. **Which functions become `async`**, a clause that only leaves as an
    early return, a `Wait` label for tasks, and an arena's generations
    (section 5).
-8. **Two function types**, a local `def` as a closure, the prelude, no
-   recursion at a type that grows, and a string literal as a `Str`
-   (section 6).
+8. **A local `def` as a lambda**, the prelude, no recursion at a type
+   that grows, and a string literal as a `Str` (section 6).
 
 ## What became of the third reading
 
@@ -671,13 +700,13 @@ owner replaced stamps with counts.*
 | --- | --- |
 | 1. A `handle` with a `Continue` clause outlives its function, and its body reads that function's locals. | Such a `handle` captures as a lambda does (section 4, proposed). |
 | 2. An update's stamp changes too late. | There are no stamps. The count is looked at where the first part is taken (section 2). |
-| 3. What a closure captured lies in no stamped object. | A closure is the third boxed object and begins with a count (decided). |
+| 3. What a closure captured lies in no stamped object. | A lambda is a value like a struct of what it captured, and lies wherever one does (decided). |
 | 4. A `var` is read after it is gone, or freed twice. | The state is taken with `state()` and handed back to `continue` (decided; the rules proposed). |
 | 5. `rustc` does not keep unused bytes zero. | `#[repr(C)]`, with the padding written out (decided). |
 | 6. A suspended function's spilled locals are in `rustc`'s memory. | Gone with stamps: nothing is read after it is freed. |
 | 7. A stale `Ref` to a closure buys a jump. | Gone with stamps: a `Ref` is never stale. The runtime's objects are named by handles. |
 | 8. Which functions are plain is not decided one effect at a time. | Decided by going round the whole program (section 5, proposed). |
-| 9. `continue` runs twice through a local `def`. | `continue` is an ordinary `FnOnce`, and a local `def` is a closure (sections 4 and 6). |
+| 9. `continue` runs twice through a local `def`. | `continue` is an owner whose type implements `FnOnce`, and a local `def` used as a value is a lambda (sections 4 and 6). |
 | 10. A tail call hands on a `Ref` to a local. | Refused: a call written last always reuses its frame (section 6). |
 | 11. An arena's `Handle` is plain data. | Treated as a `Ref` is, but that two can be compared (decided). |
 | 12. Rules too loose to build from. | `Ref(Box(U))` is `Ref(U)`; an unnamed owner that is referred to is kept as a local is; a mark and a row are written `Return + IO`; a literal is a `Str`; `bytes_of` wants a stride of one. `append(xs, whole(xs))` does not compile, and with the span named first it stops. |
@@ -700,7 +729,7 @@ owner replaced stamps with counts.*
    2. structs, enums, tuples, arrays and `match`, with their layout;
    3. `Box`, `Vec`, strings, moves and drops;
    4. `Ref`, counts and spans;
-   5. closures, `Fn` and `FnOnce`;
+   5. lambdas, with `Fn` and `FnOnce` as traits;
    6. generics and traits, by one copy per use;
    7. rows, then handlers: answering clauses, state, `Return`, `Continue`;
    8. `extern`, the runtime, and tasks.

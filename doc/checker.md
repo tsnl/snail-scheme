@@ -47,11 +47,12 @@ which is where its type is.
 | A definition whose type exists only at compile time: `def Vec3f: Type`. | A definition of a run-time type: `def pi: f64`. |
 
 There are two sorts. **`Type`** is the sort of types whose values exist
-when the program runs: `i64`, `Vec(u8)`, `Fn(A) E -> B`. Every such type
-has a layout. **`Kind`** is the sort of what exists only in the compiler:
-`Type` itself, `Effect`, and function types over them such as
+when the program runs: `i64`, `Vec(u8)`, a lambda's own type. Every such
+type has a layout. **`Kind`** is the sort of what exists only in the
+compiler: `Type` itself, `Effect`, and function types over them such as
 `Fn(B: Type) -> Type`. `Kind` has no name in the language, since nothing
-abstracts over it.
+abstracts over it. `Fn(A) E -> B` between run-time types is neither: it
+is a trait (section 9).
 
 A binder is static when it is written in a `for` list or a declaration's
 parameter list, or when its type has sort `Kind`. So in
@@ -101,8 +102,11 @@ enum Term {
     Sort(Sort),                    // Type, Kind
     Literal(Literal),
 
-    Function(Box<FunctionType>),   // Fn, FnOnce, and static functions
-    Lambda(Box<Lambda>),
+    Function(Box<FunctionType>),   // a definition's type; a static
+                                   // function's; the `Fn` traits' shape
+    Lambda(Box<Lambda>),           // a value of the type `LambdaType`
+    LambdaType(LambdaId, Vec<Term>),   // one for each lambda written,
+                                       // applied to the statics in scope
     Call { function: Box<Term>, arguments: Vec<Term> },
 
     Tuple(Vec<Term>), TupleType(Vec<Term>),
@@ -116,7 +120,7 @@ enum Term {
 }
 
 struct FunctionType {
-    kind: FunctionKind,            // Fn, FnOnce, or Static
+    kind: FunctionKind,            // Fn, FnOnce, Definition or Static
     implicit: Vec<Binder>,         // the `for` list, solved at each use
     where_: Vec<Constraint>,       // instances the caller supplies
     parameters: Vec<Binder>,       // each may mention the ones before it
@@ -231,11 +235,12 @@ closed here.
 **Subsumption is the one directed rule**, applied where an inferred type
 meets an expected one, and never inside a type's arguments:
 
-- `Never` fits any type;
-- an `Fn` fits where an `FnOnce` of the same signature is expected;
-- a function fits where one with a larger row is expected.
+- `Never` fits any type.
 
-Everything else is `conv`.
+Everything else is `conv`. Sketch 13 had two more rules, for function
+types. They are facts about instances now: a type that implements
+`Fn(A) E -> B` implements `FnOnce(A) E -> B`, and either for any row
+that includes `E` (section 9).
 
 **A top level is checked in two passes**, which works because every
 top-level definition states its type. First every signature, in any
@@ -298,10 +303,10 @@ variable: a `for (E: Effect)` parameter, or a metavariable.
   metavariable. Inclusions into a metavariable are collected, and when
   the enclosing definition has been checked each one becomes the union
   of what flowed into it. Then every inclusion is checked.
-- **Inclusion, not equality, at a call.** That is the third subsumption
-  rule. In a type's argument rows must be equal: a `Ref(Fn(A) -> B)` is
-  not a `Ref(Fn(A) IO -> B)`, because a pure closure and an effectful one
-  are not emitted alike and nothing behind a `Ref` can be wrapped.
+- **Inclusion, not equality, wherever a function is handed over.** A
+  parameter `f: Fn(A) E -> B` asks for a type that implements that
+  trait, and a function whose row is included in `E` does. Nothing is
+  wrapped: the callee is copied for the function it is given.
 
 These are the rules the Scheme prototype checks (PR #1048), restated
 over values. `Return` and `Continue` are not labels: the checker takes
@@ -376,9 +381,25 @@ impl List(T): Describe = ...             # a function from T's instance
 - **`A::b` in general** is decided by what `A` evaluates to: an enum's
   case, an effect's operation (`Exn::raise`), or a member of the one
   trait in scope that `A` implements and that has a `b`.
+- **`Fn` and `FnOnce`** are built-in traits with the signature as their
+  arguments. Each lambda written is a type of its own, `LambdaType`,
+  applied to the static variables in scope where it stands, and the
+  checker makes its instance: `FnOnce` always, `Fn` unless its body
+  gives away something it captured. A definition's name used as a value
+  is such a type that captured nothing.
+  - A parameter whose type is written `Fn(A) E -> B`, alone or under a
+    `Ref`, adds a static parameter `F` and the constraint
+    `F: Fn(A) E -> B`, and the parameter's type is `F`.
+  - A lambda checked against such a parameter takes its parameter types
+    and its ambient row from the constraint, so `|x| x * x` needs no
+    annotation. `f(x)` is the member of the instance, called directly.
+  - A lambda's type has no name, so it reaches a signature only through
+    a type parameter. Nothing here needs a function type between
+    run-time types, and there are no boxed closures to give one.
 - **`Copy`** is a built-in trait decided by a type's shape: scalars,
   `Ref`s, and aggregates of them. For a stuck type it is known only from
-  a `where (T: Copy)`. Otherwise a `T` moves.
+  a `where (T: Copy)`. Otherwise a `T` moves. A `LambdaType` is `Copy`
+  when everything it captured is.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
 
@@ -415,8 +436,8 @@ decides what the README's section 2 says in terms of names:
 - which locals are referred to and so have a count;
 - that no result is built from a `Ref` to a local of the same function,
   where that can be seen without looking into a call;
-- whether a lambda or a local `def` gives away a capture, which makes it
-  an `FnOnce`;
+- whether a lambda or a local `def` gives away a capture, which leaves
+  it `FnOnce` and not `Fn`;
 - that `state()` is called at most once on a path, and what a clause
   does with `continue`.
 
@@ -448,8 +469,8 @@ arguments it was copied for is refused there, with the chain. That is
 the README's "may not call itself at a type that grows".
 
 The result has no `for`, no `where`, no `Type` and no metavariable. The
-back end starts from it: closures, which functions are `async`, layout,
-Rust.
+back end starts from it: lambdas as structs, which functions are
+`async`, layout, Rust.
 
 ## 13. Examples, worked
 
@@ -460,18 +481,21 @@ for (A: Type, B: Type, E: Effect)
 def map(f: Ref(Fn(A) E -> B), xs: List(A)) E -> List(B) = ...
 ```
 
-The signature evaluates under three static variables to a function type
-whose parameters are `Applied { Ref, [Function { [A], row E, B }] }` and
-`Data { List, [A] }`. In the body, `f(x)` has row `E`, which is the
-ambient row. `map(f, unbox(rest))` makes `?A ?B ?E`, solved to `A B E`
-by the arguments.
+`Fn(A) E -> B` in a parameter is a trait, so the signature gains a
+static parameter and a constraint that nobody wrote: `F: Type`, with
+`F: Fn(A) E -> B`, and `f: Ref(F)`. In the body, `f(x)` is a call of
+`F`'s member through the `Ref`; its row is `E`, which is the ambient
+row. `map(f, unbox(rest))` makes `?A ?B ?E ?F`, solved to `A B E F` by
+the arguments.
 
-In `squares_and_cubes`, `let square = |x| x * x` infers
-`Fn(?T) ?e -> ?T`, and `*` leaves the constraint that `?T` be a number
-type. `map(Ref(square), xs:clone())` unifies `Ref(Fn(?A) ?E -> ?B)` with
-`Ref(Fn(?T) ?e -> ?T)` and `List(?A)` with `List(i64)`: so
-`?A = ?B = ?T = i64`, which is a number type, and `?E = ?e`, which ends
-as the empty row since nothing flowed into it.
+In `squares_and_cubes`, `let square = |x| x * x` gives `square` the type
+of that lambda, `L1`, with parameter type `?T`, result `?T` and row
+`?e`; `*` leaves the constraint that `?T` be a number type.
+`map(Ref(square), xs:clone())` solves `?F = L1` from `Ref(?F)`, and
+`List(?A)` against `List(i64)` gives `?A = i64`. Then the constraint
+`L1: Fn(i64) ?E -> ?B` is met by the lambda's own instance: so
+`?T = ?B = i64`, a number type, and `?e`, into which nothing flowed, is
+the empty row, which any `?E` includes.
 
 **`counted`** (`examples/effects.resin`).
 
@@ -499,9 +523,11 @@ a call.
 `to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds
 `impl Vec3(u8): ToHex` by its head `Vec3` and argument `u8`. In
 `hex_of_all`, `map(Ref(to_hex), colors)` checks `Ref(to_hex)` against
-`Ref(Fn(?A) ?E -> ?B)` first: `Self = ?A`, `?B = String`, and the
+`Ref(?F)` with `?F: Fn(?A) ?E -> ?B` first. `to_hex` used as a value is
+the member for some `Self`, so `Self = ?A`, `?B = String`, and the
 constraint `?A: ToHex` waits. Then `colors: Span(Color)` solves `?A`,
-and the constraint finds `impl Color: ToHex`.
+the constraint finds `impl Color: ToHex`, and `?F` is that `impl`'s
+function.
 
 ## 14. For the owner to decide
 
@@ -523,9 +549,11 @@ and the constraint finds `impl Color: ToHex`.
    at a call.
 5. **An integer literal nobody constrains is an `i64`**, a float an
    `f64`.
-6. **Rows are equal, not included, inside a type's arguments**
-   (section 7), so a pure closure behind a `Ref` is not passed where an
-   effectful one is expected without a lambda around it.
+6. **`Fn(...)` means two things by stage** (sections 2 and 9): a trait
+   between run-time types, and a type of sort `Kind` when its
+   parameters or result are static, as in `Mapped: Fn(B: Type) -> Type`.
+   The compiler calls a static function itself, so that one needs no
+   trait.
 7. **Generic definitions are checked once, as written**, so ownership
    needs `where (T: Copy)` to copy a `T`. The alternative checks each
    copy and reports errors in terms of a use.
