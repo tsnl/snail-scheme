@@ -321,6 +321,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(third.pattern, ast.BindPattern).name, "other")
         self.assertEqual(expect(third.body, ast.CaseExpr).case, "Cons")
 
+    def test_closures_and_calls(self) -> None:
+        node = expression(
+            "|f: Fn(Int32) -> Int32, x| f(x)(1) + (p.g)(2)", ast.LambdaExpr
+        )
+        f, x = node.params
+        fn = expect(f.type, ast.FnType)
+        self.assertEqual(len(fn.params), 1)
+        self.assertEqual(expect(fn.result, ast.PrimitiveType).name, "Int32")
+        self.assertIsNone(x.type)
+        total = expect(node.body, ast.BinaryExpr)
+        outer = expect(total.left, ast.CallExpr)
+        self.assertIsInstance(outer.callee, ast.CallExpr)
+        self.assertIsInstance(expect(total.right, ast.CallExpr).callee, ast.ParenExpr)
+        self.assertEqual(expression("|| ()", ast.LambdaExpr).params, ())
+
     def test_trait_members(self) -> None:
         file = parse_text("trait I = def f(self) -> Int32 def g(self, x: Int32) = x")
         trait = expect(file.definitions[0], ast.Trait)
@@ -341,7 +356,6 @@ class ParserTests(unittest.TestCase):
             "struct A = impl A = def f() = x := 1",
             "struct A = impl A = def f() = T(1)",
             "struct A = impl A = def f() = [1,,]",
-            "struct A = impl A = def f() = f(x)",
             "struct A = impl A = def f() = let {x} = y in x",
             "struct A = impl A = def f() = if true then 1",
             "struct A = impl A = def f(x) = x",

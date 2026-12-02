@@ -19,6 +19,7 @@ __all__ = [
     "BinaryExpr",
     "BindPattern",
     "BoolExpr",
+    "CallExpr",
     "CaseExpr",
     "CasePattern",
     "Const",
@@ -33,12 +34,15 @@ __all__ = [
     "FieldPattern",
     "File",
     "FloatExpr",
+    "FnType",
     "Formal",
     "IdType",
     "IfExpr",
     "Impl",
     "IndexExpr",
     "IntExpr",
+    "LambdaExpr",
+    "LambdaParam",
     "LetExpr",
     "LidExpr",
     "LiteralPattern",
@@ -265,6 +269,29 @@ class CaseExpr(Expr):
 
 
 @dataclass(frozen=True, kw_only=True)
+class LambdaExpr(Expr):
+    """A closure: `|x: Int32| x + 1`. A parameter's type may come from context."""
+
+    params: tuple[LambdaParam, ...] = ()
+    body: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
+class LambdaParam(BaseNode):
+    name: str
+    type: Type | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CallExpr(Expr):
+    """Calling a closure: `f(x)`."""
+
+    callee: Expr
+    arguments: tuple[Expr, ...] = ()
+    arguments_trailing_comma: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
 class ConversionExpr(Expr):
     type: PrimitiveType
     value: Expr
@@ -363,6 +390,14 @@ class ArrayType(Type):
 
     element: Type
     length: Const | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FnType(Type):
+    """A closure's type: `Fn(Int32) -> Bool`."""
+
+    params: tuple[Type, ...] = ()
+    result: Type
 
 
 @dataclass(frozen=True, kw_only=True)

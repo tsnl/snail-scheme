@@ -175,7 +175,20 @@ export default grammar({
             $.let_expr,
             $.if_expr,
             $.match_expr,
+            $.lambda_expr,
             $.conversion_expr,
+        ),
+
+        // `|x: Int32| x + 1`, or `|| e` taking nothing. A closure copies what
+        // it mentions; it cannot name itself, so it is never recursive.
+        lambda_expr: $ => prec.right(PREC.binding, seq(
+            choice("||", seq("|", comma(field("param", $.lambda_param)), "|")),
+            field("body", $.expr),
+        )),
+
+        lambda_param: $ => seq(
+            field("name", $.lid),
+            optional(seq(":", field("type", $.type))),
         ),
 
         // An arm's body may contain a bitwise or; the parser keeps both
@@ -278,15 +291,23 @@ export default grammar({
         ),
 
         postfix_expr: $ => choice(
-            $.primary_expr, $.construction_expr, $.case_expr,
+            $.primary_expr, $.construction_expr, $.case_expr, $.call_expr,
             $.index_expr,
             $.method_call_expr,
             $.static_method_call_expr,
             $.dot_expr,
         ),
 
+        // Calling a closure: `f(x)`. `x.f(y)` is a method, so a closure held
+        // in a field is called as `(x.f)(y)`.
+        call_expr: $ => prec.left(PREC.postfix, seq(
+            field("callee", $.postfix_expr),
+            field("arguments", $.argument_list),
+        )),
+
         // `Color.Red`, or with a payload `Color.Rgb(1, 2, 3)`.
-        case_expr: $ => prec.left(PREC.postfix + 1, seq(
+        // Right-associative, so a payload binds to its case, not to a call.
+        case_expr: $ => prec.right(PREC.postfix + 1, seq(
             field("type", $.id_type),
             ".",
             field("case", $.tid),
@@ -369,7 +390,19 @@ export default grammar({
         // Type specifiers
         //
 
-        type: $ => choice($.id_type, $.primitive_type, $.record_type, $.array_type),
+        type: $ => choice(
+            $.id_type, $.primitive_type, $.record_type, $.array_type, $.fn_type,
+        ),
+
+        // A closure's type: `Fn(Int32, Int32) -> Bool`.
+        fn_type: $ => prec.right(seq(
+            "Fn",
+            "(",
+            comma(field("param", $.type)),
+            ")",
+            "->",
+            field("result", $.type),
+        )),
         record_type: $ => seq("{", comma($.param), "}"),
         id_type: $ => seq(
             field("name", $.tid),

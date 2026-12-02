@@ -13,10 +13,12 @@ __all__ = [
     "Array",
     "Builtin",
     "Call",
+    "CallRef",
     "Cast",
     "Const",
     "Empty",
     "Expr",
+    "Func",
     "Function",
     "Get",
     "If",
@@ -29,8 +31,10 @@ __all__ = [
     "NewArray",
     "Nothing",
     "Ref",
+    "RefFunc",
     "Scalar",
     "Seq",
+    "Signature",
     "Struct",
     "Type",
     "Unreachable",
@@ -59,7 +63,8 @@ class Module:
 class Function:
     """A function with a body, or an import when it has a link name instead.
 
-    An exported function is visible to the host under its export name.
+    An exported function is visible to the host under its export name. A
+    closure's code declares its signature, so a reference to it has that type.
     """
 
     name: str
@@ -68,6 +73,7 @@ class Function:
     body: Expr | None
     link_name: str | None = None
     export: str | None = None
+    signature: str | None = None
 
 
 #
@@ -99,7 +105,14 @@ class Empty:
     """
 
 
-type Type = Scalar | Ref | Empty
+@dataclass(frozen=True)
+class Func:
+    """A reference to a function of the named signature."""
+
+    signature: str
+
+
+type Type = Scalar | Ref | Func | Empty
 
 
 @dataclass(frozen=True)
@@ -121,7 +134,16 @@ class Array:
     packed: bool = False
 
 
-type Layout = Struct | Array
+@dataclass(frozen=True)
+class Signature:
+    """A function type, for the code a closure holds."""
+
+    name: str
+    parameters: tuple[Type, ...]
+    result: Type
+
+
+type Layout = Struct | Array | Signature
 
 
 #
@@ -201,6 +223,26 @@ class Call:
 
 
 @dataclass(frozen=True)
+class CallRef:
+    """Call the function a reference holds, such as a closure's code."""
+
+    signature: str
+    callee: Expr
+    arguments: tuple[Expr, ...]
+    type: Type
+
+
+@dataclass(frozen=True)
+class RefFunc:
+    function: str
+    signature: str
+
+    @property
+    def type(self) -> Type:
+        return Func(self.signature)
+
+
+@dataclass(frozen=True)
 class New:
     """Allocate a struct; an enum's case is typed as its enum."""
 
@@ -264,6 +306,8 @@ type Expr = (
     | If
     | Builtin
     | Call
+    | CallRef
+    | RefFunc
     | New
     | NewArray
     | Get
@@ -285,6 +329,9 @@ def format_layout(layout: Layout) -> str:
             return f"struct {name}{extends} {{ {', '.join(map(format_type, fields))} }}"
         case Array(name=name, element=element, packed=packed):
             return f"array {name} {{ {'i8' if packed else format_type(element)} }}"
+        case Signature(name=name, parameters=parameters, result=result):
+            spelled = ", ".join(map(format_type, parameters))
+            return f"signature {name} ({spelled}) -> {format_type(result)}"
 
 
 def format_function(function: Function) -> str:
@@ -306,6 +353,8 @@ def format_type(type_: Type) -> str:
             return f"%{layout}"
         case Empty():
             return "empty"
+        case Func(signature=signature):
+            return f"func %{signature}"
 
 
 def format_expr(expr: Expr, indent: str) -> str:
@@ -333,6 +382,11 @@ def format_expr(expr: Expr, indent: str) -> str:
             return template.format(*(format_expr(o, inner) for o in operands))
         case Call(function=function, arguments=arguments):
             return f"(call {function} {format_list(arguments, inner)})"
+        case CallRef(callee=callee, arguments=arguments):
+            callee_ = format_expr(callee, inner)
+            return f"(call_ref {callee_} {format_list(arguments, inner)})"
+        case RefFunc(function=function):
+            return f"(ref.func {function})"
         case New(layout=layout, operands=operands):
             return f"(new {layout} {format_list(operands, inner)})"
         case NewArray(layout=layout, elements=elements):

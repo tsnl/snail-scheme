@@ -13,10 +13,12 @@ has it. A method is found in the impls in scope, the type's own before traits',
 and two candidates in one tier are a conflict.
 """
 
+import dataclasses
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
 from pathlib import Path
+from typing import cast
 
 from . import ast, builtins, lir, source, vocab
 from . import types as t
@@ -335,9 +337,9 @@ class Program:
         body = (
             None
             if node.body is None
-            else Body(self, self.body_scope(specialization, parameters)).check(
-                node.body, result
-            )
+            else Body(
+                self, self.body_scope(specialization, parameters), specialization.name
+            ).check(node.body, result)
         )
         self.functions[specialization.name] = lir.Function(
             specialization.name, locals_, self.ir_type(result), body, node.link_name
@@ -692,6 +694,15 @@ class Program:
                 layout = lir.Struct(name, self.stored(tuple(f.type for f in fields)))
             case t.EnumType():
                 return self.lay_out_enum(type_, name)
+            case t.FnType(params=params, result=result):
+                code = name + ".code"
+                layout = lir.Struct(name, (lir.Func(code),), open=True)
+                self.layouts[name] = layout
+                parameters = (lir.Ref(name), *self.stored(params))
+                self.layouts[code] = lir.Signature(
+                    code, parameters, self.ir_type(result)
+                )
+                return name
             case t.PrimitiveType() | t.ParamType():
                 raise AssertionError("not laid out here")
         self.layouts[name] = layout
@@ -869,10 +880,14 @@ class Scope:
 
 @dataclass(frozen=True)
 class Body:
-    """Check and lower the expressions of one specialized body."""
+    """Check and lower the expressions of one specialized body.
+
+    `function` names the function being lowered; its closures are named after it.
+    """
 
     program: Program
     scope: Scope
+    function: str
 
     def check(self, node: ast.Expr, expected: t.Type) -> lir.Expr:
         return self.coerce(self.lower(node, expected), expected, node.loc)
@@ -924,6 +939,10 @@ class Body:
                 return self.record(node, expected)
             case ast.CaseExpr():
                 return self.case(node, expected)
+            case ast.LambdaExpr():
+                return self.closure(node, expected)
+            case ast.CallExpr():
+                return self.call_closure(node)
             case ast.MatchExpr():
                 return self.match(node, expected)
             case ast.ConstructionExpr():
@@ -975,6 +994,9 @@ class Body:
             case t.RecordType(fields=fields):
                 for f in fields:
                     self.check_struct_bounds(f.type, loc)
+            case t.FnType(params=params, result=result):
+                for part in (*params, result):
+                    self.check_struct_bounds(part, loc)
             case t.PrimitiveType() | t.ParamType():
                 pass
 
@@ -1059,7 +1081,9 @@ class Body:
                 found = (equality, "Bool") if equality else None
             case t.StructType() | t.RecordType():
                 found = None
-            case t.ParamType() | t.EnumType() | t.ArrayType() | t.SpanType():
+            case (
+                t.ParamType() | t.EnumType() | t.ArrayType() | t.SpanType() | t.FnType()
+            ):
                 found = None
         if found is None:
             raise undefined(node.operator, left.type, node.loc)
@@ -1266,6 +1290,103 @@ class Body:
                 loc, f"cannot infer {', '.join(missing)}; write the type arguments"
             )
         return tuple(values), tuple(bound[f] for f in formals)
+
+    #
+    # Closures
+    #
+
+    def closure(self, node: ast.LambdaExpr, expected: t.Type | None) -> Typed:
+        """Lift the lambda into a function, and pair it with what it captures.
+
+        The closure is a struct: a reference to that function, then a copy of
+        each captured value. The function receives the closure first and
+        reads its captures out of it.
+        """
+        hint = expected if isinstance(expected, t.FnType) else None
+        if hint is not None and len(hint.params) != len(node.params):
+            hint = None
+        params = tuple(
+            self.parameter_type(p, i, hint) for i, p in enumerate(node.params)
+        )
+        name = f"{self.function}.closure@{binding_site('', node.loc)[1:]}"
+        env = name + ".env"
+        mentioned = free_names(node.body) - {p.name for p in node.params}
+        captured = tuple(n for n in sorted(mentioned) if n in self.scope.values)
+        captures = tuple(self.scope.values[n] for n in captured)
+        types = tuple(c.type for c in captures)
+        held = lir.Local("env", lir.Ref(env))
+        scope = Scope(self.scope.types)
+        for i, n in enumerate(captured):
+            read = self.program.get_slot(env, types, 1, i, held)
+            scope = scope.define_value(n, Typed(read, types[i]))
+        for p, type_ in zip(node.params, params, strict=True):
+            local = lir.Local(p.name, self.program.ir_type(type_))
+            scope = scope.define_value(p.name, Typed(local, type_))
+        inner = Body(self.program, scope, name)
+        if hint is not None:
+            result, body = hint.result, inner.check(node.body, hint.result)
+        else:
+            lowered = inner.lower(node.body)
+            result, body = lowered.type, lowered.ir
+        type_ = t.FnType(params, result)
+        base = self.program.layout_of(type_)
+        code = base + ".code"
+        self.program.layouts[env] = lir.Struct(
+            env, (lir.Func(code), *self.program.stored(types)), parent=base
+        )
+        receiver = lir.Local("closure", lir.Ref(base))
+        self.program.functions[name] = lir.Function(
+            name,
+            (
+                receiver,
+                *(
+                    lir.Local(p.name, self.program.ir_type(ty))
+                    for p, ty in zip(node.params, params, strict=True)
+                ),
+            ),
+            self.program.ir_type(result),
+            lir.Let(held.name, lir.Cast(env, receiver), body),
+            signature=code,
+        )
+        operands = (lir.RefFunc(name, code), *(c.ir for c in captures))
+        return Typed(lir.New(env, operands, lir.Ref(base)), type_)
+
+    def parameter_type(
+        self, param: ast.LambdaParam, index: int, hint: t.FnType | None
+    ) -> t.Type:
+        if param.type is not None:
+            return self.type_of(param.type)
+        if hint is None:
+            raise TypeCheckError(
+                param.loc, f"annotate {param.name}: nothing here says its type"
+            )
+        return hint.params[index]
+
+    def call_closure(self, node: ast.CallExpr) -> Typed:
+        """Call the code a closure holds, handing it the closure itself."""
+        callee = self.lower(node.callee)
+        if not isinstance(callee.type, t.FnType):
+            raise TypeCheckError(
+                node.loc, f"{t.describe(callee.type)} is not a closure"
+            )
+        params, result = callee.type.params, callee.type.result
+        if len(node.arguments) != len(params):
+            raise TypeCheckError(
+                node.loc, f"this closure takes {len(params)} arguments"
+            )
+        arguments = tuple(
+            self.check(a, ty) for a, ty in zip(node.arguments, params, strict=True)
+        )
+        base = self.program.layout_of(callee.type)
+        code = base + ".code"
+        held = lir.Local(binding_site("closure", node.loc), lir.Ref(base))
+        call = lir.CallRef(
+            code,
+            lir.Get(base, 0, held, lir.Func(code)),
+            (held, *arguments),
+            self.program.ir_type(result),
+        )
+        return Typed(lir.Let(held.name, callee.ir, call), result)
 
     def find_case(
         self, type_: t.EnumType, name: str, loc: Loc
@@ -1580,6 +1701,57 @@ class Body:
 
 
 #
+# Free names
+#
+
+
+def free_names(node: ast.BaseNode) -> frozenset[str]:
+    """The value names an expression reads that it does not bind itself."""
+    match node:
+        case ast.LidExpr(name=name):
+            return frozenset((name,))
+        case ast.LetExpr(name=name, init=init, body=body):
+            return free_names(init) | (free_names(body) - {name})
+        case ast.LambdaExpr(params=params, body=body):
+            return free_names(body) - {p.name for p in params}
+        case ast.MatchExpr(value=value, arms=arms):
+            return free_names(value).union(
+                *(free_names(a.body) - bound_names(a.pattern) for a in arms)
+            )
+        case _:
+            return frozenset[str]().union(*map(free_names, subexpressions(node)))
+
+
+def bound_names(pattern: ast.Pattern) -> frozenset[str]:
+    match pattern:
+        case ast.BindPattern(name=name):
+            return frozenset((name,))
+        case ast.CasePattern(arguments=arguments):
+            return frozenset[str]().union(*map(bound_names, arguments))
+        case ast.StructPattern(fields=fields):
+            return frozenset[str]().union(
+                *(
+                    bound_names(f.pattern) if f.pattern else frozenset((f.name,))
+                    for f in fields
+                )
+            )
+        case _:
+            return frozenset()
+
+
+def subexpressions(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:
+    """The expressions directly inside a node, and record fields holding them."""
+    found: list[ast.BaseNode] = []
+    for f in dataclasses.fields(node):
+        value = cast(object, getattr(node, f.name))
+        items = cast(
+            tuple[object, ...], value if isinstance(value, tuple) else (value,)
+        )
+        found.extend(i for i in items if isinstance(i, ast.Expr | ast.RecordField))
+    return tuple(found)
+
+
+#
 # Exhaustiveness
 #
 
@@ -1633,6 +1805,10 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
             unique(tuple((p.name, p.loc) for p in fields), "field")
             resolved = (t.Field(p.name, resolve(p.type, scope)) for p in fields)
             return t.RecordType(tuple(sorted(resolved, key=lambda f: f.name)))
+        case ast.FnType(params=params, result=result):
+            return t.FnType(
+                tuple(resolve(p, scope) for p in params), resolve(result, scope)
+            )
         case ast.IdType(name=name, arguments=arguments):
             found = scope.lookup_type(name, node.loc)
             resolved = tuple(resolve(a, scope) for a in arguments)
@@ -1705,6 +1881,14 @@ def bind_formals(
             return bind_formals(element, actual.element, formals, bound)
         case ast.ArrayType(element=element), t.ArrayType():
             return bind_formals(element, actual.element, formals, bound)
+        case ast.FnType(params=params, result=result), t.FnType() if len(params) == len(
+            actual.params
+        ):
+            return reduce(
+                lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
+                zip((*params, result), (*actual.params, actual.result), strict=True),
+                bound,
+            )
         case ast.RecordType(fields=fields), t.RecordType():
             types = {f.name: f.type for f in actual.fields}
             return reduce(

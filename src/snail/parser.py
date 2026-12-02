@@ -277,6 +277,29 @@ class Builder:
                     consequence=child("consequence", ast.Expr),
                     alternative=child("alternative", ast.Expr),
                 )
+            case "lambda_expr":
+                return ast.LambdaExpr(
+                    loc=loc,
+                    params=children("param", ast.LambdaParam),
+                    body=child("body", ast.Expr),
+                )
+            case "lambda_param":
+                return ast.LambdaParam(
+                    loc=loc, name=text("name"), type=optional_child("type", ast.Type)
+                )
+            case "call_expr":
+                return ast.CallExpr(
+                    loc=loc,
+                    callee=child("callee", ast.Expr),
+                    arguments=self.items(raw("arguments"), ast.Expr),
+                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                )
+            case "fn_type":
+                return ast.FnType(
+                    loc=loc,
+                    params=children("param", ast.Type),
+                    result=child("result", ast.Type),
+                )
             case "conversion_expr":
                 return ast.ConversionExpr(
                     loc=loc,

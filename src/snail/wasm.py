@@ -30,6 +30,7 @@ def emit(module: lir.Module) -> str:
         if module.layouts
         else "",
         *(emit_import(f) for f in functions if f.link_name is not None),
+        declare_references(functions),
         *(emit_function(f) for f in functions if f.link_name is None),
     )
     return "(module\n" + "\n".join(s for s in sections if s) + ")\n"
@@ -51,6 +52,13 @@ def emit_layout(layout: lir.Layout) -> str:
             return f"(type {ident(name)} {spelled})"
         case lir.Array(name=name, element=element, packed=packed):
             return f"(type {ident(name)} (array {'i8' if packed else value_type(element)}))"
+        case lir.Signature(name=name, parameters=parameters, result=result_):
+            spelled = " ".join(
+                f"(param {value_type(p)})"
+                for p in parameters
+                if not isinstance(p, lir.Empty)
+            )
+            return f"(type {ident(name)} (func {spelled}{result(result_)}))"
 
 
 def emit_import(function: lir.Function) -> str:
@@ -62,6 +70,24 @@ def emit_import(function: lir.Function) -> str:
     )
 
 
+def declare_references(functions: tuple[lir.Function, ...]) -> str:
+    """A function taken by `ref.func` must be declared as referenced."""
+    named = dict.fromkeys(
+        e.function
+        for f in functions
+        if f.body is not None
+        for e in walk(f.body)
+        if isinstance(e, lir.RefFunc)
+    )
+    return f"(elem declare func {' '.join(map(ident, named))})" if named else ""
+
+
+def walk(expr: lir.Expr) -> Iterator[lir.Expr]:
+    yield expr
+    for child in children(expr):
+        yield from walk(child)
+
+
 def emit_function(function: lir.Function) -> str:
     assert function.body is not None
     locals_ = {n: t for n, t in lets(function.body) if not isinstance(t, lir.Empty)}
@@ -70,6 +96,8 @@ def emit_function(function: lir.Function) -> str:
     )
     body = indent(sequence(function.body, tail=True))
     export = f" (export {quote(function.export)})" if function.export else ""
+    if function.signature is not None:
+        export += f" (type {ident(function.signature)})"
     return (
         f"(func {ident(function.name)}{export} {signature(function)}{spelled}\n{body})"
     )
@@ -159,6 +187,11 @@ def instruction(expr: lir.Expr, tail: bool) -> str:
         case lir.Call(function=function, arguments=arguments):
             call = "return_call" if tail else "call"
             return f"({call} {ident(function)} {operands(arguments)})"
+        case lir.CallRef(signature=signature_, callee=callee, arguments=arguments):
+            call = "return_call_ref" if tail else "call_ref"
+            return f"({call} {ident(signature_)} {operands((*arguments, callee))})"
+        case lir.RefFunc(function=function):
+            return f"(ref.func {ident(function)})"
         case lir.New(layout=layout, operands=values):
             return f"(struct.new {ident(layout)} {operands(values)})"
         case lir.NewArray(layout=layout, elements=elements):
@@ -186,7 +219,13 @@ def lets(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
 
 def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
     match expr:
-        case lir.Const() | lir.Nothing() | lir.Local() | lir.Unreachable():
+        case (
+            lir.Const()
+            | lir.Nothing()
+            | lir.Local()
+            | lir.Unreachable()
+            | lir.RefFunc()
+        ):
             return ()
         case lir.Let(value=value, body=body):
             return (value, body)
@@ -198,6 +237,8 @@ def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
             return values
         case lir.Call(arguments=arguments):
             return arguments
+        case lir.CallRef(callee=callee, arguments=arguments):
+            return (*arguments, callee)
         case lir.NewArray(elements=elements):
             return elements
         case lir.Get(receiver=receiver):
@@ -219,6 +260,8 @@ def value_type(type_: lir.Type) -> str:
             return valtype
         case lir.Ref(layout=layout):
             return f"(ref null {ident(layout)})"
+        case lir.Func(signature=signature_):
+            return f"(ref {ident(signature_)})"
         case lir.Empty():
             raise AssertionError("a value of size zero has no Wasm type")
 

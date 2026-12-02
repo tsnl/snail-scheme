@@ -205,6 +205,22 @@ class BackendTests(unittest.TestCase):
                 "enum L<T> = E | N(T) struct Main = impl Main = def main() = let x = L.E in ()",
                 "cannot infer T",
             ),
+            (
+                "struct Main = impl Main = def main() = let f = |x| x in ()",
+                "annotate x: nothing here says its type",
+            ),
+            (
+                "struct Main = impl Main = def main() = let x = 1 in let y = x(2) in ()",
+                "Int32 is not a closure",
+            ),
+            (
+                "struct Main = impl Main = def main() = let f = |x: Int32| x in let y = f() in ()",
+                "this closure takes 1 arguments",
+            ),
+            (
+                "struct Main = impl Main = def main() = let f: Fn(Int32) -> Bool = |x| x in ()",
+                "expected Bool, found Int32",
+            ),
             # A type parameter is opaque: it has its bounds' methods alone.
             (
                 "trait I = def f(self) -> Int32 struct S = x: Int32 impl I for S = def f(self) -> Int32 = x struct Main = impl Main = "
@@ -331,6 +347,31 @@ class BackendTests(unittest.TestCase):
         self.assertIn('(type $"Wrapped" (struct ))', wat)
         self.assertIn('(type $"Mixed" (struct (field i32) (field i32)))', wat)
         self.assertNotIn("Marker", wat.split("(func")[1])
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_closures(self) -> None:
+        program = textwrap.dedent("""\
+            struct Point =
+                x: Int32
+                y: Int32
+            impl Point =
+                def scaler(self) -> Fn(Int32) -> Int32 = |k| k * x + y
+            struct Main =
+            impl Main =
+                def apply(f: Fn(Int32) -> Int32, x: Int32) -> Int32 = f(x)
+                def twice<T>(f: Fn(T) -> T, x: T) -> T = f(f(x))
+                def compose(f: Fn(Int32) -> Int32, g: Fn(Int32) -> Int32) -> Fn(Int32) -> Int32 = |x| g(f(x))
+                def count(n: Int32, step: Fn(Int32) -> Int32) -> Int32 = if n == 0 then 0 else step(Main.count(n - 1, step))
+                def main() -> Int32 =
+                    let k = 3 in
+                    let add = |x: Int32| x + k in
+                    let unit = || () in
+                    let u = unit() in
+                    let both = Main.compose(add, |x| x * 10) in
+                    Main.apply(|y| y * 2, 5) * 100000 + add(1) * 10000 + both(1) * 100
+                        + Main.twice(add, 1) + Point { x = 2, y = 1 }.scaler()(4) * 1000000
+            """)
+        self.assertEqual(execute(compile_text(program)), "10044007")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:

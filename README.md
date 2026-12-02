@@ -54,6 +54,12 @@ binary operators, so an arm's body ends at the next bar; write `(x | y) == z`.
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
 
+A closure is written as in Rust, `|x: Int32| x + k`, and has a type like
+`Fn(Int32) -> Int32`; a parameter's type may come from where the closure is
+passed. It copies the values it mentions. A closure cannot name itself, so it is
+never recursive, and nothing in the language is ever mutated. Call one with
+`f(x)`; a closure held in a field is called as `(p.f)(x)`.
+
 A type of size zero, such as `Unit`, a struct of nothing but such types, or an
 array of none of them, is erased: it is never stored, passed or returned, though
 the code that computes it still runs. A function returning `Unit` returns

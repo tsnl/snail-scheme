@@ -16,6 +16,7 @@ __all__ = [
     "EnumDecl",
     "EnumType",
     "Field",
+    "FnType",
     "ImplDecl",
     "ParamType",
     "PrimitiveType",
@@ -54,6 +55,8 @@ def describe(type_: Type) -> str:
         ):
             spelled = ", ".join(map(describe, arguments))
             return declaration.name + (f"<{spelled}>" if arguments else "")
+        case FnType(params=params, result=result):
+            return f"Fn({', '.join(map(describe, params))}) -> {describe(result)}"
         case ParamType(name=name):
             return name
 
@@ -73,6 +76,8 @@ def erase(type_: Type) -> Type:
             return StructType(declaration, tuple(map(erase, arguments)))
         case EnumType(declaration=declaration, arguments=arguments):
             return EnumType(declaration, tuple(map(erase, arguments)))
+        case FnType(params=params, result=result):
+            return FnType(tuple(map(erase, params)), erase(result))
         case PrimitiveType():
             return type_
 
@@ -84,6 +89,7 @@ type Type = (
     | RecordType
     | StructType
     | EnumType
+    | FnType
     | ParamType
 )
 
@@ -188,6 +194,14 @@ class StructType:
 class EnumType:
     declaration: EnumDecl
     arguments: tuple[Type, ...] = ()
+
+
+@dataclass(frozen=True)
+class FnType:
+    """A closure taking `params` and answering `result`."""
+
+    params: tuple[Type, ...]
+    result: Type
 
 
 @dataclass(frozen=True)
