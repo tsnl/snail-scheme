@@ -25,7 +25,7 @@ evaluation, as `unit`'s was. Four sentences carry it:
 
 ```
 text ─parse─▶ AST ─load, scope─▶ Program ─elaborate─▶ core ─own─▶ core
-     ─specialize─▶ monomorphic core ─lower─▶ Rust
+     ─specialize─▶ monomorphic core ─lower─▶ WebAssembly
 ```
 
 ## 1. What comes in
@@ -308,8 +308,9 @@ variable: a `for (E: Effect)` parameter, or a metavariable.
 - **Inclusion, not equality, where a function is handed over.** That is
   the third subsumption rule. In a type's argument rows must be equal: a
   `Ref(Fn(A) -> B)` is not a `Ref(Fn(A) Exn -> B)`, because a closure
-  with the empty row is a plain function and one with `Exn` is `async`
-  (README, section 5), and nothing behind a `Ref` can be wrapped.
+  with the empty row is called as a WebAssembly function and one with
+  `Exn` is handed a frame to return to (README, section 5), and nothing
+  behind a `Ref` can be wrapped.
 
 These are the rules the Scheme prototype checks (PR #1048), restated
 over values. `Return` and `Continue` are not labels: the checker takes
@@ -403,10 +404,12 @@ impl Describe for List(T) = ...          # a function from T's instance
   A closure is never `Copy`, whatever it captured: `Fn(A) E -> B` does
   not say.
 - **`impl Drop for T`** is the one instance of `Drop` a program writes
-  (README, section 2). `drop(x)` at such a `T` elaborates to its member,
-  and carries the member's row; at any other type it is the builtin
-  that drops part by part. Inside the member the value is taken apart,
-  so `drop` of the whole there is refused as a call of itself.
+  (README, section 2). Its member is
+  `dispose(value: Ref(Self)) E -> ()`, with whatever row it needs.
+  `drop(x)` at such a `T` elaborates to `dispose(&x)` and then the
+  builtin that drops part by part, and carries the member's row; at any
+  other type it is the builtin alone. `dispose` is no name in scope: a
+  program writes it in an `impl` and calls it nowhere.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
 
@@ -476,8 +479,8 @@ arguments it was copied for is refused there, with the chain. That is
 the README's "may not call itself at a type that grows".
 
 The result has no `for`, no `where`, no `Type` and no metavariable. The
-back end starts from it: closures, layout, Rust. Which functions are
-`async` it reads off each one's row.
+back end starts from it: closures, layout, WebAssembly. Which functions
+keep their frames in memory it reads off each one's row.
 
 ## 13. Examples, worked
 

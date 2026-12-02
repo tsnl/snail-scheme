@@ -1,0 +1,29 @@
+# A stack whose rest may have several owners, so the rest is in an Arc.
+# `clone` gives another owner of the same cells and copies none of them.
+export { Stack, pushed_twice, total }
+import {
+    resin.core.arc { Arc, get }
+}
+
+enum Stack(T: Type) =
+| Empty
+| Push(T, Arc(Stack(T)))
+
+# Two stacks over one rest. The first is given a second owner of `rest`,
+# which is written, and the second is handed `rest` itself. Each stack is
+# then dropped by whoever holds it, and the rest is freed with the last.
+def pushed_twice(rest: Arc(Stack(i64))) -> (Stack(i64), Stack(i64)) =
+    let left = Stack.Push(1, &rest:clone()) in
+    let right = Stack.Push(2, rest) in
+    (left, right)
+
+# `total` only reads, so it takes a Ref. Matching through a Ref gives a
+# copy of `x` and a Ref to the Arc, and `get` gives a Ref to what the Arc
+# holds. What an Arc holds is read and never taken.
+def total(stack: Ref(Stack(i64))) -> i64 =
+    fun go(rest: Ref(Stack(i64)), sum: i64) -> i64 =
+        match rest with
+        | Stack.Empty -> sum
+        | Stack.Push(x, below) -> go(below:get(), sum + x)
+    in
+    go(stack, 0)

@@ -1,6 +1,6 @@
 # Resin
 
-*Sketch 18, 1 December 2026. A proposal. Each section says which parts
+*Sketch 19, 1 December 2026. A proposal. Each section says which parts
 the owner has decided and which are proposed here. The
 [examples](examples/) are the language as this sketch would have it.
 Earlier sketches are in this branch's history: through sketch 12 a `Ref`
@@ -11,16 +11,16 @@ and `r.*`, a dot for a type's members, `def` at the top level and `fun`
 inside, `xs:append(more)` for a call, `a :? B` to ask whether something
 belongs to a type or a trait, and `from` for what a handler's state
 starts from. In sketch 16 `Fn` and `FnOnce` were traits and no function
-could be stored; they are types again. Sketch 17 proposed an `Arc` and
-put traits off: the `Arc` is left out for now, and traits stay. Of the
-compiler there is the front end, in
+could be stored; they are types again. There are traits, and an `Arc`
+for what several own. Through sketch 18 the compiler emitted Rust; it
+emits WebAssembly itself now. Of the compiler there is the front end, in
 [crates](crates/): the grammar, the parser and each module's top level.
 The type checker is a sketch of its own,
 [doc/checker.md](doc/checker.md).*
 
 Resin is a pure functional language with effect handlers. Its compiler
-emits Rust, and `rustc` builds that for WebAssembly's linear memory or
-for the machine. The aim is C's control over memory with pure functions,
+emits WebAssembly for the linear memory, with no collector and no other
+compiler under it. The aim is C's control over memory with pure functions,
 effect handlers and coroutines, in a language that lets no value be
 forgotten and none be used once it is gone. Three sentences carry it:
 
@@ -33,7 +33,7 @@ forgotten and none be used once it is gone. Three sentences carry it:
 3. **Every value has one owner, and memory is laid out as written.** A
    struct's fields lie side by side; a heap object is freed where the
    program says. There is no collector, and a reference keeps nothing
-   alive.
+   alive. What several own together is in an `Arc`, and that is written.
 
 Mutation and effects live in the runtime, which is Rust. Business logic
 lives in Resin.
@@ -65,6 +65,7 @@ out. Proposed: the rest.*
 | `Span(T)` | A `Ref` to its first element, a length and a stride: thirty-two bytes. A read-only view of a run of `T` inside one object. |
 | `String`, `Str` | Library structs around a `Vec(u8)` and a `Span(u8)`, made only from bytes checked to be UTF-8. |
 | `Fn(A) E -> B`, `FnOnce(A) E -> B` | One pointer to a closure: its code and what it captured, which it owns. A boxed object like the other two, with a count. |
+| `Arc(T)` | One pointer to a `T` on the heap, which every `Arc` to it owns together. The object begins with two counts: of the `Arc`s to it, and of the `Ref`s. |
 
 - **A type cannot contain itself inline.** Recursion goes through `Box`:
   `enum List(T: Type) = Empty | Cons(T, Box(List(T)))`.
@@ -91,7 +92,7 @@ out. Proposed: the rest.*
   made only by functions that have checked the bytes are UTF-8. Text is
   read through a `Str`.
 - **The 64-bit memory is the WebAssembly target.** There is no 32-bit
-  path, and a native build has the same layout.
+  path and no native build.
 - **Layout is the interface to the GPU and the runtime.** A `Vec` of a
   struct of scalars is those bytes, contiguous. `bytes_of(vertices)` is a
   `Span(u8)` over the same storage, and an upload copies nothing
@@ -100,10 +101,9 @@ out. Proposed: the rest.*
 - **Unused bytes are zero.** The padding between fields, and the room an
   enum's smaller cases leave over, are written as zero when a value is
   made. `bytes_of` takes plain data only: scalars and aggregates of them.
-  So it never shows what the storage held before, nor an address. `rustc`
-  promises none of this by itself, so every emitted struct is
-  `#[repr(C)]` with its padding as fields the compiler writes, and an
-  enum is written whole *(decided)*.
+  So it never shows what the storage held before, nor an address. The
+  compiler emits every store itself, so it writes the padding with the
+  fields, and an enum whole *(decided)*.
 
 ## 2. Owning and referring
 
@@ -117,8 +117,9 @@ reference to a `Box(U)` is a `Ref(U)`; a `Box`, a `Vec` and a closure
 are the three boxed objects; a `Ref` cannot be compared,
 ordered, hashed or printed, and may point at a part of an object; only
 `&` and a path read a place where it lies, and every function takes what
-it is handed; a `Box` and a `Ref` may both be sent to another thread.
-Proposed: the rest.*
+it is handed; a `Box` and a `Ref` may both be sent to another thread;
+what several own is in an `Arc`; a type's own release is `dispose`,
+which `drop` calls. Proposed: the rest.*
 
 **Owning.**
 
@@ -167,30 +168,33 @@ Proposed: the rest.*
   `x`. Nothing else duplicates a heap object. A closure or a
   continuation has no clone: its type does not say what it holds, and a
   second `FnOnce` would run twice.
-- **Letting go can be more than a free** *(the owner's remark, and why
-  he keeps traits; the rest proposed)*. A drop is written, so a type's
-  release can be a function with a row of its own, and the compiler
-  holds the program to calling it. A type says so by implementing
-  `Drop`:
+- **Letting go can be more than a free** *(decided: a type's own release
+  has a name of its own, and is handed a reference; the rest proposed)*.
+  A drop is written, so a type's release can be a function with a row of
+  its own, and the compiler holds the program to it. A type says so by
+  implementing `Drop`, whose one member is `dispose`:
 
   ```
   impl Drop for Log =
-      fun drop(log: Self) IO -> () =
-          let Log { out, held } = log in
-          write_all(out, &held:whole());
-          drop(held)
+      fun dispose(log: Ref(Self)) IO -> () =
+          write_all(log.out, log.held:whole())
   ```
 
-  `drop(x)` on a `Log` is a call of this function, with its row. It is
-  handed the value and takes it apart, and each part is handed on or
-  dropped in its turn. A type with no `impl` is dropped part by part. A
-  type made only of `Copy` parts that writes one is an owner from then
-  on, which is how a number that names something outside the program
-  becomes a thing used once. Still to design: what a frame that may be
-  abandoned can hold of such a type. One rule would do. Rows already
-  say which calls can abandon a frame: every one but those with the
-  empty row or `IO` alone. Such a value would not be allowed to be alive
-  across any other.
+  `drop(x)` is what a program calls, and it means one thing wherever it
+  is written. On a `Log` it calls `dispose(&x)` first, with its row, and
+  then lets go of the parts as it does for any type. `dispose` is handed
+  a `Ref`, so it reads and takes nothing: it cannot drop the value, or
+  any part of it. A program does not call `dispose` itself *(proposed)*,
+  or a release could run twice. The `Ref` is gone when `dispose`
+  returns; if one was kept, the drop that follows stops the program, as
+  any drop of what is referred to does. A type made only of `Copy` parts
+  that writes a `dispose` is an owner from then on *(proposed)*, which
+  is how a number that names something outside the program becomes a
+  thing used once. Still to design: what a frame that may be abandoned
+  can hold of such a type. One rule would do. Rows already say which
+  calls can abandon a frame: every one but those with the empty row or
+  `IO` alone. Such a value would not be allowed to be alive across any
+  other.
 
 **Reading without owning.**
 
@@ -292,9 +296,9 @@ referred to stops the program. Proposed: the rest.)*
   while the caller keeps its own need not be counted either, since the
   caller's lasts the whole call *(proposed, an optimisation)*. A count
   that would pass 2^32 stops the program.
-- **Nothing is read after it is freed**, so the heap is Rust's allocator
-  and a frame is a Rust frame. Sketch 12's shadow stack, and its memory
-  that was never handed back, are gone.
+- **Nothing is read after it is freed**, so the heap is an ordinary
+  allocator, and a frame is given back when its function returns. Sketch
+  12's memory that was never handed back is gone.
 
 **Across threads.** A `Box` and a `Ref` may both be sent *(decided)*. A
 count that more than one thread can reach is changed atomically. A count
@@ -307,15 +311,52 @@ refuses at compile time, a count reports at run time, where the object
 is consumed. That is to be tried as it stands *(decided)*. A check when
 the program is compiled is for later, if the stops prove too many.
 
-**No shared ownership yet** *(decided)*. One owner holds a value and
-everyone else refers to it. A `Ref` keeps nothing alive, but one kept in
-a long-lived structure does keep what it points at from being changed or
-removed. A table whose entries come and go is an arena (section 5): it
-hands out `Handle`s, which may outlive what they name. Two structures
-that need the same data either refer to a third that owns it, or one of
-them clones. Sketch 17 worked out an `Arc` with a written `clone` and
-`drop`, and why it would need no `Weak`. It is in this branch's history
-(`d61dae3f7`) for when sharing is wanted.
+**Sharing.** *(Decided: what several own is in an `Arc`, which is cloned
+and dropped in writing, and there is no `Weak`. Proposed: the rest.)*
+One owner holds a value and everyone else refers to it, unless the value
+is in an `Arc`.
+
+- **An `Arc(T)` is one owner among several.** `arc(value)` moves a value
+  to the heap and gives the first. `clone(&a)` gives another to the same
+  object and copies nothing, and `drop(a)` lets one go. Each is linear,
+  like any owner: handed over or dropped, in writing. The object begins
+  with a count of them, and the `drop` that takes it to zero drops what
+  the object holds and frees it.
+- **What an `Arc` holds is read and never taken.** A path reads through
+  one as through a `Box`, `&a.part` refers to a part, and `&a:get()` is
+  a `Ref(T)` to the whole. Nothing is moved out and nothing is updated
+  where it lies, since another `Arc` may be reading. A changed version
+  is built from a `clone` of the parts it needs.
+- **`&a` is a `Ref(Arc(T))`**, where `&b` of a `Box` is a `Ref` to what
+  the box holds. An `Arc` is something of its own to refer to, because
+  `clone` is asked of it.
+- **A `Ref` into the object counts on the object**, not on the `Arc` it
+  was reached through. Dropping an `Arc` that is not the last consumes
+  nothing, so it looks at nothing. Dropping the last consumes the
+  object, and stops the program if a `Ref` to it exists.
+- **Nothing asks how many there are.** No function gives the count,
+  takes the value out when the `Arc` is the only one, or updates in
+  place when it is. Each would make what a program does depend on who
+  else holds a value.
+- **No cycle can be made, so there is no `Weak`.** A value never changes
+  and is whole before anything points at it, so an `Arc` points only at
+  what was made before it, and counts free every structure there can
+  be. A pointer back to a parent, which is what `Weak` is for elsewhere,
+  cannot be written at all. And `upgrade` would ask whether any owner
+  is left: a question about the rest of the program, which no argument
+  answers, so it could not have the empty row. The reference that may
+  outlive what it names is a `Handle` into an arena (section 5). The
+  runtime's queues do change, and are the one place where a value could
+  come to be held by what it holds: that is the runtime's to refuse.
+- **What it is for:** two versions of a structure that share a part
+  ([shared.resin](examples/shared.resin)), a closure that two structures
+  hold, a table kept and also sent to a task. It costs a word, an add at
+  each `clone` and a subtract at each `drop`, atomic where threads may
+  share it.
+
+A `Ref` keeps nothing alive, but one kept in a long-lived structure does
+keep what it points at from being changed or removed. A table whose
+entries come and go is an arena.
 
 ## 3. Purity and rows
 
@@ -507,57 +548,105 @@ parenthesised.
 `Ref`. Its object cannot be consumed while the frame is kept, as with any
 `Ref`, so no rule relates borrows to suspension.
 
-**Lowering.** A function that may be suspended is emitted as an
-`async fn`, and its state machine is the continuation: each frame is the
-live values of one function at the call it was waiting on, `continue`
-owns the chain, and dropping it frees them with what they owned. An
+**Lowering.** A function that may be suspended keeps what it needs in a
+frame in linear memory, and the frames from an operation up to its
+`handle` are the continuation: each is the live values of one function
+at the call it was waiting on, `continue` owns them, calling it goes on
+in the nearest, and dropping it lets go of each with what it owned. An
 answering clause is found on a stack of the handlers around the call and
-called directly. Which functions have to be `async` is section 5's.
+called directly. Section 5 has the rest.
 
 ## 5. The compiler, the runtime and their boundary
 
-*Decided: the compiler emits Rust, and `rustc` is the back end; mutation
-and effects stay in Rust; an arena's `Handle` is treated as a `Ref` is,
-but that two can be compared. Proposed: the details.*
+*Decided: the compiler emits WebAssembly itself, so that a tail call is
+the engine's to guarantee and a coroutine costs what this section says
+it does; mutation and effects stay in the runtime, which is Rust; an
+arena's `Handle` is treated as a `Ref` is, but that two can be compared.
+Proposed: the details. None of it is built, and none of it is measured.*
 
-- **The compiler emits Rust.** `rustc` lays out the structs, drops what
-  is owned, copies generic functions and optimises. A program builds for
-  the 64-bit WebAssembly target on a pinned nightly toolchain, and for
-  the machine it is on with nothing more. The runtime is a Rust crate the
-  emitted code links.
-- **What a function becomes** *(proposed)*. A function whose row is
-  empty, or `IO` alone, is a plain `fn`. A function with any other row
-  is an `async fn`. Its own row decides, so a function is compiled the
-  same whatever handlers the rest of the program has, and a handler
-  added somewhere changes no other function. A function generic in its
-  row is emitted twice. Nothing with the empty row or `IO` can be
-  suspended, so pure code pays nothing; and whatever can wait has `Wait`
-  in its row, so every function a task could stop in is `async`.
-- **Why not every function** *(the owner would make them all `async`,
-  expecting `rustc` to turn the awaits into calls)*. It does, where each
-  future's type is known: the spike's 2.4 ns under one frame or twenty.
-  It cannot in two places. A recursive `async fn` boxes its future, and
-  here every loop that is not a tail call is a recursion. A call through
-  a closure cannot know its future's type, so that is boxed as well.
-  Pure code is made of both. The rule above is every function `async`
-  but those that could never be suspended, and the row says which those
-  are.
-- **A function with a row may still be compiled plain** *(an
-  optimisation, not built)*: where the compiler sees that no clause for
-  its operations takes control, or that the only ones that do leave by
-  `Return`, which could be an early return through each call, as `?`
-  is. Through sketch 16 this was the rule, worked out over the whole
-  program. It is not needed to say what a program means.
-- `extern name(...) IO -> ...` declares a function of the runtime,
-  and the emitted code calls the Rust function it names. The runtime
-  shares the program's memory, so it reads a `Span(u8)` where it lies.
+- **The compiler emits a WebAssembly module** for the 64-bit linear
+  memory. It lays out every type, emits every store, copies each generic
+  function for its uses and writes each type's drop. No other compiler
+  stands between a program and the engine, though `wasm-opt` may run
+  over a release build. Through sketch 18 the compiler emitted Rust.
+  `rustc` promises no tail call, and it made a suspended function a
+  state machine of its own design, which allocated at every effectful
+  recursion and at every effectful call through a closure.
+- **It needs three things of an engine:** tail calls, the 64-bit memory
+  and bulk memory operations. All three are in WebAssembly 3.0. Node 26
+  runs them as it is installed, which was tried, and so do Chrome and
+  Firefox. Safari has tail calls and, when this was written, not the
+  64-bit memory. It needs no collector, no exceptions and no stack
+  switching.
+- **Where a program runs:** on Node and in a page, and in any other
+  engine that has those three. There is no native build.
+- **A function whose row is empty, or `IO` alone, is a WebAssembly
+  function** *(proposed)*. Its scalars are the engine's locals. What has
+  no place there, a struct, an array, a local that is referred to and
+  its count, lies in the function's frame on a stack in linear memory,
+  which is given back when the function returns. A call is `call`. A
+  call written last is `return_call`, made once the frame is given
+  back, so a tail call is the engine's guarantee between any two
+  functions, named or reached through a closure.
+- **A function with any other row can be suspended**, and is emitted so
+  that it can be *(proposed)*. Whatever it needs after a call lies in
+  its frame in memory, never in the engine's locals or on the engine's
+  stack. It is handed the frame it returns to, and returns by a
+  `return_call` to the code that frame names. A call written last hands
+  on the frame it was handed. So the engine's stack does not grow under
+  such calls, and at every call the rest of the computation is a chain
+  of frames in memory. Each frame names two pieces of code: where to go
+  on with an answer, and how to let go of what the frame holds.
+- **The engine's stack holds only what cannot be suspended.** Every
+  function between an operation and its `handle` has that effect in its
+  row, so each of them is of the second kind. A function of the first
+  kind called on the way has returned before anything can be suspended.
+- **Why two kinds.** A function that can be suspended keeps in memory
+  what the other keeps in the engine's registers, and returns by an
+  indirect call. Pure code should not pay that, and never needs to:
+  nothing with the empty row or `IO` alone can be suspended, and
+  whatever can wait has `Wait` in its row. A function's own row decides,
+  so it is compiled the same whatever handlers the rest of the program
+  has. A function generic in its row is emitted twice.
+- **What a `handle` costs** follows from its clauses, and is read off
+  the `handle` alone:
+  - a clause that answers is found on a stack of the handlers around
+    the call, and called. Nothing is saved;
+  - `continue` called last goes on in the frame the operation was
+    called from. Nothing is saved and nothing allocated;
+  - `Return`, or a `continue` that is dropped, lets go of each frame
+    from the operation up to the `handle`, nearest first, and gives the
+    stack back to where the `handle` began;
+  - a clause that keeps `continue`, or calls it with more to do after,
+    needs those frames to outlive the clause. So such a `handle` runs
+    its body on a stack of its own, taken when the `handle` is entered,
+    and `continue` is that stack: keeping it copies nothing, calling it
+    goes on in its nearest frame, and dropping it lets go of the frames
+    and gives the stack back.
+- **A stack of its own** begins small and grows by a further piece when
+  it is full *(proposed)*. Each is taken from the allocator and handed
+  back to it.
+- **A function with a row may still be emitted as the first kind** *(an
+  optimisation, not built)*, where the compiler sees that no clause for
+  its operations takes control. It is not needed to say what a program
+  means.
+- **Engines are getting stacks a module can switch between** (the
+  stack-switching proposal: in phase 3, and switched on in no engine as
+  it ships). On those, a body could be functions of the first kind on a
+  stack the engine keeps. This design does not wait for them.
+- **The runtime is Rust**, built once for the 64-bit WebAssembly target
+  on a pinned nightly toolchain, and joined to each program's module:
+  one memory, the runtime's allocator, and the functions that `extern`s
+  name. So a program is built without `rustc`. How the two are joined is
+  not designed: one module made by a linker, or two that share a memory.
+- `extern name(...) IO -> ...` declares a function of the runtime, and
+  the emitted code calls it. The runtime shares the program's memory, so
+  it reads a `Span(u8)` where it lies.
 - **The runtime owns everything that changes:** the task queues and
   timers, random number generators, ports and their buffers,
   GPU objects. A program holds opaque handles to them and never a `Ref`:
   the runtime changes them, and a `Ref` says its object does not change.
-  Every operation on one has `IO` in its row. Nothing in a program must be
-  released by hand: a resource is released by an operation on what owns
-  it.
+  Every operation on one has `IO` in its row.
 - **Waiting** *(proposed)*. A task waits by an operation of an effect of
   its own, `Wait`, whose handler is the runtime: the runtime is handed
   the task's continuation, owns it, and resumes it on a later turn. `IO`
@@ -571,27 +660,25 @@ but that two can be compared. Proposed: the details.*
   is the reference that may outlive what it names. Like a `Ref` it is
   not ordered, hashed, printed or passed to `bytes_of`; unlike one, two
   handles can be compared *(decided)*.
+- **Nothing checks the emitted code** but this compiler's own tests. A
+  mistake in it is kept by the engine inside the program's memory, and
+  no further.
 
-**What the spike measured** (branch `spike/rust-backend`,
+**What the Rust spike measured** (branch `spike/rust-backend`,
 `spikes/rust-backend/REPORT.md`, against sketch 5). Every handler of that
-sketch runs as emitted Rust, with about 500 lines of runtime for the
-effects, clean under Miri. An edit to a 50,000-line program rebuilds in
-under a second.
+sketch ran as emitted Rust. The numbers are that lowering's, and are
+what this one has to beat.
 
-- An answering clause costs 2.4 ns, the same under one frame or twenty: a
-  chain of `async fn`s that does not suspend is inlined into one.
-- A suspension is not optimised away. A `Continue` resumed at once costs
-  10 to 13 ns, and each resume walks down the chain again.
-- A recursive `async fn` boxes its future, so every effectful recursive
-  call allocates, suspended or not.
-- A closure with a non-empty row returns a boxed future. `map` with a
-  callback that performs one operation costs 20 ns and two allocations an
-  element, against 2.8 ns and none when pure. A closure is held
-  through a pointer here as it was there, so this is the cost until a
-  function is copied for a closure the compiler can see.
-- A function generic in its row is emitted twice.
-- Every read through a `Ref` is `unsafe` in the emitted code, so the
-  program's memory safety is this compiler's to get right.
+- An answering clause cost 2.4 ns, under one frame or twenty.
+- A `Continue` resumed at once cost 10 to 13 ns, and each resume walked
+  down the chain of frames again. Here a resume goes on in the nearest
+  frame.
+- A recursive `async fn` boxed its future, so every effectful recursive
+  call allocated. Here its frame is pushed on a stack.
+- A closure with a non-empty row returned a boxed future: `map` with a
+  callback that performs one operation cost 20 ns and two allocations an
+  element, against 2.8 ns and none when pure. Here the callback's frame
+  is pushed like any other.
 - The spike checked a stamp at every read. Counts are not measured.
 
 ## 6. Functions, traits and the rest of the surface
@@ -600,10 +687,11 @@ The syntax, modules, traits with `Self` and associated types, `for (...)
 where ...`, `[derive(...)]`, `?` and generated libraries are the signed
 resin spec, but for `handle`, which is as section 4 has it, and lambdas.
 
-**Traits stay** *(decided)*. Sketch 17 put them off, and the owner
-keeps them, for `Drop` if for nothing else: `Copy` and `Drop` are
-traits, a `where T :? Copy` asks about one, and a type's own release is
-an `impl` of the other (section 2). `Fn` and `FnOnce` are not traits.
+**There are traits** *(decided)*, as the signed spec has them and as
+they are written here: `trait`, `impl`, `Self`, associated types and
+`where`. `Copy` and `Drop` are two the compiler knows: a
+`where T :? Copy` asks about one, and a type's own release is an `impl`
+of the other (section 2). `Fn` and `FnOnce` are not traits.
 
 **The prelude** is in scope everywhere: the scalar types and their
 conversions, `Box`, `box`, `unbox`, `Ref`, `clone`, `drop`, `String`,
@@ -761,7 +849,9 @@ one is allocated, and that is written: `to_string("#ff0000")`.
 
 **Tail calls** *(decided: every one reuses its frame; the rule
 proposed)*. A call written last in a function reuses that function's
-frame, always. Nothing can be left to do after it: every owner was
+frame, always. It is emitted as WebAssembly's `return_call`, which an
+engine must run without growing its stack. Nothing can be left to do
+after it: every owner was
 handed over or dropped before it, because there is nowhere later to
 write that. Written last means the function's body; the body of a `let`
 or of local functions that stands there; either branch of an `if` or
@@ -774,8 +864,9 @@ written last that is handed a `Ref` to one is refused.
 ## Left out on purpose
 
 - Assignment, cells, mutable fields, and a `Mut` effect.
-- A collector, and for now shared ownership: no `Arc` and no `Weak`
-  yet. A count never keeps anything alive.
+- A collector. A `Ref`'s count never keeps anything alive.
+- `Weak`, and any question about how many owners a value has.
+- A native build, and another compiler under this one.
 - A borrow checker and lifetimes, unless the stops at run time prove
   too many.
 - Bare pointers into objects.
@@ -806,11 +897,16 @@ written last that is handed a `Ref` to one is refused.
   add and a subtract on its object, and nothing in the program says so.
   A structure full of them is taken down one `Ref` at a time. A last use
   and a read cost nothing. None of it is measured.
-- **`rustc` making the emitted code fast.** The spike measured handlers,
-  not programs. Nothing of any size has been compiled.
-- **`async` for every function with a row beyond `IO`.** Effectful
-  recursion and effectful closures allocate on each call until something
-  better is built.
+- **Our own code generator.** No `rustc` and no LLVM stand behind the
+  emitted code: `wasm-opt` and the engine's compiler are all that
+  optimise it, and layout, drops, copies of generic functions, the
+  joining of the runtime and whatever a debugger needs are this
+  compiler's to write. Nothing has been compiled.
+- **Frames in memory for every function with a row beyond `IO`.** Such a
+  function loads and stores what another keeps in registers, and returns
+  by an indirect call. Not measured.
+- **The 64-bit memory in every engine.** An engine checks each access to
+  it, which the 32-bit memory spares, and Safari does not have it yet.
 - **A design that has moved since it was last attacked.** Three
   adversarial readings each found holes, in sketches 4, 6 and 12. Counts,
   `clone` and a handler's state as it now is are newer than the last.
@@ -830,21 +926,24 @@ The parts most worth a second look:
    compiling: an owner dropped under a `Ref` still to be used, and a
    result built from a `Ref` to a local (section 2).
 4. **What `written last` means for a tail call** (section 6).
-5. **Checked arithmetic in every build** (section 3). Rust leaves the
-   check out of release builds unless asked, and then a debug and a
-   release build could disagree.
+5. **Checked arithmetic in every build** (section 3). The compiler
+   emits each check, so no build is without it.
 6. **The rules for a handler's state** (section 4): `state()` once on a
    path, checked when compiled; a clause that leaves marked
    `Continue(T)` to reach the state; a `handle` with a `Continue`
    clause capturing as a lambda does.
-7. **A function is `async` by its own row**: plain when that is empty
-   or `IO` alone, where the owner would make every function `async`; a
-   `Wait` label for tasks; and an arena's generations (section 5).
+7. **The WebAssembly lowering** (section 5): two kinds of function by
+   row, frames in memory for the kind that can be suspended, a stack of
+   its own for a `handle` that keeps `continue`, and how the runtime is
+   joined to a program; a `Wait` label for tasks; and an arena's
+   generations.
 8. **`def` at the top level only, and `fun` inside**, a `&` read before
    a `:`, a local `fun` as a closure, the prelude, no recursion at a
    type that grows, and a string literal as a `Str` (section 6).
-9. **A type's own `drop` as an `impl Drop`** (section 2), and a type of
-   `Copy` parts that becomes an owner by writing one.
+9. **Around `dispose`** (section 2): that a program never calls it, and
+   that a type of `Copy` parts becomes an owner by writing one. **Around
+   `Arc`**: `&a` as a `Ref(Arc(T))`, `get`, and nothing that asks about
+   the count.
 
 ## What became of the third reading
 
@@ -859,10 +958,10 @@ owner replaced stamps with counts.*
 | 2. An update's stamp changes too late. | There are no stamps. The count is looked at where the first part is taken (section 2). |
 | 3. What a closure captured lies in no stamped object. | A closure is the third boxed object and begins with a count (decided). |
 | 4. A handler's `var` is read after it is gone, or freed twice. | The state is taken with `state()` and handed back to `continue` (decided; the rules proposed). |
-| 5. `rustc` does not keep unused bytes zero. | `#[repr(C)]`, with the padding written out (decided). |
-| 6. A suspended function's spilled locals are in `rustc`'s memory. | Gone with stamps: nothing is read after it is freed. |
+| 5. `rustc` does not keep unused bytes zero. | The compiler emits every store itself, padding included (decided). |
+| 6. A suspended function's spilled locals are in `rustc`'s memory. | Gone with stamps: nothing is read after it is freed. A suspended frame is now in the program's own memory, laid out by this compiler. |
 | 7. A stale `Ref` to a closure buys a jump. | Gone with stamps: a `Ref` is never stale. The runtime's objects are named by handles. |
-| 8. Which functions are plain is not decided one effect at a time. | Decided by each function's own row: plain when it is empty or `IO` alone, `async` otherwise (section 5, proposed). |
+| 8. Which functions are plain is not decided one effect at a time. | Decided by each function's own row: a WebAssembly function when it is empty or `IO` alone, and one that keeps its frame in memory otherwise (section 5, proposed). |
 | 9. `continue` runs twice through a local `def`. | `continue` is an ordinary `FnOnce`, and a local `fun` used as a value is a closure (sections 4 and 6). |
 | 10. A tail call hands on a `Ref` to a local. | Refused: a call written last always reuses its frame (section 6). |
 | 11. An arena's `Handle` is plain data. | Treated as a `Ref` is, but that two can be compared (decided). |
@@ -871,30 +970,33 @@ owner replaced stamps with counts.*
 ## The order of work
 
 1. This sketch. The third adversarial reading was of sketch 12, and
-   what became of its findings is above. Counts, and a handler's state
-   as it now is, have not been read that way.
+   what became of its findings is above. Counts, a handler's state as
+   it now is and all of section 5 have not been read that way. A fourth
+   reading, of sketch 18, was started and stopped before it reported.
 2. The tree-sitter grammar, with a corpus. Done, by hand:
    `crates/tree-sitter-resin/grammar.js`.
-3. The compiler in Rust, emitting Rust. Its front end is `crates/resin`:
+3. The compiler in Rust, emitting WebAssembly. Its front end is
+   `crates/resin`:
    `source`, `feedback`, the AST, `parse`, `load` and `scope`, which
    hands the type checker each module's top level. The checker is
    sketched in [doc/checker.md](doc/checker.md), which ends in what the
    owner has to decide before it is built. Then a slice at a time, each
-   ending in programs that run natively and on Node and print what they
-   should:
-   1. scalars, functions and tail calls;
+   ending in programs that run on Node and print what they should:
+   1. scalars, functions and tail calls, in a module with its stack in
+      memory and the runtime joined to it;
    2. structs, enums, tuples, arrays and `match`, with their layout;
-   3. `Box`, `Vec`, strings, moves and drops;
+   3. `Box`, `Vec`, `Arc`, strings, moves and drops;
    4. `Ref`, counts and spans;
    5. closures, `Fn` and `FnOnce`;
    6. generics and traits, by one copy per use;
-   7. rows, then handlers: answering clauses, state, `Return`, `Continue`;
+   7. rows and functions that can be suspended, then handlers:
+      answering clauses, state, `Return`, `Continue`;
    8. `extern`, the runtime, and tasks.
 4. The standard library, brought over as programs need it.
 5. The GPU, and the first application.
 
 **What comes over from `snail-scheme`:** its test programs' expected
-output as fixtures; the row rules of PR #1048; the spike's runtime as the
-start of this one; the Rust runtime crates and the wgpu host; the WGSL
+output as fixtures; the row rules of PR #1048; the Rust runtime crates
+and the wgpu host; the WGSL
 kernels and the tensor library's design; the hosts' JavaScript. Last
 Mile, Hearsay and IYGTW are not ported, and neither is the sockets stack.
