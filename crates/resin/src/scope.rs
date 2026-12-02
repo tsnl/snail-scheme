@@ -144,9 +144,8 @@ pub struct Export {
 // ---- Builtins ----
 
 /// The prelude's names that are built into the compiler. `Self` is not
-/// one: the checker binds it in traits and impls. Nor are `Return` and
-/// `Continue`, marks the checker reads where a clause's row is written,
-/// nor `continue`, `state` and `state_ref`, which it binds in a clause.
+/// one: the checker binds it in traits and impls. Nor is `continue`,
+/// which it binds in a `ctl` clause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builtin {
     I8,

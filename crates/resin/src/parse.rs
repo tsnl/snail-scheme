@@ -958,18 +958,49 @@ impl Lowering<'_> {
     }
 
     fn handle_expression(&mut self, node: Node<'_>) -> ExprKind {
-        let state = node.child_by_field_name("state");
-        let state = state.map(|state| Box::new(self.expr(state)));
-        let clauses: Vec<Function> = children_of_kind(node, "function")
+        let variable = self.handler_variable(node).map(Box::new);
+        let clauses: Vec<Clause> = children(node)
             .into_iter()
-            .map(|clause| self.function(clause))
+            .filter_map(|child| self.clause(child))
             .collect();
-        self.check_unique(clauses.iter().map(|clause| clause.name), "clause");
+        let names = clauses.iter().map(|clause| clause.function.name);
+        self.check_unique(names, "clause");
         ExprKind::Handle {
             body: self.boxed(node, "body"),
-            state,
+            variable,
             clauses,
         }
+    }
+
+    /// A `fun` answers its operation, and a `ctl` takes control.
+    fn clause(&mut self, node: Node<'_>) -> Option<Clause> {
+        let kind = match node.kind() {
+            "function" => ClauseKind::Answer,
+            "control_clause" => ClauseKind::Control,
+            _ => return None,
+        };
+        let function = self.function(node);
+        Some(Clause { kind, function })
+    }
+
+    /// A handler's state is one `var`. The grammar reads any number, so
+    /// that a second is reported as what it is.
+    fn handler_variable(&mut self, node: Node<'_>) -> Option<HandlerVariable> {
+        let mut variables = children_of_kind(node, "handler_variable").into_iter();
+        let first = variables.next()?;
+        for second in variables {
+            let message = "a handler has one `var`, its state: \
+                           put the parts in a tuple or a struct";
+            let feedback = Feedback::error(Kind::Syntax, self.span(second), message);
+            let feedback = feedback.note(self.span(first), "the first is here");
+            self.report.add(feedback);
+        }
+        Some(HandlerVariable {
+            span: self.span(first),
+            name: self.name_field(first, "name"),
+            type_: self.field_expr(first, "type"),
+            value: self.field_expr(first, "value"),
+        })
     }
 
     fn lambda(&mut self, node: Node<'_>) -> ExprKind {
@@ -1409,13 +1440,17 @@ mod tests {
     }
 
     #[test]
-    fn continue_is_a_name_and_a_handler_starts_from_its_state() {
-        let text = "def f() -> () = handle g() from 0 with
-            fun next() Continue(i64) -> () = continue(state(), 1)";
+    fn continue_is_a_name_and_a_handler_has_one_var() {
+        let text = "def f() -> () = handle g() with
+            var n: i64 = 0
+            fun peek() -> i64 = n
+            ctl next() -> () = continue(n, n + 1)";
         let (tree, feedback) = parsed(text);
         assert_eq!(feedback, "");
-        assert!(tree.contains("(from 0)"), "{tree}");
-        assert!(tree.contains("(call continue (call state) 1)"), "{tree}");
+        assert!(tree.contains("(var n i64 0)"), "{tree}");
+        assert!(tree.contains("(fun peek"), "{tree}");
+        assert!(tree.contains("(ctl next"), "{tree}");
+        assert!(tree.contains("(call continue n (+ n 1))"), "{tree}");
     }
 
     #[test]

@@ -253,15 +253,41 @@ pub struct TypeMember {
 
 /// `fun name(x: A) E -> B = body`: a function written inside something.
 /// In an `impl` it defines a trait's function, in a `handle` an
-/// operation's clause, and before `in` a local function. In a clause the
-/// row may hold a mark, `Return` or `Continue(T)`; that is the checker's
-/// to read.
+/// operation's clause, and before `in` a local function.
 #[derive(Clone, Debug)]
 pub struct Function {
     pub span: Span,
     pub name: Name,
     pub header: Header,
     pub body: Expr,
+}
+
+/// A clause of a `handle`, written as a function is.
+#[derive(Clone, Debug)]
+pub struct Clause {
+    pub kind: ClauseKind,
+    pub function: Function,
+}
+
+/// Where a clause's value goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClauseKind {
+    /// `fun`: the clause answers, and its value goes back to where the
+    /// operation was called.
+    Answer,
+    /// `ctl`: the clause takes control. Its value is the `handle`'s, and
+    /// it is handed `continue`.
+    Control,
+}
+
+/// `var count: i64 = 0`: the handler's state and where it starts. A
+/// handler has at most one.
+#[derive(Clone, Debug)]
+pub struct HandlerVariable {
+    pub span: Span,
+    pub name: Name,
+    pub type_: Expr,
+    pub value: Expr,
 }
 
 /// `extern name(x: A) IO -> B = symbol`: a function the runtime has.
@@ -353,12 +379,11 @@ pub enum ExprKind {
         value: Box<Expr>,
         arms: Vec<MatchArm>,
     },
-    /// `handle body from state with fun ...`: `state` is what the
-    /// handler's state starts from, if it has one.
+    /// `handle body with var ... fun ... ctl ...`
     Handle {
         body: Box<Expr>,
-        state: Option<Box<Expr>>,
-        clauses: Vec<Function>,
+        variable: Option<Box<HandlerVariable>>,
+        clauses: Vec<Clause>,
     },
     /// `|x, y: T| body`, and `|| body` with no parameters.
     Lambda {

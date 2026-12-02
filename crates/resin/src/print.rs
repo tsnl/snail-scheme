@@ -225,9 +225,21 @@ fn impl_sexp(declaration: &ImplDeclaration) -> Sexp {
 }
 
 fn function_sexp(function: &Function) -> Sexp {
+    named_function_sexp("fun", function)
+}
+
+fn clause_sexp(clause: &Clause) -> Sexp {
+    let keyword = match clause.kind {
+        ClauseKind::Answer => "fun",
+        ClauseKind::Control => "ctl",
+    };
+    named_function_sexp(keyword, &clause.function)
+}
+
+fn named_function_sexp(keyword: &str, function: &Function) -> Sexp {
     let header = header_sexp(&function.header);
     let parts = [name(function.name)].into_iter().chain(header);
-    list("fun", parts.chain([expr_sexp(&function.body)]))
+    list(keyword, parts.chain([expr_sexp(&function.body)]))
 }
 
 fn function_declaration_sexp(function: &FunctionDeclaration) -> Sexp {
@@ -327,14 +339,17 @@ fn expr_sexp(expr: &Expr) -> Sexp {
         }
         ExprKind::Handle {
             body,
-            state,
+            variable,
             clauses,
         } => {
-            let state = state.iter().map(|state| list("from", [expr_sexp(state)]));
-            let clauses = clauses.iter().map(function_sexp);
+            let variable = variable.iter().map(|variable| {
+                let parts = [name(variable.name), expr_sexp(&variable.type_)];
+                list("var", parts.into_iter().chain([expr_sexp(&variable.value)]))
+            });
+            let clauses = clauses.iter().map(clause_sexp);
             list(
                 "handle",
-                [expr_sexp(body)].into_iter().chain(state).chain(clauses),
+                [expr_sexp(body)].into_iter().chain(variable).chain(clauses),
             )
         }
         ExprKind::Lambda { parameters, body } => {

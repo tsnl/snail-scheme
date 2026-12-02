@@ -1,6 +1,7 @@
 # Handlers: an exception, state, a writer that buffers, a generator and a
-# coroutine. A clause is a `fun` with its types written. One that takes
-# control says so where its row goes, and its value is the `handle`'s.
+# coroutine. A clause has its types written. A `fun` answers its operation
+# where it was called. A `ctl` takes control: its value is the `handle`'s,
+# and it is handed `continue`, the rest of the body.
 export { parsed, counted, buffered, collected, Step, start }
 import {
     resin.core.io { Output, write_all }
@@ -15,13 +16,14 @@ effect Exn =
     fun raise(message: String) -> Never
 
 # The body is `parse(text)`. If it comes to its end, `drop` makes the
-# result. If it raises, `Return` makes the clause's value the value of
-# the whole `handle`, and the frames between the raise and here are freed
-# with what they owned.
+# result. If it raises, the clause leaves: `drop(continue)` lets go of the
+# frames between the raise and here, with what they owned, and the
+# clause's value is the value of the whole `handle`.
 def parsed(text: Str) -> Result(i64, String) =
     handle parse(text) with
         fun drop(value: i64) -> Result(i64, String) = Result.Ok(value)
-        fun raise(message: String) Return -> Result(i64, String) =
+        ctl raise(message: String) -> Result(i64, String) =
+            drop(continue);
             Result.Err(message)
 
 # A Str is a reference and so is Copy: `text` is used twice, and only the
@@ -36,40 +38,42 @@ def parse(text: Str) Exn -> i64 =
 effect Counter =
     fun next() -> i64
 
-# The handler's state starts from 0. A clause marked `Continue(i64)` takes
-# it with `state()` and hands the next one to `continue`, with its answer.
-# `continue` is the clause's last act, so each `next` is answered in
-# place and nothing is captured. When the body ends, `drop` is handed its
-# value and the state. `Counter` is not in `counted`'s row: its state is
-# its own business. Whatever else the body performs passes through as `E`.
+# The handler's state is `count`, which starts from 0. In a `ctl` clause it
+# is the clause's own, and the next one is handed to `continue` after the
+# answer. `continue` is the clause's last act, so each `next` is answered
+# in place and nothing is captured. Calling it runs the rest of the body,
+# so the clause performs what the body does: `E`. `Counter` is not in
+# `counted`'s row: its state is its own business.
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() from 0 with
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
-        fun next() Continue(i64) -> (A, i64) =
-            let count = state() in continue(count, count + 1)
+    handle body() with
+        var count: i64 = 0
+        fun drop(value: A) -> (A, i64) = (value, count)
+        ctl next() E -> (A, i64) = continue(count, count + 1)
 
 # ---- A stream of writes, buffered ----
 
 effect Write =
     fun write(bytes: Span(u8)) -> ()
 
-# The buffer is the handler's state. `write` takes it, so nothing else can
-# see the old one, and `append` extends it where it lies while there is
-# room. A write is answered in place until the buffer is full, and only
-# then does anything reach the host, and the buffer that was written is
-# dropped. `drop` is handed the state when the body ends: it writes what
-# is left and lets the buffer go. A body that comes to its end abandons
-# nothing, so nothing is freed that the program did not drop.
+# The buffer is the handler's state. `write` is handed it, so nothing
+# else can see the old one, and `append` extends it where it lies while
+# there is room. A write is answered in place until the buffer is full,
+# and only then does anything reach the host, and the buffer that was
+# written is dropped. When the body ends the buffer is `drop`'s: it
+# writes what is left and lets the buffer go. `out` and `limit` are Copy,
+# so the clauses may use them; an owner from outside would have to be the
+# state.
 for (A: Type)
 def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
-    handle body() from empty() with
-        fun drop(value: A, held: Vec(u8)) IO -> A =
+    handle body() with
+        var held: Vec(u8) = empty()
+        fun drop(value: A) IO -> A =
             write_all(out, &held:whole());
             drop(held);
             value
-        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> A =
-            let all = append(state(), bytes) in
+        ctl write(bytes: Span(u8)) IO -> A =
+            let all = append(held, bytes) in
             if &all:length() < limit then continue((), all)
             else (
                 write_all(out, &all:whole());
@@ -82,23 +86,22 @@ def buffered(out: Output, limit: u64, body: FnOnce() Write + IO -> A) IO -> A =
 effect Yield(T: Type) =
     fun yield(item: T) -> ()
 
-# `Continue` gives the clause `continue`: the rest of the producer, as a
-# function that may be called once. Here it is called at once, and its
-# list, which the `handle` would have evaluated to, is consed onto.
+# `continue` is the rest of the producer, as a function that may be called
+# once. Here it is called at once, and its list, which the `handle` would
+# have evaluated to, is consed onto.
 for (T: Type)
 def collected(produce: FnOnce() Yield(T) -> ()) -> List(T) =
     handle produce() with
         fun drop(done: ()) -> List(T) = List.Empty
-        fun yield(item: T) Continue -> List(T) =
-            List.Cons(item, box(continue(())))
+        ctl yield(item: T) -> List(T) = List.Cons(item, box(continue(())))
 
 # ---- A coroutine ----
 
 # The same producer, pulled one item at a time: `continue` is not called
 # but handed back in a lambda, to be called when the next item is wanted.
 # An `FnOnce` is a type, so a `Step` can hold one. The `handle` goes with
-# it: it has a `Continue` clause, so it owns what it mentions, as a
-# lambda does.
+# it: its clause keeps `continue`, so the body owns what it mentions, as
+# a lambda does.
 enum Step(T: Type) =
 | Done
 | Next(T, FnOnce() -> Step(T))
@@ -107,5 +110,4 @@ for (T: Type)
 def start(produce: FnOnce() Yield(T) -> ()) -> Step(T) =
     handle produce() with
         fun drop(done: ()) -> Step(T) = Step.Done
-        fun yield(item: T) Continue -> Step(T) =
-            Step.Next(item, || continue(()))
+        ctl yield(item: T) -> Step(T) = Step.Next(item, || continue(()))

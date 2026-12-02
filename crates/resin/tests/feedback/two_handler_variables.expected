@@ -1,0 +1,6 @@
+tests/feedback/two_handler_variables.resin:5:9: syntax error: a handler has one `var`, its state: put the parts in a tuple or a struct
+5 |         var m: i32 = 1
+  |         ^^^^^^^^^^^^^^
+  tests/feedback/two_handler_variables.resin:4:9: note: the first is here
+  4 |         var n: i32 = 0
+    |         ^^^^^^^^^^^^^^

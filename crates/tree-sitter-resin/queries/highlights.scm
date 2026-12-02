@@ -14,6 +14,8 @@
 (definition name: (identifier) @constant
   type: (_))
 (function name: (identifier) @function)
+(control_clause name: (identifier) @function)
+(handler_variable name: (identifier) @variable)
 (function_declaration name: (identifier) @function)
 (signature name: (identifier) @type)
 (extern_declaration name: (identifier) @function)
@@ -56,7 +58,7 @@
 [
   "export" "import" "def" "struct" "enum" "effect" "trait" "impl" "fun"
   "extern" "for" "where" "let" "in" "if" "then" "else" "match" "with"
-  "handle" "from" "Fn" "FnOnce"
+  "handle" "var" "ctl" "Fn" "FnOnce"
 ] @keyword
 
 ["and" "or" "not"] @keyword.operator

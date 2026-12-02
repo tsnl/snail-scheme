@@ -743,13 +743,15 @@ A handle with state, and clauses that answer and take control
 ================================================================================
 
 def f() -> (A, i64) =
-    handle body() from 0 with
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
-        fun next() Continue(i64) -> (A, i64) =
-            let count = state() in continue(count, count + 1)
+    handle body() with
+        var count: i64 = 0
+        fun drop(value: A) -> (A, i64) = (value, count)
+        ctl next() E -> (A, i64) = continue(count, count + 1)
         fun ask() -> i64 = 5
-        fun raise(message: String) Return + IO -> (A, i64) = fail()
-        fun yield(item: T) Continue -> (A, i64) = continue(())
+        ctl raise(message: String) IO -> (A, i64) =
+            drop(continue);
+            fail()
+        ctl yield(item: T) -> (A, i64) = continue(())
 
 --------------------------------------------------------------------------------
 
@@ -763,13 +765,13 @@ def f() -> (A, i64) =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
-      state: (integer)
+      (handler_variable
+        name: (identifier)
+        type: (identifier)
+        value: (integer))
       (function
         name: (identifier)
         parameters: (parameters
-          (parameter
-            name: (identifier)
-            type: (identifier))
           (parameter
             name: (identifier)
             type: (identifier)))
@@ -779,51 +781,46 @@ def f() -> (A, i64) =
         body: (tuple_expression
           (identifier)
           (identifier)))
-      (function
+      (control_clause
         name: (identifier)
         parameters: (parameters)
-        row: (call_expression
-          function: (identifier)
-          argument: (identifier))
+        row: (identifier)
         result: (tuple_expression
           (identifier)
           (identifier))
-        body: (let_expression
-          pattern: (identifier)
-          value: (call_expression
-            function: (identifier))
-          body: (call_expression
-            function: (identifier)
-            argument: (identifier)
-            argument: (binary_expression
-              left: (identifier)
-              right: (integer)))))
+        body: (call_expression
+          function: (identifier)
+          argument: (identifier)
+          argument: (binary_expression
+            left: (identifier)
+            right: (integer))))
       (function
         name: (identifier)
         parameters: (parameters)
         result: (identifier)
         body: (integer))
-      (function
-        name: (identifier)
-        parameters: (parameters
-          (parameter
-            name: (identifier)
-            type: (identifier)))
-        row: (binary_expression
-          left: (identifier)
-          right: (identifier))
-        result: (tuple_expression
-          (identifier)
-          (identifier))
-        body: (call_expression
-          function: (identifier)))
-      (function
+      (control_clause
         name: (identifier)
         parameters: (parameters
           (parameter
             name: (identifier)
             type: (identifier)))
         row: (identifier)
+        result: (tuple_expression
+          (identifier)
+          (identifier))
+        body: (sequence_expression
+          first: (call_expression
+            function: (identifier)
+            argument: (identifier))
+          rest: (call_expression
+            function: (identifier))))
+      (control_clause
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (identifier)))
         result: (tuple_expression
           (identifier)
           (identifier))
@@ -840,7 +837,7 @@ def f() -> i64 =
         fun ask() -> i64 =
             handle b() with
                 fun tell() -> i64 = 1
-        fun next() -> i64 = 2
+        ctl next() -> i64 = 2
 
 --------------------------------------------------------------------------------
 
@@ -864,7 +861,7 @@ def f() -> i64 =
             parameters: (parameters)
             result: (identifier)
             body: (integer))
-          (function
+          (control_clause
             name: (identifier)
             parameters: (parameters)
             result: (identifier)
@@ -875,8 +872,9 @@ Continue is a name, called in each branch of an if
 ================================================================================
 
 def f() -> () =
-    handle body() from empty() with
-        fun write(bytes: Span(u8)) Continue(Vec(u8)) + IO -> () =
+    handle body() with
+        var held: Vec(u8) = empty()
+        ctl write(bytes: Span(u8)) IO -> () =
             if full then continue((), empty())
             else (flush(); continue((), all))
 
@@ -890,9 +888,14 @@ def f() -> () =
     body: (handle_expression
       body: (call_expression
         function: (identifier))
-      state: (call_expression
-        function: (identifier))
-      (function
+      (handler_variable
+        name: (identifier)
+        type: (call_expression
+          function: (identifier)
+          argument: (identifier))
+        value: (call_expression
+          function: (identifier)))
+      (control_clause
         name: (identifier)
         parameters: (parameters
           (parameter
@@ -900,13 +903,7 @@ def f() -> () =
             type: (call_expression
               function: (identifier)
               argument: (identifier))))
-        row: (binary_expression
-          left: (call_expression
-            function: (identifier)
-            argument: (call_expression
-              function: (identifier)
-              argument: (identifier)))
-          right: (identifier))
+        row: (identifier)
         result: (unit)
         body: (if_expression
           condition: (identifier)
@@ -923,3 +920,4 @@ def f() -> () =
                 function: (identifier)
                 argument: (unit)
                 argument: (identifier)))))))))
+

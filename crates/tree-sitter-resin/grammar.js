@@ -52,7 +52,7 @@ module.exports = grammar({
     global: _ => [
       'export', 'import', 'def', 'struct', 'enum', 'effect', 'trait', 'impl',
       'fun', 'extern', 'for', 'where', 'let', 'in', 'if', 'then', 'else',
-      'match', 'with', 'handle', 'from', 'Fn', 'FnOnce', 'and',
+      'match', 'with', 'handle', 'var', 'ctl', 'Fn', 'FnOnce', 'and',
       'or', 'not', 'true', 'false',
     ],
   },
@@ -296,14 +296,35 @@ module.exports = grammar({
       field('pattern', $._pattern), '->', field('body', $._body),
     ),
 
-    // The body, then what the handler's state starts from, if it has one,
-    // then one clause for each operation.
+    // The body, then the handler's state if it has one, then one clause for
+    // each operation: a `fun` that answers it, or a `ctl` that takes
+    // control. A handler has one `var`. More are read, for the compiler to
+    // refuse.
     handle_expression: $ => prec.right(seq(
-      'handle', field('body', $._expression),
-      optional(seq('from', field('state', $._expression))),
-      'with',
-      repeat1($.function),
+      'handle', field('body', $._expression), 'with',
+      repeat($.handler_variable),
+      repeat1(choice($.function, $.control_clause)),
     )),
+
+    // `var count: i64 = 0`
+    handler_variable: $ => seq(
+      'var',
+      field('name', $.identifier),
+      ':',
+      field('type', $._expression),
+      '=',
+      field('value', $._expression),
+    ),
+
+    // `ctl raise(message: String) -> H = body`: a clause whose value is the
+    // `handle`'s, where a `fun` clause's goes back to the operation's caller.
+    control_clause: $ => seq(
+      'ctl',
+      field('name', $.identifier),
+      $._signature,
+      '=',
+      field('body', $._body),
+    ),
 
     // `|x| x + 1`, and `|| e` when it takes nothing.
     lambda: $ => prec.right(seq(

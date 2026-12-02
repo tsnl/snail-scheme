@@ -224,7 +224,11 @@ error at the reference: "cannot tell what `T` is here".
 
 **Metavariables are first-order.** One is solved when it stands bare
 against a value, and only by a value whose variables were all in scope
-where it was made. `?F(A)` against `Box(A)` is not solved. `unit` left
+where it was made. Under a `Ref` it counts as bare: `Ref(?T)` against
+`Ref(X)` solves `?T` to `X`. A `Ref(X)` is never a reference to a box as
+such, so `clone(&b)` of a `Box(i64)` is an `i64`, and a `Box(i64)` is
+asked for by writing `T`. Two types that are both stuck wait until one
+is solved. `?F(A)` against `Box(A)` is not solved. `unit` left
 the scope check out and accepted any two stuck values as equal; both are
 closed here.
 
@@ -313,42 +317,44 @@ variable: a `for (E: Effect)` parameter, or a metavariable.
   behind a `Ref` can be wrapped.
 
 These are the rules the Scheme prototype checks (PR #1048), restated
-over values. `Return` and `Continue` are not labels: the checker takes
-them out of a clause's row before it evaluates the rest.
+over values.
 
 ## 8. Handlers
 
-`handle body from start with clauses`, checked with ambient row `R`:
+`handle body with var state: S = start` and its clauses, checked with
+ambient row `R`:
 
 1. The clauses other than `drop` name the operations of exactly one
    effect. Its parameters become metavariables: `Yield(?T)`.
-2. `start`, if it is there, is checked against `S`: the `T` that the
-   clauses write in `Continue(T)`, which has to be one type.
+2. `S` is evaluated, and `start` is checked against it.
 3. `body` is checked with ambient row `Yield(?T) + R`. Its type is `B`.
 4. The `handle`'s type `H` is what is expected of it, or the `drop`
-   clause's result, or `B` when there is none. That clause takes a `B`,
-   and after it an `S` when the handler has a state.
-5. A clause's row is evaluated after its mark is taken out. The mark is
-   nothing, `Return`, `Continue`, or `Continue(T)` with `T` convertible
-   to `S`. The rest must be included in `R`: a clause runs outside its
-   own `handle`.
-6. A clause with no mark has its operation's signature, compared by
-   `conv`, and its body is checked against the operation's result.
-7. A clause marked `Return` has result `H`.
-8. A clause marked `Continue` has result `H`, and three names in scope
-   that are not names anywhere else. For an operation that answers `A`:
-   `continue: FnOnce(answer: A) -> H`, or with state
-   `FnOnce(answer: A, state: S) -> H`; `state: Fn() -> S`; and
-   `state_ref: Fn() -> Ref(S)`.
+   clause's result, or `B` when there is none. That clause takes a `B`.
+5. A clause's row must be included in `R`: a clause runs outside its own
+   `handle`.
+6. A `fun` clause has its operation's signature, compared by `conv`, and
+   its body is checked against the operation's result. The state is in
+   scope as a place of type `S`: it is read, and not taken.
+7. A `ctl` clause has its operation's parameters and the result `H`.
+   Two names are in scope that are local to it. For an operation that
+   answers `A`: `continue: FnOnce(answer: A) R -> H`, or with a state
+   `FnOnce(answer: A, state: S) R -> H`; and the state's name, a local
+   of type `S` that the clause owns.
+8. In the `drop` clause the state's name is a local the clause owns,
+   too.
 
-`continue` is an owner like any `FnOnce`: called, handed on or dropped,
-once. So nothing here says that it runs once: the ownership pass does.
-That pass also checks that `state()` is called at most once on a path,
-and decides what a clause costs from where `continue` is called (README,
-section 4).
+`continue` is an owner like any `FnOnce`, and the state is an owner like
+any local: each is called, handed on or dropped, once on every path. So
+nothing here says that `continue` runs once, or that a state is handed
+back: the ownership pass does, by its ordinary rules. It also decides
+what a clause costs from where `continue` is called (README, section 4).
+
+A clause mentions what is around its `handle` only as a copy or under
+`&`, and mentions no owner the body takes. A `handle` whose clause keeps
+`continue` captures as a lambda does.
 
 A clause for an operation that answers `Never`, such as `raise`, cannot
-answer, so it is marked or it does not return.
+answer, so it is a `ctl` or it does not return.
 
 ## 9. Traits
 
@@ -396,20 +402,30 @@ impl Describe for List(T) = ...          # a function from T's instance
   are the instances the caller supplies. With an operand that is still
   stuck, the answer is stuck too, unless a `where` in scope says it.
 - **`Copy` and `Drop`** are built-in traits, and every type has exactly
-  one of them. `T :? Drop` is `not (T :? Copy)`, so the two can be asked
-  of a stuck type alike and one `where` settles both.
+  one of them. `Drop(E: Effect)` takes the row that letting go performs,
+  and a type is `Drop(E)` for one `E`: the union of its parts' rows, or
+  the row its `impl` names, which must include that union. `Drop` alone
+  is `Drop` of the empty row. A stuck `T` is `Copy` under a
+  `where T :? Copy`, `Drop(E)` under a `where T :? Drop(E)`, and `Drop`
+  of the empty row otherwise, so a type whose drop performs fits only a
+  parameter that says so.
 - **`Copy`** is decided by a type's shape: scalars, `Ref`s, and
   aggregates of them, unless the type has an `impl Drop`. For a stuck
   type it is known only from a `where T :? Copy`. Otherwise a `T` moves.
   A closure is never `Copy`, whatever it captured: `Fn(A) E -> B` does
   not say.
-- **`impl Drop for T`** is the one instance of `Drop` a program writes
-  (README, section 2). Its member is
-  `dispose(value: Ref(Self)) E -> ()`, with whatever row it needs.
-  `drop(x)` at such a `T` elaborates to `dispose(&x)` and then the
-  builtin that drops part by part, and carries the member's row; at any
-  other type it is the builtin alone. `dispose` is no name in scope: a
+- **`impl Drop(E) for T`** is the one instance of `Drop` a program
+  writes (README, section 2). Its member is
+  `dispose(value: Ref(Self)) E -> ()`. `drop(x)` at such a `T`
+  elaborates to `dispose(&x)` and then the builtin that drops part by
+  part; at any other type it is the builtin alone. Either way the call
+  has the row `E` of `T :? Drop(E)`. `dispose` is no name in scope: a
   program writes it in an `impl` and calls it nowhere.
+- **A value whose drop performs** is tracked by the ownership pass, which
+  knows each local's `E`: such a value is not alive across a call whose
+  row holds more than `IO`, is not captured by a lambda, and is not a
+  handler's state; and every drop the program did not write, at a `?` or
+  a `_`, needs `E` in the row of the function it is in.
 - **`[derive(Eq, Repr)]`** makes the `impl` from the declaration's
   fields, in core, before bodies are checked.
 
@@ -448,8 +464,10 @@ decides what the README's section 2 says in terms of names:
   where that can be seen without looking into a call;
 - whether a lambda or a local `fun` gives away a capture, which makes it
   an `FnOnce`;
-- that `state()` is called at most once on a path, and what a clause
-  does with `continue`.
+- what a clause does with `continue` and with its state, which are
+  owners like any other; that a clause takes nothing from around its
+  `handle`; and that a `Ref` in a local that is referred to is let go
+  when the local ends.
 
 It inserts no drop: the program wrote them, and this pass only checks.
 So a call written last is a tail call with nothing after it.
@@ -509,21 +527,21 @@ as the empty row since nothing flowed into it.
 ```
 for (A: Type, E: Effect)
 def counted(body: FnOnce() Counter + E -> A) E -> (A, i64) =
-    handle body() from 0 with
-        fun drop(value: A, count: i64) -> (A, i64) = (value, count)
-        fun next() Continue(i64) -> (A, i64) =
-            let count = state() in continue(count, count + 1)
+    handle body() with
+        var count: i64 = 0
+        fun drop(value: A) -> (A, i64) = (value, count)
+        ctl next() E -> (A, i64) = continue(count, count + 1)
 ```
 
 `next` names `Counter`. The body `body()` has row `Counter + E`, which
 is the ambient row inside the `handle`, `Counter + R` with `R = E`. `B`
-is `A`; `drop` takes an `A` and the state, an `i64`, and gives
-`(A, i64)`, which is `H` and the result expected. `next` is marked
-`Continue(i64)`, and `0` is checked against that `i64`. There `state()`
-is an `i64`, and `continue` is an
-`FnOnce(answer: i64, state: i64) -> (A, i64)`: the operation's result,
-the state, and `H`. Its call is the clause's last act, so the clause is
-a call.
+is `A`, and `0` is checked against the state's type, `i64`. `drop` takes
+an `A` and gives `(A, i64)`, which is `H` and the result expected;
+`count` there is the state. `next` is a `ctl`, so `count` is its own,
+and `continue` is an `FnOnce(answer: i64, state: i64) E -> (A, i64)`:
+the operation's result, the state, the row of the body besides
+`Counter`, and `H`. Calling it performs `E`, which is the clause's row.
+Its call is the clause's last act, so the clause is a call.
 
 **`to_hex`** (`examples/colors.resin`). In `impl ToHex for Color`,
 `to_hex(rgb)` with `rgb: Vec3(u8)` solves `Self = Vec3(u8)` and finds

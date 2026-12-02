@@ -34,6 +34,6 @@ def locals() -> i32 =
     in h()
 
 def handled() -> i32 =
-    handle ask() from 0 with
+    handle ask() with
         fun ask() -> i32 = 1
         fun ask() -> i32 = 0
