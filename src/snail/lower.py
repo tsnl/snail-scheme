@@ -36,6 +36,7 @@ __all__ = ["lower"]
 def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
     """Lower everything reachable from `main` of the entry struct, in the first module."""
     program = Program(declare(sources))
+    program.check_written_types()
     program.check_supertraits()
     module = program.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
@@ -121,6 +122,9 @@ class Declarations:
 
     modules: Mapping[str, t.Module]
     impls: tuple[t.ImplDecl, ...]
+    definitions: tuple[
+        tuple[t.Module, ast.Struct | ast.Enum | ast.Trait | ast.Impl], ...
+    ]
 
 
 def declare(sources: tuple[modules.Source, ...]) -> Declarations:
@@ -146,7 +150,12 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         for declaration in dict.fromkeys(scope.visible.values()):
             scope.impls.extend(bundles[declaration].impls)
         check_formals(s.file, scope)
-    return Declarations(declared, every)
+    definitions = tuple(
+        (declared[s.name], n)
+        for s in sources
+        for n in (*s.file.definitions, *derived(s.file))
+    )
+    return Declarations(declared, every, definitions)
 
 
 def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
@@ -441,6 +450,13 @@ def trait_named(
     ):
         raise TypeCheckError(node.loc, "not-a-trait", "expected a trait")
     return found
+
+
+def node_formals(
+    node: ast.Struct | ast.Enum | ast.Trait | ast.Impl,
+) -> tuple[ast.Formal, ...]:
+    """A declaration's own type parameters; a trait has none."""
+    return () if isinstance(node, ast.Trait) else node.formals
 
 
 def formals_of(
@@ -861,6 +877,88 @@ class Program:
                     f" but not {super_.name}, which it requires",
                 )
         return tuple((f.name, bound[f.name]) for f in formals)
+
+    def resolve(self, node: ast.Type, scope: Scope) -> t.Type:
+        """Resolve a written type, checking each struct's and enum's bounds."""
+        type_ = resolve(node, scope)
+        self.check_type_bounds(type_, node.loc)
+        return type_
+
+    def check_type_bounds(self, type_: t.Type, loc: Loc) -> None:
+        match type_:
+            case (
+                t.StructType(declaration=declaration, arguments=arguments)
+                | t.EnumType(declaration=declaration, arguments=arguments)
+            ):
+                self.check_bounds(
+                    declaration.node.formals, arguments, loc, declaration.module
+                )
+                for argument in arguments:
+                    self.check_type_bounds(argument, loc)
+            case t.ArrayType(element=element) | t.SpanType(element=element):
+                self.check_type_bounds(element, loc)
+            case t.RecordType(fields=fields):
+                for f in fields:
+                    self.check_type_bounds(f.type, loc)
+            case t.FnType(params=params, result=result):
+                for part in (*params, result):
+                    self.check_type_bounds(part, loc)
+            case t.PrimitiveType() | t.ParamType():
+                pass
+
+    def check_written_types(self) -> None:
+        """Check every type a declaration writes against its bounds, once.
+
+        Each type parameter is rigid here, as in a body, so a field, payload,
+        signature or impl header that would break a bound is an error whether
+        or not anything uses it.
+        """
+        for module, node in self.declarations.definitions:
+            scope = self.rigid(module.visible, module, node_formals(node))
+            match node:
+                case ast.Struct(field_list=fields):
+                    written = tuple(f.declaration.type for f in fields)
+                case ast.Enum(cases=cases):
+                    written = tuple(p for c in cases for p in c.payload)
+                case ast.Trait():
+                    trait = module.visible[node.name]
+                    assert isinstance(trait, t.TraitDecl)
+                    self_type = t.ParamType("Self", (trait,), UNIT)
+                    for d in node.body:
+                        self.check_signature(
+                            d, {**scope.types, "Self": self_type}, module
+                        )
+                    continue
+                case ast.Impl():
+                    header = self.resolve(node.type, scope)
+                    for d in node.def_list:
+                        self.check_signature(d, {**scope.types, "Self": header}, module)
+                    continue
+            for written_type in written:
+                self.resolve(written_type, scope)
+
+    def check_signature(
+        self,
+        node: ast.Def,
+        types: Mapping[str, t.Type | Declaration],
+        module: t.Module,
+    ) -> None:
+        scope = self.rigid(types, module, node.formals)
+        for p in node.params:
+            self.resolve(p.type, scope)
+        if node.return_type is not None:
+            self.resolve(node.return_type, scope)
+
+    def rigid(
+        self,
+        types: Mapping[str, t.Type | Declaration],
+        module: t.Module,
+        formals: tuple[ast.Formal, ...],
+    ) -> Scope:
+        """A scope where each type parameter is rigid; it stands for nothing yet."""
+        return Scope(
+            {**types, **{f.name: self.parameter(f, UNIT, module) for f in formals}}
+        )
 
     def check_supertraits(self) -> None:
         """A trait impl's type implements the trait's supertraits.
@@ -1296,31 +1394,7 @@ class Body:
 
     def type_of(self, node: ast.Type) -> t.Type:
         """Resolve a written type, checking each struct's bounds on its arguments."""
-        type_ = resolve(node, self.scope)
-        self.check_struct_bounds(type_, node.loc)
-        return type_
-
-    def check_struct_bounds(self, type_: t.Type, loc: Loc) -> None:
-        match type_:
-            case (
-                t.StructType(declaration=declaration, arguments=arguments)
-                | t.EnumType(declaration=declaration, arguments=arguments)
-            ):
-                self.program.check_bounds(
-                    declaration.node.formals, arguments, loc, declaration.module
-                )
-                for argument in arguments:
-                    self.check_struct_bounds(argument, loc)
-            case t.ArrayType(element=element) | t.SpanType(element=element):
-                self.check_struct_bounds(element, loc)
-            case t.RecordType(fields=fields):
-                for f in fields:
-                    self.check_struct_bounds(f.type, loc)
-            case t.FnType(params=params, result=result):
-                for part in (*params, result):
-                    self.check_struct_bounds(part, loc)
-            case t.PrimitiveType() | t.ParamType():
-                pass
+        return self.program.resolve(node, self.scope)
 
     def bind(self, name: str, value: Typed) -> Body:
         return replace(self, scope=self.scope.define_value(name, value))
@@ -1525,7 +1599,7 @@ class Body:
                 node.loc,
             )
             type_ = t.StructType(declaration, arguments)
-            self.check_struct_bounds(type_, node.loc)
+            self.program.check_type_bounds(type_, node.loc)
         types = {f.name: f.type for f in self.program.fields(type_)}
         values = tuple(
             self.coerce(synthesized[f.name], types[f.name], f.loc)
@@ -1575,7 +1649,7 @@ class Body:
             raise TypeCheckError(
                 node.loc, "not-an-enum", f"{t.describe(type_)} is not an enum"
             )
-        self.check_struct_bounds(type_, node.loc)
+        self.program.check_type_bounds(type_, node.loc)
         tag, payload = self.find_case(type_, node.case, node.loc)
         if len(node.arguments) != len(payload):
             raise TypeCheckError(

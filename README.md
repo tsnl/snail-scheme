@@ -53,16 +53,19 @@ it is written. An impl must be in the module that declares its type or its
 trait, so every module sees the same impls of a trait. The prelude,
 `src/snail/prelude.snail`, is imported whole by every module.
 
-A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a type
-methods of its own, and `impl Point: Shape =` implements a trait. A trait's
+A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a
+type methods of its own, and `impl Point: Shape =` implements a trait. A trait's
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
 bounds' methods alone. Every type parameter has a bound; `T: Any` asks for
-nothing, since every type implements `Any`. `trait Eq: PartialEq =` makes
-`PartialEq` a supertrait: implementing `Eq` requires it, and a bound of `Eq`
-gives its methods. Proving a bound that depends on itself is an error. A call looks for the method among every impl in scope,
-the type's own before traits'; two that both apply in one tier, a blanket
+nothing, since every type implements `Any`. A struct's or enum's bounds hold
+wherever its type is written: in fields, payloads, signatures and impl headers,
+checked once with rigid type parameters whether or not anything uses them, and
+in bodies. `trait Eq: PartialEq =` makes `PartialEq` a supertrait: implementing
+`Eq` requires it, and a bound of `Eq` gives its methods. Proving a bound that
+depends on itself is an error. A call looks for the method among every impl in
+scope, the type's own before traits'; two that both apply in one tier, a blanket
 `for<T: Shape> impl T: Describe` among them, are an error. There are no trait
 objects: every call is resolved when the caller is specialized.
 

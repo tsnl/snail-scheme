@@ -153,6 +153,27 @@ class BackendTests(unittest.TestCase):
                 "undefined-operator",
             ),
             ("struct Box<T> = value: T", "unbounded-type-parameter"),
+            # Bounds hold wherever a type is written, used or not.
+            (
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> = u: U struct Box<T: Any> = inner: Inner<T>",
+                "unsatisfied-bound",
+            ),
+            (
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> = u: U enum E<T: Any> = A(Inner<T>)",
+                "unsatisfied-bound",
+            ),
+            (
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> = u: U struct S = impl S = def f(x: Inner<Int32>) = ()",
+                "unsatisfied-bound",
+            ),
+            (
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> = u: U for<T: Any> impl Inner<T> = def f(self) = ()",
+                "unsatisfied-bound",
+            ),
+            (
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> = u: U trait K = def f(self) -> Inner<Bool>",
+                "unsatisfied-bound",
+            ),
             ("derive(Show) struct S =", "not-derivable"),
             (
                 "struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
