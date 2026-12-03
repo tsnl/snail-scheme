@@ -55,7 +55,8 @@ written, so a trait's methods are in scope wherever the trait is; a type's own
 impl is under the type. A call finds methods only among the impls in scope where
 it is written. An impl must be in the module that declares its type or its
 trait, so every module sees the same impls of a trait. The prelude,
-`src/snail/prelude.snail`, is imported whole by every module.
+`std.prelude`, is imported whole by every module; it is part of the standard
+library, below.
 
 A struct is its fields, written in braces like a record type, `struct Vec2 {
 x: Float32, y: Float32 }`; methods live in `impl` blocks. `impl Point =` gives a
@@ -214,9 +215,27 @@ box, and traps unless they are all within `s`. Indexing checks an array's
 length or a span's count. Both have `len()`; spans compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
-without copying. A string literal's escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
+without copying. `Text(bytes)` goes the other way, and copies nothing either: it
+is the text over a span of bytes, and it traps unless they are well-formed
+UTF-8. A string literal's escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
 `\"`, and `\u{1F40C}` for the Unicode scalar value in the braces; any other is an
 error. A literal's bytes are in the module's data and are never copied or freed.
+
+## The standard library
+
+The modules under `src/snail/std` are written in Snail and come with the
+compiler. `std/utf8.snail` is `std.utf8`, and a program imports it like any
+module, `import { std.utf8 { Utf8 } }`. `std` and every name under it are the
+library's: no file beside the entry is read for one. A program is compiled with
+the library's source, and carries only the methods it reaches.
+
+- `std.prelude` is what every module sees without importing it: `Any`,
+  `PartialEq`, `Eq` and `Display`, and their impls for the builtin types.
+- `std.utf8` has `Utf8.valid(bytes)`: whether bytes are well-formed UTF-8.
+  `Text(bytes)` is checked by calling it.
+- `std.digits` has `Digits.signed` and `Digits.unsigned`: an integer's decimal
+  digits, which is how an integer implements `Display`. A float's digits still
+  come from the runtime, through `Digits.float32` and `Digits.float64`.
 
 ## Compiler passes
 
@@ -243,7 +262,8 @@ Binaryen and Node on `PATH`; otherwise those integration tests are skipped.
 ## Runtime
 
 `src/snail/snail_runtime_common.mjs` instantiates a program and supplies its
-imports, reading and writing text straight in the program's memory;
+imports, reading and writing text straight in the program's memory. It supplies
+two things: writing text out, and a float's decimal digits.
 `snail_runtime_nodejs.mjs` and `snail_runtime_browser.mjs` load the
 module and write output for their platform. A bundle copies the common module and
 its target's, and starts the program from `main.mjs` (NodeJS) or an inline script

@@ -1,6 +1,9 @@
 #! What every module sees without importing it.
 
 export { Any, PartialEq, Eq, Display }
+import {
+    std.digits { Digits }
+}
 
 ## Every type implements Any, so `T: Any` asks nothing of T.
 trait Any
@@ -124,46 +127,34 @@ impl Bool: Display =
     def display(self) -> Text = if self then "true" else "false"
 
 impl Int8: Display =
-    def display(self) -> Text = Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.signed(Int64(self))
 
 impl Int16: Display =
-    def display(self) -> Text = Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.signed(Int64(self))
 
 impl Int32: Display =
-    def display(self) -> Text = Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.signed(Int64(self))
 
 impl Int64: Display =
-    def display(self) -> Text = Digits.int64(self)
+    def display(self) -> Text = Digits.signed(self)
 
 impl UInt8: Display =
-    def display(self) -> Text = Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.unsigned(UInt64(self))
 
 impl UInt16: Display =
-    def display(self) -> Text = Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.unsigned(UInt64(self))
 
 impl UInt32: Display =
-    def display(self) -> Text = Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.unsigned(UInt64(self))
 
 impl UInt64: Display =
-    def display(self) -> Text = Digits.uint64(self)
+    def display(self) -> Text = Digits.unsigned(self)
 
 impl USize: Display =
-    def display(self) -> Text = Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.unsigned(UInt64(self))
 
 impl Float32: Display =
     def display(self) -> Text = Digits.float32(self)
 
 impl Float64: Display =
     def display(self) -> Text = Digits.float64(self)
-
-## A number's decimal digits, from the runtime. These externs are pure: each
-## answers new text and touches nothing else. A float has the fewest digits
-## that read back as the same value at its own width: `0.1` as a Float32 is
-## `0.1`, not the Float64 it widens to.
-struct Digits
-
-impl Digits =
-    extern def int64(value: Int64) -> Text from "snail_runtime__format_int64"
-    extern def uint64(value: UInt64) -> Text from "snail_runtime__format_uint64"
-    extern def float32(value: Float32) -> Text from "snail_runtime__format_float32"
-    extern def float64(value: Float64) -> Text from "snail_runtime__format_float64"

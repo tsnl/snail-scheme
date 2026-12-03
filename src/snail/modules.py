@@ -1,8 +1,10 @@
 """Find a program's modules: each file is one, named by its path from the root.
 
 The entry file's directory is the root, so `import { geo.points { Point } }`
-reads `geo/points.snail` beside it. The prelude is a module too, which every
-module imports whole without saying so.
+reads `geo/points.snail` beside it. The standard library is the modules under
+`std`, which come with the compiler: `import { std.utf8 { Utf8 } }` reads one
+of them, whatever is beside the entry. `std.prelude` is the one every module
+imports whole without saying so.
 """
 
 from dataclasses import dataclass
@@ -13,7 +15,7 @@ from . import ast, source
 from .excepts import UserError
 from .parser import Parser
 
-__all__ = ["Source", "load", "prelude"]
+__all__ = ["Source", "in_library", "library", "load", "prelude"]
 
 
 #
@@ -42,19 +44,43 @@ def load(entry: Path, parser: Parser) -> tuple[Source, ...]:
         pending.extend(
             (i.module, root.joinpath(*i.module.split(".")).with_suffix(".snail"), i)
             for i in sources[name].file.imports
+            # The library's modules are part of every program already.
+            if not in_library(i.module)
         )
     return tuple(sources.values())
 
 
 @cache
+def library() -> tuple[Source, ...]:
+    """The standard library: every module under `std`, each named `std.` and
+    its path from there."""
+    parser = Parser()
+    return tuple(
+        Source(
+            ".".join((LIBRARY.name, *path.relative_to(LIBRARY).with_suffix("").parts)),
+            parse(path, parser, None),
+        )
+        for path in sorted(LIBRARY.rglob("*.snail"))
+    )
+
+
 def prelude() -> Source:
-    path = Path(__file__).with_name("prelude.snail")
-    return Source("prelude", parse(path, Parser(), None))
+    """The library module that every module imports whole."""
+    return next(s for s in library() if s.name == "std.prelude")
+
+
+def in_library(name: str) -> bool:
+    """Whether a module's name is one of the library's to give: `std` and
+    every name under it."""
+    return name.split(".")[0] == LIBRARY.name
 
 
 #
 # Reading a module
 #
+
+
+LIBRARY = Path(__file__).with_name("std")
 
 
 def parse(path: Path, parser: Parser, cause: ast.Import | None) -> ast.File:

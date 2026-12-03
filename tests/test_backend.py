@@ -842,15 +842,34 @@ class BackendTests(unittest.TestCase):
                 """,
         }
         self.assertEqual(execute(load_program(hints)), "7")
-        # No module takes the prelude's name.
+        # `std` and the names under it are the library's. A file beside the
+        # entry is never read for one, and no module of the program has one;
+        # any other name is free, the last part of a library module's too.
+        thing = """\
+            export { Thing }
+            struct Thing
+            impl Thing =
+                def seven() -> Int32 = 7
+            """
+        main = """\
+            import { %s { Thing } }
+            struct Main
+            impl Main =
+                def main() -> Int32 = Thing.seven()
+            """
+        self.assertEqual(
+            execute(
+                load_program({"main.snail": main % "prelude", "prelude.snail": thing})
+            ),
+            "7",
+        )
         with self.assertRaises(UserError) as raised:
-            load_program(
-                {
-                    "main.snail": "import { prelude { Thing } } struct Main",
-                    "prelude.snail": "export { Thing } struct Thing",
-                }
-            )
-        self.assertEqual(raised.exception.id, "duplicate-name")
+            load_program({"main.snail": main % "std.mine", "std/mine.snail": thing})
+        self.assertEqual(raised.exception.id, "missing-module")
+        for name in ("std", "std.mine", "std.prelude"):
+            with self.subTest(name=name), self.assertRaises(UserError) as raised:
+                lower.lower((modules.Source(name, parse("struct Main")),), "Main")
+            self.assertEqual(raised.exception.id, "duplicate-name")
         # Nor does a declaration or a type parameter take a name a type has.
         for text in (
             "struct Int32 { flag: Bool }",
@@ -936,6 +955,164 @@ class BackendTests(unittest.TestCase):
                 "struct S struct Main impl Main = def main() = let x = S {} << 1 in ()"
             )
         self.assertEqual(raised.exception.id, "undefined-operator")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_integers_are_formatted_in_snail(self) -> None:
+        values = {
+            "Int8": (-128, -1, 0, 127),
+            "Int16": (-32768, 32767),
+            "Int32": (-2147483648, -10, 9, 10, 99, 100, 2147483647),
+            "Int64": (-9223372036854775808, -1, 0, 9223372036854775807),
+            "UInt8": (0, 255),
+            "UInt16": (65535,),
+            "UInt32": (4294967295,),
+            "UInt64": (
+                0,
+                999999999,
+                1000000000,
+                9999999999999999999,
+                10000000000000000000,
+                18446744073709551615,
+            ),
+            "USize": (0, 4294967295),
+        }
+        cases = tuple((kind, v) for kind, each in values.items() for v in each)
+        body = "\n".join(
+            f"let v{i}: {kind} = {value} in show(v{i});"
+            for i, (kind, value) in enumerate(cases)
+        )
+        expected = "".join(f"{value}\n" for _, value in cases)
+        program = main_program(body + "\n()")
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # The digits are worked out by the library, in Snail: the module asks
+        # its host for no number's text, a float's too when it prints none.
+        wat = wasm.emit(compile_text(program))
+        self.assertIn('"snail_runtime__print_utf8"', wat)
+        self.assertNotIn("snail_runtime__format", wat)
+        # A program can name the library's modules, and its own types can
+        # have the names of what is in them.
+        direct = textwrap.dedent("""\
+            import {
+                std.digits { Digits }
+            }
+            struct Utf8
+            struct Main
+            impl Main =
+                def main() -> Int32 = Int32(Digits.signed(-1234).utf8().len())
+            """)
+        self.assertEqual(execute(compile_text(direct)), "5")
+        shadowed = "struct Digits struct Utf8"
+        self.assertEqual(run(main_program("show(-12)", shadowed)), "-12\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_text_of_bytes_is_checked_utf8(self) -> None:
+        sequences = (
+            # One scalar value each, at the ends of every length's range.
+            (0,),
+            (127,),
+            (194, 128),
+            (223, 191),
+            (224, 160, 128),
+            (237, 159, 191),
+            (238, 128, 128),
+            (239, 191, 191),
+            (240, 144, 128, 128),
+            (244, 143, 191, 191),
+            (104, 195, 169, 226, 130, 172, 240, 159, 144, 140, 33),
+            # A continuation byte with no lead, and a lead with too few.
+            (128,),
+            (191,),
+            (195,),
+            (226, 130),
+            (240, 159, 144),
+            (104, 105, 244),
+            # More bytes than the value needs.
+            (192, 128),
+            (193, 191),
+            (224, 159, 191),
+            (240, 143, 191, 191),
+            # A surrogate, a value past the last, and bytes that are no lead.
+            (237, 160, 128),
+            (237, 191, 191),
+            (244, 144, 128, 128),
+            (245, 128, 128, 128),
+            (248, 136, 128, 128, 128),
+            (255,),
+            # A lead followed by something that does not continue it.
+            (195, 40),
+            (195, 195, 169),
+            (226, 40, 172),
+            (226, 130, 40),
+            (226, 130, 192),
+            (240, 40, 144, 140),
+            (240, 159, 40, 140),
+            (240, 159, 144, 40),
+            (240, 159, 144, 255),
+        )
+
+        def utf8(sequence: tuple[int, ...]) -> bool:
+            try:
+                bytes(sequence).decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+            return True
+
+        body = "\n".join(
+            f"let b{i}: [{len(s)}]UInt8 = [{', '.join(map(str, s))}] in"
+            f" show(Utf8.valid(b{i}.span()));"
+            for i, s in enumerate(sequences)
+        )
+        program = "import { std.utf8 { Utf8 } }\n" + main_program(
+            body + "\nshow(Utf8.valid(b0.span().subspan(1, 0)))"
+        )
+        expected = "".join(f"{str(utf8(s)).lower()}\n" for s in (*sequences, ()))
+        self.assertIn("false", expected)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # Every pair of bytes: two of the 128 ASCII ones, or one of the 1,920
+        # values that take two.
+        pairs = textwrap.dedent("""\
+            import { std.utf8 { Utf8 } }
+            struct Main
+            impl Main =
+                def main() -> Int32 = Main.count(0, 0)
+                def count(pair: Int32, valid: Int32) -> Int32 =
+                    if pair == 65536 then valid else
+                    let bytes = [UInt8(pair >> 8), UInt8(pair & 255)] in
+                    Main.count(pair + 1, valid + (if Utf8.valid(bytes.span()) then 1 else 0))
+            """)
+        self.assertEqual(execute(compile_text(pairs)), str(128 * 128 + 1920))
+        # `Text(bytes)` is the text over those bytes, which it shares, and a
+        # trap when they are not UTF-8. `text.utf8()` is its inverse.
+        cases = {
+            "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in"
+            " show(Text(b.span().subspan(0, 3)))": "hé\n",
+            'show(Text("snail 🐌".utf8()))': "snail 🐌\n",
+            'show(Text("héllo".utf8().subspan(1, 2)))': "é\n",
+            'show(Text("héllo".utf8().subspan(3, 0)).utf8().len())': "0\n",
+            'let t = Text("héllo".utf8()) in show(t == "héllo")': "true\n",
+        }
+        for (body, expected), arch in itertools.product(cases.items(), ARCHES):
+            with self.subTest(body=body, arch=arch):
+                self.assertEqual(run(main_program(body), arch), expected)
+        traps = (
+            "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in show(Text(b.span()))",
+            'show(Text("héllo".utf8().subspan(0, 2)))',
+            'show(Text("héllo".utf8().subspan(2, 3)))',
+        )
+        for body, arch in itertools.product(traps, ARCHES):
+            with (
+                self.subTest(body=body, arch=arch),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                run(main_program(body), arch)
+        for body in ("show(Text(5))", "show(Text([104, 105].span()))"):
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body))
+            self.assertEqual(raised.exception.id, "invalid-conversion")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_bindings_stay_apart(self) -> None:

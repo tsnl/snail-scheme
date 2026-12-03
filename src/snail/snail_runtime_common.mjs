@@ -18,12 +18,6 @@ export async function instantiate(bytes, write) {
             snail_runtime__print_utf8(text) {
                 write(readText(instance.exports, text));
             },
-            snail_runtime__format_int64(value, out) {
-                writeText(instance.exports, out, String(value));
-            },
-            snail_runtime__format_uint64(value, out) {
-                writeText(instance.exports, out, String(BigInt.asUintN(64, value)));
-            },
             snail_runtime__format_float32(value, out) {
                 writeText(instance.exports, out, formatFloat32(value));
             },

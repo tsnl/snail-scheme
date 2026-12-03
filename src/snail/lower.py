@@ -112,16 +112,16 @@ class Declarations:
 
 def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     """Name what each module declares, exports and imports, and check its impls."""
-    prelude = modules.prelude()
+    library = modules.library()
     for s in sources:
-        if s.name == prelude.name:
+        if modules.in_library(s.name):
             raise UserError(
                 s.file.loc,
                 "duplicate-name",
-                f"a module cannot be named {s.name}: that names what every"
-                " module imports without saying so",
+                f"a module cannot be named {s.name}: `std` and the names under"
+                " it are the standard library's",
             )
-    sources = (prelude, *sources)
+    sources = (*library, *sources)
     declared = {s.name: t.Module(s.name) for s in sources}
     own = {s.name: declare_names(s.file, declared[s.name]) for s in sources}
     exported = {s.name: exports(s.file, own[s.name]) for s in sources}
@@ -221,7 +221,7 @@ def visible(
                 raise TypeCheckError(
                     seen[name].node.loc,
                     "duplicate-name",
-                    f"{name} is already named by the {module}",
+                    f"{name} is already named by the prelude",
                 )
             if name in seen:
                 raise TypeCheckError(loc, "duplicate-name", f"{name} is already named")
@@ -614,6 +614,19 @@ class Program:
 
     def request(self, specialization: Specialization) -> None:
         self.pending.append(specialization)
+
+    def library_function(self, module: str, struct: str, name: str, loc: Loc) -> str:
+        """The function for a method of a struct in the standard library, for
+        a call the compiler writes itself: it is found by where the library
+        declares it, whatever the module at hand imports or names."""
+        home = self.declarations.modules[module]
+        declared = home.visible[struct]
+        assert isinstance(declared, t.StructDecl)
+        method = self.lookup(t.StructType(declared), name, loc, home)
+        assert isinstance(method, Method)
+        specialization = Specialization.at(method, ())
+        self.request(specialization)
+        return specialization.name
 
     def drain(self) -> None:
         while self.pending:
@@ -2578,6 +2591,8 @@ class Body:
     def conversion(self, node: ast.ConversionExpr) -> Typed:
         value = self.lower(node.value)
         target = t.PrimitiveType(node.type.name)
+        if target == TEXT and value.type == builtins.BYTES:
+            return self.text_of(value, node.loc)
         template = (
             builtins.conversion(
                 value.type.name, target.name, self.program.pointer.valtype
@@ -2594,6 +2609,19 @@ class Body:
         return Typed(
             lir.Builtin(template, (value.ir,), self.program.ir_type(target)), target
         )
+
+    def text_of(self, value: Typed, loc: Loc) -> Typed:
+        """`Text(bytes)`: the text whose UTF-8 is a span of bytes, which it
+        shares. It traps unless the bytes are UTF-8, as the library's
+        `Utf8.valid` says; a text and the span of its bytes are laid out
+        alike, so nothing is copied."""
+        pointer = self.program.pointer
+        site = binding_site("text", loc)
+        held = lir.Local(site, pointer)
+        valid = self.program.library_function("std.utf8", "Utf8", "valid", loc)
+        checked = self.invoke(valid, False, (Typed(held, value.type),), BOOL, site)
+        made = lir.If(checked, held, lir.Unreachable(pointer))
+        return Typed(lir.Let(held.name, value.ir, made), TEXT)
 
     def fmt(self, node: ast.FmtExpr) -> Typed:
         """`fmt("a{}b", x)`: the format with each value's text in place of its

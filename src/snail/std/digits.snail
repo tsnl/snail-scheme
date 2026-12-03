@@ -1,0 +1,56 @@
+#! Numbers as decimal digits.
+
+export { Digits }
+
+struct Digits
+
+impl Digits =
+    ## An integer in decimal, with `-` before a negative one.
+    def signed(value: Int64) -> Text =
+        if value < 0 then
+            # The least Int64 has no positive: `0 - value` wraps back to it,
+            # and as a UInt64 those same bits are its size.
+            fmt("-{}", Digits.unsigned(UInt64(0 - value)))
+        else
+            Digits.unsigned(UInt64(value))
+
+    ## An integer in decimal: its digits, the most significant first, with no
+    ## zero before them. All twenty a UInt64 can have are worked out, and the
+    ## text is the ones that count.
+    def unsigned(value: UInt64) -> Text =
+        let count = Digits.count(value) in
+        let digits =
+            [ Digits.digit(value, 10000000000000000000)
+            , Digits.digit(value, 1000000000000000000)
+            , Digits.digit(value, 100000000000000000)
+            , Digits.digit(value, 10000000000000000)
+            , Digits.digit(value, 1000000000000000)
+            , Digits.digit(value, 100000000000000)
+            , Digits.digit(value, 10000000000000)
+            , Digits.digit(value, 1000000000000)
+            , Digits.digit(value, 100000000000)
+            , Digits.digit(value, 10000000000)
+            , Digits.digit(value, 1000000000)
+            , Digits.digit(value, 100000000)
+            , Digits.digit(value, 10000000)
+            , Digits.digit(value, 1000000)
+            , Digits.digit(value, 100000)
+            , Digits.digit(value, 10000)
+            , Digits.digit(value, 1000)
+            , Digits.digit(value, 100)
+            , Digits.digit(value, 10)
+            , Digits.digit(value, 1) ] in
+        Text(digits.span().subspan(20 - count, count))
+
+    ## How many digits an integer has; 0 has one.
+    def count(value: UInt64) -> USize =
+        if value < 10 then 1 else 1 + Digits.count(value / 10)
+
+    ## The digit of an integer at a power of ten, as its ASCII byte.
+    def digit(value: UInt64, power: UInt64) -> UInt8 = UInt8(value / power % 10) + 48
+
+    ## A float in decimal, from the runtime: the fewest digits that read back
+    ## as the same value at its own width, so `0.1` as a Float32 is `0.1` and
+    ## not the Float64 it widens to.
+    extern def float32(value: Float32) -> Text from "snail_runtime__format_float32"
+    extern def float64(value: Float64) -> Text from "snail_runtime__format_float64"
