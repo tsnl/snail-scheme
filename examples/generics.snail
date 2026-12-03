@@ -23,7 +23,7 @@ impl GenericDemo =
         let nested: Box<Box<Int32>> = Box { value = box } in
         let number = Identity.apply<Int32>(nested.get().get()) in
         let text = Identity.apply("hello\n") in
-        if number == 42 then Print.print_utf8(box.keep<Text>(text).utf8()) else ()
+        if number == 42 then Print.print_utf8(box.keep::<Text>(text).utf8()) else ()
 
 struct Print =
 

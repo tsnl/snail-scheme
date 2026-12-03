@@ -355,6 +355,49 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(ParseError):
             parse_text("impl A = def f() = match x with | 1 -> 2 | 3")
 
+    def test_precedence_is_the_shape_of_the_grammar(self) -> None:
+        # Tighter levels nest inside looser ones; each level is left-associative.
+        node = expression("a || b && c == d + e * -f; g", ast.SequenceExpr)
+        or_ = expect(node.left, ast.BinaryExpr)
+        self.assertEqual(or_.operator, "||")
+        and_ = expect(or_.right, ast.BinaryExpr)
+        self.assertEqual(and_.operator, "&&")
+        eq = expect(and_.right, ast.BinaryExpr)
+        add = expect(eq.right, ast.BinaryExpr)
+        self.assertEqual(expect(add.right, ast.BinaryExpr).operator, "*")
+        left = expect(expression("a - b - c", ast.BinaryExpr).left, ast.BinaryExpr)
+        self.assertEqual(left.operator, "-")
+        # An open form ends what contains it: nothing follows it there.
+        node = expression("a + if c then x else y; z", ast.BinaryExpr)
+        if_ = expect(node.right, ast.IfExpr)
+        self.assertIsInstance(if_.alternative, ast.SequenceExpr)
+        with self.assertRaises(ParseError):
+            expression("(if c then x else y) + if c then x else y + (1", ast.BinaryExpr)
+
+    def test_nested_matches_and_type_arguments(self) -> None:
+        # A match in the last arm takes the arms after it; in any other arm it
+        # is written in parentheses.
+        node = expression(
+            "match a with | 1 -> 2 | _ -> match b with | 3 -> 4 | _ -> 5", ast.MatchExpr
+        )
+        self.assertEqual(len(node.arms), 2)
+        self.assertEqual(len(expect(node.arms[1].body, ast.MatchExpr).arms), 2)
+        expression(
+            "match a with | 1 -> (match b with | _ -> 4) | _ -> 5", ast.MatchExpr
+        )
+        node = expression(
+            "match a with | 1 -> match b with | _ -> 4 | 2 -> 5", ast.MatchExpr
+        )
+        self.assertEqual(len(node.arms), 1)
+        self.assertEqual(len(expect(node.arms[0].body, ast.MatchExpr).arms), 2)
+        # `x.f < y` compares; explicit type arguments follow `::`.
+        self.assertEqual(expression("x.f < y", ast.BinaryExpr).operator, "<")
+        call = expression("x.f::<Int32>(y)", ast.MethodCallExpr)
+        self.assertEqual(len(call.type_arguments), 1)
+        # `derive` is reserved, so it ends an expression and begins a definition.
+        _, struct = parse_text("impl A = def f() = x derive(Eq) struct S =").definitions
+        self.assertEqual([d.name for d in expect(struct, ast.Struct).derives], ["Eq"])
+
     def test_receivers_are_closed_forms(self) -> None:
         node = expression("if c then a else b.f()", ast.IfExpr)
         self.assertIsInstance(node.alternative, ast.MethodCallExpr)
@@ -369,7 +412,7 @@ class ParserTests(unittest.TestCase):
                 def f() = x
             ## Not f's: a blank line or code would end the run.
             ## Equal by value.
-            [derive(Eq)]
+            derive(Eq)
             struct S =
                 ## The count.
                 n: Int32

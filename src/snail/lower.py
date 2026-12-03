@@ -225,7 +225,7 @@ def visible(
 
 
 def derived(file: ast.File) -> tuple[ast.Impl, ...]:
-    """The impls `[derive(...)]` asks for, written out as source would write them."""
+    """The impls `derive(...)` asks for, written out as source would write them."""
     return tuple(
         derive(node, trait)
         for node in file.definitions

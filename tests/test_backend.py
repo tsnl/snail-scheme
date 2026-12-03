@@ -145,7 +145,7 @@ class BackendTests(unittest.TestCase):
             ),
             ("struct S = impl S: Int32 =", "not-a-trait"),
             ("struct Box<T> = value: T", "unbounded-type-parameter"),
-            ("[derive(Show)] struct S =", "not-derivable"),
+            ("derive(Show) struct S =", "not-derivable"),
             (
                 "struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
                 "undefined-operator",
@@ -160,7 +160,7 @@ class BackendTests(unittest.TestCase):
                 "undefined-operator",
             ),
             (
-                "[derive(Eq)] struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
+                "derive(Eq) struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
                 "unsatisfied-bound",
             ),
             ("trait E: Missing =", "missing-symbol"),
@@ -426,21 +426,21 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_equality_and_derive(self) -> None:
         program = textwrap.dedent("""\
-            [derive(PartialEq, Eq)]
+            derive(PartialEq, Eq)
             struct Point =
                 x: Int32
                 y: Int32
 
-            [derive(PartialEq)]
+            derive(PartialEq)
             enum Shape =
             | Circle(Point, Float64)
             | Square(Point, Int32)
             | Empty
 
-            [derive(PartialEq, Eq)]
+            derive(PartialEq, Eq)
             enum List<T: Any> = Nil | Cons(T, List<T>)
 
-            [derive(PartialEq, Eq)]
+            derive(PartialEq, Eq)
             struct Pair<A: Any, B: Any> =
                 left: A
                 right: B

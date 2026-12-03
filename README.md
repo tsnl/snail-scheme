@@ -68,17 +68,22 @@ objects: every call is resolved when the caller is specialized.
 An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil
 | Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`,
 in expressions and in `match` arms, which test literals, cases and struct fields
-and bind names. A match must cover every value. Bitwise `|` binds loosest of the
-binary operators, and a match arm's body has no bare bar, even at the end of an
-`if`, `let` or closure, so a bar after it starts the next arm: write `| A -> (x
-| y)`. The grammar is LR(1), declaring no conflicts; a form that runs right
-(`let`, `if`, `match`, a closure) is the receiver of `.f()` or `[i]` only in
-parentheses.
+and bind names. A match must cover every value.
+
+The grammar is LR(1): it declares no conflicts and uses no precedence
+annotations, since precedence is its shape. `let`, `if`, closures and `match`
+run as far right as they can, so they end what contains them: only a last
+operand may be one, and they are receivers of `.f()` or `[i]` only in
+parentheses. Bitwise `|` binds loosest, and a match arm's body has no bare bar,
+so a bar after it starts the next arm: write `| A -> (x | y)`. A match in an arm
+other than the last is written in parentheses, since it would take the arms
+after it. Explicit type arguments of a method follow `::`, as in
+`x.f::<Int32>(y)`, since `x.f < y` compares; a static call keeps `T.f<U>()`.
 
 `a == b` compares by value: it calls `a.eq(b)` from the prelude's `PartialEq`,
 and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
 whose supertrait is `PartialEq`, adds the promise that every value equals itself;
-floats are `PartialEq` only. `[derive(PartialEq, Eq)]` before a struct or enum
+floats are `PartialEq` only. `derive(PartialEq, Eq)` before a struct or enum
 writes these impls: field by field, or case then payload, with each type
 parameter bounded by the trait too. `Text`, spans and arrays compare their
 elements. Nothing compares by identity.
