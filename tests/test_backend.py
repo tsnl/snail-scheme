@@ -667,6 +667,9 @@ class BackendTests(unittest.TestCase):
             "import { nowhere { Thing } } struct Main =": "missing-module",
             "import { geo.points { Point } } struct Point =": "duplicate-name",
             "import { geo.points { Point } } struct Main = impl Point = def f() = ()": "orphan-impl",
+            # A trait's methods are in scope only where the trait is.
+            "import { geo.points { Point } } struct Main = "
+            "impl Main = def main() = let s = Point { x = 1, y = 2 }.area() in ()": "missing-method",
         }
         for main, id_ in failures.items():
             with self.subTest(main=main), self.assertRaises(UserError) as raised:

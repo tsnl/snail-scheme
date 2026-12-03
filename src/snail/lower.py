@@ -139,16 +139,14 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         )
         for s in sources
     }
-    bundles = {s.name: bundle(own[s.name], impls[s.name]) for s in sources}
+    every = tuple(i for group in impls.values() for i in group)
+    bundles = bundle(every, own)
     for s in sources:
         scope = declared[s.name]
-        scope.impls.extend(impls[s.name])
-        for module, names in imported(s):
-            for name in names:
-                found = bundles[module].get(name)
-                scope.impls.extend(found.impls if found else ())
+        for declaration in dict.fromkeys(scope.visible.values()):
+            scope.impls.extend(bundles[declaration].impls)
         check_formals(s.file, scope)
-    return Declarations(declared, tuple(i for group in impls.values() for i in group))
+    return Declarations(declared, every)
 
 
 def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
@@ -406,23 +404,22 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
 
 
 def bundle(
-    own: Mapping[str, Declaration],
     impls: tuple[t.ImplDecl, ...],
-) -> Mapping[str, t.Bundle]:
-    """Group each impl with the type it is for, or else with its trait."""
-    owners: dict[str, list[t.ImplDecl]] = {name: [] for name in own}
-    for impl in impls:
-        head = impl.node.type
-        if isinstance(head, ast.IdType) and isinstance(
-            own.get(head.name), t.StructDecl | t.EnumDecl
-        ):
-            owners[head.name].append(impl)
-        else:
-            assert impl.trait is not None
-            owners[impl.trait.name].append(impl)
-    return {
-        name: t.Bundle(name, own[name], tuple(group)) for name, group in owners.items()
+    own: Mapping[str, Mapping[str, Declaration]],
+) -> Mapping[Declaration, t.Bundle]:
+    """Group each impl under its trait, wherever it is written; a type's own
+    impl, the anonymous trait of the type, goes with the type."""
+    groups: dict[Declaration, list[t.ImplDecl]] = {
+        d: [] for declarations in own.values() for d in declarations.values()
     }
+    for impl in impls:
+        if impl.trait is not None:
+            groups[impl.trait].append(impl)
+        else:
+            assert isinstance(impl.node.type, ast.IdType)
+            head = impl.module.visible[impl.node.type.name]
+            groups[head].append(impl)
+    return {d: t.Bundle(d.name, d, tuple(group)) for d, group in groups.items()}
 
 
 def check_members(defs: tuple[ast.Def, ...]) -> None:

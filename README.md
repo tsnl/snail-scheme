@@ -46,11 +46,12 @@ import {
 ```
 
 Exporting a struct, enum or trait exports its bundle: the declaration and the
-impls written beside it. Importing a name brings that bundle's impls into scope,
-and a call finds methods only among the impls in scope where it is written. An
-impl must be in the module that declares its type or its trait, so every module
-that can name both sees the same impls. The prelude, `src/snail/prelude.snail`,
-is imported whole by every module.
+impls under it. Every impl of a trait is under the trait, wherever it is
+written, so a trait's methods are in scope wherever the trait is; a type's own
+impl is under the type. A call finds methods only among the impls in scope where
+it is written. An impl must be in the module that declares its type or its
+trait, so every module sees the same impls of a trait. The prelude,
+`src/snail/prelude.snail`, is imported whole by every module.
 
 A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a type
 methods of its own, and `impl Point: Shape =` implements a trait. A trait's

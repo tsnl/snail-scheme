@@ -176,15 +176,16 @@ class ImplDecl:
 
 @dataclass(frozen=True)
 class Bundle:
-    """What is exported together under one name: a declaration and its impls.
+    """What comes with a name: a declaration and the impls under it.
 
-    An impl joins the bundle of the type it is for when its module declares
-    that type, and otherwise its trait's: an impl must be in the module of one
-    of them. Importing a name brings its bundle's impls into scope.
+    Every impl of a trait is under the trait, whichever module it is written
+    in, so a trait's methods are in scope wherever the trait is. A type's own
+    impl, the anonymous trait of the type, is under the type. A module sees
+    the impls under every name visible in it.
     """
 
     name: str
-    declaration: StructDecl | EnumDecl | TraitDecl | None
+    declaration: StructDecl | EnumDecl | TraitDecl
     impls: tuple[ImplDecl, ...]
 
 
