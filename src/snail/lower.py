@@ -41,12 +41,7 @@ def lower(
     """Lower everything reachable from `main` of the entry struct, in the
     first module, for addresses of the width the architecture has."""
     program = Program(declare(sources), pointer=pointer_type(arch))
-    program.check_written_types()
-    program.check_supertraits()
-    program.check_implementations()
-    program.check_overlaps()
-    program.check_pod()
-    program.check_declared()
+    program.lower_declarations()
     module = program.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
     if (
@@ -147,10 +142,11 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
                 declared[s.name].constants[name] = seen
             else:
                 declared[s.name].visible[name] = seen
+    written = {s.name: with_derived(s.file) for s in sources}
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
-            for n in (*s.file.definitions, *derived(s.file))
+            for n in written[s.name]
             if isinstance(n, ast.Impl)
         )
         for s in sources
@@ -164,11 +160,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         # A builtin type is in scope everywhere, and so are its own methods.
         scope.impls.extend(i for i in every if is_builtin_impl(i.node))
         check_formals(s.file, scope)
-    definitions = tuple(
-        (declared[s.name], n)
-        for s in sources
-        for n in (*s.file.definitions, *derived(s.file))
-    )
+    definitions = tuple((declared[s.name], n) for s in sources for n in written[s.name])
     return Declarations(declared, every, definitions)
 
 
@@ -261,14 +253,20 @@ def visible(
 #
 
 
-def derived(file: ast.File) -> tuple[ast.Impl, ...]:
-    """The impls `derive(...)` asks for, written out as source would write them."""
+def with_derived(
+    file: ast.File,
+) -> tuple[ast.Struct | ast.Enum | ast.Trait | ast.Impl, ...]:
+    """A file's definitions, each struct or enum followed by the impls its
+    `derive(...)` asks for, written out as source would write them."""
     return tuple(
-        derive(node, trait)
-        for node in file.definitions
-        if isinstance(node, ast.Struct | ast.Enum)
-        for trait in node.derives
+        definition for node in file.definitions for definition in (node, *derived(node))
     )
+
+
+def derived(node: ast.Struct | ast.Enum | ast.Trait | ast.Impl) -> tuple[ast.Impl, ...]:
+    if not isinstance(node, ast.Struct | ast.Enum):
+        return ()
+    return tuple(derive(node, trait) for trait in node.derives)
 
 
 def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
@@ -677,6 +675,10 @@ class Program:
     pending: list[Specialization] = field(default_factory=list)
     constants: dict[t.ConstDecl, Typed] = field(default_factory=dict)
     uses: Uses = field(default_factory=lambda: Uses())
+    struct_fields: dict[t.StructType, tuple[t.Field, ...]] = field(default_factory=dict)
+    enum_cases: dict[t.EnumType, tuple[tuple[str, tuple[t.Field, ...]], ...]] = field(
+        default_factory=dict
+    )
 
     def request(self, specialization: Specialization) -> None:
         self.pending.append(specialization)
@@ -718,9 +720,11 @@ class Program:
         assert not isinstance(self_type, t.StructDecl | t.EnumDecl | t.TraitDecl)
         receiver = (("self", self_type),) if node.has_self else ()
         parameters = receiver + tuple(
-            (p.name, resolve(p.type, types)) for p in node.params
+            (p.name, self.resolve(p.type, types)) for p in node.params
         )
-        result = UNIT if node.return_type is None else resolve(node.return_type, types)
+        result = (
+            UNIT if node.return_type is None else self.resolve(node.return_type, types)
+        )
         slots = Slots(self.pointer)
         taken, values = self.take_parameters(parameters, slots, node.body is None)
         returned = self.ir_type(result)
@@ -1325,39 +1329,29 @@ class Program:
         )
         return sum(sizes) == (0 if self.zero_size(type_) else self.layout(type_).size)
 
-    def check_pod(self) -> None:
-        """Check each claim that a struct is Pod, `derive(Pod)` or an impl
-        written out: every field is Pod, and no byte of the struct is padding,
-        which would be read as data."""
-        pod = self.prelude_trait("Pod")
-        for impl in self.declarations.impls:
-            if impl.trait is not pod or impl.module is pod.module:
-                continue
-            loc = impl.node.loc
-            type_ = (
-                None
-                if impl.node.formals
-                else resolve(impl.node.type, Scope(impl.module.visible))
+    def require_pod(self, impl: t.ImplDecl, type_: t.Type) -> None:
+        """A struct that says it is Pod: every field is, and no byte of the
+        struct is padding, which would be read as data."""
+        pod, loc = self.prelude_trait("Pod"), impl.node.loc
+        if impl.node.formals or not isinstance(type_, t.StructType):
+            raise TypeCheckError(
+                loc, "not-pod", "only a struct with no type parameters can be Pod"
             )
-            if not isinstance(type_, t.StructType):
-                raise TypeCheckError(
-                    loc, "not-pod", "only a struct with no type parameters can be Pod"
-                )
-            for f in self.fields(type_):
-                if not self.implements(f.type, pod):
-                    raise TypeCheckError(
-                        loc,
-                        "not-pod",
-                        f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
-                        " which is not Pod",
-                    )
-            if not self.packed(type_):
+        for f in self.fields(type_):
+            if not self.implements(f.type, pod):
                 raise TypeCheckError(
                     loc,
                     "not-pod",
-                    f"{t.describe(type_)} has padding between or after its fields;"
-                    " order them so that none is needed",
+                    f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
+                    " which is not Pod",
                 )
+        if not self.packed(type_):
+            raise TypeCheckError(
+                loc,
+                "not-pod",
+                f"{t.describe(type_)} has padding between or after its fields;"
+                " order them so that none is needed",
+            )
 
     def constant(self, declared: t.ConstDecl) -> Typed:
         """A const's value: a number is the number, and a value in memory is
@@ -1549,6 +1543,9 @@ class Program:
                 trait = trait_named(node, impl.module.visible)
                 if not self.implements(bound[formal.name], trait):
                     return None
+        pod = self.prelude_trait("Pod")
+        if impl.trait is pod and impl.module is not pod.module:
+            self.require_pod(impl, receiver)
         trait = impl.trait
         for super_ in self.supertraits(trait) if trait else ():
             if not self.implements(receiver, super_):
@@ -1593,58 +1590,6 @@ class Program:
             case t.PrimitiveType() | t.ParamType() | t.LengthType():
                 pass
 
-    def check_written_types(self) -> None:
-        """Check every type a declaration writes against its bounds, once.
-
-        Each type parameter is rigid here, as in a body, so a field, case,
-        signature or impl header that would break a bound is an error whether
-        or not anything uses it.
-        """
-        for module, node in self.declarations.definitions:
-            scope = self.rigid(module.visible, module, node_formals(node))
-            match node:
-                case ast.Struct(field_list=fields):
-                    written = tuple(f.declaration.type for f in fields)
-                case ast.Enum(cases=cases):
-                    written = tuple(f.declaration.type for c in cases for f in c.fields)
-                case ast.Trait():
-                    trait = module.visible[node.name]
-                    assert isinstance(trait, t.TraitDecl)
-                    self_type = t.ParamType("Self", self.required(trait), None)
-                    for d in node.body:
-                        self.check_signature(
-                            d, {**scope.types, "Self": self_type}, module
-                        )
-                    continue
-                case ast.Impl():
-                    header = self.resolve(node.type, scope)
-                    for d in node.def_list:
-                        self.check_signature(d, {**scope.types, "Self": header}, module)
-                    continue
-            for written_type in written:
-                self.resolve(written_type, scope)
-            # A type that holds itself has no size, whoever uses it.
-            declaration = module.visible[node.name]
-            arguments = tuple(
-                self.parameter(f, None, module) for f in node_formals(node)
-            )
-            if isinstance(declaration, t.StructDecl):
-                self.layout(t.StructType(declaration, arguments))
-            elif isinstance(declaration, t.EnumDecl):
-                self.layout(t.EnumType(declaration, arguments))
-
-    def check_signature(
-        self,
-        node: ast.Def,
-        types: Mapping[str, t.Type | Declaration],
-        module: t.Module,
-    ) -> None:
-        scope = self.rigid(types, module, node.formals)
-        for p in node.params:
-            self.resolve(p.type, scope)
-        if node.return_type is not None:
-            self.resolve(node.return_type, scope)
-
     def rigid(
         self,
         types: Mapping[str, t.Type | Declaration],
@@ -1661,46 +1606,93 @@ class Program:
         scope = self.rigid(impl.module.visible, impl.module, impl.node.formals)
         return resolve(impl.node.type, scope)
 
-    def check_supertraits(self) -> None:
-        """A trait impl's type implements the trait's supertraits."""
-        for impl in self.declarations.impls:
-            if impl.trait is not None:
-                self.match(impl, self.header(impl))
+    def lower_declarations(self) -> None:
+        """Lower each declaration once, whether `main` reaches it or not, with
+        its type parameters standing for nothing. What is lowered is thrown
+        away: the errors are what it is for."""
+        scratch = Program(self.declarations, pointer=self.pointer)
+        for module in self.declarations.modules.values():
+            for constant in module.constants.values():
+                scratch.constant(constant)
+        for module, node in self.declarations.definitions:
+            scratch.lower_declaration(module, node)
 
-    def check_implementations(self) -> None:
-        """A trait's method is implemented with the signature the trait gives it.
+    def lower_declaration(
+        self, module: t.Module, node: ast.Struct | ast.Enum | ast.Trait | ast.Impl
+    ) -> None:
+        match node:
+            case ast.Struct() | ast.Enum():
+                self.layout(self.declared_type(module, node))
+            case ast.Trait():
+                trait = module.visible[node.name]
+                assert isinstance(trait, t.TraitDecl)
+                self_type = t.ParamType("Self", self.required(trait), None)
+                self.lower_defs(node.body, Scope(module.visible), self_type, module)
+            case ast.Impl():
+                types = self.rigid(module.visible, module, node.formals)
+                self_type = self.resolve(node.type, types)
+                self.lower_impl(self.impl_of(node), self_type, types)
+                self.lower_defs(node.def_list, types, self_type, module)
 
-        The trait's `Self` is the impl's type. A method's own type parameters
-        correspond by position, and each has the bounds its counterpart has.
-        """
-        for impl in self.declarations.impls:
-            trait = impl.trait
-            if trait is None:
-                continue
-            types = self.rigid(impl.module.visible, impl.module, impl.node.formals)
-            self_type = resolve(impl.node.type, types)
-            for d in impl.node.def_list:
-                required = next(m for m in trait.node.body if m.name == d.name)
-                visible = {**trait.module.visible, "Self": self_type}
-                wanted = self.shape(required, visible, trait.module)
-                written = {**types.types, "Self": self_type}
-                if wanted == self.shape(d, written, impl.module):
-                    continue
-                scope = self.rigid(visible, trait.module, required.formals)
-                spelled = ", ".join(
-                    t.describe(resolve(p.type, scope)) for p in required.params
-                )
-                result = (
-                    UNIT
-                    if required.return_type is None
-                    else resolve(required.return_type, scope)
-                )
-                raise TypeCheckError(
-                    d.loc,
-                    "signature-mismatch",
-                    f"{d.name} must take ({spelled}) -> {t.describe(result)}"
-                    f" to implement {trait.name}",
-                )
+    def declared_type(
+        self, module: t.Module, node: ast.Struct | ast.Enum
+    ) -> t.StructType | t.EnumType:
+        declaration = module.visible[node.name]
+        arguments = tuple(self.parameter(f, None, module) for f in node.formals)
+        if isinstance(declaration, t.StructDecl):
+            return t.StructType(declaration, arguments)
+        assert isinstance(declaration, t.EnumDecl)
+        return t.EnumType(declaration, arguments)
+
+    def lower_defs(
+        self,
+        defs: tuple[ast.Def, ...],
+        types: Scope,
+        self_type: t.Type,
+        module: t.Module,
+    ) -> None:
+        for d in defs:
+            scope = self.rigid({**types.types, "Self": self_type}, module, d.formals)
+            name = f"{t.describe(self_type, qualified=True)}.{d.name}"
+            self.lower_method(d, scope, name, module)
+
+    def impl_of(self, node: ast.Impl) -> t.ImplDecl:
+        return next(i for i in self.declarations.impls if i.node is node)
+
+    def lower_impl(self, impl: t.ImplDecl, self_type: t.Type, types: Scope) -> None:
+        self.reject_overlap(impl)
+        if impl.trait is None:
+            return
+        self.match(impl, self_type)
+        for d in impl.node.def_list:
+            self.require_trait_signature(impl, impl.trait, d, self_type, types)
+
+    def require_trait_signature(
+        self,
+        impl: t.ImplDecl,
+        trait: t.TraitDecl,
+        d: ast.Def,
+        self_type: t.Type,
+        types: Scope,
+    ) -> None:
+        required = next(m for m in trait.node.body if m.name == d.name)
+        visible = {**trait.module.visible, "Self": self_type}
+        wanted = self.shape(required, visible, trait.module)
+        if wanted == self.shape(d, {**types.types, "Self": self_type}, impl.module):
+            return
+        scope = self.rigid(visible, trait.module, required.formals)
+        spelled = ", ".join(t.describe(resolve(p.type, scope)) for p in required.params)
+        result = (
+            UNIT
+            if required.return_type is None
+            else resolve(required.return_type, scope)
+        )
+        raise TypeCheckError(
+            d.loc,
+            "signature-mismatch",
+            f"{d.name} must take ({spelled}) -> {t.describe(result)}"
+            f" to implement {trait.name}",
+        )
 
     def shape(
         self,
@@ -1731,72 +1723,42 @@ class Program:
             UNIT if node.return_type is None else resolve(node.return_type, scope),
         )
 
-    def check_overlaps(self) -> None:
-        """Two impls that give one type the same method are an error where
-        they are declared, when every type of one is a type of the other.
-
-        Impls that share only some of their types, like two blanket impls with
-        different bounds, are found when a call sees both.
-        """
+    def reject_overlap(self, later: t.ImplDecl) -> None:
+        """Two impls that give one type the same method are an error when
+        every type of one is a type of the other. Impls that share only some
+        of their types are found when a call sees both."""
         impls = self.declarations.impls
-        for index, later in enumerate(impls):
-            for earlier in impls[:index]:
-                if earlier.trait is not later.trait:
-                    continue
-                names = {d.name for d in earlier.node.def_list}
-                shared = tuple(d for d in later.node.def_list if d.name in names)
-                if later.trait is None and not shared:
-                    continue
-                if (
-                    self.match(earlier, self.header(later)) is None
-                    and self.match(later, self.header(earlier)) is None
-                ):
-                    continue
-                place = earlier.node.loc.as_link()
-                if later.trait is None:
-                    raise TypeCheckError(
-                        shared[0].loc,
-                        "duplicate-name",
-                        f"duplicate method {shared[0].name!r}: the impl at"
-                        f" {place} defines it for the same type",
-                    )
-                raise TypeCheckError(
-                    later.node.loc,
-                    "overlapping-impls",
-                    f"this impl of {later.trait.name} and the one at {place}"
-                    " are for the same type",
-                )
+        for earlier in impls[: impls.index(later)]:
+            if earlier.trait is later.trait and self.same_types(earlier, later):
+                self.report_overlap(earlier, later)
 
-    def check_declared(self) -> None:
-        """Check every method where it is declared, called or not.
+    def same_types(self, earlier: t.ImplDecl, later: t.ImplDecl) -> bool:
+        names = {d.name for d in earlier.node.def_list}
+        shares = any(d.name in names for d in later.node.def_list)
+        if later.trait is None and not shares:
+            return False
+        return (
+            self.match(earlier, self.header(later)) is not None
+            or self.match(later, self.header(earlier)) is not None
+        )
 
-        Each type parameter is rigid and stands for nothing, so one check of a
-        body holds for every type the method is later lowered at. Checking
-        lowers as it goes; here that goes to a program that is thrown away.
-        """
-        scratch = Program(self.declarations, pointer=self.pointer)
-        for module in self.declarations.modules.values():
-            for constant in module.constants.values():
-                scratch.constant(constant)
-        for module, node in self.declarations.definitions:
-            match node:
-                case ast.Impl(def_list=defs):
-                    types = self.rigid(module.visible, module, node.formals)
-                    self_type = resolve(node.type, types)
-                case ast.Trait(body=defs):
-                    trait = module.visible[node.name]
-                    assert isinstance(trait, t.TraitDecl)
-                    types = Scope(module.visible)
-                    self_type = t.ParamType("Self", self.required(trait), None)
-                case _:
-                    continue
-            for d in defs:
-                if d.body is not None:
-                    scope = self.rigid(
-                        {**types.types, "Self": self_type}, module, d.formals
-                    )
-                    name = f"{t.describe(self_type, qualified=True)}.{d.name}"
-                    scratch.lower_method(d, scope, name, module)
+    def report_overlap(self, earlier: t.ImplDecl, later: t.ImplDecl) -> None:
+        place = earlier.node.loc.as_link()
+        if later.trait is not None:
+            raise TypeCheckError(
+                later.node.loc,
+                "overlapping-impls",
+                f"this impl of {later.trait.name} and the one at {place}"
+                " are for the same type",
+            )
+        names = {d.name for d in earlier.node.def_list}
+        shared = next(d for d in later.node.def_list if d.name in names)
+        raise TypeCheckError(
+            shared.loc,
+            "duplicate-name",
+            f"duplicate method {shared.name!r}: the impl at {place} defines it"
+            " for the same type",
+        )
 
     def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
         """Whether an impl applies; asking this again while asking it is an error."""
@@ -2347,24 +2309,12 @@ class Program:
         return lir.FunctionIndex(function, index)
 
     def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Field, ...]], ...]:
-        """Each case's name and fields, at the enum's type arguments."""
-        formals = (f.name for f in type_.declaration.node.formals)
-        scope = Scope(
-            {
-                **type_.declaration.module.visible,
-                **dict(zip(formals, type_.arguments, strict=True)),
-            }
-        )
-        return tuple(
-            (
-                c.name,
-                tuple(
-                    t.Field(f.declaration.name, resolve(f.declaration.type, scope))
-                    for f in c.fields
-                ),
+        if type_ not in self.enum_cases:
+            self.enum_cases[type_] = tuple(
+                (c.name, self.resolve_fields(type_, c.fields))
+                for c in type_.declaration.node.cases
             )
-            for c in type_.declaration.node.cases
-        )
+        return self.enum_cases[type_]
 
     def exhaustive(
         self, rows: tuple[tuple[ast.Pattern, ...], ...], types: tuple[t.Type, ...]
@@ -2475,22 +2425,28 @@ class Program:
 
     def fields(self, type_: t.Type) -> tuple[t.Field, ...]:
         match type_:
-            case t.StructType(declaration=declaration):
-                formals = (f.name for f in declaration.node.formals)
-                scope = Scope(
-                    {
-                        **declaration.module.visible,
-                        **dict(zip(formals, type_.arguments, strict=True)),
-                    }
-                )
-                return tuple(
-                    t.Field(f.declaration.name, resolve(f.declaration.type, scope))
-                    for f in declaration.node.field_list
-                )
+            case t.StructType():
+                if type_ not in self.struct_fields:
+                    self.struct_fields[type_] = self.resolve_fields(
+                        type_, type_.declaration.node.field_list
+                    )
+                return self.struct_fields[type_]
             case t.RecordType(fields=fields):
                 return fields
             case _:
                 return ()
+
+    def resolve_fields(
+        self, type_: t.StructType | t.EnumType, fields: tuple[ast.Field, ...]
+    ) -> tuple[t.Field, ...]:
+        declaration = type_.declaration
+        formals = (f.name for f in declaration.node.formals)
+        arguments = dict(zip(formals, type_.arguments, strict=True))
+        scope = Scope({**declaration.module.visible, **arguments})
+        return tuple(
+            t.Field(f.declaration.name, self.resolve(f.declaration.type, scope))
+            for f in fields
+        )
 
 
 #
