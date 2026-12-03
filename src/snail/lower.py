@@ -63,44 +63,7 @@ def lower(
 ) -> lir.Module:
     program = Program(Context(declare(sources), pointer_type(arch)))
     program.lower_declarations()
-    module = program.context.declarations.modules[sources[0].name]
-    declaration = module.visible.get(entry)
-    if (
-        not isinstance(declaration, t.StructDecl)
-        or declaration.module is not module
-        or declaration.node.formals
-    ):
-        raise UserError(
-            sources[0].file.loc,
-            "invalid-entry",
-            "entry point must be a non-generic struct",
-        )
-    main = program.context.lookup_method(
-        t.StructType(declaration), "main", declaration.node.loc, module
-    )
-    if (
-        not isinstance(main, Method)
-        or main.node.has_self
-        or main.node.formals
-        or main.node.params
-    ):
-        raise UserError(
-            declaration.node.loc,
-            "invalid-entry",
-            "entry main must be static, non-generic, and take no arguments",
-        )
-    root = Specialization(main, ())
-    program.request_specialization(root)
-    program.lower_requested()
-    returned = main.node.return_type
-    result = (
-        t.UNIT
-        if returned is None
-        else resolve_type(
-            returned, program.context.method_scope(root.method, root.arguments)
-        )
-    )
-    program.export_main(root.name, result)
+    program.lower_entry(entry_main(program.context, sources[0], entry))
     return lir.Module(
         tuple(program.functions.values()),
         tuple(program.statics),
@@ -116,6 +79,33 @@ def pointer_type(arch: vocab.Arch) -> lir.Scalar:
             return lir.Scalar("i32")
         case "wasm64":
             return lir.Scalar("i64")
+
+
+def entry_main(context: Context, source: modules.Source, entry: str) -> Method:
+    module = context.declarations.modules[source.name]
+    declaration = entry_struct(module, source, entry)
+    loc = declaration.node.loc
+    main = context.lookup_method(t.StructType(declaration), "main", loc, module)
+    plain = isinstance(main, Method) and not (
+        main.node.has_self or main.node.formals or main.node.params
+    )
+    if not isinstance(main, Method) or not plain:
+        raise UserError(
+            loc,
+            "invalid-entry",
+            "entry main must be static, non-generic, and take no arguments",
+        )
+    return main
+
+
+def entry_struct(module: t.Module, source: modules.Source, entry: str) -> t.StructDecl:
+    declaration = module.visible.get(entry)
+    own = isinstance(declaration, t.StructDecl) and declaration.module is module
+    if not isinstance(declaration, t.StructDecl) or not own or declaration.node.formals:
+        raise UserError(
+            source.file.loc, "invalid-entry", "entry point must be a non-generic struct"
+        )
+    return declaration
 
 
 #
@@ -217,35 +207,52 @@ class Program:
             self.context.declaring_module(method, method.node),
         )
 
+    def lower_entry(self, main: Method) -> None:
+        root = Specialization(main, ())
+        self.request_specialization(root)
+        self.lower_requested()
+        returned = main.node.return_type
+        scope = self.context.method_scope(main, ())
+        result = t.UNIT if returned is None else resolve_type(returned, scope)
+        self.export_main(root.name, result)
+
     def lower_method(
         self, node: ast.Def, types: Scope, name: str, module: t.Module
     ) -> lir.Function:
-        self_type = types["Self"]
-        assert not isinstance(self_type, t.StructDecl | t.EnumDecl | t.TraitDecl)
-        receiver = (("self", self_type),) if node.has_self else ()
-        parameters = receiver + tuple(
-            (p.name, self.context.resolve_bounded_type(p.type, types))
-            for p in node.params
-        )
-        result = (
-            t.UNIT
-            if node.return_type is None
-            else self.context.resolve_bounded_type(node.return_type, types)
-        )
+        parameters, result = self.parameter_and_result_types(node, types)
         slots = Slots(self.pointer)
-        taken, values = self.function_parameters(parameters, slots, node.body is None)
-        returned = self.ir_type(result)
-        if self.in_memory(result):
-            taken, returned = (*taken, lir.Local(OUT, self.pointer)), lir.Empty()
+        given, values = self.function_parameters(parameters, slots, node.body is None)
+        taken, returned = self.with_result_parameter(given, result)
         if node.body is None:
             return lir.Function(name, taken, returned, None, node.link_name)
-        values = self.body_values(node, self_type, values)
-        names = tuple(name for name, _ in parameters)
-        self.trace_body(node.body, names, frozenset(values) - frozenset(names))
+        names = self.body_values(node, values)
+        fields = frozenset(names) - frozenset(n for n, _ in parameters)
+        self.trace_body(node.body, tuple(n for n, _ in parameters), fields)
         typer, lowerer = Typer(self.context, module), Lowerer(self, name, slots)
-        made = Body(typer, lowerer, types, values).result_for_caller(node.body, result)
-        body = self.finish_function_body(made.ir, result, slots)
+        made = Body(typer, lowerer, types, names).result_for_caller(node.body, result)
+        body = FunctionEnd(self, result, slots).end(made.ir)
         return lir.Function(name, taken, returned, body, frame=slots.frame)
+
+    def parameter_and_result_types(
+        self, node: ast.Def, types: Scope
+    ) -> tuple[tuple[tuple[str, t.Type], ...], t.Type]:
+        self_type = types["Self"]
+        assert not isinstance(self_type, t.StructDecl | t.EnumDecl | t.TraitDecl)
+        resolve = self.context.resolve_bounded_type
+        receiver = (("self", self_type),) if node.has_self else ()
+        written = tuple((p.name, resolve(p.type, types)) for p in node.params)
+        returned = node.return_type
+        result = t.UNIT if returned is None else resolve(returned, types)
+        return receiver + written, result
+
+    def with_result_parameter(
+        self, taken: tuple[lir.Local, ...], result: t.Type
+    ) -> tuple[tuple[lir.Local, ...], lir.Type]:
+        """A function's Wasm parameters and result. A memory result is
+        written where a last parameter says."""
+        if self.in_memory(result):
+            return (*taken, lir.Local(OUT, self.pointer)), lir.Empty()
+        return taken, self.ir_type(result)
 
     def trace_body(
         self,
@@ -261,7 +268,7 @@ class Program:
         variables = {n: Var(n) for n in parameters}
         fields = dict.fromkeys(aliases, variables["self"]) if aliases else {}
         scope = {**fields, **variables}
-        before = trace_last_uses(body, scope, frozenset(), self.uses)
+        before = LastUses(self.uses, scope).before(body, frozenset())
         unused = frozenset(variables.values()) - before
         self.uses.dead[id(body)] = tuple(sorted(v.name for v in unused))
 
@@ -293,82 +300,6 @@ class Program:
             values.append((name, Typed(value, type_)))
         slots.parameters = slots.size
         return tuple(taken), tuple(values)
-
-    def finish_function_body(
-        self, expr: lir.Expr, result: t.Type, slots: Slots
-    ) -> lir.Expr:
-        """End a function: hand over its result, which the body gave up for
-        its caller to own.
-
-        A memory result is copied to where the caller asked. A call in tail
-        position is handed this function's `out`, so it stays a tail call. A
-        closure's code releases its environment last, or before such a call,
-        whose arguments are computed first.
-        """
-        cleanup = tuple(slots.cleanup)
-        memory = self.in_memory(result)
-        out = lir.Local(OUT, self.pointer)
-
-        def tail(call: lir.Call | lir.CallIndirect) -> lir.Expr:
-            if memory:
-                arguments = (*call.arguments, out)
-                call = replace(call, arguments=arguments, type=lir.Empty(), into=None)
-            if not cleanup:
-                return call
-            bound: list[tuple[lir.Local, lir.Expr]] = []
-
-            def held(value: lir.Expr) -> lir.Expr:
-                if isinstance(value, lir.Local | lir.Const) or isinstance(
-                    value.type, lir.Empty
-                ):
-                    return value
-                local = slots.local(value.type)
-                bound.append((local, value))
-                return local
-
-            arguments = tuple(map(held, call.arguments))
-            if isinstance(call, lir.CallIndirect):
-                call = replace(call, index=held(call.index))
-            made = effects_then_value(cleanup, replace(call, arguments=arguments))
-            for local, value in reversed(bound):
-                made = lir.Let(local.name, value, made)
-            return made
-
-        def end(value: lir.Expr) -> lir.Expr:
-            match value:
-                case lir.Let(name=name, value=bound, body=lir.Local(name=answer)) if (
-                    answer == name and name.startswith(OWN)
-                ):
-                    # A value the call owns, bound only to be the result, is
-                    # the result: the call that makes it can be the last thing
-                    # done.
-                    return end(bound)
-                case lir.Let(name=name, value=bound, body=body):
-                    return lir.Let(name, bound, end(body))
-                case lir.Seq(first=first, then=then):
-                    return lir.Seq(first, end(then))
-                case lir.If(condition=condition, then=then, otherwise=otherwise):
-                    return lir.If(condition, end(then), end(otherwise))
-                case lir.Call() | lir.CallIndirect() if (
-                    value.into is not None
-                ) == memory:
-                    return tail(value)
-                case lir.Unreachable():
-                    return lir.Unreachable(lir.Empty() if memory else value.type)
-                case _ if memory:
-                    handed = lir.Copy(out, value, self.context.layout(result).size)
-                    return effects_then_value((handed, *cleanup), lir.Nothing())
-                case _ if isinstance(value.type, lir.Empty):
-                    return effects_then_value((value, *cleanup), lir.Nothing())
-                case _ if not cleanup:
-                    return value
-                case _:
-                    answer = slots.local(value.type)
-                    return lir.Let(
-                        answer.name, value, effects_then_value(cleanup, answer)
-                    )
-
-        return end(expr)
 
     def own_place(self, slots: Slots, type_: t.Type, place: lir.Expr) -> Owned | None:
         """Note that a call owns a value it made, or a variable at its last
@@ -622,18 +553,17 @@ class Program:
         return name
 
     def body_values(
-        self,
-        node: ast.Def,
-        self_type: t.Type,
-        parameters: tuple[tuple[str, Typed], ...],
+        self, node: ast.Def, parameters: tuple[tuple[str, Typed], ...]
     ) -> dict[str, Typed]:
-        values: dict[str, Typed] = {}
-        if node.has_self and isinstance(self_type, t.StructType):
-            receiver = parameters[0][1].ir
-            for index, f in enumerate(self.context.fields(self_type)):
-                get = self.read_field(self_type, index, receiver)
-                values[f.name] = Typed(get, f.type)
-        return {**values, **dict(parameters)}
+        """What a body's names read. In a struct's instance method a field's
+        name reads the field of `self`, unless a parameter has the name."""
+        fields: dict[str, Typed] = {}
+        if node.has_self and isinstance(parameters[0][1].type, t.StructType):
+            receiver = parameters[0][1]
+            for index, f in enumerate(self.context.fields(receiver.type)):
+                got = self.read_field(receiver.type, index, receiver.ir)
+                fields[f.name] = Typed(got, f.type)
+        return {**fields, **dict(parameters)}
 
     def lower_builtin(
         self,
@@ -1088,7 +1018,7 @@ class Program:
             name,
             (at, index, count, code, env),
             lir.Empty(),
-            self.finish_function_body(loop, t.UNIT, slots),
+            FunctionEnd(self, t.UNIT, slots).end(loop),
             frame=slots.frame,
         )
         return name
@@ -1143,10 +1073,7 @@ class Program:
     def concat(
         self, slots: Slots, left: lir.Expr, right: lir.Expr, site: str
     ) -> lir.Expr:
-        """`a.concat(b)`: a's bytes then b's, copied into a new boxed array.
-
-        When either is empty, the other is the answer and nothing is copied.
-        """
+        """`a.concat(b)`: a's bytes then b's, copied into a new boxed array."""
         return self.join_texts(slots, (b"", b"", b""), (left, right), site)
 
     def join_texts(
@@ -1157,79 +1084,20 @@ class Program:
         site: str,
     ) -> lir.Expr:
         """One text: `literals[0]`, `values[0]`, `literals[1]`, and so on.
-
-        Everything is copied once, into one new boxed array: each literal from
-        the module's data, where they are stored end to end, and each value
-        from its own bytes. With nothing to join, the one text there is
-        answers.
-        """
+        With nothing to join, the one text there is answers."""
         if not values:
             return self.text_literal(literals[0])
         if len(values) == 1 and not any(literals):
             return values[0]
-        p = self.pointer.valtype
         data = self.static_data(b"".join(literals), 1) if any(literals) else 0
+        join = TextJoin(self, literals, data, site)
         box = lir.Local(site, self.pointer)
-        total = lir.Local(site + ".length", self.pointer)
-        held = tuple(lir.Local(f"{site}.{i}", self.pointer) for i in range(len(values)))
-        # Where each value goes: after the literal before it.
-        at = tuple(lir.Local(f"{site}.at{i}", self.pointer) for i in range(len(values)))
-        bytes_ = self.offset_address(box, 2 * self.word)
-
-        def after(index: int) -> lir.Expr:
-            """Where the literal after a value goes, plus that literal's length."""
-            return lir.Builtin(
-                f"({p}.add ({p}.add {{0}} {{1}}) ({p}.const {len(literals[index + 1])}))",
-                (at[index], self.read_word(held[index], 2)),
-                self.pointer,
-            )
-
-        def literal(index: int, to: lir.Expr) -> tuple[lir.Expr, ...]:
-            start = data + sum(map(len, literals[:index]))
-            length = len(literals[index])
-            copy = lir.Builtin(
-                f"(memory.copy ({p}.add {{0}} {{1}}) ({p}.const {start})"
-                f" ({p}.const {length}))",
-                (bytes_, to),
-                lir.Empty(),
-            )
-            return (copy,) if length else ()
-
-        copies = literal(0, lir.Const(self.pointer, 0))
-        for index, value in enumerate(held):
-            copy = lir.Builtin(
-                f"(memory.copy ({p}.add {{0}} {{1}}) {{2}} {{3}})",
-                (
-                    bytes_,
-                    at[index],
-                    self.span_bytes_address(value),
-                    self.read_word(value, 2),
-                ),
-                lir.Empty(),
-            )
-            end = lir.Builtin(
-                f"({p}.add {{0}} {{1}})",
-                (at[index], self.read_word(value, 2)),
-                self.pointer,
-            )
-            copies += (copy, *literal(index + 1, end))
-        made = lir.Call("@alloc_bytes", (total,), self.pointer)
-        writes, slot = self.write_span(slots, box, 0, total)
+        writes, slot = self.write_span(slots, box, 0, join.total)
         self.own_place(slots, t.TEXT, slot)
-        body: lir.Expr = lir.Let(
-            box.name, made, effects_then_value((*copies, *writes), slot)
-        )
-        body = lir.Let(total.name, after(len(values) - 1), body)
-        for index in reversed(range(len(values))):
-            start = (
-                lir.Const(self.pointer, len(literals[0]))
-                if index == 0
-                else after(index - 1)
-            )
-            body = lir.Let(at[index].name, start, body)
-        for local, value in reversed(tuple(zip(held, values, strict=True))):
-            body = lir.Let(local.name, value, body)
-        return body
+        made = lir.Call("@alloc_bytes", (join.total,), self.pointer)
+        copies = join.copies(box, len(values))
+        filled = lir.Let(box.name, made, effects_then_value((*copies, *writes), slot))
+        return let_each(join.bindings(values), filled)
 
     def table_index(self, function: str) -> lir.Expr:
         index = self.table.setdefault(function, len(self.table))
@@ -1239,6 +1107,166 @@ class Program:
 #
 # Scopes
 #
+
+
+@dataclass(frozen=True)
+class FunctionEnd:
+    """End a function: hand over its result, which the body gave up for its
+    caller to own.
+
+    A memory result is copied to where the caller asked. A call in tail
+    position is handed this function's `out`, so it stays a tail call. A
+    closure's code releases its environment last, or before such a call,
+    whose arguments are computed first.
+    """
+
+    program: Program
+    result: t.Type
+    slots: Slots
+
+    def end(self, value: lir.Expr) -> lir.Expr:
+        memory = self.program.in_memory(self.result)
+        match value:
+            case lir.Let(name=name, value=bound, body=lir.Local(name=answer)) if (
+                answer == name and name.startswith(OWN)
+            ):
+                # A value the call owns, bound only to be the result, is the
+                # result: the call that makes it can be the last thing done.
+                return self.end(bound)
+            case lir.Let(name=name, value=bound, body=body):
+                return lir.Let(name, bound, self.end(body))
+            case lir.Seq(first=first, then=then):
+                return lir.Seq(first, self.end(then))
+            case lir.If(condition=condition, then=then, otherwise=otherwise):
+                return lir.If(condition, self.end(then), self.end(otherwise))
+            case lir.Call() | lir.CallIndirect() if (value.into is not None) == memory:
+                return self.tail_call(value)
+            case lir.Unreachable():
+                return lir.Unreachable(lir.Empty() if memory else value.type)
+            case _:
+                return self.answer(value)
+
+    def answer(self, value: lir.Expr) -> lir.Expr:
+        program, cleanup = self.program, tuple(self.slots.cleanup)
+        if program.in_memory(self.result):
+            out = lir.Local(OUT, program.pointer)
+            handed = lir.Copy(out, value, program.context.layout(self.result).size)
+            return effects_then_value((handed, *cleanup), lir.Nothing())
+        if isinstance(value.type, lir.Empty):
+            return effects_then_value((value, *cleanup), lir.Nothing())
+        if not cleanup:
+            return value
+        answer = self.slots.local(value.type)
+        return lir.Let(answer.name, value, effects_then_value(cleanup, answer))
+
+    def tail_call(self, call: lir.Call | lir.CallIndirect) -> lir.Expr:
+        program, cleanup = self.program, tuple(self.slots.cleanup)
+        if program.in_memory(self.result):
+            arguments = (*call.arguments, lir.Local(OUT, program.pointer))
+            call = replace(call, arguments=arguments, type=lir.Empty(), into=None)
+        if not cleanup:
+            return call
+        bound: list[tuple[lir.Local, lir.Expr]] = []
+        arguments = tuple(self.bound_first(a, bound) for a in call.arguments)
+        if isinstance(call, lir.CallIndirect):
+            call = replace(call, index=self.bound_first(call.index, bound))
+        made = effects_then_value(cleanup, replace(call, arguments=arguments))
+        return let_each(tuple(bound), made)
+
+    def bound_first(
+        self, value: lir.Expr, bound: list[tuple[lir.Local, lir.Expr]]
+    ) -> lir.Expr:
+        """An operand of a call that the cleanup comes before: a local it is
+        bound to, in `bound`, unless nothing could change it."""
+        fixed = isinstance(value, lir.Local | lir.Const)
+        if fixed or isinstance(value.type, lir.Empty):
+            return value
+        local = self.slots.local(value.type)
+        bound.append((local, value))
+        return local
+
+
+@dataclass(frozen=True)
+class TextJoin:
+    """The code that joins texts into one. Everything is copied once, into
+    one new boxed array: each literal from the module's data, where they are
+    stored end to end from `data`, and each value from its own bytes."""
+
+    program: Program
+    literals: tuple[bytes, ...]
+    data: int
+    site: str
+
+    @property
+    def total(self) -> lir.Local:
+        return lir.Local(self.site + ".length", self.program.pointer)
+
+    def value(self, index: int) -> lir.Local:
+        return lir.Local(f"{self.site}.{index}", self.program.pointer)
+
+    def start(self, index: int) -> lir.Local:
+        """Where a value goes: after the literal before it."""
+        return lir.Local(f"{self.site}.at{index}", self.program.pointer)
+
+    def length(self, index: int) -> lir.Expr:
+        return self.program.read_word(self.value(index), 2)
+
+    def end(self, index: int) -> lir.Expr:
+        """Where the literal after a value ends."""
+        p = self.program.pointer.valtype
+        after = len(self.literals[index + 1])
+        return lir.Builtin(
+            f"({p}.add ({p}.add {{0}} {{1}}) ({p}.const {after}))",
+            (self.start(index), self.length(index)),
+            self.program.pointer,
+        )
+
+    def bindings(
+        self, values: tuple[lir.Expr, ...]
+    ) -> tuple[tuple[lir.Local, lir.Expr], ...]:
+        """Each value, then where each goes, then the length of the whole."""
+        first = lir.Const(self.program.pointer, len(self.literals[0]))
+        held = tuple((self.value(i), value) for i, value in enumerate(values))
+        starts = tuple(
+            (self.start(i), first if i == 0 else self.end(i - 1))
+            for i in range(len(values))
+        )
+        return (*held, *starts, (self.total, self.end(len(values) - 1)))
+
+    def copies(self, box: lir.Local, count: int) -> tuple[lir.Expr, ...]:
+        program = self.program
+        bytes_ = program.offset_address(box, 2 * program.word)
+        first = self.copy_literal(0, bytes_, lir.Const(program.pointer, 0))
+        rest = (self.copy_value(index, bytes_) for index in range(count))
+        return first + tuple(copy for copies in rest for copy in copies)
+
+    def copy_literal(
+        self, index: int, bytes_: lir.Expr, to: lir.Expr
+    ) -> tuple[lir.Expr, ...]:
+        p = self.program.pointer.valtype
+        start = self.data + sum(map(len, self.literals[:index]))
+        length = len(self.literals[index])
+        copy = lir.Builtin(
+            f"(memory.copy ({p}.add {{0}} {{1}}) ({p}.const {start})"
+            f" ({p}.const {length}))",
+            (bytes_, to),
+            lir.Empty(),
+        )
+        return (copy,) if length else ()
+
+    def copy_value(self, index: int, bytes_: lir.Expr) -> tuple[lir.Expr, ...]:
+        """A value's bytes, then the literal after it."""
+        program = self.program
+        p = program.pointer.valtype
+        start, length = self.start(index), self.length(index)
+        source = program.span_bytes_address(self.value(index))
+        copy = lir.Builtin(
+            f"(memory.copy ({p}.add {{0}} {{1}}) {{2}} {{3}})",
+            (bytes_, start, source, length),
+            lir.Empty(),
+        )
+        end = lir.Builtin(f"({p}.add {{0}} {{1}})", (start, length), program.pointer)
+        return (copy, *self.copy_literal(index + 1, bytes_, end))
 
 
 @dataclass(frozen=True)
@@ -2322,11 +2350,9 @@ class Lowerer:
         any parameter, and releases it last."""
         program, slots = self.program, closure.lowerer.slots
         env = lir.Local(ENV, program.pointer)
-        taken, returned = (env, *closure.taken), program.ir_type(result)
-        if program.in_memory(result):
-            taken, returned = (*taken, lir.Local(OUT, program.pointer)), lir.Empty()
+        taken, returned = program.with_result_parameter((env, *closure.taken), result)
         slots.cleanup.append(lir.Call(RELEASE_ENV, (env,), lir.Empty()))
-        finished = program.finish_function_body(body.ir, result, slots)
+        finished = FunctionEnd(program, result, slots).end(body.ir)
         program.functions[closure.name] = lir.Function(
             closure.name, taken, returned, finished, frame=slots.frame
         )
@@ -2440,57 +2466,73 @@ class Lowerer:
         of this frame, whose address is the call's value.
 
         The callee owns what it is passed: the arguments, and a closure's
-        environment, are handed to it as `hold` gives them, which is also
-        what makes an address good for as long as the callee runs. An extern
-        only borrows. This call owns the result. With `mark`, what was owned
-        since then and handed to nobody is released before the call, so that
-        a call in tail position stays one.
+        environment, are handed to it as `owned_stable_value` gives them,
+        which is also what makes an address good for as long as the callee
+        runs. An extern only borrows. This call owns the result. With `mark`,
+        what was owned since then and handed to nobody is released before the
+        call, so that a call in tail position stays one.
         """
         program = self.program
         left = () if mark is None or extern else self.release_pending_since(mark)
-        into, owned = None, None
-        if program.in_memory(result):
-            into = self.slots.take(program.context.layout(result))
-            owned = program.own_place(self.slots, result, into)
+        memory = program.in_memory(result)
+        into = self.slots.take(self.context.layout(result)) if memory else None
+        homes = () if extern else self.argument_homes(arguments, env is not None)
+        binds = env is not None or bool(left)
+        bound = self.operands_in_order(arguments, site, env) if binds else ()
+        passed = tuple(local for local, _ in bound) or tuple(a.ir for a in arguments)
         type_ = program.ir_type(result)
+        made: lir.Expr
+        if isinstance(callee, str):
+            made = lir.Call(callee, passed, type_, into, homes)
+        else:
+            made = lir.CallIndirect(callee, passed, type_, into, homes)
+        value = self.owned_result(made, result, into)
+        return replace(value, ir=let_each(bound, effects_then_value(left, value.ir)))
+
+    def argument_homes(
+        self, arguments: tuple[Typed, ...], after_env: bool
+    ) -> tuple[lir.Home, ...]:
+        """Where each memory argument sits in the callee's frame, which is
+        where a tail call moves it."""
         homes: list[lir.Home] = []
         room = 0
         for index, argument in enumerate(arguments):
-            if program.in_memory(argument.type) and not extern:
-                layout = program.context.layout(argument.type)
+            if self.program.in_memory(argument.type):
+                layout = self.context.layout(argument.type)
                 offset = round_up(room, layout.align)
                 room = offset + layout.size
                 kept = self.is_own_parameter_in_place(argument, offset)
-                at = index + (env is not None)
-                homes.append(lir.Home(at, offset, layout.size, kept))
+                homes.append(lir.Home(index + after_env, offset, layout.size, kept))
+        return tuple(homes)
 
-        def call(passed: tuple[lir.Expr, ...]) -> lir.Expr:
-            nonlocal owned
-            made: lir.Expr
-            if isinstance(callee, str):
-                made = lir.Call(callee, passed, type_, into, tuple(homes))
-            else:
-                made = lir.CallIndirect(callee, passed, type_, into, tuple(homes))
-            if into is not None or not program.holds_counted_block(result):
-                return made
-            # A box that is answered: the call owns it.
-            answer = self.slots.local(type_)
-            owned = program.own_place(self.slots, result, answer)
-            return lir.Let(answer.name, made, answer)
+    def operands_in_order(
+        self, arguments: tuple[Typed, ...], site: str, env: lir.Expr | None
+    ) -> tuple[tuple[lir.Local, lir.Expr], ...]:
+        """A local for the environment and for each argument, so that they
+        are worked out first, in order, then the releases, then the call."""
+        program = self.program
+        first = (
+            () if env is None else ((lir.Local(f"{site}.env", program.pointer), env),)
+        )
+        rest = tuple(
+            (lir.Local(f"{site}.{index}", program.ir_type(a.type)), a.ir)
+            for index, a in enumerate(arguments)
+        )
+        return (*first, *rest)
 
-        if env is None and not left:
-            return Typed(call(tuple(a.ir for a in arguments)), result, owned)
-        # The arguments first, in order; then the releases; then the call.
-        bound: list[tuple[lir.Local, lir.Expr]] = []
-        if env is not None:
-            bound.append((lir.Local(f"{site}.env", program.pointer), env))
-        for index, argument in enumerate(arguments):
-            local = lir.Local(f"{site}.{index}", program.ir_type(argument.type))
-            bound.append((local, argument.ir))
-        body = effects_then_value(left, call(tuple(local for local, _ in bound)))
-        for local, value in reversed(bound):
-            body = lir.Let(local.name, value, body)
-        return Typed(body, result, owned)
+    def owned_result(
+        self, made: lir.Expr, result: t.Type, into: lir.Frame | None
+    ) -> Typed:
+        """A call's result, which the call owns: a memory value where it was
+        written, and a box in a local."""
+        program = self.program
+        if into is not None:
+            return Typed(made, result, program.own_place(self.slots, result, into))
+        if not program.holds_counted_block(result):
+            return Typed(made, result)
+        answer = self.slots.local(made.type)
+        owned = program.own_place(self.slots, result, answer)
+        return Typed(lir.Let(answer.name, made, answer), result, owned)
 
     def is_own_parameter_in_place(self, argument: Typed, offset: int) -> bool:
         """Whether an argument is one of this function's own memory
@@ -2686,19 +2728,14 @@ def free_names(node: ast.BaseNode) -> frozenset[str]:
             return frozenset[str]().union(*map(free_names, subexpressions(node)))
 
 
-def trace_last_uses(
-    node: ast.BaseNode,
-    scope: Mapping[str, Var],
-    live: frozenset[Var],
-    uses: Uses,
-    held: frozenset[Var] = frozenset(),
-) -> frozenset[Var]:
-    """The variables that are live before an expression, from those live
-    after it, noting in `uses` where each is used last.
+@dataclass(frozen=True)
+class LastUses:
+    """Find where each variable of a body is used last, noting it in `uses`.
 
-    It goes backward through the expression, against the order of
-    evaluation: a mention of a variable that is not live after it is its
-    last. A variable one branch uses and another does not is released on
+    `before` answers the variables that are live before an expression, from
+    those live after it. It goes backward through the expression, against the
+    order of evaluation: a mention of a variable that is not live after it is
+    its last. A variable one branch uses and another does not is released on
     entry to the other.
 
     `held` are the variables that a later operand of some expression around
@@ -2707,74 +2744,121 @@ def trace_last_uses(
     a mention takes a counted copy.
     """
 
-    def names(variables: frozenset[Var]) -> tuple[str, ...]:
-        return tuple(sorted(v.name for v in variables))
+    uses: Uses
+    scope: Mapping[str, Var]
+    held: frozenset[Var] = frozenset()
 
-    def bound(pattern: ast.Pattern, body: ast.Expr) -> frozenset[Var]:
+    def before(self, node: ast.BaseNode, live: frozenset[Var]) -> frozenset[Var]:
+        match node:
+            case ast.LidExpr(name=name) if name in self.scope:
+                return self.before_mention(node, live)
+            case ast.LetExpr(pattern=pattern, init=init, body=body):
+                return self.before(init, self.before_bound(pattern, body, live))
+            case ast.IfExpr():
+                return self.before_if(node, live)
+            case ast.BinaryExpr(operator="and" | "or"):
+                return self.before_logical(node, live)
+            case ast.MatchExpr():
+                return self.before_match(node, live)
+            case ast.LambdaExpr():
+                return self.before_lambda(node, live)
+            case _:
+                return self.before_operands(node, live)
+
+    def before_mention(self, node: ast.LidExpr, live: frozenset[Var]) -> frozenset[Var]:
+        variable = self.scope[node.name]
+        if variable not in live:
+            self.uses.last[id(node)] = variable.name
+        elif variable in self.held:
+            self.uses.copied.add(id(node))
+        return live | {variable}
+
+    def before_bound(
+        self, pattern: ast.Pattern, body: ast.Expr, live: frozenset[Var]
+    ) -> frozenset[Var]:
+        """What is live before a body, outside the names bound for it."""
         own = {n: Var(n) for n in bound_names(pattern)}
-        inside = trace_last_uses(body, {**scope, **own}, live, uses, held)
-        uses.unused[id(body)] = frozenset(n for n, v in own.items() if v not in inside)
+        inside = replace(self, scope={**self.scope, **own}).before(body, live)
+        unused = frozenset(n for n, v in own.items() if v not in inside)
+        self.uses.unused[id(body)] = unused
         return inside - frozenset(own.values())
 
-    match node:
-        case ast.LidExpr(name=name) if name in scope:
-            if scope[name] not in live:
-                uses.last[id(node)] = scope[name].name
-            elif scope[name] in held:
-                uses.copied.add(id(node))
-            return live | {scope[name]}
-        case ast.LetExpr(pattern=pattern, init=init, body=body):
-            return trace_last_uses(init, scope, bound(pattern, body), uses, held)
-        case ast.IfExpr(condition=condition, consequence=then, alternative=otherwise):
-            first = trace_last_uses(then, scope, live, uses, held)
-            second = trace_last_uses(otherwise, scope, live, uses, held)
-            uses.dead[id(then)] = names(second - first)
-            uses.dead[id(otherwise)] = names(first - second)
-            return trace_last_uses(condition, scope, first | second, uses, held)
-        case ast.BinaryExpr(left=left, operator="and" | "or", right=right):
-            inside = trace_last_uses(right, scope, live, uses, held)
-            uses.skipped[id(node)] = names(inside - live)
-            return trace_last_uses(left, scope, inside, uses, held)
-        case ast.MatchExpr(value=value, arms=arms):
-            befores = tuple(bound(arm.pattern, arm.body) for arm in arms)
-            every = live.union(*befores)
-            for arm, before in zip(arms, befores, strict=True):
-                uses.dead[id(arm.body)] = names(every - before)
-            return trace_last_uses(value, scope, every, uses, held)
-        case ast.LambdaExpr(params=params, body=body):
-            captured = frozenset(scope[n] for n in free_names(node) if n in scope)
-            uses.moved[id(node)] = frozenset(v.name for v in captured - live)
-            own = {p.name: Var(p.name) for p in params}
-            inside = trace_last_uses(body, own, frozenset(), uses)
-            uses.dead[id(body)] = names(frozenset(own.values()) - inside)
-            return live | captured
-        case _:
-            # Operands, last first. Whatever a later one uses and nothing
-            # after the whole does, it uses last; unless an earlier operand
-            # is the variable itself. That one hands it on, and the later
-            # ones only read it or count it: every operand is evaluated
-            # before the expression takes any, so the reading comes first.
-            operands = tuple(
-                child.value if isinstance(child, ast.RecordField) else child
-                for child in subexpressions(node)
-            )
-            after = live
-            named: dict[Var, int] = {}
-            for index, operand in enumerate(operands):
-                if isinstance(operand, ast.LidExpr) and operand.name in scope:
-                    named.setdefault(scope[operand.name], index)
-            named = {v: at for v, at in named.items() if v not in after}
-            for index, operand in reversed(tuple(enumerate(operands))):
-                handed = frozenset(v for v, at in named.items() if at < index)
-                mine = next((v for v, at in named.items() if at == index), None)
-                if mine is not None and mine in live:
-                    uses.last[id(operand)] = mine.name
-                    continue
-                later = (live - after) - handed
-                live = trace_last_uses(
-                    operand, scope, live | handed, uses, held | later
-                )
-            return live
+    def before_if(self, node: ast.IfExpr, live: frozenset[Var]) -> frozenset[Var]:
+        first = self.before(node.consequence, live)
+        second = self.before(node.alternative, live)
+        self.uses.dead[id(node.consequence)] = names_of(second - first)
+        self.uses.dead[id(node.alternative)] = names_of(first - second)
+        return self.before(node.condition, first | second)
+
+    def before_logical(
+        self, node: ast.BinaryExpr, live: frozenset[Var]
+    ) -> frozenset[Var]:
+        inside = self.before(node.right, live)
+        self.uses.skipped[id(node)] = names_of(inside - live)
+        return self.before(node.left, inside)
+
+    def before_match(self, node: ast.MatchExpr, live: frozenset[Var]) -> frozenset[Var]:
+        befores = tuple(
+            self.before_bound(arm.pattern, arm.body, live) for arm in node.arms
+        )
+        every = live.union(*befores)
+        for arm, before in zip(node.arms, befores, strict=True):
+            self.uses.dead[id(arm.body)] = names_of(every - before)
+        return self.before(node.value, every)
+
+    def before_lambda(
+        self, node: ast.LambdaExpr, live: frozenset[Var]
+    ) -> frozenset[Var]:
+        scope = self.scope
+        captured = frozenset(scope[n] for n in free_names(node) if n in scope)
+        self.uses.moved[id(node)] = frozenset(v.name for v in captured - live)
+        own = {p.name: Var(p.name) for p in node.params}
+        inside = LastUses(self.uses, own).before(node.body, frozenset())
+        self.uses.dead[id(node.body)] = names_of(frozenset(own.values()) - inside)
+        return live | captured
+
+    def before_operands(
+        self, node: ast.BaseNode, live: frozenset[Var]
+    ) -> frozenset[Var]:
+        """Operands, last first. Whatever a later one uses and nothing after
+        the whole does, it uses last; unless an earlier operand is the
+        variable itself. That one hands it on, and the later ones only read
+        it or count it: every operand is evaluated before the expression
+        takes any, so the reading comes first."""
+        operands = operands_of(node)
+        after, handed_on = live, self.handed_on(operands, live)
+        for index, operand in reversed(tuple(enumerate(operands))):
+            handed = frozenset(v for v, at in handed_on.items() if at < index)
+            mine = next((v for v, at in handed_on.items() if at == index), None)
+            if mine is not None and mine in live:
+                self.uses.last[id(operand)] = mine.name
+                continue
+            later = (live - after) - handed
+            inner = replace(self, held=self.held | later)
+            live = inner.before(operand, live | handed)
+        return live
+
+    def handed_on(
+        self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]
+    ) -> dict[Var, int]:
+        """Each variable that is itself an operand and is not used after the
+        whole, to the first operand that is it."""
+        first: dict[Var, int] = {}
+        for index, operand in enumerate(operands):
+            if isinstance(operand, ast.LidExpr) and operand.name in self.scope:
+                first.setdefault(self.scope[operand.name], index)
+        return {v: at for v, at in first.items() if v not in after}
+
+
+def names_of(variables: frozenset[Var]) -> tuple[str, ...]:
+    return tuple(sorted(v.name for v in variables))
+
+
+def operands_of(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:
+    return tuple(
+        child.value if isinstance(child, ast.RecordField) else child
+        for child in subexpressions(node)
+    )
 
 
 def bound_names(pattern: ast.Pattern) -> frozenset[str]:
