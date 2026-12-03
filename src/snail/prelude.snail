@@ -91,7 +91,7 @@ impl []T: PartialEq =
 for<T: Eq>
 impl []T: Eq =
 
-struct Spans =
+struct Spans {}
 
 impl Spans =
     def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =

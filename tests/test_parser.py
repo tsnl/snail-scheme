@@ -23,17 +23,17 @@ class ParserTests(unittest.TestCase):
         reusable = Parser()
         engine = reusable.tree_sitter_parser
         first_source = source.File(
-            Path("first.snail"), "export {} import {} struct First ="
+            Path("first.snail"), "export {} import {} struct First {}"
         )
         second_source = source.File(
-            Path("second.snail"), "export {} import {} struct Second ="
+            Path("second.snail"), "export {} import {} struct Second {}"
         )
         first = reusable.parse(first_source)
         with self.assertRaises(ParseError) as raised:
             reusable.parse(
                 source.File(
                     Path("broken.snail"),
-                    "export {} import {} struct A = impl A = def f() = [",
+                    "export {} import {} struct A {} impl A = def f() = [",
                 )
             )
         second = reusable.parse(second_source)
@@ -53,16 +53,16 @@ class ParserTests(unittest.TestCase):
             import {}
             # ordinary
             ## First struct
-            struct A =
+            struct A
             ## Field
-            value: Int32
-            other: Text
+            { value: Int32
+            , other: Text }
             ## Its methods
             impl A =
             ## Method
             def f() = 1
             ## Second struct
-            struct B =
+            struct B {}
             """)
         )
         self.assertEqual(file.docs, ("Module", "More"))
@@ -76,11 +76,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(a.field_list), 2)
         with self.assertRaises(ParseError):
             parse_text(
-                "export {} import {} struct A = impl A = def f() = 1 late: Int32"
+                "export {} import {} struct A {} impl A = def f() = 1 late: Int32"
             )
         # The previous doc marker is now an ordinary comment.
         self.assertEqual(
-            parse_text("#| ignored\nexport {} import {} struct A =").docs, ()
+            parse_text("#| ignored\nexport {} import {} struct A {}").docs, ()
         )
 
     def test_literal_values_and_locations(self) -> None:
@@ -108,9 +108,10 @@ class ParserTests(unittest.TestCase):
             textwrap.dedent("""\
             export {}
             import {}
-            struct A =
-            x: [3]{
-                v: Text,
+            struct A {
+                x: [3]{
+                    v: Text,
+                },
             }
             for<T: I + J>
             impl Pair<T, A>: J =
@@ -201,7 +202,7 @@ class ParserTests(unittest.TestCase):
             ## Box docs
             struct Box<
                 T: Any,
-            > = value: T
+            > { value: T }
             for<T: Any>
             impl Box<T> =
             ## Method docs
@@ -237,7 +238,7 @@ class ParserTests(unittest.TestCase):
 
     def test_generic_parameter_suffixes(self) -> None:
         file = parse_text(
-            "export {} import {} struct Pair<T: Any, U: Any> = for<T: Any, U: Any> impl Pair<T, U> = def choose<V: Any>(self, value: V) = value"
+            "export {} import {} struct Pair<T: Any, U: Any> {} for<T: Any, U: Any> impl Pair<T, U> = def choose<V: Any>(self, value: V) = value"
         )
         pair = expect(file.definitions[0], ast.Struct)
         self.assertEqual([f.name for f in pair.formals], ["T", "U"])
@@ -247,12 +248,12 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(method.formals_trailing_comma)
         self.assertTrue(method.has_self)
         for text in (
-            "for T struct Box =",
-            "for (T) struct Box =",
-            "for <T> struct Box =",
-            "export {} import {} struct Box = for T impl Box = def get(self) = self",
-            "export {} import {} struct Box<> =",
-            "export {} import {} struct Box = impl Box = def get<>(self) = self",
+            "for T struct Box {}",
+            "for (T) struct Box {}",
+            "for <T> struct Box {}",
+            "export {} import {} struct Box {} for T impl Box = def get(self) = self",
+            "export {} import {} struct Box<> {}",
+            "export {} import {} struct Box {} impl Box = def get<>(self) = self",
         ):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse_text(text)
@@ -262,7 +263,7 @@ class ParserTests(unittest.TestCase):
             textwrap.dedent("""\
             export {}
             import {}
-            struct Box<T: Any> = value: T
+            struct Box<T: Any> { value: T }
             for<T: Any>
             impl Box<T> =
                 def get(
@@ -283,18 +284,18 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(static.params), 1)
         for text in (
             "module M =",
-            "export {} import {} struct A = impl A = def f() = A.x",
-            "export {} import {} struct A = impl A = def f(x, self) = x",
-            "export {} import {} struct A = impl A = def f(self: A) = self",
-            "export {} import {} struct A = impl A = def f(self, self) = self",
-            "export {} import {} struct A = impl A = def f() = let self = 1 in self",
+            "export {} import {} struct A {} impl A = def f() = A.x",
+            "export {} import {} struct A {} impl A = def f(x, self) = x",
+            "export {} import {} struct A {} impl A = def f(self: A) = self",
+            "export {} import {} struct A {} impl A = def f(self, self) = self",
+            "export {} import {} struct A {} impl A = def f() = let self = 1 in self",
         ):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse_text(text)
 
     def test_parser_uses_text_without_reading_path(self) -> None:
         file = source.File(
-            Path("/nonexistent/snail-input.snail"), "export {} import {} struct A ="
+            Path("/nonexistent/snail-input.snail"), "export {} import {} struct A {}"
         )
         parsed = parser.parse(file)
         self.assertIs(parsed.loc.source, file)
@@ -425,7 +426,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(call.type_arguments), 1)
         # `derive` is reserved, so it ends an expression and begins a definition.
         _, struct = parse_text(
-            "export {} import {} impl A = def f() = x derive(Eq) struct S ="
+            "export {} import {} impl A = def f() = x derive(Eq) struct S {}"
         ).definitions
         self.assertEqual([d.name for d in expect(struct, ast.Struct).derives], ["Eq"])
 
@@ -446,9 +447,10 @@ class ParserTests(unittest.TestCase):
             ## Not f's: a blank line or code would end the run.
             ## Equal by value.
             derive(Eq)
-            struct S =
+            struct S {
                 ## The count.
                 n: Int32
+            }
             """)
         )
         impl, struct = file.definitions
@@ -480,21 +482,21 @@ class ParserTests(unittest.TestCase):
 
     def test_invalid_syntax_has_location(self) -> None:
         for text in [
-            "export {} import {} struct A = impl A = def f() = let mut x = 1 in x",
-            "export {} import {} struct A = impl A = def f() = x := 1",
-            "export {} import {} struct A = impl A = def f() = T(1)",
-            "export {} import {} struct A = impl A = def f() = [1,,]",
-            "export {} import {} struct A = impl A = def f() = if true then 1",
-            "export {} import {} struct A = impl A = def f(x) = x",
-            "export {} import {} struct A = x",
+            "export {} import {} struct A {} impl A = def f() = let mut x = 1 in x",
+            "export {} import {} struct A {} impl A = def f() = x := 1",
+            "export {} import {} struct A {} impl A = def f() = T(1)",
+            "export {} import {} struct A {} impl A = def f() = [1,,]",
+            "export {} import {} struct A {} impl A = def f() = if true then 1",
+            "export {} import {} struct A {} impl A = def f(x) = x",
+            "export {} import {} struct A { x }",
             "export {} import {} struct A extends B =",
-            "export {} import {} struct A = impl A = def f(self) -> Int32",
+            "export {} import {} struct A {} impl A = def f(self) -> Int32",
             "export {} import {} trait I = x: Int32",
-            "export {} import {} struct A = def f() = 1",
+            "export {} import {} struct A { def f() = 1 }",
             "export {} import {} struct A with I =",
             "export {} import {} impl A: =",
             "export {} import {} impl<T> A<T> =",
-            "export {} import {} struct A = impl A = def f() = Array(1)",
+            "export {} import {} struct A {} impl A = def f() = Array(1)",
         ]:
             with self.subTest(text=text), self.assertRaises(ParseError) as raised:
                 parse_text(text)
@@ -574,7 +576,7 @@ class ParserTests(unittest.TestCase):
                 path = root / parent / "example.part.snail"
                 path.parent.mkdir()
                 path.write_text(
-                    "export {} import {} struct Main = impl Main = def main() = () struct Other = impl Other = def main() = ()"
+                    "export {} import {} struct Main {} impl Main = def main() = () struct Other {} impl Other = def main() = ()"
                 )
                 digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
                 for entry in ("Main", "Other"):
@@ -636,7 +638,7 @@ class ParserTests(unittest.TestCase):
         self.assertIn("File(", Path(result.stdout.strip()).read_text())
         with tempfile.TemporaryDirectory() as directory:
             bad = Path(directory) / "bad.snail"
-            bad.write_text("export {} import {} struct A = impl A = def f() = [")
+            bad.write_text("export {} import {} struct A {} impl A = def f() = [")
             result = subprocess.run(
                 [
                     sys.executable,

@@ -55,8 +55,10 @@ it is written. An impl must be in the module that declares its type or its
 trait, so every module sees the same impls of a trait. The prelude,
 `src/snail/prelude.snail`, is imported whole by every module.
 
-A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a
-type methods of its own, and `impl Point: Shape =` implements a trait. A trait's
+A struct is its fields, written in braces like a record type, `struct Vec2 {
+x: Float32, y: Float32 }`, or `struct Marker {}` with none; methods live in
+`impl` blocks. `impl Point =` gives a type methods of its own, and
+`impl Point: Shape =` implements a trait. A trait's
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
@@ -125,8 +127,8 @@ like static methods, `Print.print_utf8(bytes)`. An impl block can wrap one in a
 method; an impl cannot import one itself.
 
 ```snail
-struct Print =
-    extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"
+struct Print
+{ extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8" }
 ```
 
 An extern def has the signature of any def, minus `self` and type parameters,

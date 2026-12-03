@@ -18,7 +18,7 @@ impl Shape =
         | Shape.Rect(w, h) -> w * h
         | Shape.Empty -> 0
 
-struct ShapeDemo =
+struct ShapeDemo {}
 
 impl ShapeDemo =
     def total(shapes: List<Shape>, sum: Int32) -> Int32 =
@@ -30,5 +30,5 @@ impl ShapeDemo =
         let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
         if ShapeDemo.total(shapes, 0) == 24 then Print.print_utf8("total area 24\n".utf8()) else ()
 
-struct Print =
-    extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"
+struct Print
+{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }

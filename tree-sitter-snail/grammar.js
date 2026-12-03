@@ -78,15 +78,17 @@ export default grammar({
             ")",
         ),
 
-        // A struct is its fields and the functions it imports from the host.
+        // A struct is its fields and the functions it imports from the host,
+        // in braces like a record type: `struct Vec2 { x: Float32, y: Float32 }`.
         // Its methods are in impl blocks, which may wrap the imports.
         struct: $ => seq(
             repeat(field("attribute", $.attribute)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
-            "=",
-            repeat(choice(field("field", $.field_decl), field("extern", $.extern_def))),
+            "{",
+            comma(choice(field("field", $.field_decl), field("extern", $.extern_def))),
+            "}",
         ),
 
         // `enum Color = Red | Green | Rgb(UInt8, UInt8, UInt8)`, the first bar

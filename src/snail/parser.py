@@ -466,13 +466,15 @@ class Builder:
         return tuple(self.text(n) for n in node.children_by_field_name("name"))
 
     def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:
-        """The run of `##` lines right before a node, with nothing else between."""
+        """The run of `##` lines right before a node, with nothing else between
+        but the brace or comma that opens a field: `## doc` then `, y: T`."""
         run: list[tree_sitter.Node] = []
         end = node.start_byte
         for doc in reversed(self.notes):
             if doc.end_byte > end:
                 continue
-            if doc.type != "definition_doc" or self.data[doc.end_byte : end].strip():
+            between = self.data[doc.end_byte : end].strip()
+            if doc.type != "definition_doc" or between not in (b"", b"{", b","):
                 break
             run.append(doc)
             end = doc.start_byte

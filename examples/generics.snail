@@ -4,8 +4,7 @@ export {}
 import {}
 
 ## A value with its type preserved.
-struct Box<T: Any> =
-    value: T
+struct Box<T: Any> { value: T }
 
 for<T: Any>
 impl Box<T> =
@@ -14,12 +13,12 @@ impl Box<T> =
     ## A method with its own type parameter.
     def keep<U: Any>(self, other: U) -> U = other
 
-struct Identity =
+struct Identity {}
 
 impl Identity =
     def apply<T: Any>(value: T) -> T = value
 
-struct GenericDemo =
+struct GenericDemo {}
 
 impl GenericDemo =
     def main() =
@@ -29,5 +28,5 @@ impl GenericDemo =
         let text = Identity.apply("hello\n") in
         if number == 42 then Print.print_utf8(box.keep::<Text>(text).utf8()) else ()
 
-struct Print =
-    extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"
+struct Print
+{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }

@@ -1,7 +1,7 @@
 export {}
 import {}
 
-struct Fibonacci =
+struct Fibonacci {}
 
 impl Fibonacci =
     def fn(n: Int32) -> Int32 =
@@ -17,5 +17,5 @@ impl Fibonacci =
         let f1 = Fibonacci.fn(44) in
         if f0 + f1 == 969323029 then Print.print_utf8("969323029\n".utf8()) else ()
 
-struct Print =
-    extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"
+struct Print
+{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }
