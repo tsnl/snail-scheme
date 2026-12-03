@@ -1250,6 +1250,48 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(raised.exception.id, "infinite-size")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_blocks_are_counted_and_freed(self) -> None:
+        # `run` fails a program that ends with a block not freed, or that
+        # grows its memory past what a loop that frees would need.
+        declarations = textwrap.dedent("""\
+            struct Named { name: Text, tags: []Text }
+            enum Tree = Leaf | Node { left: &Tree, value: Text, right: &Tree }
+            impl Tree =
+                def size(self) -> Int32 =
+                    match self with
+                    | Tree.Leaf -> 0
+                    | Tree.Node { left, right } -> left.size() + 1 + right.size()
+            struct Loops
+            impl Loops =
+                def texts(n: Int32, last: Text) -> Text =
+                    if n == 0 then last else
+                        Loops.texts(n - 1, fmt("{}", "0123456789".concat(last).utf8().len()))
+                def boxes(n: Int32, held: &Named) -> USize =
+                    if n == 0 then held.tags.len() else
+                        Loops.boxes(n - 1, &Named { name = held.name, tags = held.tags.subspan(0, 1) })
+                def closures(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
+                    if n == 0 then f(0) else
+                        let text = fmt("{}", n) in
+                        Loops.closures(n - 1, |x| f(x) + Int32(text.utf8().len()))
+                def pick(first: Bool, a: &Tree, b: &Tree) -> &Tree = if first then a else b
+            """)
+        cases = {
+            # Blocks shared by several owners, and owners of several kinds.
+            'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [n, n, n] in show(copies[2].tags[1])': "b\n",
+            'let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf, value = fmt("{}", 1), right = &Tree.Node { left = leaf, value = "v", right = leaf } } in show(tree.size())': "2\n",
+            'let a = &Tree.Leaf in let b = &Tree.Node { left = a, value = fmt("{}", 2), right = a } in show(Loops.pick(false, a, b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
+            # A closure owns what it captures, and the call that runs it owns it.
+            'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || f(1).concat(f(2)) in show(g())': "7-17-2\n",
+            # Loops: each turn frees what the turn before made.
+            'show(Loops.texts(200000, "").utf8().len())': "2\n",
+            'show(Loops.boxes(200000, &Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() }))': "1\n",
+            "show(Loops.closures(2000, |x| x))": "6893\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body, declarations)), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {
@@ -1269,13 +1311,7 @@ class BackendTests(unittest.TestCase):
                     wat = wasm.emit(lower.lower(sources, entry))
                     output = Path(directory) / path.stem
                     bundle = dist.build(wat, output, "nodejs", sources[0].file.loc)
-                    result = subprocess.run(
-                        (NODE, str(bundle.entry)),
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                    )
-                    self.assertEqual(result.stdout, expected)
+                    self.assertEqual(run_bundle(bundle), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
@@ -1372,14 +1408,16 @@ def execute(module: lir.Module) -> str:
             capture_output=True,
             text=True,
         )
-        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}}}}}); console.log(instance.exports.main());'
+        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}}}}}); console.log(instance.exports.main()); console.log(instance.exports.snail_live_blocks());'
         result = subprocess.run(
             (NODE, "--input-type=module", "-e", script),
             check=True,
             capture_output=True,
             text=True,
         )
-        return result.stdout.strip()
+        answer, live = result.stdout.strip().rsplit("\n", 1)
+        assert live == "0", f"{live} blocks were never freed"
+        return answer
 
 
 def run(text: str) -> str:
@@ -1389,10 +1427,42 @@ def run(text: str) -> str:
     wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main"))
     with tempfile.TemporaryDirectory() as directory:
         bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
-        result = subprocess.run(
-            (NODE, str(bundle.entry)), capture_output=True, text=True, check=True
+        return run_bundle(bundle)
+
+
+def run_bundle(bundle: dist.Bundle) -> str:
+    """Run a Node bundle's program and answer its output. A program that ends
+    with a block allocated and not freed fails."""
+    assert NODE is not None
+    script = bundle.entry.with_name("checked.mjs")
+    script.write_text(
+        textwrap.dedent(f"""\
+        import {{ readFile }} from "node:fs/promises";
+        import {{ instantiate }} from "./snail_runtime_common.mjs";
+
+        const bytes = await readFile(new URL("./{bundle.wasm.name}", import.meta.url));
+        const instance = await instantiate(bytes, (text) => process.stdout.write(text));
+        instance.exports.main();
+        const live = instance.exports.snail_live_blocks();
+        if (live !== 0) {{
+            console.error(`${{live}} blocks were never freed`);
+            process.exit(3);
+        }}
+        // A loop that frees what it allocates stays small.
+        const megabytes = instance.exports.memory.buffer.byteLength >> 20;
+        if (megabytes > 64) {{
+            console.error(`the memory grew to ${{megabytes}} MB`);
+            process.exit(4);
+        }}
+        """)
+    )
+    command = (NODE, str(script))
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise subprocess.CalledProcessError(
+            result.returncode, command, result.stdout, result.stderr
         )
-        return result.stdout
+    return result.stdout
 
 
 def main_program(body: str, declarations: str = "") -> str:

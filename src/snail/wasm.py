@@ -12,9 +12,10 @@ the module as a whole:
   branch, its instructions run in line.
 - A `let` gets a Wasm local of its own. A Wasm local belongs to its whole
   function, so a name that the function binds more than once is numbered.
-- Memory is laid out from address 0: a null page that nothing is stored in,
-  the module's data, the stack, then the heap. The allocator is emitted here,
-  as Wasm; no host code allocates.
+- Memory is laid out from address 0: a few bytes nothing is stored in, so no
+  address is 0, the module's data, the allocator's lists, the stack, then the
+  heap. The allocator and the counting of owners are emitted here, as Wasm; no
+  host code allocates.
 """
 
 import dataclasses
@@ -39,26 +40,33 @@ STACK_BYTES = 1 << 20
 def emit(module: lir.Module) -> str:
     functions = module.functions
     p = module.pointer
-    stack = align(module.data_end, 16)
+    word = 8 if p == "i64" else 4
+    lists = align(module.data_end, 16)
+    stack = lists + LISTS * word
     heap = stack + STACK_BYTES
     pages = heap // PAGE + 1
     index = "i64 " if p == "i64" else ""
-    table = (
-        (
-            f"(table {len(module.table)} funcref)",
-            f"(elem (i32.const 0) func {' '.join(map(ident, module.table))})",
-        )
+    elements = (
+        (f"(elem (i32.const 0) func {' '.join(map(ident, module.table))})",)
         if module.table
         else ()
+    )
+    runtime = (
+        RUNTIME.replace("LISTS", str(lists))
+        .replace("WORD", str(word))
+        .replace("SHIFT", str(3 if p == "i64" else 2))
+        .replace("BITS", str(8 * word))
+        .replace("PTR", p)
     )
     sections = (
         *(emit_import(f) for f in functions if f.link_name is not None),
         f'(memory (export "memory") {index}{pages})',
         f"(global {SP} (mut {p}) ({p}.const {stack}))",
         f"(global {HEAP} (mut {p}) ({p}.const {heap}))",
-        *table,
+        f"(table {len(module.table)} funcref)",
+        *elements,
         *(f"(data ({p}.const {d.address}) {quote(d.content)})" for d in module.data),
-        RUNTIME.replace("WORD", str(8 if p == "i64" else 4)).replace("PTR", p),
+        runtime,
         *(emit_function(f, p, heap) for f in functions if f.link_name is None),
     )
     return "(module\n" + "\n".join(s for s in sections if s) + ")\n"
@@ -74,19 +82,59 @@ SP = '$"@sp"'
 HEAP = '$"@heap"'
 BASE = '$"@base"'
 
-# The allocator: memory is taken from the end of the heap and never given
-# back. `snail_alloc_bytes` makes a boxed array of bytes for the host to fill:
-# a count of 1, the length, then the bytes. PTR is the pointer type and WORD
-# its size in bytes.
+# How many lists of free blocks the allocator keeps: one for each power of
+# two a block's size can be.
+LISTS = 64
+
+# The allocator and the counting of owners. PTR is the pointer type, WORD its
+# size in bytes, BITS in bits, SHIFT the log of WORD, and LISTS the address of
+# the lists of free blocks.
+#
+# A block's size is rounded up to a power of two, 16 at least, and each size
+# has a list of the blocks freed at it, linked through their first words. An
+# empty list takes a block from the end of the heap, growing the memory.
+# Whoever frees a block says its size, so a block carries none.
+#
+# A counted block starts with its count of owners. A count of -1 marks data
+# the module came with, which is never freed. `@last` gives up one owner and
+# says whether none is left; what the block held is then for the caller to
+# drop. `snail_alloc_bytes` makes a boxed array of bytes for the host to fill:
+# a count of 1, the length, then the bytes. `snail_live_blocks` is how many
+# blocks are allocated and not freed, which a program ends with at 0.
 RUNTIME = """\
+(global $"@live" (mut i32) (i32.const 0))
+(func $"@list" (param $size PTR) (result PTR)
+  (PTR.add
+    (PTR.const LISTS)
+    (PTR.shl
+      (PTR.sub
+        (PTR.const BITS)
+        (PTR.clz
+          (PTR.sub
+            (select
+              (local.get $size)
+              (PTR.const 16)
+              (PTR.gt_u (local.get $size) (PTR.const 16)))
+            (PTR.const 1))))
+      (PTR.const SHIFT))))
 (func $"@alloc" (param $size PTR) (result PTR)
+  (local $list PTR)
   (local $at PTR)
   (local $end PTR)
+  (global.set $"@live" (i32.add (global.get $"@live") (i32.const 1)))
+  (local.set $list (call $"@list" (local.get $size)))
+  (local.set $at (PTR.load (local.get $list)))
+  (if (PTR.ne (local.get $at) (PTR.const 0))
+    (then
+      (PTR.store (local.get $list) (PTR.load (local.get $at)))
+      (return (local.get $at))))
   (local.set $at (global.get $"@heap"))
   (local.set $end
-    (PTR.and
-      (PTR.add (PTR.add (local.get $at) (local.get $size)) (PTR.const 15))
-      (PTR.const -16)))
+    (PTR.add
+      (local.get $at)
+      (PTR.shl
+        (PTR.const 1)
+        (PTR.shr_u (PTR.sub (local.get $list) (PTR.const LISTS)) (PTR.const SHIFT)))))
   (if (PTR.gt_u
         (PTR.shr_u (PTR.add (local.get $end) (PTR.const 65535)) (PTR.const 16))
         (memory.size))
@@ -100,12 +148,40 @@ RUNTIME = """\
         (then (unreachable)))))
   (global.set $"@heap" (local.get $end))
   (local.get $at))
+(func $"@free" (param $at PTR) (param $size PTR)
+  (local $list PTR)
+  (global.set $"@live" (i32.sub (global.get $"@live") (i32.const 1)))
+  (local.set $list (call $"@list" (local.get $size)))
+  (PTR.store (local.get $at) (PTR.load (local.get $list)))
+  (PTR.store (local.get $list) (local.get $at)))
+(func $"@retain" (param $at PTR)
+  (if (PTR.eqz (local.get $at)) (then (return)))
+  (if (PTR.lt_s (PTR.load (local.get $at)) (PTR.const 0)) (then (return)))
+  (PTR.store (local.get $at) (PTR.add (PTR.load (local.get $at)) (PTR.const 1))))
+(func $"@last" (param $at PTR) (result i32)
+  (local $count PTR)
+  (if (PTR.eqz (local.get $at)) (then (return (i32.const 0))))
+  (local.set $count (PTR.load (local.get $at)))
+  (if (PTR.lt_s (local.get $count) (PTR.const 0)) (then (return (i32.const 0))))
+  (if (PTR.eqz (local.get $count)) (then (unreachable)))
+  (local.set $count (PTR.sub (local.get $count) (PTR.const 1)))
+  (PTR.store (local.get $at) (local.get $count))
+  (PTR.eqz (local.get $count)))
+(func $"@release.env" (param $env PTR)
+  (if (call $"@last" (local.get $env))
+    (then
+      (return_call_indirect (param PTR)
+        (local.get $env)
+        (i32.load offset=WORD (local.get $env))))))
 (func $"@alloc_bytes" (export "snail_alloc_bytes") (param $length PTR) (result PTR)
   (local $box PTR)
-  (local.set $box (call $"@alloc" (PTR.add (local.get $length) (PTR.const 16))))
+  (local.set $box
+    (call $"@alloc" (PTR.add (local.get $length) (PTR.const 16))))
   (PTR.store (local.get $box) (PTR.const 1))
   (PTR.store offset=WORD (local.get $box) (local.get $length))
-  (local.get $box))"""
+  (local.get $box))
+(func (export "snail_live_blocks") (result i32)
+  (global.get $"@live"))"""
 
 
 def emit_import(function: lir.Function) -> str:
