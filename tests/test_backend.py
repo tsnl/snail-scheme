@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from snail import ast, dist, lir, lower, parser, source, vocab, wasm
+from snail import ast, dist, lir, lower, modules, parser, source, vocab, wasm
 from snail.excepts import UserError
 from snail.parser import ParseError
 
@@ -52,7 +52,7 @@ class BackendTests(unittest.TestCase):
         assert isinstance(main_impl, ast.Impl)
         self.assertEqual(print_impl.def_list[0].link_name, "print")
         self.assertIsInstance(main_impl.def_list[0].body, ast.StaticMethodCallExpr)
-        module = lower.lower((file,), "Main")
+        module = lower.lower((modules.Source("main", file),), "Main")
         extern = next(f for f in module.functions if f.link_name is not None)
         self.assertEqual(extern.result, lir.Empty())
         for text in (
@@ -77,11 +77,12 @@ class BackendTests(unittest.TestCase):
             """)
         )
         self.assertEqual(
-            [f.name for f in module.functions], ["Main.main", "Identity.id<Int32>"]
+            [f.name for f in module.functions],
+            ["main.Main.main", "main.Identity.id<Int32>"],
         )
         text = lir.format_lir(module)
-        self.assertIn("(call Identity.id<Int32> 1)", text)
-        self.assertIn('(func $"Identity.id<Int32>"', wasm.emit(module))
+        self.assertIn("(call main.Identity.id<Int32> 1)", text)
+        self.assertIn('(func $"main.Identity.id<Int32>"', wasm.emit(module))
 
     def test_rule_diagnostics(self) -> None:
         cases = (
@@ -375,8 +376,8 @@ class BackendTests(unittest.TestCase):
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
         wat = wasm.emit(module)
-        self.assertIn('(type $"Wrapped" (struct ))', wat)
-        self.assertIn('(type $"Mixed" (struct (field i32) (field i32)))', wat)
+        self.assertIn('(type $"main.Wrapped" (struct ))', wat)
+        self.assertIn('(type $"main.Mixed" (struct (field i32) (field i32)))', wat)
         self.assertNotIn("Marker", wat.split("(func")[1])
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
@@ -483,8 +484,6 @@ class BackendTests(unittest.TestCase):
                 def size(self) -> Int32 = self.area() + 1
             for<T: Shape> impl Box<T> =
                 def area(self) -> Int32 = value.area()
-            impl Int32 =
-                def doubled(self) -> Int32 = self * 2
             trait Sized: Shape =
             impl Square: Sized =
             struct Main =
@@ -502,7 +501,7 @@ class BackendTests(unittest.TestCase):
                 "def main() -> Int32 = Box { value = Rect { w = 2, h = 5 } }.area()",
                 "10",
             ),
-            ("def main() -> Int32 = Square { side = 2 }.size().doubled()", "10"),
+            ("def main() -> Int32 = Square { side = 2 }.size() * 2", "10"),
         )
         for main, expected in cases:
             with self.subTest(main=main):
@@ -560,6 +559,57 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(execute(compile_text(program)), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_modules(self) -> None:
+        files = {
+            "geo/points.snail": """\
+                export { Point, Area }
+                struct Point =
+                    x: Int32
+                    y: Int32
+                struct Hidden =
+                trait Area =
+                    def area(self) -> Int32
+                impl Point =
+                    def sum(self) -> Int32 = x + y
+                impl Point: Area =
+                    def area(self) -> Int32 = x * y
+                """,
+            "other.snail": """\
+                export { Point, Maker }
+                ## Another Point, which must not collide with geo.points'.
+                struct Point =
+                    z: Int64
+                struct Maker =
+                impl Maker =
+                    def make() -> Point = Point { z = 7 }
+                    def z(p: Point) -> Int32 = Int32(p.z)
+                """,
+            "main.snail": """\
+                import {
+                    geo.points { Point, Area }
+                    other { Maker }
+                }
+                struct Main =
+                impl Main =
+                    def total<T: Area>(shape: T) -> Int32 = shape.area()
+                    def main() -> Int32 =
+                        let p = Point { x = 2, y = 3 } in
+                        p.sum() * 1000 + Main.total(p) * 10 + Maker.z(Maker.make())
+                """,
+        }
+        self.assertEqual(execute(load_program(files)), "5067")
+        failures = {
+            "import { geo.points { Hidden } } struct Main =": "missing-symbol",
+            "import { nowhere { Thing } } struct Main =": "missing-module",
+            "import { geo.points { Point } } struct Point =": "duplicate-name",
+            "import { geo.points { Point } } struct Main = impl Point = def f() = ()": "orphan-impl",
+        }
+        for main, id_ in failures.items():
+            with self.subTest(main=main), self.assertRaises(UserError) as raised:
+                load_program({**files, "main.snail": main})
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {
@@ -572,14 +622,14 @@ class BackendTests(unittest.TestCase):
         }
         for path in sorted(examples.glob("*.snail")):
             with self.subTest(path=path.name):
-                file = parser.Parser().parse(source.File(path, path.read_text()))
-                wasm.emit(lower.lower((file,), entries[path.stem]))
+                sources = modules.load(path, parser.Parser())
+                wasm.emit(lower.lower(sources, entries[path.stem]))
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
         text = 'struct Main = impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print = impl Print = extern print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
         file = parse(text)
-        module = lower.lower((file,), "Main")
+        module = lower.lower((modules.Source("main", file),), "Main")
         assert NODE is not None
         with tempfile.TemporaryDirectory() as directory:
             targets: tuple[vocab.Target, ...] = ("nodejs", "browser")
@@ -684,7 +734,18 @@ def execute(module: lir.Module) -> str:
 
 
 def compile_text(text: str) -> lir.Module:
-    return lower.lower((parse(text),), "Main")
+    return lower.lower((modules.Source("main", parse(text)),), "Main")
+
+
+def load_program(files: dict[str, str]) -> lir.Module:
+    """Write the files to a directory, then lower from its main.snail."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(textwrap.dedent(text))
+        sources = modules.load(root / "main.snail", parser.Parser())
+        return lower.lower(sources, "Main")
 
 
 def parse(text: str) -> ast.File:

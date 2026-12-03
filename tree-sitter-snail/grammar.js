@@ -46,6 +46,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
+            "export", "import",
             "match", "with",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
@@ -61,8 +62,26 @@ export default grammar({
     rules: {
         file: $ => seq(
             repeat(field("docs", $.module_doc)),
-            repeat(choice($.struct, $.enum, $.trait, $.impl)),
+            repeat(choice($.export, $.import, $.struct, $.enum, $.trait, $.impl)),
         ),
+
+        //
+        // Modules
+        //
+
+        // Each file is a module. `export { Point }` exports Point's bundle:
+        // the declaration and its impls.
+        export: $ => seq("export", "{", comma(field("name", $.tid)), "}"),
+
+        // `import { geo.points { Point } }` reads geo/points.snail.
+        import: $ => seq("import", "{", repeat(field("group", $.import_group)), "}"),
+        import_group: $ => seq(
+            field("module", $.module_path),
+            "{",
+            comma(field("name", $.tid)),
+            "}",
+        ),
+        module_path: $ => sep1($.lid, "."),
 
         //
         // Definitions

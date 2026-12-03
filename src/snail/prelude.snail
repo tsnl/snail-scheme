@@ -1,0 +1,6 @@
+#! What every module sees without importing it.
+
+export { Any }
+
+## Every type implements Any, so `T: Any` asks nothing of T.
+trait Any =

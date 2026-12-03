@@ -29,6 +29,7 @@ __all__ = [
     "DotExpr",
     "Enum",
     "EnumCase",
+    "Export",
     "Expr",
     "Field",
     "FieldPattern",
@@ -39,6 +40,7 @@ __all__ = [
     "IdType",
     "IfExpr",
     "Impl",
+    "Import",
     "IndexExpr",
     "IntExpr",
     "LambdaExpr",
@@ -85,8 +87,25 @@ class BaseNode:
 
 @dataclass(frozen=True, kw_only=True)
 class File(BaseNode):
+    """A module: what it exports, what it imports, and what it declares."""
+
     definitions: tuple[Struct | Enum | Trait | Impl, ...] = ()
     docs: tuple[str, ...] = ()
+    exports: tuple[Export, ...] = ()
+    imports: tuple[Import, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Export(BaseNode):
+    names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class Import(BaseNode):
+    """Names from one module: `geo.points { Point }`."""
+
+    module: str
+    names: tuple[str, ...] = ()
 
 
 #

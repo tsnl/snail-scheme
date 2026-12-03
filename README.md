@@ -35,6 +35,23 @@ writes nothing.
 
 ## The language
 
+Each file is a module, named by its path from the entry file's directory:
+`geo/points.snail` is `geo.points`.
+
+```snail
+export { Point, Area }
+import {
+    geo.shapes { Circle }
+}
+```
+
+Exporting a struct, enum or trait exports its bundle: the declaration and the
+impls written beside it. Importing a name brings that bundle's impls into scope,
+and a call finds methods only among the impls in scope where it is written. An
+impl must be in the module that declares its type or its trait, so every module
+that can name both sees the same impls. The prelude, `src/snail/prelude.snail`,
+is imported whole by every module.
+
 A struct is its fields; methods live in `impl` blocks. `impl Point =` gives a type
 methods of its own, and `impl Point: Shape =` implements a trait. A trait's
 methods without a body are required of each impl; its methods with a body serve

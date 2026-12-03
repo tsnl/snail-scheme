@@ -7,7 +7,7 @@ from pathlib import Path
 from pprint import pformat
 from typing import cast
 
-from . import dist, lir, lower, source, vocab, wasm
+from . import dist, lir, lower, modules, source, vocab, wasm
 from .excepts import UserError
 from .parser import Parser
 
@@ -35,7 +35,7 @@ def main() -> None:
     mode = cast(str, args.emit)
     command = cast(str, args.command)
     if re.fullmatch(r"(?:_[0-9_]*)?[A-Z][a-zA-Z0-9_]*", entry) is None:
-        args_parser.error("entry class must be a type identifier")
+        args_parser.error("entry struct must be a type identifier")
     digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
     directory = Path("build/snail") / f"{path.stem}-{digest}-{entry}"
     output = directory / entry
@@ -48,7 +48,7 @@ def main() -> None:
                 output.with_suffix(".ast"), pformat(tree, sort_dicts=False) + "\n"
             )
             return
-        module = lower.lower((tree,), entry)
+        module = lower.lower(modules.load(path, parser), entry)
         if mode == "check":
             return
         if mode == "lir":

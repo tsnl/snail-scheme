@@ -6,7 +6,8 @@ struct type aliases its declaration, and declarations compare by identity, so
 types are nominal.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 
 from . import ast, vocab
 
@@ -18,6 +19,7 @@ __all__ = [
     "Field",
     "FnType",
     "ImplDecl",
+    "Module",
     "ParamType",
     "PrimitiveType",
     "RecordType",
@@ -36,27 +38,31 @@ __all__ = [
 #
 
 
-def describe(type_: Type) -> str:
-    """Spell a type as source would; this also names its specializations."""
+def describe(type_: Type, qualified: bool = False) -> str:
+    """Spell a type as source would, or qualified by module to name what is emitted."""
+
     match type_:
         case PrimitiveType(name=name):
             return name
         case ArrayType(element=element, length=length):
-            return f"[{length}]{describe(element)}"
+            return f"[{length}]{describe(element, qualified)}"
         case SpanType(element=element):
-            return f"[]{describe(element)}"
+            return f"[]{describe(element, qualified)}"
         case RecordType(fields=fields):
             return (
-                "{" + ", ".join(f"{f.name}: {describe(f.type)}" for f in fields) + "}"
+                "{"
+                + ", ".join(f"{f.name}: {describe(f.type, qualified)}" for f in fields)
+                + "}"
             )
         case (
             StructType(declaration=declaration, arguments=arguments)
             | EnumType(declaration=declaration, arguments=arguments)
         ):
-            spelled = ", ".join(map(describe, arguments))
-            return declaration.name + (f"<{spelled}>" if arguments else "")
+            spelled = ", ".join(map(partial(describe, qualified=qualified), arguments))
+            name = declaration.qualified if qualified else declaration.name
+            return name + (f"<{spelled}>" if arguments else "")
         case FnType(params=params, result=result):
-            return f"Fn({', '.join(map(describe, params))}) -> {describe(result)}"
+            return f"Fn({', '.join(map(partial(describe, qualified=qualified), params))}) -> {describe(result, qualified)}"
         case ParamType(name=name):
             return name
 
@@ -95,35 +101,68 @@ type Type = (
 
 
 #
-# Declarations
+# Modules and declarations
 #
+
+
+@dataclass(eq=False)
+class Module:
+    """A file's module: the names visible in it and the impls in scope there.
+
+    Declaring fills both, after which they are only read. Each declaration
+    points to its module, so a body is resolved where it is written.
+    """
+
+    name: str
+    visible: dict[str, Declaration] = field(
+        default_factory=lambda: dict[str, Declaration]()
+    )
+    impls: list[ImplDecl] = field(default_factory=lambda: list[ImplDecl]())
+
+
+type Declaration = StructDecl | EnumDecl | TraitDecl
 
 
 @dataclass(frozen=True, eq=False)
 class StructDecl:
     node: ast.Struct
+    module: Module
 
     @property
     def name(self) -> str:
         return self.node.name
+
+    @property
+    def qualified(self) -> str:
+        return f"{self.module.name}.{self.node.name}"
 
 
 @dataclass(frozen=True, eq=False)
 class EnumDecl:
     node: ast.Enum
+    module: Module
 
     @property
     def name(self) -> str:
         return self.node.name
+
+    @property
+    def qualified(self) -> str:
+        return f"{self.module.name}.{self.node.name}"
 
 
 @dataclass(frozen=True, eq=False)
 class TraitDecl:
     node: ast.Trait
+    module: Module
 
     @property
     def name(self) -> str:
         return self.node.name
+
+    @property
+    def qualified(self) -> str:
+        return f"{self.module.name}.{self.node.name}"
 
 
 @dataclass(frozen=True, eq=False)
@@ -132,15 +171,16 @@ class ImplDecl:
 
     node: ast.Impl
     trait: TraitDecl | None
+    module: Module
 
 
 @dataclass(frozen=True)
 class Bundle:
     """What is exported together under one name: a declaration and its impls.
 
-    An impl joins the bundle of the type it is for when that type is declared
-    here, and otherwise its trait's. Every bundle is in scope until there are
-    imports.
+    An impl joins the bundle of the type it is for when its module declares
+    that type, and otherwise its trait's: an impl must be in the module of one
+    of them. Importing a name brings its bundle's impls into scope.
     """
 
     name: str

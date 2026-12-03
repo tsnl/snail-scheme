@@ -116,6 +116,21 @@ class Builder:
                         for n in node.named_children
                         if n.type in ("struct", "enum", "trait", "impl")
                     ),
+                    exports=tuple(
+                        ast.Export(loc=self.loc(n), names=self.names(n))
+                        for n in node.named_children
+                        if n.type == "export"
+                    ),
+                    imports=tuple(
+                        ast.Import(
+                            loc=self.loc(g),
+                            module=self.text(g.child_by_field_name("module") or g),
+                            names=self.names(g),
+                        )
+                        for n in node.named_children
+                        if n.type == "import"
+                        for g in n.children_by_field_name("group")
+                    ),
                 )
             case "struct":
                 return ast.Struct(
@@ -417,6 +432,9 @@ class Builder:
         except (SyntaxError, ValueError) as error:
             raise ParseError(loc, "invalid-escape", "invalid string escape") from error
         return value
+
+    def names(self, node: tree_sitter.Node) -> tuple[str, ...]:
+        return tuple(self.text(n) for n in node.children_by_field_name("name"))
 
     def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:
         # Strip the marker and at most one conventional separating space.
