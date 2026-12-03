@@ -2753,7 +2753,7 @@ def subexpressions(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:
 
 
 #
-# Exhaustiveness
+# Pieces of lowered code, and literals
 #
 
 
@@ -2798,6 +2798,11 @@ def literal_value(node: ast.Expr) -> int | float | None:
             return -value if sign == "-" else value
         case _:
             return None
+
+
+#
+# Patterns
+#
 
 
 @dataclass(frozen=True)
@@ -2848,7 +2853,6 @@ def field_pattern(pattern: ast.StructPattern, name: str) -> ast.Pattern:
     return ast.WildcardPattern(loc=pattern.loc)
 
 
-#
 #
 # Types from syntax
 #

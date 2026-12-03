@@ -1,3 +1,5 @@
+#! The smallest program: one line of output.
+
 export {}
 import {}
 

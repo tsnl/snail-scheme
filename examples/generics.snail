@@ -3,6 +3,16 @@
 export {}
 import {}
 
+struct GenericDemo {}
+
+impl GenericDemo =
+    def main() =
+        let box = Box<Int32> { value = 42 } in
+        let nested: Box<Box<Int32>> = Box { value = box } in
+        let number = Identity.apply<Int32>(nested.get().get()) in
+        let text = Identity.apply("hello\n") in
+        Print.print("" << number << " " << box.keep::<Text>(text))
+
 ## A value with its type preserved.
 struct Box<T: Any> { value: T }
 
@@ -17,15 +27,5 @@ struct Identity {}
 
 impl Identity =
     def apply<T: Any>(value: T) -> T = value
-
-struct GenericDemo {}
-
-impl GenericDemo =
-    def main() =
-        let box = Box<Int32> { value = 42 } in
-        let nested: Box<Box<Int32>> = Box { value = box } in
-        let number = Identity.apply<Int32>(nested.get().get()) in
-        let text = Identity.apply("hello\n") in
-        Print.print("" << number << " " << box.keep::<Text>(text))
 
 struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

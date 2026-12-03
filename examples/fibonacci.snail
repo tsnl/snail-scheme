@@ -1,9 +1,16 @@
+#! Fibonacci numbers by plain recursion.
+
 export {}
 import {}
 
 struct Fibonacci {}
 
 impl Fibonacci =
+    def main() =
+        let f0 = Fibonacci.fn(42) in
+        let f1 = Fibonacci.fn(44) in
+        Print.print("" << f0 + f1 << "\n")
+
     def fn(n: Int32) -> Int32 =
         if n <= 1 then
             n
@@ -11,10 +18,5 @@ impl Fibonacci =
             let f0 = Fibonacci.fn(n - 1) in
             let f1 = Fibonacci.fn(n - 2) in
             f0 + f1
-
-    def main() =
-        let f0 = Fibonacci.fn(42) in
-        let f1 = Fibonacci.fn(44) in
-        Print.print("" << f0 + f1 << "\n")
 
 struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

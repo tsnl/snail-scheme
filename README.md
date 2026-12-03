@@ -109,8 +109,9 @@ and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
 whose supertrait is `PartialEq`, adds the promise that every value equals itself;
 floats are `PartialEq` only. `derive(PartialEq, Eq)` before a struct or enum
 writes these impls: field by field, or case then payload, with each type
-parameter bounded by the trait too. `Text`, spans and arrays compare their
-elements. Nothing compares by identity.
+parameter bounded by the trait too. `Text` and spans compare their elements; an
+array compares through its span, `a.span() == b.span()`, until a type parameter
+can stand for its length. Nothing compares by identity.
 
 `a << b` shifts integers; on any other type it calls `a.shl(b)`. `Text` is a
 stream to build text in: `"n = " << n << "\n"` builds left to right, each `<<`
@@ -153,7 +154,10 @@ it, as in `Int64(n)`: a float becomes an integer by rounding toward zero and
 saturating at the type's limits, and an integer becomes a narrower one by
 dropping the bits that do not fit.
 
-Recursion is the only loop, and a call in tail position does not grow the stack.
+Recursion is the only loop. A call in tail position does not grow the stack, so
+a loop over many values is written as one: it passes what it has so far to the
+next call, as `sum` in `examples/arrays_records.snail` does. Any other recursion
+is as deep as the stack allows.
 
 Runtime functions are imported by structs, alongside their fields, and called
 like static methods, `Print.print("n = " << n << "\n")`. An impl block can wrap

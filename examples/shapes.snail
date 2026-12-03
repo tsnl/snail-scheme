@@ -3,12 +3,24 @@
 export {}
 import {}
 
+struct ShapeDemo {}
+
+impl ShapeDemo =
+    def main() =
+        let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
+        Print.print("total area " << ShapeDemo.total(shapes, 0) << "\n")
+
+    def total(shapes: List<Shape>, sum: Int32) -> Int32 =
+        match shapes with
+        | List.Nil -> sum
+        | List.Cons(shape, rest) -> ShapeDemo.total(rest, sum + shape.area())
+
+enum List<T: Any> = Nil | Cons(T, List<T>)
+
 enum Shape =
 | Circle(Int32)
 | Rect(Int32, Int32)
 | Empty
-
-enum List<T: Any> = Nil | Cons(T, List<T>)
 
 impl Shape =
     ## Areas in whole units, with pi taken as 3.
@@ -17,17 +29,5 @@ impl Shape =
         | Shape.Circle(r) -> 3 * r * r
         | Shape.Rect(w, h) -> w * h
         | Shape.Empty -> 0
-
-struct ShapeDemo {}
-
-impl ShapeDemo =
-    def total(shapes: List<Shape>, sum: Int32) -> Int32 =
-        match shapes with
-        | List.Nil -> sum
-        | List.Cons(shape, rest) -> ShapeDemo.total(rest, sum + shape.area())
-
-    def main() =
-        let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
-        Print.print("total area " << ShapeDemo.total(shapes, 0) << "\n")
 
 struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

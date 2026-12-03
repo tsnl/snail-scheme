@@ -3,25 +3,15 @@
 export {}
 import {}
 
-trait Named =
-    def name(self) -> Text
-    ## A method with a body serves every impl, which cannot replace it.
-    def greeting(self) -> Text = self.name()
+struct TraitDemo {}
 
-struct Point { x: Int32, y: Int32 }
+impl TraitDemo =
+    def main() =
+        let point = Point { x = 2, y = 3 } in
+        let labelled = LabelledPoint { point = point, label = "origin-ish" } in
+        Print.print(TraitDemo.greet(labelled) << " " << labelled.point << "\n")
 
-## Composition over inheritance: a labelled point holds a point.
-struct LabelledPoint { point: Point, label: Text }
-
-impl Point =
-    def total(self) -> Int32 = x + y
-
-## A type writes itself through what its parts write.
-impl Point: Display =
-    def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"
-
-impl LabelledPoint: Named =
-    def name(self) -> Text = label
+    def greet<T: Shout>(value: T) -> Text = value.shout()
 
 trait Shout =
     def shout(self) -> Text
@@ -31,14 +21,21 @@ for<T: Named>
 impl T: Shout =
     def shout(self) -> Text = self.greeting()
 
-struct TraitDemo {}
+trait Named =
+    def name(self) -> Text
+    ## A method with a body serves every impl, which cannot replace it.
+    def greeting(self) -> Text = self.name()
 
-impl TraitDemo =
-    def greet<T: Shout>(value: T) -> Text = value.shout()
+## Composition over inheritance: a labelled point holds a point.
+struct LabelledPoint { point: Point, label: Text }
 
-    def main() =
-        let point = Point { x = 2, y = 3 } in
-        let labelled = LabelledPoint { point = point, label = "origin-ish" } in
-        Print.print(TraitDemo.greet(labelled) << " " << labelled.point << "\n")
+impl LabelledPoint: Named =
+    def name(self) -> Text = label
+
+struct Point { x: Int32, y: Int32 }
+
+## A type writes itself through what its parts write.
+impl Point: Display =
+    def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"
 
 struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
