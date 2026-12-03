@@ -87,12 +87,12 @@ impl Text: Eq
 
 ## Spans are equal when their elements are, in order.
 for<T: PartialEq>
-impl []T: PartialEq =
-    def eq(self, other: []T) -> Bool =
+impl Span<T>: PartialEq =
+    def eq(self, other: Span<T>) -> Bool =
         self.len() == other.len() and Spans.equal_from(self, other, 0)
 
 for<T: Eq>
-impl []T: Eq
+impl Span<T>: Eq
 
 ## Boxes are equal when what they hold is.
 for<T: PartialEq>
@@ -105,7 +105,7 @@ impl &T: Eq
 struct Spans
 
 impl Spans =
-    def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
+    def equal_from<T: PartialEq>(left: Span<T>, right: Span<T>, index: USize) -> Bool =
         if index == left.len() then true
         else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
 
@@ -144,13 +144,13 @@ impl Float32: Pod
 impl Float64: Pod
 
 ## A value, or nothing: what an operation answers when it may have no answer.
-derive(PartialEq, Eq)
 enum Option<T: Any> = None | Some { value: T }
+derive(PartialEq, Eq)
 
 impl Text =
     ## The text whose UTF-8 is a span of bytes, which it shares, or nothing
     ## when the bytes are not well-formed UTF-8. `text.utf8()` is its inverse.
-    def try_from_utf8(bytes: []UInt8) -> Option<Text> =
+    def try_from_utf8(bytes: Span<UInt8>) -> Option<Text> =
         if Utf8.valid(bytes) then Option.Some { value = Text(bytes) } else Option.None
 
 ## What `fmt` can hold: `fmt("n = {}\n", n)` puts `n.display()` where the `{}`

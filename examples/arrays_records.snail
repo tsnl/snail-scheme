@@ -11,13 +11,13 @@ struct ArrayMath
 
 impl ArrayMath =
     ## `[10, 20, 30].span()` passes a span over all three.
-    def summarize(values: []Int32) -> {first: Int32, total: Int32} =
+    def summarize(values: Span<Int32>) -> {first: Int32, total: Int32} =
         { first = values[0], total = ArrayMath.sum(values, 0) }
 
     ## A loop is a tail call, which does not grow the stack: add the first
     ## value to the total so far, then go on with the rest, a subspan of the
     ## same array.
-    def sum(values: []Int32, total: Int32) -> Int32 =
+    def sum(values: Span<Int32>, total: Int32) -> Int32 =
         if values.len() == 0 then total else
             ArrayMath.sum(values.subspan(1, values.len() - 1), total + values[0])
 

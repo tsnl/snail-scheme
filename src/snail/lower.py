@@ -1004,9 +1004,9 @@ class Program:
 
     def release_array(self, element: t.Type) -> str:
         """The function that gives up one owner of a boxed array, which a
-        `&[n]T` and every span of it share. Its length is in the block."""
+        `&Arr<T, n>` and every span of it share. Its length is in the block."""
         erased = t.erase(element)
-        name = f"@release []{t.describe(erased, qualified=True)}"
+        name = f"@release Span<{t.describe(erased, qualified=True)}>"
         if name in self.functions:
             return name
         p = self.pointer.valtype
@@ -4169,7 +4169,9 @@ ENV = "@env"
 # The emitter's function that gives up one owner of a closure's environment.
 RELEASE_ENV = "@release.env"
 
-BUILTIN_TYPE_NAMES = frozenset((*builtins.VALTYPES, "USize", "Text", "Fn", "Self"))
+BUILTIN_TYPE_NAMES = frozenset(
+    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span")
+)
 
 # Where a pattern the checker makes up stands: it is never reported.
 ANYWHERE = Loc(

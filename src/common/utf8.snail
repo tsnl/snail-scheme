@@ -8,14 +8,14 @@ impl Utf8 =
     ## Whether bytes are well-formed UTF-8: every scalar value in the fewest
     ## bytes that hold it, none past U+10FFFF, and no surrogate.
     ## `Text.try_from_utf8(bytes)` is a text when this holds.
-    def valid(bytes: []UInt8) -> Bool = Utf8.rest(bytes, 0)
+    def valid(bytes: Span<UInt8>) -> Bool = Utf8.rest(bytes, 0)
 
     ## Whether the bytes from an index on are well-formed, the index being
     ## where a scalar value starts. Its first byte says how many more it has,
     ## and what range the first of those is in. The ranges are what leaves out
     ## a value in more bytes than it needs, the surrogates, and every value
     ## past U+10FFFF.
-    def rest(bytes: []UInt8, at: USize) -> Bool =
+    def rest(bytes: Span<UInt8>, at: USize) -> Bool =
         if at == bytes.len() then true else
         let lead = bytes[at] in
         if lead < 128 then Utf8.rest(bytes, at + 1)
@@ -32,7 +32,7 @@ impl Utf8 =
     ## Whether a scalar value's last `count` bytes are at an index, the first
     ## of them from `low` to `high` and the others continuation bytes, 128 to
     ## 191, and the bytes after them are well-formed.
-    def tail(bytes: []UInt8, at: USize, count: USize, low: UInt8, high: UInt8) -> Bool =
+    def tail(bytes: Span<UInt8>, at: USize, count: USize, low: UInt8, high: UInt8) -> Bool =
         if count == 0 then Utf8.rest(bytes, at)
         else if at == bytes.len() then false
         else if bytes[at] < low or bytes[at] > high then false

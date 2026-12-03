@@ -49,9 +49,9 @@ def describe(type_: Type, qualified: bool = False) -> str:
         case PrimitiveType(name=name):
             return name
         case ArrayType(element=element, length=length):
-            return f"[{length}]{describe(element, qualified)}"
+            return f"Arr<{describe(element, qualified)}, {length}>"
         case SpanType(element=element):
-            return f"[]{describe(element, qualified)}"
+            return f"Span<{describe(element, qualified)}>"
         case BoxType(element=element):
             return f"&{describe(element, qualified)}"
         case RecordType(fields=fields):
@@ -247,7 +247,7 @@ class PrimitiveType:
 
 @dataclass(frozen=True)
 class ArrayType:
-    """`[n]T`: exactly `length` values."""
+    """`Arr<T, n>`: exactly `length` values."""
 
     element: Type
     length: int
@@ -255,7 +255,7 @@ class ArrayType:
 
 @dataclass(frozen=True)
 class SpanType:
-    """`[]T`: a view of some count of values in a boxed array."""
+    """`Span<T>`: a view of some count of values in a boxed array."""
 
     element: Type
 

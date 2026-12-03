@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import subprocess
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import textwrap
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 
 from snail import ast, source
 from snail.parser import ParseError, Parser
@@ -105,9 +107,9 @@ class ParserTests(unittest.TestCase):
         file = parse_text(
             textwrap.dedent("""\
             struct A {
-                x: [3]{
+                x: Arr<{
                     v: Text,
-                },
+                }, 3>,
             }
             for<T: I + J>
             impl Pair<T, A>: J =
@@ -437,9 +439,22 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expression("x.f < y", ast.BinaryExpr).operator, "<")
         call = expression("x.f::<Int32>(y)", ast.MethodCallExpr)
         self.assertEqual(len(call.type_arguments), 1)
-        # `derive` is reserved, so it ends an expression and begins a definition.
-        _, struct = parse_text("impl A = def f() = x derive(Eq) struct S").definitions
+        # `derive` follows the struct or enum it is for, and nothing else. It
+        # is reserved, so it never continues an expression.
+        _, struct, enum = parse_text(
+            "impl A = def f() = x struct S derive(Eq) enum E = A | B derive(Eq) derive(Pod)"
+        ).definitions
         self.assertEqual([d.name for d in expect(struct, ast.Struct).derives], ["Eq"])
+        self.assertEqual(
+            [d.name for d in expect(enum, ast.Enum).derives], ["Eq", "Pod"]
+        )
+        for text in (
+            "derive(Eq) struct S",
+            "impl A = def f() = x derive(Eq)",
+            "trait T derive(Eq)",
+        ):
+            with self.subTest(text=text), self.assertRaises(ParseError):
+                parse_text(text)
 
     def test_receivers_are_closed_forms(self) -> None:
         node = expression("if c then a else b.f()", ast.IfExpr)
@@ -455,11 +470,11 @@ class ParserTests(unittest.TestCase):
                 def f() = x
             ## Not f's: a blank line or code would end the run.
             ## Equal by value.
-            derive(Eq)
             struct S {
                 ## The count.
                 n: Int32
             }
+            derive(Eq)
             """)
         )
         impl, struct = file.definitions
@@ -519,7 +534,7 @@ class ParserTests(unittest.TestCase):
             struct Main
             impl Main =
                 def one() -> Int32 = 1
-            const pair: [2]Int8 = [1, -1]
+            const pair: Arr<Int8, 2> = [1, -1]
             """)
         )
         tau, pair = file.constants
@@ -541,6 +556,59 @@ class ParserTests(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse_text(text)
+
+    def test_the_grammar_is_lr1(self) -> None:
+        # Tree-sitter builds an LR(1) table. It refuses a grammar with a
+        # conflict unless the grammar declares the conflict, and then parses
+        # both ways at once, or settles it by a precedence. This grammar does
+        # neither, so that it generates at all says one token of lookahead
+        # decides every step; and no scanner outside the grammar reads input.
+        generated = Path(__file__).parent.parent / "tree-sitter-snail" / "src"
+        grammar = cast(
+            dict[str, object], json.loads((generated / "grammar.json").read_text())
+        )
+        for declared in ("conflicts", "precedences", "externals"):
+            with self.subTest(declared=declared):
+                self.assertEqual(grammar[declared], [])
+        settled = {"PREC", "PREC_LEFT", "PREC_RIGHT", "PREC_DYNAMIC"}
+        self.assertEqual(rule_kinds(grammar["rules"]) & settled, set())
+
+    def test_arrays_and_spans_are_written_as_generic_types(self) -> None:
+        file = parse_text(
+            "struct S { a: Arr<Int32, 3>, s: Span<Arr<&T, 2>>, p: Pair<Span<T>> }"
+        )
+        a, s, p = (
+            f.declaration.type
+            for f in expect(file.definitions[0], ast.Struct).field_list
+        )
+        array = expect(a, ast.ArrayType)
+        self.assertEqual(expect(array.element, ast.PrimitiveType).name, "Int32")
+        self.assertEqual(expect(array.length, ast.Const).value, 3)
+        span = expect(s, ast.ArrayType)
+        self.assertIsNone(span.length)
+        inner = expect(span.element, ast.ArrayType)
+        self.assertIsInstance(inner.element, ast.BoxType)
+        self.assertEqual(expect(inner.length, ast.Const).value, 2)
+        (argument,) = expect(p, ast.IdType).arguments
+        self.assertIsNone(expect(argument, ast.ArrayType).length)
+        # They take what they take, and a number is an argument of Arr alone.
+        failures = {
+            "struct S { a: Arr<Int32> }": "type-argument-count",
+            "struct S { a: Arr<3, Int32> }": "type-argument-count",
+            "struct S { a: Arr<Int32, 3, 4> }": "type-argument-count",
+            "struct S { a: Arr }": "type-argument-count",
+            "struct S { a: Span }": "type-argument-count",
+            "struct S { a: Span<Int32, 3> }": "type-argument-count",
+            "struct S { a: Pair<Int32, 3> }": "invalid-syntax",
+            "impl A = def f() = x.g::<3>()": "invalid-syntax",
+            # The old spellings are gone.
+            "struct S { a: [3]Int32 }": "invalid-syntax",
+            "struct S { a: []Int32 }": "invalid-syntax",
+        }
+        for text, id_ in failures.items():
+            with self.subTest(text=text), self.assertRaises(ParseError) as raised:
+                parse_text(text)
+            self.assertEqual(raised.exception.id, id_)
 
     def test_invalid_syntax_has_location(self) -> None:
         for text in [
@@ -750,6 +818,18 @@ def expression[T: ast.Expr](text: str, cls: type[T]) -> T:
         ast.Impl,
     )
     return expect(owner.def_list[0].body, cls)
+
+
+def rule_kinds(node: object) -> set[str]:
+    """Every kind of rule in a generated grammar's rules, or in one of them."""
+    if isinstance(node, list):
+        return set[str]().union(*(rule_kinds(n) for n in cast(list[object], node)))
+    if not isinstance(node, dict):
+        return set()
+    rule = cast(dict[str, object], node)
+    kind = rule.get("type")
+    own = {kind} if isinstance(kind, str) else set[str]()
+    return own.union(*(rule_kinds(n) for n in rule.values()))
 
 
 def parse_text(text: str) -> ast.File:

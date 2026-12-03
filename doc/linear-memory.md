@@ -7,15 +7,15 @@ prints it and emits the allocator.
 ## What the owner decided
 
 - No WasmGC. Values live in Wasm locals and in one linear memory.
-- Structs, records, enums and `[n]T` arrays are inline values. Copying one
+- Structs, records, enums and `Arr<T, n>` arrays are inline values. Copying one
   copies its bytes.
 - `&T` is the only pointer: a reference-counted box that holds one `T`. The
   compiler inserts every change to a count. There is no `Box` and no `Drop`.
 - `p.*` copies the value out of a box. Field access and method calls go
   through a box without writing `.*`.
-- An array and a span are different things. An array `[n]T` is a value, held
+- An array and a span are different things. An array `Arr<T, n>` is a value, held
   inline wherever its owner is; it is on the heap only when it is boxed,
-  `&[n]T`. A span `[]T` refers to the contents of a boxed array.
+  `&Arr<T, n>`. A span `Span<T>` refers to the contents of a boxed array.
 - A pointer and a span both put what they point at on the heap: making either
   of a value that is not boxed boxes it.
 - A type that holds itself is written with `&`:
@@ -28,13 +28,13 @@ prints it and emits the allocator.
 The owner has seen these but not confirmed each one.
 
 - `&e` puts the value of `e` in a new box. `&` is a prefix operator beside
-  `-`, `!` and `~`, and a type former: `&Point`, `&[4]Int32`.
+  `-`, `!` and `~`, and a type former: `&Point`, `&Arr<Int32, 4>`.
 - A box is seen through wherever a value is read: a field `p.x`, a method call
   `p.f()`, an index `p[i]`, and a pattern that tests something. Only making a
   box (`&e`) and copying one out (`p.*`) are written.
 - A method is looked up on `&T` first, then on `T`.
 - The prelude implements `PartialEq`, `Eq` and `Display` for `&T` through `T`.
-- `a.span()` shares the box when `a` is a `&[n]T`. When `a` is an array held
+- `a.span()` shares the box when `a` is a `&Arr<T, n>`. When `a` is an array held
   anywhere else, the array is copied into a new box first.
 - A type with no finite size (`struct S { s: S }`) is the error `infinite-size`,
   reported where the type is declared.
@@ -48,18 +48,18 @@ A value is one of three kinds:
 | Kind | Types | In Wasm |
 | --- | --- | --- |
 | Scalar | integers, floats, `Bool`, `&T` | one value: `i32`, `i64`, `f32` or `f64` |
-| Memory | structs, records, enums, `[n]T`, `[]T`, `Text`, closures | an address; the bytes are in memory |
+| Memory | structs, records, enums, `Arr<T, n>`, `Span<T>`, `Text`, closures | an address; the bytes are in memory |
 | Empty | `Unit` and other types of size zero | nothing |
 
 Layout follows C: fields in declaration order (records by name), each aligned
 to its own alignment, the whole padded to the largest. Sizes on `wasm32`, with
 `wasm64` in parentheses:
 
-- `&T`: 4 (8). A span `[]T` and `Text`: the boxed array, an offset into it and
+- `&T`: 4 (8). A span `Span<T>` and `Text`: the boxed array, an offset into it and
   a count: 12 (24).
 - A closure: the table index of its code, then its environment: 8 (16).
 - An enum: a 4-byte tag, then a payload as large as its largest case.
-- `[n]T`: `n` elements, each padded to the element's alignment.
+- `Arr<T, n>`: `n` elements, each padded to the element's alignment.
 
 The heap holds three kinds of block. Each starts with a count of its owners; a
 count of -1 marks data the module came with, which is never freed.
@@ -67,12 +67,12 @@ count of -1 marks data the module came with, which is never freed.
 | Block | Layout | Freed by |
 | --- | --- | --- |
 | Box of `T` | count, `T` | a function generated for `T`, named where the box is released |
-| Boxed array, `&[n]T` | count, length, elements | one generated for the element type, which reads the length |
+| Boxed array, `&Arr<T, n>` | count, length, elements | one generated for the element type, which reads the length |
 | Closure environment | count, table index of its own function, captures | that function, called through the table |
 
 A boxed array stores its length because a span that refers to it has the type
-`[]T`, which does not say how many elements to release. A `&[n]T` and every
-span of it hold the same block and share its count.
+`Span<T>`, which does not say how many elements to release. A `&Arr<T, n>` and
+every span of it hold the same block and share its count.
 
 A text literal is a boxed array of bytes in the module's data, with a count of
 -1, and next to it a span over the array. Evaluating the literal is a constant:
@@ -172,6 +172,6 @@ its size, so a block carries none.
 - A block's size is rounded up to a power of two, which wastes up to half of a
   large block.
 - A growable buffer, so that text built in a loop is not copied on every turn.
-- Const type parameters, so that `[N]T` can be generic over `N`. Until then
+- Const type parameters, so that `Arr<T, N>` can be generic over `N`. Until then
   nothing in the language can speak of arrays of every length, and the compiler
   itself compares them: `a == b` is a loop over the two arrays' addresses.

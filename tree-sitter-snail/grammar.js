@@ -72,9 +72,10 @@ export default grammar({
         // Definitions
         //
 
-        // `derive(PartialEq, Eq)` asks for the impls a trait can write
-        // itself, from the fields or cases. `derive` is reserved, so it can
-        // never continue an expression.
+        // `derive(PartialEq, Eq)` after a struct or an enum, by convention on
+        // a line of its own, asks for the impls a trait can write itself, from
+        // the fields or cases. `derive` is reserved, so it can never continue
+        // an expression.
         attribute: $ => seq(
             "derive",
             "(",
@@ -86,23 +87,23 @@ export default grammar({
         // `struct Vec2 { x: Float32, y: Float32 }`. One with no fields has no
         // braces either: `struct Marker`. Its methods are in impl blocks.
         struct: $ => seq(
-            repeat(field("attribute", $.attribute)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
             optional(seq("{", comma1(field("field", $.field_decl)), "}")),
+            repeat(field("attribute", $.attribute)),
         ),
 
         // `enum Color = Red | Green | Rgb { r: UInt8, g: UInt8, b: UInt8 }`,
         // the first bar optional, so each case may start a line.
         enum: $ => seq(
-            repeat(field("attribute", $.attribute)),
             "enum",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
             "=",
             optional("|"),
             sep1(field("case", $.enum_case), "|"),
+            repeat(field("attribute", $.attribute)),
         ),
 
         // A case holds its values as named fields, like a struct, and one
@@ -489,8 +490,7 @@ export default grammar({
         //
 
         type: $ => choice(
-            $.id_type, $.primitive_type, $.record_type, $.array_type, $.fn_type,
-            $.box_type,
+            $.id_type, $.primitive_type, $.record_type, $.fn_type, $.box_type,
         ),
 
         // `&T`: a counted box that holds one `T`, the only pointer.
@@ -506,6 +506,9 @@ export default grammar({
             field("result", $.type),
         ),
         record_type: $ => seq("{", comma($.param), "}"),
+        // A type by its name, with its arguments. `Arr<Int32, 3>` holds three
+        // values and `Span<Int32>` is a view of any count: they are written as
+        // any generic type is, and a number is an argument of `Arr` alone.
         id_type: $ => seq(
             field("name", $.tid),
             optional(field("arguments", $.type_argument_list)),
@@ -517,15 +520,7 @@ export default grammar({
             "Float32", "Float64", "Text", "Bool", "Unit",
         ),
 
-        // `[3]Int32` holds three; `[]Int32` is a span, a view of any count.
-        array_type: $ => seq(
-            "[",
-            optional(field("length", $.const)),
-            "]",
-            field("element", $.type),
-        ),
-
-        // A constant known when the program is compiled. Only Int64 for now.
+        // A constant known when the program is compiled: an array's length.
         const: $ => field("value", $.int_literal),
 
         //
@@ -564,7 +559,11 @@ export default grammar({
             field("name", $.tid),
             optional(seq(":", sep1(field("bound", $.type), "+"))),
         ),
-        type_argument_list: $ => seq("<", comma1(field("type", $.type)), ">"),
+        type_argument_list: $ => seq(
+            "<",
+            comma1(field("type", choice($.type, $.const))),
+            ">",
+        ),
 
         param_list: $ => choice($.self_param_list, $.plain_param_list),
         self_param_list: $ => seq("(", field("self", "self"), optional(choice(

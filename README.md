@@ -87,8 +87,8 @@ There are no trait objects: every call is resolved when the caller is
 specialized.
 
 An enum is one of its cases, each with fields of its own, named as a struct's
-are: `enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }`. There are no
-tuples. A case is written with its enum, `List.Cons { head = 1, tail = List.Nil }`,
+are: `enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }`. There are no
+tuples. A case is written with its enum, `List.Cons { head = 1, tail = &List.Nil }`,
 in expressions and in `match` arms, which test literals, cases
 (`List.Cons { head, tail }`), struct fields (`Point { x, y = 0 }`) and record
 fields (`{ x, y = 0 }`) and bind names. A field a pattern does not name is not
@@ -115,9 +115,16 @@ keeps `T.f<U>()`.
 `a == b` compares by value: it calls `a.eq(b)` from the prelude's `PartialEq`,
 and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
 whose supertrait is `PartialEq`, adds the promise that every value equals itself;
-floats are `PartialEq` only. `derive(PartialEq, Eq)` before a struct or enum
-writes these impls: field by field, or case then its fields, with each type
-parameter bounded by the trait too. `Text`, spans and arrays compare their
+floats are `PartialEq` only. `derive(PartialEq, Eq)` after a struct or enum, by
+convention on the next line, writes these impls: field by field, or case then
+its fields, with each type parameter bounded by the trait too:
+
+```snail
+struct Point { x: Int32, y: Int32 }
+derive(PartialEq, Eq)
+```
+
+`Text`, spans and arrays compare their
 elements, in order. An array is `PartialEq` when its elements are, and `Eq` when
 they are; the compiler says so itself, since no type parameter can stand for a
 length and so no impl can be written for arrays of every length. Nothing
@@ -189,9 +196,9 @@ them. A struct of such fields says so with `derive(Pod)`, and has no type
 parameters yet. `Bool` is not `Pod`, nor is anything that holds a box, a span or
 a text. `value.cast::<To>()` is the same bytes as a value of another `Pod` type
 of the same size: `1.0.cast::<UInt64>()` is the bits of a `Float64`, and
-`n.cast::<[4]UInt8>()` the bytes of a `UInt32`, least first. Sizes that differ
-are an error, reported where a generic method is used when it is one that casts
-its type parameter.
+`n.cast::<Arr<UInt8, 4>>()` the bytes of a `UInt32`, least first. Sizes that
+differ are an error, reported where a generic method is used when it is one
+that casts its type parameter.
 
 `const tau: Float64 = 6.283185307179586` names a value for the whole module,
 between its other definitions. It is worked out when the program is compiled;
@@ -228,18 +235,20 @@ as it is and the address of anything else, which it reads in the program's
 memory and only borrows; for a result that is not a scalar it is handed the
 address to write at.
 
-An array and a span are different things. `[3]Int32` is an array: three
+An array and a span are different things. `Arr<Int32, 3>` is an array: three
 values, held inline like any value, its length a constant written in the type.
-It is on the heap only when it is boxed, `&[3]Int32`. `[]Int32` is a span: a
-view of some count of values in a boxed array. `a.span()` is a span over all of
-an array: it shares the box of a `&[3]Int32`, and an array held anywhere else
-goes into a new box first. Nothing converts one implicitly.
+It is on the heap only when it is boxed, `&Arr<Int32, 3>`. `Span<Int32>` is a
+span: a view of some count of values in a boxed array. Both are builtin, and
+are written as any generic type is; a number is a type argument of `Arr` alone.
+An array's value is written in brackets, `[1, 2, 3]`. `a.span()` is a span over
+all of an array: it shares the box of a `&Arr<Int32, 3>`, and an array held
+anywhere else goes into a new box first. Nothing converts one implicitly.
 `s.subspan(start, count)` is a span of `count` values from `start`, in the same
 box, and traps unless they are all within `s`. Indexing checks an array's
 length or a span's count. Both have `len()`, and both compare with `==`.
 
-`Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
-without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies
+`Text` wraps a span of its UTF-8 bytes, `Span<UInt8>`, which `text.utf8()`
+returns without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies
 nothing either: it is `Option.Some { value = text }`, the text over a span of
 bytes, or `Option.None` when they are not well-formed UTF-8. A string literal's
 escapes are `\n`, `\r`, `\t`, `\0`, `\\`,

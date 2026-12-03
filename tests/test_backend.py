@@ -50,7 +50,7 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'struct Print impl Print = extern def print_utf8(text: []UInt8) from "print" struct Main impl Main = def main() = Print.print_utf8("hello".utf8())'
+            'struct Print impl Print = extern def print_utf8(text: Span<UInt8>) from "print" struct Main impl Main = def main() = Print.print_utf8("hello".utf8())'
         )
         _, print_impl, _, main_impl = file.definitions
         assert isinstance(print_impl, ast.Impl)
@@ -200,7 +200,7 @@ class BackendTests(unittest.TestCase):
             ),
             ("struct S impl S: Int32", "not-a-trait"),
             (
-                "struct Main impl Main = def main() = let a: []Int32 = [1, 2] in ()",
+                "struct Main impl Main = def main() = let a: Span<Int32> = [1, 2] in ()",
                 "type-mismatch",
             ),
             (
@@ -228,7 +228,7 @@ class BackendTests(unittest.TestCase):
                 "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } trait K = def f(self) -> Inner<Bool>",
                 "unsatisfied-bound",
             ),
-            ("derive(Show) struct S", "not-derivable"),
+            ("struct S derive(Show)", "not-derivable"),
             (
                 "struct S struct Main impl Main = def main() = let b = S {} == S {} in ()",
                 "undefined-operator",
@@ -243,7 +243,7 @@ class BackendTests(unittest.TestCase):
                 "undefined-operator",
             ),
             (
-                "derive(Eq) struct S struct Main impl Main = def main() = let b = S {} == S {} in ()",
+                "struct S derive(Eq) struct Main impl Main = def main() = let b = S {} == S {} in ()",
                 "unsatisfied-bound",
             ),
             ("trait E: Missing", "missing-symbol"),
@@ -257,11 +257,11 @@ class BackendTests(unittest.TestCase):
                 "bound-cycle",
             ),
             (
-                "struct Main impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
+                "struct Main impl Main = def main() = let a: Arr<Int32, 2> = [1, 2, 3] in ()",
                 "type-mismatch",
             ),
             (
-                "struct Main impl Main = def main() = let a = [1].span() in let b: [1]Int32 = a in ()",
+                "struct Main impl Main = def main() = let a = [1].span() in let b: Arr<Int32, 1> = a in ()",
                 "type-mismatch",
             ),
             (
@@ -488,7 +488,7 @@ class BackendTests(unittest.TestCase):
             struct Main
             impl Main =
                 def id<T: Any>(x: T) -> T = x
-                def count(xs: []Unit) -> Int32 = Int32(xs.len())
+                def count(xs: Span<Unit>) -> Int32 = Int32(xs.len())
                 def payload(m: Maybe<Unit>) -> Int32 =
                     match m with
                     | Maybe.Some { value = () } -> 7
@@ -497,8 +497,8 @@ class BackendTests(unittest.TestCase):
                     let u = () in
                     let w = Wrapped { marker = Marker {}, nothing = Main.id(u) } in
                     let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
-                    let units: [3]Unit = [(), (), ()] in
-                    let none: [0]Int32 = [] in
+                    let units: Arr<Unit, 3> = [(), (), ()] in
+                    let none: Arr<Int32, 0> = [] in
                     m.sum() * 1000 + Main.count(units.span()) * 100 + Main.payload(Maybe.Some { value = () }) * 10 + Int32(none.len())
             """)
         module = compile_text(program)
@@ -538,24 +538,24 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_equality_and_derive(self) -> None:
         program = textwrap.dedent("""\
-            derive(PartialEq, Eq)
             struct Point
             { x: Int32
             , y: Int32 }
+            derive(PartialEq, Eq)
 
-            derive(PartialEq)
             enum Shape =
             | Circle { center: Point, radius: Float64 }
             | Square { corner: Point, side: Int32 }
             | Empty
+            derive(PartialEq)
 
-            derive(PartialEq, Eq)
             enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
-
             derive(PartialEq, Eq)
+
             struct Pair<A: Any, B: Any>
             { left: A
             , right: B }
+            derive(PartialEq, Eq)
 
             struct Main
 
@@ -584,11 +584,11 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_arrays_compare(self) -> None:
         declarations = textwrap.dedent("""\
-            derive(PartialEq, Eq)
             struct P { x: Int32, name: Text }
+            derive(PartialEq, Eq)
 
+            struct Grid { cells: Arr<Int32, 4>, at: P }
             derive(PartialEq)
-            struct Grid { cells: [4]Int32, at: P }
 
             struct Never
 
@@ -600,7 +600,7 @@ class BackendTests(unittest.TestCase):
             impl Ask =
                 def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
                 def differ<T: Eq>(a: T, b: T) -> Bool = a != b
-                def both(a: [2]P, b: [2]P) -> Bool = a == b
+                def both(a: Arr<P, 2>, b: Arr<P, 2>) -> Bool = a == b
             """)
         setup = textwrap.dedent("""\
             let a = [1, 2, 3] in
@@ -631,7 +631,7 @@ class BackendTests(unittest.TestCase):
             # Arrays of nothing still ask their elements.
             "[(), ()] == [(), ()]": True,
             "[Never {}] == [Never {}]": False,
-            "let none: [0]Int32 = [] in none == none": True,
+            "let none: Arr<Int32, 0> = [] in none == none": True,
             # An array meets a bound its elements meet, and is compared where
             # a struct, a box or a span holds it.
             "Ask.same(a, a)": True,
@@ -666,17 +666,17 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_pod_and_casts(self) -> None:
         declarations = textwrap.dedent("""\
-            derive(Pod, PartialEq)
             struct Rgba { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }
+            derive(Pod, PartialEq)
 
-            derive(Pod)
             struct Pair { low: UInt32, high: UInt32 }
+            derive(Pod)
 
             struct Bits
 
             impl Bits =
                 def of<T: Pod>(value: T) -> UInt64 = value.cast::<UInt64>()
-                def halves<T: Pod>(value: T) -> [2]UInt32 = value.cast::<[2]UInt32>()
+                def halves<T: Pod>(value: T) -> Arr<UInt32, 2> = value.cast::<Arr<UInt32, 2>>()
             """)
         setup = textwrap.dedent("""\
             let one: Float64 = 1.0 in
@@ -685,7 +685,7 @@ class BackendTests(unittest.TestCase):
             let raw: UInt64 = 4607182418800017408 in
             let byte: UInt8 = 200 in
             let colour = packed.cast::<Rgba>() in
-            let quad: [4]UInt8 = [0, 255, 0, 255] in
+            let quad: Arr<UInt8, 4> = [0, 255, 0, 255] in
             """)
         cases = {
             # A float and the integer of its bits, each way.
@@ -703,15 +703,15 @@ class BackendTests(unittest.TestCase):
             "colour.g": "255",
             "colour.b": "0",
             "colour.cast::<UInt32>()": "4278255360",
-            "colour.cast::<[4]UInt8>()[3]": "255",
+            "colour.cast::<Arr<UInt8, 4>>()[3]": "255",
             "[1, 2].cast::<Int64>()": "8589934593",
             "raw.cast::<Pair>().high": "1072693248",
-            "{ x = tenth, y = tenth }.cast::<[2]UInt32>()[1]": "1036831949",
+            "{ x = tenth, y = tenth }.cast::<Arr<UInt32, 2>>()[1]": "1036831949",
             "[byte, byte].cast::<UInt16>()": "51400",
-            "[[1, 2], [3, 4]].cast::<[4]Int32>()[2]": "3",
+            "[[1, 2], [3, 4]].cast::<Arr<Int32, 4>>()[2]": "3",
             "colour == quad.cast::<Rgba>()": "true",
             # Nothing is as large as nothing.
-            "let none: [0]Int32 = [] in none.cast::<[0]UInt8>().len()": "0",
+            "let none: Arr<Int32, 0> = [] in none.cast::<Arr<UInt8, 0>>().len()": "0",
             # A type parameter that is Pod casts as what it stands for.
             "Bits.of(one)": "4607182418800017408",
             "Bits.halves(raw)[1]": "1072693248",
@@ -726,12 +726,12 @@ class BackendTests(unittest.TestCase):
             # Every byte is kept, so the sizes are equal; they are known
             # where a generic method is lowered.
             "show(one.cast::<UInt32>())": "size-mismatch",
-            "show(byte.cast::<[2]UInt8>())": "size-mismatch",
+            "show(byte.cast::<Arr<UInt8, 2>>())": "size-mismatch",
             "show(Bits.of(tenth))": "size-mismatch",
             # Only Pod types cast, and only to Pod types.
             "show(one.cast::<Bool>())": "unsatisfied-bound",
             "show(true.cast::<UInt8>())": "missing-method",
-            'show("text".cast::<[3]UInt32>())': "missing-method",
+            'show("text".cast::<Arr<UInt32, 3>>())': "missing-method",
             "show(one.cast())": "type-argument-count",
             "show(one.cast::<UInt64, UInt64>())": "type-argument-count",
             "show(one.cast::<UInt64>(1))": "argument-count",
@@ -743,12 +743,12 @@ class BackendTests(unittest.TestCase):
         # A struct is Pod when it says so, every field is, and no byte of it
         # is padding. A record is Pod by the same rule, without saying so.
         claims = {
-            "derive(Pod) struct S { a: UInt32, flag: Bool }": "not-pod",
-            "derive(Pod) struct S { a: UInt8, b: UInt32 }": "not-pod",
-            "derive(Pod) struct S { a: UInt32, b: UInt8 }": "not-pod",
-            "derive(Pod) struct S { name: Text }": "not-pod",
-            "derive(Pod) struct S<T: Pod> { a: T }": "not-pod",
-            "derive(Pod) enum E = A | B": "not-pod",
+            "struct S { a: UInt32, flag: Bool } derive(Pod)": "not-pod",
+            "struct S { a: UInt8, b: UInt32 } derive(Pod)": "not-pod",
+            "struct S { a: UInt32, b: UInt8 } derive(Pod)": "not-pod",
+            "struct S { name: Text } derive(Pod)": "not-pod",
+            "struct S<T: Pod> { a: T } derive(Pod)": "not-pod",
+            "enum E = A | B derive(Pod)": "not-pod",
             "struct S { a: UInt8, b: UInt32 } impl S: Pod": "not-pod",
             "struct U impl U = def f(r: { a: UInt8, b: UInt32 }) -> UInt64 = r.cast::<UInt64>()": "missing-method",
             "struct U impl U = def f(r: { a: UInt32, b: Bool }) -> UInt64 = r.cast::<UInt64>()": "missing-method",
@@ -764,13 +764,13 @@ class BackendTests(unittest.TestCase):
             ## A full turn.
             const tau: Float64 = 6.283185307179586
 
-            const powers: [4]UInt64 = [1, 10, 100, 18446744073709551615]
+            const powers: Arr<UInt64, 4> = [1, 10, 100, 18446744073709551615]
 
-            const grid: [2][3]Int8 = [[1, -2, 3], [-4, 5, -128]]
+            const grid: Arr<Arr<Int8, 3>, 2> = [[1, -2, 3], [-4, 5, -128]]
 
             const origin: { x: Float32, y: Float32 } = { x = 1.5, y = -2.25 }
 
-            const marks: [2]{ at: UInt16, weight: Int16 } =
+            const marks: Arr<{ at: UInt16, weight: Int16 }, 2> =
                 [{ at = 7, weight = -3 }, { weight = 9, at = 65535 }]
 
             const small: UInt8 = 200
@@ -779,7 +779,7 @@ class BackendTests(unittest.TestCase):
 
             const width: USize = 4096
 
-            const none: [0]Float64 = []
+            const none: Arr<Float64, 0> = []
 
             struct Use
 
@@ -804,7 +804,7 @@ class BackendTests(unittest.TestCase):
             "none.len()": "0",
             "powers == [1, 10, 100, 18446744073709551615]": "true",
             # A const is read where it is: the same bytes every time.
-            "powers.cast::<[32]UInt8>()[8]": "10",
+            "powers.cast::<Arr<UInt8, 32>>()[8]": "10",
             # A parameter, a `let` or a closure's own name comes first, and a
             # closure reads a const without holding a copy.
             "Use.shadowed(3)": "3",
@@ -825,15 +825,15 @@ class BackendTests(unittest.TestCase):
         failures = {
             # For now a const is a literal, and its type is Pod.
             "const x: Int32 = 1 + 2": "not-constant",
-            "const x: [2]Int32 = [1, Int32(2)]": "not-constant",
+            "const x: Arr<Int32, 2> = [1, Int32(2)]": "not-constant",
             "const x: Float64 = tau": "not-constant",
             "const x: Bool = true": "not-pod",
             'const x: Text = "text"': "not-pod",
-            "const x: []Int32 = [1, 2]": "not-pod",
+            "const x: Span<Int32> = [1, 2]": "not-pod",
             "const x: { a: UInt8, b: UInt32 } = { a = 1, b = 2 }": "not-pod",
             # It is checked against its type as any literal is, used or not.
             "const x: UInt8 = 256": "literal-out-of-range",
-            "const x: [2]Int32 = [1, 2, 3]": "type-mismatch",
+            "const x: Arr<Int32, 2> = [1, 2, 3]": "type-mismatch",
             "const x: Float64 = 1": "type-mismatch",
             "const x: { a: Int32 } = { b = 1 }": "type-mismatch",
             "const x: Int32 = 1 const x: Int32 = 2": "duplicate-name",
@@ -848,7 +848,7 @@ class BackendTests(unittest.TestCase):
         files = {
             "tables.snail": """\
                 export { powers, Table }
-                const powers: [3]Int32 = [1, 10, 100]
+                const powers: Arr<Int32, 3> = [1, 10, 100]
                 const hidden: Int32 = 7
                 struct Table
                 impl Table =
@@ -911,23 +911,23 @@ class BackendTests(unittest.TestCase):
                 "8",
             ),
             (
-                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a = [4, 8, 15].span() in a[2] + Int32(a.len())",
+                "struct Main impl Main = def first(xs: Span<Int32>) -> Int32 = xs[0] def main() -> Int32 = let a = [4, 8, 15].span() in a[2] + Int32(a.len())",
                 "18",
             ),
             (
-                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32([4, 8].len())",
+                "struct Main impl Main = def first(xs: Span<Int32>) -> Int32 = xs[0] def main() -> Int32 = Int32([4, 8].len())",
                 "2",
             ),
             (
-                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9].span())",
+                "struct Main impl Main = def first(xs: Span<Int32>) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9].span())",
                 "7",
             ),
             (
-                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in Int32(a.len())",
+                "struct Main impl Main = def first(xs: Span<Int32>) -> Int32 = xs[0] def main() -> Int32 = let a: Arr<Int32, 0> = [] in Int32(a.len())",
                 "0",
             ),
             (
-                'struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32("héllo".utf8().len())',
+                'struct Main impl Main = def first(xs: Span<Int32>) -> Int32 = xs[0] def main() -> Int32 = Int32("héllo".utf8().len())',
                 "6",
             ),
             (
@@ -1557,7 +1557,7 @@ class BackendTests(unittest.TestCase):
             return True
 
         body = "\n".join(
-            f"let b{i}: [{len(s)}]UInt8 = [{', '.join(map(str, s))}] in"
+            f"let b{i}: Arr<UInt8, {len(s)}> = [{', '.join(map(str, s))}] in"
             f" show(Utf8.valid(b{i}.span()));"
             for i, s in enumerate(sequences)
         )
@@ -1588,12 +1588,12 @@ class BackendTests(unittest.TestCase):
         declarations = textwrap.dedent("""\
             struct Try
             impl Try =
-                def text(bytes: []UInt8) -> Text =
+                def text(bytes: Span<UInt8>) -> Text =
                     match Text.try_from_utf8(bytes) with
                     | Option.Some { value } -> value
                     | Option.None -> "not UTF-8"
             """)
-        setup = "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in\n"
+        setup = "let b: Arr<UInt8, 6> = [104, 195, 169, 240, 159, 144] in\n"
         cases = {
             "show(Try.text(b.span().subspan(0, 3)))": "hé\n",
             "show(Try.text(b.span()))": "not UTF-8\n",
@@ -1652,7 +1652,7 @@ class BackendTests(unittest.TestCase):
         )
         for body in (
             'let xs = [(), ()] in let u = xs[2] in Print.print("out\\n")',
-            "let xs: [0]Int32 = [] in show(xs[0])",
+            "let xs: Arr<Int32, 0> = [] in show(xs[0])",
         ):
             with (
                 self.subTest(body=body),
@@ -1739,8 +1739,8 @@ class BackendTests(unittest.TestCase):
     def test_patterns_are_checked(self) -> None:
         declarations = textwrap.dedent("""\
             enum E = A { value: Int32 } | B
-            derive(PartialEq)
             enum One = Only { value: Int32 }
+            derive(PartialEq)
             struct P { x: Bool, y: Bool }
             """)
         cases = {
@@ -1837,7 +1837,7 @@ class BackendTests(unittest.TestCase):
             'trait Show =\n    def show(self) -> Text\nimpl Int32: Show =\n    def show(self) -> Text = "int"\nfor<T: Any>\nimpl T: Show =\n    def show(self) -> Text = "any"': "overlapping-impls",
             "struct P\nimpl P =\n    def f() -> Int32 = 1\nimpl P =\n    def f() -> Int32 = 2": "duplicate-name",
             "struct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T> =\n    def f(self) -> Int32 = 1\nimpl B<Int32> =\n    def f(self) -> Int32 = 2": "duplicate-name",
-            "derive(PartialEq)\nstruct F { f: Fn(Int32) -> Int32 }": "undefined-operator",
+            "struct F { f: Fn(Int32) -> Int32 }\nderive(PartialEq)": "undefined-operator",
             "trait Sub: PartialEq\nstruct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T>: Sub": "unsatisfied-bound",
         }
         for declarations, id_ in failures.items():
@@ -1874,8 +1874,8 @@ class BackendTests(unittest.TestCase):
             struct Point { x: Int32, y: Int32 }
             impl Point =
                 def total(self) -> Int32 = x + y
-            derive(PartialEq)
             enum List = Nil | Cons { head: Int32, tail: &List }
+            derive(PartialEq)
             impl List =
                 def sum(self, total: Int32) -> Int32 =
                     match self with
@@ -1886,7 +1886,7 @@ class BackendTests(unittest.TestCase):
                 def count(n: Int32, rest: List) -> List =
                     if n == 0 then rest else
                         Lists.count(n - 1, List.Cons { head = n, tail = &rest })
-            struct Holder { boxed: &Point, numbers: &[3]Int32 }
+            struct Holder { boxed: &Point, numbers: &Arr<Int32, 3> }
             """)
         cases = {
             # `&e` puts a value in a box, and `.*` copies it out.
@@ -1926,7 +1926,7 @@ class BackendTests(unittest.TestCase):
         for text in (
             "struct S { s: S }",
             "enum E = A { next: E } | B",
-            "struct A { b: B } struct B { a: [2]A }",
+            "struct A { b: B } struct B { a: Arr<A, 2> }",
             "struct G<T: Any> { value: T, more: G<T> }",
         ):
             with self.subTest(text=text):
@@ -1939,7 +1939,7 @@ class BackendTests(unittest.TestCase):
         # `run` fails a program that ends with a block not freed, or that
         # grows its memory past what a loop that frees would need.
         declarations = textwrap.dedent("""\
-            struct Named { name: Text, tags: []Text }
+            struct Named { name: Text, tags: Span<Text> }
             enum Tree = Leaf | Node { left: &Tree, value: Text, right: &Tree }
             impl Tree =
                 def size(self) -> Int32 =
@@ -2002,7 +2002,7 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
-        text = 'struct Main impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print impl Print = extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
+        text = 'struct Main impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print impl Print = extern def print_utf8(text: Span<UInt8>) from "snail_runtime__print_utf8"'
         file = parse(text)
         module = lower.lower((modules.Source("main", file),), "Main")
         assert NODE is not None
@@ -2056,7 +2056,7 @@ class BackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "hello.snail"
             path.write_text(
-                'struct Main impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print impl Print = extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
+                'struct Main impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print impl Print = extern def print_utf8(text: Span<UInt8>) from "snail_runtime__print_utf8"'
             )
             command = [sys.executable, "-m", "snail.cli", "run", str(path), "Main"]
             result = subprocess.run(

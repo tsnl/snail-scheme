@@ -380,7 +380,7 @@ class StaticMethodCallExpr(Expr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
-    receiver: IdType | PrimitiveType
+    receiver: IdType | PrimitiveType | ArrayType
     method: str
     arguments: tuple[Expr, ...] = ()
 
@@ -448,7 +448,8 @@ class PrimitiveType(Type):
 
 @dataclass(frozen=True, kw_only=True)
 class ArrayType(Type):
-    """`[n]T` holds n values; `[]T`, with no length, is a span of any count."""
+    """`Arr<T, n>` holds n values; `Span<T>`, with no length, is a view of any
+    count."""
 
     element: Type
     length: Const | None = None
