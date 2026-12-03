@@ -74,5 +74,7 @@ type DiagnosticId = Literal[
     "unbounded-type-parameter",
     "unconstrained-type-parameter",
     "undefined-operator",
+    "unreachable-arm",
     "unsatisfied-bound",
+    "unused-value",
 ]

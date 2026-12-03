@@ -282,10 +282,6 @@ class BackendTests(unittest.TestCase):
                 "pattern-mismatch",
             ),
             (
-                'export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = match "a" with | "a" -> () | _ -> ()',
-                "pattern-mismatch",
-            ),
-            (
                 "export {} import {} enum L<T: Any> = E | N(T) struct Main {} impl Main = def main() = let x = L.E in ()",
                 "cannot-infer",
             ),
@@ -788,6 +784,18 @@ class BackendTests(unittest.TestCase):
                 }
             )
         self.assertEqual(raised.exception.id, "duplicate-name")
+        # Nor does a declaration or a type parameter take a name a type has.
+        for text in (
+            "struct Int32 { flag: Bool }",
+            "enum Self = A",
+            "trait Fn =",
+            "struct S {} impl S = def f<Text: Any>(x: Text) = ()",
+            "struct P {} struct S {} impl S = def f<P: Any>(x: P) = ()",
+            "struct B<T: Any> { x: T } for<T: Any> impl B<T> = def f<T: Any>(self, y: T) = ()",
+        ):
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(f"export {{}} import {{}} struct Main {{}} {text}")
+            self.assertEqual(raised.exception.id, "duplicate-name")
         # Taking one of the prelude's names is reported where it is declared.
         with self.assertRaises(UserError) as raised:
             compile_text("export {} import {}\nstruct Main {}\nstruct Display {}")
@@ -947,6 +955,85 @@ class BackendTests(unittest.TestCase):
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_patterns_are_checked(self) -> None:
+        declarations = textwrap.dedent("""\
+            enum E = A(Int32) | B
+            derive(PartialEq)
+            enum One = Only(Int32)
+            struct P { x: Bool, y: Bool }
+            """)
+        cases = {
+            # A text pattern compares with `eq`.
+            'show(match "b" with | "a" -> 1 | "b" -> 2 | _ -> 3)': "2\n",
+            # The derived `eq` of an enum of one case has no arm for another.
+            "show(One.Only(1) == One.Only(1)); show(One.Only(1) == One.Only(2))": "true\nfalse\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body, declarations)), expected)
+        failures = {
+            # An arm the arms before it leave nothing for.
+            "show(match true with | _ -> 1 | true -> 2)": "unreachable-arm",
+            "show(match true with | true -> 1 | false -> 2 | _ -> 3)": "unreachable-arm",
+            "show(match 5 with | 1 -> 1 | 1 -> 2 | _ -> 3)": "unreachable-arm",
+            'show(match "a" with | "a" -> 1 | "a" -> 2 | _ -> 3)': "unreachable-arm",
+            "show(match E.B with | E.A(_) -> 1 | E.B -> 2 | E.A(3) -> 3)": "unreachable-arm",
+            "show(match P { x = true, y = true } with | P { x = true } -> 1 | P { x = false } -> 2 | P { y = true } -> 3)": "unreachable-arm",
+            'show(match "a" with | "a" -> 1)': "non-exhaustive-match",
+            # A pattern names its type as an expression does: through the scope.
+            "show(match E.B with | F.B -> 1 | _ -> 2)": "missing-symbol",
+            "show(match E.B with | One.Only(_) -> 1 | _ -> 2)": "pattern-mismatch",
+            "show(match P { x = true, y = true } with | E { x } -> 1)": "pattern-mismatch",
+            # The value before `;` is dropped, so it must be Unit.
+            "1 + 2; show(3)": "unused-value",
+            'Print.print("a") == (); show(3)': "unused-value",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+        # `let _ =` drops a value on purpose, and earlier arms may leave a rest.
+        self.assertEqual(
+            run(
+                main_program(
+                    "let _ = 1 + 2 in show(match E.A(3) with | E.A(3) -> 1 | E.A(_) -> 2 | E.B -> 3)",
+                    declarations,
+                )
+            ),
+            "1\n",
+        )
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_trait_names_its_method(self) -> None:
+        declarations = textwrap.dedent("""\
+            trait A =
+                def name(self) -> Text
+                def twice<T: Any>(self, value: T) -> T = value
+            trait B =
+                def name(self) -> Text
+            struct S {}
+            impl S: A =
+                def name(self) -> Text = "a"
+            impl S: B =
+                def name(self) -> Text = "b"
+            struct G {}
+            impl G =
+                def both<T: A + B>(value: T) -> Text = A.name(value) << B.name(value)
+            """)
+        body = "show(A.name(S {}) << B.name(S {}) << G.both(S {})); show(A.twice<Int32>(S {}, 7)); show(A.twice(S {}, 8))"
+        self.assertEqual(run(main_program(body, declarations)), "abab\n7\n8\n")
+        failures = {
+            "show(S {}.name())": "ambiguous-method",
+            "show(A.name())": "receiver-mismatch",
+            "show(A.name(1))": "missing-method",
+            "show(A.missing(S {}))": "missing-method",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")

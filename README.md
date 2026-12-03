@@ -70,15 +70,19 @@ in bodies. `trait Eq: PartialEq =` makes `PartialEq` a supertrait: implementing
 `Eq` requires it, and a bound of `Eq` gives its methods. Proving a bound that
 depends on itself is an error. A call looks for the method among every impl in
 scope, the type's own before traits'; two that both apply in one tier, a blanket
-`for<T: Shape> impl T: Describe` among them, are an error. There are no trait
-objects: every call is resolved when the caller is specialized.
+`for<T: Shape> impl T: Describe` among them, are an error. When two traits give
+a type a method of one name, `Trait.method(value, ...)` says which is meant.
+There are no trait objects: every call is resolved when the caller is
+specialized.
 
 An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil
 | Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`,
 in expressions and in `match` arms, which test literals, cases, struct fields
 (`Point { x, y = 0 }`) and record fields (`{ x, y = 0 }`) and bind names. A
-match must cover every value. A `let` binds by a pattern too, which must match
-every value of its type: `let Point { x, y } = p in x + y`.
+pattern names a type as an expression does, so the type must be in scope. A
+match must cover every value, and each arm must be able to match: one that the
+arms before it leave nothing for is an error. A `let` binds by a pattern too,
+which must match every value of its type: `let Point { x, y } = p in x + y`.
 
 The grammar is LR(1), written like a yacc grammar for C: a ladder of tiers, one
 per precedence level, each an expression of the tier just tighter or one of its
@@ -110,7 +114,9 @@ Building text is pure; writing it out is an effect, and goes through an extern.
 `a.concat(b)` joins two texts.
 
 Parameters and fields state their types. A `let` may leave its type to be
-inferred; a method that states no result returns `Unit`.
+inferred; a method that states no result returns `Unit`. `a; b` runs `a` for its
+effect, then answers `b`. Nothing is mutated, so a value `a` computed would be
+lost: `a` must be `Unit`, and `let _ = a in b` drops a value on purpose.
 
 A closure is written as in Rust, `|x: Int32| x + k`, and has a type like
 `Fn(Int32) -> Int32`; a parameter's type may come from where the closure is

@@ -216,6 +216,7 @@ def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
     unique(tuple((n.name, n.loc) for n in named), "definition")
     found: dict[str, Declaration] = {}
     for node in named:
+        check_type_name(node.name, node.loc)
         if isinstance(node, ast.Struct):
             fields = tuple((f.declaration.name, f.loc) for f in node.field_list)
             unique(fields, "field")
@@ -369,7 +370,10 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
         body = ast.MatchExpr(
             loc=loc,
             value=ast.LidExpr(loc=loc, name="self"),
-            arms=tuple(case_equality(node.name, c, loc) for c in node.cases),
+            arms=tuple(
+                case_equality(node.name, c, len(node.cases) == 1, loc)
+                for c in node.cases
+            ),
         )
     return ast.Def(
         loc=loc,
@@ -381,8 +385,10 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
     )
 
 
-def case_equality(enum: str, case: ast.EnumCase, loc: Loc) -> ast.MatchArm:
+def case_equality(enum: str, case: ast.EnumCase, alone: bool, loc: Loc) -> ast.MatchArm:
     """`| E.C(l0, ..) -> match other with | E.C(r0, ..) -> l0 == r0 and .. | _ -> false`
+
+    An enum's only case needs no `| _ -> false`, which nothing would reach.
 
     Derived code all stands at the attribute, and a local is named where it is
     bound, so each case's bindings carry the case's name to stay apart.
@@ -402,17 +408,16 @@ def case_equality(enum: str, case: ast.EnumCase, loc: Loc) -> ast.MatchArm:
         )
         for i in range(len(case.payload))
     )
+    same = ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc))
+    other = ast.MatchArm(
+        loc=loc,
+        pattern=ast.WildcardPattern(loc=loc),
+        body=ast.BoolExpr(loc=loc, value=False),
+    )
     inner = ast.MatchExpr(
         loc=loc,
         value=ast.LidExpr(loc=loc, name="other"),
-        arms=(
-            ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc)),
-            ast.MatchArm(
-                loc=loc,
-                pattern=ast.WildcardPattern(loc=loc),
-                body=ast.BoolExpr(loc=loc, value=False),
-            ),
-        ),
+        arms=(same,) if alone else (same, other),
     )
     return ast.MatchArm(loc=loc, pattern=pattern("left"), body=inner)
 
@@ -438,16 +443,28 @@ def all_equal(pairs: tuple[tuple[ast.Expr, ast.Expr], ...], loc: Loc) -> ast.Exp
 
 
 def check_formals(file: ast.File, module: t.Module) -> None:
-    """Every type parameter is bounded, and bounds and supertraits are traits."""
-    for formal in (f for n in file.definitions for f in formals_of(n)):
-        if not formal.bounds:
-            raise TypeCheckError(
-                formal.loc,
-                "unbounded-type-parameter",
-                f"{formal.name} needs a bound; write {formal.name}: Any",
-            )
-        for bound in formal.bounds:
-            trait_named(bound, module.visible)
+    """Every type parameter is bounded and has a name of its own, and bounds
+    and supertraits are traits."""
+    for node in file.definitions:
+        outer = {f.name for f in node_formals(node)}
+        for formal in formals_of(node):
+            check_type_name(formal.name, formal.loc)
+            inner = formal not in node_formals(node)
+            if formal.name in module.visible or (inner and formal.name in outer):
+                raise TypeCheckError(
+                    formal.loc,
+                    "duplicate-name",
+                    f"{formal.name} already names a type here; a type parameter"
+                    " cannot take its name",
+                )
+            if not formal.bounds:
+                raise TypeCheckError(
+                    formal.loc,
+                    "unbounded-type-parameter",
+                    f"{formal.name} needs a bound; write {formal.name}: Any",
+                )
+            for bound in formal.bounds:
+                trait_named(bound, module.visible)
     for trait in (n for n in file.definitions if isinstance(n, ast.Trait)):
         for node in trait.supers:
             trait_named(node, module.visible)
@@ -528,6 +545,15 @@ def bundle(
 def builtin_impl(impl: t.ImplDecl) -> bool:
     """A builtin type's own impl, under no declaration."""
     return impl.trait is None and isinstance(impl.node.type, ast.PrimitiveType)
+
+
+def check_type_name(name: str, loc: Loc) -> None:
+    """No declaration or type parameter takes a builtin type's name, which
+    would go on meaning the builtin wherever a type is written."""
+    if name in BUILTIN_TYPE_NAMES:
+        raise TypeCheckError(
+            loc, "duplicate-name", f"{name} is a type already; choose another name"
+        )
 
 
 def check_members(defs: tuple[ast.Def, ...]) -> None:
@@ -864,21 +890,28 @@ class Program:
     #
 
     def lookup(
-        self, receiver: t.Type, name: str, loc: Loc, module: t.Module
+        self,
+        receiver: t.Type,
+        name: str,
+        loc: Loc,
+        module: t.Module,
+        only: t.TraitDecl | None = None,
     ) -> Method | View | None:
         """The type's own methods first, then its traits'; a tier holds one match.
 
         Only the impls in scope in the calling module are candidates. Every impl
         in a tier is tried, even after one matches, so that two that would both
-        apply, a blanket impl among them, are reported.
+        apply, a blanket impl among them, are reported. `only` names the one
+        trait to look in, as `Trait.method(value)` asks.
         """
         views = self.views(receiver)
-        own = tuple(views[name] for _ in (0,) if name in views)
+        own = tuple(views[name] for _ in (0,) if name in views and only is None)
         for tier in (False, True):
             found = own + tuple(
                 m
                 for impl in module.impls
                 if (impl.trait is not None) == tier
+                and (only is None or impl.trait is only)
                 for m in self.offer(impl, receiver, name)
             )
             if tier and isinstance(receiver, t.ParamType):
@@ -887,6 +920,7 @@ class Program:
                     m
                     for m in self.through_bounds(receiver, name)
                     if id(m.impl) not in offered
+                    and (only is None or m.impl.trait is only)
                 )
             if len(found) > 1:
                 places = ", ".join(
@@ -1371,65 +1405,106 @@ class Program:
     def exhaustive(
         self, rows: tuple[tuple[ast.Pattern, ...], ...], types: tuple[t.Type, ...]
     ) -> bool:
-        """Whether some row matches every tuple of values of these types.
+        """Whether some row matches every tuple of values of these types."""
+        return not self.useful(rows, (WILDCARD,) * len(types), types)
+
+    def useful(
+        self,
+        rows: tuple[tuple[ast.Pattern, ...], ...],
+        row: tuple[ast.Pattern, ...],
+        types: tuple[t.Type, ...],
+    ) -> bool:
+        """Whether `row` matches some tuple of values that no row of `rows` does.
+
+        A match covers every value when a row of wildcards is of no use after
+        its arms, and an arm can be reached when it is of use after the arms
+        before it.
 
         The first column splits by what its type can be: each case of an enum,
-        each Bool, the fields of a struct or record. A row whose first pattern matches
+        each Bool, the fields of a struct or record. A pattern that matches
         anything stays in every split; a type with no such split, like Int32,
-        keeps only those rows. A column that no row tests is not split, which
-        is also what ends the descent into a recursive enum.
+        is told apart only by the literals written. A column where neither
+        `row` nor any of `rows` tests anything is not split, which is also what
+        ends the descent into a recursive enum.
         """
         if not types:
-            return bool(rows)
+            return not rows
         first, rest = types[0], types[1:]
+        head = row[0]
+        splits = self.splits(first)
+        if irrefutable(head):
+            if not splits or all(irrefutable(r[0]) for r in rows):
+                kept = tuple(r[1:] for r in rows if irrefutable(r[0]))
+                return self.useful(kept, row[1:], rest)
+        elif not splits:
+            splits = (Split((), lambda p: () if same_literal(p, head) else None),)
+        return any(
+            self.useful(
+                tuple(
+                    opened + r[1:]
+                    for r in rows
+                    if (opened := split.open(r[0])) is not None
+                ),
+                mine + row[1:],
+                split.types + rest,
+            )
+            for split in splits
+            if (mine := split.open(head)) is not None
+        )
 
-        def anything(width: int) -> tuple[tuple[ast.Pattern, ...], ...]:
-            wild = (ast.WildcardPattern(loc=ANYWHERE),) * width
-            return tuple(wild + r[1:] for r in rows if irrefutable(r[0]))
+    def splits(self, type_: t.Type) -> tuple[Split, ...]:
+        """The ways a value of the type can be made, when they can be listed."""
 
-        if all(irrefutable(r[0]) for r in rows):
-            return self.exhaustive(anything(0), rest)
-        match first:
+        def anything(width: int) -> tuple[ast.Pattern, ...]:
+            return (WILDCARD,) * width
+
+        match type_:
             case t.EnumType():
-                return all(
-                    self.exhaustive(
-                        tuple(
-                            r[0].arguments + r[1:]
-                            for r in rows
-                            if isinstance(r[0], ast.CasePattern) and r[0].case == case
-                        )
-                        + anything(len(payload)),
-                        payload + rest,
+
+                def case(name: str, width: int) -> Split.Open:
+                    return lambda p: (
+                        p.arguments
+                        if isinstance(p, ast.CasePattern) and p.case == name
+                        else anything(width)
+                        if irrefutable(p)
+                        else None
                     )
-                    for case, payload in self.cases(first)
+
+                return tuple(
+                    Split(payload, case(name, len(payload)))
+                    for name, payload in self.cases(type_)
                 )
             case t.PrimitiveType(name="Bool"):
-                return all(
-                    self.exhaustive(
-                        tuple(
-                            r[1:]
-                            for r in rows
-                            if isinstance(r[0], ast.LiteralPattern)
-                            and r[0].value == ast.BoolExpr(loc=r[0].value.loc, value=b)
+
+                def value(wanted: bool) -> Split.Open:
+                    return lambda p: (
+                        ()
+                        if irrefutable(p)
+                        or (
+                            isinstance(p, ast.LiteralPattern)
+                            and isinstance(p.value, ast.BoolExpr)
+                            and p.value.value == wanted
                         )
-                        + anything(0),
-                        rest,
+                        else None
                     )
-                    for b in (True, False)
-                )
+
+                return (Split((), value(True)), Split((), value(False)))
             case t.StructType() | t.RecordType():
-                fields = self.fields(first)
-                return self.exhaustive(
-                    tuple(
-                        tuple(field_pattern(r[0], f.name) for f in fields) + r[1:]
-                        for r in rows
-                        if isinstance(r[0], ast.StructPattern)
-                    )
-                    + anything(len(fields)),
-                    tuple(f.type for f in fields) + rest,
+                fields = self.fields(type_)
+                return (
+                    Split(
+                        tuple(f.type for f in fields),
+                        lambda p: (
+                            tuple(field_pattern(p, f.name) for f in fields)
+                            if isinstance(p, ast.StructPattern)
+                            else anything(len(fields))
+                            if irrefutable(p)
+                            else None
+                        ),
+                    ),
                 )
             case _:
-                return self.exhaustive(anything(0), rest)
+                return ()
 
     def fields(self, type_: t.Type) -> tuple[t.Field, ...]:
         match type_:
@@ -1534,7 +1609,15 @@ class Body:
             case ast.LetExpr():
                 return self.let(node, expected)
             case ast.SequenceExpr(left=left, right=right):
-                first, then = self.lower(left), self.lower(right, expected)
+                first = self.lower(left, UNIT)
+                if first.type != UNIT:
+                    raise TypeCheckError(
+                        left.loc,
+                        "unused-value",
+                        f"this {t.describe(first.type)} is dropped by the `;`"
+                        " after it; write `let _ = ... in` to drop a value",
+                    )
+                then = self.lower(right, expected)
                 return Typed(lir.Seq(first.ir, then.ir), then.type)
             case ast.IfExpr():
                 return self.if_expr(node, expected)
@@ -1566,6 +1649,9 @@ class Body:
                 receiver = self.lower(node.receiver)
                 return self.call(receiver.type, receiver, node, expected)
             case ast.StaticMethodCallExpr():
+                named = self.scope.types.get(node.receiver.name)
+                if isinstance(named, t.TraitDecl):
+                    return self.call_through(named, node, expected)
                 owner = resolve(node.receiver, self.scope)
                 return self.call(owner, None, node, expected)
             case _:
@@ -2086,9 +2172,16 @@ class Body:
             value.type,
         )
         arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
-        if not self.program.exhaustive(
-            tuple((arm.pattern,) for arm in node.arms), (value.type,)
-        ):
+        rows = tuple((arm.pattern,) for arm in node.arms)
+        for index, arm in enumerate(node.arms):
+            if not self.program.useful(rows[:index], rows[index], (value.type,)):
+                raise TypeCheckError(
+                    arm.pattern.loc,
+                    "unreachable-arm",
+                    "this arm never matches: the arms before it take every"
+                    " value it would",
+                )
+        if not self.program.exhaustive(rows, (value.type,)):
             raise TypeCheckError(
                 node.loc,
                 "non-exhaustive-match",
@@ -2126,18 +2219,18 @@ class Body:
             case ast.LiteralPattern(value=value):
                 literal = self.lower(value, subject.type)
                 self.coerce(literal, subject.type, pattern.loc)
-                found = (
-                    builtins.binary("==", subject.type.name)
-                    if isinstance(subject.type, t.PrimitiveType)
-                    and subject.type.name != "Text"
-                    else None
-                )
-                if found is None:
-                    raise TypeCheckError(
-                        pattern.loc,
-                        "pattern-mismatch",
-                        f"cannot match {t.describe(subject.type)} by value",
-                    )
+                if subject.type == TEXT:
+                    # No instruction compares texts: the prelude's `eq` does.
+                    eq = self.program.lookup(TEXT, "eq", pattern.loc, self.module)
+                    assert isinstance(eq, Method)
+                    specialization = Specialization.at(eq, ())
+                    self.program.request(specialization)
+                    operands = (subject.ir, literal.ir)
+                    return lir.Call(specialization.name, operands, I32), ()
+                # A literal is a number, a Bool or a text: each but text has `==`.
+                assert isinstance(subject.type, t.PrimitiveType)
+                found = builtins.binary("==", subject.type.name)
+                assert found is not None
                 return lir.Builtin(found[0], (subject.ir, literal.ir), I32), ()
             case ast.CasePattern():
                 return self.test_case(pattern, subject)
@@ -2150,7 +2243,8 @@ class Body:
         self, pattern: ast.CasePattern, subject: Typed
     ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
         type_ = subject.type
-        if not isinstance(type_, t.EnumType) or type_.declaration.name != pattern.type:
+        named = self.scope.lookup_type(pattern.type, pattern.loc)
+        if not isinstance(type_, t.EnumType) or type_.declaration is not named:
             raise TypeCheckError(
                 pattern.loc,
                 "pattern-mismatch",
@@ -2195,10 +2289,9 @@ class Body:
                     "pattern-mismatch",
                     f"a {t.describe(type_)} is not a record",
                 )
-        elif (
-            not isinstance(type_, t.StructType)
-            or type_.declaration.name != pattern.type
-        ):
+        elif not isinstance(
+            type_, t.StructType
+        ) or type_.declaration is not self.scope.lookup_type(pattern.type, pattern.loc):
             raise TypeCheckError(
                 pattern.loc,
                 "pattern-mismatch",
@@ -2336,14 +2429,40 @@ class Body:
     # Calls
     #
 
+    def call_through(
+        self,
+        trait: t.TraitDecl,
+        node: ast.StaticMethodCallExpr,
+        expected: t.Type | None,
+    ) -> Typed:
+        """`Trait.method(value, ...)`: the trait's method on the value, which
+        `value.method(...)` cannot name when two of its traits have one."""
+        if node.receiver.arguments or not node.arguments:
+            raise TypeCheckError(
+                node.loc,
+                "receiver-mismatch",
+                f"write {trait.name}.{node.method}(value, ...) to call the"
+                " trait's method on a value",
+            )
+        receiver = self.lower(node.arguments[0])
+        call = ast.MethodCallExpr(
+            loc=node.loc,
+            receiver=node.arguments[0],
+            method=node.method,
+            arguments=node.arguments[1:],
+            type_arguments=node.type_arguments,
+        )
+        return self.call(receiver.type, receiver, call, expected, trait)
+
     def call(
         self,
         owner: t.Type,
         receiver: Typed | None,
         node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
         expected: t.Type | None,
+        trait: t.TraitDecl | None = None,
     ) -> Typed:
-        method = self.program.lookup(owner, node.method, node.loc, self.module)
+        method = self.program.lookup(owner, node.method, node.loc, self.module, trait)
         if method is None:
             raise TypeCheckError(
                 node.loc,
@@ -2536,6 +2655,40 @@ def literal_value(node: ast.Expr) -> int | float | None:
             return None
 
 
+@dataclass(frozen=True)
+class Split:
+    """One way to make a value: the types of its parts, and `open`, which
+    answers a pattern's own patterns for those parts, or None when the pattern
+    does not match a value made this way."""
+
+    type Open = Callable[[ast.Pattern], tuple[ast.Pattern, ...] | None]
+
+    types: tuple[t.Type, ...]
+    open: Open
+
+
+def same_literal(pattern: ast.Pattern, literal: ast.Pattern) -> bool:
+    """Whether a pattern matches what a literal pattern does."""
+    return irrefutable(pattern) or (
+        isinstance(pattern, ast.LiteralPattern)
+        and isinstance(literal, ast.LiteralPattern)
+        and literal_key(pattern.value) == literal_key(literal.value)
+    )
+
+
+def literal_key(node: ast.Expr) -> tuple[type, object]:
+    match node:
+        case (
+            ast.IntExpr(value=value)
+            | ast.FloatExpr(value=value)
+            | ast.StringExpr(value=value)
+            | ast.BoolExpr(value=value)
+        ):
+            return type(node), value
+        case _:
+            return type(node), None
+
+
 def irrefutable(pattern: ast.Pattern) -> bool:
     return isinstance(pattern, ast.WildcardPattern | ast.BindPattern) or (
         isinstance(pattern, ast.LiteralPattern)
@@ -2688,11 +2841,14 @@ def bind_formals(
 
 SPECIALIZATION_LIMIT = 512
 
+BUILTIN_TYPE_NAMES = frozenset((*builtins.VALTYPES, "Text", "Fn", "Self"))
+
 # Where a pattern the checker makes up stands: it is never reported.
 ANYWHERE = Loc(
     source.File(Path("<checker>"), ""),
     source.Span(source.Cursor(0, 0, 0), source.Cursor(0, 0, 0)),
 )
+WILDCARD = ast.WildcardPattern(loc=ANYWHERE)
 
 I32 = lir.Scalar("i32")
 BOOL = t.PrimitiveType("Bool")
