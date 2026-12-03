@@ -784,16 +784,19 @@ class Program:
         return None
 
     def views(self, receiver: t.Type) -> Mapping[str, View]:
-        """Builtin methods: Text's bytes, and an array's or a span's length."""
+        """Builtin methods: Text's bytes, an array's span, and lengths."""
         match receiver:
             case t.PrimitiveType():
                 return {
                     name: View(result, lambda ir: ir)
                     for name, result in builtins.views(receiver).items()
                 }
-            case t.ArrayType(length=length):
+            case t.ArrayType(element=element, length=length):
                 return {
-                    "len": View(USIZE, lambda ir: lir.Seq(ir, lir.Const(I32, length)))
+                    "len": View(USIZE, lambda ir: lir.Seq(ir, lir.Const(I32, length))),
+                    "span": View(
+                        t.SpanType(element), lambda ir: self.span(ir, receiver)
+                    ),
                 }
             case t.SpanType():
                 span = self.layout_of(receiver)
@@ -1282,15 +1285,9 @@ class Body:
         return Typed(lir.Const(lir.Scalar(valtype), value), type_)
 
     def coerce(self, value: Typed, expected: t.Type, loc: Loc) -> lir.Expr:
-        """Pass a value where a type is expected: equal, or an array as its span."""
+        """Pass a value where a type is expected; the two must be equal."""
         if value.type == expected:
             return value.ir
-        if (
-            isinstance(value.type, t.ArrayType)
-            and isinstance(expected, t.SpanType)
-            and expected.element == value.type.element
-        ):
-            return self.program.span(value.ir, value.type)
         raise TypeCheckError(
             loc,
             "type-mismatch",
@@ -1417,14 +1414,8 @@ class Body:
         )
 
     def equality(self, node: ast.BinaryExpr, left: Typed) -> Typed:
-        """`a == b` is `a.eq(b)`, and `a != b` is `a.ne(b)`, from PartialEq.
-
-        An array compares as a span of itself.
-        """
+        """`a == b` is `a.eq(b)`, and `a != b` is `a.ne(b)`, from PartialEq."""
         receiver = left
-        if isinstance(left.type, t.ArrayType):
-            span = t.SpanType(left.type.element)
-            receiver = Typed(self.coerce(left, span, node.left.loc), span)
         name = "eq" if node.operator == "==" else "ne"
         if self.program.lookup(receiver.type, name, node.loc, self.module) is None:
             raise undefined(node.operator, left.type, node.loc)
@@ -1456,9 +1447,9 @@ class Body:
     #
 
     def array(self, node: ast.ArrayExpr, expected: t.Type | None) -> Typed:
-        """An array of the elements; it becomes a span where one is expected."""
+        """An array of the elements; `.span()` makes a span of it."""
         count = len(node.elements)
-        if isinstance(expected, t.ArrayType | t.SpanType):
+        if isinstance(expected, t.ArrayType):
             element = expected.element
             elements = tuple(self.check(e, element) for e in node.elements)
         elif node.elements:

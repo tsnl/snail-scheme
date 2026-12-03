@@ -119,7 +119,7 @@ class BackendTests(unittest.TestCase):
                 "literal-out-of-range",
             ),
             (
-                "struct Main = impl Main = def main() = let x: []Int32 = [1] in let y = x[Int32(0)] in ()",
+                "struct Main = impl Main = def main() = let x = [1].span() in let y = x[Int32(0)] in ()",
                 "type-mismatch",
             ),
             (
@@ -144,6 +144,14 @@ class BackendTests(unittest.TestCase):
                 "not-a-trait-method",
             ),
             ("struct S = impl S: Int32 =", "not-a-trait"),
+            (
+                "struct Main = impl Main = def main() = let a: []Int32 = [1, 2] in ()",
+                "type-mismatch",
+            ),
+            (
+                "struct Main = impl Main = def main() = let b = [1] == [1] in ()",
+                "undefined-operator",
+            ),
             ("struct Box<T> = value: T", "unbounded-type-parameter"),
             ("derive(Show) struct S =", "not-derivable"),
             (
@@ -178,7 +186,7 @@ class BackendTests(unittest.TestCase):
                 "type-mismatch",
             ),
             (
-                "struct Main = impl Main = def main() = let a: []Int32 = [1] in let b: [1]Int32 = a in ()",
+                "struct Main = impl Main = def main() = let a = [1].span() in let b: [1]Int32 = a in ()",
                 "type-mismatch",
             ),
             ("struct S = for<T: Any> impl S =", "unconstrained-type-parameter"),
@@ -389,7 +397,7 @@ class BackendTests(unittest.TestCase):
                     let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
                     let units: [3]Unit = [(), (), ()] in
                     let none: [0]Int32 = [] in
-                    m.sum() * 1000 + Main.count(units) * 100 + Main.payload(Maybe.Some(())) * 10 + Int32(none.len())
+                    m.sum() * 1000 + Main.count(units.span()) * 100 + Main.payload(Maybe.Some(())) * 10 + Int32(none.len())
             """)
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
@@ -461,7 +469,7 @@ class BackendTests(unittest.TestCase):
                         + Main.bit(l == List.Cons(1, List.Nil), 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
-                        + Main.bit([1, 2, 3] == [1, 2, 3], 256)
+                        + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
                         + Main.bit(Main.same(Pair { left = p, right = "x" }, Pair { left = p, right = "x" }), 512)
                         + Main.bit(() == (), 1024)
                         + Main.bit(Shape.Empty == Shape.Empty, 2048)
@@ -471,7 +479,9 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:
-        program = "struct Main = impl Main = def main() -> Int32 = let a: []Int32 = [1] in a[1]"
+        program = (
+            "struct Main = impl Main = def main() -> Int32 = let a = [1].span() in a[1]"
+        )
         with self.assertRaises(subprocess.CalledProcessError):
             execute(compile_text(program))
 
@@ -480,7 +490,7 @@ class BackendTests(unittest.TestCase):
         cases = (
             ("struct Main = impl Main = def main() -> Int32 = [4, 8][1]", "8"),
             (
-                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: []Int32 = [4, 8, 15] in a[2] + Int32(a.len())",
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a = [4, 8, 15].span() in a[2] + Int32(a.len())",
                 "18",
             ),
             (
@@ -488,7 +498,7 @@ class BackendTests(unittest.TestCase):
                 "2",
             ),
             (
-                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9])",
+                "struct Main = impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9].span())",
                 "7",
             ),
             (

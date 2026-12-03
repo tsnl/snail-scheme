@@ -7,7 +7,7 @@ impl ArrayMath =
         if index >= values.len() then 0 else
             values[index] + ArrayMath.sum(values, index + 1)
 
-    ## A [3]Int32 passes as a []Int32: a span over all three.
+    ## `[10, 20, 30].span()` passes a span over all three.
     def summarize(values: []Int32) -> {first: Int32, total: Int32} =
         { first = values[0], total = ArrayMath.sum(values, 0) }
 
@@ -15,7 +15,7 @@ struct CollectionDemo =
 
 impl CollectionDemo =
     def main() =
-        let summary = ArrayMath.summarize([10, 20, 30]) in
+        let summary = ArrayMath.summarize([10, 20, 30].span()) in
         if summary.first == 10 && summary.total == 60 then
             Print.print_utf8("first 10, total 60\n".utf8())
         else
