@@ -115,7 +115,10 @@ class Import(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Struct(BaseNode):
-    """A record type, named; its methods are in impl blocks."""
+    """A record type, named, and the functions it imports from the host.
+
+    Its methods are in impl blocks.
+    """
 
     formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
@@ -123,6 +126,7 @@ class Struct(BaseNode):
     derives: tuple[IdType, ...] = ()
     name: str
     field_list: tuple[Field, ...] = ()
+    externs: tuple[Def, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

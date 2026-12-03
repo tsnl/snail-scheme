@@ -138,7 +138,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
-            for n in (*s.file.definitions, *derived(s.file))
+            for n in (*s.file.definitions, *synthesized(s.file))
             if isinstance(n, ast.Impl)
         )
         for s in sources
@@ -153,7 +153,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     definitions = tuple(
         (declared[s.name], n)
         for s in sources
-        for n in (*s.file.definitions, *derived(s.file))
+        for n in (*s.file.definitions, *synthesized(s.file))
     )
     return Declarations(declared, every, definitions)
 
@@ -227,8 +227,40 @@ def visible(
 
 
 #
-# Derived impls
+# Synthesized impls
 #
+
+
+def synthesized(file: ast.File) -> tuple[ast.Impl, ...]:
+    """The impls a file asks for without writing them: derived ones, and
+    one per struct that imports functions from the host."""
+    return (
+        *derived(file),
+        *(
+            imports(node)
+            for node in file.definitions
+            if isinstance(node, ast.Struct) and node.externs
+        ),
+    )
+
+
+def imports(node: ast.Struct) -> ast.Impl:
+    """`impl S =` holding the struct's extern defs, called as `S.f(...)`."""
+    if node.formals:
+        raise TypeCheckError(
+            node.externs[0].loc,
+            "extern-signature",
+            "only a struct without type parameters imports functions",
+        )
+    for d in node.externs:
+        if d.has_self or d.formals:
+            raise TypeCheckError(
+                d.loc,
+                "extern-signature",
+                "an extern def takes neither self nor type parameters",
+            )
+    head = ast.IdType(loc=node.loc, name=node.name)
+    return ast.Impl(loc=node.loc, type=head, def_list=node.externs)
 
 
 def derived(file: ast.File) -> tuple[ast.Impl, ...]:
@@ -290,7 +322,7 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
 
 
 def case_equality(enum: str, case: ast.EnumCase, loc: Loc) -> ast.MatchArm:
-    """`| E.C(l0, ..) -> match other with | E.C(r0, ..) -> l0 == r0 && .. | _ -> false`
+    """`| E.C(l0, ..) -> match other with | E.C(r0, ..) -> l0 == r0 and .. | _ -> false`
 
     Derived code all stands at the attribute, and a local is named where it is
     bound, so each case's bindings carry the case's name to stay apart.
@@ -332,14 +364,14 @@ def field_of(name: str, field_name: str, loc: Loc) -> ast.Expr:
 
 
 def all_equal(pairs: tuple[tuple[ast.Expr, ast.Expr], ...], loc: Loc) -> ast.Expr:
-    """`a0 == b0 && a1 == b1 && ..`, or `true` when there is nothing to compare."""
+    """`a0 == b0 and a1 == b1 and ..`, or `true` when there is nothing to compare."""
     tests = tuple(
         ast.BinaryExpr(loc=loc, left=a, operator="==", right=b) for a, b in pairs
     )
     if not tests:
         return ast.BoolExpr(loc=loc, value=True)
     return reduce(
-        lambda acc, test: ast.BinaryExpr(loc=loc, left=acc, operator="&&", right=test),
+        lambda acc, test: ast.BinaryExpr(loc=loc, left=acc, operator="and", right=test),
         tests[1:],
         tests[0],
     )
@@ -1460,9 +1492,9 @@ class Body:
 
     def binary(self, node: ast.BinaryExpr) -> Typed:
         """Both operands share one type; the table says what it supports."""
-        if node.operator in ("&&", "||"):
+        if node.operator in ("and", "or"):
             left, right = self.check(node.left, BOOL), self.check(node.right, BOOL)
-            if node.operator == "&&":
+            if node.operator == "and":
                 return Typed(lir.If(left, right, lir.Const(I32, 0)), BOOL)
             return Typed(lir.If(left, lir.Const(I32, 1), right), BOOL)
         if is_literal(node.left) and not is_literal(node.right):

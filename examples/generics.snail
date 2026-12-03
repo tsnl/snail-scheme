@@ -1,5 +1,8 @@
 #! Polymorphic structs, methods, and named construction.
 
+export {}
+import {}
+
 ## A value with its type preserved.
 struct Box<T: Any> =
     value: T
@@ -26,6 +29,4 @@ impl GenericDemo =
         if number == 42 then Print.print_utf8(box.keep::<Text>(text).utf8()) else ()
 
 struct Print =
-
-impl Print =
-    extern print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"
+    extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8"

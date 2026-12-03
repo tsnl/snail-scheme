@@ -16,11 +16,11 @@ export default grammar({
 
     word: $ => $.lid,
 
-    // A parameter list is one of its two forms, so a def and an abstract def
-    // share their prefix until a body's "=" tells them apart.
+    // A def's `params` is the self or the plain list itself.
     inline: $ => [$.param_list],
 
-    // None: the parse table is deterministic. Precedence settles the rest.
+    // None: the parse table is deterministic, and nothing declares a
+    // precedence. The shape of the rules settles every choice.
     conflicts: _ => [],
 
     // Formers delimit definitions and expressions even without newlines.
@@ -28,7 +28,7 @@ export default grammar({
         global: _ => [
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
             "export", "import", "derive",
-            "match", "with",
+            "match", "with", "and", "or",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
@@ -38,8 +38,12 @@ export default grammar({
     ],
 
     rules: {
+        // A file is one module: what it exports, what it imports, then its
+        // definitions. Either list may be empty, but both are written.
         file: $ => seq(
-            repeat(choice($.export, $.import, $.struct, $.enum, $.trait, $.impl)),
+            field("export", $.export),
+            field("import", $.import),
+            repeat(field("definition", choice($.struct, $.enum, $.trait, $.impl))),
         ),
 
         //
@@ -64,8 +68,6 @@ export default grammar({
         // Definitions
         //
 
-        // `[derive(PartialEq, Eq)]` asks for the impls a trait can write
-        // itself, from the fields or cases.
         // `derive(PartialEq, Eq)` asks for the impls a trait can write
         // itself, from the fields or cases. `derive` is reserved, so it can
         // never continue an expression.
@@ -76,14 +78,15 @@ export default grammar({
             ")",
         ),
 
-        // A struct is its fields. Its methods are in impl blocks.
+        // A struct is its fields and the functions it imports from the host.
+        // Its methods are in impl blocks, which may wrap the imports.
         struct: $ => seq(
             repeat(field("attribute", $.attribute)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
             "=",
-            field("field_list", repeat($.field_decl)),
+            repeat(choice(field("field", $.field_decl), field("extern", $.extern_def))),
         ),
 
         // `enum Color = Red | Green | Rgb(UInt8, UInt8, UInt8)`, the first bar
@@ -123,24 +126,16 @@ export default grammar({
             field("type", $.type),
             optional(seq(":", field("trait", $.type))),
             "=",
-            field("def_list", repeat(choice($.def, $.extern))),
+            field("def_list", repeat($.def)),
         ),
 
         field_decl: $ => seq(
             field("declaration", $.param),
         ),
 
-        def: $ => seq(
-            "def",
-            field("name", $.lid),
-            optional(field("formals", $.formal_list)),
-            field("params", $.param_list),
-            optional(seq("->", field("return_type", $.type))),
-            "=",
-            field("body", $._expr),
-        ),
-
-        abstract_def: $ => seq(
+        // A def, an abstract def and an extern def share their signature.
+        // An omitted return type is Unit.
+        _signature: $ => seq(
             "def",
             field("name", $.lid),
             optional(field("formals", $.formal_list)),
@@ -148,99 +143,76 @@ export default grammar({
             optional(seq("->", field("return_type", $.type))),
         ),
 
-        extern: $ => seq(
+        def: $ => seq($._signature, "=", field("body", $._expr)),
+
+        // Required of each impl of the trait that declares it.
+        abstract_def: $ => $._signature,
+
+        // A host function, imported under its link name. It takes no `self`
+        // and no type parameters.
+        extern_def: $ => seq(
             "extern",
-            field("name", $.lid),
-            field("params", $.plain_param_list),
-            optional(seq("->", field("return_type", $.type))),
+            $._signature,
             "from",
             field("link_name", $.string_literal),
         ),
 
         //
-        // Expressions
-        //
-
-        //
         // Expressions, loosest first
         //
         // As in the yacc grammar for C (doc/c-grammar/c.y), precedence is the
-        // shape of the rules: a level's operands come from the level below it, and
-        // every level is left-associative. `let`, `if`, `match` and closures run
-        // as far right as they can, so none is an operand of an operator: an
-        // expression may end in one, after a `;` if anything comes first.
+        // shape of the rules: a ladder of tiers, each an expression of the
+        // tier just tighter or one of its own forms. `tier` writes a binary
+        // tier. `let`, `if`, `match` and closures run as far right as they
+        // can, so none is an operand of an operator: an expression may end in
+        // one, after a `;` if anything comes first.
         //
 
         _expr: $ => choice(
-            $._sequence,
+            $._sequence_expr,
             alias($._sequence_then_open, $.sequence_expr),
-            $._open,
+            $._open_expr,
         ),
 
-        _sequence_then_open: $ => binary($._sequence, ";", $._open),
+        _sequence_then_open: $ => binary($._sequence_expr, ";", $._open_expr),
 
-        _open: $ => choice($.let_expr, $.if_expr, $.match_expr, $.lambda_expr),
+        _open_expr: $ => choice($.let_expr, $.if_expr, $.match_expr, $.lambda_expr),
 
-        _sequence: $ => choice($._bit_or, alias($._sequence_operation, $.sequence_expr)),
-        _sequence_operation: $ => binary($._sequence, ";", $._bit_or),
+        ...tier("sequence", ";", "bit_or", "sequence_expr"),
+        ...tier("bit_or", "|", "or"),
+        ...tier("or", "or", "and"),
+        ...tier("and", "and", "bit_xor"),
+        ...tier("bit_xor", "^", "bit_and"),
+        ...tier("bit_and", "&", "equality"),
+        ...tier("equality", choice("==", "!="), "relational"),
+        ...tier("relational", choice("<", "<=", ">", ">="), "shift"),
+        ...tier("shift", choice("<<", ">>"), "additive"),
+        ...tier("additive", choice("+", "-"), "multiplicative"),
+        ...tier("multiplicative", choice("*", "/", "%"), "unary"),
 
-        _bit_or: $ => choice($._logic_or, alias($._bit_or_operation, $.binary_expr)),
-        _bit_or_operation: $ => binary($._bit_or, "|", $._logic_or),
-
-        _logic_or: $ => choice($._logic_and, alias($._logic_or_operation, $.binary_expr)),
-        _logic_or_operation: $ => binary($._logic_or, "||", $._logic_and),
-
-        _logic_and: $ => choice($._bit_xor, alias($._logic_and_operation, $.binary_expr)),
-        _logic_and_operation: $ => binary($._logic_and, "&&", $._bit_xor),
-
-        _bit_xor: $ => choice($._bit_and, alias($._bit_xor_operation, $.binary_expr)),
-        _bit_xor_operation: $ => binary($._bit_xor, "^", $._bit_and),
-
-        _bit_and: $ => choice($._equality, alias($._bit_and_operation, $.binary_expr)),
-        _bit_and_operation: $ => binary($._bit_and, "&", $._equality),
-
-        _equality: $ => choice($._relational, alias($._equality_operation, $.binary_expr)),
-        _equality_operation: $ => binary($._equality, choice("==", "!="), $._relational),
-
-        _relational: $ => choice($._shift, alias($._relational_operation, $.binary_expr)),
-        _relational_operation: $ => binary($._relational, choice("<", "<=", ">", ">="), $._shift),
-
-        _shift: $ => choice($._additive, alias($._shift_operation, $.binary_expr)),
-        _shift_operation: $ => binary($._shift, choice("<<", ">>"), $._additive),
-
-        _additive: $ => choice($._multiplicative, alias($._additive_operation, $.binary_expr)),
-        _additive_operation: $ => binary($._additive, choice("+", "-"), $._multiplicative),
-
-        _multiplicative: $ => choice($._unary, alias($._multiplicative_operation, $.binary_expr)),
-        _multiplicative_operation: $ => binary($._multiplicative, choice("*", "/", "%"), $._unary),
-
-        _unary: $ => choice($._closed_expr, alias($._unary_operation, $.unary_expr)),
-        _unary_operation: $ => seq(
+        _unary_expr: $ => choice($._closed_expr, $.unary_expr),
+        unary_expr: $ => seq(
             field("operator", choice("+", "-", "!", "~")),
-            field("operand", $._unary),
+            field("operand", $._unary_expr),
         ),
 
         // A match arm's body: no bare bar, since a bar starts the next arm, and
         // no match outside parentheses, since its arms would take the rest.
         _arm_expr: $ => choice(
-            $._arm_sequence,
+            $._arm_sequence_expr,
             alias($._arm_sequence_then_open, $.sequence_expr),
-            $._arm_open,
+            $._arm_open_expr,
         ),
 
-        _arm_sequence_then_open: $ => binary($._arm_sequence, ";", $._arm_open),
+        _arm_sequence_then_open: $ => binary($._arm_sequence_expr, ";", $._arm_open_expr),
 
-        _arm_open: $ => choice(
+        _arm_open_expr: $ => choice(
             alias($._arm_let, $.let_expr),
             alias($._arm_if, $.if_expr),
             alias($._arm_lambda, $.lambda_expr),
         ),
 
-        _arm_sequence: $ => choice(
-            $._logic_or,
-            alias($._arm_sequence_operation, $.sequence_expr),
-        ),
-        _arm_sequence_operation: $ => binary($._arm_sequence, ";", $._logic_or),
+        ...tier("arm_sequence", ";", "or", "sequence_expr"),
 
         let_expr: $ => seq(
             "let",
@@ -558,9 +530,32 @@ function comma(rule) {
 }
 
 /**
- * `left operator right`, the one shape of every binary level: a level's left
- * operand is the level itself, so it is left-associative, and its right
- * operand is the level below it.
+ * A binary tier of the expression ladder, as LALRPOP would write the macro
+ * `Tier<Op, Tighter>`: `_<name>_expr` is an expression of the tier `tighter`
+ * or the operation `_<name>_operation`, shown as a `node`. The operation's
+ * left operand is the tier itself, so it is left-associative.
+ *
+ * @param {string} name
+ * @param {RuleOrLiteral} operator
+ * @param {string} tighter
+ * @param {string} node
+ */
+function tier(name, operator, tighter, node = "binary_expr") {
+    return {
+        [`_${name}_expr`]: (/** @type {any} */ $) => choice(
+            $[`_${tighter}_expr`],
+            alias($[`_${name}_operation`], $[node]),
+        ),
+        [`_${name}_operation`]: (/** @type {any} */ $) => binary(
+            $[`_${name}_expr`],
+            operator,
+            $[`_${tighter}_expr`],
+        ),
+    };
+}
+
+/**
+ * `left operator right`.
  *
  * @param {RuleOrLiteral} left
  * @param {RuleOrLiteral} operator

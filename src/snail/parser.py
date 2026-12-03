@@ -162,7 +162,8 @@ class Builder:
                         for t in a.children_by_field_name("trait")
                     ),
                     name=text("name"),
-                    field_list=children("field_list", ast.Field),
+                    field_list=children("field", ast.Field),
+                    externs=children("extern", ast.Def),
                 )
             case "enum":
                 return ast.Enum(
@@ -258,11 +259,11 @@ class Builder:
                     docs=self.docs(node),
                     declaration=child("declaration", ast.Param),
                 )
-            case "def" | "extern" | "abstract_def":
+            case "def" | "extern_def" | "abstract_def":
                 return ast.Def(
                     loc=loc,
                     link_name=cast(str, python_ast.literal_eval(text("link_name")))
-                    if kind == "extern"
+                    if kind == "extern_def"
                     else None,
                     formals=formals(),
                     formals_trailing_comma=self.trailing(raw("formals")),

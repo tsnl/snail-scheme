@@ -79,7 +79,7 @@ def binary(
 ) -> tuple[str, vocab.PrimitiveType] | None:
     """The instruction for two operands of type `name`, and its result type.
 
-    `&&` and `||` are control flow, not instructions; lowering handles them.
+    `and` and `or` are control flow, not instructions; lowering handles them.
     """
     if name == "Text":
         return None

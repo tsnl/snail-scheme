@@ -36,7 +36,9 @@ writes nothing.
 ## The language
 
 Each file is a module, named by its path from the entry file's directory:
-`geo/points.snail` is `geo.points`.
+`geo/points.snail` is `geo.points`. A file starts with exactly one `export`,
+then exactly one `import`, either of them possibly empty (`export {}`), then its
+definitions.
 
 ```snail
 export { Point, Area }
@@ -74,9 +76,11 @@ An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil
 in expressions and in `match` arms, which test literals, cases and struct fields
 and bind names. A match must cover every value.
 
-The grammar is LR(1), written like a yacc grammar for C: one rule per precedence
-level, each left-associative over the level below, with no precedence
-annotations and no declared conflicts. `let`, `if`, closures and `match` run as
+The grammar is LR(1), written like a yacc grammar for C: a ladder of tiers, one
+per precedence level, each an expression of the tier just tighter or one of its
+own forms, left-associative, with no precedence annotations and no declared
+conflicts. `and` and `or` short-circuit; they bind tighter than `|` and looser
+than `^`. `let`, `if`, closures and `match` run as
 far right as they can, so none is an operand of an operator or a receiver of
 `.f()` or `[i]` outside parentheses: an expression may end in one, after `;` if
 anything comes first. Bitwise `|` binds loosest, and a match arm's body has no
@@ -114,14 +118,17 @@ primitive type
 applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
 a call in tail position does not grow the stack.
 
-Runtime functions are declared inside structs:
+Runtime functions are imported by structs, alongside their fields, and called
+like static methods, `Print.print_utf8(bytes)`. An impl block can wrap one in a
+method; an impl cannot import one itself.
 
 ```snail
 struct Print =
-    extern print_utf8(text: []UInt8) from "snail_runtime__print_utf8"
+    extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"
 ```
 
-Externs cannot declare `self`, and default to a `Unit` return type. The compiler
+An extern def has the signature of any def, minus `self` and type parameters,
+and only a struct without type parameters imports one. The compiler
 trusts the declared signature; instantiation fails on an import the runtime does
 not supply.
 

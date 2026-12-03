@@ -38,6 +38,7 @@ type DiagnosticId = Literal[
     "bound-cycle",
     "cannot-infer",
     "duplicate-name",
+    "extern-signature",
     "field-mismatch",
     "invalid-conversion",
     "invalid-entry",

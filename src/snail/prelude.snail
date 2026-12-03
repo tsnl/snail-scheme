@@ -1,6 +1,7 @@
 #! What every module sees without importing it.
 
 export { Any, PartialEq, Eq }
+import {}
 
 ## Every type implements Any, so `T: Any` asks nothing of T.
 trait Any =
@@ -84,7 +85,7 @@ impl Text: Eq =
 ## Spans are equal when their elements are, in order.
 for<T: PartialEq> impl []T: PartialEq =
     def eq(self, other: []T) -> Bool =
-        self.len() == other.len() && Spans.equal_from(self, other, 0)
+        self.len() == other.len() and Spans.equal_from(self, other, 0)
 
 for<T: Eq> impl []T: Eq =
 
@@ -93,4 +94,4 @@ struct Spans =
 impl Spans =
     def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
         if index == left.len() then true
-        else left[index] == right[index] && Spans.equal_from(left, right, index + 1)
+        else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
