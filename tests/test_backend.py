@@ -901,6 +901,55 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.id, "invalid-escape")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_number_rules(self) -> None:
+        cases = {
+            # A sign written on a literal is part of the literal.
+            "let x: Int64 = -1 in show(x)": "-1\n",
+            "let x: Int8 = -128 in show(x)": "-128\n",
+            "let x: Int32 = -2147483648 in show(x)": "-2147483648\n",
+            "let n: Int64 = 5 in show(n == -1); show(-1 + n)": "false\n4\n",
+            "let f: Float32 = -0.5 in show(f); show(f * +3.0)": "-0.5\n-1.5\n",
+            # A float saturates at a narrow integer's limits, as at a wide one's.
+            "show(Int8(300.0)); show(Int8(-300.0)); show(UInt8(300.0)); show(UInt8(-1.0))": "127\n-128\n255\n0\n",
+            "show(Int16(1.0e9)); show(Int32(3.0e10)); show(Int8(0.0 / 0.0))": "32767\n2147483647\n0\n",
+            # Integers wrap around, and a shift count is taken modulo the width.
+            "let x: Int32 = 2147483647 in show(x + 1)": "-2147483648\n",
+            "let x: Int8 = -128 in show(x - 1); show(x % -1); show(x / 2)": "127\n0\n-64\n",
+            "let b: Int8 = 1 in show(b << 9); show(b << 7 >> 15)": "2\n-1\n",
+            "let u: UInt16 = 1 in show(u << 17); show(1 << 33)": "2\n2\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body)), expected)
+        # The least value divided by -1 traps at every width, as a zero divisor does.
+        for body in (
+            "let x: Int8 = -128 in show(x / -1)",
+            "let x: Int16 = -32768 in show(x / -1)",
+            "let x: Int32 = -2147483648 in show(x / -1)",
+            "let x: UInt8 = 1 in show(x / 0)",
+        ):
+            with (
+                self.subTest(body=body),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                run(main_program(body))
+        failures = {
+            "let x: UInt8 = -1 in ()": "literal-out-of-range",
+            "let x: Int8 = 128 in ()": "literal-out-of-range",
+            "show(1e999)": "literal-out-of-range",
+            "let f: Float32 = 1e39 in ()": "literal-out-of-range",
+            "let x: UInt32 = 5 in show(-x)": "undefined-operator",
+            # Nothing infers a literal's type through an expression.
+            "let y: Float32 = 1.0 / 3.0 in ()": "type-mismatch",
+            "let n: Int64 = 1 + 2 in ()": "type-mismatch",
+            "let n: Int64 = -(1) in ()": "type-mismatch",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {

@@ -129,9 +129,18 @@ literal is `Int32` and a float literal is `Float64`, unless the literal itself
 stands where a type is stated: the value of an annotated `let`, an argument, a
 field, or the other operand of an operator. So `let x: Float32 = 0.1` and
 `x * 2.0` are `Float32`, but in `let y: Float32 = 1.0 / 3.0` both operands are
-`Float64` and the `let` is an error: write `Float32(1.0) / 3.0`. A primitive type
-applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
-a call in tail position does not grow the stack.
+`Float64` and the `let` is an error: write `Float32(1.0) / 3.0`. A sign written
+on a literal is part of it, so `-128` is an `Int8` where one is expected.
+
+Integers wrap around: `+`, `-` and `*` drop the bits that do not fit. `/` and
+`%` round toward zero and trap on a zero divisor, and the least value of a signed
+type divided by `-1` traps. A shift count is taken modulo the type's width. `-x`
+is for signed integers and floats. A primitive type applied to a value converts
+it, as in `Int64(n)`: a float becomes an integer by rounding toward zero and
+saturating at the type's limits, and an integer becomes a narrower one by
+dropping the bits that do not fit.
+
+Recursion is the only loop, and a call in tail position does not grow the stack.
 
 Runtime functions are imported by structs, alongside their fields, and called
 like static methods, `Print.print("n = " << n << "\n")`. An impl block can wrap

@@ -1519,12 +1519,10 @@ class Body:
         match node:
             case ast.BoolExpr(value=value):
                 return Typed(lir.Const(I32, int(value)), BOOL)
-            case ast.IntExpr(value=value):
-                return self.integer(value, expected, node.loc)
-            case ast.FloatExpr(value=value):
-                if expected == FLOAT32:
-                    return Typed(lir.Const(lir.Scalar("f32"), value), FLOAT32)
-                return Typed(lir.Const(lir.Scalar("f64"), value), FLOAT64)
+            case ast.IntExpr() | ast.FloatExpr() | ast.UnaryExpr() if (
+                value := literal_value(node)
+            ) is not None:
+                return self.literal(value, expected, node.loc)
             case ast.StringExpr(value=value):
                 return Typed(self.program.text(value.encode("utf-8")), TEXT)
             case ast.LidExpr(name=name):
@@ -1573,18 +1571,31 @@ class Body:
             case _:
                 raise NotImplementedError()
 
-    def integer(self, value: int, expected: t.Type | None, loc: Loc) -> Typed:
-        """An integer literal is of the integer type expected, or else Int32."""
-        type_ = (
-            expected
-            if isinstance(expected, t.PrimitiveType)
-            and expected.name in builtins.INTEGERS
-            else INT32
-        )
-        if not builtins.literal_fits(value, type_.name):
-            raise TypeCheckError(
-                loc, "literal-out-of-range", f"{value} is not a {t.describe(type_)}"
+    def literal(self, value: int | float, expected: t.Type | None, loc: Loc) -> Typed:
+        """A number literal, with its sign.
+
+        An integer literal is of the integer type expected, or else Int32; a
+        float literal is a Float32 if that is expected, or else a Float64.
+        """
+        if isinstance(value, float):
+            type_ = FLOAT32 if expected == FLOAT32 else FLOAT64
+            if not builtins.float_fits(value, type_.name):
+                raise TypeCheckError(
+                    loc,
+                    "literal-out-of-range",
+                    f"this literal is too large for a {t.describe(type_)}",
+                )
+        else:
+            type_ = (
+                expected
+                if isinstance(expected, t.PrimitiveType)
+                and expected.name in builtins.INTEGERS
+                else INT32
             )
+            if not builtins.literal_fits(value, type_.name):
+                raise TypeCheckError(
+                    loc, "literal-out-of-range", f"{value} is not a {t.describe(type_)}"
+                )
         valtype = builtins.VALTYPES[type_.name]
         return Typed(lir.Const(lir.Scalar(valtype), value), type_)
 
@@ -1709,9 +1720,14 @@ class Body:
             raise undefined(node.operator, left.type, node.loc)
         template, result = found
         type_ = t.PrimitiveType(result)
-        return Typed(
-            lir.Builtin(template, (left.ir, right), self.program.ir_type(type_)), type_
-        )
+        value = lir.Builtin(template, (left.ir, right), self.program.ir_type(type_))
+        overflowed = builtins.overflow(node.operator, result)
+        if overflowed is not None:
+            held = lir.Local(binding_site("result", node.loc), value.type)
+            test = lir.Builtin(overflowed, (held,), I32)
+            checked = lir.If(test, lir.Unreachable(value.type), held)
+            return Typed(lir.Let(held.name, value, checked), type_)
+        return Typed(value, type_)
 
     def operator_method(
         self,
@@ -2502,7 +2518,22 @@ def instruction(
 
 
 def is_literal(node: ast.Expr) -> bool:
-    return isinstance(node, ast.IntExpr | ast.FloatExpr)
+    return literal_value(node) is not None
+
+
+def literal_value(node: ast.Expr) -> int | float | None:
+    """The value of a number literal. A sign written on a literal is part of
+    it, so `-128` is an Int8 and `-1` takes the type its place expects."""
+    match node:
+        case ast.IntExpr(value=value) | ast.FloatExpr(value=value):
+            return value
+        case ast.UnaryExpr(
+            operator="+" | "-" as sign,
+            operand=ast.IntExpr(value=value) | ast.FloatExpr(value=value),
+        ):
+            return -value if sign == "-" else value
+        case _:
+            return None
 
 
 def irrefutable(pattern: ast.Pattern) -> bool:

@@ -5,9 +5,16 @@ one type, and a conversion takes any primitive. Lowering asks these tables for
 the instruction that implements one at concrete types, and reports the operator
 as undefined when the table has none. Nothing else checks them.
 
+Integers wrap around: `+`, `-` and `*` drop the bits that do not fit. `/` and
+`%` round toward zero and trap on a zero divisor, and the least value of a
+signed type divided by -1 traps. A shift count is taken modulo the type's
+width.
+
 An instruction is a template of folded WAT, with `{0}` and `{1}` for operands.
 """
 
+import math
+import struct
 from collections.abc import Mapping
 
 from . import lir, vocab
@@ -18,7 +25,9 @@ __all__ = [
     "VALTYPES",
     "binary",
     "conversion",
+    "float_fits",
     "literal_fits",
+    "overflow",
     "unary",
     "views",
 ]
@@ -63,7 +72,7 @@ def unary(operator: vocab.UnaryOperator, name: vocab.PrimitiveType) -> str | Non
             return "{0}"
         case "-" if name in FLOATS:
             return f"({v}.neg {{0}})"
-        case "-" if name in INTEGERS:
+        case "-" if name in SIGNED:
             return wrap(name, f"({v}.sub ({v}.const 0) {{0}})")
         case "~" if name in INTEGERS:
             return wrap(name, f"({v}.xor {{0}} ({v}.const -1))")
@@ -92,16 +101,42 @@ def binary(
     if operator in ("+", "-", "*") and name in NUMBERS:
         return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})"), name
     if operator == "/" and name in NUMBERS:
-        return wrap(name, f"({v}.div{sign} {{0}} {{1}})"), name
-    if operator in ("%", ">>") and name in INTEGERS:
-        return wrap(name, f"({v}.{OPCODES[operator]}{sign} {{0}} {{1}})"), name
-    if operator in ("&", "|", "^", "<<") and name in INTEGERS:
+        # Not wrapped: a quotient fits its type unless `overflow` says it does not.
+        return f"({v}.div{sign} {{0}} {{1}})", name
+    # Wasm takes a shift count modulo 32 or 64; a narrow type has its own width.
+    count = (
+        f"(i32.and {{1}} (i32.const {WIDTHS[name] - 1}))" if name in WIDTHS else "{1}"
+    )
+    if operator == ">>" and name in INTEGERS:
+        return wrap(name, f"({v}.shr{sign} {{0}} {count})"), name
+    if operator == "<<" and name in INTEGERS:
+        return wrap(name, f"({v}.shl {{0}} {count})"), name
+    if operator == "%" and name in INTEGERS:
+        return wrap(name, f"({v}.rem{sign} {{0}} {{1}})"), name
+    if operator in ("&", "|", "^") and name in INTEGERS:
         return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})"), name
     return None
 
 
+def overflow(operator: vocab.BinaryOperator, name: vocab.PrimitiveType) -> str | None:
+    """A test of a result `{0}`, before it is wrapped, that the instruction
+    should have trapped on.
+
+    Wasm traps when the least Int32 or Int64 is divided by -1. The least Int8
+    or Int16 is divided in an i32, where the quotient fits, so it is tested.
+    """
+    if operator == "/" and name in SIGNED and name in WIDTHS:
+        return f"(i32.eq {{0}} (i32.const {1 << (WIDTHS[name] - 1)}))"
+    return None
+
+
 def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str | None:
-    """Convert between numbers; a float converts to an integer by saturating."""
+    """Convert between numbers.
+
+    A float converts to an integer by rounding toward zero and saturating at
+    the type's least and greatest values; NaN converts to 0. An integer
+    converts to a narrower one by dropping the bits that do not fit.
+    """
     if source == target:
         return "{0}"
     if source not in NUMBERS or target not in NUMBERS:
@@ -120,6 +155,11 @@ def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str 
             )
         case False, True:
             converted = f"({v}.convert_{s}{from_sign} {{0}})"
+        case True, False if target in WIDTHS:
+            # A narrow integer lives in an i32, so it saturates as a float first.
+            low, high = limits(target)
+            clamped = f"({s}.min ({s}.max {{0}} ({s}.const {low})) ({s}.const {high}))"
+            converted = f"(i32.trunc_sat_{s}{to_sign} {clamped})"
         case True, False:
             converted = f"({v}.trunc_sat_{s}{to_sign} {{0}})"
         case True, True:
@@ -163,22 +203,38 @@ OPCODES: Mapping[vocab.BinaryOperator, str] = {
 }
 
 
-def literal_fits(value: int, name: vocab.PrimitiveType) -> bool:
-    """Whether an integer literal is a value of the type.
+# The integers narrower than the i32 that holds them.
+WIDTHS: Mapping[vocab.PrimitiveType, int] = {
+    "Int8": 8,
+    "UInt8": 8,
+    "Int16": 16,
+    "UInt16": 16,
+}
 
-    A literal in an expression is never negative: `-1` negates `1`. A pattern's
-    literal carries its sign.
-    """
-    widths: Mapping[vocab.PrimitiveType, int] = {
-        "Int8": 8,
-        "UInt8": 8,
-        "Int16": 16,
-        "UInt16": 16,
-    }
-    bits = widths.get(name, 64 if VALTYPES[name] == "i64" else 32)
+
+def limits(name: vocab.PrimitiveType) -> tuple[int, int]:
+    """The least and greatest values of an integer type."""
+    bits = WIDTHS.get(name, 64 if VALTYPES[name] == "i64" else 32)
     if name in UNSIGNED:
-        return 0 <= value < 1 << bits
-    return -(1 << (bits - 1)) <= value < 1 << (bits - 1)
+        return 0, (1 << bits) - 1
+    return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+
+
+def literal_fits(value: int, name: vocab.PrimitiveType) -> bool:
+    """Whether an integer literal, with its sign, is a value of the type."""
+    low, high = limits(name)
+    return low <= value <= high
+
+
+def float_fits(value: float, name: vocab.PrimitiveType) -> bool:
+    """Whether a float literal is finite once rounded to the type."""
+    if name == "Float64":
+        return math.isfinite(value)
+    try:
+        struct.pack("f", value)
+    except OverflowError:
+        return False
+    return True
 
 
 def wrap(name: vocab.PrimitiveType, instruction: str) -> str:
