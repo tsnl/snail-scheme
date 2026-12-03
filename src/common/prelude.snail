@@ -1,6 +1,6 @@
 #! What every module sees without importing it.
 
-export { Any, PartialEq, Eq, Display, Option }
+export { Any, PartialEq, Eq, Display, Option, Pod }
 import {
     common.digits { Digits }
     common.utf8 { Utf8 }
@@ -108,6 +108,40 @@ impl Spans =
     def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
         if index == left.len() then true
         else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
+
+## Plain old data: a type that is its bytes and nothing else. Every pattern of
+## bits is one of its values, and no byte of it is padding or an address.
+##
+## The integers and the floats are Pod. So is an array of Pod elements, and a
+## record whose fields are Pod and leave no gap between them. A struct of such
+## fields says so with `derive(Pod)`. `Bool` is not: only two of its patterns
+## are values. Nothing that holds a box, a span or a text is.
+##
+## `value.cast::<To>()` is the same bytes as a value of another Pod type of the
+## same size: `1.0.cast::<UInt64>()` is the bits of a Float64. A const is Pod.
+trait Pod
+
+impl Int8: Pod
+
+impl Int16: Pod
+
+impl Int32: Pod
+
+impl Int64: Pod
+
+impl UInt8: Pod
+
+impl UInt16: Pod
+
+impl UInt32: Pod
+
+impl UInt64: Pod
+
+impl USize: Pod
+
+impl Float32: Pod
+
+impl Float64: Pod
 
 ## A value, or nothing: what an operation answers when it may have no answer.
 derive(PartialEq, Eq)

@@ -39,8 +39,8 @@ writes nothing.
 
 Each file is a module, named by its path from the entry file's directory:
 `geo/points.snail` is `geo.points`. A file starts with what it exports, then
-what it imports, then its definitions. A file that exports or imports nothing
-leaves that clause out.
+what it imports, then its definitions: structs, enums, traits, impls and
+consts. A file that exports or imports nothing leaves that clause out.
 
 ```snail
 export { Point, Area }
@@ -181,6 +181,28 @@ it, as in `Int64(n)`: a float becomes an integer by rounding toward zero and
 saturating at the type's limits, and an integer becomes a narrower one by
 dropping the bits that do not fit.
 
+`Pod` marks plain old data, as in Rust's bytemuck: a type that is its bytes
+and nothing else. Every pattern of bits is one of its values, and no byte of it
+is padding or an address. The integers and floats are `Pod`; so is an array of
+`Pod` elements, and a record whose fields are `Pod` and leave no gap between
+them. A struct of such fields says so with `derive(Pod)`, and has no type
+parameters yet. `Bool` is not `Pod`, nor is anything that holds a box, a span or
+a text. `value.cast::<To>()` is the same bytes as a value of another `Pod` type
+of the same size: `1.0.cast::<UInt64>()` is the bits of a `Float64`, and
+`n.cast::<[4]UInt8>()` the bytes of a `UInt32`, least first. Sizes that differ
+are an error, reported where a generic method is used when it is one that casts
+its type parameter.
+
+`const tau: Float64 = 6.283185307179586` names a value for the whole module,
+between its other definitions. It is worked out when the program is compiled;
+one that is not a single number is in the module's data, so reading it copies
+nothing and builds nothing, where an array literal in a method is built each
+time it is evaluated. For now a const's value is a literal: a number, or an
+array or a record of literals, nested as deep as needed. Its type is stated,
+and is `Pod`. A const's name is lower case, and a module exports and imports it
+by that name, like a type. In a method, a parameter, a field or a `let` of the
+same name comes first.
+
 Recursion is the only loop. A call in tail position does not grow the stack, so
 a loop over many values is written as one: it passes what it has so far to the
 next call, as `sum` in `examples/arrays_records.snail` does. Any other recursion
@@ -233,9 +255,9 @@ the library's: no file beside the entry is read for one. A program is compiled w
 the library's source, and carries only the methods it reaches.
 
 - `common.prelude` is what every module sees without importing it: `Any`,
-  `PartialEq`, `Eq` and `Display`, and their impls for the builtin types;
-  `enum Option<T: Any> = None | Some { value: T }`; and the methods of builtin
-  types, such as `Text.try_from_utf8`. Only the prelude can give a builtin type
+  `PartialEq`, `Eq`, `Display` and `Pod`, and their impls for the builtin
+  types; `enum Option<T: Any> = None | Some { value: T }`; and the methods of
+  builtin types, such as `Text.try_from_utf8`. Only the prelude can give a builtin type
   a method, and such a method is in scope everywhere.
 - `common.utf8` has `Utf8.valid(bytes)`: whether bytes are well-formed UTF-8.
 - `common.digits` has `Digits.signed` and `Digits.unsigned`: an integer's decimal

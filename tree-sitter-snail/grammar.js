@@ -27,7 +27,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
-            "export", "import", "derive", "fmt",
+            "export", "import", "derive", "fmt", "const",
             "match", "with", "and", "or",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
@@ -44,7 +44,9 @@ export default grammar({
         file: $ => seq(
             optional(field("export", $.export)),
             optional(field("import", $.import)),
-            repeat(field("definition", choice($.struct, $.enum, $.trait, $.impl))),
+            repeat(field("definition", choice(
+                $.struct, $.enum, $.trait, $.impl, $.constant,
+            ))),
         ),
 
         //
@@ -52,15 +54,16 @@ export default grammar({
         //
 
         // Each file is a module. `export { Point }` exports Point's bundle:
-        // the declaration and its impls.
-        export: $ => seq("export", "{", comma(field("name", $.tid)), "}"),
+        // the declaration and its impls. A const is exported by its name.
+        export: $ => seq("export", "{", comma(field("name", $._exported)), "}"),
+        _exported: $ => choice($.tid, $.lid),
 
         // `import { geo.points { Point } }` reads geo/points.snail.
         import: $ => seq("import", "{", repeat(field("group", $.import_group)), "}"),
         import_group: $ => seq(
             field("module", $.module_path),
             "{",
-            comma(field("name", $.tid)),
+            comma(field("name", $._exported)),
             "}",
         ),
         module_path: $ => sep1($.lid, "."),
@@ -131,6 +134,20 @@ export default grammar({
             field("type", $.type),
             optional(seq(":", field("trait", $.type))),
             optional(seq("=", field("def_list", repeat1(choice($.def, $.extern_def))))),
+        ),
+
+        // `const tau: Float64 = 6.283185307179586`: a value named for the
+        // whole module and worked out when the program is compiled. For now
+        // the value is a literal: a number, or an array or record of them.
+        // `const` is reserved, so it can never continue the expression of
+        // the def before it.
+        constant: $ => seq(
+            "const",
+            field("name", $.lid),
+            ":",
+            field("type", $.type),
+            "=",
+            field("value", $._expr),
         ),
 
         field_decl: $ => seq(

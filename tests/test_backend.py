@@ -661,6 +661,216 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_pod_and_casts(self) -> None:
+        declarations = textwrap.dedent("""\
+            derive(Pod, PartialEq)
+            struct Rgba { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }
+
+            derive(Pod)
+            struct Pair { low: UInt32, high: UInt32 }
+
+            struct Bits
+
+            impl Bits =
+                def of<T: Pod>(value: T) -> UInt64 = value.cast::<UInt64>()
+                def halves<T: Pod>(value: T) -> [2]UInt32 = value.cast::<[2]UInt32>()
+            """)
+        setup = textwrap.dedent("""\
+            let one: Float64 = 1.0 in
+            let tenth: Float32 = 0.1 in
+            let packed: UInt32 = 4278255360 in
+            let raw: UInt64 = 4607182418800017408 in
+            let byte: UInt8 = 200 in
+            let colour = packed.cast::<Rgba>() in
+            let quad: [4]UInt8 = [0, 255, 0, 255] in
+            """)
+        cases = {
+            # A float and the integer of its bits, each way.
+            "one.cast::<UInt64>()": "4607182418800017408",
+            "tenth.cast::<UInt32>()": "1036831949",
+            "raw.cast::<Float64>()": "1",
+            "(-one).cast::<Int64>()": "-4616189618054758400",
+            # Two integers of one size, where a narrow one fills its i32 anew.
+            "byte.cast::<Int8>()": "-56",
+            "Pod.cast<Int8>(byte)": "-56",
+            "byte.cast::<Int8>().cast::<UInt8>()": "200",
+            "(-1).cast::<UInt32>()": "4294967295",
+            # A number and a value in memory, each way, and two values in
+            # memory, which share their bytes. The least byte comes first.
+            "colour.g": "255",
+            "colour.b": "0",
+            "colour.cast::<UInt32>()": "4278255360",
+            "colour.cast::<[4]UInt8>()[3]": "255",
+            "[1, 2].cast::<Int64>()": "8589934593",
+            "raw.cast::<Pair>().high": "1072693248",
+            "{ x = tenth, y = tenth }.cast::<[2]UInt32>()[1]": "1036831949",
+            "[byte, byte].cast::<UInt16>()": "51400",
+            "[[1, 2], [3, 4]].cast::<[4]Int32>()[2]": "3",
+            "colour == quad.cast::<Rgba>()": "true",
+            # Nothing is as large as nothing.
+            "let none: [0]Int32 = [] in none.cast::<[0]UInt8>().len()": "0",
+            # A type parameter that is Pod casts as what it stands for.
+            "Bits.of(one)": "4607182418800017408",
+            "Bits.halves(raw)[1]": "1072693248",
+        }
+        body = setup + "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        failures = {
+            # Every byte is kept, so the sizes are equal; they are known
+            # where a generic method is lowered.
+            "show(one.cast::<UInt32>())": "size-mismatch",
+            "show(byte.cast::<[2]UInt8>())": "size-mismatch",
+            "show(Bits.of(tenth))": "size-mismatch",
+            # Only Pod types cast, and only to Pod types.
+            "show(one.cast::<Bool>())": "unsatisfied-bound",
+            "show(true.cast::<UInt8>())": "missing-method",
+            'show("text".cast::<[3]UInt32>())': "missing-method",
+            "show(one.cast())": "type-argument-count",
+            "show(one.cast::<UInt64, UInt64>())": "type-argument-count",
+            "show(one.cast::<UInt64>(1))": "argument-count",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(setup + body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+        # A struct is Pod when it says so, every field is, and no byte of it
+        # is padding. A record is Pod by the same rule, without saying so.
+        claims = {
+            "derive(Pod) struct S { a: UInt32, flag: Bool }": "not-pod",
+            "derive(Pod) struct S { a: UInt8, b: UInt32 }": "not-pod",
+            "derive(Pod) struct S { a: UInt32, b: UInt8 }": "not-pod",
+            "derive(Pod) struct S { name: Text }": "not-pod",
+            "derive(Pod) struct S<T: Pod> { a: T }": "not-pod",
+            "derive(Pod) enum E = A | B": "not-pod",
+            "struct S { a: UInt8, b: UInt32 } impl S: Pod": "not-pod",
+            "struct U impl U = def f(r: { a: UInt8, b: UInt32 }) -> UInt64 = r.cast::<UInt64>()": "missing-method",
+            "struct U impl U = def f(r: { a: UInt32, b: Bool }) -> UInt64 = r.cast::<UInt64>()": "missing-method",
+        }
+        for text, id_ in claims.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(f"struct Main impl Main = def main() = () {text}")
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_consts(self) -> None:
+        declarations = textwrap.dedent("""\
+            ## A full turn.
+            const tau: Float64 = 6.283185307179586
+
+            const powers: [4]UInt64 = [1, 10, 100, 18446744073709551615]
+
+            const grid: [2][3]Int8 = [[1, -2, 3], [-4, 5, -128]]
+
+            const origin: { x: Float32, y: Float32 } = { x = 1.5, y = -2.25 }
+
+            const marks: [2]{ at: UInt16, weight: Int16 } =
+                [{ at = 7, weight = -3 }, { weight = 9, at = 65535 }]
+
+            const small: UInt8 = 200
+
+            const least: Int64 = -9223372036854775808
+
+            const width: USize = 4096
+
+            const none: [0]Float64 = []
+
+            struct Use
+
+            impl Use =
+                def sum(index: USize, total: UInt64) -> UInt64 =
+                    if index == 3 then total else Use.sum(index + 1, total + powers[index])
+                def shadowed(small: Int32) -> Int32 = small
+                def scaled<T: Display>(value: T) -> Text = fmt("{}x{}", value, small)
+            """)
+        cases = {
+            "tau": "6.283185307179586",
+            "powers[3]": "18446744073709551615",
+            "Use.sum(0, 0)": "111",
+            "grid[1][2]": "-128",
+            "grid[0].span()[1]": "-2",
+            "origin.x + origin.y": "-0.75",
+            "marks[0].weight": "-3",
+            "marks[1].at": "65535",
+            "small": "200",
+            "least": "-9223372036854775808",
+            "width": "4096",
+            "none.len()": "0",
+            "powers == [1, 10, 100, 18446744073709551615]": "true",
+            # A const is read where it is: the same bytes every time.
+            "powers.cast::<[32]UInt8>()[8]": "10",
+            # A parameter, a `let` or a closure's own name comes first, and a
+            # closure reads a const without holding a copy.
+            "Use.shadowed(3)": "3",
+            "let small = 1 in small": "1",
+            "let add = |i: USize| powers[i] + UInt64(small) in add(1)": "210",
+            "Use.scaled(2)": "2x200",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # A const that is never read costs nothing, and one that is read is
+        # in the module's data once.
+        wat = wasm.emit(compile_text(main_program("show(powers[1])", declarations)))
+        self.assertEqual(wat.count("\\ff\\ff\\ff\\ff\\ff\\ff\\ff\\ff"), 1)
+        failures = {
+            # For now a const is a literal, and its type is Pod.
+            "const x: Int32 = 1 + 2": "not-constant",
+            "const x: [2]Int32 = [1, Int32(2)]": "not-constant",
+            "const x: Float64 = tau": "not-constant",
+            "const x: Bool = true": "not-pod",
+            'const x: Text = "text"': "not-pod",
+            "const x: []Int32 = [1, 2]": "not-pod",
+            "const x: { a: UInt8, b: UInt32 } = { a = 1, b = 2 }": "not-pod",
+            # It is checked against its type as any literal is, used or not.
+            "const x: UInt8 = 256": "literal-out-of-range",
+            "const x: [2]Int32 = [1, 2, 3]": "type-mismatch",
+            "const x: Float64 = 1": "type-mismatch",
+            "const x: { a: Int32 } = { b = 1 }": "type-mismatch",
+            "const x: Int32 = 1 const x: Int32 = 2": "duplicate-name",
+        }
+        for text, id_ in failures.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(
+                    f"const tau: Float64 = 6.28 struct Main impl Main = def main() = () {text}"
+                )
+            self.assertEqual(raised.exception.id, id_)
+        # A module exports a const by name, and another imports it.
+        files = {
+            "tables.snail": """\
+                export { powers, Table }
+                const powers: [3]Int32 = [1, 10, 100]
+                const hidden: Int32 = 7
+                struct Table
+                impl Table =
+                    def last() -> Int32 = powers[2] + hidden
+                """,
+            "main.snail": """\
+                import { tables { powers, Table } }
+                const hidden: Int32 = 1000
+                struct Main
+                impl Main =
+                    def main() -> Int32 = powers[1] + Table.last() + hidden
+                """,
+        }
+        self.assertEqual(execute(load_program(files)), "1117")
+        mistakes = {
+            "import { tables { hidden } } struct Main": "missing-symbol",
+            "export { nothing } struct Main": "missing-symbol",
+            "import { tables { powers } } const powers: Int32 = 1 struct Main": "duplicate-name",
+        }
+        for main, id_ in mistakes.items():
+            with self.subTest(main=main), self.assertRaises(UserError) as raised:
+                load_program({**files, "main.snail": main})
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:
         program = (
             "struct Main impl Main = def main() -> Int32 = let a = [1].span() in a[1]"

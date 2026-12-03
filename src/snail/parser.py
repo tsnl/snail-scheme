@@ -142,6 +142,11 @@ class Builder:
                         for n in node.named_children
                         if n.type in ("struct", "enum", "trait", "impl")
                     ),
+                    constants=tuple(
+                        self.build_as(n, ast.Constant)
+                        for n in node.named_children
+                        if n.type == "constant"
+                    ),
                     exports=tuple(
                         ast.Export(loc=self.loc(n), names=self.names(n))
                         for n in node.named_children
@@ -157,6 +162,14 @@ class Builder:
                         if n.type == "import"
                         for g in n.children_by_field_name("group")
                     ),
+                )
+            case "constant":
+                return ast.Constant(
+                    loc=loc,
+                    docs=self.docs(node),
+                    name=text("name"),
+                    type=child("type", ast.Type),
+                    value=child("value", ast.Expr),
                 )
             case "struct":
                 return ast.Struct(

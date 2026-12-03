@@ -24,6 +24,7 @@ __all__ = [
     "CaseExpr",
     "CasePattern",
     "Const",
+    "Constant",
     "ConstructionExpr",
     "ConversionExpr",
     "Def",
@@ -93,6 +94,7 @@ class File(BaseNode):
     """A module: what it exports, what it imports, and what it declares."""
 
     definitions: tuple[Struct | Enum | Trait | Impl, ...] = ()
+    constants: tuple[Constant, ...] = ()
     docs: tuple[str, ...] = ()
     exports: tuple[Export, ...] = ()
     imports: tuple[Import, ...] = ()
@@ -114,6 +116,17 @@ class Import(BaseNode):
 #
 # Definitions
 #
+
+
+@dataclass(frozen=True, kw_only=True)
+class Constant(BaseNode):
+    """`const name: Type = value`: a value named for the whole module, worked
+    out when the program is compiled."""
+
+    docs: tuple[str, ...] = ()
+    name: str
+    type: Type
+    value: Expr
 
 
 @dataclass(frozen=True, kw_only=True)

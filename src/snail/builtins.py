@@ -31,6 +31,7 @@ __all__ = [
     "float_fits",
     "literal_fits",
     "overflow",
+    "reinterpret",
     "unary",
     "valtype",
 ]
@@ -189,6 +190,19 @@ def conversion(
         case True, True:
             converted = f"({v}.{'promote' if v == 'f64' else 'demote'}_{s} {{0}})"
     return wrap(target, converted)
+
+
+def reinterpret(
+    source: vocab.PrimitiveType, target: vocab.PrimitiveType, pointer: lir.ValType
+) -> str:
+    """The bits of one number as another number of the same size."""
+    s, v = valtype(source, pointer), valtype(target, pointer)
+    if s != v:
+        return f"({v}.reinterpret_{s} {{0}})"
+    # Two integers of one size differ only in how a narrow one fills its i32.
+    same = conversion(source, target, pointer)
+    assert same is not None
+    return same
 
 
 #

@@ -15,6 +15,7 @@ and two candidates in one tier are a conflict.
 """
 
 import dataclasses
+import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
@@ -45,6 +46,7 @@ def lower(
     program.check_supertraits()
     program.check_implementations()
     program.check_overlaps()
+    program.check_pod()
     program.check_declared()
     module = program.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
@@ -94,6 +96,9 @@ def lower(
 
 type Declaration = t.StructDecl | t.EnumDecl | t.TraitDecl
 
+# What a module can declare, export and import by name.
+type Named = Declaration | t.ConstDecl
+
 
 @dataclass(frozen=True)
 class Declarations:
@@ -124,9 +129,17 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     sources = (*library, *sources)
     declared = {s.name: t.Module(s.name) for s in sources}
     own = {s.name: declare_names(s.file, declared[s.name]) for s in sources}
-    exported = {s.name: exports(s.file, own[s.name]) for s in sources}
+    named: dict[str, Mapping[str, Named]] = {
+        s.name: {**own[s.name], **declare_constants(s.file, declared[s.name])}
+        for s in sources
+    }
+    exported = {s.name: exports(s.file, named[s.name]) for s in sources}
     for s in sources:
-        declared[s.name].visible.update(visible(s, own, exported))
+        for name, seen in visible(s, named, exported).items():
+            if isinstance(seen, t.ConstDecl):
+                declared[s.name].constants[name] = seen
+            else:
+                declared[s.name].visible[name] = seen
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
@@ -176,9 +189,14 @@ def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
     return found
 
 
-def exports(
-    file: ast.File, own: Mapping[str, Declaration]
-) -> Mapping[str, Declaration]:
+def declare_constants(file: ast.File, module: t.Module) -> dict[str, t.ConstDecl]:
+    """The consts a module declares. Their names are lower case, so none is a
+    type's."""
+    unique(tuple((c.name, c.loc) for c in file.constants), "const")
+    return {c.name: t.ConstDecl(c, module) for c in file.constants}
+
+
+def exports(file: ast.File, own: Mapping[str, Named]) -> Mapping[str, Named]:
     names = tuple((n, e.loc) for e in file.exports for n in e.names)
     for name, loc in names:
         if name not in own:
@@ -202,11 +220,11 @@ def imported(source: modules.Source) -> tuple[tuple[str, tuple[str, ...]], ...]:
 
 def visible(
     source: modules.Source,
-    own: Mapping[str, Mapping[str, Declaration]],
-    exported: Mapping[str, Mapping[str, Declaration]],
-) -> Mapping[str, Declaration]:
+    own: Mapping[str, Mapping[str, Named]],
+    exported: Mapping[str, Mapping[str, Named]],
+) -> Mapping[str, Named]:
     """What a module declares, then what it imports; a name may be seen once."""
-    seen: dict[str, Declaration] = dict(own[source.name])
+    seen: dict[str, Named] = dict(own[source.name])
     locs = {i.module: i.loc for i in source.file.imports}
     for module, names in imported(source):
         loc = locs.get(module, source.file.loc)
@@ -252,7 +270,7 @@ def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
     match trait.name:
         case "PartialEq":
             defs = (equality_method(node, loc),)
-        case "Eq":
+        case "Eq" | "Pod":
             defs = ()
         case _:
             raise TypeCheckError(
@@ -570,6 +588,15 @@ class View:
 
 
 @dataclass(frozen=True)
+class Family:
+    """A builtin method that takes a type argument, as `value.cast::<To>()`
+    does: `at` is the view it is at a type, or an error there."""
+
+    at: Callable[[t.Type, Loc], View]
+    trait: t.TraitDecl | None = None
+
+
+@dataclass(frozen=True)
 class Specialization:
     """A method at its own type arguments, all with type parameters erased."""
 
@@ -622,6 +649,7 @@ class Program:
     requirements: dict[t.TraitDecl, t.ImplDecl] = field(default_factory=dict)
     matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
+    constants: dict[t.ConstDecl, Typed] = field(default_factory=dict)
 
     def request(self, specialization: Specialization) -> None:
         self.pending.append(specialization)
@@ -1125,7 +1153,7 @@ class Program:
         loc: Loc,
         module: t.Module,
         only: t.TraitDecl | None = None,
-    ) -> Method | View | None:
+    ) -> Method | View | Family | None:
         """The type's own methods first, then its traits'; a tier holds one match.
 
         Only the impls in scope in the calling module are candidates. Every impl
@@ -1133,12 +1161,8 @@ class Program:
         apply, a blanket impl among them, are reported. `only` names the one
         trait to look in, as `Trait.method(value)` asks.
         """
-        views = self.views(receiver)
-        own = tuple(
-            views[name]
-            for _ in (0,)
-            if name in views and (only is None or views[name].trait is only)
-        )
+        builtin = self.builtin(receiver, name)
+        own = tuple(b for b in (builtin,) if b and (only is None or b.trait is only))
         for tier in (False, True):
             found = own + tuple(
                 m
@@ -1178,6 +1202,167 @@ class Program:
                 return found[0]
             own = ()
         return None
+
+    def builtin(self, receiver: t.Type, name: str) -> View | Family | None:
+        """A builtin method of a type: one its shape gives it, or `cast`,
+        which every Pod type has."""
+        views = self.views(receiver)
+        if name in views:
+            return views[name]
+        pod = self.prelude_trait("Pod")
+        if name == "cast" and self.implements(receiver, pod):
+            return Family(lambda to, loc: self.cast(receiver, to, loc), pod)
+        return None
+
+    def cast(self, source: t.Type, target: t.Type, loc: Loc) -> View:
+        """`value.cast::<To>()`: the bytes of a value as a value of another
+        type of the same size. Both types are Pod, so every byte is data and
+        every pattern of bits is a value.
+
+        Two numbers are cast by one instruction or none. A value in memory is
+        cast where it is: nothing is mutated, so it and the cast can share
+        their bytes.
+        """
+        if not self.implements(target, self.prelude_trait("Pod")):
+            raise TypeCheckError(
+                loc,
+                "unsatisfied-bound",
+                f"{t.describe(target)} does not implement Pod, which a cast requires",
+            )
+        if t.is_rigid(source) or t.is_rigid(target):
+            # The sizes are known where the method is lowered at its types;
+            # what is lowered here is thrown away.
+            nothing = lir.Unreachable(self.ir_type(target))
+            return View(target, lambda _, ir, __, ___: lir.Seq(ir, nothing))
+        sizes = tuple(
+            0 if self.zero_size(x) else self.layout(x).size for x in (source, target)
+        )
+        if sizes[0] != sizes[1]:
+            raise TypeCheckError(
+                loc,
+                "size-mismatch",
+                f"a {t.describe(source)} is {sizes[0]} bytes and a"
+                f" {t.describe(target)} is {sizes[1]}: a cast keeps every byte",
+            )
+        source, to = t.erase(source), t.erase(target)
+
+        def apply(
+            slots: Slots, ir: lir.Expr, _: tuple[lir.Expr, ...], __: str
+        ) -> lir.Expr:
+            if sizes[0] == 0:
+                return lir.Seq(ir, lir.Nothing())
+            was, now = self.scalar(source), self.scalar(to)
+            if was is None and now is None:
+                return ir
+            if was is None:
+                return self.load(to, ir)
+            if now is None:
+                slot = slots.take(self.layout(to))
+                return lir.Seq(self.store(source, slot, 0, ir), slot)
+            assert isinstance(source, t.PrimitiveType)
+            assert isinstance(to, t.PrimitiveType)
+            template = builtins.reinterpret(source.name, to.name, self.pointer.valtype)
+            return lir.Builtin(template, (ir,), now)
+
+        return View(target, apply)
+
+    def packed(self, type_: t.StructType | t.RecordType) -> bool:
+        """Whether a struct's or record's fields fill it: no byte of padding
+        is between two of them or after the last."""
+        sizes = (
+            0 if self.zero_size(f.type) else self.layout(f.type).size
+            for f in self.fields(type_)
+        )
+        return sum(sizes) == (0 if self.zero_size(type_) else self.layout(type_).size)
+
+    def check_pod(self) -> None:
+        """Check each claim that a struct is Pod, `derive(Pod)` or an impl
+        written out: every field is Pod, and no byte of the struct is padding,
+        which would be read as data."""
+        pod = self.prelude_trait("Pod")
+        for impl in self.declarations.impls:
+            if impl.trait is not pod or impl.module is pod.module:
+                continue
+            loc = impl.node.loc
+            type_ = (
+                None
+                if impl.node.formals
+                else resolve(impl.node.type, Scope(impl.module.visible))
+            )
+            if not isinstance(type_, t.StructType):
+                raise TypeCheckError(
+                    loc, "not-pod", "only a struct with no type parameters can be Pod"
+                )
+            for f in self.fields(type_):
+                if not self.implements(f.type, pod):
+                    raise TypeCheckError(
+                        loc,
+                        "not-pod",
+                        f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
+                        " which is not Pod",
+                    )
+            if not self.packed(type_):
+                raise TypeCheckError(
+                    loc,
+                    "not-pod",
+                    f"{t.describe(type_)} has padding between or after its fields;"
+                    " order them so that none is needed",
+                )
+
+    def constant(self, declared: t.ConstDecl) -> Typed:
+        """A const's value: a number is the number, and a value in memory is
+        the address of its bytes in the module's data, put there once."""
+        if declared not in self.constants:
+            self.constants[declared] = self.evaluate(declared)
+        return self.constants[declared]
+
+    def evaluate(self, declared: t.ConstDecl) -> Typed:
+        """Work out a const. For now its value is a literal, and its type is
+        Pod, so the value is its bytes and nothing else."""
+        node, module = declared.node, declared.module
+        type_ = self.resolve(node.type, Scope(module.visible))
+        if not self.implements(type_, self.prelude_trait("Pod")):
+            raise TypeCheckError(
+                node.type.loc,
+                "not-pod",
+                f"a const is Pod, and {t.describe(type_)} is not",
+            )
+        if not is_constant(node.value):
+            raise TypeCheckError(
+                node.value.loc,
+                "not-constant",
+                "a const is a literal: a number, or an array or a record of literals",
+            )
+        name = f"const {module.name}.{node.name}"
+        body = Body(self, Scope(module.visible), name, module, Slots(self.pointer))
+        checked = body.check(node.value, type_)
+        if self.zero_size(type_):
+            return Typed(lir.Nothing(), type_)
+        if self.scalar(type_) is not None:
+            return Typed(checked, type_)
+        address = self.static(self.encode(node.value, type_), self.layout(type_).align)
+        return Typed(lir.Const(self.pointer, address), type_)
+
+    def encode(self, node: ast.Expr, type_: t.Type) -> bytes:
+        """The bytes of a literal of a Pod type, which has been checked
+        against the type. No byte of a Pod value is padding, so its parts'
+        bytes in order are its own."""
+        match type_, node:
+            case t.PrimitiveType(name=name), _:
+                value = literal_value(node)
+                assert value is not None
+                size = self.layout(type_).size
+                if name in builtins.FLOATS:
+                    return struct.pack("<f" if size == 4 else "<d", value)
+                assert isinstance(value, int)
+                return (value % (1 << 8 * size)).to_bytes(size, "little")
+            case t.ArrayType(element=element), ast.ArrayExpr(elements=elements):
+                return b"".join(self.encode(e, element) for e in elements)
+            case t.RecordType(fields=fields), ast.RecordExpr(fields=written):
+                values = {f.name: f.value for f in written}
+                return b"".join(self.encode(values[f.name], f.type) for f in fields)
+            case _:
+                raise AssertionError(f"not a literal of {t.describe(type_)}")
 
     def views(self, receiver: t.Type) -> Mapping[str, View]:
         """Builtin methods: Text's bytes and joining, spans, lengths, subspans."""
@@ -1632,6 +1817,9 @@ class Program:
         lowers as it goes; here that goes to a program that is thrown away.
         """
         scratch = Program(self.declarations, pointer=self.pointer)
+        for module in self.declarations.modules.values():
+            for constant in module.constants.values():
+                scratch.constant(constant)
         for module, node in self.declarations.definitions:
             match node:
                 case ast.Impl(def_list=defs):
@@ -1658,14 +1846,22 @@ class Program:
             isinstance(type_, t.ParamType) and trait in type_.bounds
         ):
             return True
+        pod = self.prelude_trait("Pod")
         if isinstance(type_, t.ArrayType) and trait in (
             self.prelude_trait("PartialEq"),
             self.prelude_trait("Eq"),
+            pod,
         ):
             # No impl can be written for arrays of every length, so this is
             # the rule one would state: an array compares when its elements
-            # do. `array_equality` has the methods.
+            # do, and is plain data when they are. `array_equality` has the
+            # methods of the first.
             return self.implements(type_.element, trait)
+        if isinstance(type_, t.RecordType) and trait is pod:
+            # Nor can one be written for every record.
+            return self.packed(type_) and all(
+                self.implements(f.type, pod) for f in type_.fields
+            )
         key = (t.describe(type_, qualified=True), trait.qualified)
         if key in self.matching:
             raise TypeCheckError(
@@ -2394,6 +2590,9 @@ class Body:
             case ast.StringExpr(value=value):
                 return Typed(self.program.text(value.encode("utf-8")), TEXT)
             case ast.LidExpr(name=name):
+                constants = self.module.constants
+                if name not in self.scope.values and name in constants:
+                    return self.program.constant(constants[name])
                 return self.scope.lookup_value(name, node.loc)
             case ast.ParenExpr(value=None):
                 return Typed(lir.Nothing(), UNIT)
@@ -3536,10 +3735,21 @@ class Body:
                 "missing-method",
                 f"{t.describe(owner)} has no method {node.method!r}",
             )
+        type_arguments = node.type_arguments
+        if isinstance(method, Family):
+            if len(type_arguments) != 1:
+                raise TypeCheckError(
+                    node.loc,
+                    "type-argument-count",
+                    f"{node.method} takes one type argument, as in"
+                    f" value.{node.method}::<T>()",
+                )
+            to = self.program.resolve(type_arguments[0], self.scope)
+            method, type_arguments = method.at(to, node.loc), ()
         if isinstance(method, View):
             if (
                 receiver is None
-                or node.type_arguments
+                or type_arguments
                 or len(node.arguments) != len(method.params)
             ):
                 raise TypeCheckError(
@@ -3721,6 +3931,18 @@ def instruction(
 
 def is_literal(node: ast.Expr) -> bool:
     return literal_value(node) is not None
+
+
+def is_constant(node: ast.Expr) -> bool:
+    """Whether an expression is a literal a const can have: a number, or an
+    array or a record of such literals."""
+    match node:
+        case ast.ArrayExpr(elements=elements):
+            return all(map(is_constant, elements))
+        case ast.RecordExpr(fields=fields):
+            return all(is_constant(f.value) for f in fields)
+        case _:
+            return is_literal(node)
 
 
 def literal_value(node: ast.Expr) -> int | float | None:

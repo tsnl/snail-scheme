@@ -16,6 +16,7 @@ __all__ = [
     "ArrayType",
     "BoxType",
     "Bundle",
+    "ConstDecl",
     "EnumDecl",
     "EnumType",
     "Field",
@@ -32,6 +33,7 @@ __all__ = [
     "Type",
     "describe",
     "erase",
+    "is_rigid",
 ]
 
 
@@ -69,6 +71,26 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"Fn({', '.join(map(partial(describe, qualified=qualified), params))}) -> {describe(result, qualified)}"
         case ParamType(name=name):
             return name
+
+
+def is_rigid(type_: Type) -> bool:
+    """Whether a type mentions a parameter that stands for nothing, as every
+    type parameter does while a method is checked where it is declared."""
+    match type_:
+        case ParamType(actual=actual):
+            return actual is None or is_rigid(actual)
+        case ArrayType(element=element) | SpanType(element=element):
+            return is_rigid(element)
+        case BoxType(element=element):
+            return is_rigid(element)
+        case RecordType(fields=fields):
+            return any(is_rigid(f.type) for f in fields)
+        case StructType(arguments=arguments) | EnumType(arguments=arguments):
+            return any(map(is_rigid, arguments))
+        case FnType(params=params, result=result):
+            return any(map(is_rigid, (*params, result)))
+        case PrimitiveType():
+            return False
 
 
 def erase(type_: Type) -> Type:
@@ -127,6 +149,11 @@ class Module:
         default_factory=lambda: dict[str, Declaration]()
     )
     impls: list[ImplDecl] = field(default_factory=lambda: list[ImplDecl]())
+    # The consts visible here, by their names, which are lower case as no
+    # type's is.
+    constants: dict[str, ConstDecl] = field(
+        default_factory=lambda: dict[str, ConstDecl]()
+    )
 
 
 type Declaration = StructDecl | EnumDecl | TraitDecl
@@ -172,6 +199,16 @@ class TraitDecl:
     @property
     def qualified(self) -> str:
         return f"{self.module.name}.{self.node.name}"
+
+
+@dataclass(frozen=True, eq=False)
+class ConstDecl:
+    node: ast.Constant
+    module: Module
+
+    @property
+    def name(self) -> str:
+        return self.node.name
 
 
 @dataclass(frozen=True, eq=False)

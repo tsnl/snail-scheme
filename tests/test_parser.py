@@ -509,6 +509,39 @@ class ParserTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse_text(text)
 
+    def test_consts(self) -> None:
+        file = parse_text(
+            textwrap.dedent("""\
+            export { Main, tau, pair }
+            import { tables { powers, Table } }
+            ## A full turn.
+            const tau: Float64 = 6.28
+            struct Main
+            impl Main =
+                def one() -> Int32 = 1
+            const pair: [2]Int8 = [1, -1]
+            """)
+        )
+        tau, pair = file.constants
+        self.assertEqual((tau.name, tau.docs), ("tau", ("A full turn.",)))
+        self.assertEqual(expect(tau.type, ast.PrimitiveType).name, "Float64")
+        self.assertEqual(expect(tau.value, ast.FloatExpr).value, 6.28)
+        self.assertEqual(len(expect(pair.value, ast.ArrayExpr).elements), 2)
+        # A const is exported and imported by its name, which is lower case.
+        self.assertEqual(file.exports[0].names, ("Main", "tau", "pair"))
+        self.assertEqual(file.imports[0].names, ("powers", "Table"))
+        # `const` is reserved, so it ends the def before it and names nothing.
+        impl = expect(file.definitions[1], ast.Impl)
+        self.assertIsInstance(impl.def_list[0].body, ast.IntExpr)
+        for text in (
+            "impl A = def f(const: Int32) = ()",
+            "const tau = 6.28",
+            "const Tau: Float64 = 6.28",
+            "impl A = const tau: Float64 = 6.28",
+        ):
+            with self.subTest(text=text), self.assertRaises(ParseError):
+                parse_text(text)
+
     def test_invalid_syntax_has_location(self) -> None:
         for text in [
             "struct A impl A = def f() = let mut x = 1 in x",
