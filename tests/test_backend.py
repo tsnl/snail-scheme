@@ -602,6 +602,12 @@ class BackendTests(unittest.TestCase):
                 def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
                 def differ<T: Eq>(a: T, b: T) -> Bool = a != b
                 def both(a: Arr<P, 2>, b: Arr<P, 2>) -> Bool = a == b
+                def points(a: Arr<Pt, 3>, b: Arr<Pt, 3>) -> Bool = a == b
+                def three(n: Int32) -> Arr<Pt, 3> =
+                    [Pt { x = n, y = 1 }, Pt { x = 2, y = 2 }, Pt { x = 3, y = n }]
+
+            struct Pt { x: Int32, y: Int32 }
+            derive(PartialEq)
             """)
         setup = textwrap.dedent("""\
             let a = [1, 2, 3] in
@@ -640,6 +646,10 @@ class BackendTests(unittest.TestCase):
             "Ask.differ(a, b)": True,
             "Ask.both(ps, qs)": True,
             "Ask.both(ps, rs)": False,
+            # Arrays compared as the last thing a method does, their elements
+            # values in memory with nothing to count.
+            "Ask.points(Ask.three(1), Ask.three(1))": True,
+            "Ask.points(Ask.three(1), Ask.three(2))": False,
             "grid == grid": True,
             "grid == other": False,
             "&[[1, 2], [3, 4]] == &[[1, 2], [3, 4]]": True,

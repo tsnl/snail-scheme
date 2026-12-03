@@ -815,10 +815,12 @@ class Program:
         def end(value: lir.Expr) -> lir.Expr:
             match value:
                 case lir.Let(name=name, value=bound, body=lir.Local(name=answer)) if (
-                    answer == name
+                    answer == name and name.startswith(OWN)
                 ):
-                    # A value bound only to be the result is the result: the
-                    # call that makes it can be the last thing done.
+                    # A value the call owns, bound only to be the result, is
+                    # the result: the call that makes it can be the last thing
+                    # done. Any other binding of an answer is left alone:
+                    # comparing two arrays binds its answer so as not to be.
                     return end(bound)
                 case lir.Let(name=name, value=bound, body=body):
                     return lir.Let(name, bound, end(body))
@@ -2604,7 +2606,7 @@ class Slots:
         """A local of the call's own, read again when the call ends: bound at
         most once, and zero until then."""
         self.made += 1
-        return lir.Local(f"@own.{self.made}", type_)
+        return lir.Local(f"{OWN}{self.made}", type_)
 
     @property
     def frame(self) -> int:
@@ -4611,6 +4613,8 @@ FRAME_ALIGN = 16
 # The parameter through which a function writes a memory result, and the one
 # through which a closure's code reads what it captured. No source name has `@`.
 OUT = "@out"
+# What begins the name of a local that is a function's own, not a `let`'s.
+OWN = "@own."
 ENV = "@env"
 # The emitter's function that gives up one owner of a closure's environment.
 RELEASE_ENV = "@release.env"
