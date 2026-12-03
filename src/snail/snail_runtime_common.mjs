@@ -21,12 +21,31 @@ export async function instantiate(bytes, write) {
             snail_runtime__format_uint64(value) {
                 return encodeUtf8(String(BigInt.asUintN(64, value)), instance.exports);
             },
+            snail_runtime__format_float32(value) {
+                return encodeUtf8(formatFloat32(value), instance.exports);
+            },
             snail_runtime__format_float64(value) {
                 return encodeUtf8(String(value), instance.exports);
             },
         },
     });
     return instance;
+}
+
+// JavaScript numbers are Float64s, so String() would spell a Float32 widened:
+// 0.1 as 0.10000000149011612. Instead, take the fewest significant digits that
+// round back to the same Float32, at most 9, and spell that number.
+function formatFloat32(value) {
+    if (!Number.isFinite(value)) {
+        return String(value);
+    }
+    for (let digits = 1; digits < 9; digits += 1) {
+        const shorter = Number(value.toPrecision(digits));
+        if (Math.fround(shorter) === value) {
+            return String(shorter);
+        }
+    }
+    return String(Number(value.toPrecision(9)));
 }
 
 //

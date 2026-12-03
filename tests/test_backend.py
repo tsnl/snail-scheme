@@ -799,11 +799,19 @@ class BackendTests(unittest.TestCase):
                         "n=" << -7 << " " << small << " " << big << " " << 1 << 4
                             << " " << true << " " << 2.5 << " " << point << "" << "\\n"
                     );
-                    Print.print("é".concat("") << "".concat("ü") << point.concat("!\\n"))
+                    Print.print("é".concat("") << "".concat("ü") << point.concat("!\\n"));
+                    let tenth: Float32 = 0.1 in
+                    let large: Float32 = 16777217.0 in
+                    let third = Float32(1.0 / 3.0) in
+                    Print.print(
+                        "" << tenth << " " << large << " " << third << " " << -tenth / 0.0
+                            << " " << Float64(tenth) << "\\n"
+                    )
             """)
         self.assertEqual(
             run(program),
-            "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\néü(1, -2)!\n",
+            "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\néü(1, -2)!\n"
+            "0.1 16777216 0.33333334 -Infinity 0.10000000149011612\n",
         )
         # `<<` still shifts integers; only a type without the instruction calls shl.
         shift = "export {} import {} struct Main {} impl Main = def main() -> Int32 = 1 << 4"
