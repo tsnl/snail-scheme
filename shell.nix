@@ -3,28 +3,20 @@
   pkgs ? import sources.nixpkgs { },
 }:
 
-let
-  linux = pkgs.stdenv.hostPlatform.isLinux;
-  lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
-in
+# What `make` and the tests run: uv with Python for the compiler, tree-sitter
+# to generate the parser, Binaryen to assemble and optimize the Wasm, and Node
+# to run it. CI enters this same shell.
 pkgs.mkShell {
-  LD_LIBRARY_PATH = pkgs.lib.optionalString linux (pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader ]);
-  VK_ADD_DRIVER_FILES = pkgs.lib.optionalString linux lavapipe;
-  packages =
-    with pkgs;
-    [
-      npins
-      git
-      git-filter-repo
-      coreutils
-      gnumake
-      nixfmt
-      nodejs_26
-      mdbook
-      python3
-      tree-sitter
-      binaryen
-      chromium
-      blender
-    ];
+  packages = with pkgs; [
+    npins
+    git
+    coreutils
+    gnumake
+    nixfmt
+    nodejs_26
+    python3
+    uv
+    tree-sitter
+    binaryen
+  ];
 }

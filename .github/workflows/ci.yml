@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Use Bash from PATH so nix-shell does not probe <nixpkgs> for its shell.
+  NIX_BUILD_SHELL: bash
+
+jobs:
+  tests:
+    # The status the ruleset "Require CI on main" asks for, by this name.
+    name: Complete correctness checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # shell.nix reads its nixpkgs from npins/sources.json.
+      - uses: cachix/install-nix-action@3c6342b75005b9cc7c7d4069c3e9179247c89012 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('shell.nix', 'npins/**') }}
+          # An older store can already contain most of a newly pinned shell.
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+      - name: Generate the parser, lint, and check types
+        shell: nix-shell --run "bash -euo pipefail {0}"
+        run: make check
+      # The tests assemble each program with Binaryen and run it on Node.
+      - name: Run the tests
+        shell: nix-shell --run "bash -euo pipefail {0}"
+        run: uv run --locked python -m unittest discover -s tests
