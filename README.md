@@ -16,20 +16,22 @@ every construct to be a feature introduced in Python 3.14.
 
 ## Compile and run
 
-Put Binaryen's `wasm-as` and `wasm-opt` on `PATH`. Node must support WasmGC and
-tail calls. The compiler takes a source file and the struct containing a
-zero-argument static `main` method:
+Put Binaryen's `wasm-as` and `wasm-opt` on `PATH`. Node must support tail
+calls, and 64-bit memories for `--arch wasm64`. The compiler takes a source file
+and the struct containing a zero-argument static `main` method:
 
 ```sh
 uv run snail build examples/hello_world.snail HelloWorld
 uv run snail run examples/hello_world.snail HelloWorld
 uv run snail build examples/hello_world.snail HelloWorld --target browser
+uv run snail run examples/hello_world.snail HelloWorld --arch wasm64
 ```
 
 Outputs are written under `build/snail/`. `build` prints the generated entry
 point. `run` builds and executes NodeJS bundles, or serves browser bundles over
 localhost and opens the browser (Ctrl-C to stop). Targets are `nodejs` (the
-default) and `browser`. `--emit ast`, `--emit lir` and `--emit wat` stop at that
+default) and `browser`. `--arch` says how wide an address is: `wasm32` (the
+default) or `wasm64`. `--emit ast`, `--emit lir` and `--emit wat` stop at that
 stage and write it beside the bundle; `--emit check` stops after lowering and
 writes nothing.
 
@@ -138,13 +140,29 @@ passed. It copies the values it mentions. A closure cannot name itself, so it is
 never recursive, and nothing in the language is ever mutated. Call one with
 `f(x)`; a closure held in a field is called as `(p.f)(x)`.
 
+A struct, a record, an enum and an array are values, held inline wherever
+their owner is: in a local, in a field, in another value. Copying one copies its
+bytes. `&T` is the one pointer: `&e` puts the value of `e` in a box on the heap,
+and `p.*` copies it out. A field `p.x`, a method call `p.f()`, an index `p[i]`
+and a pattern reach through a box without `.*`. A type that holds itself holds
+a box of itself, `enum List = Nil | Cons { head: Int32, tail: &List }`; one
+that holds itself directly has no size, which is an error.
+
+There is no garbage collector, and nothing to free by hand. Every box, and
+every array a span refers to, counts its owners, and the compiler writes every
+change to that count: a value counts an owner when it is stored, passed or
+returned, and a call gives up what it made and what it was passed when it ends.
+Nothing is mutated, so boxes cannot form a cycle, and a block is freed as soon as
+its last owner goes. A type that holds no box costs nothing.
+
 A type of size zero, such as `Unit`, a struct of nothing but such types, or an
 array of none of them, is erased: it is never stored, passed or returned, though
 the code that computes it still runs. A function returning `Unit` returns
 nothing.
 
-Targets are 32-bit, and `USize` is their size: array indices and lengths are
-`USize`. A literal's type is never inferred through an expression. An integer
+`USize` is as wide as an address, 32 bits on `wasm32` and 64 on `wasm64`: array
+indices and lengths are `USize`. A literal's type is never inferred through an
+expression. An integer
 literal is `Int32` and a float literal is `Float64`, unless the literal itself
 stands where a type is stated: the value of an annotated `let`, an argument, a
 field, or the other operand of an operator. So `let x: Float32 = 0.1` and
@@ -180,20 +198,25 @@ impl Print =
 An extern def has the signature of any def, `self` included, but no type
 parameters, and its impl has none either: the runtime supplies one function,
 not one for each type. The compiler trusts the declared signature; instantiation
-fails on an import the runtime does not supply.
+fails on an import the runtime does not supply. The runtime is handed a scalar
+as it is and the address of anything else, which it reads in the program's
+memory and only borrows; for a result that is not a scalar it is handed the
+address to write at.
 
-`[3]Int32` holds three values, its length a constant written in the type.
-`[]Int32` is a span: a view of some count of values held by an array.
-`xs.span()` makes one over all of an array; nothing converts one implicitly.
-`s.subspan(start, count)` is a span of `count` values from `start`, over the
-same array, and traps unless they are all within `s`. Indexing a span checks
-its count. Both have `len()`; spans compare with `==`.
+An array and a span are different things. `[3]Int32` is an array: three
+values, held inline like any value, its length a constant written in the type.
+It is on the heap only when it is boxed, `&[3]Int32`. `[]Int32` is a span: a
+view of some count of values in a boxed array. `a.span()` is a span over all of
+an array: it shares the box of a `&[3]Int32`, and an array held anywhere else
+goes into a new box first. Nothing converts one implicitly.
+`s.subspan(start, count)` is a span of `count` values from `start`, in the same
+box, and traps unless they are all within `s`. Indexing checks an array's
+length or a span's count. Both have `len()`; spans compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
 without copying. A string literal's escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
 `\"`, and `\u{1F40C}` for the Unicode scalar value in the braces; any other is an
-error. The JS runtime reads a text through exported length and byte
-accessors, since GC arrays are opaque to JavaScript.
+error. A literal's bytes are in the module's data and are never copied or freed.
 
 ## Compiler passes
 
@@ -205,10 +228,14 @@ accessors, since GC arrays are opaque to JavaScript.
   per set of type arguments, and kept (`types.py`). `builtins.py` holds the
   primitive types' representations, operators and conversions.
 - `lir.py` is the lowered program: functions whose bodies are expression trees
-  over Wasm representations. `--emit lir` prints it.
-- `wasm.py` prints that IR as WasmGC text.
+  over scalars and addresses in one linear memory. `--emit lir` prints it.
+- `wasm.py` prints that IR as Wasm text, with the allocator and the counting of
+  owners, which are Wasm too: nothing in the runtime allocates.
 - `dist.py` assembles and optimizes the module with Binaryen and writes the
   bundle.
+
+`doc/linear-memory.md` says how values are laid out, how calls pass them on a
+stack of frames and still make tail calls, and how owners are counted.
 
 Run `uv run python -m unittest discover -s tests`. Backend execution tests require
 Binaryen and Node on `PATH`; otherwise those integration tests are skipped.
@@ -216,7 +243,8 @@ Binaryen and Node on `PATH`; otherwise those integration tests are skipped.
 ## Runtime
 
 `src/snail/snail_runtime_common.mjs` instantiates a program and supplies its
-imports; `snail_runtime_nodejs.mjs` and `snail_runtime_browser.mjs` load the
+imports, reading and writing text straight in the program's memory;
+`snail_runtime_nodejs.mjs` and `snail_runtime_browser.mjs` load the
 module and write output for their platform. A bundle copies the common module and
 its target's, and starts the program from `main.mjs` (NodeJS) or an inline script
 in `<entry>.html` (browser).

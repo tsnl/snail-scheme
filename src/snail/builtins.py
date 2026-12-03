@@ -16,12 +16,15 @@ An instruction is a template of folded WAT, with `{0}` and `{1}` for operands.
 import math
 import struct
 from collections.abc import Mapping
+from typing import Literal
 
 from . import lir, vocab
 from . import types as t
 
 __all__ = [
+    "BITS",
     "BYTES",
+    "SIGNED",
     "VALTYPES",
     "binary",
     "conversion",
@@ -29,7 +32,7 @@ __all__ = [
     "literal_fits",
     "overflow",
     "unary",
-    "views",
+    "valtype",
 ]
 
 
@@ -48,25 +51,43 @@ VALTYPES: Mapping[vocab.PrimitiveType, lir.ValType] = {
     "UInt16": "i32",
     "UInt32": "i32",
     "UInt64": "i64",
-    # Targets are 32-bit: USize sizes memory and counts and indexes arrays.
-    "USize": "i32",
     "Float32": "f32",
     "Float64": "f64",
     "Bool": "i32",
     "Unit": "i32",
 }
 
+# How many bits a value takes in memory. A narrow integer and a Bool take
+# fewer than the i32 that holds them in a local; USize takes a pointer's.
+BITS: Mapping[vocab.PrimitiveType, Literal[0, 8, 16, 32, 64]] = {
+    "Unit": 0,
+    "Int8": 8,
+    "UInt8": 8,
+    "Bool": 8,
+    "Int16": 16,
+    "UInt16": 16,
+    "Int32": 32,
+    "UInt32": 32,
+    "Float32": 32,
+    "Int64": 64,
+    "UInt64": 64,
+    "Float64": 64,
+}
+
 # Text wraps a span of its UTF-8 bytes, and is represented as one.
 BYTES = t.SpanType(t.PrimitiveType("UInt8"))
 
 
-def views(type_: t.PrimitiveType) -> Mapping[str, t.Type]:
-    """Builtin methods that return their receiver unchanged, typed anew."""
-    return {"utf8": BYTES} if type_.name == "Text" else {}
+def valtype(name: vocab.PrimitiveType, pointer: lir.ValType) -> lir.ValType:
+    """The Wasm type that holds a number or a Bool. A USize is as wide as an
+    address, so it takes the pointer's type."""
+    return pointer if name == "USize" else VALTYPES[name]
 
 
-def unary(operator: vocab.UnaryOperator, name: vocab.PrimitiveType) -> str | None:
-    v = VALTYPES.get(name)
+def unary(
+    operator: vocab.UnaryOperator, name: vocab.PrimitiveType, pointer: lir.ValType
+) -> str | None:
+    v = None if name == "Text" else valtype(name, pointer)
     match operator:
         case "+" if name in NUMBERS:
             return "{0}"
@@ -85,6 +106,7 @@ def unary(operator: vocab.UnaryOperator, name: vocab.PrimitiveType) -> str | Non
 def binary(
     operator: vocab.BinaryOperator,
     name: vocab.PrimitiveType,
+    pointer: lir.ValType,
 ) -> tuple[str, vocab.PrimitiveType] | None:
     """The instruction for two operands of type `name`, and its result type.
 
@@ -92,7 +114,7 @@ def binary(
     """
     if name == "Text":
         return None
-    v = VALTYPES[name]
+    v = valtype(name, pointer)
     sign = "_u" if name in UNSIGNED else "_s" if name in SIGNED else ""
     if operator in ("==", "!=") and name != "Unit":
         return f"({v}.{OPCODES[operator]} {{0}} {{1}})", "Bool"
@@ -130,7 +152,9 @@ def overflow(operator: vocab.BinaryOperator, name: vocab.PrimitiveType) -> str |
     return None
 
 
-def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str | None:
+def conversion(
+    source: vocab.PrimitiveType, target: vocab.PrimitiveType, pointer: lir.ValType
+) -> str | None:
     """Convert between numbers.
 
     A float converts to an integer by rounding toward zero and saturating at
@@ -141,7 +165,7 @@ def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str 
         return "{0}"
     if source not in NUMBERS or target not in NUMBERS:
         return None
-    s, v = VALTYPES[source], VALTYPES[target]
+    s, v = valtype(source, pointer), valtype(target, pointer)
     from_sign = "_u" if source in UNSIGNED else "_s"
     to_sign = "_u" if target in UNSIGNED else "_s"
     match source in FLOATS, target in FLOATS:
@@ -157,7 +181,7 @@ def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str 
             converted = f"({v}.convert_{s}{from_sign} {{0}})"
         case True, False if target in WIDTHS:
             # A narrow integer lives in an i32, so it saturates as a float first.
-            low, high = limits(target)
+            low, high = limits(target, pointer)
             clamped = f"({s}.min ({s}.max {{0}} ({s}.const {low})) ({s}.const {high}))"
             converted = f"(i32.trunc_sat_{s}{to_sign} {clamped})"
         case True, False:
@@ -212,17 +236,17 @@ WIDTHS: Mapping[vocab.PrimitiveType, int] = {
 }
 
 
-def limits(name: vocab.PrimitiveType) -> tuple[int, int]:
+def limits(name: vocab.PrimitiveType, pointer: lir.ValType) -> tuple[int, int]:
     """The least and greatest values of an integer type."""
-    bits = WIDTHS.get(name, 64 if VALTYPES[name] == "i64" else 32)
+    bits = WIDTHS.get(name, 64 if valtype(name, pointer) == "i64" else 32)
     if name in UNSIGNED:
         return 0, (1 << bits) - 1
     return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
 
 
-def literal_fits(value: int, name: vocab.PrimitiveType) -> bool:
+def literal_fits(value: int, name: vocab.PrimitiveType, pointer: lir.ValType) -> bool:
     """Whether an integer literal, with its sign, is a value of the type."""
-    low, high = limits(name)
+    low, high = limits(name, pointer)
     return low <= value <= high
 
 

@@ -197,9 +197,10 @@ export default grammar({
         ...tier("additive", choice("+", "-"), "multiplicative"),
         ...tier("multiplicative", choice("*", "/", "%"), "unary"),
 
+        // `&e` puts the value of `e` in a new box.
         _unary_expr: $ => choice($._closed_expr, $.unary_expr),
         unary_expr: $ => seq(
-            field("operator", choice("+", "-", "!", "~")),
+            field("operator", choice("+", "-", "!", "~", "&")),
             field("operand", $._unary_expr),
         ),
 
@@ -293,6 +294,7 @@ export default grammar({
             $.method_call_expr,
             $.static_method_call_expr,
             $.dot_expr,
+            $.deref_expr,
         ),
 
         // A match in an arm is written in parentheses, or its arms would take
@@ -459,13 +461,21 @@ export default grammar({
             field("member", $.lid),
         ),
 
+        // `p.*` copies the value out of a box. A field, a method or an index
+        // reaches through a box without it.
+        deref_expr: $ => seq(field("receiver", $._closed_expr), ".", "*"),
+
         //
         // Type specifiers
         //
 
         type: $ => choice(
             $.id_type, $.primitive_type, $.record_type, $.array_type, $.fn_type,
+            $.box_type,
         ),
+
+        // `&T`: a counted box that holds one `T`, the only pointer.
+        box_type: $ => seq("&", field("element", $.type)),
 
         // A closure's type: `Fn(Int32, Int32) -> Bool`.
         fn_type: $ => seq(

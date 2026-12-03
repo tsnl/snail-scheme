@@ -40,6 +40,7 @@ type DiagnosticId = Literal[
     "duplicate-name",
     "extern-signature",
     "field-mismatch",
+    "infinite-size",
     "invalid-conversion",
     "invalid-entry",
     "invalid-escape",

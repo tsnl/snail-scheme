@@ -19,6 +19,7 @@ __all__ = [
     "BinaryExpr",
     "BindPattern",
     "BoolExpr",
+    "BoxType",
     "CallExpr",
     "CaseExpr",
     "CasePattern",
@@ -26,6 +27,7 @@ __all__ = [
     "ConstructionExpr",
     "ConversionExpr",
     "Def",
+    "DerefExpr",
     "DotExpr",
     "Enum",
     "EnumCase",
@@ -377,6 +379,13 @@ class DotExpr(Expr):
 
 
 @dataclass(frozen=True, kw_only=True)
+class DerefExpr(Expr):
+    """`p.*`: the value a box holds."""
+
+    receiver: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
 class UnaryExpr(Expr):
     operator: vocab.UnaryOperator
     operand: Expr
@@ -430,6 +439,13 @@ class ArrayType(Type):
 
     element: Type
     length: Const | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class BoxType(Type):
+    """`&T`: a counted box that holds one `T`."""
+
+    element: Type
 
 
 @dataclass(frozen=True, kw_only=True)

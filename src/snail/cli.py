@@ -21,7 +21,7 @@ __all__ = ["main"]
 
 def main() -> None:
     args_parser = argparse.ArgumentParser(
-        description="Compile a Snail entry class to WasmGC."
+        description="Compile a Snail entry struct to Wasm."
     )
     commands = args_parser.add_subparsers(dest="command", required=True)
     for command in ("build", "run"):
@@ -48,7 +48,8 @@ def main() -> None:
                 output.with_suffix(".ast"), pformat(tree, sort_dicts=False) + "\n"
             )
             return
-        module = lower.lower(modules.load(path, parser), entry)
+        arch = cast(vocab.Arch, args.arch)
+        module = lower.lower(modules.load(path, parser), entry, arch)
         if mode == "check":
             return
         if mode == "lir":
@@ -84,6 +85,12 @@ def configure_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("path", type=Path, help="Snail source file")
     parser.add_argument("entry", help="class containing static main()")
     parser.add_argument("--target", choices=("nodejs", "browser"), default="nodejs")
+    parser.add_argument(
+        "--arch",
+        choices=("wasm32", "wasm64"),
+        default="wasm32",
+        help="how wide an address is; USize follows it",
+    )
     parser.add_argument(
         "--emit", choices=("ast", "check", "lir", "wat", "bundle"), default="bundle"
     )

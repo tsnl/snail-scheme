@@ -1,3 +1,4 @@
+import itertools
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ __all__ = ["BackendTests"]
 WASM_AS = shutil.which("wasm-as")
 NODE = shutil.which("node")
 HAS_TOOLS = all(shutil.which(name) for name in ("wasm-as", "wasm-opt", "node"))
+ARCHES: tuple[vocab.Arch, ...] = ("wasm32", "wasm64")
 
 #
 # Compiler and integration tests
@@ -95,12 +97,12 @@ class BackendTests(unittest.TestCase):
             """)
         text = main_program('G.twice(Null {}, "to a trait")', declarations)
         self.assertEqual(run(text), "to a trait\nto a trait\n")
-        # `self` is handed to the host first, unless it has no size.
+        # The host is handed `self` first, then the text, each by its address.
         wat = wasm.emit(
             compile_text(main_program('Console { tag = 1 }.line("x")', declarations))
         )
         self.assertIn(
-            '(import "snail_runtime" "snail_runtime__write_to" (func $"main.Console as main.Sink.write" (param $"self" (ref null $"main.Console")) (param $"text" (ref null $"[]UInt8"))))',
+            '(import "snail_runtime" "snail_runtime__write_to" (func $"main.Console as main.Sink.write" (param $"self" i32) (param $"text" i32)))',
             wat,
         )
         failures = {
@@ -502,10 +504,14 @@ class BackendTests(unittest.TestCase):
             """)
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
+        # In a Mixed, `d` sits right after `b`: `a` and `c` take no room.
         wat = wasm.emit(module)
-        self.assertIn('(type $"main.Wrapped" (struct ))', wat)
-        self.assertIn('(type $"main.Mixed" (struct (field i32) (field i32)))', wat)
-        self.assertNotIn("Marker", wat.split("(func")[1])
+        total = next(
+            f for f in wat.split("(func ") if f.startswith('$"main.Mixed.sum"')
+        )
+        self.assertIn("(i32.load offset=4 ", total)
+        self.assertNotIn("offset=8", total)
+        self.assertNotIn("Marker", wat)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_closures(self) -> None:
@@ -545,7 +551,7 @@ class BackendTests(unittest.TestCase):
             | Empty
 
             derive(PartialEq, Eq)
-            enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }
+            enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
 
             derive(PartialEq, Eq)
             struct Pair<A: Any, B: Any>
@@ -559,13 +565,13 @@ class BackendTests(unittest.TestCase):
                 def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
                 def main() -> Int32 =
                     let p = Point { x = 1, y = 2 } in
-                    let l = List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Nil } } in
+                    let l = List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Nil } } in
                     Main.bit(p == Point { y = 2, x = 1 }, 1)
                         + Main.bit(p != Point { x = 1, y = 3 }, 2)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8)
-                        + Main.bit(l == List.Cons { head = 1, tail = List.Cons { head = 2, tail = List.Nil } }, 16)
-                        + Main.bit(l == List.Cons { head = 1, tail = List.Nil }, 32)
+                        + Main.bit(l == List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }, 16)
+                        + Main.bit(l == List.Cons { head = 1, tail = &List.Nil }, 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
                         + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
@@ -712,7 +718,7 @@ class BackendTests(unittest.TestCase):
             | Red
             | Green
             | Rgb { r: Int32, g: Int32, b: Int32 }
-            enum List<T: Any> = Empty | Cons { head: T, tail: List<T> }
+            enum List<T: Any> = Empty | Cons { head: T, tail: &List<T> }
             struct Point { x: Int32, y: Int32 }
             for<T: Any>
             impl List<T> =
@@ -737,7 +743,7 @@ class BackendTests(unittest.TestCase):
             """)
         cases = (
             (
-                "List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Empty } }.length()",
+                "List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Empty } }.length()",
                 "2",
             ),
             ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
@@ -1180,6 +1186,114 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(run(main_program(body, declarations)), "s!s\n3\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_boxes(self) -> None:
+        declarations = textwrap.dedent("""\
+            struct Point { x: Int32, y: Int32 }
+            impl Point =
+                def total(self) -> Int32 = x + y
+            derive(PartialEq)
+            enum List = Nil | Cons { head: Int32, tail: &List }
+            impl List =
+                def sum(self, total: Int32) -> Int32 =
+                    match self with
+                    | List.Nil -> total
+                    | List.Cons { head, tail } -> tail.sum(total + head)
+            struct Lists
+            impl Lists =
+                def count(n: Int32, rest: List) -> List =
+                    if n == 0 then rest else
+                        Lists.count(n - 1, List.Cons { head = n, tail = &rest })
+            struct Holder { boxed: &Point, numbers: &[3]Int32 }
+            """)
+        cases = {
+            # `&e` puts a value in a box, and `.*` copies it out.
+            "let p = &Point { x = 1, y = 2 } in show((p.*).x); show(p.*.y)": "1\n2\n",
+            "let b: &Int64 = &5 in show(b.*); show(&7)": "5\n7\n",
+            # A field, a method and an index reach through a box, or two.
+            "let p = &Point { x = 1, y = 2 } in show(p.x); show(p.total())": "1\n3\n",
+            "let pp = &&Point { x = 5, y = 6 } in show(pp.y); show(pp.total())": "6\n11\n",
+            "let a = &[10, 20, 30] in show(a[1]); show(a.len())": "20\n3\n",
+            "let h = Holder { boxed = &Point { x = 1, y = 2 }, numbers = &[1, 2, 3] } in show(h.boxed.y + h.numbers[2])": "5\n",
+            # A span of a boxed array shares the box; one of an array boxes it.
+            "let a = &[10, 20, 30] in let s = a.span() in show(s[2]); show(s.subspan(1, 2)[0])": "30\n20\n",
+            "let s = [10, 20, 30].span() in show(s[0] + s.subspan(2, 1)[0])": "40\n",
+            # A type holds itself through a box, and a pattern sees through it.
+            "show(List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }.sum(0))": "3\n",
+            "let l = &List.Nil in show(match l with | List.Nil -> 1 | List.Cons -> 2)": "1\n",
+            "show(match List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } } with | List.Cons { tail = List.Cons { head } } -> head | _ -> 0)": "2\n",
+            # Boxes are equal when what they hold is.
+            "show(&3 == &3); show(&List.Nil == &List.Cons { head = 1, tail = &List.Nil })": "true\nfalse\n",
+            # A loop that passes and returns memory values keeps a constant stack.
+            "show(Lists.count(100000, List.Nil).sum(0))": "705082704\n",
+        }
+        for (body, expected), arch in itertools.product(cases.items(), ARCHES):
+            with self.subTest(body=body, arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
+        failures = {
+            "let p: Point = &Point { x = 1, y = 2 } in ()": "type-mismatch",
+            "let p: &Point = Point { x = 1, y = 2 } in ()": "type-mismatch",
+            "show(3.*)": "type-mismatch",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program(body, declarations))
+                self.assertEqual(raised.exception.id, id_)
+        # A type that holds itself without a box has no size, used or not.
+        for text in (
+            "struct S { s: S }",
+            "enum E = A { next: E } | B",
+            "struct A { b: B } struct B { a: [2]A }",
+            "struct G<T: Any> { value: T, more: G<T> }",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program('Print.print("x")', text))
+                self.assertEqual(raised.exception.id, "infinite-size")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_blocks_are_counted_and_freed(self) -> None:
+        # `run` fails a program that ends with a block not freed, or that
+        # grows its memory past what a loop that frees would need.
+        declarations = textwrap.dedent("""\
+            struct Named { name: Text, tags: []Text }
+            enum Tree = Leaf | Node { left: &Tree, value: Text, right: &Tree }
+            impl Tree =
+                def size(self) -> Int32 =
+                    match self with
+                    | Tree.Leaf -> 0
+                    | Tree.Node { left, right } -> left.size() + 1 + right.size()
+            struct Loops
+            impl Loops =
+                def texts(n: Int32, last: Text) -> Text =
+                    if n == 0 then last else
+                        Loops.texts(n - 1, fmt("{}", "0123456789".concat(last).utf8().len()))
+                def boxes(n: Int32, held: &Named) -> USize =
+                    if n == 0 then held.tags.len() else
+                        Loops.boxes(n - 1, &Named { name = held.name, tags = held.tags.subspan(0, 1) })
+                def closures(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
+                    if n == 0 then f(0) else
+                        let text = fmt("{}", n) in
+                        Loops.closures(n - 1, |x| f(x) + Int32(text.utf8().len()))
+                def pick(first: Bool, a: &Tree, b: &Tree) -> &Tree = if first then a else b
+            """)
+        cases = {
+            # Blocks shared by several owners, and owners of several kinds.
+            'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [n, n, n] in show(copies[2].tags[1])': "b\n",
+            'let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf, value = fmt("{}", 1), right = &Tree.Node { left = leaf, value = "v", right = leaf } } in show(tree.size())': "2\n",
+            'let a = &Tree.Leaf in let b = &Tree.Node { left = a, value = fmt("{}", 2), right = a } in show(Loops.pick(false, a, b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
+            # A closure owns what it captures, and the call that runs it owns it.
+            'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || f(1).concat(f(2)) in show(g())': "7-17-2\n",
+            # Loops: each turn frees what the turn before made.
+            'show(Loops.texts(200000, "").utf8().len())': "2\n",
+            'show(Loops.boxes(200000, &Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() }))': "1\n",
+            "show(Loops.closures(2000, |x| x))": "6893\n",
+        }
+        for (body, expected), arch in itertools.product(cases.items(), ARCHES):
+            with self.subTest(body=body, arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {
@@ -1192,20 +1306,16 @@ class BackendTests(unittest.TestCase):
         }
         assert NODE is not None
         with tempfile.TemporaryDirectory() as directory:
-            for path in sorted(examples.glob("*.snail")):
-                with self.subTest(path=path.name):
+            for path, arch in itertools.product(
+                sorted(examples.glob("*.snail")), ARCHES
+            ):
+                with self.subTest(path=path.name, arch=arch):
                     entry, expected = entries[path.stem]
                     sources = modules.load(path, parser.Parser())
-                    wat = wasm.emit(lower.lower(sources, entry))
-                    output = Path(directory) / path.stem
+                    wat = wasm.emit(lower.lower(sources, entry, arch))
+                    output = Path(directory) / arch / path.stem
                     bundle = dist.build(wat, output, "nodejs", sources[0].file.loc)
-                    result = subprocess.run(
-                        (NODE, str(bundle.entry)),
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                    )
-                    self.assertEqual(result.stdout, expected)
+                    self.assertEqual(run_bundle(bundle), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
@@ -1302,27 +1412,61 @@ def execute(module: lir.Module) -> str:
             capture_output=True,
             text=True,
         )
-        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}}}}}); console.log(instance.exports.main());'
+        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}}}}}); console.log(instance.exports.main()); console.log(instance.exports.snail_live_blocks());'
         result = subprocess.run(
             (NODE, "--input-type=module", "-e", script),
             check=True,
             capture_output=True,
             text=True,
         )
-        return result.stdout.strip()
+        answer, live = result.stdout.strip().rsplit("\n", 1)
+        assert live == "0", f"{live} blocks were never freed"
+        return answer
 
 
-def run(text: str) -> str:
+def run(text: str, arch: vocab.Arch = "wasm32") -> str:
     """Build a program for Node with its runtime, run it, and answer its output."""
     assert NODE is not None
     file = parse(text)
-    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main"))
+    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main", arch))
     with tempfile.TemporaryDirectory() as directory:
         bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
-        result = subprocess.run(
-            (NODE, str(bundle.entry)), capture_output=True, text=True, check=True
+        return run_bundle(bundle)
+
+
+def run_bundle(bundle: dist.Bundle) -> str:
+    """Run a Node bundle's program and answer its output. A program that ends
+    with a block allocated and not freed fails."""
+    assert NODE is not None
+    script = bundle.entry.with_name("checked.mjs")
+    script.write_text(
+        textwrap.dedent(f"""\
+        import {{ readFile }} from "node:fs/promises";
+        import {{ instantiate }} from "./snail_runtime_common.mjs";
+
+        const bytes = await readFile(new URL("./{bundle.wasm.name}", import.meta.url));
+        const instance = await instantiate(bytes, (text) => process.stdout.write(text));
+        instance.exports.main();
+        const live = instance.exports.snail_live_blocks();
+        if (live !== 0) {{
+            console.error(`${{live}} blocks were never freed`);
+            process.exit(3);
+        }}
+        // A loop that frees what it allocates stays small.
+        const megabytes = instance.exports.memory.buffer.byteLength >> 20;
+        if (megabytes > 64) {{
+            console.error(`the memory grew to ${{megabytes}} MB`);
+            process.exit(4);
+        }}
+        """)
+    )
+    command = (NODE, str(script))
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise subprocess.CalledProcessError(
+            result.returncode, command, result.stdout, result.stderr
         )
-        return result.stdout
+    return result.stdout
 
 
 def main_program(body: str, declarations: str = "") -> str:

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-__all__ = ["BinaryOperator", "PrimitiveType", "Target", "UnaryOperator"]
+__all__ = ["Arch", "BinaryOperator", "PrimitiveType", "Target", "UnaryOperator"]
 
 #
 # Public API
@@ -26,7 +26,7 @@ type PrimitiveType = Literal[
     "Unit",
 ]
 
-type UnaryOperator = Literal["+", "-", "!", "~"]
+type UnaryOperator = Literal["+", "-", "!", "~", "&"]
 
 type BinaryOperator = Literal[
     "or",
@@ -51,3 +51,6 @@ type BinaryOperator = Literal[
 
 
 type Target = Literal["browser", "nodejs"]
+
+# How wide an address is: wasm32 has 32-bit addresses, wasm64 64-bit ones.
+type Arch = Literal["wasm32", "wasm64"]
