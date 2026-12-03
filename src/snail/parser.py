@@ -61,15 +61,23 @@ def doc_comments(root: tree_sitter.Node) -> tuple[tree_sitter.Node, ...]:
 
 
 def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
-    """Raise a located error for the first invalid or missing syntax node."""
+    """Raise a located error for the first invalid or missing node.
+
+    The innermost one is reported: an error node may hold all the parser gave
+    up on, a whole def, with a smaller one inside it nearer the mistake.
+    """
     if not root.has_error:
         return
-    if root.is_error or root.is_missing:
-        message = f"expected {root.type}" if root.is_missing else "invalid syntax"
-        raise ParseError(builder.loc(root), "invalid-syntax", message)
     for child in root.children:
         check_syntax(child, builder)
-    raise ParseError(builder.loc(root), "invalid-syntax", "invalid syntax")
+    if root.is_missing:
+        message = f"expected {root.type}"
+    elif root.is_error and not root.named_children:
+        # Nothing but tokens the parser had to skip.
+        message = f"unexpected {builder.text(root)}"
+    else:
+        message = "invalid syntax"
+    raise ParseError(builder.loc(root), "invalid-syntax", message)
 
 
 @dataclass(frozen=True)

@@ -180,14 +180,17 @@ export default grammar({
 
         _open_expr: $ => choice($.let_expr, $.if_expr, $.match_expr, $.lambda_expr),
 
+        // `&` and `^` bind tighter than a comparison, so `x & 1 == 0` tests
+        // a bit. `|` cannot join them: a bar also starts a match arm, so it
+        // binds loosest and an arm's body leaves it out.
         ...tier("sequence", ";", "bit_or", "sequence_expr"),
         ...tier("bit_or", "|", "or"),
         ...tier("or", "or", "and"),
-        ...tier("and", "and", "bit_xor"),
-        ...tier("bit_xor", "^", "bit_and"),
-        ...tier("bit_and", "&", "equality"),
+        ...tier("and", "and", "equality"),
         ...tier("equality", choice("==", "!="), "relational"),
-        ...tier("relational", choice("<", "<=", ">", ">="), "shift"),
+        ...tier("relational", choice("<", "<=", ">", ">="), "bit_xor"),
+        ...tier("bit_xor", "^", "bit_and"),
+        ...tier("bit_and", "&", "shift"),
         ...tier("shift", choice("<<", ">>"), "additive"),
         ...tier("additive", choice("+", "-"), "multiplicative"),
         ...tier("multiplicative", choice("*", "/", "%"), "unary"),

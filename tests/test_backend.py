@@ -957,6 +957,8 @@ class BackendTests(unittest.TestCase):
             "let x: Int8 = -128 in show(x - 1); show(x % -1); show(x / 2)": "127\n0\n-64\n",
             "let b: Int8 = 1 in show(b << 9); show(b << 7 >> 15)": "2\n-1\n",
             "let u: UInt16 = 1 in show(u << 17); show(1 << 33)": "2\n2\n",
+            # `&` and `^` bind tighter than a comparison.
+            "let x: Int32 = 6 in show(x & 1 == 0); show(x ^ 3 == 5)": "true\ntrue\n",
         }
         for body, expected in cases.items():
             with self.subTest(body=body):

@@ -94,7 +94,8 @@ The grammar is LR(1), written like a yacc grammar for C: a ladder of tiers, one
 per precedence level, each an expression of the tier just tighter or one of its
 own forms, left-associative, with no precedence annotations and no declared
 conflicts. `and` and `or` short-circuit; they bind tighter than `|` and looser
-than `^`. `let`, `if`, closures and `match` run as
+than a comparison. `&` and `^` bind tighter than a comparison, so `x & 1 == 0`
+tests a bit. `let`, `if`, closures and `match` run as
 far right as they can, so none is an operand of an operator or a receiver of
 `.f()` or `[i]` outside parentheses: an expression may end in one, after `;` if
 anything comes first. Bitwise `|` binds loosest, and a match arm's body has no

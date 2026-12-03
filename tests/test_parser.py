@@ -399,6 +399,19 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(add.right, ast.BinaryExpr).operator, "*")
         left = expect(expression("a - b - c", ast.BinaryExpr).left, ast.BinaryExpr)
         self.assertEqual(left.operator, "-")
+        # `&` and `^` bind tighter than a comparison, and `&` tighter than `^`;
+        # `|` binds loosest of all, since a bar also starts a match arm.
+        test = expression("x & 1 == 0 and y ^ z & 1 != m << 2", ast.BinaryExpr)
+        self.assertEqual(test.operator, "and")
+        bit = expect(test.left, ast.BinaryExpr)
+        self.assertEqual(bit.operator, "==")
+        self.assertEqual(expect(bit.left, ast.BinaryExpr).operator, "&")
+        differs = expect(test.right, ast.BinaryExpr)
+        xor = expect(differs.left, ast.BinaryExpr)
+        self.assertEqual((differs.operator, xor.operator), ("!=", "^"))
+        self.assertEqual(expect(xor.right, ast.BinaryExpr).operator, "&")
+        self.assertEqual(expect(differs.right, ast.BinaryExpr).operator, "<<")
+        self.assertEqual(expression("a | b == c", ast.BinaryExpr).operator, "|")
         # An open form ends an expression, after `;` if anything comes first,
         # and takes everything after it; it is never an operator's operand.
         node = expression("x; if c then a else b; z", ast.SequenceExpr)
@@ -505,6 +518,27 @@ class ParserTests(unittest.TestCase):
                 parse_text(text)
             self.assertEqual(raised.exception.loc.source.path, Path("test.snail"))
             self.assertEqual(raised.exception.id, "invalid-syntax")
+        # The innermost error is reported: the line of the mistake, not the
+        # def the parser gave up on, and a token it skipped by name.
+        places = {
+            "export {}\nimport {}\nstruct A {}\nimpl A =\n    def f() =\n        let x = 1\n        A.g(x)\n": (
+                6,
+                "invalid syntax",
+            ),
+            "export {}\nimport {}\nstruct A {}\nimpl A =\n    def f() =\n        if true && false then 1 else 2": (
+                6,
+                "unexpected &",
+            ),
+            "export {}\nimport {}\nstruct A {}\nimpl A =\n    def f() = A.g(1": (
+                5,
+                "expected )",
+            ),
+        }
+        for text, (line, message) in places.items():
+            with self.subTest(text=text), self.assertRaises(ParseError) as raised:
+                parse_text(text)
+            self.assertEqual(raised.exception.loc.span.beg.line + 1, line)
+            self.assertEqual(raised.exception.message, message)
 
     def test_file_reading_preserves_crlf_and_supplied_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
