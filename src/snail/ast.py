@@ -35,6 +35,7 @@ __all__ = [
     "FieldPattern",
     "File",
     "FloatExpr",
+    "FmtExpr",
     "FnType",
     "Formal",
     "IdType",
@@ -326,6 +327,16 @@ class CallExpr(Expr):
 class ConversionExpr(Expr):
     type: PrimitiveType
     value: Expr
+
+
+@dataclass(frozen=True, kw_only=True)
+class FmtExpr(Expr):
+    """`fmt("a{}b{}c", x, y)`: `pieces` are the format's text around its holes,
+    one more than the holes, with `{{` and `}}` already read as braces."""
+
+    pieces: tuple[str, ...]
+    arguments: tuple[Expr, ...] = ()
+    trailing_comma: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)

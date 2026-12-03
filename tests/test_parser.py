@@ -102,6 +102,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(literal.loc.span.beg.column, literal.loc.span.beg.offset)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             mutate(literal, "value", "changed")
+        # A format is split at its holes when it is parsed.
+        format_ = expression(r'fmt("{{a}} {}\n{}", x, y.z(),)', ast.FmtExpr)
+        self.assertEqual(format_.pieces, ("{a} ", "\n", ""))
+        self.assertEqual(len(format_.arguments), 2)
+        self.assertTrue(format_.trailing_comma)
         # Every escape a string has.
         escaped = expression(r'"\n\r\t\0\\\"\u{e9}\u{1F40C}"', ast.StringExpr)
         self.assertEqual(escaped.value, '\n\r\t\0\\"é🐌')

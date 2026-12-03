@@ -11,7 +11,7 @@ impl GenericDemo =
         let nested: Box<Box<Int32>> = Box { value = box } in
         let number = Identity.apply<Int32>(nested.get().get()) in
         let text = Identity.apply("hello\n") in
-        Print.print("" << number << " " << box.keep::<Text>(text))
+        Print.print(fmt("{} {}", number, box.keep::<Text>(text)))
 
 ## A value with its type preserved.
 struct Box<T: Any> { value: T }

@@ -8,7 +8,7 @@ struct ShapeDemo {}
 impl ShapeDemo =
     def main() =
         let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
-        Print.print("total area " << ShapeDemo.total(shapes, 0) << "\n")
+        Print.print(fmt("total area {}\n", ShapeDemo.total(shapes, 0)))
 
     def total(shapes: List<Shape>, sum: Int32) -> Int32 =
         match shapes with

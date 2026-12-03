@@ -98,57 +98,51 @@ impl Spans =
         if index == left.len() then true
         else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
 
-## Text is a stream to build text in: `"n = " << n << "\n"`. `a << b` calls
-## `a.shl(b)` unless the builtins shift a by b, so each `<<` answers its left
-## operand followed by its right one, and a chain builds left to right. Building
-## is pure: a program writes the text out through an extern of its own.
-impl Text =
-    def shl<T: Display>(self, value: T) -> Text = value.display(self)
-
-## What text can be built from. A type displays itself through its parts:
-## `def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"`.
+## What `fmt` can hold: `fmt("n = {}\n", n)` puts `n.display()` where the `{}`
+## is. A type displays itself through its parts:
+## `def display(self) -> Text = fmt("({}, {})", x, y)`.
 trait Display =
-    ## The text, followed by this value.
-    def display(self, text: Text) -> Text
+    ## This value as text.
+    def display(self) -> Text
 
 impl Text: Display =
-    def display(self, text: Text) -> Text = text.concat(self)
+    def display(self) -> Text = self
 
 impl Bool: Display =
-    def display(self, text: Text) -> Text = text << (if self then "true" else "false")
+    def display(self) -> Text = if self then "true" else "false"
 
 impl Int8: Display =
-    def display(self, text: Text) -> Text = text << Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.int64(Int64(self))
 
 impl Int16: Display =
-    def display(self, text: Text) -> Text = text << Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.int64(Int64(self))
 
 impl Int32: Display =
-    def display(self, text: Text) -> Text = text << Digits.int64(Int64(self))
+    def display(self) -> Text = Digits.int64(Int64(self))
 
 impl Int64: Display =
-    def display(self, text: Text) -> Text = text << Digits.int64(self)
+    def display(self) -> Text = Digits.int64(self)
 
 impl UInt8: Display =
-    def display(self, text: Text) -> Text = text << Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.uint64(UInt64(self))
 
 impl UInt16: Display =
-    def display(self, text: Text) -> Text = text << Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.uint64(UInt64(self))
 
 impl UInt32: Display =
-    def display(self, text: Text) -> Text = text << Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.uint64(UInt64(self))
 
 impl UInt64: Display =
-    def display(self, text: Text) -> Text = text << Digits.uint64(self)
+    def display(self) -> Text = Digits.uint64(self)
 
 impl USize: Display =
-    def display(self, text: Text) -> Text = text << Digits.uint64(UInt64(self))
+    def display(self) -> Text = Digits.uint64(UInt64(self))
 
 impl Float32: Display =
-    def display(self, text: Text) -> Text = text << Digits.float32(self)
+    def display(self) -> Text = Digits.float32(self)
 
 impl Float64: Display =
-    def display(self, text: Text) -> Text = text << Digits.float64(self)
+    def display(self) -> Text = Digits.float64(self)
 
 ## A number's decimal digits, from the runtime. These externs are pure: each
 ## answers new text and touches nothing else. A float has the fewest digits

@@ -27,7 +27,7 @@ export default grammar({
     reserved: {
         global: _ => [
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
-            "export", "import", "derive",
+            "export", "import", "derive", "fmt",
             "match", "with", "and", "or",
             "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
@@ -283,6 +283,7 @@ export default grammar({
             $.lid_expr,
             $.paren_expr,
             $.conversion_expr,
+            $.fmt_expr,
             $.construction_expr,
             $.case_expr,
             $.call_expr,
@@ -377,6 +378,19 @@ export default grammar({
             field("type", $.primitive_type),
             "(",
             field("value", $._expr),
+            ")",
+        ),
+
+        // `fmt("first {}, total {}\n", first, total)`: the format's text with
+        // each value in place of its `{}`. The format is a literal, so its
+        // holes are counted when the program is compiled. `fmt` is reserved,
+        // so this is never the call of a closure.
+        fmt_expr: $ => seq(
+            "fmt",
+            "(",
+            field("format", $.string_literal),
+            repeat(seq(",", field("argument", $._expr))),
+            optional(field("trailing_comma", ",")),
             ")",
         ),
 

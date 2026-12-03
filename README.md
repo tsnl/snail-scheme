@@ -113,13 +113,14 @@ parameter bounded by the trait too. `Text` and spans compare their elements; an
 array compares through its span, `a.span() == b.span()`, until a type parameter
 can stand for its length. Nothing compares by identity.
 
-`a << b` shifts integers; on any other type it calls `a.shl(b)`. `Text` is a
-stream to build text in: `"n = " << n << "\n"` builds left to right, each `<<`
-answering the text so far followed by its right operand. Whatever implements
-`Display` can follow, which numbers, `Bool` and `Text` do; a type implements it
-through its parts: `def display(self, text: Text) -> Text = text << x << ", " << y`.
+`fmt("first {}, total {}\n", first, total)` is the format's text with each value
+in place of its `{}`; `{{` and `}}` are braces. The format is a literal, so its
+values are counted when the program is compiled, and the text is built in one
+new array however many values there are. A value needs `Display`, whose one
+method `display(self) -> Text` numbers, `Bool` and `Text` have; a type implements
+it through its parts: `def display(self) -> Text = fmt("({}, {})", x, y)`.
 Building text is pure; writing it out is an effect, and goes through an extern.
-`a.concat(b)` joins two texts.
+`a.concat(b)` joins two texts. `<<` and `>>` shift integers.
 
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`. `a; b` runs `a` for its
@@ -160,7 +161,7 @@ next call, as `sum` in `examples/arrays_records.snail` does. Any other recursion
 is as deep as the stack allows.
 
 Runtime functions are imported by structs, alongside their fields, and called
-like static methods, `Print.print("n = " << n << "\n")`. An impl block can wrap
+like static methods, `Print.print(fmt("n = {}\n", n))`. An impl block can wrap
 one in a method; an impl cannot import one itself.
 
 ```snail

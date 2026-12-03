@@ -774,7 +774,7 @@ class BackendTests(unittest.TestCase):
             "export {} import { nowhere { Thing } } struct Main {}": "missing-module",
             "export {} import { geo.points { Point } } struct Point {}": "duplicate-name",
             "export {} import { geo.points { Point } } struct Main {} impl Point = def f() = ()": "orphan-impl",
-            # Builtin types are the prelude's.
+            # A builtin type belongs to no module.
             "export {} import {} struct Main {} impl Text = def f() = ()": "orphan-impl",
             # A trait's methods are in scope only where the trait is.
             "export {} import { geo.points { Point } } struct Main {} "
@@ -835,39 +835,67 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(raised.exception.loc.span.beg.line, 2)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_text_streams(self) -> None:
+    def test_fmt(self) -> None:
         program = textwrap.dedent("""\
             export {}
             import {}
             struct P { x: Int32, y: Int32 }
             impl P: Display =
-                def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"
+                def display(self) -> Text = fmt("({}, {})", x, y)
             struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
             struct Main {}
             impl Main =
                 def main() =
                     let small: UInt8 = 255 in
                     let big: UInt64 = 18446744073709551615 in
-                    let point = "" << P { x = 1, y = -2 } in
+                    let point = fmt("{}", P { x = 1, y = -2 }) in
                     Print.print(
-                        "n=" << -7 << " " << small << " " << big << " " << 1 << 4
-                            << " " << true << " " << 2.5 << " " << point << "" << "\\n"
+                        fmt(
+                            "n={} {} {} {} {} {} {}{{}}\\n",
+                            -7, small, big, 1 << 4, true, 2.5, point,
+                        )
                     );
-                    Print.print("é".concat("") << "".concat("ü") << point.concat("!\\n"));
+                    Print.print(fmt("{}{}{}", "é".concat(""), "".concat("ü"), point.concat("!\\n")));
                     let tenth: Float32 = 0.1 in
                     let large: Float32 = 16777217.0 in
                     let third = Float32(1.0 / 3.0) in
                     Print.print(
-                        "" << tenth << " " << large << " " << third << " " << -tenth / 0.0
-                            << " " << Float64(tenth) << "\\n"
+                        fmt("{} {} {} {} {}\\n", tenth, large, third, -tenth / 0.0, Float64(tenth))
                     )
             """)
         self.assertEqual(
             run(program),
-            "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\néü(1, -2)!\n"
+            "n=-7 255 18446744073709551615 16 true 2.5 (1, -2){}\néü(1, -2)!\n"
             "0.1 16777216 0.33333334 -Infinity 0.10000000149011612\n",
         )
-        # `<<` still shifts integers; only a type without the instruction calls shl.
+        cases = {
+            # Braces, no values, one value alone, a trailing comma, a receiver.
+            'Print.print(fmt("{{}} and {{{}}}\\n", 1,))': "{} and {1}\n",
+            'Print.print(fmt("plain\\n"))': "plain\n",
+            'Print.print(fmt("{}", "alone\\n"))': "alone\n",
+            'show(fmt("a{}", 12).utf8().len())': "3\n",
+            # Values are evaluated once each, left to right.
+            'let one = fmt("{}", 1) in show(fmt("{}{}{}", one, fmt("<{}>", one), one))': "1<1>1\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body)), expected)
+        failures = {
+            'Print.print(fmt("{} {}", 1))': "argument-count",
+            'Print.print(fmt("none", 1))': "argument-count",
+            'Print.print(fmt("{}", Main {}))': "unsatisfied-bound",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program(body))
+                self.assertEqual(raised.exception.id, id_)
+        for literal in ('"{x}"', '"{"', '"}"', '"{0}"', '"{} }"'):
+            with self.subTest(literal=literal):
+                with self.assertRaises(ParseError) as raised:
+                    parse(main_program(f"Print.print(fmt({literal}, 1))"))
+                self.assertEqual(raised.exception.id, "invalid-format")
+        # `<<` shifts integers, and nothing else.
         shift = "export {} import {} struct Main {} impl Main = def main() -> Int32 = 1 << 4"
         self.assertEqual(execute(compile_text(shift)), "16")
         with self.assertRaises(UserError) as raised:
@@ -1055,9 +1083,9 @@ class BackendTests(unittest.TestCase):
                 def name(self) -> Text = "b"
             struct G {}
             impl G =
-                def both<T: A + B>(value: T) -> Text = A.name(value) << B.name(value)
+                def both<T: A + B>(value: T) -> Text = A.name(value).concat(B.name(value))
             """)
-        body = "show(A.name(S {}) << B.name(S {}) << G.both(S {})); show(A.twice<Int32>(S {}, 7)); show(A.twice(S {}, 8))"
+        body = 'show(fmt("{}{}{}", A.name(S {}), B.name(S {}), G.both(S {}))); show(A.twice<Int32>(S {}, 7)); show(A.twice(S {}, 8))'
         self.assertEqual(run(main_program(body, declarations)), "abab\n7\n8\n")
         failures = {
             "show(S {}.name())": "ambiguous-method",
@@ -1100,7 +1128,7 @@ class BackendTests(unittest.TestCase):
             trait Named =
                 def name(self) -> Text
             trait Loud: Named =
-                def shout(self) -> Text = self.name() << "!"
+                def shout(self) -> Text = fmt("{}!", self.name())
             trait Map =
                 def map<U: Any>(self, f: Fn(Int32) -> U) -> U
             struct S { n: Int32 }
@@ -1111,7 +1139,7 @@ class BackendTests(unittest.TestCase):
                 def map<V: Any>(self, f: Fn(Int32) -> V) -> V = f(n)
             struct G {}
             impl G =
-                def twice<T: Loud>(x: T) -> Text = x.shout() << x.name()
+                def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
             """)
         body = "show(G.twice(S { n = 2 })); show(S { n = 2 }.map(|x: Int32| x + 1))"
         self.assertEqual(run(main_program(body, declarations)), "s!s\n3\n")
@@ -1274,7 +1302,7 @@ def main_program(body: str, declarations: str = "") -> str:
             'struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }',
             "struct Main {}",
             "impl Main =",
-            '    def show<T: Display>(value: T) = Print.print("" << value << "\\n")',
+            '    def show<T: Display>(value: T) = Print.print(fmt("{}\\n", value))',
             "    def main() =",
             textwrap.indent(body.replace("show(", "Main.show("), "        "),
         )

@@ -8,7 +8,7 @@ struct CollectionDemo {}
 impl CollectionDemo =
     def main() =
         let { first, total } = ArrayMath.summarize([10, 20, 30].span()) in
-        Print.print("first " << first << ", total " << total << "\n")
+        Print.print(fmt("first {}, total {}\n", first, total))
 
 struct ArrayMath {}
 

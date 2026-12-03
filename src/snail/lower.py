@@ -198,11 +198,8 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     }
     every = tuple(i for group in impls.values() for i in group)
     bundles = bundle(every, own)
-    # A builtin type's own impl, which only the prelude writes, is everywhere.
-    builtin = tuple(i for i in every if builtin_impl(i))
     for s in sources:
         scope = declared[s.name]
-        scope.impls.extend(builtin)
         for declaration in dict.fromkeys(scope.visible.values()):
             scope.impls.extend(bundles[declaration].impls)
         check_formals(s.file, scope)
@@ -477,8 +474,7 @@ def check_formals(file: ast.File, module: t.Module) -> None:
 def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     """An impl of a trait defines exactly its abstract methods: it overrides nothing.
 
-    An impl lives in the module that declares its type or its trait. Builtin
-    types are the prelude's.
+    An impl lives in the module that declares its type or its trait.
     """
     check_members(node.def_list)
     unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
@@ -499,7 +495,6 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     if not (
         (isinstance(head, t.StructDecl | t.EnumDecl) and head.module is module)
         or (trait is not None and trait.module is module)
-        or (isinstance(node.type, ast.PrimitiveType) and module.name == "prelude")
     ):
         raise TypeCheckError(
             node.loc,
@@ -539,16 +534,11 @@ def bundle(
     for impl in impls:
         if impl.trait is not None:
             groups[impl.trait].append(impl)
-        elif not builtin_impl(impl):
+        else:
             assert isinstance(impl.node.type, ast.IdType)
             head = impl.module.visible[impl.node.type.name]
             groups[head].append(impl)
     return {d: t.Bundle(d.name, d, tuple(group)) for d, group in groups.items()}
-
-
-def builtin_impl(impl: t.ImplDecl) -> bool:
-    """A builtin type's own impl, under no declaration."""
-    return impl.trait is None and isinstance(impl.node.type, ast.PrimitiveType)
 
 
 def check_type_name(name: str, loc: Loc) -> None:
@@ -1419,10 +1409,84 @@ class Program:
 
         Equal literals share their data, though each evaluation copies it.
         """
+        array = lir.NewData(self.storage(UINT8), self.constant(content), len(content))
+        return self.span(array, t.ArrayType(UINT8, len(content)))
+
+    def constant(self, content: bytes) -> str:
+        """The name of the module's data that holds these bytes."""
         if content not in self.data:
             self.data[content] = lir.Data(f"text {len(self.data)}", content)
-        array = lir.NewData(self.storage(UINT8), self.data[content].name, len(content))
-        return self.span(array, t.ArrayType(UINT8, len(content)))
+        return self.data[content].name
+
+    def join(
+        self, literals: tuple[bytes, ...], values: tuple[lir.Expr, ...], site: str
+    ) -> lir.Expr:
+        """One text: `literals[0]`, `values[0]`, `literals[1]`, and so on.
+
+        Everything is copied once, into one new array: each literal from the
+        module's data, where they are stored end to end, and each value from
+        its own bytes. With nothing to join, the one text there is answers.
+        """
+        if not values:
+            return self.text(literals[0])
+        if len(values) == 1 and not any(literals):
+            return values[0]
+        span = self.layout_of(builtins.BYTES)
+        storage = self.storage(UINT8)
+        array, data = wat_name(storage), wat_name(self.constant(b"".join(literals)))
+        joined = lir.Local(site, lir.Ref(storage))
+        total = lir.Local(site + ".length", I32)
+        held = tuple(
+            lir.Local(f"{site}.{i}", lir.Ref(span)) for i in range(len(values))
+        )
+        # Where each value goes: after the literal before it.
+        at = tuple(lir.Local(f"{site}.at{i}", I32) for i in range(len(values)))
+
+        def count(of: lir.Local) -> lir.Expr:
+            return lir.Get(span, 2, of, I32)
+
+        def after(index: int) -> lir.Expr:
+            """Where the literal after a value goes, plus that literal's length."""
+            return lir.Builtin(
+                f"(i32.add (i32.add {{0}} {{1}}) (i32.const {len(literals[index + 1])}))",
+                (at[index], count(held[index])),
+                I32,
+            )
+
+        def literal(index: int, to: lir.Expr) -> tuple[lir.Expr, ...]:
+            start = sum(map(len, literals[:index]))
+            length = len(literals[index])
+            copy = lir.Builtin(
+                f"(array.init_data {array} {data} {{0}} {{1}}"
+                f" (i32.const {start}) (i32.const {length}))",
+                (joined, to),
+                lir.Empty(),
+            )
+            return (copy,) if length else ()
+
+        copies = literal(0, lir.Const(I32, 0))
+        for index, value in enumerate(held):
+            root = lir.Get(span, 0, value, lir.Ref(storage))
+            offset = lir.Get(span, 1, value, I32)
+            copy = lir.Builtin(
+                f"(array.copy {array} {array} {{0}} {{1}} {{2}} {{3}} {{4}})",
+                (joined, at[index], root, offset, count(value)),
+                lir.Empty(),
+            )
+            end = lir.Builtin("(i32.add {0} {1})", (at[index], count(value)), I32)
+            copies += (copy, *literal(index + 1, end))
+        made = lir.Builtin(f"(array.new_default {array} {{0}})", (total,), joined.type)
+        body: lir.Expr = lir.New(
+            span, (joined, lir.Const(I32, 0), total), lir.Ref(span)
+        )
+        body = lir.Let(joined.name, made, run_then(copies, body))
+        body = lir.Let(total.name, after(len(values) - 1), body)
+        for index in reversed(range(len(values))):
+            start = lir.Const(I32, len(literals[0])) if index == 0 else after(index - 1)
+            body = lir.Let(at[index].name, start, body)
+        for local, value in reversed(tuple(zip(held, values, strict=True))):
+            body = lir.Let(local.name, value, body)
+        return body
 
     def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
         """A span over all of an array: from 0, for its length."""
@@ -1759,6 +1823,8 @@ class Body:
                 return self.binary(node)
             case ast.ConversionExpr():
                 return self.conversion(node)
+            case ast.FmtExpr():
+                return self.fmt(node)
             case ast.ArrayExpr():
                 return self.array(node, expected)
             case ast.RecordExpr():
@@ -1928,10 +1994,8 @@ class Body:
                         return self.operator_method(node, left, "eq", BOOL)
                     case "!=":
                         return self.operator_method(node, left, "ne", BOOL)
-                    case "<<":
-                        return self.operator_method(node, left, "shl", None)
                     case _:
-                        pass
+                        raise undefined(node.operator, left.type, node.loc)
             right = self.check(node.right, left.type)
         found = instruction(node.operator, left.type)
         if found is None:
@@ -1955,8 +2019,7 @@ class Body:
         expected: t.Type | None,
     ) -> Typed:
         """`a op b` without an instruction is a method call: `a == b` is
-        `a.eq(b)` and `a != b` is `a.ne(b)`, from PartialEq, and `a << b` is
-        `a.shl(b)`, as a stream writes."""
+        `a.eq(b)` and `a != b` is `a.ne(b)`, from PartialEq."""
         if self.program.lookup(left.type, name, node.loc, self.module) is None:
             raise undefined(node.operator, left.type, node.loc)
         call = ast.MethodCallExpr(
@@ -1981,6 +2044,41 @@ class Body:
         return Typed(
             lir.Builtin(template, (value.ir,), self.program.ir_type(target)), target
         )
+
+    def fmt(self, node: ast.FmtExpr) -> Typed:
+        """`fmt("a{}b", x)`: the format with each value's text in place of its
+        `{}`, built in one new array however many values there are."""
+        holes = len(node.pieces) - 1
+        if len(node.arguments) != holes:
+            raise TypeCheckError(
+                node.loc,
+                "argument-count",
+                f"this format holds {holes} values, but {len(node.arguments)} follow",
+            )
+        literals = tuple(piece.encode("utf-8") for piece in node.pieces)
+        values = tuple(self.display(argument) for argument in node.arguments)
+        site = binding_site("fmt", node.loc)
+        return Typed(self.program.join(literals, values, site), TEXT)
+
+    def display(self, node: ast.Expr) -> lir.Expr:
+        """A value as text: what its type's `Display.display` answers."""
+        value = self.lower(node)
+        prelude = self.program.declarations.modules[modules.prelude().name]
+        trait = prelude.visible["Display"]
+        assert isinstance(trait, t.TraitDecl)
+        method = self.program.lookup(
+            value.type, "display", node.loc, self.module, trait
+        )
+        if not isinstance(method, Method):
+            raise TypeCheckError(
+                node.loc,
+                "unsatisfied-bound",
+                f"{t.describe(value.type)} does not implement Display, which a"
+                " value in a format requires",
+            )
+        specialization = Specialization.at(method, ())
+        self.program.request(specialization)
+        return lir.Call(specialization.name, (value.ir,), self.program.ir_type(TEXT))
 
     #
     # Aggregates

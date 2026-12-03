@@ -359,6 +359,13 @@ class Builder:
                     type=child("type", ast.PrimitiveType),
                     value=child("value", ast.Expr),
                 )
+            case "fmt_expr":
+                return ast.FmtExpr(
+                    loc=loc,
+                    pieces=self.format(text("format"), self.loc(required("format"))),
+                    arguments=children("argument", ast.Expr),
+                    trailing_comma=self.trailing(node),
+                )
             case "construction_expr":
                 return ast.ConstructionExpr(
                     loc=loc,
@@ -479,6 +486,25 @@ class Builder:
 
         return ESCAPE.sub(decode, text[1:-1])
 
+    def format(self, text: str, loc: source.Loc) -> tuple[str, ...]:
+        """The text around a format's holes: `{}` is a hole, and `{{` and `}}`
+        are braces."""
+        pieces = [""]
+        for part in FORMAT.split(self.string(text, loc)):
+            if part == "{}":
+                pieces.append("")
+            elif part in ("{{", "}}"):
+                pieces[-1] += part[0]
+            elif "{" in part or "}" in part:
+                raise ParseError(
+                    loc,
+                    "invalid-format",
+                    "a format holds a value with `{}`; write `{{` or `}}` for a brace",
+                )
+            else:
+                pieces[-1] += part
+        return tuple(pieces)
+
     def names(self, node: tree_sitter.Node) -> tuple[str, ...]:
         return tuple(self.text(n) for n in node.children_by_field_name("name"))
 
@@ -542,9 +568,10 @@ class Builder:
 
 
 #
-# String escapes
+# String escapes and formats
 #
 
 
+FORMAT = re.compile(r"(\{\{|\}\}|\{\})")
 ESCAPE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|.)")
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", '"': '"'}

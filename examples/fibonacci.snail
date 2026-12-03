@@ -9,7 +9,7 @@ impl Fibonacci =
     def main() =
         let f0 = Fibonacci.fn(42) in
         let f1 = Fibonacci.fn(44) in
-        Print.print("" << f0 + f1 << "\n")
+        Print.print(fmt("{}\n", f0 + f1))
 
     def fn(n: Int32) -> Int32 =
         if n <= 1 then
