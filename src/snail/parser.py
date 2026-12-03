@@ -188,7 +188,7 @@ class Builder:
                 )
             case "enum_case":
                 return ast.EnumCase(
-                    loc=loc, name=text("name"), payload=children("payload", ast.Type)
+                    loc=loc, name=text("name"), fields=children("field", ast.Field)
                 )
             case "match_expr":
                 return ast.MatchExpr(
@@ -207,8 +207,8 @@ class Builder:
                     loc=loc,
                     type=child("type", ast.IdType),
                     case=text("case"),
-                    arguments=self.items(raw("arguments"), ast.Expr),
-                    arguments_trailing_comma=self.trailing(raw("arguments")),
+                    fields=children("field", ast.RecordField),
+                    trailing_comma=self.trailing(node),
                 )
             case "pattern":
                 return self.build(node.named_children[0])
@@ -223,7 +223,8 @@ class Builder:
                     loc=loc,
                     type=text("type"),
                     case=text("case"),
-                    arguments=children("argument", ast.Pattern),
+                    fields=children("field", ast.FieldPattern),
+                    trailing_comma=self.trailing(node),
                 )
             case "struct_pattern" | "record_pattern":
                 return ast.StructPattern(
