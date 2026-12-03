@@ -95,12 +95,12 @@ class BackendTests(unittest.TestCase):
             """)
         text = main_program('G.twice(Null {}, "to a trait")', declarations)
         self.assertEqual(run(text), "to a trait\nto a trait\n")
-        # `self` is handed to the host first, unless it has no size.
+        # The host is handed `self` first, then the text, each by its address.
         wat = wasm.emit(
             compile_text(main_program('Console { tag = 1 }.line("x")', declarations))
         )
         self.assertIn(
-            '(import "snail_runtime" "snail_runtime__write_to" (func $"main.Console as main.Sink.write" (param $"self" (ref null $"main.Console")) (param $"text" (ref null $"[]UInt8"))))',
+            '(import "snail_runtime" "snail_runtime__write_to" (func $"main.Console as main.Sink.write" (param $"self" i32) (param $"text" i32)))',
             wat,
         )
         failures = {
@@ -502,10 +502,14 @@ class BackendTests(unittest.TestCase):
             """)
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
+        # In a Mixed, `d` sits right after `b`: `a` and `c` take no room.
         wat = wasm.emit(module)
-        self.assertIn('(type $"main.Wrapped" (struct ))', wat)
-        self.assertIn('(type $"main.Mixed" (struct (field i32) (field i32)))', wat)
-        self.assertNotIn("Marker", wat.split("(func")[1])
+        total = next(
+            f for f in wat.split("(func ") if f.startswith('$"main.Mixed.sum"')
+        )
+        self.assertIn("(i32.load offset=4 ", total)
+        self.assertNotIn("offset=8", total)
+        self.assertNotIn("Marker", wat)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_closures(self) -> None:

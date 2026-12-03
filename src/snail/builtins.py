@@ -16,12 +16,15 @@ An instruction is a template of folded WAT, with `{0}` and `{1}` for operands.
 import math
 import struct
 from collections.abc import Mapping
+from typing import Literal
 
 from . import lir, vocab
 from . import types as t
 
 __all__ = [
+    "BITS",
     "BYTES",
+    "SIGNED",
     "VALTYPES",
     "binary",
     "conversion",
@@ -29,7 +32,6 @@ __all__ = [
     "literal_fits",
     "overflow",
     "unary",
-    "views",
 ]
 
 
@@ -56,13 +58,25 @@ VALTYPES: Mapping[vocab.PrimitiveType, lir.ValType] = {
     "Unit": "i32",
 }
 
+# How many bits a value takes in memory. A narrow integer and a Bool take
+# fewer than the i32 that holds them in a local; USize takes a pointer's.
+BITS: Mapping[vocab.PrimitiveType, Literal[0, 8, 16, 32, 64]] = {
+    "Unit": 0,
+    "Int8": 8,
+    "UInt8": 8,
+    "Bool": 8,
+    "Int16": 16,
+    "UInt16": 16,
+    "Int32": 32,
+    "UInt32": 32,
+    "Float32": 32,
+    "Int64": 64,
+    "UInt64": 64,
+    "Float64": 64,
+}
+
 # Text wraps a span of its UTF-8 bytes, and is represented as one.
 BYTES = t.SpanType(t.PrimitiveType("UInt8"))
-
-
-def views(type_: t.PrimitiveType) -> Mapping[str, t.Type]:
-    """Builtin methods that return their receiver unchanged, typed anew."""
-    return {"utf8": BYTES} if type_.name == "Text" else {}
 
 
 def unary(operator: vocab.UnaryOperator, name: vocab.PrimitiveType) -> str | None:

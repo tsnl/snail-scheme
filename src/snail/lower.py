@@ -71,81 +71,16 @@ def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
     root = Specialization(main, ())
     program.request(root)
     program.drain()
-    program.functions[root.name] = replace(program.functions[root.name], export="main")
+    returned = main.node.return_type
+    result = UNIT if returned is None else resolve(returned, program.type_scope(root))
+    program.export_main(root.name, result)
     return lir.Module(
-        tuple(program.layouts.values()),
-        (*program.functions.values(), *byte_accessors(program)),
-        tuple(program.data.values()),
+        tuple(program.functions.values()),
+        tuple(program.statics),
+        tuple(program.table),
+        program.pointer.valtype,
+        program.data_end,
     )
-
-
-def byte_accessors(program: Program) -> tuple[lir.Function, ...]:
-    """Let the runtime read and make spans of bytes, which JavaScript cannot see
-    into. It writes only to bytes it has just made, before handing them over.
-    """
-    span = t.describe(builtins.BYTES, qualified=True)
-    if span not in program.layouts:
-        return ()
-    storage = program.storage(UINT8)
-    bytes_ = lir.Local("bytes", lir.Ref(span))
-    index = lir.Local("index", I32)
-    length = lir.Local("length", I32)
-    byte = lir.Local("byte", I32)
-    position = lir.Builtin(
-        "(i32.add {0} {1})", (lir.Get(span, 1, bytes_, I32), index), I32
-    )
-    root = lir.Get(span, 0, bytes_, lir.Ref(storage))
-    return (
-        lir.Function(
-            "snail_bytes_length",
-            (bytes_,),
-            I32,
-            lir.Get(span, 2, bytes_, I32),
-            export="snail_bytes_length",
-        ),
-        lir.Function(
-            "snail_bytes_get",
-            (bytes_, index),
-            I32,
-            lir.Index(storage, root, position, I32, packed=True),
-            export="snail_bytes_get",
-        ),
-        lir.Function(
-            "snail_bytes_new",
-            (length,),
-            lir.Ref(span),
-            lir.New(
-                span,
-                (
-                    lir.Builtin(
-                        f"(array.new_default {wat_name(storage)} {{0}})",
-                        (length,),
-                        lir.Ref(storage),
-                    ),
-                    lir.Const(I32, 0),
-                    length,
-                ),
-                lir.Ref(span),
-            ),
-            export="snail_bytes_new",
-        ),
-        lir.Function(
-            "snail_bytes_set",
-            (bytes_, index, byte),
-            lir.Empty(),
-            lir.Builtin(
-                f"(array.set {wat_name(storage)} {{0}} {{1}} {{2}})",
-                (root, position, byte),
-                lir.Empty(),
-            ),
-            export="snail_bytes_set",
-        ),
-    )
-
-
-def wat_name(layout: str) -> str:
-    """A layout's name as Wasm text spells it, for a builtin's template."""
-    return f'$"{layout}"'
 
 
 #
@@ -610,11 +545,12 @@ class Method:
 class View:
     """A builtin method, lowered in place from its receiver and arguments.
 
-    `apply` also gets a binding site to name the locals it binds.
+    `apply` gets the slots of the call it is lowered in, for the memory values
+    it makes, and a binding site to name the locals it binds.
     """
 
     result: t.Type
-    apply: Callable[[lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
+    apply: Callable[[Slots, lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
     params: tuple[t.Type, ...] = ()
 
 
@@ -656,11 +592,17 @@ class Program:
 
     declarations: Declarations
     functions: dict[str, lir.Function] = field(default_factory=dict)
-    layouts: dict[str, lir.Layout] = field(default_factory=dict)
+    layouts: dict[str, Layout] = field(default_factory=dict)
     started: set[str] = field(default_factory=set)
     laying_out: set[str] = field(default_factory=set)
     sizes: dict[str, bool] = field(default_factory=dict)
-    data: dict[bytes, lir.Data] = field(default_factory=dict)
+    # The module's data: each text literal's address, and the bytes so far.
+    texts: dict[bytes, int] = field(default_factory=dict)
+    statics: list[lir.Data] = field(default_factory=list)
+    data_end: int = field(default_factory=lambda: NULL_BYTES)
+    # The functions closures name by index, in index order.
+    table: dict[str, int] = field(default_factory=dict)
+    pointer: lir.Scalar = field(default_factory=lambda: lir.Scalar("i32"))
     requirements: dict[t.TraitDecl, t.ImplDecl] = field(default_factory=dict)
     matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
@@ -707,35 +649,87 @@ class Program:
         parameters = receiver + tuple(
             (p.name, resolve(p.type, types)) for p in node.params
         )
-        locals_ = tuple(lir.Local(n, self.ir_type(type_)) for n, type_ in parameters)
         result = UNIT if node.return_type is None else resolve(node.return_type, types)
-        body = (
-            None
-            if node.body is None
-            else Body(
-                self, self.body_scope(types, node, self_type, parameters), name, module
-            ).check(node.body, result)
-        )
-        return lir.Function(name, locals_, self.ir_type(result), body, node.link_name)
+        slots = Slots(self.pointer)
+        taken, values = self.take_parameters(parameters, slots, node.body is None)
+        returned = self.ir_type(result)
+        if self.in_memory(result):
+            taken, returned = (*taken, lir.Local(OUT, self.pointer)), lir.Empty()
+        if node.body is None:
+            return lir.Function(name, taken, returned, None, node.link_name)
+        scope = self.body_scope(types, node, self_type, values)
+        body = Body(self, scope, name, module, slots).check(node.body, result)
+        if self.in_memory(result):
+            body = self.write_out(body, self.layout(result).size)
+        return lir.Function(name, taken, returned, body, frame=slots.frame)
+
+    def take_parameters(
+        self,
+        parameters: tuple[tuple[str, t.Type], ...],
+        slots: Slots,
+        extern: bool,
+    ) -> tuple[tuple[lir.Local, ...], tuple[tuple[str, Typed], ...]]:
+        """A function's Wasm parameters, and what each parameter's name reads.
+
+        A scalar is a Wasm parameter. A memory value is the start of the
+        frame, where the caller copied it, except that an extern is handed
+        its address, as a Wasm parameter.
+        """
+        taken: list[lir.Local] = []
+        values: list[tuple[str, Typed]] = []
+        for name, type_ in parameters:
+            scalar = self.scalar(type_)
+            if self.zero_size(type_):
+                value: lir.Expr = lir.Local(name, lir.Empty())
+            elif scalar is not None or extern:
+                value = lir.Local(name, scalar or self.pointer)
+                taken.append(value)
+            else:
+                value = slots.take(self.layout(type_))
+            values.append((name, Typed(value, type_)))
+        return tuple(taken), tuple(values)
+
+    def write_out(self, expr: lir.Expr, size: int) -> lir.Expr:
+        """End a function whose result is a memory value by writing it where
+        the caller asked. A call in tail position is handed that address
+        instead of a slot here, so it stays a tail call."""
+        out = lir.Local(OUT, self.pointer)
+        match expr:
+            case lir.Let(name=name, value=value, body=body):
+                return lir.Let(name, value, self.write_out(body, size))
+            case lir.Seq(first=first, then=then):
+                return lir.Seq(first, self.write_out(then, size))
+            case lir.If(condition=condition, then=then, otherwise=otherwise):
+                return lir.If(
+                    condition,
+                    self.write_out(then, size),
+                    self.write_out(otherwise, size),
+                )
+            case lir.Call(into=into) | lir.CallIndirect(into=into) if into is not None:
+                return replace(
+                    expr, arguments=(*expr.arguments, out), type=lir.Empty(), into=None
+                )
+            case lir.Unreachable():
+                return lir.Unreachable(lir.Empty())
+            case _:
+                return lir.Copy(out, expr, size)
 
     def body_scope(
         self,
         types: Scope,
         node: ast.Def,
         self_type: t.Type,
-        parameters: tuple[tuple[str, t.Type], ...],
+        parameters: tuple[tuple[str, Typed], ...],
     ) -> Scope:
         """Parameters, and in an instance method the fields of `self`."""
         scope = types
         if node.has_self and isinstance(self_type, t.StructType):
-            receiver = lir.Local("self", self.ir_type(self_type))
+            receiver = parameters[0][1].ir
             for index, f in enumerate(self.fields(self_type)):
                 get = self.get_field(self_type, index, receiver)
                 scope = scope.define_value(f.name, Typed(get, f.type))
-        for name, type_ in parameters:
-            scope = scope.define_value(
-                name, Typed(lir.Local(name, self.ir_type(type_)), type_)
-            )
+        for name, value in parameters:
+            scope = scope.define_value(name, value)
         return scope
 
     def type_scope(self, specialization: Specialization) -> Scope:
@@ -892,36 +886,38 @@ class Program:
     def views(self, receiver: t.Type) -> Mapping[str, View]:
         """Builtin methods: Text's bytes and joining, spans, lengths, subspans."""
         match receiver:
-            case t.PrimitiveType():
-                same = {
-                    name: View(result, lambda ir, _, __: ir)
-                    for name, result in builtins.views(receiver).items()
+            case t.PrimitiveType(name="Text"):
+                return {
+                    # A text is laid out as the span of its bytes.
+                    "utf8": View(builtins.BYTES, lambda _, ir, __, ___: ir),
+                    "concat": View(
+                        TEXT,
+                        lambda slots, ir, arguments, site: self.concat(
+                            slots, ir, arguments[0], site
+                        ),
+                        (TEXT,),
+                    ),
                 }
-                if receiver != TEXT:
-                    return same
-                concat = View(
-                    TEXT,
-                    lambda ir, arguments, site: self.concat(ir, arguments[0], site),
-                    (TEXT,),
-                )
-                return {**same, "concat": concat}
             case t.ArrayType(element=element, length=length):
                 return {
                     "len": View(
-                        USIZE, lambda ir, _, __: lir.Seq(ir, lir.Const(I32, length))
+                        USIZE,
+                        lambda _, ir, __, ___: lir.Seq(
+                            ir, lir.Const(self.pointer, length)
+                        ),
                     ),
                     "span": View(
-                        t.SpanType(element), lambda ir, _, __: self.span(ir, receiver)
+                        t.SpanType(element),
+                        lambda slots, ir, _, site: self.span(slots, ir, receiver, site),
                     ),
                 }
             case t.SpanType():
-                span = self.layout_of(receiver)
                 return {
-                    "len": View(USIZE, lambda ir, _, __: lir.Get(span, 2, ir, I32)),
+                    "len": View(USIZE, lambda _, ir, __, ___: self.read(ir, 2)),
                     "subspan": View(
                         receiver,
-                        lambda ir, arguments, site: self.subspan(
-                            receiver, ir, arguments, site
+                        lambda slots, ir, arguments, site: self.subspan(
+                            slots, ir, arguments, site
                         ),
                         (USIZE, USIZE),
                     ),
@@ -1279,19 +1275,29 @@ class Program:
     #
 
     def ir_type(self, type_: t.Type) -> lir.Type:
-        """The Wasm representation of a type, laying out every reference it reaches.
-
-        A type of size zero has none: it is erased wherever it would be stored.
-        """
+        """What stands for a value of the type in Wasm: nothing for a type of
+        size zero, a scalar for itself, and for a memory value its address."""
         if self.zero_size(type_):
             return lir.Empty()
+        return self.scalar(type_) or self.pointer
+
+    def scalar(self, type_: t.Type) -> lir.Scalar | None:
+        """The Wasm type of a value a local holds whole, or None for a value
+        that lives in memory."""
         match t.erase(type_):
-            case t.PrimitiveType(name="Text"):
-                return self.ir_type(builtins.BYTES)
+            case t.PrimitiveType(name="Text" | "Unit"):
+                return None
+            case t.PrimitiveType(name="USize"):
+                return self.pointer
             case t.PrimitiveType(name=name):
                 return lir.Scalar(builtins.VALTYPES[name])
             case _:
-                return lir.Ref(self.layout_of(type_))
+                return None
+
+    @property
+    def word(self) -> int:
+        """The size of an address, in bytes."""
+        return 8 if self.pointer.valtype == "i64" else 4
 
     def zero_size(self, type_: t.Type) -> bool:
         """Unit, an array of none or of zero-size values, or a struct of them.
@@ -1315,194 +1321,232 @@ class Program:
             case _:
                 return False
 
-    def get_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
-        """Read a struct's or a record's field; one of size zero is not stored."""
-        fields = self.fields(type_)
-        return self.get_slot(
-            self.layout_of(type_), tuple(f.type for f in fields), 0, index, receiver
-        )
-
-    def get_slot(
-        self,
-        layout: str,
-        types: tuple[t.Type, ...],
-        first: int,
-        index: int,
-        receiver: lir.Expr,
-    ) -> lir.Expr:
-        """Read the value at `index` among `types`, stored from slot `first` on."""
-        stored = self.ir_type(types[index])
-        if isinstance(stored, lir.Empty):
-            return lir.Seq(receiver, lir.Nothing())
-        slot = first + sum(not self.zero_size(ty) for ty in types[:index])
-        return lir.Get(layout, slot, receiver, stored)
-
-    def stored(self, types: tuple[t.Type, ...]) -> tuple[lir.Type, ...]:
-        return tuple(
-            ir for ir in map(self.ir_type, types) if not isinstance(ir, lir.Empty)
-        )
-
-    def layout_of(self, type_: t.Type) -> str:
+    def layout(self, type_: t.Type) -> Layout:
+        """The size and alignment of a value of the type in memory, as C would
+        lay it out. A type that holds itself has no size."""
         type_ = t.erase(type_)
-        if isinstance(type_, t.ArrayType):
-            return self.storage(type_.element)
         name = t.describe(type_, qualified=True)
-        if name in self.layouts or name in self.laying_out:
-            return name
+        if name in self.layouts:
+            return self.layouts[name]
+        if name in self.laying_out:
+            assert isinstance(type_, t.StructType | t.EnumType)
+            raise TypeCheckError(
+                type_.declaration.node.loc,
+                "infinite-size",
+                f"{t.describe(type_)} holds itself, so it has no size;"
+                " hold it behind `&`",
+            )
         self.laying_out.add(name)
+        word = self.word
         match type_:
-            case t.SpanType(element=element):
-                fields = (lir.Ref(self.storage(element)), I32, I32)
-                layout = lir.Struct(name, fields)
-            case t.RecordType() | t.StructType():
-                fields = self.fields(type_)
-                layout = lir.Struct(name, self.stored(tuple(f.type for f in fields)))
+            case t.PrimitiveType(name="Text") | t.SpanType():
+                # The boxed array, an offset into it, and a count.
+                layout = Layout(3 * word, word)
+            case t.PrimitiveType(name="USize"):
+                layout = Layout(word, word)
+            case t.PrimitiveType(name=primitive):
+                bytes_ = builtins.BITS[primitive] // 8
+                layout = Layout(bytes_, max(bytes_, 1))
+            case t.ArrayType(element=element, length=length):
+                inner = self.layout(element)
+                layout = Layout(length * inner.stride, inner.align)
+            case t.StructType() | t.RecordType():
+                _, layout = self.arrange(tuple(f.type for f in self.fields(type_)))
             case t.EnumType():
-                return self.lay_out_enum(type_, name)
-            case t.FnType(params=params, result=result):
-                code = name + ".code"
-                layout = lir.Struct(name, (lir.Func(code),), open=True)
-                self.layouts[name] = layout
-                parameters = (lir.Ref(name), *self.stored(params))
-                self.layouts[code] = lir.Signature(
-                    code, parameters, self.ir_type(result)
+                # A tag, then room for the largest case.
+                cases = tuple(
+                    self.arrange(tuple(f.type for f in fields))[1]
+                    for _, fields in self.cases(type_)
                 )
-                return name
-            case t.PrimitiveType() | t.ParamType():
-                raise AssertionError("not laid out here")
+                align = max(TAG_BYTES, *(c.align for c in cases))
+                size = round_up(TAG_BYTES, align) + max(c.size for c in cases)
+                layout = Layout(round_up(size, align), align)
+            case t.FnType():
+                # The table index of the code, then the environment.
+                layout = Layout(2 * word, word)
+            case t.ParamType():
+                raise AssertionError("erased above")
+        self.laying_out.discard(name)
         self.layouts[name] = layout
-        return name
+        return layout
 
-    def storage(self, element: t.Type) -> str:
-        """The array that holds values of a type, for every length and span."""
-        element = t.erase(element)
-        name = f"array {t.describe(element, qualified=True)}"
-        if name not in self.layouts:
-            stored = self.ir_type(element)
-            # Values of size zero are not stored: their array is a stand-in.
-            packed = element == UINT8 or isinstance(stored, lir.Empty)
-            stored = I32 if isinstance(stored, lir.Empty) else stored
-            # Joining texts copies bytes into a new array.
-            writable = element == UINT8
-            self.layouts[name] = lir.Array(name, stored, packed, writable)
-        return name
+    def arrange(self, types: tuple[t.Type, ...]) -> tuple[tuple[int, ...], Layout]:
+        """Where each of some values sits when they are stored one after
+        another, each at its own alignment, and the layout of the whole."""
+        offsets: list[int] = []
+        size, align = 0, 1
+        for type_ in types:
+            inner = Layout(0, 1) if self.zero_size(type_) else self.layout(type_)
+            size = round_up(size, inner.align)
+            offsets.append(size)
+            size += inner.size
+            align = max(align, inner.align)
+        return tuple(offsets), Layout(round_up(size, align), align)
+
+    def payload(self, type_: t.EnumType) -> int:
+        """Where an enum's fields start, after its tag."""
+        return round_up(TAG_BYTES, self.layout(type_).align)
+
+    def add(self, address: lir.Expr, offset: int) -> lir.Expr:
+        """An address a constant number of bytes past another."""
+        if offset == 0:
+            return address
+        if isinstance(address, lir.Frame):
+            return lir.Frame(address.offset + offset, address.type)
+        p = self.pointer.valtype
+        return lir.Builtin(
+            f"({p}.add {{0}} ({p}.const {offset}))", (address,), self.pointer
+        )
+
+    def load(self, type_: t.Type, address: lir.Expr, offset: int = 0) -> lir.Expr:
+        """The value of a type that is at an address: a scalar is read, a
+        memory value is its address, and one of size zero is nothing."""
+        if self.zero_size(type_):
+            return lir.Seq(address, lir.Nothing())
+        scalar = self.scalar(type_)
+        if scalar is None:
+            return self.add(address, offset)
+        bits, signed = self.bits(type_)
+        return lir.Load(scalar, address, offset, bits, signed)
+
+    def store(
+        self, type_: t.Type, address: lir.Expr, offset: int, value: lir.Expr
+    ) -> lir.Expr:
+        """Put a value of a type at an address: a scalar is written, a memory
+        value is copied, and one of size zero is only evaluated."""
+        if self.zero_size(type_):
+            return value
+        if self.scalar(type_) is None:
+            return lir.Copy(self.add(address, offset), value, self.layout(type_).size)
+        return lir.Store(address, offset, value, self.bits(type_)[0])
+
+    def bits(self, type_: t.Type) -> tuple[lir.Width, bool]:
+        """How wide a scalar is in memory, and whether reading it extends its sign."""
+        erased = t.erase(type_)
+        assert isinstance(erased, t.PrimitiveType)
+        if erased.name == "USize":
+            return (64 if self.word == 8 else 32), False
+        bits = builtins.BITS[erased.name]
+        assert bits != 0
+        return bits, erased.name in builtins.SIGNED
+
+    def get_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
+        """Read a struct's or a record's field from the struct's address."""
+        fields = self.fields(type_)
+        offsets, _ = self.arrange(tuple(f.type for f in fields))
+        return self.load(fields[index].type, receiver, offsets[index])
+
+    def static(self, content: bytes, align: int) -> int:
+        """Put bytes in the module's data, and answer their address."""
+        address = round_up(self.data_end, align)
+        self.statics.append(lir.Data(address, content))
+        self.data_end = address + len(content)
+        return address
+
+    def words(self, *values: int) -> bytes:
+        return b"".join(v.to_bytes(self.word, "little", signed=v < 0) for v in values)
 
     def text(self, content: bytes) -> lir.Expr:
-        """A text literal: a span over a new array, copied from the module's data.
+        """A text literal: in the module's data, a boxed array of its bytes,
+        then a span over it. The array's count of -1 says it is never freed.
+        Equal literals are one."""
+        if content not in self.texts:
+            word = self.word
+            box = round_up(self.data_end, word)
+            padding = bytes(-len(content) % word)
+            array = self.words(-1, len(content)) + content + padding
+            span = self.words(box, 0, len(content))
+            self.static(array + span, word)
+            self.texts[content] = box + len(array)
+        return lir.Const(self.pointer, self.texts[content])
 
-        Equal literals share their data, though each evaluation copies it.
-        """
-        array = lir.NewData(self.storage(UINT8), self.constant(content), len(content))
-        return self.span(array, t.ArrayType(UINT8, len(content)))
+    def export_main(self, name: str, result: t.Type) -> None:
+        """Export the entry as `main`. One that answers a memory value is
+        wrapped, so the host need not say where to put it."""
+        main = self.functions[name]
+        if not self.in_memory(result):
+            self.functions[name] = replace(main, export="main")
+            return
+        call = lir.Call(name, (), self.pointer, lir.Frame(0, self.pointer))
+        frame = round_up(self.layout(result).size, FRAME_ALIGN)
+        self.functions["@main"] = lir.Function(
+            "@main",
+            (),
+            lir.Empty(),
+            lir.Seq(call, lir.Nothing()),
+            export="main",
+            frame=frame,
+        )
 
-    def constant(self, content: bytes) -> str:
-        """The name of the module's data that holds these bytes."""
-        if content not in self.data:
-            self.data[content] = lir.Data(f"text {len(self.data)}", content)
-        return self.data[content].name
+    def in_memory(self, type_: t.Type) -> bool:
+        """Whether a value of the type is bytes in memory, handled by address."""
+        return not self.zero_size(type_) and self.scalar(type_) is None
 
-    def join(
-        self, literals: tuple[bytes, ...], values: tuple[lir.Expr, ...], site: str
+    def read(self, address: lir.Expr, index: int) -> lir.Expr:
+        """One of the words at an address, such as a span's count."""
+        bits: lir.Width = 64 if self.word == 8 else 32
+        return lir.Load(self.pointer, address, index * self.word, bits)
+
+    def write(self, address: lir.Expr, index: int, value: lir.Expr | int) -> lir.Expr:
+        """Set one of the words at an address."""
+        bits: lir.Width = 64 if self.word == 8 else 32
+        if isinstance(value, int):
+            value = lir.Const(self.pointer, value)
+        return lir.Store(address, index * self.word, value, bits)
+
+    def bytes_of(self, span: lir.Expr) -> lir.Expr:
+        """Where a span of bytes starts: past its box's two words, at its offset."""
+        p = self.pointer.valtype
+        return lir.Builtin(
+            f"({p}.add ({p}.add {{0}} ({p}.const {2 * self.word})) {{1}})",
+            (self.read(span, 0), self.read(span, 1)),
+            self.pointer,
+        )
+
+    def span_of(
+        self, slots: Slots, box: lir.Expr, offset: lir.Expr | int, count: lir.Expr | int
+    ) -> tuple[tuple[lir.Expr, ...], lir.Expr]:
+        """A new span: what writes it, and its address."""
+        slot = slots.take(self.layout(builtins.BYTES))
+        return (
+            self.write(slot, 0, box),
+            self.write(slot, 1, offset),
+            self.write(slot, 2, count),
+        ), slot
+
+    def span(
+        self, slots: Slots, array: lir.Expr, type_: t.ArrayType, site: str
     ) -> lir.Expr:
-        """One text: `literals[0]`, `values[0]`, `literals[1]`, and so on.
-
-        Everything is copied once, into one new array: each literal from the
-        module's data, where they are stored end to end, and each value from
-        its own bytes. With nothing to join, the one text there is answers.
-        """
-        if not values:
-            return self.text(literals[0])
-        if len(values) == 1 and not any(literals):
-            return values[0]
-        span = self.layout_of(builtins.BYTES)
-        storage = self.storage(UINT8)
-        array, data = wat_name(storage), wat_name(self.constant(b"".join(literals)))
-        joined = lir.Local(site, lir.Ref(storage))
-        total = lir.Local(site + ".length", I32)
-        held = tuple(
-            lir.Local(f"{site}.{i}", lir.Ref(span)) for i in range(len(values))
+        """A span over all of an array, which goes into a new box for it: a
+        count of 1, the length, then the elements."""
+        size = 0 if self.zero_size(type_) else self.layout(type_).size
+        box = lir.Local(site + ".box", self.pointer)
+        made = lir.Call(
+            "@alloc", (lir.Const(self.pointer, 2 * self.word + size),), self.pointer
         )
-        # Where each value goes: after the literal before it.
-        at = tuple(lir.Local(f"{site}.at{i}", I32) for i in range(len(values)))
-
-        def count(of: lir.Local) -> lir.Expr:
-            return lir.Get(span, 2, of, I32)
-
-        def after(index: int) -> lir.Expr:
-            """Where the literal after a value goes, plus that literal's length."""
-            return lir.Builtin(
-                f"(i32.add (i32.add {{0}} {{1}}) (i32.const {len(literals[index + 1])}))",
-                (at[index], count(held[index])),
-                I32,
-            )
-
-        def literal(index: int, to: lir.Expr) -> tuple[lir.Expr, ...]:
-            start = sum(map(len, literals[:index]))
-            length = len(literals[index])
-            copy = lir.Builtin(
-                f"(array.init_data {array} {data} {{0}} {{1}}"
-                f" (i32.const {start}) (i32.const {length}))",
-                (joined, to),
-                lir.Empty(),
-            )
-            return (copy,) if length else ()
-
-        copies = literal(0, lir.Const(I32, 0))
-        for index, value in enumerate(held):
-            root = lir.Get(span, 0, value, lir.Ref(storage))
-            offset = lir.Get(span, 1, value, I32)
-            copy = lir.Builtin(
-                f"(array.copy {array} {array} {{0}} {{1}} {{2}} {{3}} {{4}})",
-                (joined, at[index], root, offset, count(value)),
-                lir.Empty(),
-            )
-            end = lir.Builtin("(i32.add {0} {1})", (at[index], count(value)), I32)
-            copies += (copy, *literal(index + 1, end))
-        made = lir.Builtin(f"(array.new_default {array} {{0}})", (total,), joined.type)
-        body: lir.Expr = lir.New(
-            span, (joined, lir.Const(I32, 0), total), lir.Ref(span)
-        )
-        body = lir.Let(joined.name, made, run_then(copies, body))
-        body = lir.Let(total.name, after(len(values) - 1), body)
-        for index in reversed(range(len(values))):
-            start = lir.Const(I32, len(literals[0])) if index == 0 else after(index - 1)
-            body = lir.Let(at[index].name, start, body)
-        for local, value in reversed(tuple(zip(held, values, strict=True))):
-            body = lir.Let(local.name, value, body)
-        return body
-
-    def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
-        """A span over all of an array: from 0, for its length."""
-        layout = self.layout_of(t.SpanType(type_.element))
-        if isinstance(array.type, lir.Empty):
-            array = lir.Seq(array, lir.NewArray(self.storage(type_.element), ()))
-        operands = (array, lir.Const(I32, 0), lir.Const(I32, type_.length))
-        return lir.New(layout, operands, lir.Ref(layout))
+        fill = lir.Copy(self.add(box, 2 * self.word), array, size) if size else array
+        writes, slot = self.span_of(slots, box, 0, type_.length)
+        header = (self.write(box, 0, 1), self.write(box, 1, type_.length))
+        return lir.Let(box.name, made, run_then((*header, fill, *writes), slot))
 
     def subspan(
-        self,
-        type_: t.SpanType,
-        span: lir.Expr,
-        arguments: tuple[lir.Expr, ...],
-        site: str,
+        self, slots: Slots, span: lir.Expr, arguments: tuple[lir.Expr, ...], site: str
     ) -> lir.Expr:
         """`s.subspan(start, count)`: count values from start, within s's count."""
-        layout = self.layout_of(type_)
-        held = lir.Local(site, lir.Ref(layout))
-        start = lir.Local(site + ".start", I32)
-        count = lir.Local(site + ".count", I32)
-        length = lir.Get(layout, 2, held, I32)
+        p = self.pointer.valtype
+        held = lir.Local(site, self.pointer)
+        start = lir.Local(site + ".start", self.pointer)
+        count = lir.Local(site + ".count", self.pointer)
         outside = lir.Builtin(
-            "(i32.or (i32.gt_u {0} {1}) (i32.gt_u {2} (i32.sub {1} {0})))",
-            (start, length, count),
+            f"({p}.or ({p}.gt_u {{0}} {{1}}) ({p}.gt_u {{2}} ({p}.sub {{1}} {{0}})))",
+            (start, self.read(held, 2), count),
             I32,
         )
-        root = lir.Get(layout, 0, held, lir.Ref(self.storage(type_.element)))
         offset = lir.Builtin(
-            "(i32.add {0} {1})", (lir.Get(layout, 1, held, I32), start), I32
+            f"({p}.add {{0}} {{1}})", (self.read(held, 1), start), self.pointer
         )
-        made = lir.New(layout, (root, offset, count), lir.Ref(layout))
-        checked = lir.If(outside, lir.Unreachable(lir.Ref(layout)), made)
+        writes, slot = self.span_of(slots, self.read(held, 0), offset, count)
+        checked = lir.If(outside, lir.Unreachable(self.pointer), run_then(writes, slot))
         first, second = arguments
         return lir.Let(
             held.name,
@@ -1510,62 +1554,91 @@ class Program:
             lir.Let(start.name, first, lir.Let(count.name, second, checked)),
         )
 
-    def concat(self, left: lir.Expr, right: lir.Expr, site: str) -> lir.Expr:
-        """`a.concat(b)`: a's bytes then b's, copied into a new array.
+    def concat(
+        self, slots: Slots, left: lir.Expr, right: lir.Expr, site: str
+    ) -> lir.Expr:
+        """`a.concat(b)`: a's bytes then b's, copied into a new boxed array.
 
         When either is empty, the other is the answer and nothing is copied.
         """
-        span = self.layout_of(builtins.BYTES)
-        storage = self.storage(UINT8)
-        array = lir.Ref(storage)
-        a = lir.Local(site, lir.Ref(span))
-        b = lir.Local(site + ".right", lir.Ref(span))
-        joined = lir.Local(site + ".joined", array)
+        return self.join(slots, (b"", b"", b""), (left, right), site)
 
-        def count(of: lir.Local) -> lir.Expr:
-            return lir.Get(span, 2, of, I32)
+    def join(
+        self,
+        slots: Slots,
+        literals: tuple[bytes, ...],
+        values: tuple[lir.Expr, ...],
+        site: str,
+    ) -> lir.Expr:
+        """One text: `literals[0]`, `values[0]`, `literals[1]`, and so on.
 
-        def copy(of: lir.Local, at: lir.Expr) -> lir.Expr:
-            root, offset = lir.Get(span, 0, of, array), lir.Get(span, 1, of, I32)
+        Everything is copied once, into one new boxed array: each literal from
+        the module's data, where they are stored end to end, and each value
+        from its own bytes. With nothing to join, the one text there is
+        answers.
+        """
+        if not values:
+            return self.text(literals[0])
+        if len(values) == 1 and not any(literals):
+            return values[0]
+        p = self.pointer.valtype
+        data = self.static(b"".join(literals), 1) if any(literals) else 0
+        box = lir.Local(site, self.pointer)
+        total = lir.Local(site + ".length", self.pointer)
+        held = tuple(lir.Local(f"{site}.{i}", self.pointer) for i in range(len(values)))
+        # Where each value goes: after the literal before it.
+        at = tuple(lir.Local(f"{site}.at{i}", self.pointer) for i in range(len(values)))
+        bytes_ = self.add(box, 2 * self.word)
+
+        def after(index: int) -> lir.Expr:
+            """Where the literal after a value goes, plus that literal's length."""
             return lir.Builtin(
-                f"(array.copy {wat_name(storage)} {wat_name(storage)} {{0}} {{1}}"
-                " {2} {3} {4})",
-                (joined, at, root, offset, count(of)),
+                f"({p}.add ({p}.add {{0}} {{1}}) ({p}.const {len(literals[index + 1])}))",
+                (at[index], self.read(held[index], 2)),
+                self.pointer,
+            )
+
+        def literal(index: int, to: lir.Expr) -> tuple[lir.Expr, ...]:
+            start = data + sum(map(len, literals[:index]))
+            length = len(literals[index])
+            copy = lir.Builtin(
+                f"(memory.copy ({p}.add {{0}} {{1}}) ({p}.const {start})"
+                f" ({p}.const {length}))",
+                (bytes_, to),
                 lir.Empty(),
             )
+            return (copy,) if length else ()
 
-        length = lir.Builtin("(i32.add {0} {1})", (count(a), count(b)), I32)
-        new = lir.Builtin(
-            f"(array.new_default {wat_name(storage)} {{0}})", (length,), array
-        )
-        copied = lir.Let(
-            joined.name,
-            new,
-            lir.Seq(
-                copy(a, lir.Const(I32, 0)),
-                lir.Seq(
-                    copy(b, count(a)),
-                    lir.New(span, (joined, lir.Const(I32, 0), length), a.type),
-                ),
-            ),
-        )
-        empty = lir.Builtin("(i32.eqz {0})", (count(a),), I32)
-        either = lir.If(
-            empty,
-            b,
-            lir.If(lir.Builtin("(i32.eqz {0})", (count(b),), I32), a, copied),
-        )
-        return lir.Let(a.name, left, lir.Let(b.name, right, either))
-
-    def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
-        """The enum is a struct holding a tag; each case extends it with its fields."""
-        self.layouts[name] = lir.Struct(name, (I32,), open=True)
-        for case, payload in self.cases(type_):
-            fields = (I32, *self.stored(tuple(f.type for f in payload)))
-            self.layouts[f"{name}.{case}"] = lir.Struct(
-                f"{name}.{case}", fields, parent=name
+        copies = literal(0, lir.Const(self.pointer, 0))
+        for index, value in enumerate(held):
+            copy = lir.Builtin(
+                f"(memory.copy ({p}.add {{0}} {{1}}) {{2}} {{3}})",
+                (bytes_, at[index], self.bytes_of(value), self.read(value, 2)),
+                lir.Empty(),
             )
-        return name
+            end = lir.Builtin(
+                f"({p}.add {{0}} {{1}})", (at[index], self.read(value, 2)), self.pointer
+            )
+            copies += (copy, *literal(index + 1, end))
+        made = lir.Call("@alloc_bytes", (total,), self.pointer)
+        writes, slot = self.span_of(slots, box, 0, total)
+        body: lir.Expr = lir.Let(box.name, made, run_then((*copies, *writes), slot))
+        body = lir.Let(total.name, after(len(values) - 1), body)
+        for index in reversed(range(len(values))):
+            start = (
+                lir.Const(self.pointer, len(literals[0]))
+                if index == 0
+                else after(index - 1)
+            )
+            body = lir.Let(at[index].name, start, body)
+        for local, value in reversed(tuple(zip(held, values, strict=True))):
+            body = lir.Let(local.name, value, body)
+        return body
+
+    def index_in_table(self, function: str) -> lir.Expr:
+        """A function's index in the table, entering it if it is new."""
+        index = self.table.setdefault(function, len(self.table))
+        return lir.FunctionIndex(function, index)
 
     def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Field, ...]], ...]:
         """Each case's name and fields, at the enum's type arguments."""
@@ -1718,10 +1791,49 @@ class Program:
 
 @dataclass(frozen=True)
 class Typed:
-    """A lowered expression and the source type it has."""
+    """A lowered expression and the source type it has.
+
+    For a memory value the expression is its address: where the bytes are.
+    """
 
     ir: lir.Expr
     type: t.Type
+
+
+@dataclass(frozen=True)
+class Layout:
+    """A value's size and alignment in memory, in bytes."""
+
+    size: int
+    align: int
+
+    @property
+    def stride(self) -> int:
+        """How far apart two of these are in an array."""
+        return round_up(self.size, self.align)
+
+
+@dataclass
+class Slots:
+    """The stack memory one call keeps: its memory parameters first, where the
+    caller put them, then a slot for each memory value its body makes. A slot
+    is never reused, so an address in the frame stays good for the call."""
+
+    pointer: lir.Scalar
+    size: int = 0
+
+    def take(self, layout: Layout) -> lir.Frame:
+        offset = round_up(self.size, layout.align)
+        self.size = offset + layout.size
+        return lir.Frame(offset, self.pointer)
+
+    @property
+    def frame(self) -> int:
+        return round_up(self.size, FRAME_ALIGN)
+
+
+def round_up(value: int, to: int) -> int:
+    return (value + to - 1) // to * to
 
 
 @dataclass(frozen=True)
@@ -1766,6 +1878,7 @@ class Body:
     scope: Scope
     function: str
     module: t.Module
+    slots: Slots
 
     def check(self, node: ast.Expr, expected: t.Type) -> lir.Expr:
         return self.coerce(self.lower(node, expected), expected, node.loc)
@@ -2047,7 +2160,7 @@ class Body:
         literals = tuple(piece.encode("utf-8") for piece in node.pieces)
         values = tuple(self.display(argument) for argument in node.arguments)
         site = binding_site("fmt", node.loc)
-        return Typed(self.program.join(literals, values, site), TEXT)
+        return Typed(self.program.join(self.slots, literals, values, site), TEXT)
 
     def display(self, node: ast.Expr) -> lir.Expr:
         """A value as text: what its type's `Display.display` answers."""
@@ -2067,7 +2180,62 @@ class Body:
             )
         specialization = Specialization.at(method, ())
         self.program.request(specialization)
-        return lir.Call(specialization.name, (value.ir,), self.program.ir_type(TEXT))
+        site = binding_site("display", node.loc)
+        return self.invoke(specialization.name, False, (value,), TEXT, site)
+
+    def invoke(
+        self,
+        callee: str | lir.Expr,
+        extern: bool,
+        arguments: tuple[Typed, ...],
+        result: t.Type,
+        site: str,
+    ) -> lir.Expr:
+        """Call a function by name, or a closure's code by its table index.
+
+        A scalar is passed as it is. A memory value is copied to the frame the
+        callee is about to have; an extern is passed its address instead. A
+        memory result is written into a slot of this frame, whose address is
+        the call's value.
+
+        A nested call would overwrite memory arguments already copied out, so
+        when there are any, every argument is evaluated into a local first, in
+        order, and the copies come last.
+        """
+        program = self.program
+        into = (
+            self.slots.take(program.layout(result))
+            if program.in_memory(result)
+            else None
+        )
+        type_ = program.ir_type(result)
+
+        def call(passed: tuple[lir.Expr, ...], moved: int) -> lir.Expr:
+            if isinstance(callee, str):
+                return lir.Call(callee, passed, type_, into, moved)
+            return lir.CallIndirect(callee, passed, type_, into, moved)
+
+        if extern or not any(program.in_memory(a.type) for a in arguments):
+            return call(tuple(a.ir for a in arguments), 0)
+        bound: list[tuple[lir.Local, lir.Expr]] = []
+        passed: list[lir.Expr] = []
+        copies: list[lir.Expr] = []
+        moved = 0
+        for index, argument in enumerate(arguments):
+            local = lir.Local(f"{site}.{index}", program.ir_type(argument.type))
+            bound.append((local, argument.ir))
+            if program.in_memory(argument.type):
+                layout = program.layout(argument.type)
+                offset = round_up(moved, layout.align)
+                target = lir.Outgoing(offset, program.pointer)
+                copies.append(lir.Copy(target, local, layout.size))
+                moved = offset + layout.size
+            else:
+                passed.append(local)
+        body = run_then(tuple(copies), call(tuple(passed), moved))
+        for local, value in reversed(bound):
+            body = lir.Let(local.name, value, body)
+        return body
 
     #
     # Aggregates
@@ -2091,8 +2259,13 @@ class Body:
         type_ = t.ArrayType(element, count)
         if self.program.zero_size(type_):
             return Typed(run_then(elements, lir.Nothing()), type_)
-        storage = self.program.storage(element)
-        return Typed(lir.NewArray(storage, elements), type_)
+        stride = self.program.layout(element).stride
+        slot = self.slots.take(self.program.layout(type_))
+        stores = tuple(
+            self.program.store(element, slot, i * stride, e)
+            for i, e in enumerate(elements)
+        )
+        return Typed(run_then(stores, slot), type_)
 
     def record(self, node: ast.RecordExpr, expected: t.Type | None) -> Typed:
         unique(tuple((f.name, f.loc) for f in node.fields), "field")
@@ -2232,17 +2405,19 @@ class Body:
                 self.coerce(v, types[f.name], f.loc)
                 for f, v in zip(node.fields, synthesized, strict=True)
             )
-        enum = self.program.layout_of(type_)
-        layout = f"{enum}.{node.case}"
-        built = self.in_order(
-            node.fields,
-            values,
-            tuple(f.name for f in fields),
-            lambda ordered: lir.New(
-                layout, (lir.Const(I32, tag), *ordered), lir.Ref(enum)
+        # The tag, then each field where the case keeps it, in source order.
+        offsets, _ = self.program.arrange(tuple(f.type for f in fields))
+        payload = self.program.payload(type_)
+        places = {f.name: payload + offsets[i] for i, f in enumerate(fields)}
+        slot = self.slots.take(self.program.layout(type_))
+        stores = (
+            lir.Store(slot, 0, lir.Const(I32, tag), 32),
+            *(
+                self.program.store(types[f.name], slot, places[f.name], v)
+                for f, v in zip(node.fields, values, strict=True)
             ),
         )
-        return Typed(built, type_)
+        return Typed(run_then(stores, slot), type_)
 
     def deduce_arguments(
         self,
@@ -2299,48 +2474,62 @@ class Body:
             self.parameter_type(p, i, hint) for i, p in enumerate(node.params)
         )
         name = f"{self.function}.closure@{binding_site('', node.loc)[1:]}"
-        env = name + ".env"
+        program = self.program
         mentioned = free_names(node.body) - {p.name for p in node.params}
         captured = tuple(n for n in sorted(mentioned) if n in self.scope.values)
         captures = tuple(self.scope.values[n] for n in captured)
         types = tuple(c.type for c in captures)
-        # No parameter can have these names: `@` is not in an identifier.
-        held = lir.Local("@env", lir.Ref(env))
+        # The environment is a block: a count, a word for its glue, then a
+        # copy of each captured value.
+        offsets, kept = program.arrange(types)
+        header = 2 * program.word
+        env = lir.Local(ENV, program.pointer)
         scope = Scope(self.scope.types)
         for i, n in enumerate(captured):
-            read = self.program.get_slot(env, types, 1, i, held)
+            read = program.load(types[i], env, header + offsets[i])
             scope = scope.define_value(n, Typed(read, types[i]))
-        for p, type_ in zip(node.params, params, strict=True):
-            local = lir.Local(p.name, self.program.ir_type(type_))
-            scope = scope.define_value(p.name, Typed(local, type_))
-        inner = Body(self.program, scope, name, self.module)
+        slots = Slots(program.pointer)
+        taken, values = program.take_parameters(
+            tuple((p.name, ty) for p, ty in zip(node.params, params, strict=True)),
+            slots,
+            False,
+        )
+        for parameter, value in values:
+            scope = scope.define_value(parameter, value)
+        inner = Body(program, scope, name, self.module, slots)
         if hint is not None:
             result, body = hint.result, inner.check(node.body, hint.result)
         else:
             lowered = inner.lower(node.body)
             result, body = lowered.type, lowered.ir
+        returned = program.ir_type(result)
+        taken = (env, *taken)
+        if program.in_memory(result):
+            taken, returned = (*taken, lir.Local(OUT, program.pointer)), lir.Empty()
+            body = program.write_out(body, program.layout(result).size)
+        program.functions[name] = lir.Function(
+            name, taken, returned, body, frame=slots.frame
+        )
+        # The closure itself: its code's index in the table, then the block.
         type_ = t.FnType(params, result)
-        base = self.program.layout_of(type_)
-        code = base + ".code"
-        self.program.layouts[env] = lir.Struct(
-            env, (lir.Func(code), *self.program.stored(types)), parent=base
-        )
-        receiver = lir.Local("@closure", lir.Ref(base))
-        self.program.functions[name] = lir.Function(
-            name,
-            (
-                receiver,
-                *(
-                    lir.Local(p.name, self.program.ir_type(ty))
-                    for p, ty in zip(node.params, params, strict=True)
-                ),
+        slot = self.slots.take(program.layout(type_))
+        box = lir.Local(binding_site("env", node.loc), program.pointer)
+        code = lir.Store(slot, 0, program.index_in_table(name), 32)
+        if not captures:
+            made = (code, program.write(slot, 1, 0))
+            return Typed(run_then(made, slot), type_)
+        size = lir.Const(program.pointer, header + kept.size)
+        fill = (
+            program.write(box, 0, 1),
+            program.write(box, 1, 0),
+            *(
+                program.store(types[i], box, header + offsets[i], c.ir)
+                for i, c in enumerate(captures)
             ),
-            self.program.ir_type(result),
-            lir.Let(held.name, lir.Cast(env, receiver), body),
-            signature=code,
         )
-        operands = (lir.RefFunc(name, code), *(c.ir for c in captures))
-        return Typed(lir.New(env, operands, lir.Ref(base)), type_)
+        filled = run_then((*fill, code, program.write(slot, 1, box)), slot)
+        allocated = lir.Call("@alloc", (size,), program.pointer)
+        return Typed(lir.Let(box.name, allocated, filled), type_)
 
     def parameter_type(
         self, param: ast.LambdaParam, index: int, hint: t.FnType | None
@@ -2370,17 +2559,15 @@ class Body:
                 f"this closure takes {len(params)} arguments",
             )
         arguments = tuple(
-            self.check(a, ty) for a, ty in zip(node.arguments, params, strict=True)
+            Typed(self.check(a, ty), ty)
+            for a, ty in zip(node.arguments, params, strict=True)
         )
-        base = self.program.layout_of(callee.type)
-        code = base + ".code"
-        held = lir.Local(binding_site("closure", node.loc), lir.Ref(base))
-        call = lir.CallRef(
-            code,
-            lir.Get(base, 0, held, lir.Func(code)),
-            (held, *arguments),
-            self.program.ir_type(result),
-        )
+        site = binding_site("closure", node.loc)
+        held = lir.Local(site, self.program.pointer)
+        # The code takes the environment first; USize is a pointer's width.
+        env = Typed(self.program.read(held, 1), USIZE)
+        code = lir.Load(I32, held, 0, 32)
+        call = self.invoke(code, False, (env, *arguments), result, site)
         return Typed(lir.Let(held.name, callee.ir, call), result)
 
     def find_case(
@@ -2461,8 +2648,12 @@ class Body:
                     assert isinstance(eq, Method)
                     specialization = Specialization.at(eq, ())
                     self.program.request(specialization)
-                    operands = (subject.ir, literal.ir)
-                    return lir.Call(specialization.name, operands, I32), ()
+                    site = binding_site("eq", pattern.loc)
+                    operands = (subject, literal)
+                    equal = self.invoke(
+                        specialization.name, False, operands, BOOL, site
+                    )
+                    return equal, ()
                 # A literal is a number, a Bool or a text: each but text has `==`.
                 assert isinstance(subject.type, t.PrimitiveType)
                 found = builtins.binary("==", subject.type.name)
@@ -2488,16 +2679,15 @@ class Body:
             )
         tag, fields = self.find_case(type_, pattern.case, pattern.loc)
         unique(tuple((f.name, f.loc) for f in pattern.fields), "field")
-        enum = self.program.layout_of(type_)
-        layout = f"{enum}.{pattern.case}"
         is_case = lir.Builtin(
             f"(i32.eq {{0}} (i32.const {tag}))",
-            (lir.Get(enum, 0, subject.ir, I32),),
+            (lir.Load(I32, subject.ir, 0, 32),),
             I32,
         )
-        narrowed = lir.Cast(layout, subject.ir)
         names = {f.name: i for i, f in enumerate(fields)}
         types = tuple(f.type for f in fields)
+        offsets, _ = self.program.arrange(types)
+        payload = self.program.payload(type_)
         parts: list[
             tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
         ] = []
@@ -2509,7 +2699,7 @@ class Body:
                     f"{pattern.type}.{pattern.case} has no field {f.name!r}",
                 )
             index = names[f.name]
-            get = self.program.get_slot(layout, types, 1, index, narrowed)
+            get = self.program.load(types[index], subject.ir, payload + offsets[index])
             inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
             parts.append(self.test(inner, Typed(get, types[index])))
         return conjunction((is_case, *(c for c, _ in parts))), tuple(
@@ -2576,39 +2766,22 @@ class Body:
         fields: tuple[ast.RecordField, ...],
         values: tuple[lir.Expr, ...],
     ) -> lir.Expr:
-        """Construct in layout order, but evaluate the fields in source order.
+        """Write the fields into a new slot, each where the layout keeps it, in
+        the order the source gives them.
 
         A struct of size zero is not built: its fields are evaluated, in order.
         """
         if self.program.zero_size(type_):
             return run_then(values, lir.Nothing())
-        layout = self.program.layout_of(type_)
-        order = tuple(f.name for f in self.program.fields(type_))
-        return self.in_order(
-            fields,
-            values,
-            order,
-            lambda ordered: lir.New(layout, ordered, lir.Ref(layout)),
-        )
-
-    def in_order(
-        self,
-        fields: tuple[ast.RecordField, ...],
-        values: tuple[lir.Expr, ...],
-        order: tuple[str, ...],
-        make: Callable[[tuple[lir.Expr, ...]], lir.Expr],
-    ) -> lir.Expr:
-        """Evaluate fields in source order, then make a value of them in `order`."""
-        if tuple(f.name for f in fields) == order:
-            return make(values)
-        temporaries = {
-            f.name: lir.Local(binding_site(f.name, f.loc), v.type)
+        declared = self.program.fields(type_)
+        offsets, layout = self.program.arrange(tuple(f.type for f in declared))
+        places = {f.name: (f.type, offsets[i]) for i, f in enumerate(declared)}
+        slot = self.slots.take(layout)
+        stores = tuple(
+            self.program.store(places[f.name][0], slot, places[f.name][1], v)
             for f, v in zip(fields, values, strict=True)
-        }
-        built = make(tuple(temporaries[n] for n in order))
-        for f, value in reversed(tuple(zip(fields, values, strict=True))):
-            built = lir.Let(temporaries[f.name].name, value, built)
-        return built
+        )
+        return run_then(stores, slot)
 
     def dot(self, node: ast.DotExpr) -> Typed:
         receiver = self.lower(node.receiver)
@@ -2626,25 +2799,26 @@ class Body:
         )
 
     def index(self, node: ast.IndexExpr) -> Typed:
-        """An array's element, or a span's, checked against the span's count."""
+        """An array's element, or a span's, with the index checked against
+        the length or the count."""
         receiver = self.lower(node.receiver)
         index = self.check(node.index, USIZE)
         if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
                 node.loc, "not-an-array", f"{t.describe(receiver.type)} is not an array"
             )
+        program = self.program
         element = receiver.type.element
-        storage = self.program.storage(element)
-        stored = self.program.ir_type(element)
-        packed = t.erase(element) == UINT8
+        stored = program.ir_type(element)
+        p = program.pointer.valtype
         site = binding_site("span", node.loc)
-        if self.program.zero_size(receiver.type):
+        at = lir.Local(site + ".index", program.pointer)
+        if program.zero_size(receiver.type):
             # An array of no values, or of values of size zero, is not stored:
             # there is nothing to read, but the index is still checked.
             assert isinstance(receiver.type, t.ArrayType)
-            at = lir.Local(site + ".index", I32)
             outside = lir.Builtin(
-                f"(i32.ge_u {{0}} (i32.const {receiver.type.length}))", (at,), I32
+                f"({p}.ge_u {{0}} ({p}.const {receiver.type.length}))", (at,), I32
             )
             inside = (
                 lir.Nothing()
@@ -2655,30 +2829,32 @@ class Body:
             return Typed(
                 lir.Seq(receiver.ir, lir.Let(at.name, index, checked)), element
             )
+        held = lir.Local(site, program.pointer)
+        stride = 0 if program.zero_size(element) else program.layout(element).stride
         if isinstance(receiver.type, t.ArrayType):
-            return Typed(
-                lir.Index(storage, receiver.ir, index, stored, packed), element
+            outside = lir.Builtin(
+                f"({p}.ge_u {{0}} ({p}.const {receiver.type.length}))", (at,), I32
             )
-        span = self.program.layout_of(receiver.type)
-        held = lir.Local(site, lir.Ref(span))
-        at = lir.Local(site + ".index", I32)
-        position = lir.Builtin(
-            "(i32.add {0} {1})", (lir.Get(span, 1, held, I32), at), I32
-        )
-        outside = lir.Builtin(
-            "(i32.ge_u {0} {1})", (at, lir.Get(span, 2, held, I32)), I32
-        )
-        read = lir.Index(
-            storage, lir.Get(span, 0, held, lir.Ref(storage)), position, stored, packed
-        )
-        checked = lir.If(outside, lir.Unreachable(stored), read)
+            where = lir.Builtin(
+                f"({p}.add {{0}} ({p}.mul {{1}} ({p}.const {stride})))",
+                (held, at),
+                program.pointer,
+            )
+        else:
+            # A span's elements follow its box's two words, from its offset.
+            outside = lir.Builtin(
+                f"({p}.ge_u {{0}} {{1}})", (at, program.read(held, 2)), I32
+            )
+            where = lir.Builtin(
+                f"({p}.add ({p}.add {{0}} ({p}.const {2 * program.word}))"
+                f" ({p}.mul ({p}.add {{1}} {{2}}) ({p}.const {stride})))",
+                (program.read(held, 0), program.read(held, 1), at),
+                program.pointer,
+            )
+        checked = lir.If(outside, lir.Unreachable(stored), program.load(element, where))
         return Typed(
             lir.Let(held.name, receiver.ir, lir.Let(at.name, index, checked)), element
         )
-
-    #
-    # Calls
-    #
 
     def call_through(
         self,
@@ -2736,7 +2912,8 @@ class Body:
                 for a, p in zip(node.arguments, method.params, strict=True)
             )
             site = binding_site(node.method, node.loc)
-            return Typed(method.apply(receiver.ir, arguments, site), method.result)
+            made = method.apply(self.slots, receiver.ir, arguments, site)
+            return Typed(made, method.result)
         if method.node.has_self != (receiver is not None):
             message = (
                 "instance method requires a value receiver"
@@ -2745,23 +2922,21 @@ class Body:
             )
             raise TypeCheckError(node.loc, "receiver-mismatch", message)
         specialization, arguments, result = self.arguments(method, node, expected)
-        receivers = (receiver.ir,) if receiver else ()
+        receivers = (receiver,) if receiver else ()
         self.program.request(specialization)
-        return Typed(
-            lir.Call(
-                specialization.name,
-                receivers + arguments,
-                self.program.ir_type(result),
-            ),
-            result,
+        extern = method.node.link_name is not None
+        site = binding_site(node.method, node.loc)
+        made = self.invoke(
+            specialization.name, extern, receivers + arguments, result, site
         )
+        return Typed(made, result)
 
     def arguments(
         self,
         method: Method,
         node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
         expected: t.Type | None,
-    ) -> tuple[Specialization, tuple[lir.Expr, ...], t.Type]:
+    ) -> tuple[Specialization, tuple[Typed, ...], t.Type]:
         """Choose the type arguments, check the arguments, and give the result type.
 
         Both are checked against the method as the caller sees it, in the
@@ -2789,7 +2964,8 @@ class Body:
             )
             types, result = self.program.caller_signature(method, type_arguments)
             values = tuple(
-                self.check(a, ty) for a, ty in zip(node.arguments, types, strict=True)
+                Typed(self.check(a, ty), ty)
+                for a, ty in zip(node.arguments, types, strict=True)
             )
             return Specialization.at(method, type_arguments), values, result
         hint = ((view.return_type, expected),) if view.return_type and expected else ()
@@ -2811,7 +2987,7 @@ class Body:
         )
         types, result = self.program.caller_signature(method, type_arguments)
         values = tuple(
-            self.coerce(v, ty, a.loc)
+            Typed(self.coerce(v, ty, a.loc), ty)
             for a, v, ty in zip(node.arguments, synthesized, types, strict=True)
         )
         return Specialization.at(method, type_arguments), values, result
@@ -3105,6 +3281,17 @@ def bind_formals(
 
 
 SPECIALIZATION_LIMIT = 512
+
+# Nothing is stored in the first bytes of memory, so no address is 0.
+NULL_BYTES = 16
+# An enum's tag.
+TAG_BYTES = 4
+# A frame starts at a multiple of this, which every alignment divides.
+FRAME_ALIGN = 16
+# The parameter through which a function writes a memory result, and the one
+# through which a closure's code reads what it captured. No source name has `@`.
+OUT = "@out"
+ENV = "@env"
 
 BUILTIN_TYPE_NAMES = frozenset((*builtins.VALTYPES, "Text", "Fn", "Self"))
 
