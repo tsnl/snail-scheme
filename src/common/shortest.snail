@@ -1,0 +1,185 @@
+#! The shortest decimal that reads back as a binary float.
+#!
+#! This is Ryu, from Ulf Adams, "Ryu: fast float-to-string conversion" (2018).
+#! A float is `m × 2^e`, and every number nearer to it than to its neighbours
+#! reads back as it. Ryu scales the float and the two ends of that interval to
+#! decimal with one 128-bit multiplication each, by a power of five from
+#! `common.powers`, and then drops digits for as long as a decimal with fewer
+#! is still inside. One routine serves both widths: a Float32 is a float with
+#! a shorter mantissa and a wider interval.
+
+export { Shortest, Decimal }
+import {
+    common.powers { fives, inverse_fives }
+}
+
+## A number in decimal: `digits × 10^exponent`.
+struct Decimal { digits: UInt64, exponent: Int32 }
+
+struct Shortest
+
+impl Shortest =
+    ## The decimal of the fewest digits that reads back as a float, and of
+    ## those the nearest to it. The float is given as its mantissa and
+    ## exponent fields, with how many bits its mantissa has and what its
+    ## exponent is biased by: 52 and 1023 for a Float64, 23 and 127 for a
+    ## Float32. It is finite and not zero.
+    def of(mantissa: UInt64, exponent: Int32, width: Int32, bias: Int32) -> Decimal =
+        # The float is `m × 2^e`. Both are taken a quarter as large and four
+        # times as fine, so that the ends of the interval are whole numbers.
+        let m = if exponent == 0 then mantissa else mantissa | (1 << UInt64(width)) in
+        let e = (if exponent == 0 then 1 else exponent) - bias - width - 2 in
+        # The float below is half as far away when this one is a power of two.
+        let near: UInt64 = if mantissa != 0 or exponent <= 1 then 1 else 0 in
+        let scaled = if e >= 0 then Shortest.shrunk(m, e, near) else Shortest.grown(m, e, near) in
+        Shortest.trim(
+            scaled.value, scaled.above, scaled.below, scaled.power, 0,
+            scaled.below_exact, scaled.value_exact, m & 1 == 0,
+        )
+
+    ## A float `m × 2^e` with `e` of zero or more, in decimal: divided by
+    ## `10^q`, which leaves its digits but the last `q`. That is
+    ## `m × 2^(e - q) / 5^q`, one multiplication by an inverse power of five.
+    def shrunk(m: UInt64, e: Int32, near: UInt64) -> Scaled =
+        let q = Shortest.log10_pow2(e) - (if e > 3 then 1 else 0) in
+        let by = q - e + 124 + Shortest.pow5_bits(q) in
+        let five = inverse_fives[USize(q)] in
+        let value = 4 * m in
+        let even = m & 1 == 0 in
+        # Only a small power of five can divide a number of 55 bits, and of
+        # the float and the two ends at most one is a multiple of five.
+        let small = q <= 21 in
+        let fifth = value % 5 == 0 in
+        let lowered = small and !fifth and !even and Shortest.fives_divide(value + 2, q) in
+        Scaled
+        { value = Shortest.scale(value, five[0], five[1], by)
+        , above = Shortest.scale(value + 2, five[0], five[1], by) - (if lowered then 1 else 0)
+        , below = Shortest.scale(value - 1 - near, five[0], five[1], by)
+        , power = q
+        , below_exact = small and !fifth and even and Shortest.fives_divide(value - 1 - near, q)
+        , value_exact = small and fifth and Shortest.fives_divide(value, q) }
+
+    ## A float `m × 2^e` with `e` below zero, in decimal. It is
+    ## `m × 5^-e / 10^-e`, and what is kept is `m × 5^-e / 10^q`: its digits
+    ## but the last `q`. That is `m × 5^(-e - q) / 2^q`, one multiplication by
+    ## a power of five.
+    def grown(m: UInt64, e: Int32, near: UInt64) -> Scaled =
+        let q = Shortest.log10_pow5(0 - e) - (if 0 - e > 1 then 1 else 0) in
+        let i = 0 - e - q in
+        let by = q - Shortest.pow5_bits(i) + 125 in
+        let five = fives[USize(i)] in
+        let value = 4 * m in
+        let even = m & 1 == 0 in
+        # What was divided away is the low `q` bits.
+        let few = q <= 1 in
+        Scaled
+        { value = Shortest.scale(value, five[0], five[1], by)
+        , above = Shortest.scale(value + 2, five[0], five[1], by) - (if few and !even then 1 else 0)
+        , below = Shortest.scale(value - 1 - near, five[0], five[1], by)
+        , power = q + e
+        , below_exact = few and even and near == 1
+        , value_exact = few or (q < 63 and value & ((1 << UInt64(q)) - 1) == 0) }
+
+    ## Drop digits while every decimal from `below` to `above` shares the ones
+    ## kept, then round to the nearer. `last` is the digit dropped last.
+    def trim(
+        value: UInt64,
+        above: UInt64,
+        below: UInt64,
+        power: Int32,
+        last: UInt64,
+        below_exact: Bool,
+        value_exact: Bool,
+        even: Bool,
+    ) -> Decimal =
+        if above / 10 > below / 10 then
+            Shortest.trim(
+                value / 10, above / 10, below / 10, power + 1, value % 10,
+                below_exact and below % 10 == 0, value_exact and last == 0, even,
+            )
+        else if below_exact then
+            Shortest.strip(value, below, power, last, value_exact, even)
+        else
+            Shortest.round(value, below, power, last, false, value_exact, even)
+
+    ## The lower end is itself a decimal that reads back as the float, so the
+    ## zeros it ends in can go too.
+    def strip(
+        value: UInt64,
+        below: UInt64,
+        power: Int32,
+        last: UInt64,
+        value_exact: Bool,
+        even: Bool,
+    ) -> Decimal =
+        if below % 10 == 0 then
+            Shortest.strip(
+                value / 10, below / 10, power + 1, value % 10,
+                value_exact and last == 0, even,
+            )
+        else
+            Shortest.round(value, below, power, last, true, value_exact, even)
+
+    ## Round by the digit dropped last: up from 5, but to even when what was
+    ## dropped is exactly a half. The lower end itself is in the interval only
+    ## for an even mantissa.
+    def round(
+        value: UInt64,
+        below: UInt64,
+        power: Int32,
+        last: UInt64,
+        below_exact: Bool,
+        value_exact: Bool,
+        even: Bool,
+    ) -> Decimal =
+        let half = value_exact and last == 5 and value % 2 == 0 in
+        let outside = value == below and !(even and below_exact) in
+        let up = outside or (last >= 5 and !half) in
+        Decimal { digits = if up then value + 1 else value, exponent = power }
+
+    ## `m × five / 2^by`, rounded down, for a `five` of 128 bits given as its
+    ## halves and `by` from 65 to 127.
+    def scale(m: UInt64, low: UInt64, high: UInt64, by: Int32) -> UInt64 =
+        let carried = Shortest.high(m, low) in
+        let sum = carried + m * high in
+        let top = Shortest.high(m, high) + (if sum < carried then 1 else 0) in
+        let shift = UInt64(by - 64) in
+        (top << (64 - shift)) | (sum >> shift)
+
+    ## The high 64 bits of the 128-bit product of two numbers, from the four
+    ## products of their halves.
+    def high(a: UInt64, b: UInt64) -> UInt64 =
+        let a0 = a & 4294967295 in
+        let a1 = a >> 32 in
+        let b0 = b & 4294967295 in
+        let b1 = b >> 32 in
+        let cross = a0 * b1 in
+        let middle = a1 * b0 + (a0 * b0 >> 32) + (cross & 4294967295) in
+        a1 * b1 + (middle >> 32) + (cross >> 32)
+
+    ## Whether `5^count` divides a number.
+    def fives_divide(value: UInt64, count: Int32) -> Bool =
+        if count == 0 then true
+        else if value % 5 != 0 then false
+        else Shortest.fives_divide(value / 5, count - 1)
+
+    ## How many bits `5^e` takes, for `e` up to 3528; 1 for `e` of 0.
+    def pow5_bits(e: Int32) -> Int32 = (e * 1217359 >> 19) + 1
+
+    ## How many digits `2^e` has, less one, for `e` up to 1650.
+    def log10_pow2(e: Int32) -> Int32 = e * 78913 >> 18
+
+    ## How many digits `5^e` has, less one, for `e` up to 2620.
+    def log10_pow5(e: Int32) -> Int32 = e * 732923 >> 20
+
+## A float and the ends of its interval, scaled to decimal: each is the
+## number divided by `10^power` and rounded down. `below_exact` and
+## `value_exact` say that nothing was rounded away from the lower end or from
+## the float, so far.
+struct Scaled
+{ value: UInt64
+, above: UInt64
+, below: UInt64
+, power: Int32
+, below_exact: Bool
+, value_exact: Bool }

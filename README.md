@@ -260,9 +260,13 @@ the library's source, and carries only the methods it reaches.
   builtin types, such as `Text.try_from_utf8`. Only the prelude can give a builtin type
   a method, and such a method is in scope everywhere.
 - `common.utf8` has `Utf8.valid(bytes)`: whether bytes are well-formed UTF-8.
-- `common.digits` has `Digits.signed` and `Digits.unsigned`: an integer's decimal
-  digits, which is how an integer implements `Display`. A float's digits still
-  come from the runtime, through `Digits.float32` and `Digits.float64`.
+- `common.digits` has `Digits.signed` and `Digits.unsigned`, an integer's
+  decimal digits, and `Digits.float32` and `Digits.float64`, a float's: the
+  fewest digits that read back as the same value at its own width, spelled as
+  JavaScript spells a number. This is how numbers implement `Display`.
+- `common.shortest` finds those digits: `Shortest.of` is Ryu, for both widths.
+  `common.powers` holds the powers of five it multiplies by, as consts, which a
+  program carries only if it prints a float.
 
 ## Compiler passes
 
@@ -289,8 +293,7 @@ Binaryen and Node on `PATH`; otherwise those integration tests are skipped.
 ## Runtime
 
 `src/snail/snail_runtime_common.mjs` instantiates a program and supplies its
-imports, reading and writing text straight in the program's memory. It supplies
-two things: writing text out, and a float's decimal digits.
+one import, writing text out, which it reads straight from the program's memory.
 `snail_runtime_nodejs.mjs` and `snail_runtime_browser.mjs` load the
 module and write output for their platform. A bundle copies the common module and
 its target's, and starts the program from `main.mjs` (NodeJS) or an inline script

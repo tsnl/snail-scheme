@@ -1,13 +1,16 @@
 import itertools
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from contextlib import nullcontext
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock, patch
 
 from snail import ast, dist, lir, lower, modules, parser, source, vocab, wasm
@@ -1277,7 +1280,7 @@ class BackendTests(unittest.TestCase):
             with self.subTest(arch=arch):
                 self.assertEqual(run(program, arch), expected)
         # The digits are worked out by the library, in Snail: the module asks
-        # its host for no number's text, a float's too when it prints none.
+        # its host for no number's text.
         wat = wasm.emit(compile_text(program))
         self.assertIn('"snail_runtime__print_utf8"', wat)
         self.assertNotIn("snail_runtime__format", wat)
@@ -1295,6 +1298,210 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(execute(compile_text(direct)), "5")
         shadowed = "struct Digits struct Utf8"
         self.assertEqual(run(main_program("show(-12)", shadowed)), "-12\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_floats_are_formatted_in_snail(self) -> None:
+        program = textwrap.dedent("""\
+            struct Main
+
+            impl Main =
+                def main() =
+                    Main.random64(0, 88172645463325252);
+                    Main.random32(0, 1234567890123456789);
+                    Main.thousandths(0);
+                    Main.powers64(0);
+                    Main.powers32(0);
+                    Main.tiny(1);
+                    Main.wide(1)
+
+                def next(state: UInt64) -> UInt64 =
+                    state * 6364136223846793005 + 1442695040888963407
+
+                def random64(i: Int32, state: UInt64) =
+                    if i == 1500 then () else
+                    Print.print(fmt("{}\\n", state.cast::<Float64>()));
+                    Main.random64(i + 1, Main.next(state))
+
+                def random32(i: Int32, state: UInt64) =
+                    if i == 1500 then () else
+                    Print.print(fmt("{}\\n", UInt32(state >> 32).cast::<Float32>()));
+                    Main.random32(i + 1, Main.next(state))
+
+                def thousandths(i: Int32) =
+                    if i == 1500 then () else
+                    let wide = Float64(i) / 1000.0 in
+                    let narrow = Float32(i) / 1000.0 in
+                    Print.print(fmt("{} {} {}\\n", wide, narrow, Float64(i) / -7.0));
+                    Main.thousandths(i + 1)
+
+                def powers64(e: UInt64) =
+                    if e >= 2047 then () else
+                    let bits = e << 52 in
+                    let above = (bits + 1).cast::<Float64>() in
+                    let last = (bits + 4503599627370495).cast::<Float64>() in
+                    Print.print(fmt("{} {} {}\\n", bits.cast::<Float64>(), above, last));
+                    Main.powers64(e + 9)
+
+                def powers32(e: UInt32) =
+                    if e == 255 then () else
+                    let bits = e << 23 in
+                    let above = (bits + 1).cast::<Float32>() in
+                    let last = (bits + 8388607).cast::<Float32>() in
+                    Print.print(fmt("{} {} {}\\n", bits.cast::<Float32>(), above, last));
+                    Main.powers32(e + 1)
+
+                def tiny(bits: UInt64) =
+                    if bits == 200 then () else
+                    let narrow = UInt32(bits).cast::<Float32>() in
+                    Print.print(fmt("{} {}\\n", bits.cast::<Float64>(), narrow));
+                    Main.tiny(bits + 1)
+
+                def wide(i: Int32) =
+                    if i == 1200 then () else
+                    let large = Float32(i) * 1e18 in
+                    let small = Float32(i) * 1e-9 in
+                    Print.print(
+                        fmt("{} {} {} {}\\n", Float64(i) * 1e18, Float64(i) * 1e-9, large, small)
+                    );
+                    Main.wide(i + 1)
+
+            struct Print
+
+            impl Print =
+                extern def print(text: Text) from "snail_runtime__print_utf8"
+            """)
+
+        def narrow(value: float) -> float:
+            return struct.unpack("<f", struct.pack("<f", value))[0]
+
+        def of_bits(bits: int, kind: str) -> float:
+            stored = bits.to_bytes(8 if kind == "<d" else 4, "little")
+            return cast(float, struct.unpack(kind, stored)[0])
+
+        expected: list[str] = []
+        state = 88172645463325252
+        for _ in range(1500):
+            expected.append(spell_float(of_bits(state, "<d"), 53))
+            state = (state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+        state = 1234567890123456789
+        for _ in range(1500):
+            expected.append(spell_float(of_bits(state >> 32, "<f"), 24))
+            state = (state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+        for i in range(1500):
+            expected.append(spell_float(i / 1000.0, 53))
+            expected.append(spell_float(narrow(narrow(i) / narrow(1000.0)), 24))
+            expected.append(spell_float(i / -7.0, 53))
+        for e in range(0, 2047, 9):
+            for bits in ((e << 52), (e << 52) + 1, (e << 52) + 4503599627370495):
+                expected.append(spell_float(of_bits(bits, "<d"), 53))
+        for e in range(255):
+            for bits in ((e << 23), (e << 23) + 1, (e << 23) + 8388607):
+                expected.append(spell_float(of_bits(bits, "<f"), 24))
+        for bits in range(1, 200):
+            expected.append(spell_float(of_bits(bits, "<d"), 53))
+            expected.append(spell_float(of_bits(bits, "<f"), 24))
+        for i in range(1, 1200):
+            expected.append(spell_float(i * 1e18, 53))
+            expected.append(spell_float(i * 1e-9, 53))
+            expected.append(spell_float(narrow(narrow(i) * narrow(1e18)), 24))
+            expected.append(spell_float(narrow(narrow(i) * narrow(1e-9)), 24))
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch).split(), expected)
+        # How JavaScript spells them, which the reference above agrees with.
+        cases = {
+            "1e21": "1e+21",
+            "999999999999999900000.0": "999999999999999900000",
+            "123456789012345680000.0": "123456789012345680000",
+            "1e-7": "1e-7",
+            "0.000001": "0.000001",
+            "2.5e-5": "0.000025",
+            "123456.789": "123456.789",
+            "100.0": "100",
+            "0.1 + 0.2": "0.30000000000000004",
+            "5e-324": "5e-324",
+            "1.7976931348623157e308": "1.7976931348623157e+308",
+            "-1.5e300": "-1.5e+300",
+            "0.0": "0",
+            "-0.0": "0",
+            "0.0 / 0.0": "NaN",
+            "1.0 / 0.0": "Infinity",
+            "-1.0 / 0.0": "-Infinity",
+            # A Float32 at its own width; a tie goes to the even digit.
+            "let f: Float32 = 0.1 in f": "0.1",
+            "let f: Float32 = 16777217.0 in f": "16777216",
+            "let f: Float32 = 3.4028235e38 in f": "3.4028235e+38",
+            "let f: Float32 = 1e-45 in f": "1e-45",
+            "let f: Float32 = 0.000244140625 in f": "0.00024414062",
+            "let f: Float32 = 0.0 in f / f": "NaN",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        answers = "".join(f"{answer}\n" for answer in cases.values())
+        self.assertEqual(run(main_program(body)), answers)
+        self.assertEqual(spell_float(0.1 + 0.2, 53), "0.30000000000000004")
+        self.assertEqual(spell_float(narrow(0.000244140625), 24), "0.00024414062")
+        self.assertEqual(spell_float(1e21, 53), "1e+21")
+        # No number's text comes from the host, and a program that prints no
+        # float does not carry the powers of five.
+        wat = wasm.emit(compile_text(main_program(body)))
+        self.assertNotIn("snail_runtime__format", wat)
+        self.assertIn(
+            "\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\10", wat
+        )
+        without = wasm.emit(compile_text(main_program("show(1)")))
+        self.assertLess(len(without), len(wat) // 4)
+        # The powers are what their module says they are.
+        powers = next(s for s in modules.library() if s.name == "common.powers")
+        tables = {c.name: c.value for c in powers.file.constants}
+
+        def entries(name: str) -> list[int]:
+            table = tables[name]
+            assert isinstance(table, ast.ArrayExpr)
+            found: list[int] = []
+            for pair in table.elements:
+                assert isinstance(pair, ast.ArrayExpr)
+                low, high = pair.elements
+                assert isinstance(low, ast.IntExpr) and isinstance(high, ast.IntExpr)
+                found.append(low.value + (high.value << 64))
+            return found
+
+        def five(i: int) -> int:
+            return cast(int, 5**i)
+
+        def top(i: int) -> int:
+            shift = five(i).bit_length() - 125
+            return five(i) >> shift if shift >= 0 else five(i) << -shift
+
+        def inverse(i: int) -> int:
+            return (1 << (five(i).bit_length() + 124)) // five(i) + 1
+
+        self.assertEqual(entries("fives"), [top(i) for i in range(326)])
+        self.assertEqual(entries("inverse_fives"), [inverse(i) for i in range(342)])
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_host_answers_text(self) -> None:
+        # An extern that answers a text is handed where to write its span. It
+        # asks the program for a boxed array of bytes and fills it; the program
+        # frees the array like any other.
+        program = textwrap.dedent("""\
+            struct Host
+            impl Host =
+                extern def name(times: Int32) -> Text from "host_name"
+            struct Main
+            impl Main =
+                def main() -> Int32 =
+                    let name = Host.name(2) in
+                    Int32(fmt("{}!{}", name, name).utf8().len())
+            """)
+        host = (
+            "host_name(times, out) {"
+            ' const bytes = new TextEncoder().encode("né".repeat(times));'
+            " const box = instance.exports.snail_alloc_bytes(bytes.length);"
+            " new Uint8Array(instance.exports.memory.buffer, box + 8, bytes.length).set(bytes);"
+            " new Uint32Array(instance.exports.memory.buffer, out, 3).set([box, 0, bytes.length]);"
+            " }"
+        )
+        self.assertEqual(execute(compile_text(program), host), "13")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_text_from_utf8(self) -> None:
@@ -1870,7 +2077,9 @@ class BackendTests(unittest.TestCase):
 #
 
 
-def execute(module: lir.Module) -> str:
+def execute(module: lir.Module, host: str = "") -> str:
+    """Run a module's `main` and answer what it answers. `host` is more
+    imports, as the methods of a JavaScript object; they may read `instance`."""
     assert WASM_AS is not None and NODE is not None
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
@@ -1888,7 +2097,7 @@ def execute(module: lir.Module) -> str:
             capture_output=True,
             text=True,
         )
-        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}}}}}); console.log(instance.exports.main()); console.log(instance.exports.snail_live_blocks());'
+        script = f'const fs = await import("node:fs/promises"); const {{instance}} = await WebAssembly.instantiate(await fs.readFile({str(binary)!r}), {{snail_runtime: {{snail_runtime__print_utf8() {{}}, {host}}}}}); console.log(instance.exports.main()); console.log(instance.exports.snail_live_blocks());'
         result = subprocess.run(
             (NODE, "--input-type=module", "-e", script),
             check=True,
@@ -1898,6 +2107,54 @@ def execute(module: lir.Module) -> str:
         answer, live = result.stdout.strip().rsplit("\n", 1)
         assert live == "0", f"{live} blocks were never freed"
         return answer
+
+
+def spell_float(value: float, bits: int) -> str:
+    """A float as JavaScript spells a number, worked out from the definition
+    with exact fractions: of the decimals that round to the float, at `bits`
+    of mantissa, one with the fewest digits; of those the nearest; of two as
+    near, the even one."""
+    if value != value:
+        return "NaN"
+    if value in (float("inf"), float("-inf")):
+        return "Infinity" if value > 0 else "-Infinity"
+    if value == 0:
+        return "0"
+    exact = abs(Fraction(value))
+    least = -1074 if bits == 53 else -149
+
+    def nearest(number: Fraction) -> Fraction:
+        """The float nearest a number, a tie going to the even mantissa."""
+        log2 = number.numerator.bit_length() - number.denominator.bit_length()
+        log2 -= Fraction(2) ** log2 > number
+        unit = Fraction(2) ** max(log2 - bits + 1, least)
+        whole, rest = divmod(number, unit)
+        return (whole + (rest * 2 > unit or (rest * 2 == unit and whole % 2))) * unit
+
+    log10 = len(str(exact.numerator)) - len(str(exact.denominator))
+    log10 -= Fraction(10) ** log10 > exact
+    for count in range(1, 18):
+        unit = Fraction(10) ** (log10 - count + 1)
+        below = exact // unit
+        fitting = [d for d in (below, below + 1) if nearest(d * unit) == exact]
+        if fitting:
+            best = min(fitting, key=lambda d: (abs(d * unit - exact), d % 2))
+            break
+    else:
+        raise AssertionError(f"{value} has no decimal of 17 digits")
+    text = str(best).rstrip("0")
+    point = log10 + 1 + (len(str(best)) - count)
+    count = len(text)
+    if count <= point <= 21:
+        body = text + "0" * (point - count)
+    elif 0 < point <= 21:
+        body = f"{text[:point]}.{text[point:]}"
+    elif -6 < point <= 0:
+        body = "0." + "0" * -point + text
+    else:
+        rest = f".{text[1:]}" if count > 1 else ""
+        body = f"{text[0]}{rest}e{'-' if point < 1 else '+'}{abs(point - 1)}"
+    return ("-" if value < 0 else "") + body
 
 
 def run(text: str, arch: vocab.Arch = "wasm32") -> str:
