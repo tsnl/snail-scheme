@@ -626,9 +626,11 @@ class BackendTests(unittest.TestCase):
                 ## The type's own method wins over the trait's.
                 def twice(self) -> Int32 = 7
             ## A blanket impl: every Shape describes itself.
-            for<T: Shape> impl T: Describe =
+            for<T: Shape>
+            impl T: Describe =
                 def size(self) -> Int32 = self.area() + 1
-            for<T: Shape> impl Box<T> =
+            for<T: Shape>
+            impl Box<T> =
                 def area(self) -> Int32 = value.area()
             trait Sized: Shape =
             impl Square: Sized =
@@ -668,7 +670,8 @@ class BackendTests(unittest.TestCase):
             struct Point =
                 x: Int32
                 y: Int32
-            for<T: Any> impl List<T> =
+            for<T: Any>
+            impl List<T> =
                 def length(self) -> Int32 =
                     match self with
                     | List.Empty -> 0

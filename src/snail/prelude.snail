@@ -83,11 +83,13 @@ impl Text: PartialEq =
 impl Text: Eq =
 
 ## Spans are equal when their elements are, in order.
-for<T: PartialEq> impl []T: PartialEq =
+for<T: PartialEq>
+impl []T: PartialEq =
     def eq(self, other: []T) -> Bool =
         self.len() == other.len() and Spans.equal_from(self, other, 0)
 
-for<T: Eq> impl []T: Eq =
+for<T: Eq>
+impl []T: Eq =
 
 struct Spans =
 

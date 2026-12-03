@@ -38,6 +38,24 @@ All advice applies to both Python and Snail unless explicitly specified or inapp
         per-line.
     -   (Python) Use `make format` to enforce formatting.
 
+-   (Snail) Put an impl's `for<...>` clause on its own line, just before the `impl` line:
+
+    ```snail
+    for<T: Named>
+    impl T: Shout =
+        def shout(self) -> Text = self.greeting()
+    ```
+
+-   (Snail) Write a struct on one line when it fits: `struct Vec3f { x: Float32, y: Float32, z: Float32 }`,
+    and `struct Marker {}` with no fields. When it does not fit, put one field per line, commas first:
+
+    ```snail
+    struct Vec3f
+    { x: Float32
+    , y: Float32
+    , z: Float32 }
+    ```
+
 -   (Python) Target Python 3.14, don't worry about backward compatibility:
     -   Do not write `from __future__ import annotations`
     -   Prefer `type Abc = ...` syntax, `match ...` syntax, etc where appropriate.

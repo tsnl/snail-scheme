@@ -112,7 +112,8 @@ class ParserTests(unittest.TestCase):
             x: [3]{
                 v: Text,
             }
-            for<T: I + J> impl Pair<T, A>: J =
+            for<T: I + J>
+            impl Pair<T, A>: J =
             def f(
                 arg: UInt32,
             ) -> Bool = true
@@ -201,7 +202,8 @@ class ParserTests(unittest.TestCase):
             struct Box<
                 T: Any,
             > = value: T
-            for<T: Any> impl Box<T> =
+            for<T: Any>
+            impl Box<T> =
             ## Method docs
             def convert<
                 U: Any,
@@ -261,7 +263,8 @@ class ParserTests(unittest.TestCase):
             export {}
             import {}
             struct Box<T: Any> = value: T
-            for<T: Any> impl Box<T> =
+            for<T: Any>
+            impl Box<T> =
                 def get(
                     self,
                 ) = self.value
