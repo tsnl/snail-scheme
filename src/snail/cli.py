@@ -21,7 +21,7 @@ __all__ = ["main"]
 
 def main() -> None:
     args_parser = argparse.ArgumentParser(
-        description="Compile a Snail entry class to WasmGC."
+        description="Compile a Snail entry struct to Wasm."
     )
     commands = args_parser.add_subparsers(dest="command", required=True)
     for command in ("build", "run"):
