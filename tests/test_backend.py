@@ -665,6 +665,126 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_const_parameters(self) -> None:
+        declarations = textwrap.dedent("""\
+            const n: USize = 1000
+
+            trait Label =
+                def label(self) -> Text
+
+            impl Int32: Label =
+                def label(self) -> Text = fmt("<{}>", self)
+
+            ## Every array of things with labels, whatever its length.
+            for<T: Label, n: USize>
+            impl Arr<T, n>: Label =
+                def label(self) -> Text = Lists.labels(self, 0, fmt("{}:", n))
+
+            struct Lists
+
+            impl Lists =
+                def labels<T: Label, n: USize>(values: Arr<T, n>, at: USize, so_far: Text) -> Text =
+                    if at == n then so_far
+                    else Lists.labels(values, at + 1, fmt("{} {}", so_far, values[at].label()))
+
+                def sum<n: USize>(values: Arr<Int32, n>) -> Int32 = Lists.sum_from(values, 0)
+
+                def sum_from<n: USize>(values: Arr<Int32, n>, at: USize) -> Int32 =
+                    if at == n then 0 else values[at] + Lists.sum_from(values, at + 1)
+
+                def twice<m: USize>(values: Arr<Int32, m>) -> Int32 = Lists.sum(values) * 2
+                def first<T: Any, n: USize>(values: Arr<T, n>) -> T = values[0]
+                def double<n: USize>() -> USize = n * 2
+                def later<n: USize>(by: USize) -> USize = (|i: USize| i + n)(by)
+                def hidden<n: USize>(n: Int32) -> Int32 = let n = n + 1 in n
+                def outer() -> USize = n
+
+            struct Matrix<T: Any, rows: USize, cols: USize> { cells: Arr<Arr<T, cols>, rows> }
+            derive(PartialEq)
+
+            for<T: Any, rows: USize, cols: USize>
+            impl Matrix<T, rows, cols> =
+                def size(self) -> USize = rows * cols
+                def row(self, at: USize) -> Arr<T, cols> = cells[at]
+            """)
+        setup = textwrap.dedent("""\
+            let m = Matrix { cells = [[1, 2, 3], [4, 5, 6]] } in
+            let none: Arr<Int32, 0> = [] in
+            """)
+        cases = {
+            # An impl and a method for every length, the length read off the
+            # argument; an array of arrays goes through the same impl twice.
+            "[1, 2, 3].label()": "3: <1> <2> <3>",
+            "[[1], [2]].label()": "2: 1: <1> 1: <2>",
+            "Lists.sum([4, 5])": "9",
+            "Lists.sum([1, 2, 3, 4])": "10",
+            "Lists.sum(none)": "0",
+            "Lists.twice([1, 2, 3])": "12",
+            'Lists.first(["a", "b"])': "a",
+            # A length written out, and a const parameter as a value: in a
+            # body, in a closure, and under a parameter or a `let` of its name.
+            "Lists.double<21>()": "42",
+            "Lists.double<0>()": "0",
+            "Lists.later<40>(2)": "42",
+            "Lists.hidden<9>(1)": "2",
+            # A const of the module is a value there; a const parameter of
+            # the same name comes first where it is declared.
+            "Lists.outer()": "1000",
+            # A struct with const parameters, and what derives from it.
+            "m.size()": "6",
+            "m.row(1)[2]": "6",
+            "m == m": "true",
+            "m == Matrix { cells = [[1, 2, 3], [4, 5, 7]] }": "false",
+            # An array is Eq and Pod by impls the prelude writes for every length.
+            "[1, 2].cast::<UInt64>()": "8589934593",
+        }
+        body = setup + "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # A method is lowered once for each length it is used at.
+        wat = wasm.emit(compile_text(program))
+        for name in ("main.Lists.sum<2>", "main.Lists.sum<4>", "main.Lists.double<21>"):
+            with self.subTest(name=name):
+                self.assertIn(f'(func $"{name}"', wat)
+        failures = {
+            # A const parameter takes a length and a type parameter a type.
+            "show(Lists.first<3, Int32>([1]))": "type-mismatch",
+            "show(Lists.double<Int32>())": "type-mismatch",
+            "let p: Option<3> = Option.None in ()": "type-mismatch",
+            "show(Lists.double<k>())": "missing-symbol",
+            "let a: Arr<Int32, k> = [1] in ()": "missing-symbol",
+            # A length is read off the arguments or written, and is one length.
+            "show(Lists.double())": "cannot-infer",
+            "show(Lists.first<Int32, 3>([1, 2]))": "type-mismatch",
+            "show(Lists.sum([1.5]))": "type-mismatch",
+            "show([true].label())": "missing-method",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+        declared = {
+            # In its own body a const parameter is no number in particular.
+            "struct S impl S = def f<n: USize>() -> Arr<Int32, n> = [1, 2]": "type-mismatch",
+            "struct S impl S = def f<n: USize, m: USize>(a: Arr<Int32, n>) -> Arr<Int32, m> = a": "type-mismatch",
+            # It is a USize, it is used, and it has a name of its own.
+            "struct S<n: Int32> { a: Arr<Int32, n> }": "type-mismatch",
+            "struct S for<n: USize> impl S = def f() = ()": "unconstrained-type-parameter",
+            "struct S impl S = def f<n: USize, n: USize>() = ()": "duplicate-name",
+            # An impl for every length takes in the impl for one.
+            "trait Tr = def f(self) -> USize\nfor<n: USize>\nimpl Arr<Int32, n>: Tr =\n"
+            "    def f(self) -> USize = n\nimpl Arr<Int32, 3>: Tr =\n"
+            "    def f(self) -> USize = 0": "overlapping-impls",
+        }
+        for text, id_ in declared.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(f"struct Main impl Main = def main() = () {text}")
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_pod_and_casts(self) -> None:
         declarations = textwrap.dedent("""\
             struct Rgba { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }

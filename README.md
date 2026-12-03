@@ -125,10 +125,10 @@ derive(PartialEq, Eq)
 ```
 
 `Text`, spans and arrays compare their
-elements, in order. An array is `PartialEq` when its elements are, and `Eq` when
-they are; the compiler says so itself, since no type parameter can stand for a
-length and so no impl can be written for arrays of every length. Nothing
-compares by identity.
+elements, in order. An array is `PartialEq` when its elements are, and the
+compiler compares two arrays itself, where they are: an `eq` written in the
+prelude would be handed both arrays by value at every step. Nothing compares by
+identity.
 
 `fmt("first {}, total {}\n", first, total)` is the format's text with each value
 in place of its `{}`; `{{` and `}}` are braces. The format is a literal, so its
@@ -188,11 +188,33 @@ it, as in `Int64(n)`: a float becomes an integer by rounding toward zero and
 saturating at the type's limits, and an integer becomes a narrower one by
 dropping the bits that do not fit.
 
+A parameter may stand for a number as well as for a type. A const parameter
+has a lower-case name, as a value has, and states its type, which is `USize`
+for now: `n: USize`. It is written among the type parameters of a struct, an
+enum, an impl or a method, and a length is written where it is used:
+
+```snail
+for<T: Label, n: USize>
+impl Arr<T, n>: Label =
+    def label(self) -> Text = Lists.labels(self, 0, fmt("{}:", n))
+
+struct Lists
+
+impl Lists =
+    def sum<n: USize>(values: Arr<Int32, n>) -> Int32 = Lists.sum_from(values, 0)
+```
+
+The impl is for arrays of every length, and `sum` takes one of any length,
+which is read off its argument; `Lists.double<21>()` writes it out. In a body
+the parameter is a `USize` value, and as a length it is no number in
+particular, as a type parameter is no type in particular: the body is checked
+once, and lowered once for each length it is used at.
+
 `Pod` marks plain old data, as in Rust's bytemuck: a type that is its bytes
 and nothing else. Every pattern of bits is one of its values, and no byte of it
 is padding or an address. The integers and floats are `Pod`; so is an array of
-`Pod` elements, and a record whose fields are `Pod` and leave no gap between
-them. A struct of such fields says so with `derive(Pod)`, and has no type
+`Pod` elements, by an impl in the prelude, and a record whose fields are `Pod`
+and leave no gap between them, by a rule of the compiler's. A struct of such fields says so with `derive(Pod)`, and has no type
 parameters yet. `Bool` is not `Pod`, nor is anything that holds a box, a span or
 a text. `value.cast::<To>()` is the same bytes as a value of another `Pod` type
 of the same size: `1.0.cast::<UInt64>()` is the bits of a `Float64`, and

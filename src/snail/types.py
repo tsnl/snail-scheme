@@ -22,6 +22,7 @@ __all__ = [
     "Field",
     "FnType",
     "ImplDecl",
+    "LengthType",
     "Module",
     "ParamType",
     "PrimitiveType",
@@ -34,6 +35,7 @@ __all__ = [
     "describe",
     "erase",
     "is_rigid",
+    "number",
 ]
 
 
@@ -49,7 +51,9 @@ def describe(type_: Type, qualified: bool = False) -> str:
         case PrimitiveType(name=name):
             return name
         case ArrayType(element=element, length=length):
-            return f"Arr<{describe(element, qualified)}, {length}>"
+            return f"Arr<{describe(element, qualified)}, {describe(length)}>"
+        case LengthType(value=value):
+            return str(value)
         case SpanType(element=element):
             return f"Span<{describe(element, qualified)}>"
         case BoxType(element=element):
@@ -79,7 +83,9 @@ def is_rigid(type_: Type) -> bool:
     match type_:
         case ParamType(actual=actual):
             return actual is None or is_rigid(actual)
-        case ArrayType(element=element) | SpanType(element=element):
+        case ArrayType(element=element, length=length):
+            return is_rigid(element) or is_rigid(length)
+        case SpanType(element=element):
             return is_rigid(element)
         case BoxType(element=element):
             return is_rigid(element)
@@ -89,19 +95,31 @@ def is_rigid(type_: Type) -> bool:
             return any(map(is_rigid, arguments))
         case FnType(params=params, result=result):
             return any(map(is_rigid, (*params, result)))
-        case PrimitiveType():
+        case PrimitiveType() | LengthType():
             return False
+
+
+def number(length: LengthType | ParamType) -> int:
+    """The number a length is, or the one a const parameter stands for. A
+    parameter that stands for nothing counts as none, since what is lowered
+    for it is thrown away."""
+    if isinstance(length, ParamType):
+        actual = length.actual
+        return actual.value if isinstance(actual, LengthType) else 0
+    return length.value
 
 
 def erase(type_: Type) -> Type:
     """Replace each type parameter by the type it stands for."""
     match type_:
+        case ParamType(actual=None, const=True):
+            return LengthType(0)
         case ParamType(actual=actual):
             # What is lowered for a parameter that stands for nothing is thrown
             # away, so any type will do: take the one that is not stored.
             return PrimitiveType("Unit") if actual is None else erase(actual)
-        case ArrayType(element=element, length=length):
-            return ArrayType(erase(element), length)
+        case ArrayType(element=element):
+            return ArrayType(erase(element), LengthType(type_.count))
         case SpanType(element=element):
             return SpanType(erase(element))
         case BoxType(element=element):
@@ -114,7 +132,7 @@ def erase(type_: Type) -> Type:
             return EnumType(declaration, tuple(map(erase, arguments)))
         case FnType(params=params, result=result):
             return FnType(tuple(map(erase, params)), erase(result))
-        case PrimitiveType():
+        case PrimitiveType() | LengthType():
             return type_
 
 
@@ -128,6 +146,7 @@ type Type = (
     | EnumType
     | FnType
     | ParamType
+    | LengthType
 )
 
 
@@ -247,10 +266,16 @@ class PrimitiveType:
 
 @dataclass(frozen=True)
 class ArrayType:
-    """`Arr<T, n>`: exactly `length` values."""
+    """`Arr<T, n>`: exactly `length` values. The length is a number, or a
+    const parameter inside the body it parameterizes."""
 
     element: Type
-    length: int
+    length: LengthType | ParamType
+
+    @property
+    def count(self) -> int:
+        """How many values the array holds."""
+        return number(self.length)
 
 
 @dataclass(frozen=True)
@@ -311,6 +336,17 @@ class ParamType:
     name: str
     bounds: tuple[TraitDecl, ...]
     actual: Type | None
+    # A const parameter, `n: USize`: it stands for a number, a `LengthType`,
+    # where a type argument is written, and has no bounds.
+    const: bool = False
+
+
+@dataclass(frozen=True)
+class LengthType:
+    """A number where a type argument stands: `3` in `Arr<Int32, 3>`, and
+    what a const parameter stands for. It is no value's type."""
+
+    value: int
 
 
 @dataclass(frozen=True)

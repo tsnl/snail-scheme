@@ -94,6 +94,12 @@ impl Span<T>: PartialEq =
 for<T: Eq>
 impl Span<T>: Eq
 
+## Arrays are equal when their elements are, in order. The compiler compares
+## them, where they are; an `eq` written here would be handed both arrays by
+## value at every step.
+for<T: Eq, n: USize>
+impl Arr<T, n>: Eq
+
 ## Boxes are equal when what they hold is.
 for<T: PartialEq>
 impl &T: PartialEq =
@@ -142,6 +148,10 @@ impl USize: Pod
 impl Float32: Pod
 
 impl Float64: Pod
+
+## An array of plain data is plain data.
+for<T: Pod, n: USize>
+impl Arr<T, n>: Pod
 
 ## A value, or nothing: what an operation answers when it may have no answer.
 enum Option<T: Any> = None | Some { value: T }

@@ -276,8 +276,14 @@ def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
             raise TypeCheckError(
                 loc, "not-derivable", f"{trait.name} cannot be derived"
             )
-    formals = tuple(replace(f, bounds=(*f.bounds, trait)) for f in node.formals)
-    arguments = tuple(ast.IdType(loc=loc, name=f.name) for f in node.formals)
+    # A const parameter has no bounds, and is named as a length is.
+    formals = tuple(
+        f if f.type else replace(f, bounds=(*f.bounds, trait)) for f in node.formals
+    )
+    arguments = tuple(
+        ast.Const(loc=loc, value=f.name) if f.type else ast.IdType(loc=loc, name=f.name)
+        for f in node.formals
+    )
     head = ast.IdType(loc=loc, name=node.name, arguments=arguments)
     return ast.Impl(loc=loc, formals=formals, trait=trait, type=head, def_list=defs)
 
@@ -392,6 +398,14 @@ def check_formals(file: ast.File, module: t.Module) -> None:
                     f"{formal.name} already names a type here; a type parameter"
                     " cannot take its name",
                 )
+            if formal.type is not None:
+                if formal.type != ast.PrimitiveType(loc=formal.type.loc, name="USize"):
+                    raise TypeCheckError(
+                        formal.type.loc,
+                        "type-mismatch",
+                        f"a const parameter is a USize for now: {formal.name}: USize",
+                    )
+                continue
             if not formal.bounds:
                 raise TypeCheckError(
                     formal.loc,
@@ -541,7 +555,12 @@ def mentioned_names(node: ast.Type) -> frozenset[str]:
     match node:
         case ast.IdType(name=name, arguments=arguments):
             return frozenset((name,)).union(*map(mentioned_names, arguments))
-        case ast.ArrayType(element=element) | ast.BoxType(element=element):
+        case ast.Const(value=str() as name):
+            return frozenset((name,))
+        case ast.ArrayType(element=element, length=length):
+            named = mentioned_names(length) if length else frozenset[str]()
+            return mentioned_names(element) | named
+        case ast.BoxType(element=element):
             return mentioned_names(element)
         case ast.RecordType(fields=fields):
             return frozenset[str]().union(*(mentioned_names(p.type) for p in fields))
@@ -855,8 +874,8 @@ class Program:
                 return True
             case t.PrimitiveType(name=name):
                 return name == "Text"
-            case t.ArrayType(element=element, length=length):
-                return length > 0 and self.counted(element)
+            case t.ArrayType(element=element):
+                return type_.count > 0 and self.counted(element)
             case t.StructType() | t.RecordType():
                 return any(self.counted(f.type) for f in self.fields(type_))
             case t.EnumType():
@@ -865,8 +884,8 @@ class Program:
                     for _, fields in self.cases(type_)
                     for f in fields
                 )
-            case t.ParamType():
-                raise AssertionError("erased by the caller")
+            case t.ParamType() | t.LengthType():
+                raise AssertionError("erased by the caller, and no value's type")
 
     def block(self, type_: t.Type, address: lir.Expr) -> tuple[str, lir.Expr] | None:
         """For a value that is one block's owner (a box, a span, a text, a
@@ -927,8 +946,8 @@ class Program:
             )
 
         match type_:
-            case t.ArrayType(element=element, length=length):
-                count = lir.Const(self.pointer, length)
+            case t.ArrayType(element=element):
+                count = lir.Const(self.pointer, type_.count)
                 body = lir.Call(self.each(kind, element), (at, count), lir.Empty())
             case t.EnumType():
                 body = lir.Nothing()
@@ -1013,7 +1032,7 @@ class Program:
         box = lir.Local("box", self.pointer)
         self.functions[name] = lir.Function(name, (box,), lir.Empty(), lir.Nothing())
         stride = 0 if self.zero_size(erased) else self.layout(erased).stride
-        header = self.before(t.ArrayType(erased, 1))
+        header = self.before(t.ArrayType(erased, t.LengthType(1)))
         length = self.read(box, 1)
         size = lir.Builtin(
             f"({p}.add ({p}.const {header}) ({p}.mul {{0}} ({p}.const {stride})))",
@@ -1091,7 +1110,10 @@ class Program:
     def parameter(
         self, formal: ast.Formal, actual: t.Type | None, module: t.Module
     ) -> t.ParamType:
-        """A rigid type parameter, bounded by its traits and theirs."""
+        """A rigid type parameter, bounded by its traits and theirs; or a
+        const parameter, which has none."""
+        if formal.type is not None:
+            return t.ParamType(formal.name, (), actual, const=True)
         bounds = tuple(trait_named(b, module.visible) for b in formal.bounds)
         closure = dict.fromkeys(b for bound in bounds for b in self.required(bound))
         return t.ParamType(formal.name, tuple(closure), actual)
@@ -1379,12 +1401,12 @@ class Program:
                         (TEXT,),
                     ),
                 }
-            case t.ArrayType(element=element, length=length):
+            case t.ArrayType(element=element):
                 return {
                     "len": View(
                         USIZE,
                         lambda _, ir, __, ___: lir.Seq(
-                            ir, lir.Const(self.pointer, length)
+                            ir, lir.Const(self.pointer, receiver.count)
                         ),
                     ),
                     "span": View(
@@ -1426,8 +1448,9 @@ class Program:
         """`eq` and `ne` for an array that `implements` says is PartialEq:
         arrays are equal when their elements are, in order.
 
-        An impl would say this of every length at once, and no type parameter
-        can stand for a length, so the compiler stands in for the impl.
+        An impl for every length could say this, but its `eq` would be handed
+        both arrays by value at every step of its loop, so the compiler stands
+        in for the impl and compares them where they are.
         `receiver` is the type the caller has: the array, or a type parameter
         that stands for it.
         """
@@ -1457,7 +1480,7 @@ class Program:
     ) -> lir.Expr:
         """Whether two arrays of a type are equal: `equal_each` over their
         elements, where they are."""
-        count = lir.Const(self.pointer, array.length)
+        count = lir.Const(self.pointer, array.count)
         each = self.equal_each(array.element)
         if self.zero_size(array):
             # Nothing is at an address, but each element's `eq` still runs.
@@ -1632,7 +1655,7 @@ class Program:
             case t.FnType(params=params, result=result):
                 for part in (*params, result):
                     self.check_type_bounds(part, loc)
-            case t.PrimitiveType() | t.ParamType():
+            case t.PrimitiveType() | t.ParamType() | t.LengthType():
                 pass
 
     def check_written_types(self) -> None:
@@ -1847,18 +1870,13 @@ class Program:
         ):
             return True
         pod = self.prelude_trait("Pod")
-        if isinstance(type_, t.ArrayType) and trait in (
-            self.prelude_trait("PartialEq"),
-            self.prelude_trait("Eq"),
-            pod,
-        ):
-            # No impl can be written for arrays of every length, so this is
-            # the rule one would state: an array compares when its elements
-            # do, and is plain data when they are. `array_equality` has the
-            # methods of the first.
+        if isinstance(type_, t.ArrayType) and trait is self.prelude_trait("PartialEq"):
+            # An array compares when its elements do. An impl could say so,
+            # but its `eq` would be handed the arrays by value at every step:
+            # `array_equality` compares them where they are.
             return self.implements(type_.element, trait)
         if isinstance(type_, t.RecordType) and trait is pod:
-            # Nor can one be written for every record.
+            # No impl can be written for every record.
             return self.packed(type_) and all(
                 self.implements(f.type, pod) for f in type_.fields
             )
@@ -1886,6 +1904,7 @@ class Program:
         loc: Loc,
         module: t.Module,
     ) -> None:
+        check_kinds(formals, arguments, loc)
         for formal, argument in zip(formals, arguments, strict=True):
             for node in formal.bounds:
                 trait = trait_named(node, module.visible)
@@ -1936,8 +1955,8 @@ class Program:
         match type_:
             case t.PrimitiveType(name=name):
                 return name == "Unit"
-            case t.ArrayType(element=element, length=length):
-                return length == 0 or self.zero_size(element)
+            case t.ArrayType(element=element):
+                return type_.count == 0 or self.zero_size(element)
             case t.StructType() | t.RecordType():
                 name = t.describe(type_, qualified=True)
                 if name not in self.sizes:
@@ -1974,9 +1993,9 @@ class Program:
             case t.PrimitiveType(name=primitive):
                 bytes_ = builtins.BITS[primitive] // 8
                 layout = Layout(bytes_, max(bytes_, 1))
-            case t.ArrayType(element=element, length=length):
+            case t.ArrayType(element=element):
                 inner = self.layout(element)
-                layout = Layout(length * inner.stride, inner.align)
+                layout = Layout(type_.count * inner.stride, inner.align)
             case t.StructType() | t.RecordType():
                 _, layout = self.arrange(tuple(f.type for f in self.fields(type_)))
             case t.EnumType():
@@ -1991,8 +2010,8 @@ class Program:
             case t.FnType():
                 # The table index of the code, then the environment.
                 layout = Layout(2 * word, word)
-            case t.ParamType():
-                raise AssertionError("erased above")
+            case t.ParamType() | t.LengthType():
+                raise AssertionError("erased above, and no value's type")
         self.laying_out.discard(name)
         self.layouts[name] = layout
         return layout
@@ -2166,7 +2185,7 @@ class Program:
             "@alloc", (lir.Const(self.pointer, header + size),), self.pointer
         )
         elements = self.add(box, header)
-        count = lir.Const(self.pointer, type_.length)
+        count = lir.Const(self.pointer, type_.count)
         fill = (
             (
                 lir.Copy(elements, array, size),
@@ -2179,15 +2198,15 @@ class Program:
             if size
             else (array,)
         )
-        writes, slot = self.span_of(slots, box, 0, type_.length)
+        writes, slot = self.span_of(slots, box, 0, type_.count)
         self.own(slots, t.SpanType(type_.element), slot)
-        counts = (self.write(box, 0, 1), self.write(box, 1, type_.length))
+        counts = (self.write(box, 0, 1), self.write(box, 1, type_.count))
         return lir.Let(box.name, made, run_then((*counts, *fill, *writes), slot))
 
     def share(self, slots: Slots, box: lir.Expr, type_: t.ArrayType) -> lir.Expr:
         """A span over all of a boxed array: one more owner of the same box."""
         held = slots.local(self.pointer)
-        writes, slot = self.span_of(slots, held, 0, type_.length)
+        writes, slot = self.span_of(slots, held, 0, type_.count)
         self.own(slots, t.SpanType(type_.element), slot)
         kept = lir.Call("@retain", (held,), lir.Empty())
         return lir.Let(held.name, box, run_then((kept, *writes), slot))
@@ -2591,7 +2610,14 @@ class Body:
                 return Typed(self.program.text(value.encode("utf-8")), TEXT)
             case ast.LidExpr(name=name):
                 constants = self.module.constants
-                if name not in self.scope.values and name in constants:
+                parameter = self.scope.types.get(name)
+                if name in self.scope.values:
+                    return self.scope.lookup_value(name, node.loc)
+                if isinstance(parameter, t.ParamType):
+                    # A const parameter is the number it stands for.
+                    count = lir.Const(self.program.pointer, t.number(parameter))
+                    return Typed(count, USIZE)
+                if name in constants:
                     return self.program.constant(constants[name])
                 return self.scope.lookup_value(name, node.loc)
             case ast.ParenExpr(value=None):
@@ -2792,7 +2818,7 @@ class Body:
         box = self.slots.local(program.pointer)
         program.own(self.slots, t.BoxType(value.type), box)
         length = (
-            (program.write(box, 1, erased.length),)
+            (program.write(box, 1, erased.count),)
             if isinstance(erased, t.ArrayType)
             else ()
         )
@@ -3064,7 +3090,7 @@ class Body:
             raise TypeCheckError(
                 node.loc, "missing-annotation", "annotate the type of an empty array"
             )
-        type_ = t.ArrayType(element, count)
+        type_ = t.ArrayType(element, t.LengthType(count))
         if self.program.zero_size(type_):
             return Typed(run_then(elements, lir.Nothing()), type_)
         stride = self.program.layout(element).stride
@@ -3652,7 +3678,7 @@ class Body:
             # there is nothing to read, but the index is still checked.
             assert isinstance(receiver.type, t.ArrayType)
             outside = lir.Builtin(
-                f"({p}.ge_u {{0}} ({p}.const {receiver.type.length}))", (at,), I32
+                f"({p}.ge_u {{0}} ({p}.const {receiver.type.count}))", (at,), I32
             )
             inside = (
                 lir.Nothing()
@@ -3667,7 +3693,7 @@ class Body:
         stride = 0 if program.zero_size(element) else program.layout(element).stride
         if isinstance(receiver.type, t.ArrayType):
             outside = lir.Builtin(
-                f"({p}.ge_u {{0}} ({p}.const {receiver.type.length}))", (at,), I32
+                f"({p}.ge_u {{0}} ({p}.const {receiver.type.count}))", (at,), I32
             )
             where = lir.Builtin(
                 f"({p}.add {{0}} ({p}.mul {{1}} ({p}.const {stride})))",
@@ -4022,18 +4048,16 @@ def field_pattern(
 
 def resolve(node: ast.Type, scope: Scope) -> t.Type:
     match node:
+        case ast.Const():
+            return resolve_length(node, scope)
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
         case ast.BoxType(element=element):
             return t.BoxType(resolve(element, scope))
         case ast.ArrayType(element=element, length=None):
             return t.SpanType(resolve(element, scope))
-        case ast.ArrayType(element=element, length=ast.Const(value=length)):
-            if not 0 <= length < 2**31:
-                raise TypeCheckError(
-                    node.loc, "array-too-long", f"an array cannot hold {length} values"
-                )
-            return t.ArrayType(resolve(element, scope), length)
+        case ast.ArrayType(element=element, length=ast.Const() as written):
+            return t.ArrayType(resolve(element, scope), resolve_length(written, scope))
         case ast.RecordType(fields=fields):
             unique(tuple((p.name, p.loc) for p in fields), "field")
             resolved = (t.Field(p.name, resolve(p.type, scope)) for p in fields)
@@ -4049,6 +4073,7 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 case t.StructDecl(node=declaration) if len(resolved) == len(
                     declaration.formals
                 ):
+                    check_kinds(declaration.formals, resolved, node.loc)
                     return t.StructType(found, resolved)
                 case t.StructDecl(node=declaration):
                     raise TypeCheckError(
@@ -4059,6 +4084,7 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 case t.EnumDecl(node=declaration) if len(resolved) == len(
                     declaration.formals
                 ):
+                    check_kinds(declaration.formals, resolved, node.loc)
                     return t.EnumType(found, resolved)
                 case t.EnumDecl(node=declaration):
                     raise TypeCheckError(
@@ -4080,6 +4106,49 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                     return found
         case _:
             raise NotImplementedError()
+
+
+def resolve_length(node: ast.Const, scope: Scope) -> t.LengthType | t.ParamType:
+    """A length where a type argument stands: a number, or a const parameter
+    by its name, which inside its own body is the parameter itself."""
+    value = node.value
+    if isinstance(value, int):
+        if not 0 <= value < 2**31:
+            raise TypeCheckError(
+                node.loc, "array-too-long", f"an array cannot hold {value} values"
+            )
+        return t.LengthType(value)
+    found = scope.types.get(value)
+    if isinstance(found, t.LengthType) or (
+        isinstance(found, t.ParamType) and found.const
+    ):
+        return found
+    raise TypeCheckError(
+        node.loc,
+        "missing-symbol",
+        f"unknown length {value!r}: a length is a number or a const parameter",
+    )
+
+
+def is_length(type_: t.Type) -> bool:
+    """Whether a type argument is a length and not a type."""
+    return isinstance(type_, t.LengthType) or (
+        isinstance(type_, t.ParamType) and type_.const
+    )
+
+
+def check_kinds(
+    formals: tuple[ast.Formal, ...], arguments: tuple[t.Type, ...], loc: Loc
+) -> None:
+    """A const parameter takes a length, and a type parameter takes a type."""
+    for formal, argument in zip(formals, arguments, strict=True):
+        if (formal.type is not None) != is_length(argument):
+            wants = "a length" if formal.type is not None else "a type"
+            raise TypeCheckError(
+                loc,
+                "type-mismatch",
+                f"{formal.name} takes {wants}, not {t.describe(argument)}",
+            )
 
 
 def deduce(
@@ -4110,7 +4179,9 @@ def bind_formals(
     bound: Mapping[str, t.Type],
 ) -> Mapping[str, t.Type]:
     match pattern, actual:
-        case ast.IdType(name=name), _ if name in formals:
+        case ((ast.IdType(name=name) | ast.Const(value=str() as name)), _) if (
+            name in formals
+        ):
             return bound if name in bound else {**bound, name: actual}
         case ast.IdType(arguments=patterns), t.StructType(
             arguments=actuals
@@ -4124,8 +4195,11 @@ def bind_formals(
             return bind_formals(element, actual.element, formals, bound)
         case ast.ArrayType(element=element, length=None), t.SpanType():
             return bind_formals(element, actual.element, formals, bound)
-        case ast.ArrayType(element=element), t.ArrayType():
-            return bind_formals(element, actual.element, formals, bound)
+        case ast.ArrayType(element=element, length=ast.Const() as written), (
+            t.ArrayType()
+        ):
+            bound = bind_formals(element, actual.element, formals, bound)
+            return bind_formals(written, actual.length, formals, bound)
         case ast.FnType(params=params, result=result), t.FnType() if len(params) == len(
             actual.params
         ):

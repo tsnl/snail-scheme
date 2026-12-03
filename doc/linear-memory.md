@@ -172,6 +172,7 @@ its size, so a block carries none.
 - A block's size is rounded up to a power of two, which wastes up to half of a
   large block.
 - A growable buffer, so that text built in a loop is not copied on every turn.
-- Const type parameters, so that `Arr<T, N>` can be generic over `N`. Until then
-  nothing in the language can speak of arrays of every length, and the compiler
-  itself compares them: `a == b` is a loop over the two arrays' addresses.
+- Passing a parameter straight through a tail call without copying it. A
+  method over `Arr<T, n>` that loops by a tail call is handed the array again
+  at every step, so the compiler itself still compares arrays: `a == b` is a
+  loop over the two arrays' addresses.

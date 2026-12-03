@@ -272,7 +272,10 @@ class Builder:
                 )
             case "formal":
                 return ast.Formal(
-                    loc=loc, name=text("name"), bounds=children("bound", ast.Type)
+                    loc=loc,
+                    name=text("name"),
+                    bounds=children("bound", ast.Type),
+                    type=optional_child("type", ast.Type),
                 )
             case "field_decl":
                 return ast.Field(
@@ -389,7 +392,7 @@ class Builder:
             case "method_call_expr":
                 return ast.MethodCallExpr(
                     loc=loc,
-                    type_arguments=self.types(raw("type_arguments")),
+                    type_arguments=self.items(raw("type_arguments"), ast.Type),
                     type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
                     receiver=child("receiver", ast.Expr),
                     method=text("method"),
@@ -403,7 +406,7 @@ class Builder:
                 )
                 return ast.StaticMethodCallExpr(
                     loc=loc,
-                    type_arguments=self.types(raw("type_arguments")),
+                    type_arguments=self.items(raw("type_arguments"), ast.Type),
                     type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
                     receiver=receiver,
                     method=text("method"),
@@ -445,13 +448,13 @@ class Builder:
                 )
             case "id_type" | "tid":
                 name = text("name") if kind == "id_type" else self.text(node)
+                arguments = self.items(raw("arguments"), ast.Type)
                 if name in ("Arr", "Span"):
-                    written = self.items(raw("arguments"), ast.BaseNode)
-                    return self.array_type(name, written, loc)
+                    return self.array_type(name, arguments, loc)
                 return ast.IdType(
                     loc=loc,
                     name=name,
-                    arguments=self.types(raw("arguments")),
+                    arguments=arguments,
                     arguments_trailing_comma=self.trailing(raw("arguments")),
                 )
             case "primitive_type":
@@ -467,32 +470,24 @@ class Builder:
             case "box_type":
                 return ast.BoxType(loc=loc, element=child("element", ast.Type))
             case "const":
-                return ast.Const(loc=loc, value=int(text("value")))
+                written = text("value")
+                return ast.Const(
+                    loc=loc, value=int(written) if written.isdecimal() else written
+                )
             case _:
                 raise NotImplementedError()
 
-    def types(self, node: tree_sitter.Node | None) -> tuple[ast.Type, ...]:
-        """The types in a list of type arguments. The grammar lets a number
-        stand among them, for `Arr`, which `array_type` reads."""
-        written = self.items(node, ast.BaseNode)
-        for argument in written:
-            if not isinstance(argument, ast.Type):
-                raise ParseError(
-                    argument.loc,
-                    "invalid-syntax",
-                    "a number is a type argument of Arr alone, its length",
-                )
-        return tuple(a for a in written if isinstance(a, ast.Type))
-
     def array_type(
-        self, name: str, arguments: tuple[ast.BaseNode, ...], loc: source.Loc
+        self, name: str, arguments: tuple[ast.Type, ...], loc: source.Loc
     ) -> ast.ArrayType:
         """`Arr<T, n>`, an array of `n` values, or `Span<T>`, a view of any
         count. They are spelled as generic types and are builtin."""
         match name, arguments:
-            case "Arr", (ast.Type() as element, ast.Const() as length):
+            case "Arr", (element, ast.Const() as length) if not isinstance(
+                element, ast.Const
+            ):
                 return ast.ArrayType(loc=loc, element=element, length=length)
-            case "Span", (ast.Type() as element,):
+            case "Span", (element,) if not isinstance(element, ast.Const):
                 return ast.ArrayType(loc=loc, element=element)
             case "Arr", _:
                 takes = "an element type and a length, as in Arr<Int32, 3>"

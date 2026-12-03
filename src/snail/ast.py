@@ -188,10 +188,12 @@ class Impl(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Formal(BaseNode):
-    """A type parameter and the traits its argument must implement."""
+    """A type parameter and the traits its argument must implement, or a
+    const parameter, `n: USize`, which has a type and no bounds."""
 
     name: str
     bounds: tuple[Type, ...] = ()
+    type: Type | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -471,10 +473,11 @@ class FnType(Type):
 
 
 @dataclass(frozen=True, kw_only=True)
-class Const(BaseNode):
-    """A constant known when the program is compiled; only Int64 for now."""
+class Const(Type):
+    """A constant known when the program is compiled, where a type argument
+    stands: a number, or the name of a const parameter."""
 
-    value: int
+    value: int | str
 
 
 #

@@ -508,7 +508,7 @@ export default grammar({
         record_type: $ => seq("{", comma($.param), "}"),
         // A type by its name, with its arguments. `Arr<Int32, 3>` holds three
         // values and `Span<Int32>` is a view of any count: they are written as
-        // any generic type is, and a number is an argument of `Arr` alone.
+        // any generic type is.
         id_type: $ => seq(
             field("name", $.tid),
             optional(field("arguments", $.type_argument_list)),
@@ -520,8 +520,10 @@ export default grammar({
             "Float32", "Float64", "Text", "Bool", "Unit",
         ),
 
-        // A constant known when the program is compiled: an array's length.
-        const: $ => field("value", $.int_literal),
+        // A constant known when the program is compiled, where a type
+        // argument stands: an array's length, as a number or by the name of
+        // a const parameter.
+        const: $ => field("value", choice($.int_literal, $.lid)),
 
         //
         // Terminals
@@ -555,9 +557,16 @@ export default grammar({
 
         formal_list: $ => seq("<", comma1(field("formal", $.formal)), ">"),
         // `T: Show + Eq`: each bound is a trait T implements.
-        formal: $ => seq(
-            field("name", $.tid),
-            optional(seq(":", sep1(field("bound", $.type), "+"))),
+        // A type parameter and its bounds, `T: Eq + Display`, or a const
+        // parameter and its type, `n: USize`: a number the program is
+        // compiled for, as a type parameter is a type. Its name is lower
+        // case, as a value's is.
+        formal: $ => choice(
+            seq(
+                field("name", $.tid),
+                optional(seq(":", sep1(field("bound", $.type), "+"))),
+            ),
+            seq(field("name", $.lid), ":", field("type", $.type)),
         ),
         type_argument_list: $ => seq(
             "<",

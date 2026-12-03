@@ -591,16 +591,40 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(inner.length, ast.Const).value, 2)
         (argument,) = expect(p, ast.IdType).arguments
         self.assertIsNone(expect(argument, ast.ArrayType).length)
-        # They take what they take, and a number is an argument of Arr alone.
+        # A const parameter has a lower-case name and a type; a length is a
+        # number or such a name, wherever a type argument stands.
+        file = parse_text(
+            "struct M<T: Any, rows: USize> { cells: Arr<T, rows> }"
+            " for<n: USize> impl Arr<Int32, n> = def f() = x.g::<3, n>()"
+        )
+        matrix, impl = file.definitions
+        element, rows = expect(matrix, ast.Struct).formals
+        self.assertEqual((element.name, element.type), ("T", None))
+        self.assertEqual((rows.name, rows.bounds), ("rows", ()))
+        self.assertEqual(expect(rows.type, ast.PrimitiveType).name, "USize")
+        cells = expect(matrix, ast.Struct).field_list[0].declaration.type
+        self.assertEqual(
+            expect(expect(cells, ast.ArrayType).length, ast.Const).value, "rows"
+        )
+        impl = expect(impl, ast.Impl)
+        self.assertEqual(impl.formals[0].name, "n")
+        call = expect(impl.def_list[0].body, ast.MethodCallExpr)
+        self.assertEqual(
+            [expect(a, ast.Const).value for a in call.type_arguments], [3, "n"]
+        )
+        # Arr and Span take what they take.
         failures = {
             "struct S { a: Arr<Int32> }": "type-argument-count",
             "struct S { a: Arr<3, Int32> }": "type-argument-count",
             "struct S { a: Arr<Int32, 3, 4> }": "type-argument-count",
+            "struct S { a: Arr<Int32, N> }": "type-argument-count",
             "struct S { a: Arr }": "type-argument-count",
             "struct S { a: Span }": "type-argument-count",
             "struct S { a: Span<Int32, 3> }": "type-argument-count",
-            "struct S { a: Pair<Int32, 3> }": "invalid-syntax",
-            "impl A = def f() = x.g::<3>()": "invalid-syntax",
+            "struct S { a: Span<n> }": "type-argument-count",
+            # A const parameter states its type, and a length is no type.
+            "struct S<n> { a: Int32 }": "invalid-syntax",
+            "struct S<n: USize> { a: n }": "invalid-syntax",
             # The old spellings are gone.
             "struct S { a: [3]Int32 }": "invalid-syntax",
             "struct S { a: []Int32 }": "invalid-syntax",
