@@ -1,24 +1,53 @@
-"""The type of each expression and pattern, from the types of its parts."""
+"""The type of each expression and pattern, from the types of its parts.
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from functools import reduce
+A visit function is handed the types of a node's parts and answers the node's
+type, or what lowering needs to know of it. It visits nothing itself: the walk
+in lower.py does, so typing and lowering go through a body together.
+
+Where the rules leave a choice, a node takes the type its place expects (an
+annotation, a parameter, a field) and makes one up when there is none. An
+operator takes two values of one type; the builtins table says whether that
+type has it.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import ast, source
+from . import ast, builtins, lir, modules, source, vocab
 from . import types as t
 from .excepts import TypeCheckError
-from .scopes import Builtin, Cast, Context, Scope, bind_formals, resolve
+from .scopes import (
+    Builtin,
+    Cast,
+    Context,
+    Method,
+    Scope,
+    bind_formals,
+    lookup_type,
+    mentioned_names,
+    resolve,
+    unique,
+)
 from .source import Loc
 
 __all__ = [
+    "Call",
+    "Operation",
+    "Parts",
+    "Signature",
     "Typer",
-    "deduce",
-    "field_pattern",
+    "boxed_hint",
+    "element_hint",
+    "expect",
     "irrefutable",
     "is_constant",
     "is_literal",
+    "lambda_hint",
+    "literal_first",
     "literal_value",
+    "record_hints",
+    "written_pattern",
 ]
 
 
@@ -31,6 +60,563 @@ __all__ = [
 class Typer:
     context: Context
     module: t.Module
+
+    @property
+    def valtype(self) -> lir.ValType:
+        return self.context.pointer.valtype
+
+    #
+    # Literals and operators
+    #
+
+    def visit_number(
+        self, node: ast.Expr, value: int | float, expected: t.Type | None
+    ) -> t.PrimitiveType:
+        if isinstance(value, float):
+            type_ = t.FLOAT32 if expected == t.FLOAT32 else t.FLOAT64
+            fits = builtins.float_fits(value, type_.name)
+        else:
+            type_ = integer_type(expected)
+            fits = builtins.literal_fits(value, type_.name, self.valtype)
+        if not fits:
+            raise TypeCheckError(
+                node.loc,
+                "literal-out-of-range",
+                f"this literal is not a {t.describe(type_)}",
+            )
+        return type_
+
+    def visit_unary_expr(self, node: ast.UnaryExpr, operand: t.Type) -> Operation:
+        template = (
+            builtins.unary(node.operator, operand.name, self.valtype)
+            if isinstance(operand, t.PrimitiveType)
+            else None
+        )
+        if template is None:
+            raise undefined(node.operator, operand, node.loc)
+        return Operation(template, operand)
+
+    def visit_box_expr(self, node: ast.UnaryExpr, operand: t.Type) -> t.BoxType:
+        return t.BoxType(operand)
+
+    def visit_deref_expr(self, node: ast.DerefExpr, receiver: t.Type) -> t.Type:
+        if not isinstance(receiver, t.BoxType):
+            raise TypeCheckError(
+                node.loc,
+                "type-mismatch",
+                f"`.*` copies out of a box, and a {t.describe(receiver)} is not one",
+            )
+        return receiver.element
+
+    def visit_logical_expr(
+        self, node: ast.BinaryExpr, left: t.Type, right: t.Type
+    ) -> t.Type:
+        expect(t.BOOL, left, node.left.loc)
+        expect(t.BOOL, right, node.right.loc)
+        return t.BOOL
+
+    def operator_call(
+        self, node: ast.BinaryExpr, left: t.Type
+    ) -> ast.MethodCallExpr | None:
+        """`a == b` on a type with no instruction for it is `a.eq(b)`, and
+        `a != b` is `a.ne(b)`, from PartialEq."""
+        if self.instruction(node.operator, left) is not None:
+            return None
+        name = OPERATOR_METHODS.get(node.operator)
+        if name is None or self.method(left, name, node.loc) is None:
+            raise undefined(node.operator, left, node.loc)
+        return ast.MethodCallExpr(
+            loc=node.loc, receiver=node.left, method=name, arguments=(node.right,)
+        )
+
+    def visit_binary_expr(
+        self, node: ast.BinaryExpr, left: t.Type, right: t.Type
+    ) -> Operation:
+        if literal_first(node):
+            expect(right, left, node.left.loc)
+        else:
+            expect(left, right, node.right.loc)
+        found = self.instruction(node.operator, left)
+        if found is None:
+            raise undefined(node.operator, left, node.loc)
+        return Operation(found[0], t.PrimitiveType(found[1]))
+
+    def instruction(
+        self, operator: vocab.BinaryOperator, type_: t.Type
+    ) -> tuple[str, vocab.PrimitiveType] | None:
+        if isinstance(type_, t.PrimitiveType):
+            return builtins.binary(operator, type_.name, self.valtype)
+        return None
+
+    def visit_conversion_expr(
+        self, node: ast.ConversionExpr, value: t.Type
+    ) -> Operation:
+        target = t.PrimitiveType(node.type.name)
+        # A text and the span of its bytes are laid out alike. Nothing checks
+        # that the bytes are UTF-8, so only the library may write this.
+        library = modules.in_library(self.module.name)
+        if target == t.TEXT and value == builtins.BYTES and library:
+            return Operation(None, target)
+        template = (
+            builtins.conversion(value.name, target.name, self.valtype)
+            if isinstance(value, t.PrimitiveType)
+            else None
+        )
+        if template is None:
+            raise TypeCheckError(
+                node.loc,
+                "invalid-conversion",
+                f"cannot convert {t.describe(value)} to {t.describe(target)}",
+            )
+        return Operation(template, target)
+
+    def visit_fmt_expr(
+        self, node: ast.FmtExpr, arguments: tuple[t.Type, ...]
+    ) -> tuple[Method, ...]:
+        """The `Display.display` that spells each value of a format."""
+        holes = len(node.pieces) - 1
+        if len(arguments) != holes:
+            raise TypeCheckError(
+                node.loc,
+                "argument-count",
+                f"this format holds {holes} values, but {len(arguments)} follow",
+            )
+        return tuple(
+            self.display(written, found)
+            for written, found in zip(node.arguments, arguments, strict=True)
+        )
+
+    def display(self, node: ast.Expr, type_: t.Type) -> Method:
+        trait = self.context.prelude_trait("Display")
+        found = self.context.lookup(type_, "display", node.loc, self.module, trait)
+        if not isinstance(found, Method):
+            raise TypeCheckError(
+                node.loc,
+                "unsatisfied-bound",
+                f"{t.describe(type_)} does not implement Display, which a"
+                " value in a format requires",
+            )
+        return found
+
+    #
+    # Control
+    #
+
+    def visit_sequence_expr(
+        self, node: ast.SequenceExpr, left: t.Type, right: t.Type
+    ) -> t.Type:
+        if left != t.UNIT:
+            raise TypeCheckError(
+                node.left.loc,
+                "unused-value",
+                f"this {t.describe(left)} is dropped by the `;` after it;"
+                " write `let _ = ... in` to drop a value",
+            )
+        return right
+
+    def visit_if_expr(
+        self,
+        node: ast.IfExpr,
+        condition: t.Type,
+        consequence: t.Type,
+        alternative: t.Type,
+        expected: t.Type | None,
+    ) -> t.Type:
+        expect(t.BOOL, condition, node.condition.loc)
+        if expected is not None:
+            expect(expected, consequence, node.consequence.loc)
+            expect(expected, alternative, node.alternative.loc)
+        elif consequence != alternative:
+            raise TypeCheckError(
+                node.loc,
+                "type-mismatch",
+                f"branches have types {t.describe(consequence)} and"
+                f" {t.describe(alternative)}",
+            )
+        return consequence
+
+    def visit_let_pattern(self, pattern: ast.Pattern, init: t.Type) -> None:
+        if not self.exhaustive(((pattern,),), (init,)):
+            raise TypeCheckError(
+                pattern.loc,
+                "refutable-pattern",
+                f"this pattern does not match every {t.describe(init)}",
+            )
+
+    def visit_match_patterns(self, node: ast.MatchExpr, value: t.Type) -> None:
+        rows = tuple((arm.pattern,) for arm in node.arms)
+        for index, arm in enumerate(node.arms):
+            if not self.useful(rows[:index], rows[index], (value,)):
+                raise TypeCheckError(
+                    arm.pattern.loc,
+                    "unreachable-arm",
+                    "this arm never matches: the arms before it take every"
+                    " value it would",
+                )
+        if not self.exhaustive(rows, (value,)):
+            raise TypeCheckError(
+                node.loc,
+                "non-exhaustive-match",
+                f"this match does not cover every {t.describe(value)}",
+            )
+
+    def visit_match_expr(
+        self, node: ast.MatchExpr, arms: tuple[t.Type, ...], expected: t.Type | None
+    ) -> t.Type:
+        result = arms[0] if expected is None else expected
+        for arm, found in zip(node.arms, arms, strict=True):
+            expect(result, found, arm.body.loc)
+        return result
+
+    #
+    # Aggregates
+    #
+
+    def visit_array_expr(
+        self, node: ast.ArrayExpr, elements: tuple[t.Type, ...], expected: t.Type | None
+    ) -> t.ArrayType:
+        hint = element_hint(expected)
+        if hint is None and not elements:
+            raise TypeCheckError(
+                node.loc, "missing-annotation", "annotate the type of an empty array"
+            )
+        element = elements[0] if hint is None else hint
+        for written, found in zip(node.elements, elements, strict=True):
+            expect(element, found, written.loc)
+        return t.ArrayType(element, t.LengthType(len(elements)))
+
+    def visit_record_expr(
+        self, node: ast.RecordExpr, values: tuple[t.Type, ...], expected: t.Type | None
+    ) -> t.RecordType:
+        unique(tuple((f.name, f.loc) for f in node.fields), "field")
+        hints = record_hints(node, expected)
+        for f, found in zip(node.fields, values, strict=True):
+            if f.name in hints:
+                expect(hints[f.name], found, f.value.loc)
+        fields = (t.Field(f.name, v) for f, v in zip(node.fields, values, strict=True))
+        return t.RecordType(tuple(sorted(fields, key=lambda f: f.name)))
+
+    def construction_signature(
+        self, node: ast.ConstructionExpr, expected: t.Type | None, scope: Scope
+    ) -> Signature:
+        declaration, bound = self.constructed(node.type, expected, scope)
+        if not isinstance(declaration, t.StructDecl):
+            raise TypeCheckError(
+                node.loc, "not-a-struct", "only a struct can be constructed"
+            )
+        declared = tuple(f.declaration for f in declaration.node.field_list)
+        if fields_differ(node.fields, declared):
+            raise TypeCheckError(
+                node.loc,
+                "field-mismatch",
+                "construction must give exactly the declared fields",
+            )
+        return constructor(declaration, declared, node.fields, bound)
+
+    def visit_construction_expr(
+        self,
+        node: ast.ConstructionExpr,
+        signature: Signature,
+        values: tuple[t.Type, ...],
+    ) -> t.StructType:
+        type_ = signature.result(node.loc)
+        assert isinstance(type_, t.StructType)
+        self.context.check_type_bounds(type_, node.loc)
+        signature.expect(tuple(f.value for f in node.fields), values)
+        return type_
+
+    def case_signature(
+        self, node: ast.CaseExpr, expected: t.Type | None, scope: Scope
+    ) -> Signature:
+        declaration, bound = self.constructed(node.type, expected, scope)
+        if not isinstance(declaration, t.EnumDecl):
+            raise TypeCheckError(
+                node.loc, "not-an-enum", f"{node.type.name} is not an enum"
+            )
+        case = next((c for c in declaration.node.cases if c.name == node.case), None)
+        if case is None:
+            raise TypeCheckError(
+                node.loc, "missing-case", f"{node.type.name} has no case {node.case}"
+            )
+        declared = tuple(f.declaration for f in case.fields)
+        if fields_differ(node.fields, declared):
+            names = ", ".join(p.name for p in declared) or "none"
+            raise TypeCheckError(
+                node.loc,
+                "field-mismatch",
+                f"{node.case} is built from exactly its fields: {names}",
+            )
+        return constructor(declaration, declared, node.fields, bound)
+
+    def visit_case_expr(
+        self, node: ast.CaseExpr, signature: Signature, values: tuple[t.Type, ...]
+    ) -> Parts:
+        """The enum built, and the fields of the case in the order written."""
+        type_ = signature.result(node.loc)
+        assert isinstance(type_, t.EnumType)
+        self.context.check_type_bounds(type_, node.loc)
+        signature.expect(tuple(f.value for f in node.fields), values)
+        cases = self.context.cases(type_)
+        tag = next(i for i, (name, _) in enumerate(cases) if name == node.case)
+        fields = cases[tag][1]
+        names = [f.name for f in fields]
+        chosen = tuple(names.index(f.name) for f in node.fields)
+        return Parts(type_, fields, chosen, tag)
+
+    def constructed(
+        self, written: ast.IdType, expected: t.Type | None, scope: Scope
+    ) -> tuple[t.StructDecl | t.EnumDecl | None, Mapping[str, t.Type]]:
+        """The struct or enum a construction names, and its type arguments
+        where they are written or expected. A type parameter says nothing."""
+        found = lookup_type(scope, written.name, written.loc)
+        type_ = None if written.arguments else deduced(found, expected)
+        if type_ is None:
+            type_ = self.context.resolve(written, scope)
+        if isinstance(type_, t.StructDecl | t.EnumDecl):
+            return type_, {}
+        if not isinstance(type_, t.StructType | t.EnumType):
+            return None, {}
+        formals = (f.name for f in type_.declaration.node.formals)
+        return type_.declaration, dict(zip(formals, type_.arguments, strict=True))
+
+    def visit_dot_expr(self, node: ast.DotExpr, receiver: t.Type) -> int:
+        """Which of the receiver's fields is read."""
+        fields = self.context.fields(receiver)
+        index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
+        if index is None:
+            raise TypeCheckError(
+                node.loc,
+                "missing-field",
+                f"{t.describe(receiver)} has no field {node.member!r}",
+            )
+        return index
+
+    def visit_index_expr(
+        self, node: ast.IndexExpr, receiver: t.Type, index: t.Type
+    ) -> t.Type:
+        expect(t.USIZE, index, node.index.loc)
+        if not isinstance(receiver, t.ArrayType | t.SpanType):
+            raise TypeCheckError(
+                node.loc, "not-an-array", f"{t.describe(receiver)} is not an array"
+            )
+        return receiver.element
+
+    #
+    # Closures
+    #
+
+    def lambda_parameters(
+        self, node: ast.LambdaExpr, hint: t.FnType | None, scope: Scope
+    ) -> tuple[t.Type, ...]:
+        unique(tuple((p.name, p.loc) for p in node.params), "parameter")
+        return tuple(
+            self.parameter_type(p, index, hint, scope)
+            for index, p in enumerate(node.params)
+        )
+
+    def parameter_type(
+        self, param: ast.LambdaParam, index: int, hint: t.FnType | None, scope: Scope
+    ) -> t.Type:
+        if param.type is not None:
+            return self.context.resolve(param.type, scope)
+        if hint is None:
+            raise TypeCheckError(
+                param.loc,
+                "missing-annotation",
+                f"annotate {param.name}: nothing here says its type",
+            )
+        return hint.params[index]
+
+    def visit_lambda_expr(
+        self, node: ast.LambdaExpr, parameters: tuple[t.Type, ...], body: t.Type
+    ) -> t.FnType:
+        return t.FnType(parameters, body)
+
+    def closure_called(self, node: ast.CallExpr, callee: t.Type) -> t.FnType:
+        if not isinstance(callee, t.FnType):
+            raise TypeCheckError(
+                node.loc, "not-a-closure", f"{t.describe(callee)} is not a closure"
+            )
+        if len(node.arguments) != len(callee.params):
+            raise TypeCheckError(
+                node.loc,
+                "argument-count",
+                f"this closure takes {len(callee.params)} arguments",
+            )
+        return callee
+
+    def visit_call_expr(
+        self, node: ast.CallExpr, callee: t.FnType, arguments: tuple[t.Type, ...]
+    ) -> t.Type:
+        for written, parameter, found in zip(
+            node.arguments, callee.params, arguments, strict=True
+        ):
+            expect(parameter, found, written.loc)
+        return callee.result
+
+    #
+    # Method calls
+    #
+
+    def receiver_type(self, node: ast.MethodCallExpr, receiver: t.Type) -> t.Type:
+        """A method of the box itself, or else of what it holds."""
+        while (
+            isinstance(receiver, t.BoxType)
+            and self.method(receiver, node.method, node.loc) is None
+        ):
+            receiver = receiver.element
+        return receiver
+
+    def trait_called(
+        self, node: ast.StaticMethodCallExpr, scope: Scope
+    ) -> t.TraitDecl | None:
+        """The trait of `Trait.method(value, ...)`, which names the method
+        `value.method(...)` cannot when two of the value's traits have one."""
+        written = node.receiver
+        trait = scope.get(written.name) if isinstance(written, ast.IdType) else None
+        if not isinstance(trait, t.TraitDecl):
+            return None
+        if (
+            not isinstance(written, ast.IdType)
+            or written.arguments
+            or not node.arguments
+        ):
+            raise TypeCheckError(
+                node.loc,
+                "receiver-mismatch",
+                f"write {trait.name}.{node.method}(value, ...) to call the"
+                " trait's method on a value",
+            )
+        return trait
+
+    def method(
+        self, owner: t.Type, name: str, loc: Loc, trait: t.TraitDecl | None = None
+    ) -> Method | Builtin | Cast | None:
+        return self.context.lookup(owner, name, loc, self.module, trait)
+
+    def callee(
+        self,
+        owner: t.Type,
+        node: MethodCall,
+        has_receiver: bool,
+        scope: Scope,
+        trait: t.TraitDecl | None,
+    ) -> Method | Builtin:
+        found = self.method(owner, node.method, node.loc, trait)
+        if found is None:
+            raise TypeCheckError(
+                node.loc,
+                "missing-method",
+                f"{t.describe(owner)} has no method {node.method!r}",
+            )
+        if not isinstance(found, Method):
+            return self.builtin(found, node, has_receiver, scope)
+        if found.node.has_self != has_receiver:
+            message = (
+                "instance method requires a value receiver"
+                if found.node.has_self
+                else "static method requires a type receiver"
+            )
+            raise TypeCheckError(node.loc, "receiver-mismatch", message)
+        return found
+
+    def builtin(
+        self, found: Builtin | Cast, node: MethodCall, has_receiver: bool, scope: Scope
+    ) -> Builtin:
+        type_arguments = tuple(
+            self.context.resolve(a, scope) for a in node.type_arguments
+        )
+        if isinstance(found, Cast):
+            if len(type_arguments) != 1:
+                raise TypeCheckError(
+                    node.loc,
+                    "type-argument-count",
+                    f"{node.method} takes one type argument, as in"
+                    f" value.{node.method}::<T>()",
+                )
+            found, type_arguments = self.cast(found, type_arguments[0], node.loc), ()
+        counts_differ = len(node.arguments) != len(found.params)
+        if has_receiver == found.static or type_arguments or counts_differ:
+            on = "its type" if found.static else "a receiver"
+            raise TypeCheckError(
+                node.loc,
+                "argument-count",
+                f"{node.method} takes {on} and {len(found.params)} arguments",
+            )
+        return found
+
+    def visit_builtin_call(
+        self, node: MethodCall, method: Builtin, arguments: tuple[t.Type, ...]
+    ) -> t.Type:
+        for written, parameter, found in zip(
+            node.arguments, method.params, arguments, strict=True
+        ):
+            expect(parameter, found, written.loc)
+        return method.result
+
+    def method_signature(
+        self, method: Method, node: MethodCall, expected: t.Type | None, scope: Scope
+    ) -> Signature:
+        """A method as its caller sees it: a trait's declaration when it has
+        one, with the type arguments written, or what the expected type says
+        of them."""
+        view = self.context.view(method)
+        formals = tuple(f.name for f in view.formals)
+        if len(node.arguments) != len(view.params):
+            raise TypeCheckError(
+                node.loc,
+                "argument-count",
+                f"{node.method} expects {len(view.params)} arguments,"
+                f" got {len(node.arguments)}",
+            )
+        written = {
+            **self.context.home(method, view).visible,
+            **dict(method.bindings),
+            "Self": method.receiver,
+        }
+        parameters = tuple(p.type for p in view.params)
+        signature = Signature(formals, written, parameters, view.return_type, {})
+        if node.type_arguments or not formals:
+            return replace(signature, bound=self.type_arguments(node, method, scope))
+        if view.return_type is None or expected is None:
+            return signature
+        return replace(
+            signature,
+            bound=bind_formals(view.return_type, expected, frozenset(formals), {}),
+        )
+
+    def type_arguments(
+        self, node: MethodCall, method: Method, scope: Scope
+    ) -> dict[str, t.Type]:
+        formals = self.context.view(method).formals
+        if len(node.type_arguments) != len(formals):
+            raise TypeCheckError(
+                node.loc,
+                "type-argument-count",
+                f"{node.method} expects {len(formals)} type arguments",
+            )
+        written = tuple(self.context.resolve(a, scope) for a in node.type_arguments)
+        self.require_bounds(method, written, node.loc)
+        return dict(zip((f.name for f in formals), written, strict=True))
+
+    def require_bounds(
+        self, method: Method, type_arguments: tuple[t.Type, ...], loc: Loc
+    ) -> None:
+        view = self.context.view(method)
+        home = self.context.home(method, view)
+        self.context.check_bounds(view.formals, type_arguments, loc, home)
+
+    def visit_method_call(
+        self,
+        node: MethodCall,
+        method: Method,
+        signature: Signature,
+        arguments: tuple[t.Type, ...],
+    ) -> Call:
+        type_arguments = signature.arguments(node.loc)
+        self.require_bounds(method, type_arguments, node.loc)
+        signature.expect(node.arguments, arguments)
+        return Call(method, type_arguments, signature.result(node.loc))
 
     def cast(self, found: Cast, target: t.Type, loc: Loc) -> Builtin:
         """`value.cast::<To>()`: both types are Pod, and of one size."""
@@ -51,6 +637,74 @@ class Typer:
                     f" {t.describe(target)} is {now}: a cast keeps every byte",
                 )
         return Builtin("cast", source, target)
+
+    #
+    # Patterns
+    #
+
+    def visit_unit_pattern(self, pattern: ast.LiteralPattern, subject: t.Type) -> None:
+        expect(subject, t.UNIT, pattern.loc)
+
+    def visit_literal_pattern(
+        self, pattern: ast.LiteralPattern, subject: t.Type, literal: t.Type
+    ) -> Method | Operation:
+        """What tests a value against a literal: an instruction, or for a
+        text the prelude's `eq`."""
+        expect(subject, literal, pattern.loc)
+        if subject == t.TEXT:
+            eq = self.method(t.TEXT, "eq", pattern.loc)
+            assert isinstance(eq, Method)
+            return eq
+        found = self.instruction("==", subject)
+        assert found is not None
+        return Operation(found[0], t.BOOL)
+
+    def visit_case_pattern(
+        self, pattern: ast.CasePattern, subject: t.Type, scope: Scope
+    ) -> Parts:
+        named = lookup_type(scope, pattern.type, pattern.loc)
+        if not isinstance(subject, t.EnumType) or subject.declaration is not named:
+            raise TypeCheckError(
+                pattern.loc,
+                "pattern-mismatch",
+                f"a {t.describe(subject)} is never a {pattern.type}",
+            )
+        unique(tuple((f.name, f.loc) for f in pattern.fields), "field")
+        cases = self.context.cases(subject)
+        tag = next((i for i, c in enumerate(cases) if c[0] == pattern.case), None)
+        if tag is None:
+            raise TypeCheckError(
+                pattern.loc,
+                "missing-case",
+                f"{t.describe(subject)} has no case {pattern.case}",
+            )
+        of = f"{pattern.type}.{pattern.case}"
+        return Parts(subject, cases[tag][1], chosen(pattern, cases[tag][1], of), tag)
+
+    def visit_struct_pattern(
+        self, pattern: ast.StructPattern, subject: t.Type, scope: Scope
+    ) -> Parts:
+        if pattern.type is None:
+            if not isinstance(subject, t.RecordType):
+                raise TypeCheckError(
+                    pattern.loc,
+                    "pattern-mismatch",
+                    f"a {t.describe(subject)} is not a record",
+                )
+        elif not isinstance(
+            subject, t.StructType
+        ) or subject.declaration is not lookup_type(scope, pattern.type, pattern.loc):
+            raise TypeCheckError(
+                pattern.loc,
+                "pattern-mismatch",
+                f"a {t.describe(subject)} is never a {pattern.type}",
+            )
+        fields = self.context.fields(subject)
+        return Parts(subject, fields, chosen(pattern, fields, t.describe(subject)))
+
+    #
+    # Impls
+    #
 
     def visit_impl(self, impl: t.ImplDecl, self_type: t.Type, types: Scope) -> None:
         self.reject_overlap(impl)
@@ -261,6 +915,200 @@ class Typer:
                 return ()
 
 
+type MethodCall = ast.MethodCallExpr | ast.StaticMethodCallExpr
+
+
+@dataclass(frozen=True)
+class Operation:
+    """An instruction and the type of its value; with no template, the
+    operand is the value as it is."""
+
+    template: str | None
+    type: t.Type
+
+
+@dataclass(frozen=True)
+class Call:
+    method: Method
+    type_arguments: tuple[t.Type, ...]
+    result: t.Type
+
+
+@dataclass(frozen=True)
+class Parts:
+    """A struct, a record or one case of an enum taken apart, or put together:
+    its fields, and which of them each field written stands for."""
+
+    type: t.Type
+    fields: tuple[t.Field, ...]
+    chosen: tuple[int, ...]
+    tag: int | None = None
+
+
+@dataclass(frozen=True)
+class Signature:
+    """What the arguments of a call, or the fields of a construction, are
+    held to: the type written for each, and the type arguments known so far.
+    Each argument in turn is given what the ones before it taught, so
+    `Cons { head = x, tail = Nil }` learns `T` from `x` before `Nil` needs it.
+
+    The types are written where the callee is declared, and `written` is what
+    names mean there. `answer` is what comes back: a written type, none for
+    Unit, or the struct or enum being built.
+    """
+
+    formals: tuple[str, ...]
+    written: Scope
+    parameters: tuple[ast.Type, ...]
+    answer: ast.Type | t.StructDecl | t.EnumDecl | None
+    bound: Mapping[str, t.Type]
+
+    def hint(self, index: int) -> t.Type | None:
+        parameter = self.parameters[index]
+        needed = mentioned_names(parameter) & frozenset(self.formals)
+        return self.resolve(parameter) if needed <= self.bound.keys() else None
+
+    def learn(self, index: int, actual: t.Type) -> Signature:
+        formals = frozenset(self.formals)
+        bound = bind_formals(self.parameters[index], actual, formals, self.bound)
+        return replace(self, bound=bound)
+
+    def arguments(self, loc: Loc) -> tuple[t.Type, ...]:
+        missing = tuple(f for f in self.formals if f not in self.bound)
+        if missing:
+            raise TypeCheckError(
+                loc,
+                "cannot-infer",
+                f"cannot infer {', '.join(missing)}; write the type arguments",
+            )
+        return tuple(self.bound[f] for f in self.formals)
+
+    def resolve(self, node: ast.Type) -> t.Type:
+        return resolve(node, {**self.written, **self.bound})
+
+    def expect(self, nodes: tuple[ast.Expr, ...], found: tuple[t.Type, ...]) -> None:
+        for node, parameter, type_ in zip(nodes, self.parameters, found, strict=True):
+            expect(self.resolve(parameter), type_, node.loc)
+
+    def result(self, loc: Loc) -> t.Type:
+        arguments = self.arguments(loc)
+        match self.answer:
+            case t.StructDecl():
+                return t.StructType(self.answer, arguments)
+            case t.EnumDecl():
+                return t.EnumType(self.answer, arguments)
+            case None:
+                return t.UNIT
+            case _:
+                return self.resolve(self.answer)
+
+
+def expect(expected: t.Type, found: t.Type, loc: Loc) -> None:
+    if found != expected:
+        raise TypeCheckError(
+            loc,
+            "type-mismatch",
+            f"expected {t.describe(expected)}, found {t.describe(found)}",
+        )
+
+
+def boxed_hint(expected: t.Type | None) -> t.Type | None:
+    return expected.element if isinstance(expected, t.BoxType) else None
+
+
+def element_hint(expected: t.Type | None) -> t.Type | None:
+    return expected.element if isinstance(expected, t.ArrayType) else None
+
+
+def record_hints(node: ast.RecordExpr, expected: t.Type | None) -> Mapping[str, t.Type]:
+    """The type each field is expected to have, when the record expected has
+    exactly the fields written."""
+    if not isinstance(expected, t.RecordType):
+        return {}
+    hints = {f.name: f.type for f in expected.fields}
+    return hints if set(hints) == {f.name for f in node.fields} else {}
+
+
+def lambda_hint(node: ast.LambdaExpr, expected: t.Type | None) -> t.FnType | None:
+    if isinstance(expected, t.FnType) and len(expected.params) == len(node.params):
+        return expected
+    return None
+
+
+def literal_first(node: ast.BinaryExpr) -> bool:
+    """`0 == n`: a literal has no effects, so its type can come second."""
+    return is_literal(node.left) and not is_literal(node.right)
+
+
+#
+# Operators and construction
+#
+
+
+OPERATOR_METHODS: Mapping[str, str] = {"==": "eq", "!=": "ne"}
+
+
+def integer_type(expected: t.Type | None) -> t.PrimitiveType:
+    if isinstance(expected, t.PrimitiveType) and expected.name in builtins.INTEGERS:
+        return expected
+    return t.INT32
+
+
+def undefined(operator: str, type_: t.Type, loc: Loc) -> TypeCheckError:
+    return TypeCheckError(
+        loc,
+        "undefined-operator",
+        f"operator {operator} is not defined for {t.describe(type_)}",
+    )
+
+
+def fields_differ(
+    written: tuple[ast.RecordField, ...], declared: tuple[ast.Param, ...]
+) -> bool:
+    return {f.name for f in written} != {p.name for p in declared}
+
+
+def constructor(
+    declaration: t.StructDecl | t.EnumDecl,
+    declared: tuple[ast.Param, ...],
+    written: tuple[ast.RecordField, ...],
+    bound: Mapping[str, t.Type],
+) -> Signature:
+    """The fields of a struct, or of an enum's case, in the order written."""
+    unique(tuple((f.name, f.loc) for f in written), "field")
+    types = {p.name: p.type for p in declared}
+    formals = tuple(f.name for f in declaration.node.formals)
+    parameters = tuple(types[f.name] for f in written)
+    return Signature(
+        formals, declaration.module.visible, parameters, declaration, bound
+    )
+
+
+def deduced(
+    found: t.Type | t.Declaration, expected: t.Type | None
+) -> t.Type | t.StructDecl | t.EnumDecl | None:
+    """A generic struct or enum named without its arguments: the expected
+    type when it is one of it, and else the declaration, whose arguments are
+    read off the fields. None for any other name."""
+    if not isinstance(found, t.StructDecl | t.EnumDecl) or not found.node.formals:
+        return None
+    if isinstance(expected, t.StructType | t.EnumType):
+        return expected if expected.declaration is found else found
+    return found
+
+
+def chosen(
+    pattern: ast.StructPattern | ast.CasePattern, fields: tuple[t.Field, ...], of: str
+) -> tuple[int, ...]:
+    names = [f.name for f in fields]
+    for f in pattern.fields:
+        if f.name not in names:
+            raise TypeCheckError(
+                f.loc, "missing-field", f"{of} has no field {f.name!r}"
+            )
+    return tuple(names.index(f.name) for f in pattern.fields)
+
+
 #
 # Patterns
 #
@@ -312,8 +1160,13 @@ def field_pattern(
 ) -> ast.Pattern:
     for f in pattern.fields:
         if f.name == name:
-            return f.pattern or ast.BindPattern(loc=f.loc, name=name)
+            return written_pattern(f)
     return ast.WildcardPattern(loc=pattern.loc)
+
+
+def written_pattern(f: ast.FieldPattern) -> ast.Pattern:
+    """`{ x }` binds the field `x` to the name `x`."""
+    return f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
 
 
 # Where a pattern the checker makes up stands: it is never reported.
@@ -360,29 +1213,3 @@ def literal_value(node: ast.Expr) -> int | float | None:
             return -value if sign == "-" else value
         case _:
             return None
-
-
-#
-# Type arguments
-#
-
-
-def deduce(
-    formals: tuple[str, ...],
-    pairs: tuple[tuple[ast.Type, t.Type], ...],
-    loc: Loc,
-) -> tuple[t.Type, ...]:
-    """Read type arguments off the concrete types that meet each annotation."""
-    bound = reduce(
-        lambda acc, pair: bind_formals(pair[0], pair[1], frozenset(formals), acc),
-        pairs,
-        dict[str, t.Type](),
-    )
-    missing = tuple(f for f in formals if f not in bound)
-    if missing:
-        raise TypeCheckError(
-            loc,
-            "cannot-infer",
-            f"cannot infer {', '.join(missing)}; write the type arguments",
-        )
-    return tuple(bound[f] for f in formals)

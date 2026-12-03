@@ -1,17 +1,12 @@
-"""Check every method, and lower each one that `main` reaches.
+"""Lower each method `main` reaches, checking every method on the way.
 
-Checking and lowering are one walk of a body: `Body` gives each expression its
-type and its lowered form together. That walk runs twice. Every method is
-walked once where it is declared, with each type parameter rigid and standing
-for nothing, so an error is reported whether or not anything calls the method,
-and once for every type; what that walk lowers is thrown away. Then each
-method `main` reaches is walked once per set of type arguments, and kept.
-
-Where the rules leave a choice, checking takes the expected type when there is one
-(an annotation, a parameter, a field) and synthesizes one when there is not. An
-operator takes two values of one type; the builtins table says whether that type
-has it. A method is found in the impls in scope, the type's own before traits',
-and two candidates in one tier are a conflict.
+One walk of a body, `Body`, visits each expression's parts and hands what
+they came to to two visitors: the typer (typer.py) answers the expression's
+type, and the `Lowerer` its lowered form. The walk runs twice. Every
+declaration is lowered once where it is written, with each type parameter
+standing for nothing, so an error is reported whether or not anything calls
+the method; what that lowers is thrown away. Then each method `main` reaches
+is lowered once per set of type arguments, and kept.
 """
 
 import dataclasses
@@ -26,27 +21,33 @@ from . import types as t
 from .excepts import TypeCheckError, UserError
 from .scopes import (
     Builtin,
-    Cast,
     Context,
     Layout,
     Method,
     Scope,
-    bind_formals,
     declare,
-    lookup_type,
-    mentioned_names,
     resolve,
     round_up,
     unique,
 )
 from .source import Loc
 from .typer import (
+    Call,
+    Operation,
+    Parts,
+    Signature,
     Typer,
-    deduce,
+    boxed_hint,
+    element_hint,
+    expect,
     irrefutable,
     is_constant,
     is_literal,
+    lambda_hint,
+    literal_first,
     literal_value,
+    record_hints,
+    written_pattern,
 )
 
 __all__ = ["lower"]
@@ -249,8 +250,8 @@ class Program:
         values = self.body_values(node, self_type, values)
         names = tuple(name for name, _ in parameters)
         self.trace(node.body, names, frozenset(values) - frozenset(names))
-        body = Body(self, types, values, name, module, slots)
-        made = body.returned(node.body, result)
+        typer, lowerer = Typer(self.context, module), Lowerer(self, name, slots)
+        made = Body(typer, lowerer, types, values).returned(node.body, result)
         body = self.finish(made.ir, result, slots)
         return lir.Function(name, taken, returned, body, frame=slots.frame)
 
@@ -265,12 +266,11 @@ class Program:
         a mention of one is a use of `self`."""
         if id(body) in self.uses.dead:
             return
-        scope = {
-            **dict.fromkeys(aliases, Var("self")),
-            **{n: Var(n) for n in parameters},
-        }
+        variables = {n: Var(n) for n in parameters}
+        fields = dict.fromkeys(aliases, variables["self"]) if aliases else {}
+        scope = {**fields, **variables}
         before = trace(body, scope, frozenset(), self.uses)
-        unused = frozenset(scope[n] for n in parameters) - before
+        unused = frozenset(variables.values()) - before
         self.uses.dead[id(body)] = tuple(sorted(v.name for v in unused))
 
     def take_parameters(
@@ -699,8 +699,9 @@ class Program:
                 "a const is a literal: a number, or an array or a record of literals",
             )
         name = f"const {module.name}.{node.name}"
-        body = Body(self, module.visible, {}, name, module, Slots(self.pointer))
-        checked = body.check(node.value, type_)
+        lowerer = Lowerer(self, name, Slots(self.pointer))
+        body = Body(Typer(self.context, module), lowerer, module.visible, {})
+        checked = body.checked(node.value, type_).ir
         if self.context.zero_size(type_):
             return Typed(lir.Nothing(), type_)
         if self.scalar(type_) is not None:
@@ -1033,9 +1034,8 @@ class Program:
         at, index = lir.Local("at", self.pointer), lir.Local("index", self.pointer)
         count, env = lir.Local("count", self.pointer), lir.Local("env", self.pointer)
         code = lir.Local("code", I32)
-        prelude = self.context.declarations.modules[modules.prelude().name]
         slots = Slots(self.pointer)
-        body = Body(self, prelude.visible, {}, name, prelude, slots)
+        body = Lowerer(self, name, slots)
         # The code owns the environment it is called with, and this loop
         # only reads the closure: one more owner for each call.
         kept = lir.Call("@retain", (env,), lir.Empty())
@@ -1305,445 +1305,566 @@ class Slots:
 
 @dataclass(frozen=True)
 class Body:
-    """Check and lower the expressions of one specialized body.
+    """The walk of one body. It visits the parts of each expression, then
+    hands what they came to to the typer and to the lowerer."""
 
-    `function` names the function being lowered; its closures are named after it.
-    `module` is where the body is written, which decides the impls in scope.
-    """
-
-    program: Program
+    typer: Typer
+    lowerer: Lowerer
     scope: Scope
     values: Mapping[str, Typed]
-    function: str
-    module: t.Module
-    slots: Slots
 
-    @property
-    def typer(self) -> Typer:
-        return Typer(self.program.context, self.module)
+    def returned(self, node: ast.Expr, expected: t.Type | None) -> Typed:
+        lowerer = self.lowerer
+        entry = lowerer.dead(self.unused(node))
+        mark = lowerer.mark()
+        return lowerer.give(self.checked(node, expected), mark, entry)
 
-    def check(self, node: ast.Expr, expected: t.Type) -> lir.Expr:
-        return self.checked(node, expected).ir
-
-    def checked(self, node: ast.Expr, expected: t.Type) -> Typed:
-        """Lower an expression that must have a type."""
-        value = self.lower(node, expected)
-        self.coerce(value, expected, node.loc)
+    def checked(self, node: ast.Expr, required: t.Type | None) -> Typed:
+        value = self.expr(node, required)
+        if required is not None:
+            expect(required, value.type, node.loc)
         return value
 
-    def lower(self, node: ast.Expr, expected: t.Type | None = None) -> Typed:
-        """Lower an expression; `expected`, when given, is only a hint.
-
-        Literals whose type depends on their context use it; callers that need
-        the type exactly call `check`. What the expression came to own and
-        handed to nobody is released after it, once its value does not read
-        from that.
-        """
-        slots = self.slots
-        outer, mark = slots.mark, len(slots.pending)
-        slots.mark = mark
+    def expr(self, node: ast.Expr, expected: t.Type | None = None) -> Typed:
+        """An expression's value. `expected` is only a hint: a literal takes
+        its type from it."""
+        slots = self.lowerer.slots
+        outer, slots.mark = slots.mark, len(slots.pending)
         value = self.form(node, expected)
-        slots.mark = outer
-        return self.settle(value, mark)
+        mark, slots.mark = slots.mark, outer
+        return self.lowerer.settle(value, mark)
 
-    def form(self, node: ast.Expr, expected: t.Type | None = None) -> Typed:
-        """Lower an expression by what it is."""
+    def form(self, node: ast.Expr, expected: t.Type | None) -> Typed:
         match node:
-            case ast.BoolExpr(value=value):
-                return Typed(lir.Const(I32, int(value)), t.BOOL)
-            case ast.IntExpr() | ast.FloatExpr() | ast.UnaryExpr() if (
-                value := literal_value(node)
-            ) is not None:
-                return self.literal(value, expected, node.loc)
-            case ast.StringExpr(value=value):
-                return Typed(self.program.text(value.encode("utf-8")), t.TEXT)
-            case ast.LidExpr(name=name):
-                constants = self.module.constants
-                parameter = self.scope.get(name)
-                if name in self.values:
-                    return self.used(node, self.values[name])
-                if isinstance(parameter, t.ParamType):
-                    # A const parameter is the number it stands for.
-                    count = lir.Const(self.program.pointer, t.number(parameter))
-                    return Typed(count, t.USIZE)
-                if name in constants:
-                    return self.program.constant(constants[name])
-                raise TypeCheckError(
-                    node.loc, "missing-symbol", f"unknown name {name!r}"
-                )
+            case ast.BoolExpr():
+                return self.lowerer.visit_bool_expr(node)
+            case ast.IntExpr() | ast.FloatExpr() | ast.UnaryExpr() if is_literal(node):
+                return self.number(node, expected)
+            case ast.StringExpr():
+                return self.lowerer.visit_string_expr(node)
+            case ast.LidExpr():
+                return self.lid_expr(node)
             case ast.ParenExpr(value=None):
                 return Typed(lir.Nothing(), t.UNIT)
             case ast.ParenExpr(value=value) if value is not None:
-                return self.lower(value, expected)
+                return self.expr(value, expected)
             case ast.LetExpr():
-                return self.let(node, expected)
-            case ast.SequenceExpr(left=left, right=right):
-                first = self.lower(left, t.UNIT)
-                if first.type != t.UNIT:
-                    raise TypeCheckError(
-                        left.loc,
-                        "unused-value",
-                        f"this {t.describe(first.type)} is dropped by the `;`"
-                        " after it; write `let _ = ... in` to drop a value",
-                    )
-                then = self.lower(right, expected)
-                return Typed(lir.Seq(first.ir, then.ir), then.type, then.owned)
+                return self.let_expr(node, expected)
+            case ast.SequenceExpr():
+                return self.sequence_expr(node, expected)
             case ast.IfExpr():
                 return self.if_expr(node, expected)
             case ast.UnaryExpr(operator="&"):
-                return self.box(node, expected)
+                return self.box_expr(node, expected)
             case ast.UnaryExpr():
-                return self.unary(node)
+                return self.unary_expr(node)
             case ast.DerefExpr():
-                boxed = self.lower(node.receiver)
-                if not isinstance(boxed.type, t.BoxType):
-                    raise TypeCheckError(
-                        node.loc,
-                        "type-mismatch",
-                        f"`.*` copies out of a box, and a {t.describe(boxed.type)}"
-                        " is not one",
-                    )
-                return self.deref(boxed)
+                return self.deref_expr(node)
+            case ast.BinaryExpr(operator="and" | "or"):
+                return self.logical_expr(node)
             case ast.BinaryExpr():
-                return self.binary(node)
+                return self.binary_expr(node)
             case ast.ConversionExpr():
-                return self.conversion(node)
+                return self.conversion_expr(node)
             case ast.FmtExpr():
-                return self.fmt(node)
+                return self.fmt_expr(node)
             case ast.ArrayExpr():
-                return self.array(node, expected)
+                return self.array_expr(node, expected)
             case ast.RecordExpr():
-                return self.record(node, expected)
-            case ast.CaseExpr():
-                return self.case(node, expected)
-            case ast.LambdaExpr():
-                return self.closure(node, expected)
-            case ast.CallExpr():
-                return self.call_closure(node)
-            case ast.MatchExpr():
-                return self.match(node, expected)
+                return self.record_expr(node, expected)
             case ast.ConstructionExpr():
-                return self.construct(node, expected)
+                return self.construction_expr(node, expected)
+            case ast.CaseExpr():
+                return self.case_expr(node, expected)
+            case ast.LambdaExpr():
+                return self.lambda_expr(node, expected)
+            case ast.CallExpr():
+                return self.call_expr(node)
+            case ast.MatchExpr():
+                return self.match_expr(node, expected)
             case ast.DotExpr():
-                return self.dot(node)
+                return self.dot_expr(node)
             case ast.IndexExpr():
-                return self.index(node)
+                return self.index_expr(node)
             case ast.MethodCallExpr():
-                # A method of the box itself, or else of what it holds.
-                receiver = self.lower(node.receiver)
-                while (
-                    isinstance(receiver.type, t.BoxType)
-                    and self.program.context.lookup(
-                        receiver.type, node.method, node.loc, self.module
-                    )
-                    is None
-                ):
-                    receiver = self.deref(receiver)
-                return self.call(receiver.type, receiver, node, expected)
+                return self.method_call_expr(node, expected)
             case ast.StaticMethodCallExpr():
-                if isinstance(node.receiver, ast.IdType):
-                    named = self.scope.get(node.receiver.name)
-                    if isinstance(named, t.TraitDecl):
-                        return self.call_through(named, node, expected)
-                owner = resolve(node.receiver, self.scope)
-                return self.call(owner, None, node, expected)
+                return self.static_method_call_expr(node, expected)
             case _:
                 raise NotImplementedError()
 
-    def literal(self, value: int | float, expected: t.Type | None, loc: Loc) -> Typed:
-        """A number literal, with its sign.
+    #
+    # Literals, names and operators
+    #
 
-        An integer literal is of the integer type expected, or else Int32; a
-        float literal is a Float32 if that is expected, or else a Float64.
-        """
-        if isinstance(value, float):
-            type_ = t.FLOAT32 if expected == t.FLOAT32 else t.FLOAT64
-            if not builtins.float_fits(value, type_.name):
-                raise TypeCheckError(
-                    loc,
-                    "literal-out-of-range",
-                    f"this literal is too large for a {t.describe(type_)}",
-                )
+    def number(self, node: ast.Expr, expected: t.Type | None) -> Typed:
+        value = literal_value(node)
+        assert value is not None
+        type_ = self.typer.visit_number(node, value, expected)
+        return self.lowerer.visit_number(value, type_)
+
+    def lid_expr(self, node: ast.LidExpr) -> Typed:
+        name, module = node.name, self.typer.module
+        if name in self.values:
+            last = self.uses.last.get(id(node))
+            dying = None if last is None else self.values[last]
+            return self.lowerer.visit_lid_expr(node, self.values[name], dying)
+        parameter = self.scope.get(name)
+        if isinstance(parameter, t.ParamType):
+            return self.lowerer.visit_const_parameter(parameter)
+        if name in module.constants:
+            return self.lowerer.program.constant(module.constants[name])
+        raise TypeCheckError(node.loc, "missing-symbol", f"unknown name {name!r}")
+
+    def box_expr(self, node: ast.UnaryExpr, expected: t.Type | None) -> Typed:
+        operand = self.expr(node.operand, boxed_hint(expected))
+        type_ = self.typer.visit_box_expr(node, operand.type)
+        return self.lowerer.visit_box_expr(type_, operand)
+
+    def unary_expr(self, node: ast.UnaryExpr) -> Typed:
+        operand = self.expr(node.operand)
+        operation = self.typer.visit_unary_expr(node, operand.type)
+        return self.lowerer.visit_operation(operation, (operand,))
+
+    def deref_expr(self, node: ast.DerefExpr) -> Typed:
+        receiver = self.expr(node.receiver)
+        self.typer.visit_deref_expr(node, receiver.type)
+        return self.lowerer.deref(receiver)
+
+    def logical_expr(self, node: ast.BinaryExpr) -> Typed:
+        left, right = self.expr(node.left, t.BOOL), self.expr(node.right, t.BOOL)
+        self.typer.visit_logical_expr(node, left.type, right.type)
+        skipped = self.named(self.uses.skipped.get(id(node), ()))
+        return self.lowerer.visit_logical_expr(node, left, right, skipped)
+
+    def binary_expr(self, node: ast.BinaryExpr) -> Typed:
+        if literal_first(node):
+            right = self.expr(node.right)
+            left = self.expr(node.left, right.type)
         else:
-            type_ = (
-                expected
-                if isinstance(expected, t.PrimitiveType)
-                and expected.name in builtins.INTEGERS
-                else t.INT32
-            )
-            if not builtins.literal_fits(
-                value, type_.name, self.program.pointer.valtype
-            ):
-                raise TypeCheckError(
-                    loc, "literal-out-of-range", f"{value} is not a {t.describe(type_)}"
-                )
-        valtype = builtins.valtype(type_.name, self.program.pointer.valtype)
-        return Typed(lir.Const(lir.Scalar(valtype), value), type_)
+            left = self.expr(node.left)
+            call = self.typer.operator_call(node, left.type)
+            if call is not None:
+                return self.call(left.type, left, call, t.BOOL)
+            right = self.expr(node.right, left.type)
+        operation = self.typer.visit_binary_expr(node, left.type, right.type)
+        return self.lowerer.visit_binary_expr(node, operation, left, right)
 
-    def coerce(self, value: Typed, expected: t.Type, loc: Loc) -> lir.Expr:
-        """Pass a value where a type is expected; the two must be equal."""
-        if value.type == expected:
-            return value.ir
-        raise TypeCheckError(
-            loc,
-            "type-mismatch",
-            f"expected {t.describe(expected)}, found {t.describe(value.type)}",
+    def conversion_expr(self, node: ast.ConversionExpr) -> Typed:
+        value = self.expr(node.value)
+        conversion = self.typer.visit_conversion_expr(node, value.type)
+        return self.lowerer.visit_conversion_expr(conversion, value)
+
+    def fmt_expr(self, node: ast.FmtExpr) -> Typed:
+        arguments = tuple(self.expr(a) for a in node.arguments)
+        displays = self.typer.visit_fmt_expr(node, types(arguments))
+        return self.lowerer.visit_fmt_expr(node, displays, arguments)
+
+    #
+    # Control
+    #
+
+    def sequence_expr(self, node: ast.SequenceExpr, expected: t.Type | None) -> Typed:
+        left, right = self.expr(node.left, t.UNIT), self.expr(node.right, expected)
+        type_ = self.typer.visit_sequence_expr(node, left.type, right.type)
+        return self.lowerer.visit_sequence_expr(type_, left, right)
+
+    def if_expr(self, node: ast.IfExpr, expected: t.Type | None) -> Typed:
+        condition = self.expr(node.condition, t.BOOL)
+        consequence = self.branch(node.consequence, expected)
+        alternative = self.branch(node.alternative, expected)
+        type_ = self.typer.visit_if_expr(
+            node,
+            condition.type,
+            consequence.value.type,
+            alternative.value.type,
+            expected,
         )
+        return self.lowerer.visit_if_expr(type_, condition, consequence, alternative)
 
-    def type_of(self, node: ast.Type) -> t.Type:
-        """Resolve a written type, checking each struct's bounds on its arguments."""
-        return self.program.context.resolve(node, self.scope)
+    def branch(self, node: ast.Expr, expected: t.Type | None) -> Branch:
+        mark = self.lowerer.mark()
+        entry = self.lowerer.dead(self.unused(node))
+        return Branch(self.expr(node, expected), mark, entry)
+
+    def let_expr(self, node: ast.LetExpr, expected: t.Type | None) -> Typed:
+        lowerer = self.lowerer
+        mark = lowerer.mark()
+        annotation = None if node.type is None else self.resolve(node.type)
+        init = self.checked(node.init, annotation)
+        body, binding = self.bound(node.pattern, init, node.body)
+        left = lowerer.released(mark)
+        return lowerer.visit_let_expr(binding, left, body.expr(node.body, expected))
+
+    def bound(
+        self, pattern: ast.Pattern, value: Typed, body: ast.Expr
+    ) -> tuple[Body, Binding]:
+        """A `let`'s body with the pattern's names, and what binds them."""
+        lowerer = self.lowerer
+        if isinstance(pattern, ast.BindPattern):
+            unused = pattern.name in self.uses.unused.get(id(body), frozenset())
+            local = lowerer.variable(pattern, value.type)
+            held = value.ir if unused else lowerer.hold(value)
+            inner = self.bind(pattern.name, Typed(local, value.type))
+            return inner, Binding(local, held, ())
+        local, subject = lowerer.subject("let", pattern.loc, value)
+        test = self.pattern(pattern, subject)
+        self.typer.visit_let_pattern(pattern, value.type)
+        inner, parts = self.bind_all(test.bindings, body)
+        return inner, Binding(local, value.ir, parts)
+
+    def match_expr(self, node: ast.MatchExpr, expected: t.Type | None) -> Typed:
+        lowerer = self.lowerer
+        mark = lowerer.mark()
+        value = self.expr(node.value)
+        local, subject = lowerer.subject("match", node.loc, value)
+        left = lowerer.set_aside(mark)
+        tests = tuple(self.pattern(arm.pattern, subject) for arm in node.arms)
+        self.typer.visit_match_patterns(node, value.type)
+        arms: list[Arm] = []
+        for arm, test in zip(node.arms, tests, strict=True):
+            first = arms[0].branch.value.type if arms else None
+            hint = first if expected is None else expected
+            arms.append(self.arm(arm, test, left, hint))
+        found = tuple(arm.branch.value.type for arm in arms)
+        type_ = self.typer.visit_match_expr(node, found, expected)
+        return lowerer.visit_match_expr(type_, local, value, tests, tuple(arms))
+
+    def arm(
+        self,
+        arm: ast.MatchArm,
+        test: Test,
+        left: tuple[Owned, ...],
+        expected: t.Type | None,
+    ) -> Arm:
+        """One arm of a match. What the matched value left owned, itself
+        perhaps, is released as the arm is entered, once each name the arm
+        uses owns its part. What the other arms use and this one does not is
+        named as it was before the pattern's names."""
+        lowerer = self.lowerer
+        dead = lowerer.dead(self.unused(arm.body))
+        start = lowerer.restore(left)
+        body, held = self.bind_all(test.bindings, arm.body)
+        entry = (*dead, *lowerer.released(start))
+        mark = lowerer.mark()
+        return Arm(Branch(body.expr(arm.body, expected), mark, entry), held)
+
+    #
+    # Patterns
+    #
+
+    def pattern(self, pattern: ast.Pattern, subject: Typed) -> Test:
+        """A pattern that tests something meets what a box holds, not the box."""
+        if not irrefutable(pattern):
+            subject = self.lowerer.through(subject)
+        typer, scope = self.typer, self.scope
+        match pattern:
+            case ast.WildcardPattern():
+                return Test(None, ())
+            case ast.BindPattern():
+                return Test(None, ((pattern, subject),))
+            case ast.LiteralPattern(value=ast.ParenExpr()):
+                typer.visit_unit_pattern(pattern, subject.type)
+                return Test(None, ())
+            case ast.LiteralPattern():
+                return self.literal_pattern(pattern, subject)
+            case ast.CasePattern():
+                parts = typer.visit_case_pattern(pattern, subject.type, scope)
+                return self.fields_pattern(pattern, subject, parts)
+            case ast.StructPattern():
+                parts = typer.visit_struct_pattern(pattern, subject.type, scope)
+                return self.fields_pattern(pattern, subject, parts)
+            case _:
+                raise NotImplementedError()
+
+    def literal_pattern(self, pattern: ast.LiteralPattern, subject: Typed) -> Test:
+        literal = self.expr(pattern.value, subject.type)
+        test = self.typer.visit_literal_pattern(pattern, subject.type, literal.type)
+        return self.lowerer.visit_literal_pattern(pattern, test, subject, literal)
+
+    def fields_pattern(
+        self, pattern: ast.CasePattern | ast.StructPattern, subject: Typed, parts: Parts
+    ) -> Test:
+        values = self.lowerer.parts(subject, parts)
+        tests = tuple(
+            self.pattern(written_pattern(f), value)
+            for f, value in zip(pattern.fields, values, strict=True)
+        )
+        return self.lowerer.visit_fields_pattern(subject, parts, tests)
+
+    def bind_all(
+        self, bindings: tuple[tuple[ast.BindPattern, Typed], ...], body: ast.Expr
+    ) -> tuple[Body, tuple[tuple[lir.Local, lir.Expr], ...]]:
+        """A body with each name of a pattern bound to its part of the
+        subject, and what binds them. A name the body uses owns its part, so
+        the subject can be released before the body."""
+        unique(tuple((b.name, b.loc) for b, _ in bindings), "binding")
+        unused = self.uses.unused.get(id(body), frozenset())
+        inner, held = self, list[tuple[lir.Local, lir.Expr]]()
+        for b, value in bindings:
+            local = self.lowerer.variable(b, value.type)
+            kept = value.ir if b.name in unused else self.lowerer.hold(value)
+            held.append((local, kept))
+            inner = inner.bind(b.name, Typed(local, value.type))
+        return inner, tuple(held)
+
+    #
+    # Aggregates
+    #
+
+    def array_expr(self, node: ast.ArrayExpr, expected: t.Type | None) -> Typed:
+        hint = element_hint(expected)
+        elements: list[Typed] = []
+        for element in node.elements:
+            elements.append(self.expr(element, hint))
+            hint = hint or elements[0].type
+        type_ = self.typer.visit_array_expr(node, types(tuple(elements)), expected)
+        return self.lowerer.visit_array_expr(type_, tuple(elements))
+
+    def record_expr(self, node: ast.RecordExpr, expected: t.Type | None) -> Typed:
+        hints = record_hints(node, expected)
+        values = tuple(self.expr(f.value, hints.get(f.name)) for f in node.fields)
+        type_ = self.typer.visit_record_expr(node, types(values), expected)
+        return self.lowerer.build(type_, node.fields, values)
+
+    def construction_expr(
+        self, node: ast.ConstructionExpr, expected: t.Type | None
+    ) -> Typed:
+        signature = self.typer.construction_signature(node, expected, self.scope)
+        written = tuple(f.value for f in node.fields)
+        values, signature = self.arguments(signature, written)
+        type_ = self.typer.visit_construction_expr(node, signature, types(values))
+        return self.lowerer.build(type_, node.fields, values)
+
+    def case_expr(self, node: ast.CaseExpr, expected: t.Type | None) -> Typed:
+        signature = self.typer.case_signature(node, expected, self.scope)
+        written = tuple(f.value for f in node.fields)
+        values, signature = self.arguments(signature, written)
+        case = self.typer.visit_case_expr(node, signature, types(values))
+        return self.lowerer.visit_case_expr(case, values)
+
+    def dot_expr(self, node: ast.DotExpr) -> Typed:
+        receiver = self.lowerer.through(self.expr(node.receiver))
+        index = self.typer.visit_dot_expr(node, receiver.type)
+        return self.lowerer.visit_dot_expr(receiver, index)
+
+    def index_expr(self, node: ast.IndexExpr) -> Typed:
+        receiver = self.lowerer.through(self.expr(node.receiver))
+        index = self.expr(node.index, t.USIZE)
+        element = self.typer.visit_index_expr(node, receiver.type, index.type)
+        return self.lowerer.visit_index_expr(node, element, receiver, index)
+
+    #
+    # Closures and calls
+    #
+
+    def lambda_expr(self, node: ast.LambdaExpr, expected: t.Type | None) -> Typed:
+        hint = lambda_hint(node, expected)
+        parameters = self.typer.lambda_parameters(node, hint, self.scope)
+        closure = self.lowerer.closure(node, parameters, self.values)
+        inner = Body(self.typer, closure.lowerer, self.scope, closure.values)
+        body = inner.returned(node.body, hint.result if hint else None)
+        type_ = self.typer.visit_lambda_expr(node, parameters, body.type)
+        return self.lowerer.visit_lambda_expr(node, type_, closure, body)
+
+    def call_expr(self, node: ast.CallExpr) -> Typed:
+        callee = self.expr(node.callee)
+        closure = self.typer.closure_called(node, callee.type)
+        arguments = tuple(
+            self.expr(a, parameter)
+            for a, parameter in zip(node.arguments, closure.params, strict=True)
+        )
+        result = self.typer.visit_call_expr(node, closure, types(arguments))
+        return self.lowerer.visit_call_expr(node, result, callee, arguments)
+
+    def method_call_expr(
+        self, node: ast.MethodCallExpr, expected: t.Type | None
+    ) -> Typed:
+        receiver = self.expr(node.receiver)
+        owner = self.typer.receiver_type(node, receiver.type)
+        receiver = self.lowerer.unboxed(receiver, owner)
+        return self.call(owner, receiver, node, expected)
+
+    def static_method_call_expr(
+        self, node: ast.StaticMethodCallExpr, expected: t.Type | None
+    ) -> Typed:
+        trait = self.typer.trait_called(node, self.scope)
+        if trait is None:
+            owner = resolve(node.receiver, self.scope)
+            return self.call(owner, None, node, expected)
+        receiver = self.expr(node.arguments[0])
+        call = ast.MethodCallExpr(
+            loc=node.loc,
+            receiver=node.arguments[0],
+            method=node.method,
+            arguments=node.arguments[1:],
+            type_arguments=node.type_arguments,
+        )
+        return self.call(receiver.type, receiver, call, expected, trait)
+
+    def call(
+        self,
+        owner: t.Type,
+        receiver: Typed | None,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        expected: t.Type | None,
+        trait: t.TraitDecl | None = None,
+    ) -> Typed:
+        typer, lowerer = self.typer, self.lowerer
+        callee = typer.callee(owner, node, receiver is not None, self.scope, trait)
+        if isinstance(callee, Builtin):
+            arguments = tuple(
+                self.expr(a, parameter)
+                for a, parameter in zip(node.arguments, callee.params, strict=True)
+            )
+            typer.visit_builtin_call(node, callee, types(arguments))
+            return lowerer.visit_builtin_call(node, callee, receiver, arguments)
+        signature = typer.method_signature(callee, node, expected, self.scope)
+        arguments, signature = self.arguments(signature, node.arguments)
+        call = typer.visit_method_call(node, callee, signature, types(arguments))
+        return lowerer.visit_method_call(node, call, receiver, arguments)
+
+    def arguments(
+        self, signature: Signature, nodes: tuple[ast.Expr, ...]
+    ) -> tuple[tuple[Typed, ...], Signature]:
+        """Each argument in turn, hinted by what the ones before it taught."""
+        values: list[Typed] = []
+        for index, node in enumerate(nodes):
+            values.append(self.expr(node, signature.hint(index)))
+            signature = signature.learn(index, values[-1].type)
+        return tuple(values), signature
+
+    #
+    # Names
+    #
+
+    @property
+    def uses(self) -> Uses:
+        return self.lowerer.program.uses
+
+    def resolve(self, node: ast.Type) -> t.Type:
+        return self.typer.context.resolve(node, self.scope)
 
     def bind(self, name: str, value: Typed) -> Body:
         return replace(self, values={**self.values, name: value})
 
+    def named(self, names: tuple[str, ...]) -> tuple[Typed, ...]:
+        return tuple(self.values[name] for name in names)
+
+    def unused(self, node: ast.Expr) -> tuple[Typed, ...]:
+        """The variables that neither a branch nor what follows it uses."""
+        return self.named(self.uses.dead.get(id(node), ()))
+
+
+@dataclass(frozen=True)
+class Branch:
+    """One of several branches: its value, where what it owns begins, and
+    what it does on entry."""
+
+    value: Typed
+    mark: int
+    entry: tuple[lir.Expr, ...]
+
+
+@dataclass(frozen=True)
+class Test:
+    """The condition under which a pattern matches, if it tests anything, and
+    the part of the value each of its names is bound to."""
+
+    condition: lir.Expr | None
+    bindings: tuple[tuple[ast.BindPattern, Typed], ...]
+
+
+@dataclass(frozen=True)
+class Binding:
+    """What a `let` binds: the value to a local, then each name of a pattern
+    to its part of it."""
+
+    local: lir.Local
+    value: lir.Expr
+    parts: tuple[tuple[lir.Local, lir.Expr], ...]
+
+
+@dataclass(frozen=True)
+class Arm:
+    branch: Branch
+    parts: tuple[tuple[lir.Local, lir.Expr], ...]
+
+
+@dataclass(frozen=True)
+class Closure:
+    """A lambda while its body is lowered: its code's name and parameters,
+    the body's lowerer, what the body's names read, and what it captures."""
+
+    name: str
+    lowerer: Lowerer
+    values: Mapping[str, Typed]
+    taken: tuple[lir.Local, ...]
+    captures: tuple[Typed, ...]
+
+
+@dataclass(frozen=True)
+class Lowerer:
+    """Lower each expression of one body from its lowered parts. `function`
+    names the function being lowered; its closures are named after it.
+
+    A variable owns its value, and so does the call for a value it just made.
+    The last use of a value hands it on: to a callee, into a new value, to the
+    caller. A use before the last counts one more owner of each block the
+    value holds, and reading counts nothing. What is handed to nobody is
+    released where it is used no more. This is the counting of Perceus
+    (Reinking, Xie, de Moura and Leijen, 2021), without its reuse.
+    """
+
+    program: Program
+    function: str
+    slots: Slots
+
+    @property
+    def context(self) -> Context:
+        return self.program.context
+
     #
-    # Ownership
-    #
-    # A variable owns its value, and so does the call for a value it just
-    # made. The last use of a value hands it on: to a callee, into a new
-    # value, to the caller. A use before the last counts one more owner of
-    # each block the value holds, and reading counts nothing. What is handed
-    # to nobody is released where it is used no more. This is the counting of
-    # Perceus (Reinking, Xie, de Moura and Leijen, 2021), without its reuse.
+    # Literals, names and operators
     #
 
-    def used(self, node: ast.LidExpr, value: Typed) -> Typed:
-        """A variable's value where it is mentioned. At its last mention the
-        call owns the value as it owns one it just made: the next to take it
-        owns it, and otherwise it is released. A field of `self` read by its
-        name is read out of `self`, which is what is used last there."""
+    def visit_bool_expr(self, node: ast.BoolExpr) -> Typed:
+        return Typed(lir.Const(I32, int(node.value)), t.BOOL)
+
+    def visit_number(self, value: int | float, type_: t.PrimitiveType) -> Typed:
+        valtype = builtins.valtype(type_.name, self.program.pointer.valtype)
+        return Typed(lir.Const(lir.Scalar(valtype), value), type_)
+
+    def visit_string_expr(self, node: ast.StringExpr) -> Typed:
+        return Typed(self.program.text(node.value.encode("utf-8")), t.TEXT)
+
+    def visit_const_parameter(self, parameter: t.ParamType) -> Typed:
+        count = lir.Const(self.program.pointer, t.number(parameter))
+        return Typed(count, t.USIZE)
+
+    def visit_lid_expr(
+        self, node: ast.LidExpr, value: Typed, dying: Typed | None
+    ) -> Typed:
+        """A variable's value where it is mentioned. `dying` is the variable
+        used last there: this one, or `self` when a field of it is read by
+        its name. The call then owns it as it owns a value it just made."""
         program = self.program
         if id(node) in program.uses.copied and program.counted(value.type):
-            # A copy of the call's own, where the variable is: its bytes stay
-            # as they are whoever the variable goes to.
+            # A later operand hands the variable away: this is a copy of the
+            # call's own.
             kept = program.retain(value.type, value.ir)
-            owned = program.own(self.slots, value.type, value.ir)
-            return Typed(lir.Seq(kept, value.ir), value.type, owned)
-        dying = program.uses.last.get(id(node))
+            return Typed(lir.Seq(kept, value.ir), value.type, self.own(value))
         if dying is None:
             return value
-        if dying != node.name:
-            owner = self.values[dying]
-            self.program.own(self.slots, owner.type, owner.ir)
-            return value
-        return replace(value, owned=self.program.own(self.slots, value.type, value.ir))
+        owned = self.own(dying)
+        return replace(value, owned=owned) if dying is value else value
 
-    def claim(self, value: Typed) -> bool:
-        """Take over a value this call owns, if it does: it is pending no more."""
-        pending = self.slots.pending
-        if value.owned is None or all(o is not value.owned for o in pending):
-            return False
-        pending[:] = [o for o in pending if o is not value.owned]
-        return True
-
-    def take(self, value: Typed) -> lir.Expr:
-        """A value for a new owner, which stores it or passes it on. One this
-        call owns is handed over; of any other, each block it holds counts
-        one more owner."""
-        if self.claim(value) or not self.program.counted(value.type):
-            return value.ir
-        held = self.slots.local(self.program.ir_type(value.type))
-        kept = self.program.retain(value.type, held)
-        return lir.Let(held.name, value.ir, lir.Seq(kept, held))
-
-    def hold(self, value: Typed) -> lir.Expr:
-        """A value for a variable or a callee to own, and to read where it is.
-        One this call owns is theirs as it is. A variable read where it stands
-        counts one more owner and stays there: a frame's bytes outlive every
-        use of them. Anything else is read out of something that may be freed
-        first, so a memory value is copied into a slot."""
-        program = self.program
-        if self.claim(value):
-            return value.ir
-        if not program.in_memory(value.type) or is_variable(value.ir):
-            return self.take(value)
-        layout = program.context.layout(value.type)
-        slot = self.slots.take(layout)
-        copied = lir.Copy(slot, value.ir, layout.size)
-        kept = (
-            program.retain(value.type, slot)
-            if program.counted(value.type)
-            else lir.Nothing()
-        )
-        return run_then((copied, kept), slot)
-
-    def subject(self, name: str, loc: Loc, value: Typed) -> tuple[lir.Local, Typed]:
-        """The local a matched value is bound to, and the value read from it.
-        A value that may be inside a block is read through the local without
-        looking like a variable, so that a name bound to all of it copies it."""
-        local = lir.Local(binding_site(name, loc), self.program.ir_type(value.type))
-        fixed = value.owned is not None or is_variable(value.ir)
-        if fixed or not self.program.in_memory(value.type):
-            return local, Typed(local, value.type, value.owned)
-        return local, Typed(lir.Builtin("{0}", (local,), local.type), value.type)
-
-    def released(self, mark: int) -> tuple[lir.Expr, ...]:
-        """The release of everything this call has come to own since a mark
-        and handed to nobody."""
-        pending = self.slots.pending
-        rest = tuple(pending[mark:])
-        del pending[mark:]
-        releases = (self.program.release(owned) for owned in rest)
-        return tuple(r for r in releases if not isinstance(r, lir.Nothing))
-
-    def then(
-        self, ir: lir.Expr, type_: t.Type, effects: tuple[lir.Expr, ...]
-    ) -> lir.Expr:
-        """A value, then some effects: the value is worked out first."""
-        if not effects:
-            return ir
-        if self.program.context.zero_size(type_):
-            return run_then((ir, *effects), lir.Nothing())
-        held = self.slots.local(self.program.ir_type(type_))
-        return lir.Let(held.name, ir, run_then(effects, held))
-
-    def settle(self, value: Typed, mark: int) -> Typed:
-        """Release what was owned since a mark and handed to nobody, after a
-        value is worked out. A value this call does not own may be read out
-        of one of those, unless it is a number: then they are left for
-        whoever takes the value, or for an expression around this one."""
-        pending, program = self.slots.pending, self.program
-        if all(o is value.owned for o in pending[mark:]):
-            return value
-        reads = program.counted(value.type) or program.in_memory(value.type)
-        if value.owned is None and reads:
-            return value
-        mine = self.claim(value)
-        releases = self.released(mark)
-        if mine and value.owned is not None:
-            pending.append(value.owned)
-        return replace(value, ir=self.then(value.ir, value.type, releases))
-
-    def dead(self, names: tuple[str, ...]) -> tuple[lir.Expr, ...]:
-        """The release of variables that are used no more."""
-        values = (self.values[name] for name in names)
-        releases = (self.program.release(Owned(v.ir, v.type)) for v in values)
-        return tuple(r for r in releases if not isinstance(r, lir.Nothing))
-
-    def returned(self, node: ast.Expr, expected: t.Type | None) -> Typed:
-        """A body's value for its caller to own. The parameters the body never
-        uses are released first, and what the body left owned after."""
-        entry = self.dead(self.program.uses.dead.get(id(node), ()))
-        mark = len(self.slots.pending)
-        value = self.lower(node) if expected is None else self.checked(node, expected)
-        taken = self.take(value)
-        ir = self.then(taken, value.type, self.released(mark))
-        return Typed(run_then(entry, ir), value.type)
-
-    def branch(
-        self, node: ast.Expr, expected: t.Type | None, entry: tuple[lir.Expr, ...] = ()
-    ) -> tuple[Typed, int, tuple[lir.Expr, ...]]:
-        """One of several branches: its value, where what it owns begins, and
-        what it does on entry. `joined` ends them alike."""
-        mark = len(self.slots.pending)
-        dead = self.dead(self.program.uses.dead.get(id(node), ()))
-        value = self.lower(node) if expected is None else self.checked(node, expected)
-        return value, mark, (*dead, *entry)
-
-    def joined(
-        self, branches: tuple[tuple[Typed, int, tuple[lir.Expr, ...]], ...]
-    ) -> tuple[tuple[lir.Expr, ...], Owned | None]:
-        """End branches alike, so that their one value is owned or not
-        whichever ran. When any of them owns its value, or owns something
-        else still, each hands its value over for the call to own, and
-        releases the rest inside itself. The last is given as the local the
-        value is then bound to; `answer` binds it."""
-        pending, program = self.slots.pending, self.program
-        type_ = branches[0][0].type
-        first = branches[0][1]
-        if len(pending) == first:
-            return tuple(run_then(e, v.ir) for v, _, e in branches), None
-        ended: list[lir.Expr] = []
-        for value, mark, entry in reversed(branches):
-            held = self.hold(value)
-            ended.append(run_then(entry, self.then(held, type_, self.released(mark))))
-        place = self.slots.local(program.ir_type(type_))
-        return tuple(reversed(ended)), program.own(self.slots, type_, place)
-
-    def answer(self, ir: lir.Expr, type_: t.Type, owned: Owned | None) -> Typed:
-        """The value of joined branches: bound where `joined` said, when the
-        call owns it."""
-        if owned is None:
-            return Typed(ir, type_)
-        assert isinstance(owned.place, lir.Local)
-        return Typed(lir.Let(owned.place.name, ir, owned.place), type_, owned)
-
-    def variable(self, pattern: ast.BindPattern, type_: t.Type) -> lir.Local:
-        """The local a name is bound to: one of the function's own when its
-        value is ever released, which can come after the binding's scope."""
-        program = self.program
-        if program.counted(type_) or program.in_memory(type_):
-            return self.slots.local(program.ir_type(type_))
-        return lir.Local(
-            binding_site(pattern.name, pattern.loc), program.ir_type(type_)
-        )
-
-    #
-    # Bindings and conditionals
-    #
-
-    def let(self, node: ast.LetExpr, expected: t.Type | None) -> Typed:
-        """Bind by a pattern, which must match every value of the init's type.
-        Each name the body uses owns its value; whatever else the init leaves
-        owned is released before the body."""
-        mark = len(self.slots.pending)
-        if node.type is None:
-            value = self.lower(node.init)
-        else:
-            value = self.checked(node.init, self.type_of(node.type))
-        pattern = node.pattern
-        unused = self.program.uses.unused.get(id(node.body), frozenset())
-        if isinstance(pattern, ast.BindPattern):
-            local = self.variable(pattern, value.type)
-            bound = value.ir if pattern.name in unused else self.hold(value)
-            inner, held = self.bind(pattern.name, Typed(local, value.type)), ()
-        else:
-            (local, subject), bound = self.subject("let", pattern.loc, value), value.ir
-            _, bindings = self.test(pattern, subject)
-            if not self.typer.exhaustive(((pattern,),), (value.type,)):
-                raise TypeCheckError(
-                    pattern.loc,
-                    "refutable-pattern",
-                    f"this pattern does not match every {t.describe(value.type)}",
-                )
-            inner, held = self.bind_all(bindings, unused)
-        left = self.released(mark)
-        body = inner.lower(node.body, expected)
-        ir = self.with_bindings(held, run_then(left, body.ir))
-        return Typed(lir.Let(local.name, bound, ir), body.type, body.owned)
-
-    def if_expr(self, node: ast.IfExpr, expected: t.Type | None) -> Typed:
-        condition = self.check(node.condition, t.BOOL)
-        then = self.branch(node.consequence, expected)
-        otherwise = self.branch(node.alternative, expected)
-        if then[0].type != otherwise[0].type:
-            raise TypeCheckError(
-                node.loc,
-                "type-mismatch",
-                f"branches have types {t.describe(then[0].type)} and"
-                f" {t.describe(otherwise[0].type)}",
-            )
-        (first, second), owned = self.joined((then, otherwise))
-        return self.answer(lir.If(condition, first, second), then[0].type, owned)
-
-    #
-    # Operators
-    #
-
-    def box(self, node: ast.UnaryExpr, expected: t.Type | None) -> Typed:
-        """`&e`: a new box that holds the value of `e`. The block is a count
-        of 1, then the value; an array's length comes between the two."""
-        inner = expected.element if isinstance(expected, t.BoxType) else None
-        value = self.lower(node.operand, inner)
-        program = self.program
+    def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
+        """`&e`: a new box. The block is a count of 1, then the value; an
+        array's length comes between the two."""
+        program, context = self.program, self.context
         erased = t.erase(value.type)
         header = program.before(value.type)
-        size = (
-            0
-            if program.context.zero_size(erased)
-            else program.context.layout(erased).size
-        )
         box = self.slots.local(program.pointer)
         length = (
             (program.write(box, 1, erased.count),)
@@ -1755,15 +1876,12 @@ class Body:
             *length,
             program.store(value.type, box, header, self.take(value)),
         )
-        made = lir.Call(
-            "@alloc", (lir.Const(program.pointer, header + size),), program.pointer
-        )
-        type_ = t.BoxType(value.type)
+        size = lir.Const(program.pointer, header + context.size(erased))
+        made = lir.Call("@alloc", (size,), program.pointer)
         owned = program.own(self.slots, type_, box)
         return Typed(lir.Let(box.name, made, run_then(fill, box)), type_, owned)
 
     def deref(self, boxed: Typed) -> Typed:
-        """What a box holds: read from past the box's header."""
         assert isinstance(boxed.type, t.BoxType)
         element = boxed.type.element
         held = self.program.load(element, boxed.ir, self.program.before(element))
@@ -1775,145 +1893,475 @@ class Body:
             value = self.deref(value)
         return value
 
-    def unary(self, node: ast.UnaryExpr) -> Typed:
-        operand = self.lower(node.operand)
-        template = (
-            builtins.unary(
-                node.operator, operand.type.name, self.program.pointer.valtype
-            )
-            if isinstance(operand.type, t.PrimitiveType)
-            else None
-        )
-        if template is None:
-            raise undefined(node.operator, operand.type, node.loc)
-        return Typed(
-            lir.Builtin(template, (operand.ir,), self.program.ir_type(operand.type)),
-            operand.type,
-        )
+    def unboxed(self, value: Typed, to: t.Type) -> Typed:
+        while value.type != to:
+            value = self.deref(value)
+        return value
 
-    def binary(self, node: ast.BinaryExpr) -> Typed:
-        """Both operands share one type; the table says what it supports."""
-        if node.operator in ("and", "or"):
-            left, right = self.check(node.left, t.BOOL), self.check(node.right, t.BOOL)
-            # What only the right side uses is released when it does not run.
-            skipped = self.dead(self.program.uses.skipped.get(id(node), ()))
-            answer = lir.Const(I32, int(node.operator == "or"))
-            short = run_then(skipped, answer)
-            if node.operator == "and":
-                return Typed(lir.If(left, right, short), t.BOOL)
-            return Typed(lir.If(left, short, right), t.BOOL)
-        if is_literal(node.left) and not is_literal(node.right):
-            # `0 == n`: a literal has no effects, so its type can come second.
-            right_ = self.lower(node.right)
-            left = Typed(self.check(node.left, right_.type), right_.type)
-            right = right_.ir
-        else:
-            left = self.lower(node.left)
-            if (
-                instruction(node.operator, left.type, self.program.pointer.valtype)
-                is None
-            ):
-                match node.operator:
-                    case "==":
-                        return self.operator_method(node, left, "eq", t.BOOL)
-                    case "!=":
-                        return self.operator_method(node, left, "ne", t.BOOL)
-                    case _:
-                        raise undefined(node.operator, left.type, node.loc)
-            right = self.check(node.right, left.type)
-        found = instruction(node.operator, left.type, self.program.pointer.valtype)
-        if found is None:
-            raise undefined(node.operator, left.type, node.loc)
-        template, result = found
-        type_ = t.PrimitiveType(result)
-        value = lir.Builtin(template, (left.ir, right), self.program.ir_type(type_))
-        overflowed = builtins.overflow(node.operator, result)
-        if overflowed is not None:
-            held = lir.Local(binding_site("result", node.loc), value.type)
-            test = lir.Builtin(overflowed, (held,), I32)
-            checked = lir.If(test, lir.Unreachable(value.type), held)
-            return Typed(lir.Let(held.name, value, checked), type_)
-        return Typed(value, type_)
+    def visit_operation(
+        self, operation: Operation, operands: tuple[Typed, ...]
+    ) -> Typed:
+        assert operation.template is not None
+        type_ = self.program.ir_type(operation.type)
+        made = lir.Builtin(operation.template, tuple(o.ir for o in operands), type_)
+        return Typed(made, operation.type)
 
-    def operator_method(
+    def visit_conversion_expr(self, conversion: Operation, value: Typed) -> Typed:
+        if conversion.template is None:
+            return Typed(value.ir, conversion.type)
+        return self.visit_operation(conversion, (value,))
+
+    def visit_binary_expr(
+        self, node: ast.BinaryExpr, operation: Operation, left: Typed, right: Typed
+    ) -> Typed:
+        made = self.visit_operation(operation, (left, right))
+        assert isinstance(operation.type, t.PrimitiveType)
+        overflowed = builtins.overflow(node.operator, operation.type.name)
+        if overflowed is None:
+            return made
+        held = lir.Local(binding_site("result", node.loc), made.ir.type)
+        test = lir.Builtin(overflowed, (held,), I32)
+        checked = lir.If(test, lir.Unreachable(held.type), held)
+        return Typed(lir.Let(held.name, made.ir, checked), operation.type)
+
+    def visit_logical_expr(
         self,
         node: ast.BinaryExpr,
         left: Typed,
-        name: str,
-        expected: t.Type | None,
+        right: Typed,
+        skipped: tuple[Typed, ...],
     ) -> Typed:
-        """`a op b` without an instruction is a method call: `a == b` is
-        `a.eq(b)` and `a != b` is `a.ne(b)`, from PartialEq."""
-        if self.program.context.lookup(left.type, name, node.loc, self.module) is None:
-            raise undefined(node.operator, left.type, node.loc)
-        call = ast.MethodCallExpr(
-            loc=node.loc, receiver=node.left, method=name, arguments=(node.right,)
-        )
-        return self.call(left.type, left, call, expected)
+        """`skipped` is what only the right side uses: it is released when
+        the right side does not run."""
+        answer = lir.Const(I32, int(node.operator == "or"))
+        short = run_then(self.dead(skipped), answer)
+        if node.operator == "and":
+            return Typed(lir.If(left.ir, right.ir, short), t.BOOL)
+        return Typed(lir.If(left.ir, short, right.ir), t.BOOL)
 
-    def conversion(self, node: ast.ConversionExpr) -> Typed:
-        value = self.lower(node.value)
-        target = t.PrimitiveType(node.type.name)
-        if (
-            target == t.TEXT
-            and value.type == builtins.BYTES
-            and modules.in_library(self.module.name)
-        ):
-            # A text and the span of its bytes are laid out alike. Nothing
-            # checks that the bytes are UTF-8, so only the library may write
-            # this; a program calls `Text.try_from_utf8`, which checks.
-            return Typed(value.ir, t.TEXT)
-        template = (
-            builtins.conversion(
-                value.type.name, target.name, self.program.pointer.valtype
-            )
-            if isinstance(value.type, t.PrimitiveType)
-            else None
-        )
-        if template is None:
-            raise TypeCheckError(
-                node.loc,
-                "invalid-conversion",
-                f"cannot convert {t.describe(value.type)} to {t.describe(target)}",
-            )
-        return Typed(
-            lir.Builtin(template, (value.ir,), self.program.ir_type(target)), target
-        )
-
-    def fmt(self, node: ast.FmtExpr) -> Typed:
-        """`fmt("a{}b", x)`: the format with each value's text in place of its
-        `{}`, built in one new array however many values there are."""
-        holes = len(node.pieces) - 1
-        if len(node.arguments) != holes:
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"this format holds {holes} values, but {len(node.arguments)} follow",
-            )
-        literals = tuple(piece.encode("utf-8") for piece in node.pieces)
-        values = tuple(self.display(argument) for argument in node.arguments)
+    def visit_fmt_expr(
+        self,
+        node: ast.FmtExpr,
+        displays: tuple[Method, ...],
+        arguments: tuple[Typed, ...],
+    ) -> Typed:
+        """`fmt("a{}b", x)`: the format with each value's text in place of
+        its `{}`, built in one new array. Every value is worked out before
+        any is handed to its `display`, which may release it."""
+        program = self.program
         site = binding_site("fmt", node.loc)
-        return Typed(self.program.join(self.slots, literals, values, site), t.TEXT)
-
-    def display(self, node: ast.Expr) -> lir.Expr:
-        """A value as text: what its type's `Display.display` answers."""
-        value = self.lower(node)
-        trait = self.program.context.prelude_trait("Display")
-        method = self.program.context.lookup(
-            value.type, "display", node.loc, self.module, trait
+        held = tuple(
+            (lir.Local(f"{site}.value{i}", program.ir_type(a.type)), self.hold(a))
+            for i, a in enumerate(arguments)
         )
-        if not isinstance(method, Method):
-            raise TypeCheckError(
-                node.loc,
-                "unsatisfied-bound",
-                f"{t.describe(value.type)} does not implement Display, which a"
-                " value in a format requires",
+        texts = tuple(
+            self.displayed(method, Typed(local, a.type), written.loc)
+            for method, a, (local, _), written in zip(
+                displays, arguments, held, node.arguments, strict=True
             )
+        )
+        literals = tuple(piece.encode("utf-8") for piece in node.pieces)
+        joined = program.join(self.slots, literals, texts, site)
+        return Typed(with_bindings(held, joined), t.TEXT)
+
+    def displayed(self, method: Method, value: Typed, loc: Loc) -> lir.Expr:
         specialization = Specialization.at(method, ())
         self.program.request(specialization)
-        site = binding_site("display", node.loc)
-        given = (Typed(self.hold(value), value.type),)
-        return self.invoke(specialization.name, False, given, t.TEXT, site).ir
+        site = binding_site("display", loc)
+        return self.invoke(specialization.name, False, (value,), t.TEXT, site).ir
+
+    #
+    # Control
+    #
+
+    def visit_sequence_expr(self, type_: t.Type, left: Typed, right: Typed) -> Typed:
+        return Typed(lir.Seq(left.ir, right.ir), type_, right.owned)
+
+    def visit_if_expr(
+        self, type_: t.Type, condition: Typed, consequence: Branch, alternative: Branch
+    ) -> Typed:
+        (then, otherwise), owned = self.joined(type_, (consequence, alternative))
+        return self.answer(lir.If(condition.ir, then, otherwise), type_, owned)
+
+    def visit_let_expr(
+        self, binding: Binding, left: tuple[lir.Expr, ...], body: Typed
+    ) -> Typed:
+        """`left` releases what the init left owned and no name took."""
+        inside = with_bindings(binding.parts, run_then(left, body.ir))
+        made = lir.Let(binding.local.name, binding.value, inside)
+        return Typed(made, body.type, body.owned)
+
+    def visit_match_expr(
+        self,
+        type_: t.Type,
+        local: lir.Local,
+        value: Typed,
+        tests: tuple[Test, ...],
+        arms: tuple[Arm, ...],
+    ) -> Typed:
+        """Each arm's pattern is tested in turn; typing proved one matches."""
+        ended, owned = self.joined(type_, tuple(arm.branch for arm in arms))
+        chain: lir.Expr = lir.Unreachable(self.program.ir_type(type_))
+        for test, arm, end in reversed(tuple(zip(tests, arms, ended, strict=True))):
+            body = with_bindings(arm.parts, end)
+            if test.condition is None:
+                chain = body
+            else:
+                chain = lir.If(test.condition, body, chain)
+        return self.answer(lir.Let(local.name, value.ir, chain), type_, owned)
+
+    #
+    # Patterns
+    #
+
+    def visit_literal_pattern(
+        self,
+        pattern: ast.LiteralPattern,
+        test: Method | Operation,
+        subject: Typed,
+        literal: Typed,
+    ) -> Test:
+        if isinstance(test, Operation):
+            return Test(self.visit_operation(test, (subject, literal)).ir, ())
+        specialization = Specialization.at(test, ())
+        self.program.request(specialization)
+        site = binding_site("eq", pattern.loc)
+        operands = tuple(
+            Typed(self.hold(replace(v, owned=None)), v.type) for v in (subject, literal)
+        )
+        equal = self.invoke(specialization.name, False, operands, t.BOOL, site)
+        return Test(equal.ir, ())
+
+    def parts(self, subject: Typed, parts: Parts) -> tuple[Typed, ...]:
+        """The fields a pattern reads, each from where the layout keeps it."""
+        context, fields = self.context, parts.fields
+        offsets, _ = context.arrange(tuple(f.type for f in fields))
+        base = 0
+        if parts.tag is not None:
+            assert isinstance(parts.type, t.EnumType)
+            base = context.payload(parts.type)
+        return tuple(
+            Typed(
+                self.program.load(fields[i].type, subject.ir, base + offsets[i]),
+                fields[i].type,
+            )
+            for i in parts.chosen
+        )
+
+    def visit_fields_pattern(
+        self, subject: Typed, parts: Parts, tests: tuple[Test, ...]
+    ) -> Test:
+        conditions = tuple(test.condition for test in tests)
+        if parts.tag is not None:
+            conditions = (is_case(subject.ir, parts.tag), *conditions)
+        bindings = tuple(b for test in tests for b in test.bindings)
+        return Test(conjunction(conditions), bindings)
+
+    #
+    # Aggregates
+    #
+
+    def visit_array_expr(self, type_: t.ArrayType, values: tuple[Typed, ...]) -> Typed:
+        program, context = self.program, self.context
+        elements = tuple(map(self.take, values))
+        if context.zero_size(type_):
+            return Typed(run_then(elements, lir.Nothing()), type_)
+        stride = context.layout(type_.element).stride
+        slot = self.slots.take(context.layout(type_))
+        stores = tuple(
+            program.store(type_.element, slot, i * stride, e)
+            for i, e in enumerate(elements)
+        )
+        owned = program.own(self.slots, type_, slot)
+        return Typed(run_then(stores, slot), type_, owned)
+
+    def build(
+        self,
+        type_: t.StructType | t.RecordType,
+        fields: tuple[ast.RecordField, ...],
+        values: tuple[Typed, ...],
+    ) -> Typed:
+        """Write the fields into a new slot, each where the layout keeps it,
+        in the order the source gives them. A struct of size zero is not
+        built: its fields are evaluated, in order."""
+        program, context = self.program, self.context
+        taken = tuple(map(self.take, values))
+        if context.zero_size(type_):
+            return Typed(run_then(taken, lir.Nothing()), type_)
+        declared = context.fields(type_)
+        offsets, layout = context.arrange(tuple(f.type for f in declared))
+        places = {f.name: (f.type, offsets[i]) for i, f in enumerate(declared)}
+        slot = self.slots.take(layout)
+        stores = tuple(
+            program.store(places[f.name][0], slot, places[f.name][1], v)
+            for f, v in zip(fields, taken, strict=True)
+        )
+        owned = program.own(self.slots, type_, slot)
+        return Typed(run_then(stores, slot), type_, owned)
+
+    def visit_case_expr(self, case: Parts, values: tuple[Typed, ...]) -> Typed:
+        """An enum's case: its tag, then each field where the case keeps it."""
+        program, context, type_ = self.program, self.context, case.type
+        assert isinstance(type_, t.EnumType) and case.tag is not None
+        taken = tuple(map(self.take, values))
+        offsets, _ = context.arrange(tuple(f.type for f in case.fields))
+        payload = context.payload(type_)
+        slot = self.slots.take(context.layout(type_))
+        stores = (
+            lir.Store(slot, 0, lir.Const(I32, case.tag), 32),
+            *(
+                program.store(case.fields[i].type, slot, payload + offsets[i], v)
+                for i, v in zip(case.chosen, taken, strict=True)
+            ),
+        )
+        owned = program.own(self.slots, type_, slot)
+        return Typed(run_then(stores, slot), type_, owned)
+
+    def visit_dot_expr(self, receiver: Typed, index: int) -> Typed:
+        field_type = self.context.fields(receiver.type)[index].type
+        got = self.program.get_field(receiver.type, index, receiver.ir)
+        return Typed(got, field_type)
+
+    def visit_index_expr(
+        self, node: ast.IndexExpr, element: t.Type, receiver: Typed, index: Typed
+    ) -> Typed:
+        """An array's element, or a span's, with the index checked against
+        the length or the count."""
+        program = self.program
+        site = binding_site("span", node.loc)
+        at = lir.Local(site + ".index", program.pointer)
+        stored = program.ir_type(element)
+        if self.context.zero_size(receiver.type):
+            # Nothing is stored, but the index is still checked.
+            assert isinstance(receiver.type, t.ArrayType)
+            inside = (
+                lir.Nothing()
+                if isinstance(stored, lir.Empty)
+                else lir.Unreachable(stored)
+            )
+            outside = self.past(at, lir.Const(program.pointer, receiver.type.count))
+            checked = lir.If(outside, lir.Unreachable(stored), inside)
+            read = lir.Let(at.name, index.ir, checked)
+            return Typed(lir.Seq(receiver.ir, read), element)
+        held = lir.Local(site, program.pointer)
+        count, where = self.indexed(receiver.type, held, at)
+        got = program.load(element, where)
+        checked = lir.If(self.past(at, count), lir.Unreachable(stored), got)
+        read = lir.Let(held.name, receiver.ir, lir.Let(at.name, index.ir, checked))
+        return Typed(read, element)
+
+    def past(self, index: lir.Expr, count: lir.Expr) -> lir.Expr:
+        p = self.program.pointer.valtype
+        return lir.Builtin(f"({p}.ge_u {{0}} {{1}})", (index, count), I32)
+
+    def indexed(
+        self, type_: t.Type, held: lir.Local, at: lir.Local
+    ) -> tuple[lir.Expr, lir.Expr]:
+        """How many values an array or a span holds, and where one is."""
+        program = self.program
+        p = program.pointer.valtype
+        assert isinstance(type_, t.ArrayType | t.SpanType)
+        stride = self.context.stride(type_.element)
+        if isinstance(type_, t.ArrayType):
+            where = lir.Builtin(
+                f"({p}.add {{0}} ({p}.mul {{1}} ({p}.const {stride})))",
+                (held, at),
+                program.pointer,
+            )
+            return lir.Const(program.pointer, type_.count), where
+        # A span's elements follow its box's two words, from its offset.
+        where = lir.Builtin(
+            f"({p}.add ({p}.add {{0}} ({p}.const {2 * program.word}))"
+            f" ({p}.mul ({p}.add {{1}} {{2}}) ({p}.const {stride})))",
+            (program.read(held, 0), program.read(held, 1), at),
+            program.pointer,
+        )
+        return program.read(held, 2), where
+
+    #
+    # Closures
+    #
+
+    def closure(
+        self,
+        node: ast.LambdaExpr,
+        parameters: tuple[t.Type, ...],
+        values: Mapping[str, Typed],
+    ) -> Closure:
+        """Start a lambda's code: a function of its own, which is handed the
+        closure's environment first and reads its captures out of it."""
+        program = self.program
+        name = f"{self.function}.closure@{binding_site('', node.loc)[1:]}"
+        names = tuple(n for n in sorted(free_names(node)) if n in values)
+        captures = self.captures(node, names, values)
+        slots = Slots(program.pointer)
+        named = tuple(
+            (p.name, type_) for p, type_ in zip(node.params, parameters, strict=True)
+        )
+        taken, given = program.take_parameters(named, slots, False)
+        inside = {**self.captured(names, captures), **dict(given)}
+        return Closure(name, Lowerer(program, name, slots), inside, taken, captures)
+
+    def captures(
+        self, node: ast.LambdaExpr, names: tuple[str, ...], values: Mapping[str, Typed]
+    ) -> tuple[Typed, ...]:
+        """What a closure captures. A variable used last there is the
+        closure's to own from then on. A field of `self` read by its name is
+        read out of `self`, which then is used last there, and is released
+        once its field is captured."""
+        moved = self.program.uses.moved.get(id(node), frozenset())
+        captures = tuple(
+            replace(values[n], owned=self.own(values[n])) if n in moved else values[n]
+            for n in names
+        )
+        for other in sorted(moved - frozenset(names)):
+            self.own(values[other])
+        return captures
+
+    def captured(
+        self, names: tuple[str, ...], captures: tuple[Typed, ...]
+    ) -> dict[str, Typed]:
+        """What each captured name reads inside the closure's code."""
+        program = self.program
+        env = lir.Local(ENV, program.pointer)
+        offsets, _ = self.environment(captures)
+        return {
+            name: Typed(program.load(c.type, env, offset), c.type)
+            for name, c, offset in zip(names, captures, offsets, strict=True)
+        }
+
+    def environment(self, captures: tuple[Typed, ...]) -> tuple[tuple[int, ...], int]:
+        """A closure's environment is a block: a count, a word for its glue,
+        then a copy of each captured value. Where each copy is, and the size
+        of the block."""
+        offsets, layout = self.context.arrange(tuple(c.type for c in captures))
+        header = 2 * self.program.word
+        return tuple(header + offset for offset in offsets), header + layout.size
+
+    def visit_lambda_expr(
+        self, node: ast.LambdaExpr, type_: t.FnType, closure: Closure, body: Typed
+    ) -> Typed:
+        """The closure: its code's index in the table, then its environment."""
+        program = self.program
+        self.define(closure, type_.result, body)
+        slot = self.slots.take(self.context.layout(type_))
+        code = lir.Store(slot, 0, program.index_in_table(closure.name), 32)
+        if not closure.captures:
+            made = run_then((code, program.write(slot, 1, 0)), slot)
+            return Typed(made, type_, program.own(self.slots, type_, slot))
+        box = lir.Local(binding_site("env", node.loc), program.pointer)
+        fill = self.fill(closure, box)
+        _, size = self.environment(closure.captures)
+        allocated = lir.Call(
+            "@alloc", (lir.Const(program.pointer, size),), program.pointer
+        )
+        filled = run_then((*fill, code, program.write(slot, 1, box)), slot)
+        owned = program.own(self.slots, type_, slot)
+        return Typed(lir.Let(box.name, allocated, filled), type_, owned)
+
+    def define(self, closure: Closure, result: t.Type, body: Typed) -> None:
+        """A closure's code. It owns the environment it is called with, as
+        any parameter, and releases it last."""
+        program, slots = self.program, closure.lowerer.slots
+        env = lir.Local(ENV, program.pointer)
+        taken, returned = (env, *closure.taken), program.ir_type(result)
+        if program.in_memory(result):
+            taken, returned = (*taken, lir.Local(OUT, program.pointer)), lir.Empty()
+        slots.cleanup.append(lir.Call(RELEASE_ENV, (env,), lir.Empty()))
+        finished = program.finish(body.ir, result, slots)
+        program.functions[closure.name] = lir.Function(
+            closure.name, taken, returned, finished, frame=slots.frame
+        )
+
+    def fill(self, closure: Closure, box: lir.Local) -> tuple[lir.Expr, ...]:
+        """Write a new environment: a count of 1, its glue, the captures."""
+        program = self.program
+        offsets, _ = self.environment(closure.captures)
+        glue = program.index_in_table(self.glue(closure))
+        return (
+            program.write(box, 0, 1),
+            lir.Store(box, program.word, glue, 32),
+            *(
+                program.store(c.type, box, offset, self.take(c))
+                for c, offset in zip(closure.captures, offsets, strict=True)
+            ),
+        )
+
+    def glue(self, closure: Closure) -> str:
+        """The function that frees an environment when its last owner goes,
+        and drops each capture. The block is freed first, as a box is."""
+        program = self.program
+        name = closure.name + ".env"
+        env = lir.Local(ENV, program.pointer)
+        offsets, size = self.environment(closure.captures)
+        freed = lir.Call("@free", (env, lir.Const(program.pointer, size)), lir.Empty())
+        drops = tuple(
+            program.drop(c.type, program.add(env, offset))
+            for c, offset in zip(closure.captures, offsets, strict=True)
+        )
+        body = in_turn((freed, *drops))
+        program.functions[name] = lir.Function(name, (env,), lir.Empty(), body)
+        return name
+
+    def visit_call_expr(
+        self,
+        node: ast.CallExpr,
+        result: t.Type,
+        callee: Typed,
+        arguments: tuple[Typed, ...],
+    ) -> Typed:
+        """Call the code a closure holds. The code takes the environment
+        first, and owns it as it owns any argument: taking the closure hands
+        it over, or counts it."""
+        program, mark = self.program, self.slots.mark
+        site = binding_site("closure", node.loc)
+        held = lir.Local(site, program.pointer)
+        closure = self.take(callee)
+        given = tuple(Typed(self.hold(a), a.type) for a in arguments)
+        env = program.read(held, 1)
+        code = lir.Load(I32, held, 0, 32)
+        call = self.invoke(code, False, given, result, site, env, mark)
+        return replace(call, ir=lir.Let(held.name, closure, call.ir))
+
+    #
+    # Calls
+    #
+
+    def visit_builtin_call(
+        self,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        method: Builtin,
+        receiver: Typed | None,
+        arguments: tuple[Typed, ...],
+    ) -> Typed:
+        site = binding_site(node.method, node.loc)
+        mark = self.mark()
+        on = receiver.ir if receiver is not None else lir.Nothing()
+        given = tuple(a.ir for a in arguments)
+        made = self.program.apply(method, self.slots, on, given, site)
+        # What the method made, if anything, is this call's to own.
+        new = self.slots.pending[mark:]
+        return Typed(made, method.result, new[-1] if new else None)
+
+    def visit_method_call(
+        self,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        call: Call,
+        receiver: Typed | None,
+        arguments: tuple[Typed, ...],
+    ) -> Typed:
+        specialization = Specialization.at(call.method, call.type_arguments)
+        self.program.request(specialization)
+        extern = call.method.node.link_name is not None
+        site = binding_site(node.method, node.loc)
+        given = ((receiver,) if receiver else ()) + arguments
+        if not extern:
+            # The callee owns what it is passed.
+            given = tuple(Typed(self.hold(a), a.type) for a in given)
+        mark = self.slots.mark
+        return self.invoke(
+            specialization.name, extern, given, call.result, site, None, mark
+        )
 
     def invoke(
         self,
@@ -1995,863 +2443,161 @@ class Body:
         return self.slots.given.get(at.name) == (offset, t.erase(argument.type))
 
     #
-    # Aggregates
+    # Ownership
     #
 
-    def array(self, node: ast.ArrayExpr, expected: t.Type | None) -> Typed:
-        """An array of the elements; `.span()` makes a span of it."""
-        count = len(node.elements)
-        if isinstance(expected, t.ArrayType):
-            element = expected.element
-            values = tuple(self.checked(e, element) for e in node.elements)
-            elements = tuple(map(self.take, values))
-        elif node.elements:
-            first = self.lower(node.elements[0])
-            element = first.type
-            rest = tuple(self.checked(e, first.type) for e in node.elements[1:])
-            elements = tuple(map(self.take, (first, *rest)))
-        else:
-            raise TypeCheckError(
-                node.loc, "missing-annotation", "annotate the type of an empty array"
-            )
-        type_ = t.ArrayType(element, t.LengthType(count))
-        if self.program.context.zero_size(type_):
-            return Typed(run_then(elements, lir.Nothing()), type_)
-        stride = self.program.context.layout(element).stride
-        slot = self.slots.take(self.program.context.layout(type_))
-        stores = tuple(
-            self.program.store(element, slot, i * stride, e)
-            for i, e in enumerate(elements)
-        )
-        owned = self.program.own(self.slots, type_, slot)
-        return Typed(run_then(stores, slot), type_, owned)
+    def mark(self) -> int:
+        return len(self.slots.pending)
 
-    def record(self, node: ast.RecordExpr, expected: t.Type | None) -> Typed:
-        unique(tuple((f.name, f.loc) for f in node.fields), "field")
-        wanted = (
-            {f.name: f.type for f in expected.fields}
-            if isinstance(expected, t.RecordType)
-            else {}
-        )
-        if set(wanted) != {f.name for f in node.fields}:
-            wanted = {}
-        values = tuple(
-            self.checked(f.value, wanted[f.name]) if wanted else self.lower(f.value)
-            for f in node.fields
-        )
-        type_ = t.RecordType(
-            tuple(
-                sorted(
-                    (
-                        t.Field(f.name, v.type)
-                        for f, v in zip(node.fields, values, strict=True)
-                    ),
-                    key=lambda f: f.name,
-                )
-            )
-        )
-        return self.build(type_, node.fields, tuple(map(self.take, values)))
+    def own(self, value: Typed) -> Owned | None:
+        return self.program.own(self.slots, value.type, value.ir)
 
-    def construct(self, node: ast.ConstructionExpr, expected: t.Type | None) -> Typed:
-        """Build a struct; type arguments are written, expected, or read off fields."""
-        declaration = lookup_type(self.scope, node.type.name, node.type.loc)
-        if not isinstance(declaration, t.StructDecl):
-            raise TypeCheckError(
-                node.loc, "not-a-struct", "only a struct can be constructed"
-            )
-        formals = tuple(f.name for f in declaration.node.formals)
-        unique(tuple((f.name, f.loc) for f in node.fields), "field")
-        declared = tuple(f.declaration for f in declaration.node.field_list)
-        if {f.name for f in node.fields} != {p.name for p in declared}:
-            raise TypeCheckError(
-                node.loc,
-                "field-mismatch",
-                "construction must give exactly the declared fields",
-            )
-        synthesized: Mapping[str, Typed] = {}
-        if node.type.arguments or not declaration.node.formals:
-            type_ = self.type_of(node.type)
-        elif isinstance(expected, t.StructType) and expected.declaration is declaration:
-            type_ = expected
-        else:
-            synthesized = {f.name: self.lower(f.value) for f in node.fields}
-            patterns = {p.name: p.type for p in declared}
-            arguments = deduce(
-                formals,
-                tuple((patterns[n], v.type) for n, v in synthesized.items()),
-                node.loc,
-            )
-            type_ = t.StructType(declaration, arguments)
-            self.program.context.check_type_bounds(type_, node.loc)
-        types = {f.name: f.type for f in self.program.context.fields(type_)}
-        for f in node.fields:
-            if synthesized:
-                self.coerce(synthesized[f.name], types[f.name], f.loc)
-        values = tuple(
-            synthesized[f.name] if synthesized else self.checked(f.value, types[f.name])
-            for f in node.fields
-        )
-        return self.build(type_, node.fields, tuple(map(self.take, values)))
+    def claim(self, value: Typed) -> bool:
+        """Take over a value this call owns, if it does: it is pending no more."""
+        pending = self.slots.pending
+        if value.owned is None or all(o is not value.owned for o in pending):
+            return False
+        pending[:] = [o for o in pending if o is not value.owned]
+        return True
 
-    def case(self, node: ast.CaseExpr, expected: t.Type | None) -> Typed:
-        """Build an enum's case; type arguments are written, expected, or read off."""
-        declaration = lookup_type(self.scope, node.type.name, node.type.loc)
-        unique(tuple((f.name, f.loc) for f in node.fields), "field")
-        if isinstance(declaration, t.EnumDecl) and not node.type.arguments:
-            formals = tuple(f.name for f in declaration.node.formals)
-            if not formals:
-                type_: t.Type = t.EnumType(declaration)
-            elif (
-                isinstance(expected, t.EnumType) and expected.declaration is declaration
-            ):
-                type_ = expected
-            else:
-                found = next(
-                    (c for c in declaration.node.cases if c.name == node.case), None
-                )
-                if found is None:
-                    raise TypeCheckError(
-                        node.loc,
-                        "missing-case",
-                        f"{node.type.name} has no case {node.case}",
-                    )
-                declared = {
-                    f.declaration.name: f.declaration.type for f in found.fields
-                }
-                self.check_fields(node, tuple(declared))
-                values, arguments = self.deduce_arguments(
-                    formals,
-                    tuple(declared[f.name] for f in node.fields),
-                    declaration.module.visible,
-                    tuple(f.value for f in node.fields),
-                    (),
-                    node.loc,
-                )
-                type_ = t.EnumType(declaration, arguments)
-                return self.build_case(type_, node, values)
-        else:
-            type_ = self.type_of(node.type)
-        return self.build_case(type_, node, None)
+    def take(self, value: Typed) -> lir.Expr:
+        """A value for a new owner, which stores it or passes it on. One this
+        call owns is handed over; of any other, each block it holds counts
+        one more owner."""
+        if self.claim(value) or not self.program.counted(value.type):
+            return value.ir
+        held = self.slots.local(self.program.ir_type(value.type))
+        kept = self.program.retain(value.type, held)
+        return lir.Let(held.name, value.ir, lir.Seq(kept, held))
 
-    def check_fields(self, node: ast.CaseExpr, declared: tuple[str, ...]) -> None:
-        if {f.name for f in node.fields} != set(declared):
-            raise TypeCheckError(
-                node.loc,
-                "field-mismatch",
-                f"{node.case} is built from exactly its fields:"
-                f" {', '.join(declared) or 'none'}",
-            )
-
-    def build_case(
-        self,
-        type_: t.Type,
-        node: ast.CaseExpr,
-        synthesized: tuple[Typed, ...] | None,
-    ) -> Typed:
-        if not isinstance(type_, t.EnumType):
-            raise TypeCheckError(
-                node.loc, "not-an-enum", f"{t.describe(type_)} is not an enum"
-            )
-        self.program.context.check_type_bounds(type_, node.loc)
-        tag, fields = self.find_case(type_, node.case, node.loc)
-        self.check_fields(node, tuple(f.name for f in fields))
-        types = {f.name: f.type for f in fields}
-        if synthesized is None:
-            given = tuple(self.checked(f.value, types[f.name]) for f in node.fields)
-        else:
-            given = synthesized
-            for f, v in zip(node.fields, synthesized, strict=True):
-                self.coerce(v, types[f.name], f.loc)
-        values = tuple(map(self.take, given))
-        # The tag, then each field where the case keeps it, in source order.
-        offsets, _ = self.program.context.arrange(tuple(f.type for f in fields))
-        payload = self.program.context.payload(type_)
-        places = {f.name: payload + offsets[i] for i, f in enumerate(fields)}
-        slot = self.slots.take(self.program.context.layout(type_))
-        stores = (
-            lir.Store(slot, 0, lir.Const(I32, tag), 32),
-            *(
-                self.program.store(types[f.name], slot, places[f.name], v)
-                for f, v in zip(node.fields, values, strict=True)
-            ),
-        )
-        owned = self.program.own(self.slots, type_, slot)
-        return Typed(run_then(stores, slot), type_, owned)
-
-    def deduce_arguments(
-        self,
-        formals: tuple[str, ...],
-        patterns: tuple[ast.Type, ...],
-        written: Mapping[str, t.Type | t.Declaration],
-        arguments: tuple[ast.Expr, ...],
-        seed: tuple[tuple[ast.Type, t.Type], ...],
-        loc: Loc,
-    ) -> tuple[tuple[Typed, ...], tuple[t.Type, ...]]:
-        """Lower arguments left to right, reading type parameters off each.
-
-        Each argument is lowered with its parameter's type as a hint once the
-        parameters it mentions are known, so `Cons { head = x, tail = Nil }`
-        learns `T` from `x` before it needs it for `Nil`. `written` is what names mean where
-        the parameter types are written, which is not where the call is.
-        """
-        names = frozenset(formals)
-        bound: Mapping[str, t.Type] = reduce(
-            lambda acc, pair: bind_formals(pair[0], pair[1], names, acc), seed, {}
-        )
-        values: list[Typed] = []
-        for pattern, argument in zip(patterns, arguments, strict=True):
-            known = mentioned_names(pattern) & names <= bound.keys()
-            hint = resolve(pattern, {**written, **bound}) if known else None
-            value = self.lower(argument, hint)
-            bound = bind_formals(pattern, value.type, names, bound)
-            values.append(value)
-        missing = tuple(f for f in formals if f not in bound)
-        if missing:
-            raise TypeCheckError(
-                loc,
-                "cannot-infer",
-                f"cannot infer {', '.join(missing)}; write the type arguments",
-            )
-        return tuple(values), tuple(bound[f] for f in formals)
-
-    #
-    # Closures
-    #
-
-    def closure(self, node: ast.LambdaExpr, expected: t.Type | None) -> Typed:
-        """Lift the lambda into a function, and pair it with what it captures.
-
-        The closure is a struct: a reference to that function, then a copy of
-        each captured value. The function receives the closure first and
-        reads its captures out of it.
-        """
-        unique(tuple((p.name, p.loc) for p in node.params), "parameter")
-        hint = expected if isinstance(expected, t.FnType) else None
-        if hint is not None and len(hint.params) != len(node.params):
-            hint = None
-        params = tuple(
-            self.parameter_type(p, i, hint) for i, p in enumerate(node.params)
-        )
-        name = f"{self.function}.closure@{binding_site('', node.loc)[1:]}"
+    def hold(self, value: Typed) -> lir.Expr:
+        """A value for a variable or a callee to own, and to read where it is.
+        One this call owns is theirs as it is. A variable read where it stands
+        counts one more owner and stays there: a frame's bytes outlive every
+        use of them. Anything else is read out of something that may be freed
+        first, so a memory value is copied into a slot."""
         program = self.program
-        mentioned = free_names(node.body) - {p.name for p in node.params}
-        captured = tuple(n for n in sorted(mentioned) if n in self.values)
-        # A variable used last here is the closure's to own from now on; a
-        # field of `self` read by its name is read out of `self`, which then
-        # is used last here and is released once its field is captured.
-        moved = self.program.uses.moved.get(id(node), frozenset())
-        captures = tuple(
-            replace(v, owned=program_own(self, v)) if n in moved else v
-            for n, v in ((n, self.values[n]) for n in captured)
-        )
-        for name in sorted(moved - frozenset(captured)):
-            program_own(self, self.values[name])
-        types = tuple(c.type for c in captures)
-        # The environment is a block: a count, a word for its glue, then a
-        # copy of each captured value.
-        offsets, kept = program.context.arrange(types)
-        header = 2 * program.context.word
-        env = lir.Local(ENV, program.pointer)
-        values: dict[str, Typed] = {}
-        for i, n in enumerate(captured):
-            read = program.load(types[i], env, header + offsets[i])
-            values[n] = Typed(read, types[i])
-        slots = Slots(program.pointer)
-        taken, given = program.take_parameters(
-            tuple((p.name, ty) for p, ty in zip(node.params, params, strict=True)),
-            slots,
-            False,
-        )
-        values.update(given)
-        inner = Body(program, self.scope, values, name, self.module, slots)
-        lowered = inner.returned(node.body, hint.result if hint else None)
-        result, body = lowered.type, lowered.ir
-        returned = program.ir_type(result)
-        taken = (env, *taken)
-        if program.in_memory(result):
-            taken, returned = (*taken, lir.Local(OUT, program.pointer)), lir.Empty()
-        # The code owns the environment it is called with, as any parameter.
-        slots.cleanup.append(lir.Call(RELEASE_ENV, (env,), lir.Empty()))
-        body = program.finish(body, result, slots)
-        program.functions[name] = lir.Function(
-            name, taken, returned, body, frame=slots.frame
-        )
-        # The closure itself: its code's index in the table, then the block.
-        type_ = t.FnType(params, result)
-        slot = self.slots.take(program.context.layout(type_))
-        code = lir.Store(slot, 0, program.index_in_table(name), 32)
-        if not captures:
-            made = (code, program.write(slot, 1, 0))
-            return Typed(
-                run_then(made, slot), type_, program.own(self.slots, type_, slot)
-            )
-        # What frees the block when its last owner goes: it drops each
-        # capture. The block is freed first, as a box is.
-        glue = name + ".env"
-        freed = lir.Call(
-            "@free", (env, lir.Const(program.pointer, header + kept.size)), lir.Empty()
-        )
-        drops = tuple(
-            program.drop(types[i], program.add(env, header + offsets[i]))
-            for i in range(len(captures))
-        )
-        program.functions[glue] = lir.Function(
-            glue, (env,), lir.Empty(), in_turn((freed, *drops))
-        )
-        box = lir.Local(binding_site("env", node.loc), program.pointer)
-        size = lir.Const(program.pointer, header + kept.size)
-        fill = (
-            program.write(box, 0, 1),
-            lir.Store(box, program.context.word, program.index_in_table(glue), 32),
-            *(
-                program.store(types[i], box, header + offsets[i], self.take(c))
-                for i, c in enumerate(captures)
-            ),
-        )
-        filled = run_then((*fill, code, program.write(slot, 1, box)), slot)
-        allocated = lir.Call("@alloc", (size,), program.pointer)
-        owned = program.own(self.slots, type_, slot)
-        return Typed(lir.Let(box.name, allocated, filled), type_, owned)
-
-    def parameter_type(
-        self, param: ast.LambdaParam, index: int, hint: t.FnType | None
-    ) -> t.Type:
-        if param.type is not None:
-            return self.type_of(param.type)
-        if hint is None:
-            raise TypeCheckError(
-                param.loc,
-                "missing-annotation",
-                f"annotate {param.name}: nothing here says its type",
-            )
-        return hint.params[index]
-
-    def call_closure(self, node: ast.CallExpr) -> Typed:
-        """Call the code a closure holds, handing it the closure itself."""
-        callee = self.lower(node.callee)
-        if not isinstance(callee.type, t.FnType):
-            raise TypeCheckError(
-                node.loc, "not-a-closure", f"{t.describe(callee.type)} is not a closure"
-            )
-        params, result = callee.type.params, callee.type.result
-        if len(node.arguments) != len(params):
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"this closure takes {len(params)} arguments",
-            )
-        mark = self.slots.mark
-        arguments = tuple(
-            self.checked(a, ty) for a, ty in zip(node.arguments, params, strict=True)
-        )
-        site = binding_site("closure", node.loc)
-        held = lir.Local(site, self.program.pointer)
-        # The code takes the environment first, and owns it as it owns any
-        # argument: taking the closure hands it over, or counts it.
-        closure = self.take(callee)
-        given = tuple(Typed(self.hold(a), a.type) for a in arguments)
-        env = self.program.read(held, 1)
-        code = lir.Load(I32, held, 0, 32)
-        call = self.invoke(code, False, given, result, site, env, mark)
-        return replace(call, ir=lir.Let(held.name, closure, call.ir))
-
-    def find_case(
-        self, type_: t.EnumType, name: str, loc: Loc
-    ) -> tuple[int, tuple[t.Field, ...]]:
-        """A case's tag, its position in the enum, and its fields."""
-        for tag, (case, payload) in enumerate(self.program.context.cases(type_)):
-            if case == name:
-                return tag, payload
-        raise TypeCheckError(
-            loc, "missing-case", f"{t.describe(type_)} has no case {name}"
-        )
-
-    #
-    # Matching
-    #
-
-    def match(self, node: ast.MatchExpr, expected: t.Type | None) -> Typed:
-        """Test each arm's pattern in turn; checking proved one of them matches.
-
-        Each name an arm uses owns its part of the value, and what the value
-        left owned, itself perhaps, is released as the arm is entered."""
-        mark = len(self.slots.pending)
-        value = self.lower(node.value)
-        local, subject = self.subject("match", node.loc, value)
-        left = tuple(self.slots.pending[mark:])
-        del self.slots.pending[mark:]
-        arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
-        rows = tuple((arm.pattern,) for arm in node.arms)
-        for index, arm in enumerate(node.arms):
-            if not self.typer.useful(rows[:index], rows[index], (value.type,)):
-                raise TypeCheckError(
-                    arm.pattern.loc,
-                    "unreachable-arm",
-                    "this arm never matches: the arms before it take every"
-                    " value it would",
-                )
-        if not self.typer.exhaustive(rows, (value.type,)):
-            raise TypeCheckError(
-                node.loc,
-                "non-exhaustive-match",
-                f"this match does not cover every {t.describe(value.type)}",
-            )
-        result = expected
-        uses = self.program.uses
-        branches: list[tuple[Typed, int, tuple[lir.Expr, ...]]] = []
-        binds: list[tuple[tuple[lir.Local, lir.Expr], ...]] = []
-        for arm, (_, bindings) in zip(node.arms, arms, strict=True):
-            # What the other arms use and this one does not is named as it
-            # was before the pattern's names.
-            dead = self.dead(uses.dead.get(id(arm.body), ()))
-            self.slots.pending.extend(left)
-            start = len(self.slots.pending) - len(left)
-            body, held = self.bind_all(
-                bindings, uses.unused.get(id(arm.body), frozenset())
-            )
-            entry = (*dead, *self.released(start))
-            mark = len(self.slots.pending)
-            lowered = (
-                body.lower(arm.body)
-                if result is None
-                else body.checked(arm.body, result)
-            )
-            result = lowered.type
-            branches.append((lowered, mark, entry))
-            binds.append(held)
-        assert result is not None
-        ended, owned = self.joined(tuple(branches))
-        bodies = tuple(
-            self.with_bindings(held, ir) for held, ir in zip(binds, ended, strict=True)
-        )
-        chain: lir.Expr = lir.Unreachable(self.program.ir_type(result))
-        for (condition, _), body in reversed(tuple(zip(arms, bodies, strict=True))):
-            chain = body if condition is None else lir.If(condition, body, chain)
-        return self.answer(lir.Let(local.name, value.ir, chain), result, owned)
-
-    def test(
-        self, pattern: ast.Pattern, subject: Typed
-    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
-        """The condition under which a pattern matches, if any, and what it binds.
-
-        A pattern that tests something meets what a box holds, not the box.
-        """
-        if not irrefutable(pattern):
-            subject = self.through(subject)
-        match pattern:
-            case ast.WildcardPattern():
-                return None, ()
-            case ast.BindPattern():
-                return None, ((pattern, subject),)
-            case ast.LiteralPattern(value=ast.ParenExpr()):
-                self.coerce(Typed(lir.Nothing(), t.UNIT), subject.type, pattern.loc)
-                return None, ()
-            case ast.LiteralPattern(value=value):
-                literal = self.lower(value, subject.type)
-                self.coerce(literal, subject.type, pattern.loc)
-                if subject.type == t.TEXT:
-                    # No instruction compares texts: the prelude's `eq` does.
-                    eq = self.program.context.lookup(
-                        t.TEXT, "eq", pattern.loc, self.module
-                    )
-                    assert isinstance(eq, Method)
-                    specialization = Specialization.at(eq, ())
-                    self.program.request(specialization)
-                    site = binding_site("eq", pattern.loc)
-                    operands = tuple(
-                        Typed(self.hold(replace(v, owned=None)), t.TEXT)
-                        for v in (subject, literal)
-                    )
-                    equal = self.invoke(
-                        specialization.name, False, operands, t.BOOL, site
-                    )
-                    return equal.ir, ()
-                # A literal is a number, a Bool or a text: each but text has `==`.
-                assert isinstance(subject.type, t.PrimitiveType)
-                found = builtins.binary(
-                    "==", subject.type.name, self.program.pointer.valtype
-                )
-                assert found is not None
-                return lir.Builtin(found[0], (subject.ir, literal.ir), I32), ()
-            case ast.CasePattern():
-                return self.test_case(pattern, subject)
-            case ast.StructPattern():
-                return self.test_struct(pattern, subject)
-            case _:
-                raise NotImplementedError()
-
-    def test_case(
-        self, pattern: ast.CasePattern, subject: Typed
-    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
-        type_ = subject.type
-        named = lookup_type(self.scope, pattern.type, pattern.loc)
-        if not isinstance(type_, t.EnumType) or type_.declaration is not named:
-            raise TypeCheckError(
-                pattern.loc,
-                "pattern-mismatch",
-                f"a {t.describe(subject.type)} is never a {pattern.type}",
-            )
-        tag, fields = self.find_case(type_, pattern.case, pattern.loc)
-        unique(tuple((f.name, f.loc) for f in pattern.fields), "field")
-        is_case = lir.Builtin(
-            f"(i32.eq {{0}} (i32.const {tag}))",
-            (lir.Load(I32, subject.ir, 0, 32),),
-            I32,
-        )
-        names = {f.name: i for i, f in enumerate(fields)}
-        types = tuple(f.type for f in fields)
-        offsets, _ = self.program.context.arrange(types)
-        payload = self.program.context.payload(type_)
-        parts: list[
-            tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
-        ] = []
-        for f in pattern.fields:
-            if f.name not in names:
-                raise TypeCheckError(
-                    f.loc,
-                    "missing-field",
-                    f"{pattern.type}.{pattern.case} has no field {f.name!r}",
-                )
-            index = names[f.name]
-            get = self.program.load(types[index], subject.ir, payload + offsets[index])
-            inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
-            parts.append(self.test(inner, Typed(get, types[index])))
-        return conjunction((is_case, *(c for c, _ in parts))), tuple(
-            b for _, bindings in parts for b in bindings
-        )
-
-    def test_struct(
-        self, pattern: ast.StructPattern, subject: Typed
-    ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
-        type_ = subject.type
-        if pattern.type is None:
-            if not isinstance(type_, t.RecordType):
-                raise TypeCheckError(
-                    pattern.loc,
-                    "pattern-mismatch",
-                    f"a {t.describe(type_)} is not a record",
-                )
-        elif not isinstance(
-            type_, t.StructType
-        ) or type_.declaration is not lookup_type(
-            self.scope, pattern.type, pattern.loc
-        ):
-            raise TypeCheckError(
-                pattern.loc,
-                "pattern-mismatch",
-                f"a {t.describe(type_)} is never a {pattern.type}",
-            )
-        fields = self.program.context.fields(type_)
-        names = {f.name: i for i, f in enumerate(fields)}
-        parts: list[
-            tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
-        ] = []
-        for f in pattern.fields:
-            if f.name not in names:
-                raise TypeCheckError(
-                    f.loc,
-                    "missing-field",
-                    f"{t.describe(type_)} has no field {f.name!r}",
-                )
-            ty = fields[names[f.name]].type
-            get = self.program.get_field(type_, names[f.name], subject.ir)
-            inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
-            parts.append(self.test(inner, Typed(get, ty)))
-        return conjunction(tuple(c for c, _ in parts)), tuple(
-            b for _, bindings in parts for b in bindings
-        )
-
-    def bind_all(
-        self,
-        bindings: tuple[tuple[ast.BindPattern, Typed], ...],
-        unused: frozenset[str],
-    ) -> tuple[Body, tuple[tuple[lir.Local, lir.Expr], ...]]:
-        """Bind each name of a pattern to its part of the subject: the body
-        with the names, and what each is bound to. A name the body uses owns
-        its part, so the subject can be released before the body."""
-        unique(tuple((b.name, b.loc) for b, _ in bindings), "binding")
-        body = self
-        held: list[tuple[lir.Local, lir.Expr]] = []
-        for b, value in bindings:
-            local = self.variable(b, value.type)
-            held.append((local, value.ir if b.name in unused else self.hold(value)))
-            body = body.bind(b.name, Typed(local, value.type))
-        return body, tuple(held)
-
-    def with_bindings(
-        self, held: tuple[tuple[lir.Local, lir.Expr], ...], body: lir.Expr
-    ) -> lir.Expr:
-        for local, value in reversed(held):
-            body = lir.Let(local.name, value, body)
-        return body
-
-    def build(
-        self,
-        type_: t.Type,
-        fields: tuple[ast.RecordField, ...],
-        values: tuple[lir.Expr, ...],
-    ) -> Typed:
-        """Write the fields into a new slot, each where the layout keeps it, in
-        the order the source gives them. The values are the new value's to
-        own, as `take` gives them.
-
-        A struct of size zero is not built: its fields are evaluated, in order.
-        """
-        if self.program.context.zero_size(type_):
-            return Typed(run_then(values, lir.Nothing()), type_)
-        declared = self.program.context.fields(type_)
-        offsets, layout = self.program.context.arrange(tuple(f.type for f in declared))
-        places = {f.name: (f.type, offsets[i]) for i, f in enumerate(declared)}
+        if self.claim(value):
+            return value.ir
+        if not program.in_memory(value.type) or is_variable(value.ir):
+            return self.take(value)
+        layout = self.context.layout(value.type)
         slot = self.slots.take(layout)
-        stores = tuple(
-            self.program.store(places[f.name][0], slot, places[f.name][1], v)
-            for f, v in zip(fields, values, strict=True)
+        copied = lir.Copy(slot, value.ir, layout.size)
+        kept = (
+            program.retain(value.type, slot)
+            if program.counted(value.type)
+            else lir.Nothing()
         )
-        owned = self.program.own(self.slots, type_, slot)
-        return Typed(run_then(stores, slot), type_, owned)
+        return run_then((copied, kept), slot)
 
-    def dot(self, node: ast.DotExpr) -> Typed:
-        receiver = self.through(self.lower(node.receiver))
-        fields = self.program.context.fields(receiver.type)
-        index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
-        if index is None:
-            raise TypeCheckError(
-                node.loc,
-                "missing-field",
-                f"{t.describe(receiver.type)} has no field {node.member!r}",
-            )
-        return Typed(
-            self.program.get_field(receiver.type, index, receiver.ir),
-            fields[index].type,
-        )
+    def subject(self, name: str, loc: Loc, value: Typed) -> tuple[lir.Local, Typed]:
+        """The local a matched value is bound to, and the value read from it.
+        A value that may be inside a block is read through the local without
+        looking like a variable, so that a name bound to all of it copies it."""
+        local = lir.Local(binding_site(name, loc), self.program.ir_type(value.type))
+        fixed = value.owned is not None or is_variable(value.ir)
+        if fixed or not self.program.in_memory(value.type):
+            return local, Typed(local, value.type, value.owned)
+        return local, Typed(lir.Builtin("{0}", (local,), local.type), value.type)
 
-    def index(self, node: ast.IndexExpr) -> Typed:
-        """An array's element, or a span's, with the index checked against
-        the length or the count."""
-        receiver = self.through(self.lower(node.receiver))
-        index = self.check(node.index, t.USIZE)
-        if not isinstance(receiver.type, t.ArrayType | t.SpanType):
-            raise TypeCheckError(
-                node.loc, "not-an-array", f"{t.describe(receiver.type)} is not an array"
-            )
+    def variable(self, pattern: ast.BindPattern, type_: t.Type) -> lir.Local:
+        """The local a name is bound to: one of the function's own when its
+        value is ever released, which can come after the binding's scope."""
         program = self.program
-        element = receiver.type.element
-        stored = program.ir_type(element)
-        p = program.pointer.valtype
-        site = binding_site("span", node.loc)
-        at = lir.Local(site + ".index", program.pointer)
-        if program.context.zero_size(receiver.type):
-            # An array of no values, or of values of size zero, is not stored:
-            # there is nothing to read, but the index is still checked.
-            assert isinstance(receiver.type, t.ArrayType)
-            outside = lir.Builtin(
-                f"({p}.ge_u {{0}} ({p}.const {receiver.type.count}))", (at,), I32
-            )
-            inside = (
-                lir.Nothing()
-                if isinstance(stored, lir.Empty)
-                else lir.Unreachable(stored)
-            )
-            checked = lir.If(outside, lir.Unreachable(stored), inside)
-            return Typed(
-                lir.Seq(receiver.ir, lir.Let(at.name, index, checked)), element
-            )
-        held = lir.Local(site, program.pointer)
-        stride = (
-            0
-            if program.context.zero_size(element)
-            else program.context.layout(element).stride
-        )
-        if isinstance(receiver.type, t.ArrayType):
-            outside = lir.Builtin(
-                f"({p}.ge_u {{0}} ({p}.const {receiver.type.count}))", (at,), I32
-            )
-            where = lir.Builtin(
-                f"({p}.add {{0}} ({p}.mul {{1}} ({p}.const {stride})))",
-                (held, at),
-                program.pointer,
-            )
-        else:
-            # A span's elements follow its box's two words, from its offset.
-            outside = lir.Builtin(
-                f"({p}.ge_u {{0}} {{1}})", (at, program.read(held, 2)), I32
-            )
-            where = lir.Builtin(
-                f"({p}.add ({p}.add {{0}} ({p}.const {2 * program.context.word}))"
-                f" ({p}.mul ({p}.add {{1}} {{2}}) ({p}.const {stride})))",
-                (program.read(held, 0), program.read(held, 1), at),
-                program.pointer,
-            )
-        checked = lir.If(outside, lir.Unreachable(stored), program.load(element, where))
-        return Typed(
-            lir.Let(held.name, receiver.ir, lir.Let(at.name, index, checked)), element
+        if program.counted(type_) or program.in_memory(type_):
+            return self.slots.local(program.ir_type(type_))
+        return lir.Local(
+            binding_site(pattern.name, pattern.loc), program.ir_type(type_)
         )
 
-    def call_through(
-        self,
-        trait: t.TraitDecl,
-        node: ast.StaticMethodCallExpr,
-        expected: t.Type | None,
-    ) -> Typed:
-        """`Trait.method(value, ...)`: the trait's method on the value, which
-        `value.method(...)` cannot name when two of its traits have one."""
-        written = node.receiver
-        if (
-            not isinstance(written, ast.IdType)
-            or written.arguments
-            or not node.arguments
-        ):
-            raise TypeCheckError(
-                node.loc,
-                "receiver-mismatch",
-                f"write {trait.name}.{node.method}(value, ...) to call the"
-                " trait's method on a value",
-            )
-        receiver = self.lower(node.arguments[0])
-        call = ast.MethodCallExpr(
-            loc=node.loc,
-            receiver=node.arguments[0],
-            method=node.method,
-            arguments=node.arguments[1:],
-            type_arguments=node.type_arguments,
-        )
-        return self.call(receiver.type, receiver, call, expected, trait)
+    def released(self, mark: int) -> tuple[lir.Expr, ...]:
+        """The release of everything this call has come to own since a mark
+        and handed to nobody."""
+        return self.releases(self.set_aside(mark))
 
-    def call(
-        self,
-        owner: t.Type,
-        receiver: Typed | None,
-        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
-        expected: t.Type | None,
-        trait: t.TraitDecl | None = None,
-    ) -> Typed:
-        method = self.program.context.lookup(
-            owner, node.method, node.loc, self.module, trait
-        )
-        if method is None:
-            raise TypeCheckError(
-                node.loc,
-                "missing-method",
-                f"{t.describe(owner)} has no method {node.method!r}",
-            )
-        type_arguments = node.type_arguments
-        if isinstance(method, Cast):
-            if len(type_arguments) != 1:
-                raise TypeCheckError(
-                    node.loc,
-                    "type-argument-count",
-                    f"{node.method} takes one type argument, as in"
-                    f" value.{node.method}::<T>()",
-                )
-            to = self.program.context.resolve(type_arguments[0], self.scope)
-            method, type_arguments = self.typer.cast(method, to, node.loc), ()
-        if isinstance(method, Builtin):
-            if (
-                (receiver is None) != method.static
-                or type_arguments
-                or len(node.arguments) != len(method.params)
-            ):
-                on = "its type" if method.static else "a receiver"
-                raise TypeCheckError(
-                    node.loc,
-                    "argument-count",
-                    f"{node.method} takes {on} and {len(method.params)} arguments",
-                )
-            arguments = tuple(
-                self.check(a, p)
-                for a, p in zip(node.arguments, method.params, strict=True)
-            )
-            site = binding_site(node.method, node.loc)
-            mark = len(self.slots.pending)
-            on = receiver.ir if receiver is not None else lir.Nothing()
-            made = self.program.apply(method, self.slots, on, arguments, site)
-            # What the method made, if anything, is this call's to own.
-            new = self.slots.pending[mark:]
-            return Typed(made, method.result, new[-1] if new else None)
-        if method.node.has_self != (receiver is not None):
-            message = (
-                "instance method requires a value receiver"
-                if method.node.has_self
-                else "static method requires a type receiver"
-            )
-            raise TypeCheckError(node.loc, "receiver-mismatch", message)
-        mark = self.slots.mark
-        specialization, arguments, result = self.arguments(method, node, expected)
-        receivers = (receiver,) if receiver else ()
-        self.program.request(specialization)
-        extern = method.node.link_name is not None
-        site = binding_site(node.method, node.loc)
-        given = receivers + arguments
-        if not extern:
-            # The callee owns what it is passed.
-            given = tuple(Typed(self.hold(a), a.type) for a in given)
-        return self.invoke(specialization.name, extern, given, result, site, None, mark)
+    def set_aside(self, mark: int) -> tuple[Owned, ...]:
+        pending = self.slots.pending
+        rest = tuple(pending[mark:])
+        del pending[mark:]
+        return rest
 
-    def arguments(
-        self,
-        method: Method,
-        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
-        expected: t.Type | None,
-    ) -> tuple[Specialization, tuple[Typed, ...], t.Type]:
-        """Choose the type arguments, check the arguments, and give the result type.
+    def restore(self, owned: tuple[Owned, ...]) -> int:
+        """Own again what was set aside; the mark it then starts at."""
+        mark = self.mark()
+        self.slots.pending.extend(owned)
+        return mark
 
-        Both are checked against the method as the caller sees it, in the
-        caller's own types; the specialization requested erases them.
-        """
-        view = self.program.context.view(method)
-        formals = tuple(f.name for f in view.formals)
-        if len(node.arguments) != len(view.params):
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"{node.method} expects {len(view.params)} arguments,"
-                f" got {len(node.arguments)}",
-            )
-        if node.type_arguments or not formals:
-            if len(node.type_arguments) != len(formals):
-                raise TypeCheckError(
-                    node.loc,
-                    "type-argument-count",
-                    f"{node.method} expects {len(formals)} type arguments",
-                )
-            type_arguments = tuple(map(self.type_of, node.type_arguments))
-            self.program.context.check_bounds(
-                view.formals,
-                type_arguments,
-                node.loc,
-                self.program.context.home(method, view),
-            )
-            types, result = self.program.context.caller_signature(
-                method, type_arguments
-            )
-            values = tuple(
-                self.checked(a, ty) for a, ty in zip(node.arguments, types, strict=True)
-            )
-            return Specialization.at(method, type_arguments), values, result
-        hint = ((view.return_type, expected),) if view.return_type and expected else ()
-        written = {
-            **self.program.context.home(method, view).visible,
-            **dict(method.bindings),
-            "Self": method.receiver,
-        }
-        synthesized, type_arguments = self.deduce_arguments(
-            formals,
-            tuple(p.type for p in view.params),
-            written,
-            node.arguments,
-            hint,
-            node.loc,
-        )
-        self.program.context.check_bounds(
-            view.formals,
-            type_arguments,
-            node.loc,
-            self.program.context.home(method, view),
-        )
-        types, result = self.program.context.caller_signature(method, type_arguments)
-        for a, v, ty in zip(node.arguments, synthesized, types, strict=True):
-            self.coerce(v, ty, a.loc)
-        return Specialization.at(method, type_arguments), synthesized, result
+    def releases(self, owned: tuple[Owned, ...]) -> tuple[lir.Expr, ...]:
+        made = (self.program.release(o) for o in owned)
+        return tuple(r for r in made if not isinstance(r, lir.Nothing))
+
+    def dead(self, values: tuple[Typed, ...]) -> tuple[lir.Expr, ...]:
+        """The release of variables that are used no more."""
+        return self.releases(tuple(Owned(v.ir, v.type) for v in values))
+
+    def then(
+        self, ir: lir.Expr, type_: t.Type, effects: tuple[lir.Expr, ...]
+    ) -> lir.Expr:
+        """A value, then some effects: the value is worked out first."""
+        if not effects:
+            return ir
+        if self.context.zero_size(type_):
+            return run_then((ir, *effects), lir.Nothing())
+        held = self.slots.local(self.program.ir_type(type_))
+        return lir.Let(held.name, ir, run_then(effects, held))
+
+    def settle(self, value: Typed, mark: int) -> Typed:
+        """Release what was owned since a mark and handed to nobody, after a
+        value is worked out. A value this call does not own may be read out
+        of one of those, unless it is a number: then they are left for
+        whoever takes the value, or for an expression around this one."""
+        pending, program = self.slots.pending, self.program
+        if all(o is value.owned for o in pending[mark:]):
+            return value
+        reads = program.counted(value.type) or program.in_memory(value.type)
+        if value.owned is None and reads:
+            return value
+        mine = self.claim(value)
+        releases = self.released(mark)
+        if mine and value.owned is not None:
+            pending.append(value.owned)
+        return replace(value, ir=self.then(value.ir, value.type, releases))
+
+    def give(self, value: Typed, mark: int, entry: tuple[lir.Expr, ...]) -> Typed:
+        """A body's value for its caller to own. `entry` releases the
+        parameters the body never uses; what the body left owned is released
+        after."""
+        taken = self.take(value)
+        ir = self.then(taken, value.type, self.released(mark))
+        return Typed(run_then(entry, ir), value.type)
+
+    def joined(
+        self, type_: t.Type, branches: tuple[Branch, ...]
+    ) -> tuple[tuple[lir.Expr, ...], Owned | None]:
+        """End branches alike, so that their one value is owned or not
+        whichever ran. When any of them owns its value, or owns something
+        else still, each hands its value over for the call to own, and
+        releases the rest inside itself. The last is given as the local the
+        value is then bound to; `answer` binds it."""
+        if self.mark() == branches[0].mark:
+            return tuple(run_then(b.entry, b.value.ir) for b in branches), None
+        ended: list[lir.Expr] = []
+        for branch in reversed(branches):
+            held = self.hold(branch.value)
+            kept = self.then(held, type_, self.released(branch.mark))
+            ended.append(run_then(branch.entry, kept))
+        place = self.slots.local(self.program.ir_type(type_))
+        owned = self.program.own(self.slots, type_, place)
+        return tuple(reversed(ended)), owned
+
+    def answer(self, ir: lir.Expr, type_: t.Type, owned: Owned | None) -> Typed:
+        """The value of joined branches: bound where `joined` said, when the
+        call owns it."""
+        if owned is None:
+            return Typed(ir, type_)
+        assert isinstance(owned.place, lir.Local)
+        return Typed(lir.Let(owned.place.name, ir, owned.place), type_, owned)
 
 
 #
@@ -3000,9 +2746,22 @@ def is_variable(ir: lir.Expr) -> bool:
     return isinstance(ir, lir.Local | lir.Frame | lir.Const)
 
 
-def program_own(body: Body, value: Typed) -> Owned | None:
-    """Note that a body's call owns a variable's value from here on."""
-    return body.program.own(body.slots, value.type, value.ir)
+def with_bindings(
+    held: tuple[tuple[lir.Local, lir.Expr], ...], body: lir.Expr
+) -> lir.Expr:
+    for local, value in reversed(held):
+        body = lir.Let(local.name, value, body)
+    return body
+
+
+def types(values: tuple[Typed, ...]) -> tuple[t.Type, ...]:
+    return tuple(value.type for value in values)
+
+
+def is_case(enum: lir.Expr, tag: int) -> lir.Expr:
+    return lir.Builtin(
+        f"(i32.eq {{0}} (i32.const {tag}))", (lir.Load(I32, enum, 0, 32),), I32
+    )
 
 
 #

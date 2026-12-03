@@ -702,6 +702,14 @@ class BackendTests(unittest.TestCase):
             struct Pair { left: Text, right: Text }
             derive(PartialEq)
 
+            impl Pair: Display =
+                def display(self) -> Text = left.concat(right)
+
+            impl Pair =
+                def first(self) -> Text = left
+                def later(self) -> Fn() -> Text = || left
+                def other(self) -> Fn() -> Text = || right.concat("!")
+
             enum Tree = Leaf | Node { left: &Tree, name: Text, right: &Tree }
 
             impl Tree =
@@ -752,6 +760,11 @@ class BackendTests(unittest.TestCase):
             f"let Pair {{ left, right }} = {pair} in K.both(right, left)": "text2+text1",
             f"let Pair {{ left, right = _ }} = {pair} in left": "text1",
             f"let _ = {pair} in 0": "0",
+            # A field of `self` read by its name is a use of `self`.
+            f"{pair}.first()": "text1",
+            f"let f = {pair}.later() in let g = {pair}.other() in K.both(f(), g())": "text1+text2!",
+            # Each value of a format is worked out before any is spelled.
+            f'let p = {pair} in fmt("{{}} {{}}", p, p)': "text1text2 text1text2",
             tree + 'tree.names("")': "text1text2",
             tree + "tree.depth() + tree.depth()": "2",
         }

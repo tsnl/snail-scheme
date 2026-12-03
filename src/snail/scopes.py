@@ -173,24 +173,6 @@ class Context:
             return method.node
         return next(m for m in trait.node.body if m.name == method.node.name)
 
-    def caller_signature(
-        self, method: Method, arguments: tuple[t.Type, ...]
-    ) -> tuple[tuple[t.Type, ...], t.Type]:
-        """Parameter and result types in the caller's terms, not erased."""
-        view = self.view(method)
-        own = zip((f.name for f in view.formals), arguments, strict=True)
-        scope = {
-            **self.home(method, view).visible,
-            **dict(method.bindings),
-            "Self": method.receiver,
-            **dict(own),
-        }
-        parameters = tuple(resolve(p.type, scope) for p in view.params)
-        result = (
-            t.UNIT if view.return_type is None else resolve(view.return_type, scope)
-        )
-        return parameters, result
-
     def home(self, method: Method, node: ast.Def) -> t.Module:
         """Where a method's declaration is written: its impl, or its trait's body."""
         if node in method.impl.node.def_list or method.impl.trait is None:
@@ -557,6 +539,9 @@ class Context:
 
     def size(self, type_: t.Type) -> int:
         return 0 if self.zero_size(type_) else self.layout(type_).size
+
+    def stride(self, type_: t.Type) -> int:
+        return 0 if self.zero_size(type_) else self.layout(type_).stride
 
     def arrange(self, types: tuple[t.Type, ...]) -> tuple[tuple[int, ...], Layout]:
         """Where each of some values sits when they are stored one after
