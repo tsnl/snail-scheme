@@ -118,8 +118,8 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
             raise UserError(
                 s.file.loc,
                 "duplicate-name",
-                f"a module cannot be named {s.name}: `std` and the names under"
-                " it are the standard library's",
+                f"a module cannot be named {s.name}: `common` and the names"
+                " under it are the common library's",
             )
     sources = (*library, *sources)
     declared = {s.name: t.Module(s.name) for s in sources}
@@ -141,6 +141,8 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         scope = declared[s.name]
         for declaration in dict.fromkeys(scope.visible.values()):
             scope.impls.extend(bundles[declaration].impls)
+        # A builtin type is in scope everywhere, and so are its own methods.
+        scope.impls.extend(i for i in every if is_builtin_impl(i.node))
         check_formals(s.file, scope)
     definitions = tuple(
         (declared[s.name], n)
@@ -417,6 +419,7 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     if not (
         (isinstance(head, t.StructDecl | t.EnumDecl) and head.module is module)
         or (trait is not None and trait.module is module)
+        or (is_builtin_impl(node) and module.name == modules.prelude().name)
     ):
         raise TypeCheckError(
             node.loc,
@@ -456,11 +459,17 @@ def bundle(
     for impl in impls:
         if impl.trait is not None:
             groups[impl.trait].append(impl)
-        else:
-            assert isinstance(impl.node.type, ast.IdType)
+        elif isinstance(impl.node.type, ast.IdType):
             head = impl.module.visible[impl.node.type.name]
             groups[head].append(impl)
     return {d: t.Bundle(d.name, d, tuple(group)) for d, group in groups.items()}
+
+
+def is_builtin_impl(node: ast.Impl) -> bool:
+    """Whether an impl gives a builtin type methods of its own, as
+    `impl Text =` does. No module declares such a type, so only the prelude
+    may, and the methods are in scope wherever the type is: everywhere."""
+    return node.trait is None and not isinstance(node.type, ast.IdType)
 
 
 def check_type_name(name: str, loc: Loc) -> None:
@@ -616,19 +625,6 @@ class Program:
 
     def request(self, specialization: Specialization) -> None:
         self.pending.append(specialization)
-
-    def library_function(self, module: str, struct: str, name: str, loc: Loc) -> str:
-        """The function for a method of a struct in the standard library, for
-        a call the compiler writes itself: it is found by where the library
-        declares it, whatever the module at hand imports or names."""
-        home = self.declarations.modules[module]
-        declared = home.visible[struct]
-        assert isinstance(declared, t.StructDecl)
-        method = self.lookup(t.StructType(declared), name, loc, home)
-        assert isinstance(method, Method)
-        specialization = Specialization.at(method, ())
-        self.request(specialization)
-        return specialization.name
 
     def drain(self) -> None:
         while self.pending:
@@ -2469,9 +2465,10 @@ class Body:
                     receiver = self.deref(receiver)
                 return self.call(receiver.type, receiver, node, expected)
             case ast.StaticMethodCallExpr():
-                named = self.scope.types.get(node.receiver.name)
-                if isinstance(named, t.TraitDecl):
-                    return self.call_through(named, node, expected)
+                if isinstance(node.receiver, ast.IdType):
+                    named = self.scope.types.get(node.receiver.name)
+                    if isinstance(named, t.TraitDecl):
+                        return self.call_through(named, node, expected)
                 owner = resolve(node.receiver, self.scope)
                 return self.call(owner, None, node, expected)
             case _:
@@ -2711,8 +2708,15 @@ class Body:
     def conversion(self, node: ast.ConversionExpr) -> Typed:
         value = self.lower(node.value)
         target = t.PrimitiveType(node.type.name)
-        if target == TEXT and value.type == builtins.BYTES:
-            return self.text_of(value, node.loc)
+        if (
+            target == TEXT
+            and value.type == builtins.BYTES
+            and modules.in_library(self.module.name)
+        ):
+            # A text and the span of its bytes are laid out alike. Nothing
+            # checks that the bytes are UTF-8, so only the library may write
+            # this; a program calls `Text.try_from_utf8`, which checks.
+            return Typed(value.ir, TEXT)
         template = (
             builtins.conversion(
                 value.type.name, target.name, self.program.pointer.valtype
@@ -2729,19 +2733,6 @@ class Body:
         return Typed(
             lir.Builtin(template, (value.ir,), self.program.ir_type(target)), target
         )
-
-    def text_of(self, value: Typed, loc: Loc) -> Typed:
-        """`Text(bytes)`: the text whose UTF-8 is a span of bytes, which it
-        shares. It traps unless the bytes are UTF-8, as the library's
-        `Utf8.valid` says; a text and the span of its bytes are laid out
-        alike, so nothing is copied."""
-        pointer = self.program.pointer
-        site = binding_site("text", loc)
-        held = lir.Local(site, pointer)
-        valid = self.program.library_function("std.utf8", "Utf8", "valid", loc)
-        checked = self.invoke(valid, False, (Typed(held, value.type),), BOOL, site)
-        made = lir.If(checked, held, lir.Unreachable(pointer))
-        return Typed(lir.Let(held.name, value.ir, made), TEXT)
 
     def fmt(self, node: ast.FmtExpr) -> Typed:
         """`fmt("a{}b", x)`: the format with each value's text in place of its
@@ -3508,7 +3499,12 @@ class Body:
     ) -> Typed:
         """`Trait.method(value, ...)`: the trait's method on the value, which
         `value.method(...)` cannot name when two of its traits have one."""
-        if node.receiver.arguments or not node.arguments:
+        written = node.receiver
+        if (
+            not isinstance(written, ast.IdType)
+            or written.arguments
+            or not node.arguments
+        ):
             raise TypeCheckError(
                 node.loc,
                 "receiver-mismatch",

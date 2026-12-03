@@ -920,7 +920,7 @@ class BackendTests(unittest.TestCase):
                 """,
         }
         self.assertEqual(execute(load_program(hints)), "7")
-        # `std` and the names under it are the library's. A file beside the
+        # `common` and the names under it are the library's. A file beside the
         # entry is never read for one, and no module of the program has one;
         # any other name is free, the last part of a library module's too.
         thing = """\
@@ -942,9 +942,11 @@ class BackendTests(unittest.TestCase):
             "7",
         )
         with self.assertRaises(UserError) as raised:
-            load_program({"main.snail": main % "std.mine", "std/mine.snail": thing})
+            load_program(
+                {"main.snail": main % "common.mine", "common/mine.snail": thing}
+            )
         self.assertEqual(raised.exception.id, "missing-module")
-        for name in ("std", "std.mine", "std.prelude"):
+        for name in ("common", "common.mine", "common.prelude"):
             with self.subTest(name=name), self.assertRaises(UserError) as raised:
                 lower.lower((modules.Source(name, parse("struct Main")),), "Main")
             self.assertEqual(raised.exception.id, "duplicate-name")
@@ -1073,7 +1075,7 @@ class BackendTests(unittest.TestCase):
         # have the names of what is in them.
         direct = textwrap.dedent("""\
             import {
-                std.digits { Digits }
+                common.digits { Digits }
             }
             struct Utf8
             struct Main
@@ -1085,7 +1087,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(run(main_program("show(-12)", shadowed)), "-12\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_text_of_bytes_is_checked_utf8(self) -> None:
+    def test_text_from_utf8(self) -> None:
         sequences = (
             # One scalar value each, at the ends of every length's range.
             (0,),
@@ -1142,7 +1144,7 @@ class BackendTests(unittest.TestCase):
             f" show(Utf8.valid(b{i}.span()));"
             for i, s in enumerate(sequences)
         )
-        program = "import { std.utf8 { Utf8 } }\n" + main_program(
+        program = "import { common.utf8 { Utf8 } }\n" + main_program(
             body + "\nshow(Utf8.valid(b0.span().subspan(1, 0)))"
         )
         expected = "".join(f"{str(utf8(s)).lower()}\n" for s in (*sequences, ()))
@@ -1153,7 +1155,7 @@ class BackendTests(unittest.TestCase):
         # Every pair of bytes: two of the 128 ASCII ones, or one of the 1,920
         # values that take two.
         pairs = textwrap.dedent("""\
-            import { std.utf8 { Utf8 } }
+            import { common.utf8 { Utf8 } }
             struct Main
             impl Main =
                 def main() -> Int32 = Main.count(0, 0)
@@ -1163,34 +1165,43 @@ class BackendTests(unittest.TestCase):
                     Main.count(pair + 1, valid + (if Utf8.valid(bytes.span()) then 1 else 0))
             """)
         self.assertEqual(execute(compile_text(pairs)), str(128 * 128 + 1920))
-        # `Text(bytes)` is the text over those bytes, which it shares, and a
-        # trap when they are not UTF-8. `text.utf8()` is its inverse.
+        # `Text.try_from_utf8(bytes)` is the text over those bytes, which it
+        # shares, or nothing when they are not UTF-8. `text.utf8()` is its
+        # inverse.
+        declarations = textwrap.dedent("""\
+            struct Try
+            impl Try =
+                def text(bytes: []UInt8) -> Text =
+                    match Text.try_from_utf8(bytes) with
+                    | Option.Some { value } -> value
+                    | Option.None -> "not UTF-8"
+            """)
+        setup = "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in\n"
         cases = {
-            "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in"
-            " show(Text(b.span().subspan(0, 3)))": "hé\n",
-            'show(Text("snail 🐌".utf8()))': "snail 🐌\n",
-            'show(Text("héllo".utf8().subspan(1, 2)))': "é\n",
-            'show(Text("héllo".utf8().subspan(3, 0)).utf8().len())': "0\n",
-            'let t = Text("héllo".utf8()) in show(t == "héllo")': "true\n",
+            "show(Try.text(b.span().subspan(0, 3)))": "hé\n",
+            "show(Try.text(b.span()))": "not UTF-8\n",
+            'show(Try.text("snail 🐌".utf8()))': "snail 🐌\n",
+            'show(Try.text("héllo".utf8().subspan(1, 2)))': "é\n",
+            'show(Try.text("héllo".utf8().subspan(0, 2)))': "not UTF-8\n",
+            'show(Try.text("héllo".utf8().subspan(3, 0)).utf8().len())': "0\n",
+            'show(Text.try_from_utf8("a".utf8()) == Option.Some { value = "a" })': "true\n",
+            "show(Text.try_from_utf8(b.span()) == Option.None)": "true\n",
         }
         for (body, expected), arch in itertools.product(cases.items(), ARCHES):
             with self.subTest(body=body, arch=arch):
-                self.assertEqual(run(main_program(body), arch), expected)
-        traps = (
-            "let b: [6]UInt8 = [104, 195, 169, 240, 159, 144] in show(Text(b.span()))",
-            'show(Text("héllo".utf8().subspan(0, 2)))',
-            'show(Text("héllo".utf8().subspan(2, 3)))',
-        )
-        for body, arch in itertools.product(traps, ARCHES):
-            with (
-                self.subTest(body=body, arch=arch),
-                self.assertRaises(subprocess.CalledProcessError),
-            ):
-                run(main_program(body), arch)
-        for body in ("show(Text(5))", "show(Text([104, 105].span()))"):
+                program = main_program(setup + body, declarations)
+                self.assertEqual(run(program, arch), expected)
+        # Only the library writes `Text(bytes)`, which checks nothing, and
+        # only the prelude gives a builtin type methods.
+        failures = {
+            'show(Text("a".utf8()))': "invalid-conversion",
+            "show(Text(5))": "invalid-conversion",
+            "show(Text.nothing())": "missing-method",
+        }
+        for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body))
-            self.assertEqual(raised.exception.id, "invalid-conversion")
+            self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_bindings_stay_apart(self) -> None:

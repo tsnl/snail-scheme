@@ -6,8 +6,8 @@ struct Utf8
 
 impl Utf8 =
     ## Whether bytes are well-formed UTF-8: every scalar value in the fewest
-    ## bytes that hold it, none past U+10FFFF, and no surrogate. `Text(bytes)`
-    ## traps unless this holds.
+    ## bytes that hold it, none past U+10FFFF, and no surrogate.
+    ## `Text.try_from_utf8(bytes)` is a text when this holds.
     def valid(bytes: []UInt8) -> Bool = Utf8.rest(bytes, 0)
 
     ## Whether the bytes from an index on are well-formed, the index being

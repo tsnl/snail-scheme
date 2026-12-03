@@ -55,7 +55,7 @@ written, so a trait's methods are in scope wherever the trait is; a type's own
 impl is under the type. A call finds methods only among the impls in scope where
 it is written. An impl must be in the module that declares its type or its
 trait, so every module sees the same impls of a trait. The prelude,
-`std.prelude`, is imported whole by every module; it is part of the standard
+`common.prelude`, is imported whole by every module; it is part of the common
 library, below.
 
 A struct is its fields, written in braces like a record type, `struct Vec2 {
@@ -217,25 +217,28 @@ box, and traps unless they are all within `s`. Indexing checks an array's
 length or a span's count. Both have `len()`, and both compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
-without copying. `Text(bytes)` goes the other way, and copies nothing either: it
-is the text over a span of bytes, and it traps unless they are well-formed
-UTF-8. A string literal's escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
+without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies
+nothing either: it is `Option.Some { value = text }`, the text over a span of
+bytes, or `Option.None` when they are not well-formed UTF-8. A string literal's
+escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
 `\"`, and `\u{1F40C}` for the Unicode scalar value in the braces; any other is an
 error. A literal's bytes are in the module's data and are never copied or freed.
 
-## The standard library
+## The common library
 
-The modules under `src/snail/std` are written in Snail and come with the
-compiler. `std/utf8.snail` is `std.utf8`, and a program imports it like any
-module, `import { std.utf8 { Utf8 } }`. `std` and every name under it are the
-library's: no file beside the entry is read for one. A program is compiled with
+The modules in `src/common` are written in Snail and come with the compiler.
+`src/common/utf8.snail` is `common.utf8`, and a program imports it like any
+module, `import { common.utf8 { Utf8 } }`. `common` and every name under it are
+the library's: no file beside the entry is read for one. A program is compiled with
 the library's source, and carries only the methods it reaches.
 
-- `std.prelude` is what every module sees without importing it: `Any`,
-  `PartialEq`, `Eq` and `Display`, and their impls for the builtin types.
-- `std.utf8` has `Utf8.valid(bytes)`: whether bytes are well-formed UTF-8.
-  `Text(bytes)` is checked by calling it.
-- `std.digits` has `Digits.signed` and `Digits.unsigned`: an integer's decimal
+- `common.prelude` is what every module sees without importing it: `Any`,
+  `PartialEq`, `Eq` and `Display`, and their impls for the builtin types;
+  `enum Option<T: Any> = None | Some { value: T }`; and the methods of builtin
+  types, such as `Text.try_from_utf8`. Only the prelude can give a builtin type
+  a method, and such a method is in scope everywhere.
+- `common.utf8` has `Utf8.valid(bytes)`: whether bytes are well-formed UTF-8.
+- `common.digits` has `Digits.signed` and `Digits.unsigned`: an integer's decimal
   digits, which is how an integer implements `Display`. A float's digits still
   come from the runtime, through `Digits.float32` and `Digits.float64`.
 

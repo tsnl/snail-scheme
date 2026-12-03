@@ -384,11 +384,13 @@ class Builder:
                     arguments_trailing_comma=self.trailing(raw("arguments")),
                 )
             case "static_method_call_expr":
+                receiver = child("receiver", ast.Type)
+                assert isinstance(receiver, ast.IdType | ast.PrimitiveType)
                 return ast.StaticMethodCallExpr(
                     loc=loc,
                     type_arguments=self.items(raw("type_arguments"), ast.Type),
                     type_arguments_trailing_comma=self.trailing(raw("type_arguments")),
-                    receiver=child("receiver", ast.IdType),
+                    receiver=receiver,
                     method=text("method"),
                     arguments=self.items(raw("arguments"), ast.Expr),
                     arguments_trailing_comma=self.trailing(raw("arguments")),

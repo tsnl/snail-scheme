@@ -1,10 +1,10 @@
 """Find a program's modules: each file is one, named by its path from the root.
 
 The entry file's directory is the root, so `import { geo.points { Point } }`
-reads `geo/points.snail` beside it. The standard library is the modules under
-`std`, which come with the compiler: `import { std.utf8 { Utf8 } }` reads one
-of them, whatever is beside the entry. `std.prelude` is the one every module
-imports whole without saying so.
+reads `geo/points.snail` beside it. The common library is the modules in
+`src/common`, which come with the compiler: `import { common.utf8 { Utf8 } }`
+reads one of them, whatever is beside the entry. `common.prelude` is the one
+every module imports whole without saying so.
 """
 
 from dataclasses import dataclass
@@ -52,8 +52,8 @@ def load(entry: Path, parser: Parser) -> tuple[Source, ...]:
 
 @cache
 def library() -> tuple[Source, ...]:
-    """The standard library: every module under `std`, each named `std.` and
-    its path from there."""
+    """The common library: every module in `src/common`, each named `common.`
+    and its path from there."""
     parser = Parser()
     return tuple(
         Source(
@@ -66,11 +66,11 @@ def library() -> tuple[Source, ...]:
 
 def prelude() -> Source:
     """The library module that every module imports whole."""
-    return next(s for s in library() if s.name == "std.prelude")
+    return next(s for s in library() if s.name == f"{LIBRARY.name}.prelude")
 
 
 def in_library(name: str) -> bool:
-    """Whether a module's name is one of the library's to give: `std` and
+    """Whether a module's name is one of the library's to give: `common` and
     every name under it."""
     return name.split(".")[0] == LIBRARY.name
 
@@ -80,7 +80,7 @@ def in_library(name: str) -> bool:
 #
 
 
-LIBRARY = Path(__file__).with_name("std")
+LIBRARY = Path(__file__).parent.with_name("common")
 
 
 def parse(path: Path, parser: Parser, cause: ast.Import | None) -> ast.File:

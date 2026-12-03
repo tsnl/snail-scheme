@@ -447,8 +447,10 @@ export default grammar({
             field("arguments", $.argument_list),
         ),
 
+        // A static method of a type, `Point.origin()`, or of a builtin one,
+        // `Text.try_from_utf8(bytes)`; or a trait's method on a value.
         static_method_call_expr: $ => seq(
-            field("receiver", $.id_type),
+            field("receiver", choice($.id_type, $.primitive_type)),
             ".",
             field("method", $.lid),
             optional(field("type_arguments", $.type_argument_list)),

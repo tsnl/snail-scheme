@@ -367,7 +367,7 @@ class StaticMethodCallExpr(Expr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
-    receiver: IdType
+    receiver: IdType | PrimitiveType
     method: str
     arguments: tuple[Expr, ...] = ()
 
