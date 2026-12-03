@@ -94,9 +94,11 @@ impl Span<T>: PartialEq =
 for<T: Eq>
 impl Span<T>: Eq
 
-## Arrays are equal when their elements are, in order. The compiler compares
-## them, where they are; an `eq` written here would be handed both arrays by
-## value at every step.
+## Arrays are equal when their elements are, in order.
+for<T: PartialEq, n: USize>
+impl Arr<T, n>: PartialEq =
+    def eq(self, other: Arr<T, n>) -> Bool = Arrays.equal_from(self, other, 0)
+
 for<T: Eq, n: USize>
 impl Arr<T, n>: Eq
 
@@ -114,6 +116,17 @@ impl Spans =
     def equal_from<T: PartialEq>(left: Span<T>, right: Span<T>, index: USize) -> Bool =
         if index == left.len() then true
         else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
+
+struct Arrays
+
+impl Arrays =
+    def equal_from<T: PartialEq, n: USize>(
+        left: Arr<T, n>,
+        right: Arr<T, n>,
+        index: USize,
+    ) -> Bool =
+        if index == n then true
+        else left[index] == right[index] and Arrays.equal_from(left, right, index + 1)
 
 ## Plain old data: a type that is its bytes and nothing else. Every pattern of
 ## bits is one of its values, and no byte of it is padding or an address.

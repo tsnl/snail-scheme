@@ -324,7 +324,7 @@ def sequence(expr: lir.Expr, tail: bool, context: Context) -> tuple[str, ...]:
             # The callee writes its result at `into`, which is the call's value.
             made = call(expr, "call", (*expr.arguments, into), context)
             return (made, *sequence(into, False, context))
-        case lir.Call() | lir.CallIndirect() if tail and (context.frame or expr.moved):
+        case lir.Call() | lir.CallIndirect() if tail and (context.frame or expr.homes):
             return tail_call(expr, context)
         case _:
             return (instruction(expr, tail, context),)
@@ -333,9 +333,12 @@ def sequence(expr: lir.Expr, tail: bool, context: Context) -> tuple[str, ...]:
 def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str, ...]:
     """Give up the frame, then `return_call`.
 
-    Arguments are computed first, while the frame they may read is whole. The
-    memory arguments, already copied to the next frame, move down to where
-    this frame starts, which is where the callee's will.
+    Arguments are computed first, while the frame they may read is whole. A
+    memory argument is the address of a value that may be in this frame, so
+    each is copied past the frame, and from there down into the room the
+    callee's frame keeps for it, whose address is passed instead. Copying out
+    first means none is overwritten before it is read. An argument that is
+    this function's own parameter for the same room stays where it is.
     """
     p = context.pointer
     held: list[lir.Expr] = []
@@ -350,16 +353,27 @@ def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str,
             name = context.temporary(argument.type)
             before.append(f"(local.set {ident(name)} {operand(argument, context)})")
             held.append(lir.Local(name, argument.type))
-    if expr.moved and context.frame:
-        before.append(
-            f"(memory.copy {context.base()} {context.top()} ({p}.const {expr.moved}))"
-        )
+    passed = held[:-1] if isinstance(expr, lir.CallIndirect) else held
+    spelled = [operand(a, context) for a in passed if not isinstance(a.type, lir.Empty)]
+    places = [
+        i for i, a in enumerate(expr.arguments) if not isinstance(a.type, lir.Empty)
+    ]
+    moving = tuple(
+        (places.index(home.argument), home) for home in expr.homes if not home.kept
+    )
+    for at, home in moving:
+        aside = plus(context.top(), home.offset, p)
+        before.append(f"(memory.copy {aside} {spelled[at]} ({p}.const {home.size}))")
+    for at, home in moving:
+        aside = plus(context.top(), home.offset, p)
+        room = plus(context.base(), home.offset, p)
+        before.append(f"(memory.copy {room} {aside} ({p}.const {home.size}))")
+        spelled[at] = room
     if context.frame:
         before.append(f"(global.set {SP} (local.get {BASE}))")
     if isinstance(expr, lir.CallIndirect):
-        moved = replace(expr, index=held[-1], arguments=tuple(held[:-1]))
-        return (*before, call(moved, "return_call", moved.arguments, context))
-    return (*before, call(expr, "return_call", tuple(held), context))
+        expr = replace(expr, index=held[-1])
+    return (*before, call(expr, "return_call", tuple(passed), context, tuple(spelled)))
 
 
 def call(
@@ -367,9 +381,11 @@ def call(
     how: str,
     arguments: tuple[lir.Expr, ...],
     context: Context,
+    given: tuple[str, ...] | None = None,
 ) -> str:
-    """A call instruction; a call through the table spells its type in line."""
-    spelled = operands(arguments, context)
+    """A call instruction; a call through the table spells its type in line.
+    `given` are the arguments already spelled, when the caller changed some."""
+    spelled = operands(arguments, context) if given is None else " ".join(given)
     if isinstance(expr, lir.Call):
         return f"({how} {ident(expr.function)} {spelled})"
     taken = " ".join(
@@ -440,8 +456,6 @@ def instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
             )
         case lir.Frame(offset=offset):
             return plus(f"(local.get {BASE})", offset, p)
-        case lir.Outgoing(offset=offset):
-            return plus(context.top(), offset, p)
         case lir.Unreachable():
             return "(unreachable)"
         case lir.Let() | lir.Seq():

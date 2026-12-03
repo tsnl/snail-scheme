@@ -125,10 +125,7 @@ derive(PartialEq, Eq)
 ```
 
 `Text`, spans and arrays compare their
-elements, in order. An array is `PartialEq` when its elements are, and the
-compiler compares two arrays itself, where they are: an `eq` written in the
-prelude would be handed both arrays by value at every step. Nothing compares by
-identity.
+elements, in order, by impls in the prelude. Nothing compares by identity.
 
 `fmt("first {}, total {}\n", first, total)` is the format's text with each value
 in place of its `{}`; `{{` and `}}` are braces. The format is a literal, so its
@@ -161,7 +158,9 @@ that holds itself directly has no size, which is an error.
 There is no garbage collector, and nothing to free by hand. Every box, and
 every array a span refers to, counts its owners, and the compiler writes every
 change to that count. A value moves by default: its last use hands it on, to a
-callee, into a new value or to the caller, and counts nothing. Only a use
+callee, into a new value or to the caller, and counts nothing. A call copies
+nothing either: a callee reads a struct, an array or a span where its caller
+has it. Only a use
 before the last, where the value has to be owned twice, counts one more owner;
 and a value handed to nobody is released where it is used no more. Nothing is
 mutated, so boxes cannot form a cycle, and a block is freed as soon as its last
@@ -270,6 +269,13 @@ anywhere else goes into a new box first. Nothing converts one implicitly.
 `s.subspan(start, count)` is a span of `count` values from `start`, in the same
 box, and traps unless they are all within `s`. Indexing checks an array's
 length or a span's count. Both have `len()`, and both compare with `==`.
+
+A span is also the array whose length is known only as the program runs.
+`Span<Int32>.make(count, |i| Int32(i * i))` is a span over a new boxed array of
+`count` values, the one at each index what the closure answers for it. It is
+the one builtin way to make such an array; the rest is written with it, as a
+join of two spans is: `Span<Int32>.make(a.len() + b.len(), |i| if i < a.len()
+then a[i] else b[i - a.len()])`.
 
 `Text` wraps a span of its UTF-8 bytes, `Span<UInt8>`, which `text.utf8()`
 returns without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies

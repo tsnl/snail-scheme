@@ -84,29 +84,31 @@ Memory values that are not in a block live on a stack of frames, which grows
 upward from the end of the module's data. The global `@sp` is its top. The
 stack is 1 MiB, and a call that would pass its end traps.
 
-A function's frame starts with its memory parameters, then one slot for each
-memory value its body makes. On entry `base = sp` and `sp = base + size`; on
-return `sp = base`. Slots are not reused within a call, and nothing is mutated,
-so an address into the frame stays good for the call: a `let` of a memory value
-binds a local to its address and copies nothing.
+A function's frame starts with room for each of its memory parameters, then
+one slot for each memory value its body makes. On entry `base = sp` and
+`sp = base + size`; on return `sp = base`. Slots are not reused within a call,
+and nothing is mutated, so an address into the frame stays good for the call:
+a `let` of a memory value binds a local to its address and copies nothing.
 
-- Scalar parameters and results are Wasm parameters and results.
-- A memory parameter is passed by value: the caller copies it to where the
-  callee's frame will start. Every argument is evaluated into a local first, in
-  order, and the copies come last, so a nested call cannot overwrite one.
+- A scalar parameter or result is a Wasm parameter or result.
+- A memory parameter is passed by its address, a Wasm parameter too. The
+  callee reads the value where the caller has it: in the caller's frame, in an
+  older one, or in the module's data. Nothing is copied to make a call.
+- A value read out of a block, such as what a box holds, is first copied into
+  a slot of the caller: the block could be freed while the callee runs.
 - A memory result is written through an `out` address the caller passes last,
   which points into the caller's frame or below it. The call's value is that
   address.
 - A function whose result is a memory value ends by copying it to `out`. A call
   in tail position is handed the function's own `out` instead.
-- A tail call moves the arguments it copied down to `base` with `memory.copy`,
-  sets `sp = base`, and uses `return_call`. Recursion stays in constant stack,
-  on both stacks.
-- A function that makes no memory value and passes none has no frame.
-- An `extern def` is handed addresses, not copies: the host reads them and
-  returns before anything can move.
-- The loop that compares two arrays is handed their addresses too. Its call is
-  never a tail call, since the arrays may be in the frame a tail call gives up.
+- A tail call gives up the caller's frame, so a memory argument in that frame
+  would not outlive it. Each is copied out past the frame and then down into
+  the room the callee's frame keeps for it, whose address is passed instead.
+  An argument that is the caller's own parameter for the same room stays where
+  it is: a loop hands its parameters on without copying them. Recursion stays
+  in constant stack, on both stacks.
+- A function that makes no memory value and takes none has no frame.
+- An `extern def` is called the same way, and only borrows what it is passed.
 
 ## Ownership
 
@@ -184,13 +186,12 @@ its size, so a block carries none.
 
 ## What is left
 
-- Moving a value's bytes as well as its ownership: an argument is still
-  copied into the callee's frame.
+- Lending a value to a callee that only reads it. A callee owns each
+  parameter, so a caller that keeps the value counts one more owner for the
+  call, and the callee gives it up.
 - Building `&Point { x = 1, y = 2 }` in the box instead of copying it there.
 - A block's size is rounded up to a power of two, which wastes up to half of a
   large block.
 - A growable buffer, so that text built in a loop is not copied on every turn.
-- Passing a parameter straight through a tail call without copying it. A
-  method over `Arr<T, n>` that loops by a tail call is handed the array again
-  at every step, so the compiler itself still compares arrays: `a == b` is a
-  loop over the two arrays' addresses.
+  `Span<T>.make` builds a span of a length known only as the program runs, in
+  one piece.

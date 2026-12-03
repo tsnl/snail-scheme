@@ -773,6 +773,138 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("@release", code)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_memory_values_are_passed_where_they_are(self) -> None:
+        declarations = textwrap.dedent("""\
+            struct Pt { x: Int32, y: Int32 }
+
+            struct Named { name: Text, at: Pt }
+
+            struct C
+
+            impl C =
+                def inner(p: Pt) -> Int32 = p.x * 10 + p.y
+                def outer(p: Pt) -> Int32 = C.inner(p) + 1
+                def deep(n: Int32, p: Pt) -> Int32 = if n == 0 then C.inner(p) else C.deep(n - 1, p) + 0
+                def loop(n: Int32, p: Pt) -> Int32 = if n == 0 then C.inner(p) else C.loop(n - 1, p)
+                def swap(n: Int32, a: Pt, b: Pt) -> Int32 =
+                    if n == 0 then a.x * 10 + b.x else C.swap(n - 1, b, a)
+                def grow(n: Int32, p: Pt) -> Int32 =
+                    if n == 0 then p.x else C.grow(n - 1, Pt { x = p.x + 1, y = n })
+                def mixed(n: Int32, kept: Named, other: Named) -> USize =
+                    if n == 0 then kept.name.utf8().len() + other.name.utf8().len()
+                    else C.mixed(n - 1, kept, Named { name = fmt("{}!", other.name), at = other.at })
+                def first(a: Pt, b: Text) -> USize = C.second(b, a)
+                def second(b: Text, a: Pt) -> USize = b.utf8().len() + USize(a.x)
+                def later(f: Fn(Pt, Pt) -> Int32, a: Pt, b: Pt) -> Int32 = f(b, a)
+            """)
+        setup = "let p = Pt { x = 1, y = 2 } in let q = Pt { x = 3, y = 4 } in\n"
+        cases = {
+            # A call reads a value where its caller has it; so does a deep one.
+            "C.outer(p)": "13",
+            "C.deep(1000, p)": "12",
+            # A loop hands its parameter on, in the frame it reuses.
+            "C.loop(100000, p)": "12",
+            # A tail call moves what would not outlive its caller's frame:
+            # parameters that change places, and values made on the way.
+            "C.swap(0, p, q)": "13",
+            "C.swap(1, p, q)": "31",
+            "C.swap(2, p, q)": "13",
+            "C.swap(100001, p, q)": "31",
+            "C.grow(100000, p)": "100001",
+            'C.mixed(3, Named { name = "kept", at = p }, Named { name = "o", at = q })': "8",
+            'C.first(p, fmt("{}", 12345))': "6",
+            "C.later(|a, b| a.x * 10 + b.x, p, q)": "31",
+            "p.x + q.y": "5",
+        }
+        body = setup + "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        wat = wasm.emit(compile_text(program))
+
+        def code(name: str) -> str:
+            start = wat.index(f'(func $"main.C.{name}"')
+            end = wat.find("(func ", start + 1)
+            return wat[start : end if end > 0 else len(wat)]
+
+        # Nothing is copied to pass a value on, in a call or in a loop; a
+        # tail call that changes a value's place copies it.
+        self.assertNotIn("memory.copy", code("outer"))
+        self.assertNotIn("memory.copy", code("deep"))
+        self.assertNotIn("memory.copy", code("loop"))
+        self.assertIn("return_call", code("loop"))
+        self.assertIn("memory.copy", code("swap"))
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_spans_are_made(self) -> None:
+        declarations = textwrap.dedent("""\
+            struct Pt { x: Int32, y: Int32 }
+            derive(PartialEq)
+
+            struct S
+
+            impl S =
+                def squares(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i * i))
+                def joined(a: Span<Int32>, b: Span<Int32>) -> Span<Int32> =
+                    Span<Int32>.make(
+                        a.len() + b.len(),
+                        |i| if i < a.len() then a[i] else b[i - a.len()],
+                    )
+                def sum(xs: Span<Int32>, at: USize, total: Int32) -> Int32 =
+                    if at == xs.len() then total else S.sum(xs, at + 1, total + xs[at])
+                def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("t{}", i))
+            """)
+        cases = {
+            # A span of a length worked out as the program runs, each value
+            # what the closure answers for its index.
+            "S.squares(5)[4]": "16",
+            "S.squares(5).len()": "5",
+            "S.squares(0).len()": "0",
+            "S.sum(S.squares(100000), 0, 0)": "216474736",
+            "S.sum(S.joined(S.squares(3), S.squares(4)), 0, 0)": "19",
+            "S.joined(S.squares(3), S.squares(4)) == [0, 1, 4, 0, 1, 4, 9].span()": "true",
+            # Values that hold blocks, values in memory, and values of nothing.
+            "S.texts(3)[2]": "t2",
+            'S.texts(2) == ["t0", "t1"].span()': "true",
+            "Span<Pt>.make(3, |i| Pt { x = Int32(i), y = 2 })[1] == Pt { x = 1, y = 2 }": "true",
+            "Span<Unit>.make(3, |i| ()).len()": "3",
+            "Span<Span<Int32>>.make(3, |i| S.squares(i + 1))[2][2]": "4",
+            # The closure may be any, and hold what it likes.
+            "let k = 10 in Span<Int32>.make(4, |i: USize| Int32(i) + k)[3]": "13",
+            "let f = |i: USize| Int32(i) * 2 in Span<Int32>.make(3, f)[2] + f(1)": "6",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # An index past the end traps, as on any span, and so does a count
+        # of more bytes than a memory can hold.
+        for body in (
+            "show(S.squares(3)[3])",
+            "show(Span<Int64>.make(4294967295, |i| 0).len())",
+        ):
+            with (
+                self.subTest(body=body),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                run(main_program(body, declarations))
+        failures = {
+            "show(S.squares(3).make(1, |i| 0).len())": "argument-count",
+            "show(Span<Int32>.make(3).len())": "argument-count",
+            "show(Span<Int32>.make(3, 0).len())": "type-mismatch",
+            "show(Span<Int32>.make(3, |i| true).len())": "type-mismatch",
+            'show(Span<Int32>.make("3", |i| 0).len())': "type-mismatch",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_const_parameters(self) -> None:
         declarations = textwrap.dedent("""\
             const n: USize = 1000

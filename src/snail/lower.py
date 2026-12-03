@@ -602,8 +602,8 @@ class View:
     result: t.Type
     apply: Callable[[Slots, lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
     params: tuple[t.Type, ...] = ()
-    # The trait whose method this is, when it stands in for an impl.
-    trait: t.TraitDecl | None = None
+    # Called on the type and not on a value of it, as `Span<Int32>.make` is.
+    static: bool = False
 
 
 @dataclass(frozen=True)
@@ -755,9 +755,10 @@ class Program:
     ) -> tuple[tuple[lir.Local, ...], tuple[tuple[str, Typed], ...]]:
         """A function's Wasm parameters, and what each parameter's name reads.
 
-        A scalar is a Wasm parameter. A memory value is the start of the
-        frame, where the caller copied it, except that an extern is handed
-        its address, as a Wasm parameter.
+        A scalar is a Wasm parameter, and so is the address of a memory value,
+        which is read where the caller has it. The frame starts with room for
+        each memory parameter all the same: a tail call moves a value there
+        that would not outlive the caller's frame.
         """
         taken: list[lir.Local] = []
         values: list[tuple[str, Typed]] = []
@@ -765,11 +766,12 @@ class Program:
             scalar = self.scalar(type_)
             if self.zero_size(type_):
                 value: lir.Expr = lir.Local(name, lir.Empty())
-            elif scalar is not None or extern:
+            else:
                 value = lir.Local(name, scalar or self.pointer)
                 taken.append(value)
-            else:
-                value = slots.take(self.layout(type_))
+                if scalar is None and not extern:
+                    room = slots.take(self.layout(type_))
+                    slots.given[name] = (room.offset, t.erase(type_))
             values.append((name, Typed(value, type_)))
         slots.parameters = slots.size
         return tuple(taken), tuple(values)
@@ -819,8 +821,7 @@ class Program:
                 ):
                     # A value the call owns, bound only to be the result, is
                     # the result: the call that makes it can be the last thing
-                    # done. Any other binding of an answer is left alone:
-                    # comparing two arrays binds its answer so as not to be.
+                    # done.
                     return end(bound)
                 case lir.Let(name=name, value=bound, body=body):
                     return lir.Let(name, bound, end(body))
@@ -1203,7 +1204,8 @@ class Program:
         trait to look in, as `Trait.method(value)` asks.
         """
         builtin = self.builtin(receiver, name)
-        own = tuple(b for b in (builtin,) if b and (only is None or b.trait is only))
+        cast = isinstance(builtin, Family) and builtin.trait is only
+        own = tuple(b for b in (builtin,) if b and (only is None or cast))
         for tier in (False, True):
             found = own + tuple(
                 m
@@ -1432,13 +1434,7 @@ class Program:
                         t.SpanType(element),
                         lambda slots, ir, _, site: self.span(slots, ir, receiver, site),
                     ),
-                    **self.array_equality(receiver, receiver),
                 }
-            case t.ParamType(actual=t.ArrayType() as array, bounds=bounds) if (
-                self.prelude_trait("PartialEq") in bounds
-            ):
-                # What the bound promises of an array is the array's own.
-                return self.array_equality(array, receiver)
             case t.BoxType(element=t.ArrayType(element=element) as array):
                 # A span of a boxed array refers to the box itself.
                 return {
@@ -1447,8 +1443,16 @@ class Program:
                         lambda slots, ir, _, __: self.share(slots, ir, array),
                     )
                 }
-            case t.SpanType():
+            case t.SpanType(element=element):
                 return {
+                    "make": View(
+                        receiver,
+                        lambda slots, _, arguments, site: self.make(
+                            slots, element, arguments[0], arguments[1], site
+                        ),
+                        (USIZE, t.FnType((USIZE,), element)),
+                        static=True,
+                    ),
                     "len": View(USIZE, lambda _, ir, __, ___: self.read(ir, 2)),
                     "subspan": View(
                         receiver,
@@ -1460,101 +1464,6 @@ class Program:
                 }
             case _:
                 return {}
-
-    def array_equality(
-        self, array: t.ArrayType, receiver: t.Type
-    ) -> Mapping[str, View]:
-        """`eq` and `ne` for an array that `implements` says is PartialEq:
-        arrays are equal when their elements are, in order.
-
-        An impl for every length could say this, but its `eq` would be handed
-        both arrays by value at every step of its loop, so the compiler stands
-        in for the impl and compares them where they are.
-        `receiver` is the type the caller has: the array, or a type parameter
-        that stands for it.
-        """
-        trait = self.prelude_trait("PartialEq")
-        if not self.implements(array, trait):
-            return {}
-
-        def equal(
-            _: Slots, left: lir.Expr, others: tuple[lir.Expr, ...], site: str
-        ) -> lir.Expr:
-            return self.equal_arrays(array, left, others[0], site)
-
-        def unequal(
-            slots: Slots, left: lir.Expr, others: tuple[lir.Expr, ...], site: str
-        ) -> lir.Expr:
-            return lir.Builtin(
-                "(i32.eqz {0})", (equal(slots, left, others, site),), I32
-            )
-
-        return {
-            "eq": View(BOOL, equal, (receiver,), trait),
-            "ne": View(BOOL, unequal, (receiver,), trait),
-        }
-
-    def equal_arrays(
-        self, array: t.ArrayType, left: lir.Expr, right: lir.Expr, site: str
-    ) -> lir.Expr:
-        """Whether two arrays of a type are equal: `equal_each` over their
-        elements, where they are."""
-        count = lir.Const(self.pointer, array.count)
-        each = self.equal_each(array.element)
-        if self.zero_size(array):
-            # Nothing is at an address, but each element's `eq` still runs.
-            nowhere = lir.Const(self.pointer, 0)
-            call = lir.Call(each, (nowhere, nowhere, count), I32)
-            made: lir.Expr = lir.Seq(left, lir.Seq(right, call))
-        else:
-            made = lir.Call(each, (left, right, count), I32)
-        # The arrays may be in this call's frame, which a call in tail
-        # position gives up first. Binding the answer keeps the call from
-        # being last, so the frame is there while the loop reads it.
-        held = lir.Local(site, I32)
-        return lir.Let(held.name, made, held)
-
-    def equal_each(self, element: t.Type) -> str:
-        """The function that says whether `count` values in a row at one
-        address equal those at another, each pair by the type's `==`: a loop,
-        written as a tail call. It is handed addresses, so comparing two
-        arrays copies neither."""
-        name = f"@equal each {t.describe(t.erase(element), qualified=True)}"
-        if name in self.functions:
-            return name
-        p = self.pointer.valtype
-        left, right = lir.Local("left", self.pointer), lir.Local("right", self.pointer)
-        count = lir.Local("count", self.pointer)
-        prelude = self.declarations.modules[modules.prelude().name]
-        loc = self.prelude_trait("PartialEq").node.loc
-        scope = Scope(prelude.visible)
-        for at in (left, right):
-            scope = scope.define_value(at.name, Typed(self.load(element, at), element))
-        slots = Slots(self.pointer)
-        same = Body(self, scope, name, prelude, slots).check(
-            ast.BinaryExpr(
-                loc=loc,
-                left=ast.LidExpr(loc=loc, name=left.name),
-                operator="==",
-                right=ast.LidExpr(loc=loc, name=right.name),
-            ),
-            BOOL,
-        )
-        stride = 0 if self.zero_size(element) else self.layout(element).stride
-        fewer = lir.Builtin(f"({p}.sub {{0}} ({p}.const 1))", (count,), self.pointer)
-        rest = lir.Call(
-            name, (self.add(left, stride), self.add(right, stride), fewer), I32
-        )
-        done = lir.Builtin(f"({p}.eqz {{0}})", (count,), I32)
-        body = lir.If(done, lir.Const(I32, 1), lir.If(same, rest, lir.Const(I32, 0)))
-        self.functions[name] = lir.Function(
-            name,
-            (left, right, count),
-            I32,
-            self.finish(body, BOOL, slots),
-            frame=slots.frame,
-        )
-        return name
 
     def prelude_trait(self, name: str) -> t.TraitDecl:
         """A trait of the prelude's that the compiler knows by name."""
@@ -1889,11 +1798,6 @@ class Program:
         ):
             return True
         pod = self.prelude_trait("Pod")
-        if isinstance(type_, t.ArrayType) and trait is self.prelude_trait("PartialEq"):
-            # An array compares when its elements do. An impl could say so,
-            # but its `eq` would be handed the arrays by value at every step:
-            # `array_equality` compares them where they are.
-            return self.implements(type_.element, trait)
         if isinstance(type_, t.RecordType) and trait is pod:
             # No impl can be written for every record.
             return self.packed(type_) and all(
@@ -2221,6 +2125,89 @@ class Program:
         self.own(slots, t.SpanType(type_.element), slot)
         counts = (self.write(box, 0, 1), self.write(box, 1, type_.count))
         return lir.Let(box.name, made, run_then((*counts, *fill, *writes), slot))
+
+    def make(
+        self,
+        slots: Slots,
+        element: t.Type,
+        count: lir.Expr,
+        each: lir.Expr,
+        site: str,
+    ) -> lir.Expr:
+        """`Span<T>.make(count, each)`: a span over a new boxed array of
+        `count` values, the one at each index what a closure answers for it.
+        This is the one way to an array whose length is known only when the
+        program runs; the span owns the box. A count whose bytes no memory
+        could hold traps before any are asked for."""
+        p = self.pointer.valtype
+        header = self.before(t.ArrayType(element, t.LengthType(1)))
+        stride = 0 if self.zero_size(element) else self.layout(element).stride
+        most = ((1 << (31 if p == "i32" else 62)) - header) // max(stride, 1)
+        length = lir.Local(site + ".count", self.pointer)
+        closure = lir.Local(site + ".each", self.pointer)
+        box = lir.Local(site + ".box", self.pointer)
+        size = lir.Builtin(
+            f"({p}.add ({p}.const {header}) ({p}.mul {{0}} ({p}.const {stride})))",
+            (length,),
+            self.pointer,
+        )
+        fits = lir.Builtin(f"({p}.le_u {{0}} ({p}.const {most}))", (length,), I32)
+        made = lir.If(
+            fits,
+            lir.Call("@alloc", (size,), self.pointer),
+            lir.Unreachable(self.pointer),
+        )
+        filled = lir.Call(
+            self.fill(element),
+            (
+                self.add(box, header),
+                lir.Const(self.pointer, 0),
+                length,
+                lir.Load(I32, closure, 0, 32),
+                self.read(closure, 1),
+            ),
+            lir.Empty(),
+        )
+        writes, slot = self.span_of(slots, box, 0, length)
+        self.own(slots, t.SpanType(element), slot)
+        counts = (self.write(box, 0, 1), self.write(box, 1, length))
+        body = lir.Let(box.name, made, run_then((*counts, filled, *writes), slot))
+        return lir.Let(length.name, count, lir.Let(closure.name, each, body))
+
+    def fill(self, element: t.Type) -> str:
+        """The function that fills the values of a new array from an index on,
+        each with what a closure answers for its index: a loop, written as a
+        tail call. The closure is given as its code and its environment."""
+        name = f"@make each {t.describe(t.erase(element), qualified=True)}"
+        if name in self.functions:
+            return name
+        p = self.pointer.valtype
+        at, index = lir.Local("at", self.pointer), lir.Local("index", self.pointer)
+        count, env = lir.Local("count", self.pointer), lir.Local("env", self.pointer)
+        code = lir.Local("code", I32)
+        prelude = self.declarations.modules[modules.prelude().name]
+        slots = Slots(self.pointer)
+        body = Body(self, Scope(prelude.visible), name, prelude, slots)
+        # The code owns the environment it is called with, and this loop
+        # only reads the closure: one more owner for each call.
+        kept = lir.Call("@retain", (env,), lir.Empty())
+        value = body.invoke(code, False, (Typed(index, USIZE),), element, "each", env)
+        stored = self.store(element, at, 0, body.take(value))
+        stride = 0 if self.zero_size(element) else self.layout(element).stride
+        after = lir.Builtin(f"({p}.add {{0}} ({p}.const 1))", (index,), self.pointer)
+        rest = lir.Call(
+            name, (self.add(at, stride), after, count, code, env), lir.Empty()
+        )
+        done = lir.Builtin(f"({p}.eq {{0}} {{1}})", (index, count), I32)
+        loop = lir.If(done, lir.Nothing(), run_then((kept, stored), rest))
+        self.functions[name] = lir.Function(
+            name,
+            (at, index, count, code, env),
+            lir.Empty(),
+            self.finish(loop, UNIT, slots),
+            frame=slots.frame,
+        )
+        return name
 
     def share(self, slots: Slots, box: lir.Expr, type_: t.ArrayType) -> lir.Expr:
         """A span over all of a boxed array: one more owner of the same box."""
@@ -2596,6 +2583,11 @@ class Slots:
     # longer reads from it.
     pending: list[Owned] = field(default_factory=lambda: list[Owned]())
     mark: int = 0
+    # Each memory parameter, by its name: where the frame keeps room for it,
+    # and its type.
+    given: dict[str, tuple[int, t.Type]] = field(
+        default_factory=lambda: dict[str, tuple[int, t.Type]]()
+    )
 
     def take(self, layout: Layout) -> lir.Frame:
         offset = round_up(self.size, layout.align)
@@ -2885,14 +2877,15 @@ class Body:
         return lir.Let(held.name, value.ir, lir.Seq(kept, held))
 
     def hold(self, value: Typed) -> lir.Expr:
-        """A value for a variable to own. One this call owns is the
-        variable's as it is. Any other is copied, since where it is read from
-        may be freed while the variable is in use: a memory value into a slot
-        of its own."""
+        """A value for a variable or a callee to own, and to read where it is.
+        One this call owns is theirs as it is. A variable read where it stands
+        counts one more owner and stays there: a frame's bytes outlive every
+        use of them. Anything else is read out of something that may be freed
+        first, so a memory value is copied into a slot."""
         program = self.program
         if self.claim(value):
             return value.ir
-        if not program.in_memory(value.type):
+        if not program.in_memory(value.type) or is_variable(value.ir):
             return self.take(value)
         layout = program.layout(value.type)
         slot = self.slots.take(layout)
@@ -2903,6 +2896,16 @@ class Body:
             else lir.Nothing()
         )
         return run_then((copied, kept), slot)
+
+    def subject(self, name: str, loc: Loc, value: Typed) -> tuple[lir.Local, Typed]:
+        """The local a matched value is bound to, and the value read from it.
+        A value that may be inside a block is read through the local without
+        looking like a variable, so that a name bound to all of it copies it."""
+        local = lir.Local(binding_site(name, loc), self.program.ir_type(value.type))
+        fixed = value.owned is not None or is_variable(value.ir)
+        if fixed or not self.program.in_memory(value.type):
+            return local, Typed(local, value.type, value.owned)
+        return local, Typed(lir.Builtin("{0}", (local,), local.type), value.type)
 
     def released(self, mark: int) -> tuple[lir.Expr, ...]:
         """The release of everything this call has come to own since a mark
@@ -3025,10 +3028,7 @@ class Body:
             bound = value.ir if pattern.name in unused else self.hold(value)
             inner, held = self.bind(pattern.name, Typed(local, value.type)), ()
         else:
-            local = lir.Local(
-                binding_site("let", pattern.loc), self.program.ir_type(value.type)
-            )
-            subject, bound = Typed(local, value.type, value.owned), value.ir
+            (local, subject), bound = self.subject("let", pattern.loc, value), value.ir
             _, bindings = self.test(pattern, subject)
             if not self.program.exhaustive(((pattern,),), (value.type,)):
                 raise TypeCheckError(
@@ -3237,7 +3237,7 @@ class Body:
         specialization = Specialization.at(method, ())
         self.program.request(specialization)
         site = binding_site("display", node.loc)
-        given = (Typed(self.take(value), value.type),)
+        given = (Typed(self.hold(value), value.type),)
         return self.invoke(specialization.name, False, given, TEXT, site).ir
 
     def invoke(
@@ -3253,20 +3253,16 @@ class Body:
         """Call a function by name, or a closure's code by its table index,
         which takes the closure's environment first.
 
-        A scalar is passed as it is. A memory value is copied to the frame the
-        callee is about to have; an extern is passed its address instead. A
-        memory result is written into a slot of this frame, whose address is
-        the call's value.
+        A scalar is passed as it is, and a memory value by its address: the
+        callee reads it where it is. A memory result is written into a slot
+        of this frame, whose address is the call's value.
 
         The callee owns what it is passed: the arguments, and a closure's
-        environment, are handed to it as `take` gives them. An extern only
-        borrows. This call owns the result. With `mark`, what was owned since
-        then and handed to nobody is released before the call, so that a call
-        in tail position stays one.
-
-        A nested call would overwrite memory arguments already copied out, so
-        when any argument is in memory, every argument is evaluated into a
-        local first, in order, and the copies come last.
+        environment, are handed to it as `hold` gives them, which is also
+        what makes an address good for as long as the callee runs. An extern
+        only borrows. This call owns the result. With `mark`, what was owned
+        since then and handed to nobody is released before the call, so that
+        a call in tail position stays one.
         """
         program = self.program
         left = () if mark is None or extern else self.released(mark)
@@ -3275,14 +3271,24 @@ class Body:
             into = self.slots.take(program.layout(result))
             owned = program.own(self.slots, result, into)
         type_ = program.ir_type(result)
+        homes: list[lir.Home] = []
+        room = 0
+        for index, argument in enumerate(arguments):
+            if program.in_memory(argument.type) and not extern:
+                layout = program.layout(argument.type)
+                offset = round_up(room, layout.align)
+                room = offset + layout.size
+                kept = self.in_place(argument, offset)
+                at = index + (env is not None)
+                homes.append(lir.Home(at, offset, layout.size, kept))
 
-        def call(passed: tuple[lir.Expr, ...], moved: int) -> lir.Expr:
+        def call(passed: tuple[lir.Expr, ...]) -> lir.Expr:
             nonlocal owned
             made: lir.Expr
             if isinstance(callee, str):
-                made = lir.Call(callee, passed, type_, into, moved)
+                made = lir.Call(callee, passed, type_, into, tuple(homes))
             else:
-                made = lir.CallIndirect(callee, passed, type_, into, moved)
+                made = lir.CallIndirect(callee, passed, type_, into, tuple(homes))
             if into is not None or not program.counted(result):
                 return made
             # A box that is answered: the call owns it.
@@ -3290,32 +3296,28 @@ class Body:
             owned = program.own(self.slots, result, answer)
             return lir.Let(answer.name, made, answer)
 
-        plain = extern or not any(program.in_memory(a.type) for a in arguments)
-        if plain and env is None and not left:
-            return Typed(call(tuple(a.ir for a in arguments), 0), result, owned)
+        if env is None and not left:
+            return Typed(call(tuple(a.ir for a in arguments)), result, owned)
+        # The arguments first, in order; then the releases; then the call.
         bound: list[tuple[lir.Local, lir.Expr]] = []
-        passed: list[lir.Expr] = []
-        before: list[lir.Expr] = []
-        moved = 0
         if env is not None:
-            held = lir.Local(f"{site}.env", program.pointer)
-            bound.append((held, env))
-            passed.append(held)
+            bound.append((lir.Local(f"{site}.env", program.pointer), env))
         for index, argument in enumerate(arguments):
             local = lir.Local(f"{site}.{index}", program.ir_type(argument.type))
             bound.append((local, argument.ir))
-            if program.in_memory(argument.type) and not extern:
-                layout = program.layout(argument.type)
-                offset = round_up(moved, layout.align)
-                target = lir.Outgoing(offset, program.pointer)
-                before.append(lir.Copy(target, local, layout.size))
-                moved = offset + layout.size
-            else:
-                passed.append(local)
-        body = run_then((*before, *left), call(tuple(passed), moved))
+        body = run_then(left, call(tuple(local for local, _ in bound)))
         for local, value in reversed(bound):
             body = lir.Let(local.name, value, body)
         return Typed(body, result, owned)
+
+    def in_place(self, argument: Typed, offset: int) -> bool:
+        """Whether an argument is one of this function's own memory
+        parameters, for the same room in the callee's frame as it has in this
+        one: a tail call leaves it where it is."""
+        at = argument.ir
+        if not isinstance(at, lir.Local):
+            return False
+        return self.slots.given.get(at.name) == (offset, t.erase(argument.type))
 
     #
     # Aggregates
@@ -3673,7 +3675,7 @@ class Body:
         # The code takes the environment first, and owns it as it owns any
         # argument: taking the closure hands it over, or counts it.
         closure = self.take(callee)
-        given = tuple(Typed(self.take(a), a.type) for a in arguments)
+        given = tuple(Typed(self.hold(a), a.type) for a in arguments)
         env = self.program.read(held, 1)
         code = lir.Load(I32, held, 0, 32)
         call = self.invoke(code, False, given, result, site, env, mark)
@@ -3701,13 +3703,7 @@ class Body:
         left owned, itself perhaps, is released as the arm is entered."""
         mark = len(self.slots.pending)
         value = self.lower(node.value)
-        subject = Typed(
-            lir.Local(
-                binding_site("match", node.loc), self.program.ir_type(value.type)
-            ),
-            value.type,
-            value.owned,
-        )
+        local, subject = self.subject("match", node.loc, value)
         left = tuple(self.slots.pending[mark:])
         del self.slots.pending[mark:]
         arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
@@ -3757,8 +3753,7 @@ class Body:
         chain: lir.Expr = lir.Unreachable(self.program.ir_type(result))
         for (condition, _), body in reversed(tuple(zip(arms, bodies, strict=True))):
             chain = body if condition is None else lir.If(condition, body, chain)
-        assert isinstance(subject.ir, lir.Local)
-        return self.answer(lir.Let(subject.ir.name, value.ir, chain), result, owned)
+        return self.answer(lir.Let(local.name, value.ir, chain), result, owned)
 
     def test(
         self, pattern: ast.Pattern, subject: Typed
@@ -3788,7 +3783,7 @@ class Body:
                     self.program.request(specialization)
                     site = binding_site("eq", pattern.loc)
                     operands = tuple(
-                        Typed(self.take(replace(v, owned=None)), TEXT)
+                        Typed(self.hold(replace(v, owned=None)), TEXT)
                         for v in (subject, literal)
                     )
                     equal = self.invoke(
@@ -4068,14 +4063,15 @@ class Body:
             method, type_arguments = method.at(to, node.loc), ()
         if isinstance(method, View):
             if (
-                receiver is None
+                (receiver is None) != method.static
                 or type_arguments
                 or len(node.arguments) != len(method.params)
             ):
+                on = "its type" if method.static else "a receiver"
                 raise TypeCheckError(
                     node.loc,
                     "argument-count",
-                    f"{node.method} takes a receiver and {len(method.params)} arguments",
+                    f"{node.method} takes {on} and {len(method.params)} arguments",
                 )
             arguments = tuple(
                 self.check(a, p)
@@ -4083,7 +4079,8 @@ class Body:
             )
             site = binding_site(node.method, node.loc)
             mark = len(self.slots.pending)
-            made = method.apply(self.slots, receiver.ir, arguments, site)
+            on = receiver.ir if receiver is not None else lir.Nothing()
+            made = method.apply(self.slots, on, arguments, site)
             # What the method made, if anything, is this call's to own.
             new = self.slots.pending[mark:]
             return Typed(made, method.result, new[-1] if new else None)
@@ -4103,7 +4100,7 @@ class Body:
         given = receivers + arguments
         if not extern:
             # The callee owns what it is passed.
-            given = tuple(Typed(self.take(a), a.type) for a in given)
+            given = tuple(Typed(self.hold(a), a.type) for a in given)
         return self.invoke(specialization.name, extern, given, result, site, None, mark)
 
     def arguments(
@@ -4252,11 +4249,28 @@ def trace(
             return live | captured
         case _:
             # Operands, last first. Whatever a later one uses and nothing
-            # after the whole does, it uses last.
+            # after the whole does, it uses last; unless an earlier operand
+            # is the variable itself. That one hands it on, and the later
+            # ones only read it or count it: every operand is evaluated
+            # before the expression takes any, so the reading comes first.
+            operands = tuple(
+                child.value if isinstance(child, ast.RecordField) else child
+                for child in subexpressions(node)
+            )
             after = live
-            for child in reversed(subexpressions(node)):
-                inner = child.value if isinstance(child, ast.RecordField) else child
-                live = trace(inner, scope, live, uses, held | (live - after))
+            named: dict[Var, int] = {}
+            for index, operand in enumerate(operands):
+                if isinstance(operand, ast.LidExpr) and operand.name in scope:
+                    named.setdefault(scope[operand.name], index)
+            named = {v: at for v, at in named.items() if v not in after}
+            for index, operand in reversed(tuple(enumerate(operands))):
+                handed = frozenset(v for v, at in named.items() if at < index)
+                mine = next((v for v, at in named.items() if at == index), None)
+                if mine is not None and mine in live:
+                    uses.last[id(operand)] = mine.name
+                    continue
+                later = (live - after) - handed
+                live = trace(operand, scope, live | handed, uses, held | later)
             return live
 
 
@@ -4285,6 +4299,13 @@ def subexpressions(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:
         )
         found.extend(i for i in items if isinstance(i, ast.Expr | ast.RecordField))
     return tuple(found)
+
+
+def is_variable(ir: lir.Expr) -> bool:
+    """Whether a value is read where a variable or a constant stands: a
+    parameter, a name bound in the function, a slot of the frame, or the
+    module's data. Its bytes stay as they are for as long as the call runs."""
+    return isinstance(ir, lir.Local | lir.Frame | lir.Const)
 
 
 def program_own(body: Body, value: Typed) -> Owned | None:

@@ -9,8 +9,7 @@ body alone and names it by its binding site, which reads well but is not
 unique: `f(1)(2)` binds one name for each call.
 
 Memory a call keeps on the stack is its frame: `Frame(offset)` is an address
-in it, and `Outgoing(offset)` one just past it, where the next call's frame
-will start. doc/linear-memory.md describes the layout and the calls.
+in it. doc/linear-memory.md describes the layout and the calls.
 """
 
 import dataclasses
@@ -30,13 +29,13 @@ __all__ = [
     "Frame",
     "Function",
     "FunctionIndex",
+    "Home",
     "If",
     "Let",
     "Load",
     "Local",
     "Module",
     "Nothing",
-    "Outgoing",
     "Scalar",
     "Seq",
     "Store",
@@ -220,16 +219,16 @@ class Call:
     """Call a function by name.
 
     With `into`, the function writes a memory result at that address, which it
-    takes as its last argument, and the call's value is that address. `moved`
-    is how many bytes of memory arguments were copied to `Outgoing` for this
-    call; a tail call moves them down over its own frame.
+    takes as its last argument, and the call's value is that address. `homes`
+    says which arguments are the addresses of memory values, which a tail call
+    has to move out of the frame it gives up.
     """
 
     function: str
     arguments: tuple[Expr, ...]
     type: Type
     into: Expr | None = None
-    moved: int = 0
+    homes: tuple[Home, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -240,7 +239,23 @@ class CallIndirect:
     arguments: tuple[Expr, ...]
     type: Type
     into: Expr | None = None
-    moved: int = 0
+    homes: tuple[Home, ...] = ()
+
+
+@dataclass(frozen=True)
+class Home:
+    """A memory argument of a call: which argument is its address, and the
+    room the callee's frame keeps for a value of its size, at an offset from
+    the frame's start. A call passes the address of the value where it is. A
+    tail call cannot, for a value in the frame it gives up: it moves the value
+    into the room and passes that. `kept` says the argument is this function's
+    own parameter for the same room: it is in an older frame, or in that very
+    room, so it stays."""
+
+    argument: int
+    offset: int
+    size: int
+    kept: bool = False
 
 
 @dataclass(frozen=True)
@@ -302,15 +317,6 @@ class Frame:
 
 
 @dataclass(frozen=True)
-class Outgoing:
-    """An address past the current frame, in the frame of the call about to
-    be made."""
-
-    offset: int
-    type: Scalar
-
-
-@dataclass(frozen=True)
 class Unreachable:
     """A trap, where checking proved control cannot arrive."""
 
@@ -332,7 +338,6 @@ type Expr = (
     | Store
     | Copy
     | Frame
-    | Outgoing
     | Unreachable
 )
 
@@ -351,7 +356,6 @@ EXPRESSIONS = (
     Store,
     Copy,
     Frame,
-    Outgoing,
     Unreachable,
 )
 
@@ -423,8 +427,6 @@ def format_expr(expr: Expr, indent: str) -> str:
             return f"(copy {target_} {source_} {size})"
         case Frame(offset=offset):
             return f"frame+{offset}"
-        case Outgoing(offset=offset):
-            return f"outgoing+{offset}"
         case Unreachable():
             return "unreachable"
 
