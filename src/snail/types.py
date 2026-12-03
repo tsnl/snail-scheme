@@ -13,10 +13,19 @@ from functools import partial
 from . import ast, vocab
 
 __all__ = [
+    "BOOL",
+    "FLOAT32",
+    "FLOAT64",
+    "INT32",
+    "TEXT",
+    "UINT8",
+    "UNIT",
+    "USIZE",
     "ArrayType",
     "BoxType",
     "Bundle",
     "ConstDecl",
+    "Declaration",
     "EnumDecl",
     "EnumType",
     "Field",
@@ -353,3 +362,13 @@ class LengthType:
 class Field:
     name: str
     type: Type
+
+
+BOOL = PrimitiveType("Bool")
+INT32 = PrimitiveType("Int32")
+USIZE = PrimitiveType("USize")
+FLOAT32 = PrimitiveType("Float32")
+FLOAT64 = PrimitiveType("Float64")
+TEXT = PrimitiveType("Text")
+UNIT = PrimitiveType("Unit")
+UINT8 = PrimitiveType("UInt8")

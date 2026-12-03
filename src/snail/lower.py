@@ -16,16 +16,38 @@ and two candidates in one tier are a conflict.
 
 import dataclasses
 import struct
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from pathlib import Path
 from typing import cast
 
-from . import ast, builtins, lir, modules, source, vocab
+from . import ast, builtins, lir, modules, vocab
 from . import types as t
 from .excepts import TypeCheckError, UserError
+from .scopes import (
+    Builtin,
+    Cast,
+    Context,
+    Layout,
+    Method,
+    Scope,
+    bind_formals,
+    declare,
+    lookup_type,
+    mentioned_names,
+    resolve,
+    round_up,
+    unique,
+)
 from .source import Loc
+from .typer import (
+    Typer,
+    deduce,
+    irrefutable,
+    is_constant,
+    is_literal,
+    literal_value,
+)
 
 __all__ = ["lower"]
 
@@ -40,9 +62,9 @@ def lower(
 ) -> lir.Module:
     """Lower everything reachable from `main` of the entry struct, in the
     first module, for addresses of the width the architecture has."""
-    program = Program(declare(sources), pointer=pointer_type(arch))
+    program = Program(Context(declare(sources), pointer_type(arch)))
     program.lower_declarations()
-    module = program.declarations.modules[sources[0].name]
+    module = program.context.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
     if (
         not isinstance(declaration, t.StructDecl)
@@ -54,7 +76,7 @@ def lower(
             "invalid-entry",
             "entry point must be a non-generic struct",
         )
-    main = program.lookup(
+    main = program.context.lookup(
         t.StructType(declaration), "main", declaration.node.loc, module
     )
     if (
@@ -72,7 +94,13 @@ def lower(
     program.request(root)
     program.drain()
     returned = main.node.return_type
-    result = UNIT if returned is None else resolve(returned, program.type_scope(root))
+    result = (
+        t.UNIT
+        if returned is None
+        else resolve(
+            returned, program.context.method_scope(root.method, root.arguments)
+        )
+    )
     program.export_main(root.name, result)
     return lir.Module(
         tuple(program.functions.values()),
@@ -96,528 +124,14 @@ def pointer_type(arch: vocab.Arch) -> lir.Scalar:
 #
 
 
-type Declaration = t.StructDecl | t.EnumDecl | t.TraitDecl
-
-# What a module can declare, export and import by name.
-type Named = Declaration | t.ConstDecl
-
-
-@dataclass(frozen=True)
-class Declarations:
-    """Every module, and every impl in the program.
-
-    A call looks for methods among the impls in scope where it is written, but a
-    bound is proved against every impl: the orphan rule keeps them coherent.
-    """
-
-    modules: Mapping[str, t.Module]
-    impls: tuple[t.ImplDecl, ...]
-    definitions: tuple[
-        tuple[t.Module, ast.Struct | ast.Enum | ast.Trait | ast.Impl], ...
-    ]
-
-
-def declare(sources: tuple[modules.Source, ...]) -> Declarations:
-    """Name what each module declares, exports and imports, and check its impls."""
-    library = modules.library()
-    for s in sources:
-        if modules.in_library(s.name):
-            raise UserError(
-                s.file.loc,
-                "duplicate-name",
-                f"a module cannot be named {s.name}: `common` and the names"
-                " under it are the common library's",
-            )
-    sources = (*library, *sources)
-    declared = {s.name: t.Module(s.name) for s in sources}
-    own = {s.name: declare_names(s.file, declared[s.name]) for s in sources}
-    named: dict[str, Mapping[str, Named]] = {
-        s.name: {**own[s.name], **declare_constants(s.file, declared[s.name])}
-        for s in sources
-    }
-    exported = {s.name: exports(s.file, named[s.name]) for s in sources}
-    for s in sources:
-        for name, seen in visible(s, named, exported).items():
-            if isinstance(seen, t.ConstDecl):
-                declared[s.name].constants[name] = seen
-            else:
-                declared[s.name].visible[name] = seen
-    written = {s.name: with_derived(s.file) for s in sources}
-    impls = {
-        s.name: tuple(
-            declare_impl(n, declared[s.name])
-            for n in written[s.name]
-            if isinstance(n, ast.Impl)
-        )
-        for s in sources
-    }
-    every = tuple(i for group in impls.values() for i in group)
-    bundles = bundle(every, own)
-    for s in sources:
-        scope = declared[s.name]
-        for declaration in dict.fromkeys(scope.visible.values()):
-            scope.impls.extend(bundles[declaration].impls)
-        # A builtin type is in scope everywhere, and so are its own methods.
-        scope.impls.extend(i for i in every if is_builtin_impl(i.node))
-        check_formals(s.file, scope)
-    definitions = tuple((declared[s.name], n) for s in sources for n in written[s.name])
-    return Declarations(declared, every, definitions)
-
-
-def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
-    """The structs, enums and traits a module declares."""
-    named = tuple(n for n in file.definitions if not isinstance(n, ast.Impl))
-    unique(tuple((n.name, n.loc) for n in named), "definition")
-    found: dict[str, Declaration] = {}
-    for node in named:
-        check_type_name(node.name, node.loc)
-        if isinstance(node, ast.Struct):
-            fields = tuple((f.declaration.name, f.loc) for f in node.field_list)
-            unique(fields, "field")
-            unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
-            found[node.name] = t.StructDecl(node, module)
-        elif isinstance(node, ast.Enum):
-            unique(tuple((c.name, c.loc) for c in node.cases), "case")
-            for c in node.cases:
-                unique(tuple((f.declaration.name, f.loc) for f in c.fields), "field")
-            unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
-            found[node.name] = t.EnumDecl(node, module)
-        else:
-            check_members(node.body)
-            found[node.name] = t.TraitDecl(node, module)
-    return found
-
-
-def declare_constants(file: ast.File, module: t.Module) -> dict[str, t.ConstDecl]:
-    """The consts a module declares. Their names are lower case, so none is a
-    type's."""
-    unique(tuple((c.name, c.loc) for c in file.constants), "const")
-    return {c.name: t.ConstDecl(c, module) for c in file.constants}
-
-
-def exports(file: ast.File, own: Mapping[str, Named]) -> Mapping[str, Named]:
-    names = tuple((n, e.loc) for e in file.exports for n in e.names)
-    for name, loc in names:
-        if name not in own:
-            raise TypeCheckError(
-                loc, "missing-symbol", f"{name} is not declared in this module"
-            )
-    return {name: own[name] for name, _ in names}
-
-
-def imported(source: modules.Source) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    """Each module a module imports from, and the names it imports; the prelude
-    is imported whole by every other module."""
-    prelude = modules.prelude()
-    implicit = (
-        ()
-        if source.name == prelude.name
-        else ((prelude.name, tuple(n for e in prelude.file.exports for n in e.names)),)
-    )
-    return implicit + tuple((i.module, i.names) for i in source.file.imports)
-
-
-def visible(
-    source: modules.Source,
-    own: Mapping[str, Mapping[str, Named]],
-    exported: Mapping[str, Mapping[str, Named]],
-) -> Mapping[str, Named]:
-    """What a module declares, then what it imports; a name may be seen once."""
-    seen: dict[str, Named] = dict(own[source.name])
-    locs = {i.module: i.loc for i in source.file.imports}
-    for module, names in imported(source):
-        loc = locs.get(module, source.file.loc)
-        if module not in exported:
-            raise TypeCheckError(loc, "missing-module", f"no module {module}")
-        for name in names:
-            if name not in exported[module]:
-                raise TypeCheckError(
-                    loc, "missing-symbol", f"{module} does not export {name}"
-                )
-            if name in seen and module not in locs:
-                # The prelude is imported without being written: point at
-                # the declaration that takes one of its names.
-                raise TypeCheckError(
-                    seen[name].node.loc,
-                    "duplicate-name",
-                    f"{name} is already named by the prelude",
-                )
-            if name in seen:
-                raise TypeCheckError(loc, "duplicate-name", f"{name} is already named")
-            seen[name] = exported[module][name]
-    return seen
-
-
 #
 # Derived impls
 #
 
 
-def with_derived(
-    file: ast.File,
-) -> tuple[ast.Struct | ast.Enum | ast.Trait | ast.Impl, ...]:
-    """A file's definitions, each struct or enum followed by the impls its
-    `derive(...)` asks for, written out as source would write them."""
-    return tuple(
-        definition for node in file.definitions for definition in (node, *derived(node))
-    )
-
-
-def derived(node: ast.Struct | ast.Enum | ast.Trait | ast.Impl) -> tuple[ast.Impl, ...]:
-    if not isinstance(node, ast.Struct | ast.Enum):
-        return ()
-    return tuple(derive(node, trait) for trait in node.derives)
-
-
-def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
-    """`impl T: Trait` for the type, each type parameter bounded by the trait too."""
-    loc = trait.loc
-    match trait.name:
-        case "PartialEq":
-            defs = (equality_method(node, loc),)
-        case "Eq" | "Pod":
-            defs = ()
-        case _:
-            raise TypeCheckError(
-                loc, "not-derivable", f"{trait.name} cannot be derived"
-            )
-    # A const parameter has no bounds, and is named as a length is.
-    formals = tuple(
-        f if f.type else replace(f, bounds=(*f.bounds, trait)) for f in node.formals
-    )
-    arguments = tuple(
-        ast.Const(loc=loc, value=f.name) if f.type else ast.IdType(loc=loc, name=f.name)
-        for f in node.formals
-    )
-    head = ast.IdType(loc=loc, name=node.name, arguments=arguments)
-    return ast.Impl(loc=loc, formals=formals, trait=trait, type=head, def_list=defs)
-
-
-def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
-    """`eq` compares field by field, or case then its fields."""
-    other = ast.Param(loc=loc, name="other", type=ast.IdType(loc=loc, name="Self"))
-    if isinstance(node, ast.Struct):
-        body = all_equal(
-            tuple(
-                (
-                    field_of("self", f.declaration.name, loc),
-                    field_of("other", f.declaration.name, loc),
-                )
-                for f in node.field_list
-            ),
-            loc,
-        )
-    else:
-        body = ast.MatchExpr(
-            loc=loc,
-            value=ast.LidExpr(loc=loc, name="self"),
-            arms=tuple(
-                case_equality(node.name, c, len(node.cases) == 1, loc)
-                for c in node.cases
-            ),
-        )
-    return ast.Def(
-        loc=loc,
-        name="eq",
-        has_self=True,
-        params=(other,),
-        return_type=ast.PrimitiveType(loc=loc, name="Bool"),
-        body=body,
-    )
-
-
-def case_equality(enum: str, case: ast.EnumCase, alone: bool, loc: Loc) -> ast.MatchArm:
-    """`| E.C { f = l } -> match other with | E.C { f = r } -> l == r | _ -> false`
-
-    An enum's only case needs no `| _ -> false`, which nothing would reach.
-
-    Derived code all stands at the attribute, and a local is named where it is
-    bound, so each case's bindings carry the case's name to stay apart.
-    """
-    names = tuple(f.declaration.name for f in case.fields)
-
-    def pattern(side: str) -> ast.CasePattern:
-        fields = tuple(
-            ast.FieldPattern(
-                loc=loc,
-                name=name,
-                pattern=ast.BindPattern(loc=loc, name=f"{side}_{case.name}_{name}"),
-            )
-            for name in names
-        )
-        return ast.CasePattern(loc=loc, type=enum, case=case.name, fields=fields)
-
-    pairs = tuple(
-        (
-            ast.LidExpr(loc=loc, name=f"left_{case.name}_{name}"),
-            ast.LidExpr(loc=loc, name=f"right_{case.name}_{name}"),
-        )
-        for name in names
-    )
-    same = ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc))
-    other = ast.MatchArm(
-        loc=loc,
-        pattern=ast.WildcardPattern(loc=loc),
-        body=ast.BoolExpr(loc=loc, value=False),
-    )
-    inner = ast.MatchExpr(
-        loc=loc,
-        value=ast.LidExpr(loc=loc, name="other"),
-        arms=(same,) if alone else (same, other),
-    )
-    return ast.MatchArm(loc=loc, pattern=pattern("left"), body=inner)
-
-
-def field_of(name: str, field_name: str, loc: Loc) -> ast.Expr:
-    return ast.DotExpr(
-        loc=loc, receiver=ast.LidExpr(loc=loc, name=name), member=field_name
-    )
-
-
-def all_equal(pairs: tuple[tuple[ast.Expr, ast.Expr], ...], loc: Loc) -> ast.Expr:
-    """`a0 == b0 and a1 == b1 and ..`, or `true` when there is nothing to compare."""
-    tests = tuple(
-        ast.BinaryExpr(loc=loc, left=a, operator="==", right=b) for a, b in pairs
-    )
-    if not tests:
-        return ast.BoolExpr(loc=loc, value=True)
-    return reduce(
-        lambda acc, test: ast.BinaryExpr(loc=loc, left=acc, operator="and", right=test),
-        tests[1:],
-        tests[0],
-    )
-
-
-def check_formals(file: ast.File, module: t.Module) -> None:
-    """Every type parameter is bounded and has a name of its own, and bounds
-    and supertraits are traits."""
-    for node in file.definitions:
-        outer = {f.name for f in node_formals(node)}
-        for formal in formals_of(node):
-            check_type_name(formal.name, formal.loc)
-            inner = formal not in node_formals(node)
-            if formal.name in module.visible or (inner and formal.name in outer):
-                raise TypeCheckError(
-                    formal.loc,
-                    "duplicate-name",
-                    f"{formal.name} already names a type here; a type parameter"
-                    " cannot take its name",
-                )
-            if formal.type is not None:
-                if formal.type != ast.PrimitiveType(loc=formal.type.loc, name="USize"):
-                    raise TypeCheckError(
-                        formal.type.loc,
-                        "type-mismatch",
-                        f"a const parameter is a USize for now: {formal.name}: USize",
-                    )
-                continue
-            if not formal.bounds:
-                raise TypeCheckError(
-                    formal.loc,
-                    "unbounded-type-parameter",
-                    f"{formal.name} needs a bound; write {formal.name}: Any",
-                )
-            for bound in formal.bounds:
-                trait_named(bound, module.visible)
-    for trait in (n for n in file.definitions if isinstance(n, ast.Trait)):
-        for node in trait.supers:
-            trait_named(node, module.visible)
-
-
-def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
-    """An impl of a trait defines exactly its abstract methods: it overrides nothing.
-
-    An impl lives in the module that declares its type or its trait.
-    """
-    check_members(node.def_list)
-    for d in node.def_list:
-        # The host supplies one function for an import, not one per type.
-        if d.link_name is not None and (d.formals or node.formals):
-            raise TypeCheckError(
-                d.loc,
-                "extern-signature",
-                "an extern def takes no type parameters, and neither does its impl",
-            )
-    unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
-    mentioned = mentioned_names(node.type)
-    for formal in node.formals:
-        if formal.name not in mentioned:
-            raise TypeCheckError(
-                formal.loc,
-                "unconstrained-type-parameter",
-                f"{formal.name} does not appear in the impl's type",
-            )
-    trait = None if node.trait is None else trait_named(node.trait, module.visible)
-    head = (
-        module.visible.get(node.type.name)
-        if isinstance(node.type, ast.IdType)
-        else None
-    )
-    if not (
-        (isinstance(head, t.StructDecl | t.EnumDecl) and head.module is module)
-        or (trait is not None and trait.module is module)
-        or (is_builtin_impl(node) and module.name == modules.prelude().name)
-    ):
-        raise TypeCheckError(
-            node.loc,
-            "orphan-impl",
-            "an impl belongs in the module of its type or of its trait",
-        )
-    if trait is None:
-        return t.ImplDecl(node, None, module)
-    members = {m.name: m for m in trait.node.body}
-    for d in node.def_list:
-        if d.name not in members:
-            raise TypeCheckError(
-                d.loc, "not-a-trait-method", f"{d.name} is not a method of {trait.name}"
-            )
-        if members[d.name].body is not None:
-            raise TypeCheckError(
-                d.loc, "override", f"{d.name} would override {trait.name}.{d.name}"
-            )
-    defined = {d.name for d in node.def_list}
-    for name, member in members.items():
-        if member.body is None and name not in defined:
-            raise TypeCheckError(
-                node.loc, "missing-implementation", f"this impl does not define {name}"
-            )
-    return t.ImplDecl(node, trait, module)
-
-
-def bundle(
-    impls: tuple[t.ImplDecl, ...],
-    own: Mapping[str, Mapping[str, Declaration]],
-) -> Mapping[Declaration, t.Bundle]:
-    """Group each impl under its trait, wherever it is written; a type's own
-    impl, the anonymous trait of the type, goes with the type."""
-    groups: dict[Declaration, list[t.ImplDecl]] = {
-        d: [] for declarations in own.values() for d in declarations.values()
-    }
-    for impl in impls:
-        if impl.trait is not None:
-            groups[impl.trait].append(impl)
-        elif isinstance(impl.node.type, ast.IdType):
-            head = impl.module.visible[impl.node.type.name]
-            groups[head].append(impl)
-    return {d: t.Bundle(d.name, d, tuple(group)) for d, group in groups.items()}
-
-
-def is_builtin_impl(node: ast.Impl) -> bool:
-    """Whether an impl gives a builtin type methods of its own, as
-    `impl Text =` does. No module declares such a type, so only the prelude
-    may, and the methods are in scope wherever the type is: everywhere."""
-    return node.trait is None and not isinstance(node.type, ast.IdType)
-
-
-def check_type_name(name: str, loc: Loc) -> None:
-    """No declaration or type parameter takes a builtin type's name, which
-    would go on meaning the builtin wherever a type is written."""
-    if name in BUILTIN_TYPE_NAMES:
-        raise TypeCheckError(
-            loc, "duplicate-name", f"{name} is a type already; choose another name"
-        )
-
-
-def check_members(defs: tuple[ast.Def, ...]) -> None:
-    unique(tuple((d.name, d.loc) for d in defs), "method")
-    for d in defs:
-        unique(tuple((p.name, p.loc) for p in d.params), "parameter")
-        unique(tuple((f.name, f.loc) for f in d.formals), "type parameter")
-
-
-def trait_named(
-    node: ast.Type,
-    types: Mapping[str, Declaration],
-) -> t.TraitDecl:
-    if isinstance(node, ast.IdType) and node.name not in types:
-        raise TypeCheckError(node.loc, "missing-symbol", f"unknown trait {node.name!r}")
-    found = types.get(node.name) if isinstance(node, ast.IdType) else None
-    if not isinstance(found, t.TraitDecl) or (
-        isinstance(node, ast.IdType) and node.arguments
-    ):
-        raise TypeCheckError(node.loc, "not-a-trait", "expected a trait")
-    return found
-
-
-def node_formals(
-    node: ast.Struct | ast.Enum | ast.Trait | ast.Impl,
-) -> tuple[ast.Formal, ...]:
-    """A declaration's own type parameters; a trait has none."""
-    return () if isinstance(node, ast.Trait) else node.formals
-
-
-def formals_of(
-    node: ast.Struct | ast.Enum | ast.Trait | ast.Impl,
-) -> tuple[ast.Formal, ...]:
-    defs = node.body if isinstance(node, ast.Trait) else ()
-    if isinstance(node, ast.Impl):
-        defs = node.def_list
-    own = () if isinstance(node, ast.Trait) else node.formals
-    return own + tuple(f for d in defs for f in d.formals)
-
-
-def mentioned_names(node: ast.Type) -> frozenset[str]:
-    match node:
-        case ast.IdType(name=name, arguments=arguments):
-            return frozenset((name,)).union(*map(mentioned_names, arguments))
-        case ast.Const(value=str() as name):
-            return frozenset((name,))
-        case ast.ArrayType(element=element, length=length):
-            named = mentioned_names(length) if length else frozenset[str]()
-            return mentioned_names(element) | named
-        case ast.BoxType(element=element):
-            return mentioned_names(element)
-        case ast.RecordType(fields=fields):
-            return frozenset[str]().union(*(mentioned_names(p.type) for p in fields))
-        case ast.FnType(params=params, result=result):
-            return frozenset[str]().union(*map(mentioned_names, (*params, result)))
-        case _:
-            return frozenset()
-
-
 #
 # Methods and their lookup
 #
-
-
-@dataclass(frozen=True)
-class Method:
-    """A method found for a receiver, with the type arguments its impl matched."""
-
-    receiver: t.Type
-    node: ast.Def
-    impl: t.ImplDecl
-    bindings: tuple[tuple[str, t.Type], ...]
-
-    @property
-    def name(self) -> str:
-        trait = self.impl.trait
-        via = f" as {trait.qualified}" if trait is not None else ""
-        return f"{t.describe(self.receiver, qualified=True)}{via}.{self.node.name}"
-
-
-@dataclass(frozen=True)
-class View:
-    """A builtin method, lowered in place from its receiver and arguments.
-
-    `apply` gets the slots of the call it is lowered in, for the memory values
-    it makes, and a binding site to name the locals it binds.
-    """
-
-    result: t.Type
-    apply: Callable[[Slots, lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
-    params: tuple[t.Type, ...] = ()
-    # Called on the type and not on a value of it, as `Span<Int32>.make` is.
-    static: bool = False
-
-
-@dataclass(frozen=True)
-class Family:
-    """A builtin method that takes a type argument, as `value.cast::<To>()`
-    does: `at` is the view it is at a type, or an error there."""
-
-    at: Callable[[t.Type, Loc], View]
-    trait: t.TraitDecl | None = None
 
 
 @dataclass(frozen=True)
@@ -656,12 +170,9 @@ class Program:
     call requests a specialization that the loop in `drain` lowers later.
     """
 
-    declarations: Declarations
+    context: Context
     functions: dict[str, lir.Function] = field(default_factory=dict)
-    layouts: dict[str, Layout] = field(default_factory=dict)
     started: set[str] = field(default_factory=set)
-    laying_out: set[str] = field(default_factory=set)
-    sizes: dict[str, bool] = field(default_factory=dict)
     counts: dict[str, bool] = field(default_factory=dict)
     # The module's data: each text literal's address, and the bytes so far.
     texts: dict[bytes, int] = field(default_factory=dict)
@@ -669,16 +180,17 @@ class Program:
     data_end: int = field(default_factory=lambda: NULL_BYTES)
     # The functions closures name by index, in index order.
     table: dict[str, int] = field(default_factory=dict)
-    pointer: lir.Scalar = field(default_factory=lambda: lir.Scalar("i32"))
-    requirements: dict[t.TraitDecl, t.ImplDecl] = field(default_factory=dict)
-    matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
     constants: dict[t.ConstDecl, Typed] = field(default_factory=dict)
     uses: Uses = field(default_factory=lambda: Uses())
-    struct_fields: dict[t.StructType, tuple[t.Field, ...]] = field(default_factory=dict)
-    enum_cases: dict[t.EnumType, tuple[tuple[str, tuple[t.Field, ...]], ...]] = field(
-        default_factory=dict
-    )
+
+    @property
+    def pointer(self) -> lir.Scalar:
+        return self.context.pointer
+
+    @property
+    def word(self) -> int:
+        return self.context.word
 
     def request(self, specialization: Specialization) -> None:
         self.pending.append(specialization)
@@ -702,9 +214,9 @@ class Program:
         method = specialization.method
         self.functions[specialization.name] = self.lower_method(
             method.node,
-            self.type_scope(specialization),
+            self.context.method_scope(method, specialization.arguments),
             specialization.name,
-            self.home(method, method.node),
+            self.context.home(method, method.node),
         )
 
     def lower_method(
@@ -716,14 +228,16 @@ class Program:
         specialization makes them, or parameters that stand for nothing when
         the method is checked where it is declared.
         """
-        self_type = types.types["Self"]
+        self_type = types["Self"]
         assert not isinstance(self_type, t.StructDecl | t.EnumDecl | t.TraitDecl)
         receiver = (("self", self_type),) if node.has_self else ()
         parameters = receiver + tuple(
-            (p.name, self.resolve(p.type, types)) for p in node.params
+            (p.name, self.context.resolve(p.type, types)) for p in node.params
         )
         result = (
-            UNIT if node.return_type is None else self.resolve(node.return_type, types)
+            t.UNIT
+            if node.return_type is None
+            else self.context.resolve(node.return_type, types)
         )
         slots = Slots(self.pointer)
         taken, values = self.take_parameters(parameters, slots, node.body is None)
@@ -732,10 +246,11 @@ class Program:
             taken, returned = (*taken, lir.Local(OUT, self.pointer)), lir.Empty()
         if node.body is None:
             return lir.Function(name, taken, returned, None, node.link_name)
-        scope = self.body_scope(types, node, self_type, values)
+        values = self.body_values(node, self_type, values)
         names = tuple(name for name, _ in parameters)
-        self.trace(node.body, names, frozenset(scope.values) - frozenset(names))
-        made = Body(self, scope, name, module, slots).returned(node.body, result)
+        self.trace(node.body, names, frozenset(values) - frozenset(names))
+        body = Body(self, types, values, name, module, slots)
+        made = body.returned(node.body, result)
         body = self.finish(made.ir, result, slots)
         return lir.Function(name, taken, returned, body, frame=slots.frame)
 
@@ -775,13 +290,13 @@ class Program:
         values: list[tuple[str, Typed]] = []
         for name, type_ in parameters:
             scalar = self.scalar(type_)
-            if self.zero_size(type_):
+            if self.context.zero_size(type_):
                 value: lir.Expr = lir.Local(name, lir.Empty())
             else:
                 value = lir.Local(name, scalar or self.pointer)
                 taken.append(value)
                 if scalar is None and not extern:
-                    room = slots.take(self.layout(type_))
+                    room = slots.take(self.context.layout(type_))
                     slots.given[name] = (room.offset, t.erase(type_))
             values.append((name, Typed(value, type_)))
         slots.parameters = slots.size
@@ -847,7 +362,7 @@ class Program:
                 case lir.Unreachable():
                     return lir.Unreachable(lir.Empty() if memory else value.type)
                 case _ if memory:
-                    handed = lir.Copy(out, value, self.layout(result).size)
+                    handed = lir.Copy(out, value, self.context.layout(result).size)
                     return run_then((handed, *cleanup), lir.Nothing())
                 case _ if isinstance(value.type, lir.Empty):
                     return run_then((value, *cleanup), lir.Nothing())
@@ -908,11 +423,11 @@ class Program:
             case t.ArrayType(element=element):
                 return type_.count > 0 and self.counted(element)
             case t.StructType() | t.RecordType():
-                return any(self.counted(f.type) for f in self.fields(type_))
+                return any(self.counted(f.type) for f in self.context.fields(type_))
             case t.EnumType():
                 return any(
                     self.counted(f.type)
-                    for _, fields in self.cases(type_)
+                    for _, fields in self.context.cases(type_)
                     for f in fields
                 )
             case t.ParamType() | t.LengthType():
@@ -928,7 +443,7 @@ class Program:
             case t.SpanType(element=element):
                 return self.release_array(element), self.read(address, 0)
             case t.PrimitiveType(name="Text"):
-                return self.release_array(UINT8), self.read(address, 0)
+                return self.release_array(t.UINT8), self.read(address, 0)
             case t.FnType():
                 return RELEASE_ENV, self.read(address, 1)
             case _:
@@ -967,7 +482,7 @@ class Program:
         act = self.keep if kind == "retain" else self.drop
 
         def over(fields: tuple[t.Field, ...], start: int) -> lir.Expr:
-            offsets, _ = self.arrange(tuple(f.type for f in fields))
+            offsets, _ = self.context.arrange(tuple(f.type for f in fields))
             return in_turn(
                 tuple(
                     act(f.type, self.add(at, start + offset))
@@ -982,7 +497,7 @@ class Program:
                 body = lir.Call(self.each(kind, element), (at, count), lir.Empty())
             case t.EnumType():
                 body = lir.Nothing()
-                cases = tuple(enumerate(self.cases(type_)))
+                cases = tuple(enumerate(self.context.cases(type_)))
                 for tag, (_, fields) in reversed(cases):
                     if any(self.counted(f.type) for f in fields):
                         is_case = lir.Builtin(
@@ -990,9 +505,11 @@ class Program:
                             (lir.Load(I32, at, 0, 32),),
                             I32,
                         )
-                        body = lir.If(is_case, over(fields, self.payload(type_)), body)
+                        body = lir.If(
+                            is_case, over(fields, self.context.payload(type_)), body
+                        )
             case _:
-                body = over(self.fields(type_), 0)
+                body = over(self.context.fields(type_), 0)
         self.functions[name] = lir.Function(name, (at,), lir.Empty(), body)
         return name
 
@@ -1009,7 +526,7 @@ class Program:
             name, (at, count), lir.Empty(), lir.Nothing()
         )
         act = self.keep if kind == "retain" else self.drop
-        stride = self.layout(erased).stride
+        stride = self.context.layout(erased).stride
         rest = lir.Call(
             name,
             (
@@ -1043,7 +560,7 @@ class Program:
         box = lir.Local("box", self.pointer)
         self.functions[name] = lir.Function(name, (box,), lir.Empty(), lir.Nothing())
         header = self.before(erased)
-        size = 0 if self.zero_size(erased) else self.layout(erased).size
+        size = 0 if self.context.zero_size(erased) else self.context.layout(erased).size
         freed = lir.Call(
             "@free", (box, lir.Const(self.pointer, header + size)), lir.Empty()
         )
@@ -1062,7 +579,9 @@ class Program:
         p = self.pointer.valtype
         box = lir.Local("box", self.pointer)
         self.functions[name] = lir.Function(name, (box,), lir.Empty(), lir.Nothing())
-        stride = 0 if self.zero_size(erased) else self.layout(erased).stride
+        stride = (
+            0 if self.context.zero_size(erased) else self.context.layout(erased).stride
+        )
         header = self.before(t.ArrayType(erased, t.LengthType(1)))
         length = self.read(box, 1)
         size = lir.Builtin(
@@ -1084,274 +603,76 @@ class Program:
         self.functions[name] = lir.Function(name, (box,), lir.Empty(), body)
         return name
 
-    def body_scope(
+    def body_values(
         self,
-        types: Scope,
         node: ast.Def,
         self_type: t.Type,
         parameters: tuple[tuple[str, Typed], ...],
-    ) -> Scope:
-        """Parameters, and in an instance method the fields of `self`."""
-        scope = types
+    ) -> dict[str, Typed]:
+        """What a body's names read: in an instance method the fields of
+        `self`, then the parameters."""
+        values: dict[str, Typed] = {}
         if node.has_self and isinstance(self_type, t.StructType):
             receiver = parameters[0][1].ir
-            for index, f in enumerate(self.fields(self_type)):
+            for index, f in enumerate(self.context.fields(self_type)):
                 get = self.get_field(self_type, index, receiver)
-                scope = scope.define_value(f.name, Typed(get, f.type))
-        for name, value in parameters:
-            scope = scope.define_value(name, value)
-        return scope
+                values[f.name] = Typed(get, f.type)
+        return {**values, **dict(parameters)}
 
-    def type_scope(self, specialization: Specialization) -> Scope:
-        """Declarations, `Self`, and the impl's and the method's type parameters.
-
-        Inside the body, each type parameter is opaque: it has its bounds'
-        methods and equals nothing else, as if the body were checked once for
-        every type. `Self` is opaque too in a trait's own method.
-        """
-        method = specialization.method
-        home = self.home(method, method.node)
-        types = home.visible
-        impl_formals = {
-            f.name: self.parameter(f, actual, method.impl.module)
-            for f, (_, actual) in zip(
-                method.impl.node.formals, method.bindings, strict=True
-            )
-        }
-        own = {
-            f.name: self.parameter(f, actual, home)
-            for f, actual in zip(
-                method.node.formals, specialization.arguments, strict=True
-            )
-        }
-        if method.node in method.impl.node.def_list:
-            self_type = resolve(method.impl.node.type, Scope({**types, **impl_formals}))
-        else:
-            trait = method.impl.trait
-            assert trait is not None
-            self_type = t.ParamType("Self", self.required(trait), method.receiver)
-        return Scope({**types, **impl_formals, "Self": self_type, **own})
-
-    def home(self, method: Method, node: ast.Def) -> t.Module:
-        """Where a method's declaration is written: its impl, or its trait's body."""
-        if node in method.impl.node.def_list or method.impl.trait is None:
-            return method.impl.module
-        return method.impl.trait.module
-
-    def parameter(
-        self, formal: ast.Formal, actual: t.Type | None, module: t.Module
-    ) -> t.ParamType:
-        """A rigid type parameter, bounded by its traits and theirs; or a
-        const parameter, which has none."""
-        if formal.type is not None:
-            return t.ParamType(formal.name, (), actual, const=True)
-        bounds = tuple(trait_named(b, module.visible) for b in formal.bounds)
-        closure = dict.fromkeys(b for bound in bounds for b in self.required(bound))
-        return t.ParamType(formal.name, tuple(closure), actual)
-
-    def required(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
-        """A trait and every trait it requires: what a bound of it promises."""
-        return (trait, *self.supertraits(trait))
-
-    def supertraits(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
-        """Every trait a trait requires, directly or through another."""
-        found: dict[t.TraitDecl, None] = {}
-        pending = [trait_named(n, trait.module.visible) for n in trait.node.supers]
-        while pending:
-            super_ = pending.pop()
-            if super_ is not trait and super_ not in found:
-                found[super_] = None
-                pending.extend(
-                    trait_named(n, super_.module.visible) for n in super_.node.supers
-                )
-        return tuple(found)
-
-    #
-    # A method as its caller sees it
-    #
-
-    def view(self, method: Method) -> ast.Def:
-        """The declaration a caller checks against: a trait's, when it has one."""
-        trait = method.impl.trait
-        if trait is None:
-            return method.node
-        return next(m for m in trait.node.body if m.name == method.node.name)
-
-    def caller_signature(
-        self, method: Method, arguments: tuple[t.Type, ...]
-    ) -> tuple[tuple[t.Type, ...], t.Type]:
-        """Parameter and result types in the caller's terms, not erased."""
-        view = self.view(method)
-        own = zip((f.name for f in view.formals), arguments, strict=True)
-        scope = Scope(
-            {
-                **self.home(method, view).visible,
-                **dict(method.bindings),
-                "Self": method.receiver,
-                **dict(own),
-            }
-        )
-        parameters = tuple(resolve(p.type, scope) for p in view.params)
-        result = UNIT if view.return_type is None else resolve(view.return_type, scope)
-        return parameters, result
-
-    #
-    # Lookup
-    #
-
-    def lookup(
+    def apply(
         self,
-        receiver: t.Type,
-        name: str,
-        loc: Loc,
-        module: t.Module,
-        only: t.TraitDecl | None = None,
-    ) -> Method | View | Family | None:
-        """The type's own methods first, then its traits'; a tier holds one match.
+        method: Builtin,
+        slots: Slots,
+        receiver: lir.Expr,
+        arguments: tuple[lir.Expr, ...],
+        site: str,
+    ) -> lir.Expr:
+        match method.name, method.receiver:
+            case "utf8", _:
+                # A text is laid out as the span of its bytes.
+                return receiver
+            case "concat", _:
+                return self.concat(slots, receiver, arguments[0], site)
+            case "len", t.ArrayType() as array:
+                return lir.Seq(receiver, lir.Const(self.pointer, array.count))
+            case "len", _:
+                return self.read(receiver, 2)
+            case "span", t.ArrayType() as array:
+                return self.span(slots, receiver, array, site)
+            case "span", t.BoxType(element=t.ArrayType() as array):
+                return self.share(slots, receiver, array)
+            case "make", t.SpanType(element=element):
+                return self.make(slots, element, arguments[0], arguments[1], site)
+            case "subspan", _:
+                return self.subspan(slots, method.receiver, receiver, arguments, site)
+            case "cast", _:
+                return self.cast(slots, method.receiver, method.result, receiver)
+            case _:
+                raise AssertionError(method.name)
 
-        Only the impls in scope in the calling module are candidates. Every impl
-        in a tier is tried, even after one matches, so that two that would both
-        apply, a blanket impl among them, are reported. `only` names the one
-        trait to look in, as `Trait.method(value)` asks.
-        """
-        builtin = self.builtin(receiver, name)
-        cast = isinstance(builtin, Family) and builtin.trait is only
-        own = tuple(b for b in (builtin,) if b and (only is None or cast))
-        for tier in (False, True):
-            found = own + tuple(
-                m
-                for impl in module.impls
-                if (impl.trait is not None) == tier
-                and (only is None or impl.trait is only)
-                for m in self.offer(impl, receiver, name)
-            )
-            if tier and isinstance(receiver, t.ParamType):
-                # A bound's method is its trait's impl for the parameter: an
-                # impl of that trait in scope is the same method, not another.
-                promised = tuple(
-                    m
-                    for m in self.through_bounds(receiver, name)
-                    if only is None or m.impl.trait is only
-                )
-                traits = {m.impl.trait for m in promised}
-                found = (
-                    tuple(
-                        m
-                        for m in found
-                        if not (isinstance(m, Method) and m.impl.trait in traits)
-                    )
-                    + promised
-                )
-            if len(found) > 1:
-                places = ", ".join(
-                    m.impl.node.loc.as_link() if isinstance(m, Method) else "builtin"
-                    for m in found
-                )
-                raise TypeCheckError(
-                    loc,
-                    "ambiguous-method",
-                    f"{t.describe(receiver)}.{name} is ambiguous: {places}",
-                )
-            if found:
-                return found[0]
-            own = ()
-        return None
-
-    def builtin(self, receiver: t.Type, name: str) -> View | Family | None:
-        """A builtin method of a type: one its shape gives it, or `cast`,
-        which every Pod type has."""
-        views = self.views(receiver)
-        if name in views:
-            return views[name]
-        pod = self.prelude_trait("Pod")
-        if name == "cast" and self.implements(receiver, pod):
-            return Family(lambda to, loc: self.cast(receiver, to, loc), pod)
-        return None
-
-    def cast(self, source: t.Type, target: t.Type, loc: Loc) -> View:
-        """`value.cast::<To>()`: the bytes of a value as a value of another
-        type of the same size. Both types are Pod, so every byte is data and
-        every pattern of bits is a value.
-
-        Two numbers are cast by one instruction or none. A value in memory is
-        cast where it is: nothing is mutated, so it and the cast can share
-        their bytes.
-        """
-        if not self.implements(target, self.prelude_trait("Pod")):
-            raise TypeCheckError(
-                loc,
-                "unsatisfied-bound",
-                f"{t.describe(target)} does not implement Pod, which a cast requires",
-            )
+    def cast(
+        self, slots: Slots, source: t.Type, target: t.Type, ir: lir.Expr
+    ) -> lir.Expr:
+        """The bytes of a value as a value of another type of the same size.
+        A value in memory is cast where it is: nothing is mutated, so it and
+        the cast can share their bytes."""
         if t.is_rigid(source) or t.is_rigid(target):
-            # The sizes are known where the method is lowered at its types;
-            # what is lowered here is thrown away.
-            nothing = lir.Unreachable(self.ir_type(target))
-            return View(target, lambda _, ir, __, ___: lir.Seq(ir, nothing))
-        sizes = tuple(
-            0 if self.zero_size(x) else self.layout(x).size for x in (source, target)
-        )
-        if sizes[0] != sizes[1]:
-            raise TypeCheckError(
-                loc,
-                "size-mismatch",
-                f"a {t.describe(source)} is {sizes[0]} bytes and a"
-                f" {t.describe(target)} is {sizes[1]}: a cast keeps every byte",
-            )
+            return lir.Seq(ir, lir.Unreachable(self.ir_type(target)))
         source, to = t.erase(source), t.erase(target)
-
-        def apply(
-            slots: Slots, ir: lir.Expr, _: tuple[lir.Expr, ...], __: str
-        ) -> lir.Expr:
-            if sizes[0] == 0:
-                return lir.Seq(ir, lir.Nothing())
-            was, now = self.scalar(source), self.scalar(to)
-            if was is None and now is None:
-                return ir
-            if was is None:
-                return self.load(to, ir)
-            if now is None:
-                slot = slots.take(self.layout(to))
-                return lir.Seq(self.store(source, slot, 0, ir), slot)
-            assert isinstance(source, t.PrimitiveType)
-            assert isinstance(to, t.PrimitiveType)
-            template = builtins.reinterpret(source.name, to.name, self.pointer.valtype)
-            return lir.Builtin(template, (ir,), now)
-
-        return View(target, apply)
-
-    def packed(self, type_: t.StructType | t.RecordType) -> bool:
-        """Whether a struct's or record's fields fill it: no byte of padding
-        is between two of them or after the last."""
-        sizes = (
-            0 if self.zero_size(f.type) else self.layout(f.type).size
-            for f in self.fields(type_)
-        )
-        return sum(sizes) == (0 if self.zero_size(type_) else self.layout(type_).size)
-
-    def require_pod(self, impl: t.ImplDecl, type_: t.Type) -> None:
-        """A struct that says it is Pod: every field is, and no byte of the
-        struct is padding, which would be read as data."""
-        pod, loc = self.prelude_trait("Pod"), impl.node.loc
-        if impl.node.formals or not isinstance(type_, t.StructType):
-            raise TypeCheckError(
-                loc, "not-pod", "only a struct with no type parameters can be Pod"
-            )
-        for f in self.fields(type_):
-            if not self.implements(f.type, pod):
-                raise TypeCheckError(
-                    loc,
-                    "not-pod",
-                    f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
-                    " which is not Pod",
-                )
-        if not self.packed(type_):
-            raise TypeCheckError(
-                loc,
-                "not-pod",
-                f"{t.describe(type_)} has padding between or after its fields;"
-                " order them so that none is needed",
-            )
+        if self.context.zero_size(source):
+            return lir.Seq(ir, lir.Nothing())
+        was, now = self.scalar(source), self.scalar(to)
+        if was is None and now is None:
+            return ir
+        if was is None:
+            return self.load(to, ir)
+        if now is None:
+            slot = slots.take(self.context.layout(to))
+            return lir.Seq(self.store(source, slot, 0, ir), slot)
+        assert isinstance(source, t.PrimitiveType)
+        assert isinstance(to, t.PrimitiveType)
+        template = builtins.reinterpret(source.name, to.name, self.pointer.valtype)
+        return lir.Builtin(template, (ir,), now)
 
     def constant(self, declared: t.ConstDecl) -> Typed:
         """A const's value: a number is the number, and a value in memory is
@@ -1364,8 +685,8 @@ class Program:
         """Work out a const. For now its value is a literal, and its type is
         Pod, so the value is its bytes and nothing else."""
         node, module = declared.node, declared.module
-        type_ = self.resolve(node.type, Scope(module.visible))
-        if not self.implements(type_, self.prelude_trait("Pod")):
+        type_ = self.context.resolve(node.type, module.visible)
+        if not self.context.implements(type_, self.context.prelude_trait("Pod")):
             raise TypeCheckError(
                 node.type.loc,
                 "not-pod",
@@ -1378,13 +699,15 @@ class Program:
                 "a const is a literal: a number, or an array or a record of literals",
             )
         name = f"const {module.name}.{node.name}"
-        body = Body(self, Scope(module.visible), name, module, Slots(self.pointer))
+        body = Body(self, module.visible, {}, name, module, Slots(self.pointer))
         checked = body.check(node.value, type_)
-        if self.zero_size(type_):
+        if self.context.zero_size(type_):
             return Typed(lir.Nothing(), type_)
         if self.scalar(type_) is not None:
             return Typed(checked, type_)
-        address = self.static(self.encode(node.value, type_), self.layout(type_).align)
+        address = self.static(
+            self.encode(node.value, type_), self.context.layout(type_).align
+        )
         return Typed(lir.Const(self.pointer, address), type_)
 
     def encode(self, node: ast.Expr, type_: t.Type) -> bytes:
@@ -1395,7 +718,7 @@ class Program:
             case t.PrimitiveType(name=name), _:
                 value = literal_value(node)
                 assert value is not None
-                size = self.layout(type_).size
+                size = self.context.layout(type_).size
                 if name in builtins.FLOATS:
                     return struct.pack("<f" if size == 4 else "<d", value)
                 assert isinstance(value, int)
@@ -1408,213 +731,15 @@ class Program:
             case _:
                 raise AssertionError(f"not a literal of {t.describe(type_)}")
 
-    def views(self, receiver: t.Type) -> Mapping[str, View]:
-        """Builtin methods: Text's bytes and joining, spans, lengths, subspans."""
-        match receiver:
-            case t.PrimitiveType(name="Text"):
-                return {
-                    # A text is laid out as the span of its bytes.
-                    "utf8": View(builtins.BYTES, lambda _, ir, __, ___: ir),
-                    "concat": View(
-                        TEXT,
-                        lambda slots, ir, arguments, site: self.concat(
-                            slots, ir, arguments[0], site
-                        ),
-                        (TEXT,),
-                    ),
-                }
-            case t.ArrayType(element=element):
-                return {
-                    "len": View(
-                        USIZE,
-                        lambda _, ir, __, ___: lir.Seq(
-                            ir, lir.Const(self.pointer, receiver.count)
-                        ),
-                    ),
-                    "span": View(
-                        t.SpanType(element),
-                        lambda slots, ir, _, site: self.span(slots, ir, receiver, site),
-                    ),
-                }
-            case t.BoxType(element=t.ArrayType(element=element) as array):
-                # A span of a boxed array refers to the box itself.
-                return {
-                    "span": View(
-                        t.SpanType(element),
-                        lambda slots, ir, _, __: self.share(slots, ir, array),
-                    )
-                }
-            case t.SpanType(element=element):
-                return {
-                    "make": View(
-                        receiver,
-                        lambda slots, _, arguments, site: self.make(
-                            slots, element, arguments[0], arguments[1], site
-                        ),
-                        (USIZE, t.FnType((USIZE,), element)),
-                        static=True,
-                    ),
-                    "len": View(USIZE, lambda _, ir, __, ___: self.read(ir, 2)),
-                    "subspan": View(
-                        receiver,
-                        lambda slots, ir, arguments, site: self.subspan(
-                            slots, receiver, ir, arguments, site
-                        ),
-                        (USIZE, USIZE),
-                    ),
-                }
-            case _:
-                return {}
-
-    def prelude_trait(self, name: str) -> t.TraitDecl:
-        """A trait of the prelude's that the compiler knows by name."""
-        trait = self.declarations.modules[modules.prelude().name].visible[name]
-        assert isinstance(trait, t.TraitDecl)
-        return trait
-
-    def through_bounds(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
-        """A bound's method: from the impl of that trait for the type the
-        parameter stands for, or from the trait itself while it stands for none."""
-        actual = receiver.actual
-        declaring = tuple(
-            (trait, d)
-            for trait in receiver.bounds
-            for d in trait.node.body
-            if d.name == name
-        )
-        if actual is None:
-            return tuple(
-                Method(receiver, d, self.requirement(trait), ())
-                for trait, d in declaring
-            )
-        return tuple(
-            replace(m, receiver=receiver)
-            for trait, _ in declaring
-            for impl in self.declarations.impls
-            if impl.trait is trait
-            for m in self.offer(impl, actual, name)
-        )
-
-    def requirement(self, trait: t.TraitDecl) -> t.ImplDecl:
-        """What a bound promises before any type is known: an impl of the trait
-        with no methods of its own, so a call sees the trait's declarations."""
-        if trait not in self.requirements:
-            loc = trait.node.loc
-            node = ast.Impl(
-                loc=loc,
-                type=ast.IdType(loc=loc, name="Self"),
-                trait=ast.IdType(loc=loc, name=trait.name),
-            )
-            self.requirements[trait] = t.ImplDecl(node, trait, trait.module)
-        return self.requirements[trait]
-
-    def offer(
-        self, impl: t.ImplDecl, receiver: t.Type, name: str
-    ) -> tuple[Method, ...]:
-        """The impl's method of that name, if the impl applies to the receiver."""
-        defs = impl.node.def_list + (impl.trait.node.body if impl.trait else ())
-        node = next((d for d in defs if d.name == name and d.body is not None), None)
-        node = node or next((d for d in defs if d.name == name), None)
-        if node is None:
-            return ()
-        bindings = self.match(impl, receiver)
-        return () if bindings is None else (Method(receiver, node, impl, bindings),)
-
-    def match(
-        self, impl: t.ImplDecl, receiver: t.Type
-    ) -> tuple[tuple[str, t.Type], ...] | None:
-        """Bind the impl's type parameters to the receiver, or fail without error.
-
-        A bound the bindings do not satisfy makes the impl not apply.
-        """
-        formals = impl.node.formals
-        names = frozenset(f.name for f in formals)
-        bound = bind_formals(impl.node.type, receiver, names, {})
-        if any(f.name not in bound for f in formals):
-            return None
-        try:
-            header = resolve(impl.node.type, Scope({**impl.module.visible, **bound}))
-        except TypeCheckError:
-            return None
-        if header != receiver:
-            return None
-        for formal in formals:
-            for node in formal.bounds:
-                trait = trait_named(node, impl.module.visible)
-                if not self.implements(bound[formal.name], trait):
-                    return None
-        pod = self.prelude_trait("Pod")
-        if impl.trait is pod and impl.module is not pod.module:
-            self.require_pod(impl, receiver)
-        trait = impl.trait
-        for super_ in self.supertraits(trait) if trait else ():
-            if not self.implements(receiver, super_):
-                assert trait is not None
-                raise TypeCheckError(
-                    impl.node.loc,
-                    "unsatisfied-bound",
-                    f"{t.describe(receiver)} implements {trait.name}"
-                    f" but not {super_.name}, which it requires",
-                )
-        return tuple((f.name, bound[f.name]) for f in formals)
-
-    def resolve(self, node: ast.Type, scope: Scope) -> t.Type:
-        """Resolve a written type, checking each struct's and enum's bounds."""
-        type_ = resolve(node, scope)
-        self.check_type_bounds(type_, node.loc)
-        return type_
-
-    def check_type_bounds(self, type_: t.Type, loc: Loc) -> None:
-        match type_:
-            case (
-                t.StructType(declaration=declaration, arguments=arguments)
-                | t.EnumType(declaration=declaration, arguments=arguments)
-            ):
-                self.check_bounds(
-                    declaration.node.formals, arguments, loc, declaration.module
-                )
-                for argument in arguments:
-                    self.check_type_bounds(argument, loc)
-            case (
-                t.ArrayType(element=element)
-                | t.SpanType(element=element)
-                | t.BoxType(element=element)
-            ):
-                self.check_type_bounds(element, loc)
-            case t.RecordType(fields=fields):
-                for f in fields:
-                    self.check_type_bounds(f.type, loc)
-            case t.FnType(params=params, result=result):
-                for part in (*params, result):
-                    self.check_type_bounds(part, loc)
-            case t.PrimitiveType() | t.ParamType() | t.LengthType():
-                pass
-
-    def rigid(
-        self,
-        types: Mapping[str, t.Type | Declaration],
-        module: t.Module,
-        formals: tuple[ast.Formal, ...],
-    ) -> Scope:
-        """A scope where each type parameter is rigid and stands for nothing."""
-        return Scope(
-            {**types, **{f.name: self.parameter(f, None, module) for f in formals}}
-        )
-
-    def header(self, impl: t.ImplDecl) -> t.Type:
-        """The type an impl is for, its own type parameters rigid."""
-        scope = self.rigid(impl.module.visible, impl.module, impl.node.formals)
-        return resolve(impl.node.type, scope)
-
     def lower_declarations(self) -> None:
         """Lower each declaration once, whether `main` reaches it or not, with
         its type parameters standing for nothing. What is lowered is thrown
         away: the errors are what it is for."""
-        scratch = Program(self.declarations, pointer=self.pointer)
-        for module in self.declarations.modules.values():
+        scratch = Program(self.context)
+        for module in self.context.declarations.modules.values():
             for constant in module.constants.values():
                 scratch.constant(constant)
-        for module, node in self.declarations.definitions:
+        for module, node in self.context.declarations.definitions:
             scratch.lower_declaration(module, node)
 
     def lower_declaration(
@@ -1622,27 +747,18 @@ class Program:
     ) -> None:
         match node:
             case ast.Struct() | ast.Enum():
-                self.layout(self.declared_type(module, node))
+                self.context.layout(self.context.declared_type(module, node))
             case ast.Trait():
                 trait = module.visible[node.name]
                 assert isinstance(trait, t.TraitDecl)
-                self_type = t.ParamType("Self", self.required(trait), None)
-                self.lower_defs(node.body, Scope(module.visible), self_type, module)
+                self_type = t.ParamType("Self", self.context.required(trait), None)
+                self.lower_defs(node.body, module.visible, self_type, module)
             case ast.Impl():
-                types = self.rigid(module.visible, module, node.formals)
-                self_type = self.resolve(node.type, types)
-                self.lower_impl(self.impl_of(node), self_type, types)
+                types = self.context.rigid(module.visible, module, node.formals)
+                self_type = self.context.resolve(node.type, types)
+                impl = self.context.impl_of(node)
+                Typer(self.context, module).visit_impl(impl, self_type, types)
                 self.lower_defs(node.def_list, types, self_type, module)
-
-    def declared_type(
-        self, module: t.Module, node: ast.Struct | ast.Enum
-    ) -> t.StructType | t.EnumType:
-        declaration = module.visible[node.name]
-        arguments = tuple(self.parameter(f, None, module) for f in node.formals)
-        if isinstance(declaration, t.StructDecl):
-            return t.StructType(declaration, arguments)
-        assert isinstance(declaration, t.EnumDecl)
-        return t.EnumType(declaration, arguments)
 
     def lower_defs(
         self,
@@ -1652,161 +768,9 @@ class Program:
         module: t.Module,
     ) -> None:
         for d in defs:
-            scope = self.rigid({**types.types, "Self": self_type}, module, d.formals)
+            scope = self.context.rigid({**types, "Self": self_type}, module, d.formals)
             name = f"{t.describe(self_type, qualified=True)}.{d.name}"
             self.lower_method(d, scope, name, module)
-
-    def impl_of(self, node: ast.Impl) -> t.ImplDecl:
-        return next(i for i in self.declarations.impls if i.node is node)
-
-    def lower_impl(self, impl: t.ImplDecl, self_type: t.Type, types: Scope) -> None:
-        self.reject_overlap(impl)
-        if impl.trait is None:
-            return
-        self.match(impl, self_type)
-        for d in impl.node.def_list:
-            self.require_trait_signature(impl, impl.trait, d, self_type, types)
-
-    def require_trait_signature(
-        self,
-        impl: t.ImplDecl,
-        trait: t.TraitDecl,
-        d: ast.Def,
-        self_type: t.Type,
-        types: Scope,
-    ) -> None:
-        required = next(m for m in trait.node.body if m.name == d.name)
-        visible = {**trait.module.visible, "Self": self_type}
-        wanted = self.shape(required, visible, trait.module)
-        if wanted == self.shape(d, {**types.types, "Self": self_type}, impl.module):
-            return
-        scope = self.rigid(visible, trait.module, required.formals)
-        spelled = ", ".join(t.describe(resolve(p.type, scope)) for p in required.params)
-        result = (
-            UNIT
-            if required.return_type is None
-            else resolve(required.return_type, scope)
-        )
-        raise TypeCheckError(
-            d.loc,
-            "signature-mismatch",
-            f"{d.name} must take ({spelled}) -> {t.describe(result)}"
-            f" to implement {trait.name}",
-        )
-
-    def shape(
-        self,
-        node: ast.Def,
-        types: Mapping[str, t.Type | Declaration],
-        module: t.Module,
-    ) -> tuple[object, ...]:
-        """A method's signature, to compare with another's: its own type
-        parameters are named by position, so their names do not matter."""
-        formals = {
-            f.name: t.ParamType(
-                f"#{index}",
-                tuple(
-                    sorted(
-                        self.parameter(f, None, module).bounds,
-                        key=lambda b: b.qualified,
-                    )
-                ),
-                None,
-            )
-            for index, f in enumerate(node.formals)
-        }
-        scope = Scope({**types, **formals})
-        return (
-            node.has_self,
-            tuple(formals.values()),
-            tuple(resolve(p.type, scope) for p in node.params),
-            UNIT if node.return_type is None else resolve(node.return_type, scope),
-        )
-
-    def reject_overlap(self, later: t.ImplDecl) -> None:
-        """Two impls that give one type the same method are an error when
-        every type of one is a type of the other. Impls that share only some
-        of their types are found when a call sees both."""
-        impls = self.declarations.impls
-        for earlier in impls[: impls.index(later)]:
-            if earlier.trait is later.trait and self.same_types(earlier, later):
-                self.report_overlap(earlier, later)
-
-    def same_types(self, earlier: t.ImplDecl, later: t.ImplDecl) -> bool:
-        names = {d.name for d in earlier.node.def_list}
-        shares = any(d.name in names for d in later.node.def_list)
-        if later.trait is None and not shares:
-            return False
-        return (
-            self.match(earlier, self.header(later)) is not None
-            or self.match(later, self.header(earlier)) is not None
-        )
-
-    def report_overlap(self, earlier: t.ImplDecl, later: t.ImplDecl) -> None:
-        place = earlier.node.loc.as_link()
-        if later.trait is not None:
-            raise TypeCheckError(
-                later.node.loc,
-                "overlapping-impls",
-                f"this impl of {later.trait.name} and the one at {place}"
-                " are for the same type",
-            )
-        names = {d.name for d in earlier.node.def_list}
-        shared = next(d for d in later.node.def_list if d.name in names)
-        raise TypeCheckError(
-            shared.loc,
-            "duplicate-name",
-            f"duplicate method {shared.name!r}: the impl at {place} defines it"
-            " for the same type",
-        )
-
-    def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
-        """Whether an impl applies; asking this again while asking it is an error."""
-        if trait.name == "Any" or (
-            isinstance(type_, t.ParamType) and trait in type_.bounds
-        ):
-            return True
-        pod = self.prelude_trait("Pod")
-        if isinstance(type_, t.RecordType) and trait is pod:
-            # No impl can be written for every record.
-            return self.packed(type_) and all(
-                self.implements(f.type, pod) for f in type_.fields
-            )
-        key = (t.describe(type_, qualified=True), trait.qualified)
-        if key in self.matching:
-            raise TypeCheckError(
-                trait.node.loc,
-                "bound-cycle",
-                f"whether {t.describe(type_)} implements {trait.name} depends on itself",
-            )
-        self.matching.add(key)
-        try:
-            return any(
-                self.match(impl, type_) is not None
-                for impl in self.declarations.impls
-                if impl.trait is trait
-            )
-        finally:
-            self.matching.discard(key)
-
-    def check_bounds(
-        self,
-        formals: tuple[ast.Formal, ...],
-        arguments: tuple[t.Type, ...],
-        loc: Loc,
-        module: t.Module,
-    ) -> None:
-        check_kinds(formals, arguments, loc)
-        for formal, argument in zip(formals, arguments, strict=True):
-            for node in formal.bounds:
-                trait = trait_named(node, module.visible)
-                if not self.implements(argument, trait):
-                    raise TypeCheckError(
-                        loc,
-                        "unsatisfied-bound",
-                        f"{t.describe(argument)} does not implement {trait.name},"
-                        f" which {formal.name} requires",
-                    )
 
     #
     # Representations
@@ -1815,7 +779,7 @@ class Program:
     def ir_type(self, type_: t.Type) -> lir.Type:
         """What stands for a value of the type in Wasm: nothing for a type of
         size zero, a scalar for itself, and for a memory value its address."""
-        if self.zero_size(type_):
+        if self.context.zero_size(type_):
             return lir.Empty()
         return self.scalar(type_) or self.pointer
 
@@ -1832,99 +796,6 @@ class Program:
             case _:
                 return None
 
-    @property
-    def word(self) -> int:
-        """The size of an address, in bytes."""
-        return 8 if self.pointer.valtype == "i64" else 4
-
-    def zero_size(self, type_: t.Type) -> bool:
-        """Unit, an array of none or of zero-size values, or a struct of them.
-
-        A struct that holds itself is not, though it is never built: it is
-        taken to be sized while its own fields are asked.
-        """
-        type_ = t.erase(type_)
-        match type_:
-            case t.PrimitiveType(name=name):
-                return name == "Unit"
-            case t.ArrayType(element=element):
-                return type_.count == 0 or self.zero_size(element)
-            case t.StructType() | t.RecordType():
-                name = t.describe(type_, qualified=True)
-                if name not in self.sizes:
-                    self.sizes[name] = False
-                    fields = self.fields(type_)
-                    self.sizes[name] = all(self.zero_size(f.type) for f in fields)
-                return self.sizes[name]
-            case _:
-                return False
-
-    def layout(self, type_: t.Type) -> Layout:
-        """The size and alignment of a value of the type in memory, as C would
-        lay it out. A type that holds itself has no size."""
-        type_ = t.erase(type_)
-        name = t.describe(type_, qualified=True)
-        if name in self.layouts:
-            return self.layouts[name]
-        if name in self.laying_out:
-            assert isinstance(type_, t.StructType | t.EnumType)
-            raise TypeCheckError(
-                type_.declaration.node.loc,
-                "infinite-size",
-                f"{t.describe(type_)} holds itself, so it has no size;"
-                " hold it behind `&`",
-            )
-        self.laying_out.add(name)
-        word = self.word
-        match type_:
-            case t.PrimitiveType(name="Text") | t.SpanType():
-                # The boxed array, an offset into it, and a count.
-                layout = Layout(3 * word, word)
-            case t.PrimitiveType(name="USize") | t.BoxType():
-                layout = Layout(word, word)
-            case t.PrimitiveType(name=primitive):
-                bytes_ = builtins.BITS[primitive] // 8
-                layout = Layout(bytes_, max(bytes_, 1))
-            case t.ArrayType(element=element):
-                inner = self.layout(element)
-                layout = Layout(type_.count * inner.stride, inner.align)
-            case t.StructType() | t.RecordType():
-                _, layout = self.arrange(tuple(f.type for f in self.fields(type_)))
-            case t.EnumType():
-                # A tag, then room for the largest case.
-                cases = tuple(
-                    self.arrange(tuple(f.type for f in fields))[1]
-                    for _, fields in self.cases(type_)
-                )
-                align = max(TAG_BYTES, *(c.align for c in cases))
-                size = round_up(TAG_BYTES, align) + max(c.size for c in cases)
-                layout = Layout(round_up(size, align), align)
-            case t.FnType():
-                # The table index of the code, then the environment.
-                layout = Layout(2 * word, word)
-            case t.ParamType() | t.LengthType():
-                raise AssertionError("erased above, and no value's type")
-        self.laying_out.discard(name)
-        self.layouts[name] = layout
-        return layout
-
-    def arrange(self, types: tuple[t.Type, ...]) -> tuple[tuple[int, ...], Layout]:
-        """Where each of some values sits when they are stored one after
-        another, each at its own alignment, and the layout of the whole."""
-        offsets: list[int] = []
-        size, align = 0, 1
-        for type_ in types:
-            inner = Layout(0, 1) if self.zero_size(type_) else self.layout(type_)
-            size = round_up(size, inner.align)
-            offsets.append(size)
-            size += inner.size
-            align = max(align, inner.align)
-        return tuple(offsets), Layout(round_up(size, align), align)
-
-    def payload(self, type_: t.EnumType) -> int:
-        """Where an enum's fields start, after its tag."""
-        return round_up(TAG_BYTES, self.layout(type_).align)
-
     def add(self, address: lir.Expr, offset: int) -> lir.Expr:
         """An address a constant number of bytes past another."""
         if offset == 0:
@@ -1939,7 +810,7 @@ class Program:
     def load(self, type_: t.Type, address: lir.Expr, offset: int = 0) -> lir.Expr:
         """The value of a type that is at an address: a scalar is read, a
         memory value is its address, and one of size zero is nothing."""
-        if self.zero_size(type_):
+        if self.context.zero_size(type_):
             return lir.Seq(address, lir.Nothing())
         scalar = self.scalar(type_)
         if scalar is None:
@@ -1952,16 +823,18 @@ class Program:
     ) -> lir.Expr:
         """Put a value of a type at an address: a scalar is written, a memory
         value is copied, and one of size zero is only evaluated."""
-        if self.zero_size(type_):
+        if self.context.zero_size(type_):
             return value
         if self.scalar(type_) is None:
-            return lir.Copy(self.add(address, offset), value, self.layout(type_).size)
+            return lir.Copy(
+                self.add(address, offset), value, self.context.layout(type_).size
+            )
         return lir.Store(address, offset, value, self.bits(type_)[0])
 
     def bits(self, type_: t.Type) -> tuple[lir.Width, bool]:
         """How wide a scalar is in memory, and whether reading it extends its sign."""
         erased = t.erase(type_)
-        if isinstance(erased, t.BoxType) or erased == USIZE:
+        if isinstance(erased, t.BoxType) or erased == t.USIZE:
             return (64 if self.word == 8 else 32), False
         assert isinstance(erased, t.PrimitiveType)
         bits = builtins.BITS[erased.name]
@@ -1973,13 +846,15 @@ class Program:
         and for an array its length, which a span of it will need."""
         erased = t.erase(type_)
         words = 2 if isinstance(erased, t.ArrayType) else 1
-        align = 1 if self.zero_size(erased) else self.layout(erased).align
+        align = (
+            1 if self.context.zero_size(erased) else self.context.layout(erased).align
+        )
         return round_up(words * self.word, align)
 
     def get_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
         """Read a struct's or a record's field from the struct's address."""
-        fields = self.fields(type_)
-        offsets, _ = self.arrange(tuple(f.type for f in fields))
+        fields = self.context.fields(type_)
+        offsets, _ = self.context.arrange(tuple(f.type for f in fields))
         return self.load(fields[index].type, receiver, offsets[index])
 
     def static(self, content: bytes, align: int) -> int:
@@ -2016,7 +891,7 @@ class Program:
             return
         slots = Slots(self.pointer)
         if self.in_memory(result):
-            into = slots.take(self.layout(result))
+            into = slots.take(self.context.layout(result))
             body = in_turn(
                 (lir.Call(name, (), self.pointer, into), self.drop(result, into))
             )
@@ -2031,7 +906,7 @@ class Program:
 
     def in_memory(self, type_: t.Type) -> bool:
         """Whether a value of the type is bytes in memory, handled by address."""
-        return not self.zero_size(type_) and self.scalar(type_) is None
+        return not self.context.zero_size(type_) and self.scalar(type_) is None
 
     def read(self, address: lir.Expr, index: int) -> lir.Expr:
         """One of the words at an address, such as a span's count."""
@@ -2058,7 +933,7 @@ class Program:
         self, slots: Slots, box: lir.Expr, offset: lir.Expr | int, count: lir.Expr | int
     ) -> tuple[tuple[lir.Expr, ...], lir.Expr]:
         """A new span: what writes it, and its address."""
-        slot = slots.take(self.layout(builtins.BYTES))
+        slot = slots.take(self.context.layout(builtins.BYTES))
         return (
             self.write(slot, 0, box),
             self.write(slot, 1, offset),
@@ -2070,7 +945,7 @@ class Program:
     ) -> lir.Expr:
         """A span over all of an array, which goes into a new box for it: a
         count of 1, the length, then the elements. The span owns the box."""
-        size = 0 if self.zero_size(type_) else self.layout(type_).size
+        size = 0 if self.context.zero_size(type_) else self.context.layout(type_).size
         header = self.before(type_)
         box = lir.Local(site + ".box", self.pointer)
         made = lir.Call(
@@ -2110,7 +985,11 @@ class Program:
         could hold traps before any are asked for."""
         p = self.pointer.valtype
         header = self.before(t.ArrayType(element, t.LengthType(1)))
-        stride = 0 if self.zero_size(element) else self.layout(element).stride
+        stride = (
+            0
+            if self.context.zero_size(element)
+            else self.context.layout(element).stride
+        )
         most = ((1 << (8 * self.word - 1)) - header) // max(stride, 1)
         length = lir.Local(site + ".count", self.pointer)
         closure = lir.Local(site + ".each", self.pointer)
@@ -2154,15 +1033,19 @@ class Program:
         at, index = lir.Local("at", self.pointer), lir.Local("index", self.pointer)
         count, env = lir.Local("count", self.pointer), lir.Local("env", self.pointer)
         code = lir.Local("code", I32)
-        prelude = self.declarations.modules[modules.prelude().name]
+        prelude = self.context.declarations.modules[modules.prelude().name]
         slots = Slots(self.pointer)
-        body = Body(self, Scope(prelude.visible), name, prelude, slots)
+        body = Body(self, prelude.visible, {}, name, prelude, slots)
         # The code owns the environment it is called with, and this loop
         # only reads the closure: one more owner for each call.
         kept = lir.Call("@retain", (env,), lir.Empty())
-        value = body.invoke(code, False, (Typed(index, USIZE),), element, "each", env)
+        value = body.invoke(code, False, (Typed(index, t.USIZE),), element, "each", env)
         stored = self.store(element, at, 0, body.take(value))
-        stride = 0 if self.zero_size(element) else self.layout(element).stride
+        stride = (
+            0
+            if self.context.zero_size(element)
+            else self.context.layout(element).stride
+        )
         after = lir.Builtin(f"({p}.add {{0}} ({p}.const 1))", (index,), self.pointer)
         rest = lir.Call(
             name, (self.add(at, stride), after, count, code, env), lir.Empty()
@@ -2173,7 +1056,7 @@ class Program:
             name,
             (at, index, count, code, env),
             lir.Empty(),
-            self.finish(loop, UNIT, slots),
+            self.finish(loop, t.UNIT, slots),
             frame=slots.frame,
         )
         return name
@@ -2289,7 +1172,7 @@ class Program:
             copies += (copy, *literal(index + 1, end))
         made = lir.Call("@alloc_bytes", (total,), self.pointer)
         writes, slot = self.span_of(slots, box, 0, total)
-        self.own(slots, TEXT, slot)
+        self.own(slots, t.TEXT, slot)
         body: lir.Expr = lir.Let(box.name, made, run_then((*copies, *writes), slot))
         body = lir.Let(total.name, after(len(values) - 1), body)
         for index in reversed(range(len(values))):
@@ -2307,146 +1190,6 @@ class Program:
         """A function's index in the table, entering it if it is new."""
         index = self.table.setdefault(function, len(self.table))
         return lir.FunctionIndex(function, index)
-
-    def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Field, ...]], ...]:
-        if type_ not in self.enum_cases:
-            self.enum_cases[type_] = tuple(
-                (c.name, self.resolve_fields(type_, c.fields))
-                for c in type_.declaration.node.cases
-            )
-        return self.enum_cases[type_]
-
-    def exhaustive(
-        self, rows: tuple[tuple[ast.Pattern, ...], ...], types: tuple[t.Type, ...]
-    ) -> bool:
-        """Whether some row matches every tuple of values of these types."""
-        return not self.useful(rows, (WILDCARD,) * len(types), types)
-
-    def useful(
-        self,
-        rows: tuple[tuple[ast.Pattern, ...], ...],
-        row: tuple[ast.Pattern, ...],
-        types: tuple[t.Type, ...],
-    ) -> bool:
-        """Whether `row` matches some tuple of values that no row of `rows` does.
-
-        A match covers every value when a row of wildcards is of no use after
-        its arms, and an arm can be reached when it is of use after the arms
-        before it.
-
-        The first column splits by what its type can be: each case of an enum,
-        each Bool, the fields of a struct or record. A pattern that matches
-        anything stays in every split; a type with no such split, like Int32,
-        is told apart only by the literals written. A column where neither
-        `row` nor any of `rows` tests anything is not split, which is also what
-        ends the descent into a recursive enum.
-        """
-        if not types:
-            return not rows
-        first, rest = types[0], types[1:]
-        head = row[0]
-        splits = self.splits(first)
-        if irrefutable(head):
-            if not splits or all(irrefutable(r[0]) for r in rows):
-                kept = tuple(r[1:] for r in rows if irrefutable(r[0]))
-                return self.useful(kept, row[1:], rest)
-        elif not splits:
-            splits = (Split((), lambda p: () if same_literal(p, head) else None),)
-        return any(
-            self.useful(
-                tuple(
-                    opened + r[1:]
-                    for r in rows
-                    if (opened := split.open(r[0])) is not None
-                ),
-                mine + row[1:],
-                split.types + rest,
-            )
-            for split in splits
-            if (mine := split.open(head)) is not None
-        )
-
-    def splits(self, type_: t.Type) -> tuple[Split, ...]:
-        """The ways a value of the type can be made, when they can be listed."""
-
-        def anything(width: int) -> tuple[ast.Pattern, ...]:
-            return (WILDCARD,) * width
-
-        match type_:
-            case t.BoxType(element=element):
-                # A pattern meets what a box holds, not the box.
-                return self.splits(element)
-            case t.EnumType():
-
-                def case(name: str, fields: tuple[t.Field, ...]) -> Split.Open:
-                    return lambda p: (
-                        tuple(field_pattern(p, f.name) for f in fields)
-                        if isinstance(p, ast.CasePattern) and p.case == name
-                        else anything(len(fields))
-                        if irrefutable(p)
-                        else None
-                    )
-
-                return tuple(
-                    Split(tuple(f.type for f in payload), case(name, payload))
-                    for name, payload in self.cases(type_)
-                )
-            case t.PrimitiveType(name="Bool"):
-
-                def value(wanted: bool) -> Split.Open:
-                    return lambda p: (
-                        ()
-                        if irrefutable(p)
-                        or (
-                            isinstance(p, ast.LiteralPattern)
-                            and isinstance(p.value, ast.BoolExpr)
-                            and p.value.value == wanted
-                        )
-                        else None
-                    )
-
-                return (Split((), value(True)), Split((), value(False)))
-            case t.StructType() | t.RecordType():
-                fields = self.fields(type_)
-                return (
-                    Split(
-                        tuple(f.type for f in fields),
-                        lambda p: (
-                            tuple(field_pattern(p, f.name) for f in fields)
-                            if isinstance(p, ast.StructPattern)
-                            else anything(len(fields))
-                            if irrefutable(p)
-                            else None
-                        ),
-                    ),
-                )
-            case _:
-                return ()
-
-    def fields(self, type_: t.Type) -> tuple[t.Field, ...]:
-        match type_:
-            case t.StructType():
-                if type_ not in self.struct_fields:
-                    self.struct_fields[type_] = self.resolve_fields(
-                        type_, type_.declaration.node.field_list
-                    )
-                return self.struct_fields[type_]
-            case t.RecordType(fields=fields):
-                return fields
-            case _:
-                return ()
-
-    def resolve_fields(
-        self, type_: t.StructType | t.EnumType, fields: tuple[ast.Field, ...]
-    ) -> tuple[t.Field, ...]:
-        declaration = type_.declaration
-        formals = (f.name for f in declaration.node.formals)
-        arguments = dict(zip(formals, type_.arguments, strict=True))
-        scope = Scope({**declaration.module.visible, **arguments})
-        return tuple(
-            t.Field(f.declaration.name, self.resolve(f.declaration.type, scope))
-            for f in fields
-        )
 
 
 #
@@ -2514,19 +1257,6 @@ class Uses:
     copied: set[int] = field(default_factory=set[int])
 
 
-@dataclass(frozen=True)
-class Layout:
-    """A value's size and alignment in memory, in bytes."""
-
-    size: int
-    align: int
-
-    @property
-    def stride(self) -> int:
-        """How far apart two of these are in an array."""
-        return round_up(self.size, self.align)
-
-
 @dataclass
 class Slots:
     """The stack memory one call keeps: its memory parameters first, where the
@@ -2568,35 +1298,6 @@ class Slots:
         return round_up(self.size, FRAME_ALIGN)
 
 
-def round_up(value: int, to: int) -> int:
-    return (value + to - 1) // to * to
-
-
-@dataclass(frozen=True)
-class Scope:
-    """What names mean in a body: types by Upper names, values by lower ones.
-
-    A bound type parameter maps to its concrete type, and a value maps to the
-    expression that reads it.
-    """
-
-    types: Mapping[str, t.Type | Declaration]
-    values: Mapping[str, Typed] = field(default_factory=dict[str, Typed])
-
-    def lookup_type(self, name: str, loc: Loc) -> t.Type | Declaration:
-        if name not in self.types:
-            raise TypeCheckError(loc, "missing-symbol", f"unknown type {name!r}")
-        return self.types[name]
-
-    def lookup_value(self, name: str, loc: Loc) -> Typed:
-        if name not in self.values:
-            raise TypeCheckError(loc, "missing-symbol", f"unknown name {name!r}")
-        return self.values[name]
-
-    def define_value(self, name: str, value: Typed) -> Scope:
-        return replace(self, values={**self.values, name: value})
-
-
 #
 # Expressions
 #
@@ -2612,9 +1313,14 @@ class Body:
 
     program: Program
     scope: Scope
+    values: Mapping[str, Typed]
     function: str
     module: t.Module
     slots: Slots
+
+    @property
+    def typer(self) -> Typer:
+        return Typer(self.program.context, self.module)
 
     def check(self, node: ast.Expr, expected: t.Type) -> lir.Expr:
         return self.checked(node, expected).ir
@@ -2644,34 +1350,36 @@ class Body:
         """Lower an expression by what it is."""
         match node:
             case ast.BoolExpr(value=value):
-                return Typed(lir.Const(I32, int(value)), BOOL)
+                return Typed(lir.Const(I32, int(value)), t.BOOL)
             case ast.IntExpr() | ast.FloatExpr() | ast.UnaryExpr() if (
                 value := literal_value(node)
             ) is not None:
                 return self.literal(value, expected, node.loc)
             case ast.StringExpr(value=value):
-                return Typed(self.program.text(value.encode("utf-8")), TEXT)
+                return Typed(self.program.text(value.encode("utf-8")), t.TEXT)
             case ast.LidExpr(name=name):
                 constants = self.module.constants
-                parameter = self.scope.types.get(name)
-                if name in self.scope.values:
-                    return self.used(node, self.scope.values[name])
+                parameter = self.scope.get(name)
+                if name in self.values:
+                    return self.used(node, self.values[name])
                 if isinstance(parameter, t.ParamType):
                     # A const parameter is the number it stands for.
                     count = lir.Const(self.program.pointer, t.number(parameter))
-                    return Typed(count, USIZE)
+                    return Typed(count, t.USIZE)
                 if name in constants:
                     return self.program.constant(constants[name])
-                return self.scope.lookup_value(name, node.loc)
+                raise TypeCheckError(
+                    node.loc, "missing-symbol", f"unknown name {name!r}"
+                )
             case ast.ParenExpr(value=None):
-                return Typed(lir.Nothing(), UNIT)
+                return Typed(lir.Nothing(), t.UNIT)
             case ast.ParenExpr(value=value) if value is not None:
                 return self.lower(value, expected)
             case ast.LetExpr():
                 return self.let(node, expected)
             case ast.SequenceExpr(left=left, right=right):
-                first = self.lower(left, UNIT)
-                if first.type != UNIT:
+                first = self.lower(left, t.UNIT)
+                if first.type != t.UNIT:
                     raise TypeCheckError(
                         left.loc,
                         "unused-value",
@@ -2725,7 +1433,7 @@ class Body:
                 receiver = self.lower(node.receiver)
                 while (
                     isinstance(receiver.type, t.BoxType)
-                    and self.program.lookup(
+                    and self.program.context.lookup(
                         receiver.type, node.method, node.loc, self.module
                     )
                     is None
@@ -2734,7 +1442,7 @@ class Body:
                 return self.call(receiver.type, receiver, node, expected)
             case ast.StaticMethodCallExpr():
                 if isinstance(node.receiver, ast.IdType):
-                    named = self.scope.types.get(node.receiver.name)
+                    named = self.scope.get(node.receiver.name)
                     if isinstance(named, t.TraitDecl):
                         return self.call_through(named, node, expected)
                 owner = resolve(node.receiver, self.scope)
@@ -2749,7 +1457,7 @@ class Body:
         float literal is a Float32 if that is expected, or else a Float64.
         """
         if isinstance(value, float):
-            type_ = FLOAT32 if expected == FLOAT32 else FLOAT64
+            type_ = t.FLOAT32 if expected == t.FLOAT32 else t.FLOAT64
             if not builtins.float_fits(value, type_.name):
                 raise TypeCheckError(
                     loc,
@@ -2761,7 +1469,7 @@ class Body:
                 expected
                 if isinstance(expected, t.PrimitiveType)
                 and expected.name in builtins.INTEGERS
-                else INT32
+                else t.INT32
             )
             if not builtins.literal_fits(
                 value, type_.name, self.program.pointer.valtype
@@ -2784,10 +1492,10 @@ class Body:
 
     def type_of(self, node: ast.Type) -> t.Type:
         """Resolve a written type, checking each struct's bounds on its arguments."""
-        return self.program.resolve(node, self.scope)
+        return self.program.context.resolve(node, self.scope)
 
     def bind(self, name: str, value: Typed) -> Body:
-        return replace(self, scope=self.scope.define_value(name, value))
+        return replace(self, values={**self.values, name: value})
 
     #
     # Ownership
@@ -2816,7 +1524,7 @@ class Body:
         if dying is None:
             return value
         if dying != node.name:
-            owner = self.scope.values[dying]
+            owner = self.values[dying]
             self.program.own(self.slots, owner.type, owner.ir)
             return value
         return replace(value, owned=self.program.own(self.slots, value.type, value.ir))
@@ -2850,7 +1558,7 @@ class Body:
             return value.ir
         if not program.in_memory(value.type) or is_variable(value.ir):
             return self.take(value)
-        layout = program.layout(value.type)
+        layout = program.context.layout(value.type)
         slot = self.slots.take(layout)
         copied = lir.Copy(slot, value.ir, layout.size)
         kept = (
@@ -2885,7 +1593,7 @@ class Body:
         """A value, then some effects: the value is worked out first."""
         if not effects:
             return ir
-        if self.program.zero_size(type_):
+        if self.program.context.zero_size(type_):
             return run_then((ir, *effects), lir.Nothing())
         held = self.slots.local(self.program.ir_type(type_))
         return lir.Let(held.name, ir, run_then(effects, held))
@@ -2909,7 +1617,7 @@ class Body:
 
     def dead(self, names: tuple[str, ...]) -> tuple[lir.Expr, ...]:
         """The release of variables that are used no more."""
-        values = (self.scope.values[name] for name in names)
+        values = (self.values[name] for name in names)
         releases = (self.program.release(Owned(v.ir, v.type)) for v in values)
         return tuple(r for r in releases if not isinstance(r, lir.Nothing))
 
@@ -2993,7 +1701,7 @@ class Body:
         else:
             (local, subject), bound = self.subject("let", pattern.loc, value), value.ir
             _, bindings = self.test(pattern, subject)
-            if not self.program.exhaustive(((pattern,),), (value.type,)):
+            if not self.typer.exhaustive(((pattern,),), (value.type,)):
                 raise TypeCheckError(
                     pattern.loc,
                     "refutable-pattern",
@@ -3006,7 +1714,7 @@ class Body:
         return Typed(lir.Let(local.name, bound, ir), body.type, body.owned)
 
     def if_expr(self, node: ast.IfExpr, expected: t.Type | None) -> Typed:
-        condition = self.check(node.condition, BOOL)
+        condition = self.check(node.condition, t.BOOL)
         then = self.branch(node.consequence, expected)
         otherwise = self.branch(node.alternative, expected)
         if then[0].type != otherwise[0].type:
@@ -3031,7 +1739,11 @@ class Body:
         program = self.program
         erased = t.erase(value.type)
         header = program.before(value.type)
-        size = 0 if program.zero_size(erased) else program.layout(erased).size
+        size = (
+            0
+            if program.context.zero_size(erased)
+            else program.context.layout(erased).size
+        )
         box = self.slots.local(program.pointer)
         length = (
             (program.write(box, 1, erased.count),)
@@ -3082,14 +1794,14 @@ class Body:
     def binary(self, node: ast.BinaryExpr) -> Typed:
         """Both operands share one type; the table says what it supports."""
         if node.operator in ("and", "or"):
-            left, right = self.check(node.left, BOOL), self.check(node.right, BOOL)
+            left, right = self.check(node.left, t.BOOL), self.check(node.right, t.BOOL)
             # What only the right side uses is released when it does not run.
             skipped = self.dead(self.program.uses.skipped.get(id(node), ()))
             answer = lir.Const(I32, int(node.operator == "or"))
             short = run_then(skipped, answer)
             if node.operator == "and":
-                return Typed(lir.If(left, right, short), BOOL)
-            return Typed(lir.If(left, short, right), BOOL)
+                return Typed(lir.If(left, right, short), t.BOOL)
+            return Typed(lir.If(left, short, right), t.BOOL)
         if is_literal(node.left) and not is_literal(node.right):
             # `0 == n`: a literal has no effects, so its type can come second.
             right_ = self.lower(node.right)
@@ -3103,9 +1815,9 @@ class Body:
             ):
                 match node.operator:
                     case "==":
-                        return self.operator_method(node, left, "eq", BOOL)
+                        return self.operator_method(node, left, "eq", t.BOOL)
                     case "!=":
-                        return self.operator_method(node, left, "ne", BOOL)
+                        return self.operator_method(node, left, "ne", t.BOOL)
                     case _:
                         raise undefined(node.operator, left.type, node.loc)
             right = self.check(node.right, left.type)
@@ -3132,7 +1844,7 @@ class Body:
     ) -> Typed:
         """`a op b` without an instruction is a method call: `a == b` is
         `a.eq(b)` and `a != b` is `a.ne(b)`, from PartialEq."""
-        if self.program.lookup(left.type, name, node.loc, self.module) is None:
+        if self.program.context.lookup(left.type, name, node.loc, self.module) is None:
             raise undefined(node.operator, left.type, node.loc)
         call = ast.MethodCallExpr(
             loc=node.loc, receiver=node.left, method=name, arguments=(node.right,)
@@ -3143,14 +1855,14 @@ class Body:
         value = self.lower(node.value)
         target = t.PrimitiveType(node.type.name)
         if (
-            target == TEXT
+            target == t.TEXT
             and value.type == builtins.BYTES
             and modules.in_library(self.module.name)
         ):
             # A text and the span of its bytes are laid out alike. Nothing
             # checks that the bytes are UTF-8, so only the library may write
             # this; a program calls `Text.try_from_utf8`, which checks.
-            return Typed(value.ir, TEXT)
+            return Typed(value.ir, t.TEXT)
         template = (
             builtins.conversion(
                 value.type.name, target.name, self.program.pointer.valtype
@@ -3181,13 +1893,13 @@ class Body:
         literals = tuple(piece.encode("utf-8") for piece in node.pieces)
         values = tuple(self.display(argument) for argument in node.arguments)
         site = binding_site("fmt", node.loc)
-        return Typed(self.program.join(self.slots, literals, values, site), TEXT)
+        return Typed(self.program.join(self.slots, literals, values, site), t.TEXT)
 
     def display(self, node: ast.Expr) -> lir.Expr:
         """A value as text: what its type's `Display.display` answers."""
         value = self.lower(node)
-        trait = self.program.prelude_trait("Display")
-        method = self.program.lookup(
+        trait = self.program.context.prelude_trait("Display")
+        method = self.program.context.lookup(
             value.type, "display", node.loc, self.module, trait
         )
         if not isinstance(method, Method):
@@ -3201,7 +1913,7 @@ class Body:
         self.program.request(specialization)
         site = binding_site("display", node.loc)
         given = (Typed(self.hold(value), value.type),)
-        return self.invoke(specialization.name, False, given, TEXT, site).ir
+        return self.invoke(specialization.name, False, given, t.TEXT, site).ir
 
     def invoke(
         self,
@@ -3231,14 +1943,14 @@ class Body:
         left = () if mark is None or extern else self.released(mark)
         into, owned = None, None
         if program.in_memory(result):
-            into = self.slots.take(program.layout(result))
+            into = self.slots.take(program.context.layout(result))
             owned = program.own(self.slots, result, into)
         type_ = program.ir_type(result)
         homes: list[lir.Home] = []
         room = 0
         for index, argument in enumerate(arguments):
             if program.in_memory(argument.type) and not extern:
-                layout = program.layout(argument.type)
+                layout = program.context.layout(argument.type)
                 offset = round_up(room, layout.align)
                 room = offset + layout.size
                 kept = self.in_place(argument, offset)
@@ -3303,10 +2015,10 @@ class Body:
                 node.loc, "missing-annotation", "annotate the type of an empty array"
             )
         type_ = t.ArrayType(element, t.LengthType(count))
-        if self.program.zero_size(type_):
+        if self.program.context.zero_size(type_):
             return Typed(run_then(elements, lir.Nothing()), type_)
-        stride = self.program.layout(element).stride
-        slot = self.slots.take(self.program.layout(type_))
+        stride = self.program.context.layout(element).stride
+        slot = self.slots.take(self.program.context.layout(type_))
         stores = tuple(
             self.program.store(element, slot, i * stride, e)
             for i, e in enumerate(elements)
@@ -3342,7 +2054,7 @@ class Body:
 
     def construct(self, node: ast.ConstructionExpr, expected: t.Type | None) -> Typed:
         """Build a struct; type arguments are written, expected, or read off fields."""
-        declaration = self.scope.lookup_type(node.type.name, node.type.loc)
+        declaration = lookup_type(self.scope, node.type.name, node.type.loc)
         if not isinstance(declaration, t.StructDecl):
             raise TypeCheckError(
                 node.loc, "not-a-struct", "only a struct can be constructed"
@@ -3370,8 +2082,8 @@ class Body:
                 node.loc,
             )
             type_ = t.StructType(declaration, arguments)
-            self.program.check_type_bounds(type_, node.loc)
-        types = {f.name: f.type for f in self.program.fields(type_)}
+            self.program.context.check_type_bounds(type_, node.loc)
+        types = {f.name: f.type for f in self.program.context.fields(type_)}
         for f in node.fields:
             if synthesized:
                 self.coerce(synthesized[f.name], types[f.name], f.loc)
@@ -3383,7 +2095,7 @@ class Body:
 
     def case(self, node: ast.CaseExpr, expected: t.Type | None) -> Typed:
         """Build an enum's case; type arguments are written, expected, or read off."""
-        declaration = self.scope.lookup_type(node.type.name, node.type.loc)
+        declaration = lookup_type(self.scope, node.type.name, node.type.loc)
         unique(tuple((f.name, f.loc) for f in node.fields), "field")
         if isinstance(declaration, t.EnumDecl) and not node.type.arguments:
             formals = tuple(f.name for f in declaration.node.formals)
@@ -3440,7 +2152,7 @@ class Body:
             raise TypeCheckError(
                 node.loc, "not-an-enum", f"{t.describe(type_)} is not an enum"
             )
-        self.program.check_type_bounds(type_, node.loc)
+        self.program.context.check_type_bounds(type_, node.loc)
         tag, fields = self.find_case(type_, node.case, node.loc)
         self.check_fields(node, tuple(f.name for f in fields))
         types = {f.name: f.type for f in fields}
@@ -3452,10 +2164,10 @@ class Body:
                 self.coerce(v, types[f.name], f.loc)
         values = tuple(map(self.take, given))
         # The tag, then each field where the case keeps it, in source order.
-        offsets, _ = self.program.arrange(tuple(f.type for f in fields))
-        payload = self.program.payload(type_)
+        offsets, _ = self.program.context.arrange(tuple(f.type for f in fields))
+        payload = self.program.context.payload(type_)
         places = {f.name: payload + offsets[i] for i, f in enumerate(fields)}
-        slot = self.slots.take(self.program.layout(type_))
+        slot = self.slots.take(self.program.context.layout(type_))
         stores = (
             lir.Store(slot, 0, lir.Const(I32, tag), 32),
             *(
@@ -3470,7 +2182,7 @@ class Body:
         self,
         formals: tuple[str, ...],
         patterns: tuple[ast.Type, ...],
-        written: Mapping[str, t.Type | Declaration],
+        written: Mapping[str, t.Type | t.Declaration],
         arguments: tuple[ast.Expr, ...],
         seed: tuple[tuple[ast.Type, t.Type], ...],
         loc: Loc,
@@ -3489,7 +2201,7 @@ class Body:
         values: list[Typed] = []
         for pattern, argument in zip(patterns, arguments, strict=True):
             known = mentioned_names(pattern) & names <= bound.keys()
-            hint = resolve(pattern, Scope({**written, **bound})) if known else None
+            hint = resolve(pattern, {**written, **bound}) if known else None
             value = self.lower(argument, hint)
             bound = bind_formals(pattern, value.type, names, bound)
             values.append(value)
@@ -3523,36 +2235,35 @@ class Body:
         name = f"{self.function}.closure@{binding_site('', node.loc)[1:]}"
         program = self.program
         mentioned = free_names(node.body) - {p.name for p in node.params}
-        captured = tuple(n for n in sorted(mentioned) if n in self.scope.values)
+        captured = tuple(n for n in sorted(mentioned) if n in self.values)
         # A variable used last here is the closure's to own from now on; a
         # field of `self` read by its name is read out of `self`, which then
         # is used last here and is released once its field is captured.
         moved = self.program.uses.moved.get(id(node), frozenset())
         captures = tuple(
             replace(v, owned=program_own(self, v)) if n in moved else v
-            for n, v in ((n, self.scope.values[n]) for n in captured)
+            for n, v in ((n, self.values[n]) for n in captured)
         )
         for name in sorted(moved - frozenset(captured)):
-            program_own(self, self.scope.values[name])
+            program_own(self, self.values[name])
         types = tuple(c.type for c in captures)
         # The environment is a block: a count, a word for its glue, then a
         # copy of each captured value.
-        offsets, kept = program.arrange(types)
-        header = 2 * program.word
+        offsets, kept = program.context.arrange(types)
+        header = 2 * program.context.word
         env = lir.Local(ENV, program.pointer)
-        scope = Scope(self.scope.types)
+        values: dict[str, Typed] = {}
         for i, n in enumerate(captured):
             read = program.load(types[i], env, header + offsets[i])
-            scope = scope.define_value(n, Typed(read, types[i]))
+            values[n] = Typed(read, types[i])
         slots = Slots(program.pointer)
-        taken, values = program.take_parameters(
+        taken, given = program.take_parameters(
             tuple((p.name, ty) for p, ty in zip(node.params, params, strict=True)),
             slots,
             False,
         )
-        for parameter, value in values:
-            scope = scope.define_value(parameter, value)
-        inner = Body(program, scope, name, self.module, slots)
+        values.update(given)
+        inner = Body(program, self.scope, values, name, self.module, slots)
         lowered = inner.returned(node.body, hint.result if hint else None)
         result, body = lowered.type, lowered.ir
         returned = program.ir_type(result)
@@ -3567,7 +2278,7 @@ class Body:
         )
         # The closure itself: its code's index in the table, then the block.
         type_ = t.FnType(params, result)
-        slot = self.slots.take(program.layout(type_))
+        slot = self.slots.take(program.context.layout(type_))
         code = lir.Store(slot, 0, program.index_in_table(name), 32)
         if not captures:
             made = (code, program.write(slot, 1, 0))
@@ -3591,7 +2302,7 @@ class Body:
         size = lir.Const(program.pointer, header + kept.size)
         fill = (
             program.write(box, 0, 1),
-            lir.Store(box, program.word, program.index_in_table(glue), 32),
+            lir.Store(box, program.context.word, program.index_in_table(glue), 32),
             *(
                 program.store(types[i], box, header + offsets[i], self.take(c))
                 for i, c in enumerate(captures)
@@ -3648,7 +2359,7 @@ class Body:
         self, type_: t.EnumType, name: str, loc: Loc
     ) -> tuple[int, tuple[t.Field, ...]]:
         """A case's tag, its position in the enum, and its fields."""
-        for tag, (case, payload) in enumerate(self.program.cases(type_)):
+        for tag, (case, payload) in enumerate(self.program.context.cases(type_)):
             if case == name:
                 return tag, payload
         raise TypeCheckError(
@@ -3672,14 +2383,14 @@ class Body:
         arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
         rows = tuple((arm.pattern,) for arm in node.arms)
         for index, arm in enumerate(node.arms):
-            if not self.program.useful(rows[:index], rows[index], (value.type,)):
+            if not self.typer.useful(rows[:index], rows[index], (value.type,)):
                 raise TypeCheckError(
                     arm.pattern.loc,
                     "unreachable-arm",
                     "this arm never matches: the arms before it take every"
                     " value it would",
                 )
-        if not self.program.exhaustive(rows, (value.type,)):
+        if not self.typer.exhaustive(rows, (value.type,)):
             raise TypeCheckError(
                 node.loc,
                 "non-exhaustive-match",
@@ -3733,24 +2444,26 @@ class Body:
             case ast.BindPattern():
                 return None, ((pattern, subject),)
             case ast.LiteralPattern(value=ast.ParenExpr()):
-                self.coerce(Typed(lir.Nothing(), UNIT), subject.type, pattern.loc)
+                self.coerce(Typed(lir.Nothing(), t.UNIT), subject.type, pattern.loc)
                 return None, ()
             case ast.LiteralPattern(value=value):
                 literal = self.lower(value, subject.type)
                 self.coerce(literal, subject.type, pattern.loc)
-                if subject.type == TEXT:
+                if subject.type == t.TEXT:
                     # No instruction compares texts: the prelude's `eq` does.
-                    eq = self.program.lookup(TEXT, "eq", pattern.loc, self.module)
+                    eq = self.program.context.lookup(
+                        t.TEXT, "eq", pattern.loc, self.module
+                    )
                     assert isinstance(eq, Method)
                     specialization = Specialization.at(eq, ())
                     self.program.request(specialization)
                     site = binding_site("eq", pattern.loc)
                     operands = tuple(
-                        Typed(self.hold(replace(v, owned=None)), TEXT)
+                        Typed(self.hold(replace(v, owned=None)), t.TEXT)
                         for v in (subject, literal)
                     )
                     equal = self.invoke(
-                        specialization.name, False, operands, BOOL, site
+                        specialization.name, False, operands, t.BOOL, site
                     )
                     return equal.ir, ()
                 # A literal is a number, a Bool or a text: each but text has `==`.
@@ -3771,7 +2484,7 @@ class Body:
         self, pattern: ast.CasePattern, subject: Typed
     ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
         type_ = subject.type
-        named = self.scope.lookup_type(pattern.type, pattern.loc)
+        named = lookup_type(self.scope, pattern.type, pattern.loc)
         if not isinstance(type_, t.EnumType) or type_.declaration is not named:
             raise TypeCheckError(
                 pattern.loc,
@@ -3787,8 +2500,8 @@ class Body:
         )
         names = {f.name: i for i, f in enumerate(fields)}
         types = tuple(f.type for f in fields)
-        offsets, _ = self.program.arrange(types)
-        payload = self.program.payload(type_)
+        offsets, _ = self.program.context.arrange(types)
+        payload = self.program.context.payload(type_)
         parts: list[
             tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
         ] = []
@@ -3820,13 +2533,15 @@ class Body:
                 )
         elif not isinstance(
             type_, t.StructType
-        ) or type_.declaration is not self.scope.lookup_type(pattern.type, pattern.loc):
+        ) or type_.declaration is not lookup_type(
+            self.scope, pattern.type, pattern.loc
+        ):
             raise TypeCheckError(
                 pattern.loc,
                 "pattern-mismatch",
                 f"a {t.describe(type_)} is never a {pattern.type}",
             )
-        fields = self.program.fields(type_)
+        fields = self.program.context.fields(type_)
         names = {f.name: i for i, f in enumerate(fields)}
         parts: list[
             tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
@@ -3882,10 +2597,10 @@ class Body:
 
         A struct of size zero is not built: its fields are evaluated, in order.
         """
-        if self.program.zero_size(type_):
+        if self.program.context.zero_size(type_):
             return Typed(run_then(values, lir.Nothing()), type_)
-        declared = self.program.fields(type_)
-        offsets, layout = self.program.arrange(tuple(f.type for f in declared))
+        declared = self.program.context.fields(type_)
+        offsets, layout = self.program.context.arrange(tuple(f.type for f in declared))
         places = {f.name: (f.type, offsets[i]) for i, f in enumerate(declared)}
         slot = self.slots.take(layout)
         stores = tuple(
@@ -3897,7 +2612,7 @@ class Body:
 
     def dot(self, node: ast.DotExpr) -> Typed:
         receiver = self.through(self.lower(node.receiver))
-        fields = self.program.fields(receiver.type)
+        fields = self.program.context.fields(receiver.type)
         index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
         if index is None:
             raise TypeCheckError(
@@ -3914,7 +2629,7 @@ class Body:
         """An array's element, or a span's, with the index checked against
         the length or the count."""
         receiver = self.through(self.lower(node.receiver))
-        index = self.check(node.index, USIZE)
+        index = self.check(node.index, t.USIZE)
         if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
                 node.loc, "not-an-array", f"{t.describe(receiver.type)} is not an array"
@@ -3925,7 +2640,7 @@ class Body:
         p = program.pointer.valtype
         site = binding_site("span", node.loc)
         at = lir.Local(site + ".index", program.pointer)
-        if program.zero_size(receiver.type):
+        if program.context.zero_size(receiver.type):
             # An array of no values, or of values of size zero, is not stored:
             # there is nothing to read, but the index is still checked.
             assert isinstance(receiver.type, t.ArrayType)
@@ -3942,7 +2657,11 @@ class Body:
                 lir.Seq(receiver.ir, lir.Let(at.name, index, checked)), element
             )
         held = lir.Local(site, program.pointer)
-        stride = 0 if program.zero_size(element) else program.layout(element).stride
+        stride = (
+            0
+            if program.context.zero_size(element)
+            else program.context.layout(element).stride
+        )
         if isinstance(receiver.type, t.ArrayType):
             outside = lir.Builtin(
                 f"({p}.ge_u {{0}} ({p}.const {receiver.type.count}))", (at,), I32
@@ -3958,7 +2677,7 @@ class Body:
                 f"({p}.ge_u {{0}} {{1}})", (at, program.read(held, 2)), I32
             )
             where = lir.Builtin(
-                f"({p}.add ({p}.add {{0}} ({p}.const {2 * program.word}))"
+                f"({p}.add ({p}.add {{0}} ({p}.const {2 * program.context.word}))"
                 f" ({p}.mul ({p}.add {{1}} {{2}}) ({p}.const {stride})))",
                 (program.read(held, 0), program.read(held, 1), at),
                 program.pointer,
@@ -4006,7 +2725,9 @@ class Body:
         expected: t.Type | None,
         trait: t.TraitDecl | None = None,
     ) -> Typed:
-        method = self.program.lookup(owner, node.method, node.loc, self.module, trait)
+        method = self.program.context.lookup(
+            owner, node.method, node.loc, self.module, trait
+        )
         if method is None:
             raise TypeCheckError(
                 node.loc,
@@ -4014,7 +2735,7 @@ class Body:
                 f"{t.describe(owner)} has no method {node.method!r}",
             )
         type_arguments = node.type_arguments
-        if isinstance(method, Family):
+        if isinstance(method, Cast):
             if len(type_arguments) != 1:
                 raise TypeCheckError(
                     node.loc,
@@ -4022,9 +2743,9 @@ class Body:
                     f"{node.method} takes one type argument, as in"
                     f" value.{node.method}::<T>()",
                 )
-            to = self.program.resolve(type_arguments[0], self.scope)
-            method, type_arguments = method.at(to, node.loc), ()
-        if isinstance(method, View):
+            to = self.program.context.resolve(type_arguments[0], self.scope)
+            method, type_arguments = self.typer.cast(method, to, node.loc), ()
+        if isinstance(method, Builtin):
             if (
                 (receiver is None) != method.static
                 or type_arguments
@@ -4043,7 +2764,7 @@ class Body:
             site = binding_site(node.method, node.loc)
             mark = len(self.slots.pending)
             on = receiver.ir if receiver is not None else lir.Nothing()
-            made = method.apply(self.slots, on, arguments, site)
+            made = self.program.apply(method, self.slots, on, arguments, site)
             # What the method made, if anything, is this call's to own.
             new = self.slots.pending[mark:]
             return Typed(made, method.result, new[-1] if new else None)
@@ -4077,7 +2798,7 @@ class Body:
         Both are checked against the method as the caller sees it, in the
         caller's own types; the specialization requested erases them.
         """
-        view = self.program.view(method)
+        view = self.program.context.view(method)
         formals = tuple(f.name for f in view.formals)
         if len(node.arguments) != len(view.params):
             raise TypeCheckError(
@@ -4094,17 +2815,22 @@ class Body:
                     f"{node.method} expects {len(formals)} type arguments",
                 )
             type_arguments = tuple(map(self.type_of, node.type_arguments))
-            self.program.check_bounds(
-                view.formals, type_arguments, node.loc, self.program.home(method, view)
+            self.program.context.check_bounds(
+                view.formals,
+                type_arguments,
+                node.loc,
+                self.program.context.home(method, view),
             )
-            types, result = self.program.caller_signature(method, type_arguments)
+            types, result = self.program.context.caller_signature(
+                method, type_arguments
+            )
             values = tuple(
                 self.checked(a, ty) for a, ty in zip(node.arguments, types, strict=True)
             )
             return Specialization.at(method, type_arguments), values, result
         hint = ((view.return_type, expected),) if view.return_type and expected else ()
         written = {
-            **self.program.home(method, view).visible,
+            **self.program.context.home(method, view).visible,
             **dict(method.bindings),
             "Self": method.receiver,
         }
@@ -4116,10 +2842,13 @@ class Body:
             hint,
             node.loc,
         )
-        self.program.check_bounds(
-            view.formals, type_arguments, node.loc, self.program.home(method, view)
+        self.program.context.check_bounds(
+            view.formals,
+            type_arguments,
+            node.loc,
+            self.program.context.home(method, view),
         )
-        types, result = self.program.caller_signature(method, type_arguments)
+        types, result = self.program.context.caller_signature(method, type_arguments)
         for a, v, ty in zip(node.arguments, synthesized, types, strict=True):
             self.coerce(v, ty, a.loc)
         return Specialization.at(method, type_arguments), synthesized, result
@@ -4313,272 +3042,14 @@ def instruction(
     return None
 
 
-def is_literal(node: ast.Expr) -> bool:
-    return literal_value(node) is not None
-
-
-def is_constant(node: ast.Expr) -> bool:
-    """Whether an expression is a literal a const can have: a number, or an
-    array or a record of such literals."""
-    match node:
-        case ast.ArrayExpr(elements=elements):
-            return all(map(is_constant, elements))
-        case ast.RecordExpr(fields=fields):
-            return all(is_constant(f.value) for f in fields)
-        case _:
-            return is_literal(node)
-
-
-def literal_value(node: ast.Expr) -> int | float | None:
-    """The value of a number literal. A sign written on a literal is part of
-    it, so `-128` is an Int8 and `-1` takes the type its place expects."""
-    match node:
-        case ast.IntExpr(value=value) | ast.FloatExpr(value=value):
-            return value
-        case ast.UnaryExpr(
-            operator="+" | "-" as sign,
-            operand=ast.IntExpr(value=value) | ast.FloatExpr(value=value),
-        ):
-            return -value if sign == "-" else value
-        case _:
-            return None
-
-
 #
 # Patterns
 #
 
 
-@dataclass(frozen=True)
-class Split:
-    """One way to make a value: the types of its parts, and `open`, which
-    answers a pattern's own patterns for those parts, or None when the pattern
-    does not match a value made this way."""
-
-    type Open = Callable[[ast.Pattern], tuple[ast.Pattern, ...] | None]
-
-    types: tuple[t.Type, ...]
-    open: Open
-
-
-def same_literal(pattern: ast.Pattern, literal: ast.Pattern) -> bool:
-    """Whether a pattern matches what a literal pattern does."""
-    return irrefutable(pattern) or (
-        isinstance(pattern, ast.LiteralPattern)
-        and isinstance(literal, ast.LiteralPattern)
-        and literal_key(pattern.value) == literal_key(literal.value)
-    )
-
-
-def literal_key(node: ast.Expr) -> tuple[type, object]:
-    match node:
-        case (
-            ast.IntExpr(value=value)
-            | ast.FloatExpr(value=value)
-            | ast.StringExpr(value=value)
-            | ast.BoolExpr(value=value)
-        ):
-            return type(node), value
-        case _:
-            return type(node), None
-
-
-def irrefutable(pattern: ast.Pattern) -> bool:
-    return isinstance(pattern, ast.WildcardPattern | ast.BindPattern) or (
-        isinstance(pattern, ast.LiteralPattern)
-        and isinstance(pattern.value, ast.ParenExpr)
-    )
-
-
-def field_pattern(
-    pattern: ast.StructPattern | ast.CasePattern, name: str
-) -> ast.Pattern:
-    for f in pattern.fields:
-        if f.name == name:
-            return f.pattern or ast.BindPattern(loc=f.loc, name=name)
-    return ast.WildcardPattern(loc=pattern.loc)
-
-
 #
 # Types from syntax
 #
-
-
-def resolve(node: ast.Type, scope: Scope) -> t.Type:
-    match node:
-        case ast.Const():
-            return resolve_length(node, scope)
-        case ast.PrimitiveType(name=name):
-            return t.PrimitiveType(name)
-        case ast.BoxType(element=element):
-            return t.BoxType(resolve(element, scope))
-        case ast.ArrayType(element=element, length=None):
-            return t.SpanType(resolve(element, scope))
-        case ast.ArrayType(element=element, length=ast.Const() as written):
-            return t.ArrayType(resolve(element, scope), resolve_length(written, scope))
-        case ast.RecordType(fields=fields):
-            unique(tuple((p.name, p.loc) for p in fields), "field")
-            resolved = (t.Field(p.name, resolve(p.type, scope)) for p in fields)
-            return t.RecordType(tuple(sorted(resolved, key=lambda f: f.name)))
-        case ast.FnType(params=params, result=result):
-            return t.FnType(
-                tuple(resolve(p, scope) for p in params), resolve(result, scope)
-            )
-        case ast.IdType(name=name, arguments=arguments):
-            found = scope.lookup_type(name, node.loc)
-            resolved = tuple(resolve(a, scope) for a in arguments)
-            match found:
-                case t.StructDecl(node=declaration) if len(resolved) == len(
-                    declaration.formals
-                ):
-                    check_kinds(declaration.formals, resolved, node.loc)
-                    return t.StructType(found, resolved)
-                case t.StructDecl(node=declaration):
-                    raise TypeCheckError(
-                        node.loc,
-                        "type-argument-count",
-                        f"{name} expects {len(declaration.formals)} type arguments",
-                    )
-                case t.EnumDecl(node=declaration) if len(resolved) == len(
-                    declaration.formals
-                ):
-                    check_kinds(declaration.formals, resolved, node.loc)
-                    return t.EnumType(found, resolved)
-                case t.EnumDecl(node=declaration):
-                    raise TypeCheckError(
-                        node.loc,
-                        "type-argument-count",
-                        f"{name} expects {len(declaration.formals)} type arguments",
-                    )
-                case t.TraitDecl():
-                    raise TypeCheckError(
-                        node.loc, "trait-as-type", f"{name} is a trait, not a type"
-                    )
-                case _ if resolved:
-                    raise TypeCheckError(
-                        node.loc,
-                        "type-argument-count",
-                        f"{name} takes no type arguments",
-                    )
-                case _:
-                    return found
-        case _:
-            raise NotImplementedError()
-
-
-def resolve_length(node: ast.Const, scope: Scope) -> t.LengthType | t.ParamType:
-    """A length where a type argument stands: a number, or a const parameter
-    by its name, which inside its own body is the parameter itself."""
-    value = node.value
-    if isinstance(value, int):
-        if not 0 <= value < 2**31:
-            raise TypeCheckError(
-                node.loc, "array-too-long", f"an array cannot hold {value} values"
-            )
-        return t.LengthType(value)
-    found = scope.types.get(value)
-    if isinstance(found, t.LengthType) or (
-        isinstance(found, t.ParamType) and found.const
-    ):
-        return found
-    raise TypeCheckError(
-        node.loc,
-        "missing-symbol",
-        f"unknown length {value!r}: a length is a number or a const parameter",
-    )
-
-
-def is_length(type_: t.Type) -> bool:
-    """Whether a type argument is a length and not a type."""
-    return isinstance(type_, t.LengthType) or (
-        isinstance(type_, t.ParamType) and type_.const
-    )
-
-
-def check_kinds(
-    formals: tuple[ast.Formal, ...], arguments: tuple[t.Type, ...], loc: Loc
-) -> None:
-    """A const parameter takes a length, and a type parameter takes a type."""
-    for formal, argument in zip(formals, arguments, strict=True):
-        if (formal.type is not None) != is_length(argument):
-            wants = "a length" if formal.type is not None else "a type"
-            raise TypeCheckError(
-                loc,
-                "type-mismatch",
-                f"{formal.name} takes {wants}, not {t.describe(argument)}",
-            )
-
-
-def deduce(
-    formals: tuple[str, ...],
-    pairs: tuple[tuple[ast.Type, t.Type], ...],
-    loc: Loc,
-) -> tuple[t.Type, ...]:
-    """Read type arguments off the concrete types that meet each annotation."""
-    bound = reduce(
-        lambda acc, pair: bind_formals(pair[0], pair[1], frozenset(formals), acc),
-        pairs,
-        dict[str, t.Type](),
-    )
-    missing = tuple(f for f in formals if f not in bound)
-    if missing:
-        raise TypeCheckError(
-            loc,
-            "cannot-infer",
-            f"cannot infer {', '.join(missing)}; write the type arguments",
-        )
-    return tuple(bound[f] for f in formals)
-
-
-def bind_formals(
-    pattern: ast.Type,
-    actual: t.Type,
-    formals: frozenset[str],
-    bound: Mapping[str, t.Type],
-) -> Mapping[str, t.Type]:
-    match pattern, actual:
-        case ((ast.IdType(name=name) | ast.Const(value=str() as name)), _) if (
-            name in formals
-        ):
-            return bound if name in bound else {**bound, name: actual}
-        case ast.IdType(arguments=patterns), t.StructType(
-            arguments=actuals
-        ) | t.EnumType(arguments=actuals) if len(patterns) == len(actuals):
-            return reduce(
-                lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
-                zip(patterns, actuals, strict=True),
-                bound,
-            )
-        case ast.BoxType(element=element), t.BoxType():
-            return bind_formals(element, actual.element, formals, bound)
-        case ast.ArrayType(element=element, length=None), t.SpanType():
-            return bind_formals(element, actual.element, formals, bound)
-        case ast.ArrayType(element=element, length=ast.Const() as written), (
-            t.ArrayType()
-        ):
-            bound = bind_formals(element, actual.element, formals, bound)
-            return bind_formals(written, actual.length, formals, bound)
-        case ast.FnType(params=params, result=result), t.FnType() if len(params) == len(
-            actual.params
-        ):
-            return reduce(
-                lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
-                zip((*params, result), (*actual.params, actual.result), strict=True),
-                bound,
-            )
-        case ast.RecordType(fields=fields), t.RecordType():
-            types = {f.name: f.type for f in actual.fields}
-            return reduce(
-                lambda acc, p: (
-                    bind_formals(p.type, types[p.name], formals, acc)
-                    if p.name in types
-                    else acc
-                ),
-                fields,
-                bound,
-            )
-        case _:
-            return bound
 
 
 #
@@ -4590,8 +3061,6 @@ SPECIALIZATION_LIMIT = 512
 
 # Nothing is stored in the first bytes of memory, so no address is 0.
 NULL_BYTES = 16
-# An enum's tag.
-TAG_BYTES = 4
 # A frame starts at a multiple of this, which every alignment divides.
 FRAME_ALIGN = 16
 # The parameter through which a function writes a memory result, and the one
@@ -4603,26 +3072,8 @@ ENV = "@env"
 # The emitter's function that gives up one owner of a closure's environment.
 RELEASE_ENV = "@release.env"
 
-BUILTIN_TYPE_NAMES = frozenset(
-    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span")
-)
-
-# Where a pattern the checker makes up stands: it is never reported.
-ANYWHERE = Loc(
-    source.File(Path("<checker>"), ""),
-    source.Span(source.Cursor(0, 0, 0), source.Cursor(0, 0, 0)),
-)
-WILDCARD = ast.WildcardPattern(loc=ANYWHERE)
 
 I32 = lir.Scalar("i32")
-BOOL = t.PrimitiveType("Bool")
-INT32 = t.PrimitiveType("Int32")
-USIZE = t.PrimitiveType("USize")
-FLOAT32 = t.PrimitiveType("Float32")
-FLOAT64 = t.PrimitiveType("Float64")
-TEXT = t.PrimitiveType("Text")
-UNIT = t.PrimitiveType("Unit")
-UINT8 = t.PrimitiveType("UInt8")
 
 
 def binding_site(name: str, loc: Loc) -> str:
@@ -4636,11 +3087,3 @@ def undefined(operator: str, type_: t.Type, loc: Loc) -> TypeCheckError:
         "undefined-operator",
         f"operator {operator} is not defined for {t.describe(type_)}",
     )
-
-
-def unique(names: tuple[tuple[str, Loc], ...], what: str) -> None:
-    seen: set[str] = set()
-    for name, loc in names:
-        if name in seen:
-            raise TypeCheckError(loc, "duplicate-name", f"duplicate {what} {name!r}")
-        seen.add(name)
