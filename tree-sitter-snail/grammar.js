@@ -7,35 +7,6 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
-// Binary operators from loosest to tightest; each level is left-associative.
-// Precedence is the shape of the grammar, not annotations: each level's
-// operands come from the next, so the generator reports any real ambiguity.
-// A bar also separates match arms, so bitwise or binds loosest, and an arm's
-// body leaves it out.
-const LEVELS = [
-    {node: "sequence_expr", operators: [";"]},
-    {node: "binary_expr", operators: ["|"], bar: true},
-    {node: "binary_expr", operators: ["||"]},
-    {node: "binary_expr", operators: ["&&"]},
-    {node: "binary_expr", operators: ["^"]},
-    {node: "binary_expr", operators: ["&"]},
-    {node: "binary_expr", operators: ["==", "!="]},
-    {node: "binary_expr", operators: ["<", "<=", ">", ">="]},
-    {node: "binary_expr", operators: ["<<", ">>"]},
-    {node: "binary_expr", operators: ["+", "-"]},
-    {node: "binary_expr", operators: ["*", "/", "%"]},
-];
-
-// Where an expression stands decides which of three variants it is:
-// `full` wherever brackets or keywords enclose it; `arm` for the last arm of a
-// match, which has no bare bar; `mid` for any other arm, which also cannot end
-// in a match, since that match would take the arms after it.
-const VARIANTS = [
-    {name: "full", bar: true, match: true},
-    {name: "arm", bar: false, match: true},
-    {name: "mid", bar: false, match: false},
-];
-
 export default grammar({
     name: "snail",
 
@@ -190,15 +161,136 @@ export default grammar({
         // Expressions
         //
 
-        // An expression is closed, so an operator may follow it, or open: it
-        // ends in `let`, `if`, a closure or `match`, which run as far right as
-        // they can, so nothing follows. Only a last operand may be open.
-        _expr: $ => $._full_expr,
-        _full_expr: $ => choice($._full_closed_0, $._full_open_0),
-        _arm_expr: $ => choice($._nobar_closed_0, $._arm_open_0),
-        _mid_expr: $ => choice($._nobar_closed_0, $._mid_open_0),
+        //
+        // Expressions, loosest first
+        //
+        // As in a yacc grammar for C, precedence is the shape of the rules: a
+        // level's operands come from the level below it, and every level is
+        // left-associative. `let`, `if`, `match` and closures run as far right
+        // as they can, so none is an operand of an operator: an expression may
+        // end in one, after a `;` if anything comes first.
+        //
 
-        ...expressionLevels(),
+        _expr: $ => choice(
+            $._sequence,
+            alias($._sequence_then_open, $.sequence_expr),
+            $._open,
+        ),
+
+        _sequence_then_open: $ => binary($._sequence, ";", $._open),
+
+        _open: $ => choice($.let_expr, $.if_expr, $.match_expr, $.lambda_expr),
+
+        _sequence: $ => choice($._bit_or, alias($._sequence_operation, $.sequence_expr)),
+        _sequence_operation: $ => binary($._sequence, ";", $._bit_or),
+
+        _bit_or: $ => choice($._logic_or, alias($._bit_or_operation, $.binary_expr)),
+        _bit_or_operation: $ => binary($._bit_or, "|", $._logic_or),
+
+        _logic_or: $ => choice($._logic_and, alias($._logic_or_operation, $.binary_expr)),
+        _logic_or_operation: $ => binary($._logic_or, "||", $._logic_and),
+
+        _logic_and: $ => choice($._bit_xor, alias($._logic_and_operation, $.binary_expr)),
+        _logic_and_operation: $ => binary($._logic_and, "&&", $._bit_xor),
+
+        _bit_xor: $ => choice($._bit_and, alias($._bit_xor_operation, $.binary_expr)),
+        _bit_xor_operation: $ => binary($._bit_xor, "^", $._bit_and),
+
+        _bit_and: $ => choice($._equality, alias($._bit_and_operation, $.binary_expr)),
+        _bit_and_operation: $ => binary($._bit_and, "&", $._equality),
+
+        _equality: $ => choice($._relational, alias($._equality_operation, $.binary_expr)),
+        _equality_operation: $ => binary($._equality, choice("==", "!="), $._relational),
+
+        _relational: $ => choice($._shift, alias($._relational_operation, $.binary_expr)),
+        _relational_operation: $ => binary($._relational, choice("<", "<=", ">", ">="), $._shift),
+
+        _shift: $ => choice($._additive, alias($._shift_operation, $.binary_expr)),
+        _shift_operation: $ => binary($._shift, choice("<<", ">>"), $._additive),
+
+        _additive: $ => choice($._multiplicative, alias($._additive_operation, $.binary_expr)),
+        _additive_operation: $ => binary($._additive, choice("+", "-"), $._multiplicative),
+
+        _multiplicative: $ => choice($._unary, alias($._multiplicative_operation, $.binary_expr)),
+        _multiplicative_operation: $ => binary($._multiplicative, choice("*", "/", "%"), $._unary),
+
+        _unary: $ => choice($._closed_expr, alias($._unary_operation, $.unary_expr)),
+        _unary_operation: $ => seq(
+            field("operator", choice("+", "-", "!", "~")),
+            field("operand", $._unary),
+        ),
+
+        // A match arm's body: no bare bar, since a bar starts the next arm, and
+        // no match outside parentheses, since its arms would take the rest.
+        _arm_expr: $ => choice(
+            $._arm_sequence,
+            alias($._arm_sequence_then_open, $.sequence_expr),
+            $._arm_open,
+        ),
+
+        _arm_sequence_then_open: $ => binary($._arm_sequence, ";", $._arm_open),
+
+        _arm_open: $ => choice(
+            alias($._arm_let, $.let_expr),
+            alias($._arm_if, $.if_expr),
+            alias($._arm_lambda, $.lambda_expr),
+        ),
+
+        _arm_sequence: $ => choice(
+            $._logic_or,
+            alias($._arm_sequence_operation, $.sequence_expr),
+        ),
+        _arm_sequence_operation: $ => binary($._arm_sequence, ";", $._logic_or),
+
+        let_expr: $ => seq(
+            "let",
+            field("name", $.lid),
+            optional(seq(":", field("type", $.type))),
+            "=",
+            field("init", $._expr),
+            "in",
+            field("body", $._expr),
+        ),
+
+        _arm_let: $ => seq(
+            "let",
+            field("name", $.lid),
+            optional(seq(":", field("type", $.type))),
+            "=",
+            field("init", $._expr),
+            "in",
+            field("body", $._arm_expr),
+        ),
+
+        if_expr: $ => seq(
+            "if",
+            field("condition", $._expr),
+            "then",
+            field("consequence", $._expr),
+            "else",
+            field("alternative", $._expr),
+        ),
+
+        _arm_if: $ => seq(
+            "if",
+            field("condition", $._expr),
+            "then",
+            field("consequence", $._expr),
+            "else",
+            field("alternative", $._arm_expr),
+        ),
+
+        // `|x: Int32| x + 1`, or `|| e` taking nothing. A closure copies what
+        // it mentions; it cannot name itself, so it is never recursive.
+        lambda_expr: $ => seq(
+            choice("||", seq("|", comma(field("param", $.lambda_param)), "|")),
+            field("body", $._expr),
+        ),
+
+        _arm_lambda: $ => seq(
+            choice("||", seq("|", comma(field("param", $.lambda_param)), "|")),
+            field("body", $._arm_expr),
+        ),
 
         // What a postfix operator applies to: every form but the open ones,
         // which need parentheses here.
@@ -221,24 +313,17 @@ export default grammar({
             $.dot_expr,
         ),
 
-        // A match in an arm that is not the last is written in parentheses:
-        // its arms would take every bar after it.
+        // A match in an arm is written in parentheses, or its arms would take
+        // the arms after it.
         match_expr: $ => seq(
             "match",
             field("value", $._expr),
             "with",
             optional("|"),
-            repeat(seq(field("arm", alias($._mid_arm, $.match_arm)), "|")),
-            field("arm", alias($._last_arm, $.match_arm)),
+            sep1(field("arm", $.match_arm), "|"),
         ),
 
-        _mid_arm: $ => seq(
-            field("pattern", $.pattern),
-            "->",
-            field("body", $._mid_expr),
-        ),
-
-        _last_arm: $ => seq(
+        match_arm: $ => seq(
             field("pattern", $.pattern),
             "->",
             field("body", $._arm_expr),
@@ -472,111 +557,20 @@ function comma(rule) {
     return optional(comma1(rule));
 }
 
-//
-// Expression levels, generated from LEVELS for each variant
-//
-
 /**
- * The rules of every level, closed and open, for each variant.
+ * `left operator right`, the one shape of every binary level: a level's left
+ * operand is the level itself, so it is left-associative, and its right
+ * operand is the level below it.
  *
- * `_<family>_closed_<i>` is level i of a closed expression: `full` with a bar,
- * `nobar` without. `_<variant>_open_<i>` ends in an open form: its operators
- * take a closed left operand and an open right one. Below the last level come
- * unary operators, then the closed forms or the variant's open forms. Nodes
- * keep their names: every level of a binary operator is a `binary_expr`.
- *
- * @returns {Record<string, (($: GrammarSymbols<string>) => RuleOrLiteral)>}
- */
-function expressionLevels() {
-    /** @type {Record<string, (($: GrammarSymbols<string>) => RuleOrLiteral)>} */
-    const rules = {};
-    for (const family of ["full", "nobar"]) {
-        const levels = LEVELS.filter(level => family === "full" || !level.bar);
-        levels.forEach((level, i) => {
-            const name = `_${family}_closed_${i}`;
-            rules[`${name}_operation`] = $ => operation(level, $[name], $[`_${family}_closed_${i + 1}`]);
-            rules[name] = $ => choice(
-                alias($[`${name}_operation`], $[level.node]),
-                $[`_${family}_closed_${i + 1}`],
-            );
-        });
-        const unary = `_${family}_closed_${levels.length}`;
-        rules[`${unary}_operation`] = $ => prefix($[unary]);
-        rules[unary] = $ => choice(
-            alias($[`${unary}_operation`], $.unary_expr),
-            $._closed_expr,
-        );
-    }
-    for (const variant of VARIANTS) {
-        const family = variant.bar ? "full" : "nobar";
-        const levels = LEVELS.filter(level => variant.bar || !level.bar);
-        const v = variant.name;
-        const body = `_${v}_expr`;
-        levels.forEach((level, i) => {
-            const name = `_${v}_open_${i}`;
-            rules[`${name}_operation`] = $ => operation(level, $[`_${family}_closed_${i}`], $[`_${v}_open_${i + 1}`]);
-            rules[name] = $ => choice(
-                alias($[`${name}_operation`], $[level.node]),
-                $[`_${v}_open_${i + 1}`],
-            );
-        });
-        const unary = `_${v}_open_${levels.length}`;
-        rules[`${unary}_operation`] = $ => prefix($[unary]);
-        rules[unary] = $ => choice(
-            alias($[`${unary}_operation`], $.unary_expr),
-            alias($[`_${v}_let`], $.let_expr),
-            alias($[`_${v}_if`], $.if_expr),
-            alias($[`_${v}_lambda`], $.lambda_expr),
-            ...(variant.match ? [$.match_expr] : []),
-        );
-        rules[`_${v}_let`] = $ => seq(
-            "let",
-            field("name", $.lid),
-            optional(seq(":", field("type", $.type))),
-            "=",
-            field("init", $._expr),
-            "in",
-            field("body", $[body]),
-        );
-        rules[`_${v}_if`] = $ => seq(
-            "if",
-            field("condition", $._expr),
-            "then",
-            field("consequence", $._expr),
-            "else",
-            field("alternative", $[body]),
-        );
-        // `|x: Int32| x + 1`, or `|| e` taking nothing. A closure copies what
-        // it mentions; it cannot name itself, so it is never recursive.
-        rules[`_${v}_lambda`] = $ => seq(
-            choice("||", seq("|", comma(field("param", $.lambda_param)), "|")),
-            field("body", $[body]),
-        );
-    }
-    return rules;
-}
-
-/**
- * @param {{operators: string[]}} level
  * @param {RuleOrLiteral} left
+ * @param {RuleOrLiteral} operator
  * @param {RuleOrLiteral} right
  */
-function operation(level, left, right) {
+function binary(left, operator, right) {
     return seq(
         field("left", left),
-        field(
-            "operator",
-            level.operators.length === 1 ? level.operators[0] : choice(...level.operators),
-        ),
+        field("operator", operator),
         field("right", right),
-    );
-}
-
-/** @param {RuleOrLiteral} operand */
-function prefix(operand) {
-    return seq(
-        field("operator", choice("+", "-", "!", "~")),
-        field("operand", operand),
     );
 }
 

@@ -367,29 +367,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(expect(add.right, ast.BinaryExpr).operator, "*")
         left = expect(expression("a - b - c", ast.BinaryExpr).left, ast.BinaryExpr)
         self.assertEqual(left.operator, "-")
-        # An open form ends what contains it: nothing follows it there.
-        node = expression("a + if c then x else y; z", ast.BinaryExpr)
+        # An open form ends an expression, after `;` if anything comes first,
+        # and takes everything after it; it is never an operator's operand.
+        node = expression("x; if c then a else b; z", ast.SequenceExpr)
         if_ = expect(node.right, ast.IfExpr)
         self.assertIsInstance(if_.alternative, ast.SequenceExpr)
+        self.assertIsInstance(
+            expression("a + (if c then x else y)", ast.BinaryExpr).right, ast.ParenExpr
+        )
         with self.assertRaises(ParseError):
-            expression("(if c then x else y) + if c then x else y + (1", ast.BinaryExpr)
+            expression("a + if c then x else y", ast.BinaryExpr)
 
     def test_nested_matches_and_type_arguments(self) -> None:
-        # A match in the last arm takes the arms after it; in any other arm it
-        # is written in parentheses.
+        # A match in an arm, any arm, is written in parentheses.
         node = expression(
-            "match a with | 1 -> 2 | _ -> match b with | 3 -> 4 | _ -> 5", ast.MatchExpr
+            "match a with | 1 -> (match b with | _ -> 4) | _ -> (match c with | _ -> 5)",
+            ast.MatchExpr,
         )
         self.assertEqual(len(node.arms), 2)
-        self.assertEqual(len(expect(node.arms[1].body, ast.MatchExpr).arms), 2)
-        expression(
-            "match a with | 1 -> (match b with | _ -> 4) | _ -> 5", ast.MatchExpr
-        )
-        node = expression(
-            "match a with | 1 -> match b with | _ -> 4 | 2 -> 5", ast.MatchExpr
-        )
-        self.assertEqual(len(node.arms), 1)
-        self.assertEqual(len(expect(node.arms[0].body, ast.MatchExpr).arms), 2)
+        for text in (
+            "match a with | 1 -> 2 | _ -> match b with | 3 -> 4",
+            "match a with | 1 -> match b with | _ -> 4 | 2 -> 5",
+        ):
+            with self.subTest(text=text), self.assertRaises(ParseError):
+                expression(text, ast.MatchExpr)
         # `x.f < y` compares; explicit type arguments follow `::`.
         self.assertEqual(expression("x.f < y", ast.BinaryExpr).operator, "<")
         call = expression("x.f::<Int32>(y)", ast.MethodCallExpr)
