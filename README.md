@@ -73,8 +73,10 @@ objects: every call is resolved when the caller is specialized.
 
 An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil
 | Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`,
-in expressions and in `match` arms, which test literals, cases and struct fields
-and bind names. A match must cover every value.
+in expressions and in `match` arms, which test literals, cases, struct fields
+(`Point { x, y = 0 }`) and record fields (`{ x, y = 0 }`) and bind names. A
+match must cover every value. A `let` binds by a pattern too, which must match
+every value of its type: `let Point { x, y } = p in x + y`.
 
 The grammar is LR(1), written like a yacc grammar for C: a ladder of tiers, one
 per precedence level, each an expression of the tier just tighter or one of its

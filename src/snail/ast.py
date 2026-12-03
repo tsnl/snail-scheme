@@ -262,7 +262,9 @@ class ParenExpr(Expr):
 
 @dataclass(frozen=True, kw_only=True)
 class LetExpr(Expr):
-    name: str
+    """`let pattern = init in body`; the pattern matches every value."""
+
+    pattern: Pattern
     type: Type | None = None
     init: Expr
     body: Expr
@@ -483,7 +485,10 @@ class CasePattern(Pattern):
 
 @dataclass(frozen=True, kw_only=True)
 class StructPattern(Pattern):
-    type: str
+    """`Point { x, y = 0 }`, or without a type `{ x, y = 0 }`, which matches a
+    record's fields."""
+
+    type: str | None
     fields: tuple[FieldPattern, ...] = ()
     trailing_comma: bool = False
 

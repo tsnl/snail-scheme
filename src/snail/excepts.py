@@ -64,6 +64,7 @@ type DiagnosticId = Literal[
     "override",
     "pattern-mismatch",
     "receiver-mismatch",
+    "refutable-pattern",
     "signature-mismatch",
     "specialization-limit",
     "tool-failed",

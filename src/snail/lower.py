@@ -1193,7 +1193,7 @@ class Program:
         """Whether some row matches every tuple of values of these types.
 
         The first column splits by what its type can be: each case of an enum,
-        each Bool, the fields of a struct. A row whose first pattern matches
+        each Bool, the fields of a struct or record. A row whose first pattern matches
         anything stays in every split; a type with no such split, like Int32,
         keeps only those rows. A column that no row tests is not split, which
         is also what ends the descent into a recursive enum.
@@ -1236,7 +1236,7 @@ class Program:
                     )
                     for b in (True, False)
                 )
-            case t.StructType():
+            case t.StructType() | t.RecordType():
                 fields = self.fields(first)
                 return self.exhaustive(
                     tuple(
@@ -1436,16 +1436,31 @@ class Body:
     #
 
     def let(self, node: ast.LetExpr, expected: t.Type | None) -> Typed:
+        """Bind by a pattern, which must match every value of the init's type."""
         if node.type is None:
             value = self.lower(node.init)
         else:
             type_ = self.type_of(node.type)
             value = Typed(self.check(node.init, type_), type_)
+        pattern = node.pattern
+        name = pattern.name if isinstance(pattern, ast.BindPattern) else "let"
         local = lir.Local(
-            binding_site(node.name, node.loc), self.program.ir_type(value.type)
+            binding_site(name, pattern.loc), self.program.ir_type(value.type)
         )
-        body = self.bind(node.name, Typed(local, value.type)).lower(node.body, expected)
-        return Typed(lir.Let(local.name, value.ir, body.ir), body.type)
+        subject = Typed(local, value.type)
+        if isinstance(pattern, ast.BindPattern):
+            body = self.bind(pattern.name, subject).lower(node.body, expected)
+            return Typed(lir.Let(local.name, value.ir, body.ir), body.type)
+        _, bindings = self.test(pattern, subject)
+        if not self.program.exhaustive(((pattern,),), (value.type,)):
+            raise TypeCheckError(
+                pattern.loc,
+                "refutable-pattern",
+                f"this pattern does not match every {t.describe(value.type)}",
+            )
+        body = self.bind_all(bindings).lower(node.body, expected)
+        ir = self.with_bindings(bindings, body.ir)
+        return Typed(lir.Let(local.name, value.ir, ir), body.type)
 
     def if_expr(self, node: ast.IfExpr, expected: t.Type | None) -> Typed:
         condition = self.check(node.condition, BOOL)
@@ -1867,6 +1882,7 @@ class Body:
             ),
             value.type,
         )
+        arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
         if not self.program.exhaustive(
             tuple((arm.pattern,) for arm in node.arms), (value.type,)
         ):
@@ -1875,7 +1891,6 @@ class Body:
                 "non-exhaustive-match",
                 f"this match does not cover every {t.describe(value.type)}",
             )
-        arms = tuple(self.test(arm.pattern, subject) for arm in node.arms)
         result = expected
         bodies: list[lir.Expr] = []
         for arm, (_, bindings) in zip(node.arms, arms, strict=True):
@@ -1970,14 +1985,21 @@ class Body:
         self, pattern: ast.StructPattern, subject: Typed
     ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
         type_ = subject.type
-        if (
+        if pattern.type is None:
+            if not isinstance(type_, t.RecordType):
+                raise TypeCheckError(
+                    pattern.loc,
+                    "pattern-mismatch",
+                    f"a {t.describe(type_)} is not a record",
+                )
+        elif (
             not isinstance(type_, t.StructType)
             or type_.declaration.name != pattern.type
         ):
             raise TypeCheckError(
                 pattern.loc,
                 "pattern-mismatch",
-                f"a {t.describe(subject.type)} is never a {pattern.type}",
+                f"a {t.describe(type_)} is never a {pattern.type}",
             )
         fields = self.program.fields(type_)
         names = {f.name: i for i, f in enumerate(fields)}
@@ -1987,7 +2009,9 @@ class Body:
         for f in pattern.fields:
             if f.name not in names:
                 raise TypeCheckError(
-                    f.loc, "missing-field", f"{pattern.type} has no field {f.name!r}"
+                    f.loc,
+                    "missing-field",
+                    f"{t.describe(type_)} has no field {f.name!r}",
                 )
             ty = fields[names[f.name]].type
             get = self.program.get_field(type_, names[f.name], subject.ir)
@@ -2192,8 +2216,8 @@ def free_names(node: ast.BaseNode) -> frozenset[str]:
     match node:
         case ast.LidExpr(name=name):
             return frozenset((name,))
-        case ast.LetExpr(name=name, init=init, body=body):
-            return free_names(init) | (free_names(body) - {name})
+        case ast.LetExpr(pattern=pattern, init=init, body=body):
+            return free_names(init) | (free_names(body) - bound_names(pattern))
         case ast.LambdaExpr(params=params, body=body):
             return free_names(body) - {p.name for p in params}
         case ast.MatchExpr(value=value, arms=arms):

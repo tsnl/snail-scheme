@@ -294,6 +294,22 @@ class BackendTests(unittest.TestCase):
                 "missing-annotation",
             ),
             (
+                "export {} import {} enum C = A | B(Int32) struct Main = impl Main = def main() = let C.A = C.A in ()",
+                "refutable-pattern",
+            ),
+            (
+                "export {} import {} struct Main = impl Main = def main() = let { a = 1 } = { a = 2 } in ()",
+                "refutable-pattern",
+            ),
+            (
+                "export {} import {} struct Main = impl Main = def main() = let { a } = 1 in ()",
+                "pattern-mismatch",
+            ),
+            (
+                "export {} import {} struct Main = impl Main = def main() = let { z } = { a = 1 } in ()",
+                "missing-field",
+            ),
+            (
                 "export {} import {} struct Main = impl Main = def main() = let x = 1 in let y = x(2) in ()",
                 "not-a-closure",
             ),
@@ -684,6 +700,13 @@ class BackendTests(unittest.TestCase):
             ("Main.at(Point { x = 3, y = 2 })", "-1"),
             ("match true with | true -> 1 | false -> 0", "1"),
             ("match 5 with | 4 -> 0 | n -> n * 2", "10"),
+            ("let Point { x, y = b } = Point { x = 4, y = 5 } in x * 10 + b", "45"),
+            ("let { a, b = { c } } = { a = 1, b = { c = 2 } } in a * 10 + c", "12"),
+            (
+                "match { a = 0, b = 7 } with | { a = 0, b } -> b | { a, b = _ } -> a",
+                "7",
+            ),
+            ("let _ = 3 in let () = () in 8", "8"),
         )
         for main, expected in cases:
             with self.subTest(main=main):

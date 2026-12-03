@@ -218,10 +218,10 @@ class Builder:
                     case=text("case"),
                     arguments=children("argument", ast.Pattern),
                 )
-            case "struct_pattern":
+            case "struct_pattern" | "record_pattern":
                 return ast.StructPattern(
                     loc=loc,
-                    type=text("type"),
+                    type=text("type") if kind == "struct_pattern" else None,
                     fields=children("field", ast.FieldPattern),
                     trailing_comma=self.trailing(node),
                 )
@@ -310,7 +310,7 @@ class Builder:
             case "let_expr":
                 return ast.LetExpr(
                     loc=loc,
-                    name=text("name"),
+                    pattern=child("pattern", ast.Pattern),
                     type=optional_child("type", ast.Type),
                     init=child("init", ast.Expr),
                     body=child("body", ast.Expr),

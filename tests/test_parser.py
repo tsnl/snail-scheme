@@ -299,7 +299,7 @@ class ParserTests(unittest.TestCase):
 
     def test_conversions_and_let_annotations(self) -> None:
         node = expression("let x: Int64 = Int64(1) in Float32(x)", ast.LetExpr)
-        self.assertEqual(node.name, "x")
+        self.assertEqual(expect(node.pattern, ast.BindPattern).name, "x")
         self.assertEqual(expect(node.type, ast.PrimitiveType).name, "Int64")
         conversion = expect(node.init, ast.ConversionExpr)
         self.assertEqual(conversion.type.name, "Int64")
@@ -481,7 +481,6 @@ class ParserTests(unittest.TestCase):
             "export {} import {} struct A = impl A = def f() = x := 1",
             "export {} import {} struct A = impl A = def f() = T(1)",
             "export {} import {} struct A = impl A = def f() = [1,,]",
-            "export {} import {} struct A = impl A = def f() = let {x} = y in x",
             "export {} import {} struct A = impl A = def f() = if true then 1",
             "export {} import {} struct A = impl A = def f(x) = x",
             "export {} import {} struct A = x",

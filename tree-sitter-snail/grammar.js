@@ -214,9 +214,11 @@ export default grammar({
 
         ...tier("arm_sequence", ";", "or", "sequence_expr"),
 
+        // `let Point { x, y } = p in x + y`: a let binds by a pattern that
+        // matches every value of its type.
         let_expr: $ => seq(
             "let",
-            field("name", $.lid),
+            field("pattern", $.pattern),
             optional(seq(":", field("type", $.type))),
             "=",
             field("init", $._expr),
@@ -226,7 +228,7 @@ export default grammar({
 
         _arm_let: $ => seq(
             "let",
-            field("name", $.lid),
+            field("pattern", $.pattern),
             optional(seq(":", field("type", $.type))),
             "=",
             field("init", $._expr),
@@ -314,6 +316,7 @@ export default grammar({
             $.literal_pattern,
             $.case_pattern,
             $.struct_pattern,
+            $.record_pattern,
         ),
 
         literal_pattern: $ => choice(
@@ -336,6 +339,9 @@ export default grammar({
             comma(field("field", $.field_pattern)),
             "}",
         ),
+
+        // `{ a, b = 0 }` matches a record's fields.
+        record_pattern: $ => seq("{", comma(field("field", $.field_pattern)), "}"),
 
         field_pattern: $ => seq(
             field("name", $.lid),
