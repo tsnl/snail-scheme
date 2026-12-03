@@ -1,9 +1,6 @@
 #! Polymorphic structs, methods, and named construction.
 
-export {}
-import {}
-
-struct GenericDemo {}
+struct GenericDemo
 
 impl GenericDemo =
     def main() =
@@ -23,9 +20,12 @@ impl Box<T> =
     ## A method with its own type parameter.
     def keep<U: Any>(self, other: U) -> U = other
 
-struct Identity {}
+struct Identity
 
 impl Identity =
     def apply<T: Any>(value: T) -> T = value
 
-struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

@@ -27,7 +27,7 @@ HAS_TOOLS = all(shutil.which(name) for name in ("wasm-as", "wasm-opt", "node"))
 
 class BackendTests(unittest.TestCase):
     def test_browser_runner(self) -> None:
-        loc = parse("export {} import {} struct Main {} impl Main = def main() = 0").loc
+        loc = parse("struct Main impl Main = def main() = 0").loc
         bundle = dist.Bundle(Path("build/main.wasm"), Path("build/main.html"))
         serve = Mock(side_effect=KeyboardInterrupt)
         instance = SimpleNamespace(server_port=12345, serve_forever=serve)
@@ -45,44 +45,83 @@ class BackendTests(unittest.TestCase):
 
     def test_static_calls_and_extern_signatures(self) -> None:
         file = parse(
-            'export {} import {} struct Print { extern def print_utf8(text: []UInt8) from "print" } struct Main {} impl Main = def main() = Print.print_utf8("hello".utf8())'
+            'struct Print impl Print = extern def print_utf8(text: []UInt8) from "print" struct Main impl Main = def main() = Print.print_utf8("hello".utf8())'
         )
-        print_struct, _, main_impl = file.definitions
-        assert isinstance(print_struct, ast.Struct)
+        _, print_impl, _, main_impl = file.definitions
+        assert isinstance(print_impl, ast.Impl)
         assert isinstance(main_impl, ast.Impl)
-        self.assertEqual(print_struct.externs[0].link_name, "print")
+        self.assertEqual(print_impl.def_list[0].link_name, "print")
+        self.assertIsNone(print_impl.def_list[0].body)
         self.assertIsInstance(main_impl.def_list[0].body, ast.StaticMethodCallExpr)
         module = lower.lower((modules.Source("main", file),), "Main")
         extern = next(f for f in module.functions if f.link_name is not None)
         self.assertEqual(extern.result, lir.Empty())
+        # A struct holds fields alone, and a trait declares no imports.
         for text in (
-            'export {} import {} struct A {} impl A = extern def f() from "f"',
-            'export {} import {} struct A { extern def f(x) from "f" }',
-            'export {} import {} struct A { extern f(x: Int32) from "f" }',
-            "export {} import {} struct A {} impl A = def f() = A.field",
+            'struct A { extern def f() from "f" }',
+            'trait T = extern def f() from "f"',
+            'struct A impl A = extern def f(x) from "f"',
+            'struct A impl A = extern f(x: Int32) from "f"',
+            "struct A impl A = def f() = A.field",
             "extern Print = print(text: Text)",
         ):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse(text)
+        # The host supplies one function for an import, not one per type.
         for text in (
-            'export {} import {} struct A { extern def f(self) from "f" }',
-            'export {} import {} struct A { extern def f<T: Any>(x: T) from "f" }',
-            'export {} import {} struct A<T: Any> { extern def f() from "f" }',
+            'struct A impl A = extern def f<T: Any>(x: T) from "f"',
+            'struct A<T: Any> { x: T } for<T: Any> impl A<T> = extern def f() from "f"',
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(text + " struct Main {} impl Main = def main() = ()")
+                compile_text(text + " struct Main impl Main = def main() = ()")
             self.assertEqual(raised.exception.id, "extern-signature")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_an_extern_def_is_a_method(self) -> None:
+        # It may take `self`, sit beside defined methods, and satisfy a trait.
+        declarations = textwrap.dedent("""\
+            trait Sink =
+                def write(self, text: Text)
+                def line(self, text: Text) = self.write(fmt("{}\\n", text))
+            struct Console { tag: Int32 }
+            impl Console: Sink =
+                extern def write(self, text: Text) from "snail_runtime__write_to"
+            struct Null
+            impl Null: Sink =
+                extern def write(self, text: Text) from "snail_runtime__print_utf8"
+            struct G
+            impl G =
+                def twice<S: Sink>(sink: S, text: Text) = sink.line(text); sink.line(text)
+            """)
+        text = main_program('G.twice(Null {}, "to a trait")', declarations)
+        self.assertEqual(run(text), "to a trait\nto a trait\n")
+        # `self` is handed to the host first, unless it has no size.
+        wat = wasm.emit(
+            compile_text(main_program('Console { tag = 1 }.line("x")', declarations))
+        )
+        self.assertIn(
+            '(import "snail_runtime" "snail_runtime__write_to" (func $"main.Console as main.Sink.write" (param $"self" (ref null $"main.Console")) (param $"text" (ref null $"[]UInt8"))))',
+            wat,
+        )
+        failures = {
+            # An extern def is held to the trait's signature like any method.
+            'trait Tr =\n    def f(self) -> Int32\nstruct S\nimpl S: Tr =\n    extern def f(self) -> Text from "f"': "signature-mismatch",
+            'trait Tr =\n    def f(self) -> Int32 = 1\nstruct S\nimpl S: Tr =\n    extern def f(self) -> Int32 from "f"': "override",
+        }
+        for extra, id_ in failures.items():
+            with self.subTest(extra=extra):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program('Print.print("x")', extra))
+                self.assertEqual(raised.exception.id, id_)
 
     def test_only_reachable_specializations_are_lowered(self) -> None:
         module = compile_text(
             textwrap.dedent("""\
-            export {}
-            import {}
-            struct Main {}
+            struct Main
             impl Main =
                 def main() -> Int32 = Identity.id(1) + Identity.id(2)
                 def unused() -> Text = Identity.id("never lowered")
-            struct Identity {}
+            struct Identity
             impl Identity =
                 def id<T: Any>(value: T) -> T = value
             """)
@@ -98,257 +137,257 @@ class BackendTests(unittest.TestCase):
     def test_rule_diagnostics(self) -> None:
         cases = (
             (
-                "export {} import {} struct Main {} impl Main = def main(self) = ()",
+                "struct Main impl Main = def main(self) = ()",
                 "invalid-entry",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main(x: Int32) = ()",
+                "struct Main impl Main = def main(x: Int32) = ()",
                 "invalid-entry",
             ),
             (
-                "export {} import {} struct Main<T: Any> { value: T } for<T: Any> impl Main<T> = def main() = ()",
+                "struct Main<T: Any> { value: T } for<T: Any> impl Main<T> = def main() = ()",
                 "invalid-entry",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = 1.5 & 2.5",
+                "struct Main impl Main = def main() = 1.5 & 2.5",
                 "undefined-operator",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = -true",
+                "struct Main impl Main = def main() = -true",
                 "undefined-operator",
             ),
             (
-                'export {} import {} struct Main {} impl Main = def main() = "a" + "b"',
+                'struct Main impl Main = def main() = "a" + "b"',
                 "undefined-operator",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = Int32(true)",
+                "struct Main impl Main = def main() = Int32(true)",
                 "invalid-conversion",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let x: UInt8 = 256 in ()",
+                "struct Main impl Main = def main() = let x: UInt8 = 256 in ()",
                 "literal-out-of-range",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let x = [1].span() in let y = x[Int32(0)] in ()",
+                "struct Main impl Main = def main() = let x = [1].span() in let y = x[Int32(0)] in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = []",
+                "struct Main impl Main = def main() = []",
                 "missing-annotation",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let x = if true then 1 else false in ()",
+                "struct Main impl Main = def main() = let x = if true then 1 else false in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
-                "struct S {} impl S: I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
+                "trait I = def f(self) -> Int32 def g(self) -> Int32 = 1 "
+                "struct S impl S: I = def f(self) -> Int32 = 2 def g(self) -> Int32 = 3",
                 "override",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} impl S: I =",
+                "trait I = def f(self) -> Int32 struct S impl S: I",
                 "missing-implementation",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} impl S: I = def h(self) = ()",
+                "trait I = def f(self) -> Int32 struct S impl S: I = def h(self) = ()",
                 "not-a-trait-method",
             ),
-            ("export {} import {} struct S {} impl S: Int32 =", "not-a-trait"),
+            ("struct S impl S: Int32", "not-a-trait"),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let a: []Int32 = [1, 2] in ()",
+                "struct Main impl Main = def main() = let a: []Int32 = [1, 2] in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let b = [1] == [1] in ()",
+                "struct Main impl Main = def main() = let b = [1] == [1] in ()",
                 "undefined-operator",
             ),
             (
-                "export {} import {} struct Box<T> { value: T }",
+                "struct Box<T> { value: T }",
                 "unbounded-type-parameter",
             ),
             # Bounds hold wherever a type is written, used or not.
             (
-                "export {} import {} trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct Box<T: Any> { inner: Inner<T> }",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct Box<T: Any> { inner: Inner<T> }",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } enum E<T: Any> = A(Inner<T>)",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } enum E<T: Any> = A(Inner<T>)",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct S {} impl S = def f(x: Inner<Int32>) = ()",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct S impl S = def f(x: Inner<Int32>) = ()",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } for<T: Any> impl Inner<T> = def f(self) = ()",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } for<T: Any> impl Inner<T> = def f(self) = ()",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } trait K = def f(self) -> Inner<Bool>",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } trait K = def f(self) -> Inner<Bool>",
                 "unsatisfied-bound",
             ),
-            ("export {} import {} derive(Show) struct S {}", "not-derivable"),
+            ("derive(Show) struct S", "not-derivable"),
             (
-                "export {} import {} struct S {} struct Main {} impl Main = def main() = let b = S {} == S {} in ()",
+                "struct S struct Main impl Main = def main() = let b = S {} == S {} in ()",
                 "undefined-operator",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let r = {a = 1} == {a = 1} in ()",
+                "struct Main impl Main = def main() = let r = {a = 1} == {a = 1} in ()",
                 "undefined-operator",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def same<T: Any>(a: T, b: T) -> Bool = a == b "
+                "struct Main impl Main = def same<T: Any>(a: T, b: T) -> Bool = a == b "
                 "def main() = let b = Main.same(1, 1) in ()",
                 "undefined-operator",
             ),
             (
-                "export {} import {} derive(Eq) struct S {} struct Main {} impl Main = def main() = let b = S {} == S {} in ()",
+                "derive(Eq) struct S struct Main impl Main = def main() = let b = S {} == S {} in ()",
                 "unsatisfied-bound",
             ),
-            ("export {} import {} trait E: Missing =", "missing-symbol"),
+            ("trait E: Missing", "missing-symbol"),
             (
-                "export {} import {} trait P = def p(self) -> Int32 trait E: P = struct S {} impl S: E = "
-                "struct Main {} impl Main = def g<T: E>(x: T) = () def main() = Main.g(S {})",
+                "trait P = def p(self) -> Int32 trait E: P struct S impl S: E "
+                "struct Main impl Main = def g<T: E>(x: T) = () def main() = Main.g(S {})",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait A = def a(self) -> Int32 trait B = def b(self) -> Int32 for<T: B> impl T: A = def a(self) -> Int32 = self.b() for<T: A> impl T: B = def b(self) -> Int32 = self.a() struct Main {} impl Main = def main() = let x = 1.a() in ()",
+                "trait A = def a(self) -> Int32 trait B = def b(self) -> Int32 for<T: B> impl T: A = def a(self) -> Int32 = self.b() for<T: A> impl T: B = def b(self) -> Int32 = self.a() struct Main impl Main = def main() = let x = 1.a() in ()",
                 "bound-cycle",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
+                "struct Main impl Main = def main() = let a: [2]Int32 = [1, 2, 3] in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let a = [1].span() in let b: [1]Int32 = a in ()",
+                "struct Main impl Main = def main() = let a = [1].span() in let b: [1]Int32 = a in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} struct S {} for<T: Any> impl S =",
+                "struct S for<T: Any> impl S",
                 "unconstrained-type-parameter",
             ),
-            ("export {} import {} struct S<T: Int32> { x: T }", "not-a-trait"),
+            ("struct S<T: Int32> { x: T }", "not-a-trait"),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} impl S: I = def f(self) = () "
-                "struct Main {} impl Main = def main() = let x = S {}.f() in ()",
+                "trait I = def f(self) -> Int32 struct S impl S: I = def f(self) = () "
+                "struct Main impl Main = def main() = let x = S {}.f() in ()",
                 "signature-mismatch",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} "
+                "trait I = def f(self) -> Int32 struct S "
                 "impl S: I = def f(self) -> Int32 = 1 for<T: Any> impl T: I = def f(self) -> Int32 = 2 "
-                "struct Main {} impl Main = def main() = let x = S {}.f() in ()",
+                "struct Main impl Main = def main() = let x = S {}.f() in ()",
                 "overlapping-impls",
             ),
             (
                 # Blanket impls that share only some types meet at a call.
-                "export {} import {} trait A = trait B = trait I = def f(self) -> Int32 struct S {} "
-                "impl S: A = impl S: B = "
+                "trait A trait B trait I = def f(self) -> Int32 struct S "
+                "impl S: A impl S: B "
                 "for<T: A> impl T: I = def f(self) -> Int32 = 1 for<T: B> impl T: I = def f(self) -> Int32 = 2 "
-                "struct Main {} impl Main = def main() = let x = S {}.f() in ()",
+                "struct Main impl Main = def main() = let x = S {}.f() in ()",
                 "ambiguous-method",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} struct Main {} "
+                "trait I = def f(self) -> Int32 struct S struct Main "
                 "impl Main = def g<T: I>(x: T) = () def main() = Main.g(S {})",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} struct B<T: I> { x: T } "
-                "struct Main {} impl Main = def main() = let b = B { x = S {} } in ()",
+                "trait I = def f(self) -> Int32 struct S struct B<T: I> { x: T } "
+                "struct Main impl Main = def main() = let b = B { x = S {} } in ()",
                 "unsatisfied-bound",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S {} "
-                "struct Main {} impl Main = def main() = let i: I = S {} in ()",
+                "trait I = def f(self) -> Int32 struct S "
+                "struct Main impl Main = def main() = let i: I = S {} in ()",
                 "trait-as-type",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
+                "enum C = A | B(Int32) struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
                 "def main() = let x = Main.f(C.A) in ()",
                 "non-exhaustive-match",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B(0) -> 2 "
+                "enum C = A | B(Int32) struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B(0) -> 2 "
                 "def main() = let x = Main.f(C.A) in ()",
                 "non-exhaustive-match",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = let x = C.D in ()",
+                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.D in ()",
                 "missing-case",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = let x = C.B in ()",
+                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.B in ()",
                 "argument-count",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = let x = C.A == C.A in ()",
+                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.A == C.A in ()",
                 "undefined-operator",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
+                "enum C = A | B(Int32) struct Main impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
                 "pattern-mismatch",
             ),
             (
-                "export {} import {} enum L<T: Any> = E | N(T) struct Main {} impl Main = def main() = let x = L.E in ()",
+                "enum L<T: Any> = E | N(T) struct Main impl Main = def main() = let x = L.E in ()",
                 "cannot-infer",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let f = |x| x in ()",
+                "struct Main impl Main = def main() = let f = |x| x in ()",
                 "missing-annotation",
             ),
             (
-                "export {} import {} enum C = A | B(Int32) struct Main {} impl Main = def main() = let C.A = C.A in ()",
+                "enum C = A | B(Int32) struct Main impl Main = def main() = let C.A = C.A in ()",
                 "refutable-pattern",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let { a = 1 } = { a = 2 } in ()",
+                "struct Main impl Main = def main() = let { a = 1 } = { a = 2 } in ()",
                 "refutable-pattern",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let { a } = 1 in ()",
+                "struct Main impl Main = def main() = let { a } = 1 in ()",
                 "pattern-mismatch",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let { z } = { a = 1 } in ()",
+                "struct Main impl Main = def main() = let { z } = { a = 1 } in ()",
                 "missing-field",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let x = 1 in let y = x(2) in ()",
+                "struct Main impl Main = def main() = let x = 1 in let y = x(2) in ()",
                 "not-a-closure",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let f = |x: Int32| x in let y = f() in ()",
+                "struct Main impl Main = def main() = let f = |x: Int32| x in let y = f() in ()",
                 "argument-count",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() = let f: Fn(Int32) -> Bool = |x| x in ()",
+                "struct Main impl Main = def main() = let f: Fn(Int32) -> Bool = |x| x in ()",
                 "type-mismatch",
             ),
             # A type parameter is opaque: it has its bounds' methods alone.
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main {} impl Main = "
+                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v.x def main() = let y = Main.g(S { x = 1 }) in ()",
                 "missing-field",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main {} impl Main = "
+                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main impl Main = "
                 "def g<T: I>(v: T) -> Int32 = v def main() = let y = Main.g(S { x = 1 }) in ()",
                 "type-mismatch",
             ),
             (
-                "export {} import {} trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main {} impl Main = "
+                "trait I = def f(self) -> Int32 struct S { x: Int32 } impl S: I = def f(self) -> Int32 = x struct Main impl Main = "
                 "def g<T: Any>(v: T) -> Int32 = v.f() def main() = let y = Main.g(S { x = 1 }) in ()",
                 "missing-method",
             ),
             (
-                "export {} import {} struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def make<U: Any>() -> Int32 = 1 "
-                "struct Main {} impl Main = def main() = let b = Box<Int32>.make() in ()",
+                "struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def make<U: Any>() -> Int32 = 1 "
+                "struct Main impl Main = def main() = let b = Box<Int32>.make() in ()",
                 "cannot-infer",
             ),
             (
-                "export {} import {} struct Box<T: Any> { value: T } "
-                "struct Main {} impl Main = def grow<T: Any>(x: T) = Main.grow(Box { value = x }) "
+                "struct Box<T: Any> { value: T } "
+                "struct Main impl Main = def grow<T: Any>(x: T) = Main.grow(Box { value = x }) "
                 "def main() = Main.grow(1)",
                 "specialization-limit",
             ),
@@ -363,72 +402,72 @@ class BackendTests(unittest.TestCase):
     def test_numeric_control_flow_and_recursion(self) -> None:
         cases = (
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = 2 + 3 * 4",
+                "struct Main impl Main = def main() -> Int32 = 2 + 3 * 4",
                 "14",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = let x = 1 in (let x = 2 in x) + x",
+                "struct Main impl Main = def main() -> Int32 = let x = 1 in (let x = 2 in x) + x",
                 "3",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = let x = 1 in (if false then let x = 2 in x else x) + x",
+                "struct Main impl Main = def main() -> Int32 = let x = 1 in (if false then let x = 2 in x else x) + x",
                 "2",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = if !(1.5 > 2.0) then 1 else 0",
+                "struct Main impl Main = def main() -> Int32 = if !(1.5 > 2.0) then 1 else 0",
                 "1",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = if false then 7 else if true then 9 else 11",
+                "struct Main impl Main = def main() -> Int32 = if false then 7 else if true then 9 else 11",
                 "9",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = if false and (1 / 0 == 0) then 7 else 9",
+                "struct Main impl Main = def main() -> Int32 = if false and (1 / 0 == 0) then 7 else 9",
                 "9",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = if true or (1 / 0 == 0) then 7 else 9",
+                "struct Main impl Main = def main() -> Int32 = if true or (1 / 0 == 0) then 7 else 9",
                 "7",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def fib(n: Int32) -> Int32 = if n <= 1 then n else Main.fib(n - 1) + Main.fib(n - 2) def main() -> Int32 = Main.fib(10)",
+                "struct Main impl Main = def fib(n: Int32) -> Int32 = if n <= 1 then n else Main.fib(n - 1) + Main.fib(n - 2) def main() -> Int32 = Main.fib(10)",
                 "55",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = let x = if true then 4 else 5 in x * 2",
+                "struct Main impl Main = def main() -> Int32 = let x = if true then 4 else 5 in x * 2",
                 "8",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = Int32(UInt8(300))",
+                "struct Main impl Main = def main() -> Int32 = Int32(UInt8(300))",
                 "44",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = let x: USize = 3 in Int32(x * 2 - 1)",
+                "struct Main impl Main = def main() -> Int32 = let x: USize = 3 in Int32(x * 2 - 1)",
                 "5",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = let b: UInt8 = 200 in Int32(b + 100)",
+                "struct Main impl Main = def main() -> Int32 = let b: UInt8 = 200 in Int32(b + 100)",
                 "44",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = if 2 == USize(2) then 1 else 0",
+                "struct Main impl Main = def main() -> Int32 = if 2 == USize(2) then 1 else 0",
                 "1",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = Int32(Int8(200))",
+                "struct Main impl Main = def main() -> Int32 = Int32(Int8(200))",
                 "-56",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = Int32(Float64(7) / 2.0)",
+                "struct Main impl Main = def main() -> Int32 = Int32(Float64(7) / 2.0)",
                 "3",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = Int32(Int64(1) << Int64(40) >> Int64(38))",
+                "struct Main impl Main = def main() -> Int32 = Int32(Int64(1) << Int64(40) >> Int64(38))",
                 "4",
             ),
             # Tail calls keep a deep loop from exhausting the stack.
             (
-                "export {} import {} struct Main {} impl Main = def loop(n: Int32, acc: Int32) -> Int32 = if n == 0 then acc else Main.loop(n - 1, acc + 1) def main() -> Int32 = Main.loop(1000000, 0)",
+                "struct Main impl Main = def loop(n: Int32, acc: Int32) -> Int32 = if n == 0 then acc else Main.loop(n - 1, acc + 1) def main() -> Int32 = Main.loop(1000000, 0)",
                 "1000000",
             ),
         )
@@ -439,15 +478,13 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_zero_size_types_are_erased(self) -> None:
         program = textwrap.dedent("""\
-            export {}
-            import {}
-            struct Marker {}
+            struct Marker
             struct Wrapped { marker: Marker, nothing: Unit }
             struct Mixed { a: Unit, b: Int32, c: Marker, d: Int32 }
             enum Maybe<T: Any> = None | Some(T)
             impl Mixed =
                 def sum(self) -> Int32 = b + d
-            struct Main {}
+            struct Main
             impl Main =
                 def id<T: Any>(x: T) -> T = x
                 def count(xs: []Unit) -> Int32 = Int32(xs.len())
@@ -473,12 +510,10 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_closures(self) -> None:
         program = textwrap.dedent("""\
-            export {}
-            import {}
             struct Point { x: Int32, y: Int32 }
             impl Point =
                 def scaler(self) -> Fn(Int32) -> Int32 = |k| k * x + y
-            struct Main {}
+            struct Main
             impl Main =
                 def apply(f: Fn(Int32) -> Int32, x: Int32) -> Int32 = f(x)
                 def twice<T: Any>(f: Fn(T) -> T, x: T) -> T = f(f(x))
@@ -498,8 +533,6 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_equality_and_derive(self) -> None:
         program = textwrap.dedent("""\
-            export {}
-            import {}
             derive(PartialEq, Eq)
             struct Point
             { x: Int32
@@ -519,7 +552,7 @@ class BackendTests(unittest.TestCase):
             { left: A
             , right: B }
 
-            struct Main {}
+            struct Main
 
             impl Main =
                 def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
@@ -545,13 +578,15 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:
-        program = "export {} import {} struct Main {} impl Main = def main() -> Int32 = let a = [1].span() in a[1]"
+        program = (
+            "struct Main impl Main = def main() -> Int32 = let a = [1].span() in a[1]"
+        )
         with self.assertRaises(subprocess.CalledProcessError):
             execute(compile_text(program))
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_subspans(self) -> None:
-        prefix = "export {} import {} struct Main {} impl Main = def main() -> Int32 = let a = [1, 2, 3, 4, 5].span() in "
+        prefix = "struct Main impl Main = def main() -> Int32 = let a = [1, 2, 3, 4, 5].span() in "
         cases = (
             (
                 "let b = a.subspan(1, 3) in b[0] * 100 + b[2] * 10 + Int32(b.len())",
@@ -575,43 +610,43 @@ class BackendTests(unittest.TestCase):
     def test_records_arrays_and_specializations(self) -> None:
         cases = (
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = [4, 8][1]",
+                "struct Main impl Main = def main() -> Int32 = [4, 8][1]",
                 "8",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a = [4, 8, 15].span() in a[2] + Int32(a.len())",
+                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a = [4, 8, 15].span() in a[2] + Int32(a.len())",
                 "18",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32([4, 8].len())",
+                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32([4, 8].len())",
                 "2",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9].span())",
+                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Main.first([7, 9].span())",
                 "7",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in Int32(a.len())",
+                "struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = let a: [0]Int32 = [] in Int32(a.len())",
                 "0",
             ),
             (
-                'export {} import {} struct Main {} impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32("héllo".utf8().len())',
+                'struct Main impl Main = def first(xs: []Int32) -> Int32 = xs[0] def main() -> Int32 = Int32("héllo".utf8().len())',
                 "6",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main() -> Int32 = (if true then {b=2, a=1} else {a=3, b=4}).a",
+                "struct Main impl Main = def main() -> Int32 = (if true then {b=2, a=1} else {a=3, b=4}).a",
                 "1",
             ),
             (
-                "export {} import {} struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main {} impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
+                "struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
                 "2",
             ),
             (
-                "export {} import {} struct Identity {} impl Identity = def id<T: Any>(x: T) -> T = x struct Main {} impl Main = def main() -> Int32 = let first = Identity.id(4) in if Identity.id(true) then first else 0",
+                "struct Identity impl Identity = def id<T: Any>(x: T) -> T = x struct Main impl Main = def main() -> Int32 = let first = Identity.id(4) in if Identity.id(true) then first else 0",
                 "4",
             ),
             (
-                "export {} import {} struct Pair { left: Int32, right: Int32 } impl Pair = def sum(self) -> Int32 = left + right struct Main {} impl Main = def main() -> Int32 = Pair {right=4, left=3}.sum()",
+                "struct Pair { left: Int32, right: Int32 } impl Pair = def sum(self) -> Int32 = left + right struct Main impl Main = def main() -> Int32 = Pair {right=4, left=3}.sum()",
                 "7",
             ),
         )
@@ -622,8 +657,6 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_traits_and_impls(self) -> None:
         shapes = textwrap.dedent("""\
-            export {}
-            import {}
             trait Shape =
                 def area(self) -> Int32
                 def twice(self) -> Int32 = self.area() * 2
@@ -647,9 +680,9 @@ class BackendTests(unittest.TestCase):
             for<T: Shape>
             impl Box<T> =
                 def area(self) -> Int32 = value.area()
-            trait Sized: Shape =
-            impl Square: Sized =
-            struct Main {}
+            trait Sized: Shape
+            impl Square: Sized
+            struct Main
             impl Main =
                 def total<S: Shape>(shape: S) -> Int32 = shape.twice()
                 def sized<S: Sized>(shape: S) -> Int32 = shape.area() + 1
@@ -675,8 +708,6 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_enums_and_match(self) -> None:
         enums = textwrap.dedent("""\
-            export {}
-            import {}
             enum Color =
             | Red
             | Green
@@ -696,7 +727,7 @@ class BackendTests(unittest.TestCase):
                     | Color.Green -> (2 | 8)
                     | Color.Rgb(r, 0, b) -> r + b
                     | Color.Rgb(r, g, _) -> r * g
-            struct Main {}
+            struct Main
             impl Main =
                 def at(p: Point) -> Int32 =
                     match p with
@@ -734,9 +765,8 @@ class BackendTests(unittest.TestCase):
         files = {
             "geo/points.snail": """\
                 export { Point, Area }
-                import {}
                 struct Point { x: Int32, y: Int32 }
-                struct Hidden {}
+                struct Hidden
                 trait Area =
                     def area(self) -> Int32
                 impl Point =
@@ -746,21 +776,19 @@ class BackendTests(unittest.TestCase):
                 """,
             "other.snail": """\
                 export { Point, Maker }
-                import {}
                 ## Another Point, which must not collide with geo.points'.
                 struct Point { z: Int64 }
-                struct Maker {}
+                struct Maker
                 impl Maker =
                     def make() -> Point = Point { z = 7 }
                     def z(p: Point) -> Int32 = Int32(p.z)
                 """,
             "main.snail": """\
-                export {}
                 import {
                     geo.points { Point, Area }
                     other { Maker }
                 }
-                struct Main {}
+                struct Main
                 impl Main =
                     def total<T: Area>(shape: T) -> Int32 = shape.area()
                     def main() -> Int32 =
@@ -770,14 +798,14 @@ class BackendTests(unittest.TestCase):
         }
         self.assertEqual(execute(load_program(files)), "5067")
         failures = {
-            "export {} import { geo.points { Hidden } } struct Main {}": "missing-symbol",
-            "export {} import { nowhere { Thing } } struct Main {}": "missing-module",
-            "export {} import { geo.points { Point } } struct Point {}": "duplicate-name",
-            "export {} import { geo.points { Point } } struct Main {} impl Point = def f() = ()": "orphan-impl",
+            "import { geo.points { Hidden } } struct Main": "missing-symbol",
+            "import { nowhere { Thing } } struct Main": "missing-module",
+            "import { geo.points { Point } } struct Point": "duplicate-name",
+            "import { geo.points { Point } } struct Main impl Point = def f() = ()": "orphan-impl",
             # A builtin type belongs to no module.
-            "export {} import {} struct Main {} impl Text = def f() = ()": "orphan-impl",
+            "struct Main impl Text = def f() = ()": "orphan-impl",
             # A trait's methods are in scope only where the trait is.
-            "export {} import { geo.points { Point } } struct Main {} "
+            "import { geo.points { Point } } struct Main "
             "impl Main = def main() = let s = Point { x = 1, y = 2 }.area() in ()": "missing-method",
         }
         for main, id_ in failures.items():
@@ -789,7 +817,6 @@ class BackendTests(unittest.TestCase):
         hints = {
             "lib.snail": """\
                 export { Lib }
-                import {}
                 struct Hidden { n: Int64 }
                 struct Lib { n: Int64 }
                 impl Lib =
@@ -798,9 +825,8 @@ class BackendTests(unittest.TestCase):
                         n + h.n + other.n
                 """,
             "main.snail": """\
-                export {}
                 import { lib { Lib } }
-                struct Main {}
+                struct Main
                 impl Main =
                     def main() -> Int32 =
                         Int32(Lib { n = 1 }.sum(Lib.hidden(), Lib { n = 2 }, true))
@@ -811,8 +837,8 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(UserError) as raised:
             load_program(
                 {
-                    "main.snail": "export {} import { prelude { Thing } } struct Main {}",
-                    "prelude.snail": "export { Thing } import {} struct Thing {}",
+                    "main.snail": "import { prelude { Thing } } struct Main",
+                    "prelude.snail": "export { Thing } struct Thing",
                 }
             )
         self.assertEqual(raised.exception.id, "duplicate-name")
@@ -820,30 +846,28 @@ class BackendTests(unittest.TestCase):
         for text in (
             "struct Int32 { flag: Bool }",
             "enum Self = A",
-            "trait Fn =",
-            "struct S {} impl S = def f<Text: Any>(x: Text) = ()",
-            "struct P {} struct S {} impl S = def f<P: Any>(x: P) = ()",
+            "trait Fn",
+            "struct S impl S = def f<Text: Any>(x: Text) = ()",
+            "struct P struct S impl S = def f<P: Any>(x: P) = ()",
             "struct B<T: Any> { x: T } for<T: Any> impl B<T> = def f<T: Any>(self, y: T) = ()",
         ):
             with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(f"export {{}} import {{}} struct Main {{}} {text}")
+                compile_text(f"struct Main {text}")
             self.assertEqual(raised.exception.id, "duplicate-name")
         # Taking one of the prelude's names is reported where it is declared.
         with self.assertRaises(UserError) as raised:
-            compile_text("export {} import {}\nstruct Main {}\nstruct Display {}")
+            compile_text("struct Main\n\nstruct Display")
         self.assertEqual(raised.exception.id, "duplicate-name")
         self.assertEqual(raised.exception.loc.span.beg.line, 2)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_fmt(self) -> None:
         program = textwrap.dedent("""\
-            export {}
-            import {}
             struct P { x: Int32, y: Int32 }
             impl P: Display =
                 def display(self) -> Text = fmt("({}, {})", x, y)
-            struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
-            struct Main {}
+            struct Print impl Print = extern def print(text: Text) from "snail_runtime__print_utf8"
+            struct Main
             impl Main =
                 def main() =
                     let small: UInt8 = 255 in
@@ -896,11 +920,11 @@ class BackendTests(unittest.TestCase):
                     parse(main_program(f"Print.print(fmt({literal}, 1))"))
                 self.assertEqual(raised.exception.id, "invalid-format")
         # `<<` shifts integers, and nothing else.
-        shift = "export {} import {} struct Main {} impl Main = def main() -> Int32 = 1 << 4"
+        shift = "struct Main impl Main = def main() -> Int32 = 1 << 4"
         self.assertEqual(execute(compile_text(shift)), "16")
         with self.assertRaises(UserError) as raised:
             compile_text(
-                "export {} import {} struct S {} struct Main {} impl Main = def main() = let x = S {} << 1 in ()"
+                "struct S struct Main impl Main = def main() = let x = S {} << 1 in ()"
             )
         self.assertEqual(raised.exception.id, "undefined-operator")
 
@@ -965,7 +989,7 @@ class BackendTests(unittest.TestCase):
                 parse(main_program(f"Print.print({literal})"))
             self.assertEqual(raised.exception.id, "invalid-escape")
         with self.assertRaises(ParseError) as raised:
-            parse(r'export {} import {} struct E { extern def f() from "\x" }')
+            parse(r'struct E impl E = extern def f() from "\x"')
         self.assertEqual(raised.exception.id, "invalid-escape")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
@@ -1076,12 +1100,12 @@ class BackendTests(unittest.TestCase):
                 def twice<T: Any>(self, value: T) -> T = value
             trait B =
                 def name(self) -> Text
-            struct S {}
+            struct S
             impl S: A =
                 def name(self) -> Text = "a"
             impl S: B =
                 def name(self) -> Text = "b"
-            struct G {}
+            struct G
             impl G =
                 def both<T: A + B>(value: T) -> Text = A.name(value).concat(B.name(value))
             """)
@@ -1102,19 +1126,19 @@ class BackendTests(unittest.TestCase):
     def test_methods_are_checked_where_they_are_declared(self) -> None:
         # Nothing here is called by `main`, which only prints.
         failures = {
-            'struct Dead {}\nimpl Dead =\n    def broken() -> Int32 = "text"': "type-mismatch",
-            "struct Dead {}\nimpl Dead =\n    def show<T: Any>(x: T) -> Text = x.name()": "missing-method",
-            "struct Dead {}\nimpl Dead =\n    def one<T: Any>() -> T = 1": "type-mismatch",
+            'struct Dead\nimpl Dead =\n    def broken() -> Int32 = "text"': "type-mismatch",
+            "struct Dead\nimpl Dead =\n    def show<T: Any>(x: T) -> Text = x.name()": "missing-method",
+            "struct Dead\nimpl Dead =\n    def one<T: Any>() -> T = 1": "type-mismatch",
             "trait Tr =\n    def f(self) -> Int32 = self.missing()": "missing-method",
-            "trait Shape =\n    def area(self) -> Int32\nstruct Sq {}\nimpl Sq: Shape =\n    def area(self, extra: Bool) -> Int32 = 1": "signature-mismatch",
-            "trait Shape =\n    def area(self) -> Int32\nstruct Sq {}\nimpl Sq: Shape =\n    def area(self) -> Int64 = 1": "signature-mismatch",
+            "trait Shape =\n    def area(self) -> Int32\nstruct Sq\nimpl Sq: Shape =\n    def area(self, extra: Bool) -> Int32 = 1": "signature-mismatch",
+            "trait Shape =\n    def area(self) -> Int32\nstruct Sq\nimpl Sq: Shape =\n    def area(self) -> Int64 = 1": "signature-mismatch",
             # A method's type parameter needs the bounds the trait gives it.
-            "trait Tr =\n    def f<T: Any>(self, x: T) -> T\nstruct S {}\nimpl S: Tr =\n    def f<T: Eq>(self, x: T) -> T = x": "signature-mismatch",
+            "trait Tr =\n    def f<T: Any>(self, x: T) -> T\nstruct S\nimpl S: Tr =\n    def f<T: Eq>(self, x: T) -> T = x": "signature-mismatch",
             'trait Show =\n    def show(self) -> Text\nimpl Int32: Show =\n    def show(self) -> Text = "int"\nfor<T: Any>\nimpl T: Show =\n    def show(self) -> Text = "any"': "overlapping-impls",
-            "struct P {}\nimpl P =\n    def f() -> Int32 = 1\nimpl P =\n    def f() -> Int32 = 2": "duplicate-name",
+            "struct P\nimpl P =\n    def f() -> Int32 = 1\nimpl P =\n    def f() -> Int32 = 2": "duplicate-name",
             "struct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T> =\n    def f(self) -> Int32 = 1\nimpl B<Int32> =\n    def f(self) -> Int32 = 2": "duplicate-name",
             "derive(PartialEq)\nstruct F { f: Fn(Int32) -> Int32 }": "undefined-operator",
-            "trait Sub: PartialEq =\nstruct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T>: Sub =": "unsatisfied-bound",
+            "trait Sub: PartialEq\nstruct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T>: Sub": "unsatisfied-bound",
         }
         for declarations, id_ in failures.items():
             with self.subTest(declarations=declarations):
@@ -1134,10 +1158,10 @@ class BackendTests(unittest.TestCase):
             struct S { n: Int32 }
             impl S: Named =
                 def name(self) -> Text = "s"
-            impl S: Loud =
+            impl S: Loud
             impl S: Map =
                 def map<V: Any>(self, f: Fn(Int32) -> V) -> V = f(n)
-            struct G {}
+            struct G
             impl G =
                 def twice<T: Loud>(x: T) -> Text = fmt("{}{}", x.shout(), x.name())
             """)
@@ -1174,7 +1198,7 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
-        text = 'export {} import {} struct Main {} impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print { extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8" }'
+        text = 'struct Main impl Main = def main() = Print.print_utf8("héllo 🌍\\n".utf8()); Print.print_utf8("done".utf8()) struct Print impl Print = extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
         file = parse(text)
         module = lower.lower((modules.Source("main", file),), "Main")
         assert NODE is not None
@@ -1228,7 +1252,7 @@ class BackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "hello.snail"
             path.write_text(
-                'export {} import {} struct Main {} impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print { extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8" }'
+                'struct Main impl Main = def main() = Print.print_utf8("hello".utf8()) struct Print impl Print = extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8"'
             )
             command = [sys.executable, "-m", "snail.cli", "run", str(path), "Main"]
             result = subprocess.run(
@@ -1236,9 +1260,7 @@ class BackendTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "hello")
-            path.write_text(
-                "export {} import {} struct Main {} impl Main = def main() = let x = 1 / 0 in ()"
-            )
+            path.write_text("struct Main impl Main = def main() = let x = 1 / 0 in ()")
             result = subprocess.run(
                 command, cwd=directory, capture_output=True, text=True
             )
@@ -1296,11 +1318,9 @@ def main_program(body: str, declarations: str = "") -> str:
     """A program whose `main` is the body; `show(x)` prints x and a newline."""
     return "\n".join(
         (
-            "export {}",
-            "import {}",
             declarations,
-            'struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }',
-            "struct Main {}",
+            'struct Print impl Print = extern def print(text: Text) from "snail_runtime__print_utf8"',
+            "struct Main",
             "impl Main =",
             '    def show<T: Display>(value: T) = Print.print(fmt("{}\\n", value))',
             "    def main() =",

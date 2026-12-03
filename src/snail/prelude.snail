@@ -1,10 +1,9 @@
 #! What every module sees without importing it.
 
 export { Any, PartialEq, Eq, Display }
-import {}
 
 ## Every type implements Any, so `T: Any` asks nothing of T.
-trait Any =
+trait Any
 
 ## `==` and `!=`: `a == b` calls `a.eq(b)` unless the builtins compare a and b
 ## with one instruction.
@@ -14,7 +13,7 @@ trait PartialEq =
 
 ## An equality that is reflexive: every value equals itself. Floats are only
 ## PartialEq, since NaN is not equal to NaN.
-trait Eq: PartialEq =
+trait Eq: PartialEq
 
 impl Int8: PartialEq =
     def eq(self, other: Int8) -> Bool = self == other
@@ -52,35 +51,35 @@ impl Float32: PartialEq =
 impl Float64: PartialEq =
     def eq(self, other: Float64) -> Bool = self == other
 
-impl Int8: Eq =
+impl Int8: Eq
 
-impl Int16: Eq =
+impl Int16: Eq
 
-impl Int32: Eq =
+impl Int32: Eq
 
-impl Int64: Eq =
+impl Int64: Eq
 
-impl UInt8: Eq =
+impl UInt8: Eq
 
-impl UInt16: Eq =
+impl UInt16: Eq
 
-impl UInt32: Eq =
+impl UInt32: Eq
 
-impl UInt64: Eq =
+impl UInt64: Eq
 
-impl USize: Eq =
+impl USize: Eq
 
-impl Bool: Eq =
+impl Bool: Eq
 
 impl Unit: PartialEq =
     def eq(self, other: Unit) -> Bool = true
 
-impl Unit: Eq =
+impl Unit: Eq
 
 impl Text: PartialEq =
     def eq(self, other: Text) -> Bool = self.utf8() == other.utf8()
 
-impl Text: Eq =
+impl Text: Eq
 
 ## Spans are equal when their elements are, in order.
 for<T: PartialEq>
@@ -89,9 +88,9 @@ impl []T: PartialEq =
         self.len() == other.len() and Spans.equal_from(self, other, 0)
 
 for<T: Eq>
-impl []T: Eq =
+impl []T: Eq
 
-struct Spans {}
+struct Spans
 
 impl Spans =
     def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
@@ -149,7 +148,9 @@ impl Float64: Display =
 ## that read back as the same value at its own width: `0.1` as a Float32 is
 ## `0.1`, not the Float64 it widens to.
 struct Digits
-{ extern def int64(value: Int64) -> Text from "snail_runtime__format_int64"
-, extern def uint64(value: UInt64) -> Text from "snail_runtime__format_uint64"
-, extern def float32(value: Float32) -> Text from "snail_runtime__format_float32"
-, extern def float64(value: Float64) -> Text from "snail_runtime__format_float64" }
+
+impl Digits =
+    extern def int64(value: Int64) -> Text from "snail_runtime__format_int64"
+    extern def uint64(value: UInt64) -> Text from "snail_runtime__format_uint64"
+    extern def float32(value: Float32) -> Text from "snail_runtime__format_float32"
+    extern def float64(value: Float64) -> Text from "snail_runtime__format_float64"

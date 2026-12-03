@@ -47,7 +47,7 @@ All advice applies to both Python and Snail unless explicitly specified or inapp
     ```
 
 -   (Snail) Write a struct on one line when it fits: `struct Vec3f { x: Float32, y: Float32, z: Float32 }`,
-    and `struct Marker {}` with no fields. When it does not fit, put one field per line, commas first:
+    and `struct Marker` with no fields. When it does not fit, put one field per line, commas first:
 
     ```snail
     struct Vec3f

@@ -1,9 +1,6 @@
 #! Enums, match, and a recursive list.
 
-export {}
-import {}
-
-struct ShapeDemo {}
+struct ShapeDemo
 
 impl ShapeDemo =
     def main() =
@@ -30,4 +27,7 @@ impl Shape =
         | Shape.Rect(w, h) -> w * h
         | Shape.Empty -> 0
 
-struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

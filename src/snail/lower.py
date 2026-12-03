@@ -191,7 +191,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
-            for n in (*s.file.definitions, *synthesized(s.file))
+            for n in (*s.file.definitions, *derived(s.file))
             if isinstance(n, ast.Impl)
         )
         for s in sources
@@ -206,7 +206,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     definitions = tuple(
         (declared[s.name], n)
         for s in sources
-        for n in (*s.file.definitions, *synthesized(s.file))
+        for n in (*s.file.definitions, *derived(s.file))
     )
     return Declarations(declared, every, definitions)
 
@@ -289,40 +289,8 @@ def visible(
 
 
 #
-# Synthesized impls
+# Derived impls
 #
-
-
-def synthesized(file: ast.File) -> tuple[ast.Impl, ...]:
-    """The impls a file asks for without writing them: derived ones, and
-    one per struct that imports functions from the host."""
-    return (
-        *derived(file),
-        *(
-            imports(node)
-            for node in file.definitions
-            if isinstance(node, ast.Struct) and node.externs
-        ),
-    )
-
-
-def imports(node: ast.Struct) -> ast.Impl:
-    """`impl S =` holding the struct's extern defs, called as `S.f(...)`."""
-    if node.formals:
-        raise TypeCheckError(
-            node.externs[0].loc,
-            "extern-signature",
-            "only a struct without type parameters imports functions",
-        )
-    for d in node.externs:
-        if d.has_self or d.formals:
-            raise TypeCheckError(
-                d.loc,
-                "extern-signature",
-                "an extern def takes neither self nor type parameters",
-            )
-    head = ast.IdType(loc=node.loc, name=node.name)
-    return ast.Impl(loc=node.loc, type=head, def_list=node.externs)
 
 
 def derived(file: ast.File) -> tuple[ast.Impl, ...]:
@@ -477,6 +445,14 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     An impl lives in the module that declares its type or its trait.
     """
     check_members(node.def_list)
+    for d in node.def_list:
+        # The host supplies one function for an import, not one per type.
+        if d.link_name is not None and (d.formals or node.formals):
+            raise TypeCheckError(
+                d.loc,
+                "extern-signature",
+                "an extern def takes no type parameters, and neither does its impl",
+            )
     unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
     mentioned = mentioned_names(node.type)
     for formal in node.formals:

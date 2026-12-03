@@ -39,10 +39,11 @@ export default grammar({
 
     rules: {
         // A file is one module: what it exports, what it imports, then its
-        // definitions. Either list may be empty, but both are written.
+        // definitions. A file that exports or imports nothing leaves that
+        // clause out; when both are written, the export comes first.
         file: $ => seq(
-            field("export", $.export),
-            field("import", $.import),
+            optional(field("export", $.export)),
+            optional(field("import", $.import)),
             repeat(field("definition", choice($.struct, $.enum, $.trait, $.impl))),
         ),
 
@@ -78,17 +79,15 @@ export default grammar({
             ")",
         ),
 
-        // A struct is its fields and the functions it imports from the host,
-        // in braces like a record type: `struct Vec2 { x: Float32, y: Float32 }`.
-        // Its methods are in impl blocks, which may wrap the imports.
+        // A struct is its fields, in braces like a record type:
+        // `struct Vec2 { x: Float32, y: Float32 }`. One with no fields has no
+        // braces either: `struct Marker`. Its methods are in impl blocks.
         struct: $ => seq(
             repeat(field("attribute", $.attribute)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
-            "{",
-            comma(choice(field("field", $.field_decl), field("extern", $.extern_def))),
-            "}",
+            optional(seq("{", comma1(field("field", $.field_decl)), "}")),
         ),
 
         // `enum Color = Red | Green | Rgb(UInt8, UInt8, UInt8)`, the first bar
@@ -111,24 +110,25 @@ export default grammar({
         // `trait Eq: PartialEq =`: a type that implements Eq implements
         // PartialEq too, and a bound of Eq gives PartialEq's methods.
         // A method without a body is required of each impl; one with a body
-        // serves every impl, which cannot replace it.
+        // serves every impl, which cannot replace it. A trait with no
+        // methods has no `=` either: `trait Any`.
         trait: $ => seq(
             "trait",
             field("name", $.tid),
             optional(seq(":", sep1(field("super", $.type), "+"))),
-            "=",
-            repeat(field("body", choice($.def, $.abstract_def))),
+            optional(seq("=", repeat1(field("body", choice($.def, $.abstract_def))))),
         ),
 
         // `impl T =` gives T methods of its own; `impl T: Trait =` implements
         // a trait for it. Type parameters come first: `for<T: Show> impl ...`.
+        // An impl with no methods has no `=` either: `impl Int8: Eq`. A method
+        // is defined here or, as an `extern def`, imported from the host.
         impl: $ => seq(
             optional(seq("for", field("formals", $.formal_list))),
             "impl",
             field("type", $.type),
             optional(seq(":", field("trait", $.type))),
-            "=",
-            field("def_list", repeat($.def)),
+            optional(seq("=", field("def_list", repeat1(choice($.def, $.extern_def))))),
         ),
 
         field_decl: $ => seq(
@@ -150,8 +150,8 @@ export default grammar({
         // Required of each impl of the trait that declares it.
         abstract_def: $ => $._signature,
 
-        // A host function, imported under its link name. It takes no `self`
-        // and no type parameters.
+        // A method the host supplies, imported under its link name. It takes
+        // no type parameters.
         extern_def: $ => seq(
             "extern",
             $._signature,

@@ -1,9 +1,6 @@
 #! Traits, impl blocks, bounds, and a blanket impl.
 
-export {}
-import {}
-
-struct TraitDemo {}
+struct TraitDemo
 
 impl TraitDemo =
     def main() =
@@ -38,4 +35,7 @@ struct Point { x: Int32, y: Int32 }
 impl Point: Display =
     def display(self) -> Text = fmt("({}, {})", x, y)
 
-struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"

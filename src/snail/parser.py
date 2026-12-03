@@ -171,7 +171,6 @@ class Builder:
                     ),
                     name=text("name"),
                     field_list=children("field", ast.Field),
-                    externs=children("extern", ast.Def),
                 )
             case "enum":
                 return ast.Enum(

@@ -36,9 +36,9 @@ writes nothing.
 ## The language
 
 Each file is a module, named by its path from the entry file's directory:
-`geo/points.snail` is `geo.points`. A file starts with exactly one `export`,
-then exactly one `import`, either of them possibly empty (`export {}`), then its
-definitions.
+`geo/points.snail` is `geo.points`. A file starts with what it exports, then
+what it imports, then its definitions. A file that exports or imports nothing
+leaves that clause out.
 
 ```snail
 export { Point, Area }
@@ -56,9 +56,11 @@ trait, so every module sees the same impls of a trait. The prelude,
 `src/snail/prelude.snail`, is imported whole by every module.
 
 A struct is its fields, written in braces like a record type, `struct Vec2 {
-x: Float32, y: Float32 }`, or `struct Marker {}` with none; methods live in
-`impl` blocks. `impl Point =` gives a type methods of its own, and
-`impl Point: Shape =` implements a trait. A trait's
+x: Float32, y: Float32 }`; methods live in `impl` blocks. `impl Point =` gives a
+type methods of its own, and `impl Point: Shape =` implements a trait. What has
+nothing in it is written without the braces or the `=`: `struct Marker`,
+`trait Any`, `impl Int8: Eq`. A value of a struct with no fields is still
+`Marker {}`. A trait's
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
@@ -72,7 +74,7 @@ method of its own, are an error where they are declared when every type of one
 is a type of the other. A struct's or enum's bounds hold
 wherever its type is written: in fields, payloads, signatures and impl headers,
 checked once with rigid type parameters whether or not anything uses them, and
-in bodies. `trait Eq: PartialEq =` makes `PartialEq` a supertrait: implementing
+in bodies. `trait Eq: PartialEq` makes `PartialEq` a supertrait: implementing
 `Eq` requires it, and a bound of `Eq` gives its methods. Proving a bound that
 depends on itself is an error. A call looks for the method among every impl in
 scope, the type's own before traits'; two that both apply in one tier, a blanket
@@ -160,18 +162,22 @@ a loop over many values is written as one: it passes what it has so far to the
 next call, as `sum` in `examples/arrays_records.snail` does. Any other recursion
 is as deep as the stack allows.
 
-Runtime functions are imported by structs, alongside their fields, and called
-like static methods, `Print.print(fmt("n = {}\n", n))`. An impl block can wrap
-one in a method; an impl cannot import one itself.
+A method the runtime supplies is an `extern def` in an impl block, with the name
+the runtime knows it by. It is called like any method,
+`Print.print(fmt("n = {}\n", n))`, and it can be the method a trait requires. A
+struct holds fields alone, so it imports nothing itself.
 
 ```snail
-struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
+struct Print
+
+impl Print =
+    extern def print(text: Text) from "snail_runtime__print_utf8"
 ```
 
-An extern def has the signature of any def, minus `self` and type parameters,
-and only a struct without type parameters imports one. The compiler
-trusts the declared signature; instantiation fails on an import the runtime does
-not supply.
+An extern def has the signature of any def, `self` included, but no type
+parameters, and its impl has none either: the runtime supplies one function,
+not one for each type. The compiler trusts the declared signature; instantiation
+fails on an import the runtime does not supply.
 
 `[3]Int32` holds three values, its length a constant written in the type.
 `[]Int32` is a span: a view of some count of values held by an array.
