@@ -164,11 +164,11 @@ export default grammar({
         //
         // Expressions, loosest first
         //
-        // As in a yacc grammar for C, precedence is the shape of the rules: a
-        // level's operands come from the level below it, and every level is
-        // left-associative. `let`, `if`, `match` and closures run as far right
-        // as they can, so none is an operand of an operator: an expression may
-        // end in one, after a `;` if anything comes first.
+        // As in the yacc grammar for C (doc/c-grammar/c.y), precedence is the
+        // shape of the rules: a level's operands come from the level below it, and
+        // every level is left-associative. `let`, `if`, `match` and closures run
+        // as far right as they can, so none is an operand of an operator: an
+        // expression may end in one, after a `;` if anything comes first.
         //
 
         _expr: $ => choice(
