@@ -14,15 +14,22 @@ owner has not confirmed yet.
   compiler inserts every retain and release. There is no `Box` and no `Drop`.
 - `p.*` copies the value out of a box. Field access and method calls go
   through a box without writing `.*` (autoderef).
+- An array and a span are different things. An array `[n]T` is a value, held
+  inline wherever its owner is; it is on the heap only when it is boxed,
+  `&[n]T`. A span `[]T` refers to the contents of a boxed array.
+- A pointer and a span both put what they point at on the heap: making either
+  of a value that is not boxed boxes it.
 - A type that holds itself is written with `&`:
-  `enum List<T: Any> = Nil | Cons(T, &List<T>)`.
+  `enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }`.
 - The target is `wasm32` or `wasm64`, chosen when compiling.
 - No Rust in the runtime. The compiler emits the allocator as Wasm.
 
 ## The language (Proposed)
 
-- `&e` makes a box holding a copy of `e`. `&` is a prefix operator beside
-  `-`, `!` and `~`, and a type former: `&Point`, `&[4]Int32`.
+- `&e` puts the value of `e` in a new box. `&` is a prefix operator beside
+  `-`, `!` and `~`, and a type former: `&Point`, `&[4]Int32`. When `e` builds a
+  new value, as in `&Point { x = 1, y = 2 }`, it is built in the box, with no
+  copy.
 - Autoderef applies where a value is read: a field `p.x`, a method call
   `p.f()`, an index `p[i]`, the subject of a `match`, and a pattern that meets
   a box inside a payload. Only making a box (`&e`) and copying one out (`p.*`)
@@ -30,8 +37,10 @@ owner has not confirmed yet.
 - A method is looked up on `&T` first, then on `T`.
 - The prelude implements `PartialEq`, `Eq` and `Display` for `&T` through `T`.
 - `USize` is the pointer's width: 32 bits on `wasm32`, 64 on `wasm64`.
-- `xs.span()` on an array copies it into a new counted block and answers a
-  span over that block. `s.subspan` shares the block.
+- `a.span()` is a span over all of a boxed array. When `a` is a `&[n]T` the
+  span shares its box. When `a` is an array held anywhere else, in a local or
+  in a field, the array goes into a new box first, as `(&a).span()` would put
+  it. `s.subspan` shares the box of `s`.
 - A type with no finite size (`struct S { s: S }`) is an error, `infinite-size`.
 - `snail build file.snail Entry --arch wasm64`; `wasm32` is the default.
 
@@ -49,7 +58,8 @@ Layout follows C: fields in declaration order (records by name), each aligned
 to its own alignment, the whole padded to the largest. Sizes on `wasm32`, with
 `wasm64` in parentheses:
 
-- `&T`: 4 (8). A span `[]T` and `Text`: root, offset, count: 12 (24).
+- `&T`: 4 (8). A span `[]T` and `Text`: the boxed array, an offset into it and
+  a count: 12 (24).
 - A closure: table index of its code and its environment box: 8 (16).
 - An enum: a 4-byte tag, then a payload as large as its largest case.
 - `[n]T`: `n` elements, each padded to the element's alignment.
@@ -60,10 +70,14 @@ The heap holds three kinds of block. Each starts with a count word; a count of
 | Block | Layout | Freed by |
 | --- | --- | --- |
 | Box of `T` | count, `T` | glue for `T`, known where it is released |
-| Array root | count, length, elements | glue for the element type, run `length` times |
+| Boxed array, `&[n]T` | count, length, elements | glue for the element type, run `length` times |
 | Closure environment | count, table index of its glue, captures | that glue, called indirectly |
 
-A text literal is an array root in the module's data, with count -1.
+A boxed array stores its length because a span that refers to it has the type
+`[]T`, which does not say how many elements to release. A `&[n]T` and every
+span of it hold the same block and share its count.
+
+A text literal is a boxed array of bytes in the module's data, with count -1.
 
 ## Frames and calls
 
@@ -128,8 +142,9 @@ it frees, so blocks carry no size header.
 - An `extern def` gets scalars as Wasm values and each memory value as its
   address. JavaScript reads the bytes straight from the memory's buffer.
 - For a memory result the host receives the `out` address and writes there. To
-  hand back text it calls the exported `snail_alloc_bytes(length)`, writes the
-  bytes, and stores root, offset and count at `out`.
+  hand back text it calls the exported `snail_alloc_bytes(length)` for a
+  boxed array of bytes, writes the bytes, and stores the box, an offset of 0
+  and the count at `out`.
 - On `wasm64` addresses reach JavaScript as BigInt; the runtime converts them.
 
 ## Milestones
