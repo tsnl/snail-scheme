@@ -21,14 +21,14 @@ __all__ = [
     "Layout",
     "Method",
     "Scope",
-    "bind_formals",
+    "bind_type_parameters",
     "declare",
     "lookup_type",
-    "mentioned_names",
-    "resolve",
+    "require_unique_names",
+    "resolve_type",
     "round_up",
     "trait_named",
-    "unique",
+    "type_names_mentioned",
 ]
 
 
@@ -58,7 +58,6 @@ class Declarations:
 
 
 def declare(sources: tuple[modules.Source, ...]) -> Declarations:
-    """Name what each module declares, exports and imports, and check its impls."""
     library = modules.library()
     for s in sources:
         if modules.in_library(s.name):
@@ -75,14 +74,14 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         s.name: {**own[s.name], **declare_constants(s.file, declared[s.name])}
         for s in sources
     }
-    exported = {s.name: exports(s.file, named[s.name]) for s in sources}
+    exported = {s.name: exported_names(s.file, named[s.name]) for s in sources}
     for s in sources:
-        for name, seen in visible(s, named, exported).items():
+        for name, seen in visible_names(s, named, exported).items():
             if isinstance(seen, t.ConstDecl):
                 declared[s.name].constants[name] = seen
             else:
                 declared[s.name].visible[name] = seen
-    written = {s.name: with_derived(s.file) for s in sources}
+    written = {s.name: definitions_with_derived(s.file) for s in sources}
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
@@ -92,7 +91,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
         for s in sources
     }
     every = tuple(i for group in impls.values() for i in group)
-    bundles = bundle(every, own)
+    bundles = bundle_impls(every, own)
     for s in sources:
         scope = declared[s.name]
         for declaration in dict.fromkeys(scope.visible.values()):
@@ -119,10 +118,10 @@ class Context:
         default_factory=dict
     )
 
-    def parameter(
+    def type_parameter(
         self, formal: ast.Formal, actual: t.Type | None, module: t.Module
     ) -> t.ParamType:
-        check_type_name(formal.name, formal.loc)
+        require_free_type_name(formal.name, formal.loc)
         if formal.type is not None:
             return const_parameter(formal, actual)
         if not formal.bounds:
@@ -132,13 +131,14 @@ class Context:
                 f"{formal.name} needs a bound; write {formal.name}: Any",
             )
         bounds = tuple(trait_named(b, module.visible) for b in formal.bounds)
-        closure = dict.fromkeys(b for bound in bounds for b in self.required(bound))
+        closure = dict.fromkeys(
+            b for bound in bounds for b in self.with_supertraits(bound)
+        )
         return t.ParamType(formal.name, tuple(closure), actual)
 
-    def parameters(
+    def rigid_parameters(
         self, types: Scope, module: t.Module, formals: tuple[ast.Formal, ...]
     ) -> dict[str, t.ParamType]:
-        """Each type parameter as a type of its own that stands for nothing."""
         for formal in formals:
             if formal.name in types:
                 raise TypeCheckError(
@@ -147,14 +147,12 @@ class Context:
                     f"{formal.name} already names a type here; a type parameter"
                     " cannot take its name",
                 )
-        return {f.name: self.parameter(f, None, module) for f in formals}
+        return {f.name: self.type_parameter(f, None, module) for f in formals}
 
-    def required(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
-        """A trait and every trait it requires: what a bound of it promises."""
+    def with_supertraits(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
         return (trait, *self.supertraits(trait))
 
     def supertraits(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
-        """Every trait a trait requires, directly or through another."""
         found: dict[t.TraitDecl, None] = {}
         pending = [trait_named(n, trait.module.visible) for n in trait.node.supers]
         while pending:
@@ -166,20 +164,19 @@ class Context:
                 )
         return tuple(found)
 
-    def view(self, method: Method) -> ast.Def:
+    def caller_declaration(self, method: Method) -> ast.Def:
         """The declaration a caller checks against: a trait's, when it has one."""
         trait = method.impl.trait
         if trait is None:
             return method.node
         return next(m for m in trait.node.body if m.name == method.node.name)
 
-    def home(self, method: Method, node: ast.Def) -> t.Module:
-        """Where a method's declaration is written: its impl, or its trait's body."""
+    def declaring_module(self, method: Method, node: ast.Def) -> t.Module:
         if node in method.impl.node.def_list or method.impl.trait is None:
             return method.impl.module
         return method.impl.trait.module
 
-    def lookup(
+    def lookup_method(
         self,
         receiver: t.Type,
         name: str,
@@ -192,14 +189,14 @@ class Context:
         tried, so that two that both apply are reported. `only` names the one
         trait to look in, as `Trait.method(value)` asks."""
         for traits in (False, True):
-            found = self.candidates(receiver, name, module, only, traits)
+            found = self.method_candidates(receiver, name, module, only, traits)
             if len(found) > 1:
-                raise ambiguous(receiver, name, found, loc)
+                raise ambiguous_method_error(receiver, name, found, loc)
             if found:
                 return found[0]
         return None
 
-    def candidates(
+    def method_candidates(
         self,
         receiver: t.Type,
         name: str,
@@ -212,15 +209,15 @@ class Context:
             for impl in module.impls
             if (impl.trait is not None) == traits
             and (only is None or impl.trait is only)
-            for m in self.offer(impl, receiver, name)
+            for m in self.impl_method(impl, receiver, name)
         )
         if not traits:
-            return self.supplied(receiver, name, only) + found
+            return self.builtin_candidates(receiver, name, only) + found
         if isinstance(receiver, t.ParamType):
-            return self.with_bounds(receiver, name, only, found)
+            return self.with_bound_methods(receiver, name, only, found)
         return found
 
-    def supplied(
+    def builtin_candidates(
         self, receiver: t.Type, name: str, only: t.TraitDecl | None
     ) -> tuple[Builtin | Cast, ...]:
         found = next((m for m in builtin_methods(receiver) if m.name == name), None)
@@ -229,7 +226,7 @@ class Context:
             return (Cast(receiver, pod),) if only in (None, pod) else ()
         return (found,) if found is not None and only is None else ()
 
-    def with_bounds(
+    def with_bound_methods(
         self,
         receiver: t.ParamType,
         name: str,
@@ -240,20 +237,20 @@ class Context:
         that trait in scope is the same method, not another."""
         promised = tuple(
             m
-            for m in self.through_bounds(receiver, name)
+            for m in self.bound_methods(receiver, name)
             if only is None or m.impl.trait is only
         )
         traits = {m.impl.trait for m in promised}
         return tuple(m for m in found if m.impl.trait not in traits) + promised
 
-    def packed(self, type_: t.StructType | t.RecordType) -> bool:
-        """Whether a struct's or record's fields fill it: no byte of padding
-        is between two of them or after the last."""
+    def has_no_padding(self, type_: t.StructType | t.RecordType) -> bool:
         sizes = (
-            0 if self.zero_size(f.type) else self.layout(f.type).size
+            0 if self.is_zero_size(f.type) else self.layout(f.type).size
             for f in self.fields(type_)
         )
-        return sum(sizes) == (0 if self.zero_size(type_) else self.layout(type_).size)
+        return sum(sizes) == (
+            0 if self.is_zero_size(type_) else self.layout(type_).size
+        )
 
     def require_pod(self, impl: t.ImplDecl, type_: t.Type) -> None:
         """A struct that says it is Pod: every field is, and no byte of the
@@ -271,7 +268,7 @@ class Context:
                     f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
                     " which is not Pod",
                 )
-        if not self.packed(type_):
+        if not self.has_no_padding(type_):
             raise TypeCheckError(
                 loc,
                 "not-pod",
@@ -280,12 +277,11 @@ class Context:
             )
 
     def prelude_trait(self, name: str) -> t.TraitDecl:
-        """A trait of the prelude's that the compiler knows by name."""
         trait = self.declarations.modules[modules.prelude().name].visible[name]
         assert isinstance(trait, t.TraitDecl)
         return trait
 
-    def through_bounds(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
+    def bound_methods(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
         """A bound's method: from the impl of that trait for the type the
         parameter stands for, or from the trait itself while it stands for none."""
         actual = receiver.actual
@@ -297,7 +293,7 @@ class Context:
         )
         if actual is None:
             return tuple(
-                Method(receiver, d, self.requirement(trait), ())
+                Method(receiver, d, self.bound_impl(trait), ())
                 for trait, d in declaring
             )
         return tuple(
@@ -305,10 +301,10 @@ class Context:
             for trait, _ in declaring
             for impl in self.declarations.impls
             if impl.trait is trait
-            for m in self.offer(impl, actual, name)
+            for m in self.impl_method(impl, actual, name)
         )
 
-    def requirement(self, trait: t.TraitDecl) -> t.ImplDecl:
+    def bound_impl(self, trait: t.TraitDecl) -> t.ImplDecl:
         """What a bound promises before any type is known: an impl of the trait
         with no methods of its own, so a call sees the trait's declarations."""
         if trait not in self.requirements:
@@ -321,19 +317,18 @@ class Context:
             self.requirements[trait] = t.ImplDecl(node, trait, trait.module)
         return self.requirements[trait]
 
-    def offer(
+    def impl_method(
         self, impl: t.ImplDecl, receiver: t.Type, name: str
     ) -> tuple[Method, ...]:
-        """The impl's method of that name, if the impl applies to the receiver."""
         defs = impl.node.def_list + (impl.trait.node.body if impl.trait else ())
         node = next((d for d in defs if d.name == name and d.body is not None), None)
         node = node or next((d for d in defs if d.name == name), None)
         if node is None:
             return ()
-        bindings = self.match(impl, receiver)
+        bindings = self.match_impl(impl, receiver)
         return () if bindings is None else (Method(receiver, node, impl, bindings),)
 
-    def match(
+    def match_impl(
         self, impl: t.ImplDecl, receiver: t.Type
     ) -> tuple[tuple[str, t.Type], ...] | None:
         """Bind the impl's type parameters to the receiver, or fail without error.
@@ -342,11 +337,11 @@ class Context:
         """
         formals = impl.node.formals
         names = frozenset(f.name for f in formals)
-        bound = bind_formals(impl.node.type, receiver, names, {})
+        bound = bind_type_parameters(impl.node.type, receiver, names, {})
         if any(f.name not in bound for f in formals):
             return None
         try:
-            header = resolve(impl.node.type, {**impl.module.visible, **bound})
+            header = resolve_type(impl.node.type, {**impl.module.visible, **bound})
         except TypeCheckError:
             return None
         if header != receiver:
@@ -371,47 +366,47 @@ class Context:
                 )
         return tuple((f.name, bound[f.name]) for f in formals)
 
-    def resolve(self, node: ast.Type, scope: Scope) -> t.Type:
-        """Resolve a written type, checking each struct's and enum's bounds."""
-        type_ = resolve(node, scope)
-        self.check_type_bounds(type_, node.loc)
+    def resolve_bounded_type(self, node: ast.Type, scope: Scope) -> t.Type:
+        type_ = resolve_type(node, scope)
+        self.require_type_bounds(type_, node.loc)
         return type_
 
-    def check_type_bounds(self, type_: t.Type, loc: Loc) -> None:
+    def require_type_bounds(self, type_: t.Type, loc: Loc) -> None:
         match type_:
             case (
                 t.StructType(declaration=declaration, arguments=arguments)
                 | t.EnumType(declaration=declaration, arguments=arguments)
             ):
-                self.check_bounds(
+                self.require_bounds(
                     declaration.node.formals, arguments, loc, declaration.module
                 )
                 for argument in arguments:
-                    self.check_type_bounds(argument, loc)
+                    self.require_type_bounds(argument, loc)
             case (
                 t.ArrayType(element=element)
                 | t.SpanType(element=element)
                 | t.BoxType(element=element)
             ):
-                self.check_type_bounds(element, loc)
+                self.require_type_bounds(element, loc)
             case t.RecordType(fields=fields):
                 for f in fields:
-                    self.check_type_bounds(f.type, loc)
+                    self.require_type_bounds(f.type, loc)
             case t.FnType(params=params, result=result):
                 for part in (*params, result):
-                    self.check_type_bounds(part, loc)
+                    self.require_type_bounds(part, loc)
             case t.PrimitiveType() | t.ParamType() | t.LengthType():
                 pass
 
-    def rigid(
+    def with_rigid_parameters(
         self, types: Scope, module: t.Module, formals: tuple[ast.Formal, ...]
     ) -> Scope:
-        return {**types, **self.parameters(types, module, formals)}
+        return {**types, **self.rigid_parameters(types, module, formals)}
 
-    def header(self, impl: t.ImplDecl) -> t.Type:
-        """The type an impl is for, its own type parameters rigid."""
-        scope = self.rigid(impl.module.visible, impl.module, impl.node.formals)
-        return resolve(impl.node.type, scope)
+    def rigid_impl_type(self, impl: t.ImplDecl) -> t.Type:
+        scope = self.with_rigid_parameters(
+            impl.module.visible, impl.module, impl.node.formals
+        )
+        return resolve_type(impl.node.type, scope)
 
     def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
         """Whether an impl applies; asking this again while asking it is an error."""
@@ -422,7 +417,7 @@ class Context:
         pod = self.prelude_trait("Pod")
         if isinstance(type_, t.RecordType) and trait is pod:
             # No impl can be written for every record.
-            return self.packed(type_) and all(
+            return self.has_no_padding(type_) and all(
                 self.implements(f.type, pod) for f in type_.fields
             )
         key = (t.describe(type_, qualified=True), trait.qualified)
@@ -435,21 +430,21 @@ class Context:
         self.matching.add(key)
         try:
             return any(
-                self.match(impl, type_) is not None
+                self.match_impl(impl, type_) is not None
                 for impl in self.declarations.impls
                 if impl.trait is trait
             )
         finally:
             self.matching.discard(key)
 
-    def check_bounds(
+    def require_bounds(
         self,
         formals: tuple[ast.Formal, ...],
         arguments: tuple[t.Type, ...],
         loc: Loc,
         module: t.Module,
     ) -> None:
-        check_kinds(formals, arguments, loc)
+        require_kinds(formals, arguments, loc)
         for formal, argument in zip(formals, arguments, strict=True):
             for node in formal.bounds:
                 trait = trait_named(node, module.visible)
@@ -463,10 +458,9 @@ class Context:
 
     @property
     def word(self) -> int:
-        """The size of an address, in bytes."""
         return 8 if self.pointer.valtype == "i64" else 4
 
-    def zero_size(self, type_: t.Type) -> bool:
+    def is_zero_size(self, type_: t.Type) -> bool:
         """Unit, an array of none or of zero-size values, or a struct of them.
 
         A struct that holds itself is not, though it is never built: it is
@@ -477,13 +471,13 @@ class Context:
             case t.PrimitiveType(name=name):
                 return name == "Unit"
             case t.ArrayType(element=element):
-                return type_.count == 0 or self.zero_size(element)
+                return type_.count == 0 or self.is_zero_size(element)
             case t.StructType() | t.RecordType():
                 name = t.describe(type_, qualified=True)
                 if name not in self.sizes:
                     self.sizes[name] = False
                     fields = self.fields(type_)
-                    self.sizes[name] = all(self.zero_size(f.type) for f in fields)
+                    self.sizes[name] = all(self.is_zero_size(f.type) for f in fields)
                 return self.sizes[name]
             case _:
                 return False
@@ -518,11 +512,13 @@ class Context:
                 inner = self.layout(element)
                 layout = Layout(type_.count * inner.stride, inner.align)
             case t.StructType() | t.RecordType():
-                _, layout = self.arrange(tuple(f.type for f in self.fields(type_)))
+                _, layout = self.layout_in_sequence(
+                    tuple(f.type for f in self.fields(type_))
+                )
             case t.EnumType():
                 # A tag, then room for the largest case.
                 cases = tuple(
-                    self.arrange(tuple(f.type for f in fields))[1]
+                    self.layout_in_sequence(tuple(f.type for f in fields))[1]
                     for _, fields in self.cases(type_)
                 )
                 align = max(TAG_BYTES, *(c.align for c in cases))
@@ -538,26 +534,27 @@ class Context:
         return layout
 
     def size(self, type_: t.Type) -> int:
-        return 0 if self.zero_size(type_) else self.layout(type_).size
+        return 0 if self.is_zero_size(type_) else self.layout(type_).size
 
     def stride(self, type_: t.Type) -> int:
-        return 0 if self.zero_size(type_) else self.layout(type_).stride
+        return 0 if self.is_zero_size(type_) else self.layout(type_).stride
 
-    def arrange(self, types: tuple[t.Type, ...]) -> tuple[tuple[int, ...], Layout]:
+    def layout_in_sequence(
+        self, types: tuple[t.Type, ...]
+    ) -> tuple[tuple[int, ...], Layout]:
         """Where each of some values sits when they are stored one after
         another, each at its own alignment, and the layout of the whole."""
         offsets: list[int] = []
         size, align = 0, 1
         for type_ in types:
-            inner = Layout(0, 1) if self.zero_size(type_) else self.layout(type_)
+            inner = Layout(0, 1) if self.is_zero_size(type_) else self.layout(type_)
             size = round_up(size, inner.align)
             offsets.append(size)
             size += inner.size
             align = max(align, inner.align)
         return tuple(offsets), Layout(round_up(size, align), align)
 
-    def payload(self, type_: t.EnumType) -> int:
-        """Where an enum's fields start, after its tag."""
+    def payload_offset(self, type_: t.EnumType) -> int:
         return round_up(TAG_BYTES, self.layout(type_).align)
 
     def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Field, ...]], ...]:
@@ -589,46 +586,50 @@ class Context:
         arguments = dict(zip(formals, type_.arguments, strict=True))
         scope = {**declaration.module.visible, **arguments}
         return tuple(
-            t.Field(f.declaration.name, self.resolve(f.declaration.type, scope))
+            t.Field(
+                f.declaration.name, self.resolve_bounded_type(f.declaration.type, scope)
+            )
             for f in fields
         )
 
-    def declared_type(
+    def rigid_declared_type(
         self, module: t.Module, node: ast.Struct | ast.Enum
     ) -> t.StructType | t.EnumType:
         declaration = module.visible[node.name]
-        formals = self.parameters(module.visible, module, node.formals)
+        formals = self.rigid_parameters(module.visible, module, node.formals)
         arguments = tuple(formals.values())
         if isinstance(declaration, t.StructDecl):
             return t.StructType(declaration, arguments)
         assert isinstance(declaration, t.EnumDecl)
         return t.EnumType(declaration, arguments)
 
-    def impl_of(self, node: ast.Impl) -> t.ImplDecl:
+    def impl_declared_by(self, node: ast.Impl) -> t.ImplDecl:
         return next(i for i in self.declarations.impls if i.node is node)
 
     def method_scope(self, method: Method, arguments: tuple[t.Type, ...]) -> Scope:
         """What type names mean in a method's body at its type arguments. Each
         type parameter is a type of its own there, and so is `Self` in a
         trait's own method."""
-        home = self.home(method, method.node)
+        home = self.declaring_module(method, method.node)
         types = home.visible
         impl_formals = {
-            f.name: self.parameter(f, actual, method.impl.module)
+            f.name: self.type_parameter(f, actual, method.impl.module)
             for f, (_, actual) in zip(
                 method.impl.node.formals, method.bindings, strict=True
             )
         }
         own = {
-            f.name: self.parameter(f, actual, home)
+            f.name: self.type_parameter(f, actual, home)
             for f, actual in zip(method.node.formals, arguments, strict=True)
         }
         if method.node in method.impl.node.def_list:
-            self_type = resolve(method.impl.node.type, {**types, **impl_formals})
+            self_type = resolve_type(method.impl.node.type, {**types, **impl_formals})
         else:
             trait = method.impl.trait
             assert trait is not None
-            self_type = t.ParamType("Self", self.required(trait), method.receiver)
+            self_type = t.ParamType(
+                "Self", self.with_supertraits(trait), method.receiver
+            )
         return {**types, **impl_formals, "Self": self_type, **own}
 
 
@@ -692,7 +693,7 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
             return ()
 
 
-def ambiguous(
+def ambiguous_method_error(
     receiver: t.Type,
     name: str,
     found: tuple[Method | Builtin | Cast, ...],
@@ -725,8 +726,6 @@ def lookup_type(scope: Scope, name: str, loc: Loc) -> t.Type | t.Declaration:
 
 @dataclass(frozen=True)
 class Layout:
-    """A value's size and alignment in memory, in bytes."""
-
     size: int
     align: int
 
@@ -742,25 +741,30 @@ class Layout:
 
 
 def declare_names(file: ast.File, module: t.Module) -> dict[str, t.Declaration]:
-    """The structs, enums and traits a module declares."""
     named = tuple(n for n in file.definitions if not isinstance(n, ast.Impl))
-    unique(tuple((n.name, n.loc) for n in named), "definition")
+    require_unique_names(tuple((n.name, n.loc) for n in named), "definition")
     found: dict[str, t.Declaration] = {}
     for node in named:
-        check_type_name(node.name, node.loc)
+        require_free_type_name(node.name, node.loc)
         if isinstance(node, ast.Struct):
             fields = tuple((f.declaration.name, f.loc) for f in node.field_list)
-            unique(fields, "field")
-            unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
+            require_unique_names(fields, "field")
+            require_unique_names(
+                tuple((f.name, f.loc) for f in node.formals), "type parameter"
+            )
             found[node.name] = t.StructDecl(node, module)
         elif isinstance(node, ast.Enum):
-            unique(tuple((c.name, c.loc) for c in node.cases), "case")
+            require_unique_names(tuple((c.name, c.loc) for c in node.cases), "case")
             for c in node.cases:
-                unique(tuple((f.declaration.name, f.loc) for f in c.fields), "field")
-            unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
+                require_unique_names(
+                    tuple((f.declaration.name, f.loc) for f in c.fields), "field"
+                )
+            require_unique_names(
+                tuple((f.name, f.loc) for f in node.formals), "type parameter"
+            )
             found[node.name] = t.EnumDecl(node, module)
         else:
-            check_members(node.body)
+            require_unique_members(node.body)
             found[node.name] = t.TraitDecl(node, module)
     return found
 
@@ -768,11 +772,11 @@ def declare_names(file: ast.File, module: t.Module) -> dict[str, t.Declaration]:
 def declare_constants(file: ast.File, module: t.Module) -> dict[str, t.ConstDecl]:
     """The consts a module declares. Their names are lower case, so none is a
     type's."""
-    unique(tuple((c.name, c.loc) for c in file.constants), "const")
+    require_unique_names(tuple((c.name, c.loc) for c in file.constants), "const")
     return {c.name: t.ConstDecl(c, module) for c in file.constants}
 
 
-def exports(file: ast.File, own: Mapping[str, Named]) -> Mapping[str, Named]:
+def exported_names(file: ast.File, own: Mapping[str, Named]) -> Mapping[str, Named]:
     names = tuple((n, e.loc) for e in file.exports for n in e.names)
     for name, loc in names:
         if name not in own:
@@ -782,7 +786,7 @@ def exports(file: ast.File, own: Mapping[str, Named]) -> Mapping[str, Named]:
     return {name: own[name] for name, _ in names}
 
 
-def imported(source: modules.Source) -> tuple[tuple[str, tuple[str, ...]], ...]:
+def imported_names(source: modules.Source) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Each module a module imports from, and the names it imports; the prelude
     is imported whole by every other module."""
     prelude = modules.prelude()
@@ -794,7 +798,7 @@ def imported(source: modules.Source) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return implicit + tuple((i.module, i.names) for i in source.file.imports)
 
 
-def visible(
+def visible_names(
     source: modules.Source,
     own: Mapping[str, Mapping[str, Named]],
     exported: Mapping[str, Mapping[str, Named]],
@@ -802,7 +806,7 @@ def visible(
     """What a module declares, then what it imports; a name may be seen once."""
     seen: dict[str, Named] = dict(own[source.name])
     locs = {i.module: i.loc for i in source.file.imports}
-    for module, names in imported(source):
+    for module, names in imported_names(source):
         loc = locs.get(module, source.file.loc)
         if module not in exported:
             raise TypeCheckError(loc, "missing-module", f"no module {module}")
@@ -830,7 +834,7 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
 
     An impl lives in the module that declares its type or its trait.
     """
-    check_members(node.def_list)
+    require_unique_members(node.def_list)
     for d in node.def_list:
         # The host supplies one function for an import, not one per type.
         if d.link_name is not None and (d.formals or node.formals):
@@ -839,8 +843,8 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
                 "extern-signature",
                 "an extern def takes no type parameters, and neither does its impl",
             )
-    unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
-    mentioned = mentioned_names(node.type)
+    require_unique_names(tuple((f.name, f.loc) for f in node.formals), "type parameter")
+    mentioned = type_names_mentioned(node.type)
     for formal in node.formals:
         if formal.name not in mentioned:
             raise TypeCheckError(
@@ -885,7 +889,7 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     return t.ImplDecl(node, trait, module)
 
 
-def bundle(
+def bundle_impls(
     impls: tuple[t.ImplDecl, ...],
     own: Mapping[str, Mapping[str, t.Declaration]],
 ) -> Mapping[t.Declaration, t.Bundle]:
@@ -910,7 +914,7 @@ def is_builtin_impl(node: ast.Impl) -> bool:
     return node.trait is None and not isinstance(node.type, ast.IdType)
 
 
-def check_type_name(name: str, loc: Loc) -> None:
+def require_free_type_name(name: str, loc: Loc) -> None:
     """No declaration or type parameter takes a builtin type's name, which
     would go on meaning the builtin wherever a type is written."""
     if name in BUILTIN_TYPE_NAMES:
@@ -919,11 +923,13 @@ def check_type_name(name: str, loc: Loc) -> None:
         )
 
 
-def check_members(defs: tuple[ast.Def, ...]) -> None:
-    unique(tuple((d.name, d.loc) for d in defs), "method")
+def require_unique_members(defs: tuple[ast.Def, ...]) -> None:
+    require_unique_names(tuple((d.name, d.loc) for d in defs), "method")
     for d in defs:
-        unique(tuple((p.name, p.loc) for p in d.params), "parameter")
-        unique(tuple((f.name, f.loc) for f in d.formals), "type parameter")
+        require_unique_names(tuple((p.name, p.loc) for p in d.params), "parameter")
+        require_unique_names(
+            tuple((f.name, f.loc) for f in d.formals), "type parameter"
+        )
 
 
 def trait_named(
@@ -940,21 +946,23 @@ def trait_named(
     return found
 
 
-def mentioned_names(node: ast.Type) -> frozenset[str]:
+def type_names_mentioned(node: ast.Type) -> frozenset[str]:
     match node:
         case ast.IdType(name=name, arguments=arguments):
-            return frozenset((name,)).union(*map(mentioned_names, arguments))
+            return frozenset((name,)).union(*map(type_names_mentioned, arguments))
         case ast.Const(value=str() as name):
             return frozenset((name,))
         case ast.ArrayType(element=element, length=length):
-            named = mentioned_names(length) if length else frozenset[str]()
-            return mentioned_names(element) | named
+            named = type_names_mentioned(length) if length else frozenset[str]()
+            return type_names_mentioned(element) | named
         case ast.BoxType(element=element):
-            return mentioned_names(element)
+            return type_names_mentioned(element)
         case ast.RecordType(fields=fields):
-            return frozenset[str]().union(*(mentioned_names(p.type) for p in fields))
+            return frozenset[str]().union(
+                *(type_names_mentioned(p.type) for p in fields)
+            )
         case ast.FnType(params=params, result=result):
-            return frozenset[str]().union(*map(mentioned_names, (*params, result)))
+            return frozenset[str]().union(*map(type_names_mentioned, (*params, result)))
         case _:
             return frozenset()
 
@@ -964,23 +972,27 @@ def mentioned_names(node: ast.Type) -> frozenset[str]:
 #
 
 
-def with_derived(
+def definitions_with_derived(
     file: ast.File,
 ) -> tuple[ast.Struct | ast.Enum | ast.Trait | ast.Impl, ...]:
     """A file's definitions, each struct or enum followed by the impls its
     `derive(...)` asks for, written out as source would write them."""
     return tuple(
-        definition for node in file.definitions for definition in (node, *derived(node))
+        definition
+        for node in file.definitions
+        for definition in (node, *derived_impls(node))
     )
 
 
-def derived(node: ast.Struct | ast.Enum | ast.Trait | ast.Impl) -> tuple[ast.Impl, ...]:
+def derived_impls(
+    node: ast.Struct | ast.Enum | ast.Trait | ast.Impl,
+) -> tuple[ast.Impl, ...]:
     if not isinstance(node, ast.Struct | ast.Enum):
         return ()
-    return tuple(derive(node, trait) for trait in node.derives)
+    return tuple(derive_impl(node, trait) for trait in node.derives)
 
 
-def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
+def derive_impl(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
     """`impl T: Trait` for the type, each type parameter bounded by the trait too."""
     loc = trait.loc
     match trait.name:
@@ -1011,8 +1023,8 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
         body = all_equal(
             tuple(
                 (
-                    field_of("self", f.declaration.name, loc),
-                    field_of("other", f.declaration.name, loc),
+                    field_read("self", f.declaration.name, loc),
+                    field_read("other", f.declaration.name, loc),
                 )
                 for f in node.field_list
             ),
@@ -1079,7 +1091,7 @@ def case_equality(enum: str, case: ast.EnumCase, alone: bool, loc: Loc) -> ast.M
     return ast.MatchArm(loc=loc, pattern=pattern("left"), body=inner)
 
 
-def field_of(name: str, field_name: str, loc: Loc) -> ast.Expr:
+def field_read(name: str, field_name: str, loc: Loc) -> ast.Expr:
     return ast.DotExpr(
         loc=loc, receiver=ast.LidExpr(loc=loc, name=name), member=field_name
     )
@@ -1104,34 +1116,37 @@ def all_equal(pairs: tuple[tuple[ast.Expr, ast.Expr], ...], loc: Loc) -> ast.Exp
 #
 
 
-def resolve(node: ast.Type, scope: Scope) -> t.Type:
+def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
     match node:
         case ast.Const():
             return resolve_length(node, scope)
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
         case ast.BoxType(element=element):
-            return t.BoxType(resolve(element, scope))
+            return t.BoxType(resolve_type(element, scope))
         case ast.ArrayType(element=element, length=None):
-            return t.SpanType(resolve(element, scope))
+            return t.SpanType(resolve_type(element, scope))
         case ast.ArrayType(element=element, length=ast.Const() as written):
-            return t.ArrayType(resolve(element, scope), resolve_length(written, scope))
+            return t.ArrayType(
+                resolve_type(element, scope), resolve_length(written, scope)
+            )
         case ast.RecordType(fields=fields):
-            unique(tuple((p.name, p.loc) for p in fields), "field")
-            resolved = (t.Field(p.name, resolve(p.type, scope)) for p in fields)
+            require_unique_names(tuple((p.name, p.loc) for p in fields), "field")
+            resolved = (t.Field(p.name, resolve_type(p.type, scope)) for p in fields)
             return t.RecordType(tuple(sorted(resolved, key=lambda f: f.name)))
         case ast.FnType(params=params, result=result):
             return t.FnType(
-                tuple(resolve(p, scope) for p in params), resolve(result, scope)
+                tuple(resolve_type(p, scope) for p in params),
+                resolve_type(result, scope),
             )
         case ast.IdType(name=name, arguments=arguments):
             found = lookup_type(scope, name, node.loc)
-            resolved = tuple(resolve(a, scope) for a in arguments)
+            resolved = tuple(resolve_type(a, scope) for a in arguments)
             match found:
                 case t.StructDecl(node=declaration) if len(resolved) == len(
                     declaration.formals
                 ):
-                    check_kinds(declaration.formals, resolved, node.loc)
+                    require_kinds(declaration.formals, resolved, node.loc)
                     return t.StructType(found, resolved)
                 case t.StructDecl(node=declaration):
                     raise TypeCheckError(
@@ -1142,7 +1157,7 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
                 case t.EnumDecl(node=declaration) if len(resolved) == len(
                     declaration.formals
                 ):
-                    check_kinds(declaration.formals, resolved, node.loc)
+                    require_kinds(declaration.formals, resolved, node.loc)
                     return t.EnumType(found, resolved)
                 case t.EnumDecl(node=declaration):
                     raise TypeCheckError(
@@ -1189,13 +1204,12 @@ def resolve_length(node: ast.Const, scope: Scope) -> t.LengthType | t.ParamType:
 
 
 def is_length(type_: t.Type) -> bool:
-    """Whether a type argument is a length and not a type."""
     return isinstance(type_, t.LengthType) or (
         isinstance(type_, t.ParamType) and type_.const
     )
 
 
-def check_kinds(
+def require_kinds(
     formals: tuple[ast.Formal, ...], arguments: tuple[t.Type, ...], loc: Loc
 ) -> None:
     """A const parameter takes a length, and a type parameter takes a type."""
@@ -1209,7 +1223,7 @@ def check_kinds(
             )
 
 
-def bind_formals(
+def bind_type_parameters(
     pattern: ast.Type,
     actual: t.Type,
     formals: frozenset[str],
@@ -1224,24 +1238,24 @@ def bind_formals(
             arguments=actuals
         ) | t.EnumType(arguments=actuals) if len(patterns) == len(actuals):
             return reduce(
-                lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
+                lambda acc, pair: bind_type_parameters(pair[0], pair[1], formals, acc),
                 zip(patterns, actuals, strict=True),
                 bound,
             )
         case ast.BoxType(element=element), t.BoxType():
-            return bind_formals(element, actual.element, formals, bound)
+            return bind_type_parameters(element, actual.element, formals, bound)
         case ast.ArrayType(element=element, length=None), t.SpanType():
-            return bind_formals(element, actual.element, formals, bound)
+            return bind_type_parameters(element, actual.element, formals, bound)
         case ast.ArrayType(element=element, length=ast.Const() as written), (
             t.ArrayType()
         ):
-            bound = bind_formals(element, actual.element, formals, bound)
-            return bind_formals(written, actual.length, formals, bound)
+            bound = bind_type_parameters(element, actual.element, formals, bound)
+            return bind_type_parameters(written, actual.length, formals, bound)
         case ast.FnType(params=params, result=result), t.FnType() if len(params) == len(
             actual.params
         ):
             return reduce(
-                lambda acc, pair: bind_formals(pair[0], pair[1], formals, acc),
+                lambda acc, pair: bind_type_parameters(pair[0], pair[1], formals, acc),
                 zip((*params, result), (*actual.params, actual.result), strict=True),
                 bound,
             )
@@ -1249,7 +1263,7 @@ def bind_formals(
             types = {f.name: f.type for f in actual.fields}
             return reduce(
                 lambda acc, p: (
-                    bind_formals(p.type, types[p.name], formals, acc)
+                    bind_type_parameters(p.type, types[p.name], formals, acc)
                     if p.name in types
                     else acc
                 ),
@@ -1272,7 +1286,7 @@ def round_up(value: int, to: int) -> int:
     return (value + to - 1) // to * to
 
 
-def unique(names: tuple[tuple[str, Loc], ...], what: str) -> None:
+def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
     seen: set[str] = set()
     for name, loc in names:
         if name in seen:
