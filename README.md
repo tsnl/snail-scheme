@@ -124,9 +124,12 @@ the code that computes it still runs. A function returning `Unit` returns
 nothing.
 
 Targets are 32-bit, and `USize` is their size: array indices and lengths are
-`USize`. An integer literal takes the integer type its context expects, and is
-otherwise `Int32`; a float literal is `Float32` if expected, else `Float64`. A
-primitive type
+`USize`. A literal's type is never inferred through an expression. An integer
+literal is `Int32` and a float literal is `Float64`, unless the literal itself
+stands where a type is stated: the value of an annotated `let`, an argument, a
+field, or the other operand of an operator. So `let x: Float32 = 0.1` and
+`x * 2.0` are `Float32`, but in `let y: Float32 = 1.0 / 3.0` both operands are
+`Float64` and the `let` is an error: write `Float32(1.0) / 3.0`. A primitive type
 applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, and
 a call in tail position does not grow the stack.
 
