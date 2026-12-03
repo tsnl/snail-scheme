@@ -40,8 +40,7 @@ def lower(
 ) -> lir.Module:
     """Lower everything reachable from `main` of the entry struct, in the
     first module, for addresses of the width the architecture has."""
-    pointer = lir.Scalar("i64" if arch == "wasm64" else "i32")
-    program = Program(declare(sources), pointer=pointer)
+    program = Program(declare(sources), pointer=pointer_type(arch))
     program.check_written_types()
     program.check_supertraits()
     program.check_implementations()
@@ -87,6 +86,14 @@ def lower(
         program.pointer.valtype,
         program.data_end,
     )
+
+
+def pointer_type(arch: vocab.Arch) -> lir.Scalar:
+    match arch:
+        case "wasm32":
+            return lir.Scalar("i32")
+        case "wasm64":
+            return lir.Scalar("i64")
 
 
 #
@@ -2142,7 +2149,7 @@ class Program:
         p = self.pointer.valtype
         header = self.before(t.ArrayType(element, t.LengthType(1)))
         stride = 0 if self.zero_size(element) else self.layout(element).stride
-        most = ((1 << (31 if p == "i32" else 62)) - header) // max(stride, 1)
+        most = ((1 << (8 * self.word - 1)) - header) // max(stride, 1)
         length = lir.Local(site + ".count", self.pointer)
         closure = lir.Local(site + ".each", self.pointer)
         box = lir.Local(site + ".box", self.pointer)

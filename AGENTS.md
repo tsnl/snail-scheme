@@ -1,3 +1,48 @@
+## Design
+
+Write code as Per Vognsen's Bitwise is written ([pervognsen/bitwise](https://github.com/pervognsen/bitwise),
+archived at `tsnl/bitwise`). `main-v1` of `tsnl/esker` is a good example of the same style.
+
+-   Minimal comments. A name says what a thing is and does; a comment is for what the code cannot show.
+-   Small functions.
+-   Detailed names.
+-   Minimalist construction: less code is always desirable. Add no layer, option or abstraction before something
+    needs it.
+-   Give a decision a name once. Write a helper for the pointer type of an architecture; do not repeat the
+    conditional where the type is needed.
+
+-   Parse, don't validate. Do not write passes that only check.
+    Most checks in a compiler come from what a later step needs, so make the check where that fact is worked out
+    for the compilation itself. A type that holds itself has no size: report that where a type's size is computed,
+    while walking the tree that uses the type, not in a pass over every declaration beforehand.
+
+-   Write visitors in dependency-injection style: a visit function takes the results of visiting its sub-nodes as
+    arguments, and does not visit them itself. Dispatching is more work, and several visitors, each in its own
+    class, are then easy to interleave in one walk: a typer and a lowerer, so that lowering type-checks as it goes.
+
+    This is bad:
+
+    ```python
+    def visit_if_expr(self, node: ast.IfExpr) -> Type:
+        condition = self.visit_expr(node.condition)
+        consequence = self.visit_expr(node.consequence)
+        alternative = self.visit_expr(node.alternative)
+        return solve_if_expr_type(condition, consequence, alternative, node.loc)
+    ```
+
+    Instead, do this:
+
+    ```python
+    def visit_if_expr(
+        self,
+        node: ast.IfExpr,
+        condition: Type,
+        consequence: Type,
+        alternative: Type,
+    ) -> Type:
+        return solve_if_expr_type(condition, consequence, alternative, node.loc)
+    ```
+
 ## Code Style and Organization
 
 All advice applies to both Python and Snail unless explicitly specified or inapplicable..
