@@ -34,9 +34,13 @@ __all__ = ["lower"]
 #
 
 
-def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
-    """Lower everything reachable from `main` of the entry struct, in the first module."""
-    program = Program(declare(sources))
+def lower(
+    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch = "wasm32"
+) -> lir.Module:
+    """Lower everything reachable from `main` of the entry struct, in the
+    first module, for addresses of the width the architecture has."""
+    pointer = lir.Scalar("i64" if arch == "wasm64" else "i32")
+    program = Program(declare(sources), pointer=pointer)
     program.check_written_types()
     program.check_supertraits()
     program.check_implementations()
@@ -1506,7 +1510,7 @@ class Program:
         body holds for every type the method is later lowered at. Checking
         lowers as it goes; here that goes to a program that is thrown away.
         """
-        scratch = Program(self.declarations)
+        scratch = Program(self.declarations, pointer=self.pointer)
         for module, node in self.declarations.definitions:
             match node:
                 case ast.Impl(def_list=defs):
@@ -1878,7 +1882,7 @@ class Program:
         start = lir.Local(site + ".start", self.pointer)
         count = lir.Local(site + ".count", self.pointer)
         outside = lir.Builtin(
-            f"({p}.or ({p}.gt_u {{0}} {{1}}) ({p}.gt_u {{2}} ({p}.sub {{1}} {{0}})))",
+            f"(i32.or ({p}.gt_u {{0}} {{1}}) ({p}.gt_u {{2}} ({p}.sub {{1}} {{0}})))",
             (start, self.read(held, 2), count),
             I32,
         )
@@ -2361,11 +2365,13 @@ class Body:
                 and expected.name in builtins.INTEGERS
                 else INT32
             )
-            if not builtins.literal_fits(value, type_.name):
+            if not builtins.literal_fits(
+                value, type_.name, self.program.pointer.valtype
+            ):
                 raise TypeCheckError(
                     loc, "literal-out-of-range", f"{value} is not a {t.describe(type_)}"
                 )
-        valtype = builtins.VALTYPES[type_.name]
+        valtype = builtins.valtype(type_.name, self.program.pointer.valtype)
         return Typed(lir.Const(lir.Scalar(valtype), value), type_)
 
     def coerce(self, value: Typed, expected: t.Type, loc: Loc) -> lir.Expr:
@@ -2500,7 +2506,9 @@ class Body:
     def unary(self, node: ast.UnaryExpr) -> Typed:
         operand = self.lower(node.operand)
         template = (
-            builtins.unary(node.operator, operand.type.name)
+            builtins.unary(
+                node.operator, operand.type.name, self.program.pointer.valtype
+            )
             if isinstance(operand.type, t.PrimitiveType)
             else None
         )
@@ -2525,7 +2533,10 @@ class Body:
             right = right_.ir
         else:
             left = self.lower(node.left)
-            if instruction(node.operator, left.type) is None:
+            if (
+                instruction(node.operator, left.type, self.program.pointer.valtype)
+                is None
+            ):
                 match node.operator:
                     case "==":
                         return self.operator_method(node, left, "eq", BOOL)
@@ -2534,7 +2545,7 @@ class Body:
                     case _:
                         raise undefined(node.operator, left.type, node.loc)
             right = self.check(node.right, left.type)
-        found = instruction(node.operator, left.type)
+        found = instruction(node.operator, left.type, self.program.pointer.valtype)
         if found is None:
             raise undefined(node.operator, left.type, node.loc)
         template, result = found
@@ -2568,7 +2579,9 @@ class Body:
         value = self.lower(node.value)
         target = t.PrimitiveType(node.type.name)
         template = (
-            builtins.conversion(value.type.name, target.name)
+            builtins.conversion(
+                value.type.name, target.name, self.program.pointer.valtype
+            )
             if isinstance(value.type, t.PrimitiveType)
             else None
         )
@@ -3138,7 +3151,9 @@ class Body:
                     return equal, ()
                 # A literal is a number, a Bool or a text: each but text has `==`.
                 assert isinstance(subject.type, t.PrimitiveType)
-                found = builtins.binary("==", subject.type.name)
+                found = builtins.binary(
+                    "==", subject.type.name, self.program.pointer.valtype
+                )
                 assert found is not None
                 return lir.Builtin(found[0], (subject.ir, literal.ir), I32), ()
             case ast.CasePattern():
@@ -3554,11 +3569,11 @@ def run_then(effects: tuple[lir.Expr, ...], value: lir.Expr) -> lir.Expr:
 
 
 def instruction(
-    operator: vocab.BinaryOperator, type_: t.Type
+    operator: vocab.BinaryOperator, type_: t.Type, pointer: lir.ValType
 ) -> tuple[str, vocab.PrimitiveType] | None:
     """The builtin instruction for an operator on two values of a type, if any."""
     if isinstance(type_, t.PrimitiveType):
-        return builtins.binary(operator, type_.name)
+        return builtins.binary(operator, type_.name, pointer)
     return None
 
 
@@ -3790,7 +3805,7 @@ ENV = "@env"
 # The emitter's function that gives up one owner of a closure's environment.
 RELEASE_ENV = "@release.env"
 
-BUILTIN_TYPE_NAMES = frozenset((*builtins.VALTYPES, "Text", "Fn", "Self"))
+BUILTIN_TYPE_NAMES = frozenset((*builtins.VALTYPES, "USize", "Text", "Fn", "Self"))
 
 # Where a pattern the checker makes up stands: it is never reported.
 ANYWHERE = Loc(

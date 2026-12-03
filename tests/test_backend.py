@@ -1,3 +1,4 @@
+import itertools
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ __all__ = ["BackendTests"]
 WASM_AS = shutil.which("wasm-as")
 NODE = shutil.which("node")
 HAS_TOOLS = all(shutil.which(name) for name in ("wasm-as", "wasm-opt", "node"))
+ARCHES: tuple[vocab.Arch, ...] = ("wasm32", "wasm64")
 
 #
 # Compiler and integration tests
@@ -1224,9 +1226,9 @@ class BackendTests(unittest.TestCase):
             # A loop that passes and returns memory values keeps a constant stack.
             "show(Lists.count(100000, List.Nil).sum(0))": "705082704\n",
         }
-        for body, expected in cases.items():
-            with self.subTest(body=body):
-                self.assertEqual(run(main_program(body, declarations)), expected)
+        for (body, expected), arch in itertools.product(cases.items(), ARCHES):
+            with self.subTest(body=body, arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
         failures = {
             "let p: Point = &Point { x = 1, y = 2 } in ()": "type-mismatch",
             "let p: &Point = Point { x = 1, y = 2 } in ()": "type-mismatch",
@@ -1287,9 +1289,9 @@ class BackendTests(unittest.TestCase):
             'show(Loops.boxes(200000, &Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() }))': "1\n",
             "show(Loops.closures(2000, |x| x))": "6893\n",
         }
-        for body, expected in cases.items():
-            with self.subTest(body=body):
-                self.assertEqual(run(main_program(body, declarations)), expected)
+        for (body, expected), arch in itertools.product(cases.items(), ARCHES):
+            with self.subTest(body=body, arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
@@ -1304,12 +1306,14 @@ class BackendTests(unittest.TestCase):
         }
         assert NODE is not None
         with tempfile.TemporaryDirectory() as directory:
-            for path in sorted(examples.glob("*.snail")):
-                with self.subTest(path=path.name):
+            for path, arch in itertools.product(
+                sorted(examples.glob("*.snail")), ARCHES
+            ):
+                with self.subTest(path=path.name, arch=arch):
                     entry, expected = entries[path.stem]
                     sources = modules.load(path, parser.Parser())
-                    wat = wasm.emit(lower.lower(sources, entry))
-                    output = Path(directory) / path.stem
+                    wat = wasm.emit(lower.lower(sources, entry, arch))
+                    output = Path(directory) / arch / path.stem
                     bundle = dist.build(wat, output, "nodejs", sources[0].file.loc)
                     self.assertEqual(run_bundle(bundle), expected)
 
@@ -1420,11 +1424,11 @@ def execute(module: lir.Module) -> str:
         return answer
 
 
-def run(text: str) -> str:
+def run(text: str, arch: vocab.Arch = "wasm32") -> str:
     """Build a program for Node with its runtime, run it, and answer its output."""
     assert NODE is not None
     file = parse(text)
-    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main"))
+    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main", arch))
     with tempfile.TemporaryDirectory() as directory:
         bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
         return run_bundle(bundle)
