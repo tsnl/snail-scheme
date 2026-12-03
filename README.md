@@ -101,12 +101,13 @@ writes these impls: field by field, or case then payload, with each type
 parameter bounded by the trait too. `Text`, spans and arrays compare their
 elements. Nothing compares by identity.
 
-`a << b` shifts integers; on any other type it calls `a.shl(b)`. The prelude's
-`Out` is standard output as a stream: `Out {} << "n = " << n << "\n"` writes
-left to right, each `<<` answering the stream. Whatever implements `Display`
-can be written, which numbers, `Bool` and `Text` do; a type implements it by
-writing its parts: `def display(self, out: Out) -> Out = out << x << ", " << y`.
-`Out` has no fields, so passing or returning it costs nothing.
+`a << b` shifts integers; on any other type it calls `a.shl(b)`. `Text` is a
+stream to build text in: `"n = " << n << "\n"` builds left to right, each `<<`
+answering the text so far followed by its right operand. Whatever implements
+`Display` can follow, which numbers, `Bool` and `Text` do; a type implements it
+through its parts: `def display(self, text: Text) -> Text = text << x << ", " << y`.
+Building text is pure; writing it out is an effect, and goes through an extern.
+`a.concat(b)` joins two texts.
 
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
@@ -130,12 +131,11 @@ applied to a value converts it, as in `Int64(n)`. Recursion is the only loop, an
 a call in tail position does not grow the stack.
 
 Runtime functions are imported by structs, alongside their fields, and called
-like static methods, `Print.print_utf8(bytes)`. An impl block can wrap one in a
-method; an impl cannot import one itself.
+like static methods, `Print.print("n = " << n << "\n")`. An impl block can wrap
+one in a method; an impl cannot import one itself.
 
 ```snail
-struct Print
-{ extern def print_utf8(text: []UInt8) from "snail_runtime__print_utf8" }
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
 ```
 
 An extern def has the signature of any def, minus `self` and type parameters,

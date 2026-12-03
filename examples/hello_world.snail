@@ -4,4 +4,6 @@ import {}
 struct HelloWorld {}
 
 impl HelloWorld =
-    def main() -> Out = Out {} << "Hello, world!\n"
+    def main() = Print.print("Hello, world!\n")
+
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

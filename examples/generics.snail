@@ -21,9 +21,11 @@ impl Identity =
 struct GenericDemo {}
 
 impl GenericDemo =
-    def main() -> Out =
+    def main() =
         let box = Box<Int32> { value = 42 } in
         let nested: Box<Box<Int32>> = Box { value = box } in
         let number = Identity.apply<Int32>(nested.get().get()) in
         let text = Identity.apply("hello\n") in
-        Out {} << number << " " << box.keep::<Text>(text)
+        Print.print("" << number << " " << box.keep::<Text>(text))
+
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

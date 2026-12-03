@@ -50,8 +50,11 @@ def emit_layout(layout: lir.Layout) -> str:
             elif open_:
                 spelled = f"(sub {spelled})"
             return f"(type {ident(name)} {spelled})"
-        case lir.Array(name=name, element=element, packed=packed):
-            return f"(type {ident(name)} (array {'i8' if packed else value_type(element)}))"
+        case lir.Array(name=name, element=element, packed=packed, writable=writable):
+            spelled = "i8" if packed else value_type(element)
+            if writable:
+                spelled = f"(mut {spelled})"
+            return f"(type {ident(name)} (array {spelled}))"
         case lir.Signature(name=name, parameters=parameters, result=result_):
             spelled = " ".join(
                 f"(param {value_type(p)})"

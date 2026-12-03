@@ -75,13 +75,17 @@ def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
 
 
 def byte_accessors(program: Program) -> tuple[lir.Function, ...]:
-    """Let the runtime read a span of bytes, which JavaScript cannot see into."""
+    """Let the runtime read and make spans of bytes, which JavaScript cannot see
+    into. It writes only to bytes it has just made, before handing them over.
+    """
     span = t.describe(builtins.BYTES, qualified=True)
     if span not in program.layouts:
         return ()
     storage = program.storage(UINT8)
     bytes_ = lir.Local("bytes", lir.Ref(span))
     index = lir.Local("index", I32)
+    length = lir.Local("length", I32)
+    byte = lir.Local("byte", I32)
     position = lir.Builtin(
         "(i32.add {0} {1})", (lir.Get(span, 1, bytes_, I32), index), I32
     )
@@ -101,7 +105,42 @@ def byte_accessors(program: Program) -> tuple[lir.Function, ...]:
             lir.Index(storage, root, position, I32, packed=True),
             export="snail_bytes_get",
         ),
+        lir.Function(
+            "snail_bytes_new",
+            (length,),
+            lir.Ref(span),
+            lir.New(
+                span,
+                (
+                    lir.Builtin(
+                        f"(array.new_default {wat_name(storage)} {{0}})",
+                        (length,),
+                        lir.Ref(storage),
+                    ),
+                    lir.Const(I32, 0),
+                    length,
+                ),
+                lir.Ref(span),
+            ),
+            export="snail_bytes_new",
+        ),
+        lir.Function(
+            "snail_bytes_set",
+            (bytes_, index, byte),
+            lir.Empty(),
+            lir.Builtin(
+                f"(array.set {wat_name(storage)} {{0}} {{1}} {{2}})",
+                (root, position, byte),
+                lir.Empty(),
+            ),
+            export="snail_bytes_set",
+        ),
     )
+
+
+def wat_name(layout: str) -> str:
+    """A layout's name as Wasm text spells it, for a builtin's template."""
+    return f'$"{layout}"'
 
 
 #
@@ -145,8 +184,11 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     }
     every = tuple(i for group in impls.values() for i in group)
     bundles = bundle(every, own)
+    # A builtin type's own impl, which only the prelude writes, is everywhere.
+    builtin = tuple(i for i in every if builtin_impl(i))
     for s in sources:
         scope = declared[s.name]
+        scope.impls.extend(builtin)
         for declaration in dict.fromkeys(scope.visible.values()):
             scope.impls.extend(bundles[declaration].impls)
         check_formals(s.file, scope)
@@ -396,7 +438,8 @@ def check_formals(file: ast.File, module: t.Module) -> None:
 def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     """An impl of a trait defines exactly its abstract methods: it overrides nothing.
 
-    An impl lives in the module that declares its type or its trait.
+    An impl lives in the module that declares its type or its trait. Builtin
+    types are the prelude's.
     """
     check_members(node.def_list)
     unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
@@ -417,6 +460,7 @@ def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
     if not (
         (isinstance(head, t.StructDecl | t.EnumDecl) and head.module is module)
         or (trait is not None and trait.module is module)
+        or (isinstance(node.type, ast.PrimitiveType) and module.name == "prelude")
     ):
         raise TypeCheckError(
             node.loc,
@@ -456,11 +500,16 @@ def bundle(
     for impl in impls:
         if impl.trait is not None:
             groups[impl.trait].append(impl)
-        else:
+        elif not builtin_impl(impl):
             assert isinstance(impl.node.type, ast.IdType)
             head = impl.module.visible[impl.node.type.name]
             groups[head].append(impl)
     return {d: t.Bundle(d.name, d, tuple(group)) for d, group in groups.items()}
+
+
+def builtin_impl(impl: t.ImplDecl) -> bool:
+    """A builtin type's own impl, under no declaration."""
+    return impl.trait is None and isinstance(impl.node.type, ast.PrimitiveType)
 
 
 def check_members(defs: tuple[ast.Def, ...]) -> None:
@@ -836,13 +885,21 @@ class Program:
         return None
 
     def views(self, receiver: t.Type) -> Mapping[str, View]:
-        """Builtin methods: Text's bytes, an array's span, lengths, subspans."""
+        """Builtin methods: Text's bytes and joining, spans, lengths, subspans."""
         match receiver:
             case t.PrimitiveType():
-                return {
+                same = {
                     name: View(result, lambda ir, _, __: ir)
                     for name, result in builtins.views(receiver).items()
                 }
+                if receiver != TEXT:
+                    return same
+                concat = View(
+                    TEXT,
+                    lambda ir, arguments, site: self.concat(ir, arguments[0], site),
+                    (TEXT,),
+                )
+                return {**same, "concat": concat}
             case t.ArrayType(element=element, length=length):
                 return {
                     "len": View(
@@ -1165,9 +1222,11 @@ class Program:
         if name not in self.layouts:
             stored = self.ir_type(element)
             # Values of size zero are not stored: their array is a stand-in.
-            packed = element == builtins.BYTES.element or isinstance(stored, lir.Empty)
+            packed = element == UINT8 or isinstance(stored, lir.Empty)
             stored = I32 if isinstance(stored, lir.Empty) else stored
-            self.layouts[name] = lir.Array(name, stored, packed=packed)
+            # Joining texts copies bytes into a new array.
+            writable = element == UINT8
+            self.layouts[name] = lir.Array(name, stored, packed, writable)
         return name
 
     def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
@@ -1208,6 +1267,53 @@ class Program:
             span,
             lir.Let(start.name, first, lir.Let(count.name, second, checked)),
         )
+
+    def concat(self, left: lir.Expr, right: lir.Expr, site: str) -> lir.Expr:
+        """`a.concat(b)`: a's bytes then b's, copied into a new array.
+
+        When either is empty, the other is the answer and nothing is copied.
+        """
+        span = self.layout_of(builtins.BYTES)
+        storage = self.storage(UINT8)
+        array = lir.Ref(storage)
+        a = lir.Local(site, lir.Ref(span))
+        b = lir.Local(site + ".right", lir.Ref(span))
+        joined = lir.Local(site + ".joined", array)
+
+        def count(of: lir.Local) -> lir.Expr:
+            return lir.Get(span, 2, of, I32)
+
+        def copy(of: lir.Local, at: lir.Expr) -> lir.Expr:
+            root, offset = lir.Get(span, 0, of, array), lir.Get(span, 1, of, I32)
+            return lir.Builtin(
+                f"(array.copy {wat_name(storage)} {wat_name(storage)} {{0}} {{1}}"
+                " {2} {3} {4})",
+                (joined, at, root, offset, count(of)),
+                lir.Empty(),
+            )
+
+        length = lir.Builtin("(i32.add {0} {1})", (count(a), count(b)), I32)
+        new = lir.Builtin(
+            f"(array.new_default {wat_name(storage)} {{0}})", (length,), array
+        )
+        copied = lir.Let(
+            joined.name,
+            new,
+            lir.Seq(
+                copy(a, lir.Const(I32, 0)),
+                lir.Seq(
+                    copy(b, count(a)),
+                    lir.New(span, (joined, lir.Const(I32, 0), length), a.type),
+                ),
+            ),
+        )
+        empty = lir.Builtin("(i32.eqz {0})", (count(a),), I32)
+        either = lir.If(
+            empty,
+            b,
+            lir.If(lir.Builtin("(i32.eqz {0})", (count(b),), I32), a, copied),
+        )
+        return lir.Let(a.name, left, lir.Let(b.name, right, either))
 
     def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
         """The enum is a struct holding a tag; each case extends it with a payload."""

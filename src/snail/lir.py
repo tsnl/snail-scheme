@@ -127,11 +127,16 @@ class Struct:
 
 @dataclass(frozen=True)
 class Array:
-    """An immutable array; UInt8 elements pack into bytes."""
+    """An array; UInt8 elements pack into bytes.
+
+    Source cannot write to an array. Only builtins write, and only to an array
+    they have just made, so only a writable array is spelled mutable.
+    """
 
     name: str
     element: Type
     packed: bool = False
+    writable: bool = False
 
 
 @dataclass(frozen=True)
@@ -327,8 +332,9 @@ def format_layout(layout: Layout) -> str:
         case Struct(name=name, fields=fields, parent=parent):
             extends = f" <: {parent}" if parent else ""
             return f"struct {name}{extends} {{ {', '.join(map(format_type, fields))} }}"
-        case Array(name=name, element=element, packed=packed):
-            return f"array {name} {{ {'i8' if packed else format_type(element)} }}"
+        case Array(name=name, element=element, packed=packed, writable=writable):
+            spelled = "i8" if packed else format_type(element)
+            return f"array {name} {{ {'mut ' if writable else ''}{spelled} }}"
         case Signature(name=name, parameters=parameters, result=result):
             spelled = ", ".join(map(format_type, parameters))
             return f"signature {name} ({spelled}) -> {format_type(result)}"

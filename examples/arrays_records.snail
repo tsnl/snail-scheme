@@ -18,6 +18,8 @@ impl ArrayMath =
 struct CollectionDemo {}
 
 impl CollectionDemo =
-    def main() -> Out =
+    def main() =
         let { first, total } = ArrayMath.summarize([10, 20, 30].span()) in
-        Out {} << "first " << first << ", total " << total << "\n"
+        Print.print("first " << first << ", total " << total << "\n")
+
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

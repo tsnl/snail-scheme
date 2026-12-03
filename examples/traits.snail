@@ -18,7 +18,7 @@ impl Point =
 
 ## A type writes itself through what its parts write.
 impl Point: Display =
-    def display(self, out: Out) -> Out = out << "(" << x << ", " << y << ")"
+    def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"
 
 impl LabelledPoint: Named =
     def name(self) -> Text = label
@@ -34,9 +34,11 @@ impl T: Shout =
 struct TraitDemo {}
 
 impl TraitDemo =
-    def greet<T: Shout>(value: T) -> Out = Out {} << value.shout()
+    def greet<T: Shout>(value: T) -> Text = value.shout()
 
-    def main() -> Out =
+    def main() =
         let point = Point { x = 2, y = 3 } in
         let labelled = LabelledPoint { point = point, label = "origin-ish" } in
-        TraitDemo.greet(labelled) << " " << labelled.point << "\n"
+        Print.print(TraitDemo.greet(labelled) << " " << labelled.point << "\n")
+
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

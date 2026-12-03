@@ -618,7 +618,7 @@ class ParserTests(unittest.TestCase):
                     source.File(path, path.read_bytes().decode("utf-8"))
                 ).definitions
             ),
-            2,
+            3,
         )
         result = subprocess.run(
             [

@@ -26,6 +26,8 @@ impl ShapeDemo =
         | List.Nil -> sum
         | List.Cons(shape, rest) -> ShapeDemo.total(rest, sum + shape.area())
 
-    def main() -> Out =
+    def main() =
         let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
-        Out {} << "total area " << ShapeDemo.total(shapes, 0) << "\n"
+        Print.print("total area " << ShapeDemo.total(shapes, 0) << "\n")
+
+struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }

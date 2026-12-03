@@ -769,6 +769,8 @@ class BackendTests(unittest.TestCase):
             "export {} import { nowhere { Thing } } struct Main {}": "missing-module",
             "export {} import { geo.points { Point } } struct Point {}": "duplicate-name",
             "export {} import { geo.points { Point } } struct Main {} impl Point = def f() = ()": "orphan-impl",
+            # Builtin types are the prelude's.
+            "export {} import {} struct Main {} impl Text = def f() = ()": "orphan-impl",
             # A trait's methods are in scope only where the trait is.
             "export {} import { geo.points { Point } } struct Main {} "
             "impl Main = def main() = let s = Point { x = 1, y = 2 }.area() in ()": "missing-method",
@@ -779,24 +781,29 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_output_streams(self) -> None:
+    def test_text_streams(self) -> None:
         program = textwrap.dedent("""\
             export {}
             import {}
             struct P { x: Int32, y: Int32 }
             impl P: Display =
-                def display(self, out: Out) -> Out = out << "(" << x << ", " << y << ")"
+                def display(self, text: Text) -> Text = text << "(" << x << ", " << y << ")"
+            struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }
             struct Main {}
             impl Main =
-                def main() -> Out =
+                def main() =
                     let small: UInt8 = 255 in
                     let big: UInt64 = 18446744073709551615 in
-                    Out {} << "n=" << -7 << " " << small << " " << big << " "
-                        << 1 << 4 << " " << true << " " << 2.5 << " "
-                        << P { x = 1, y = -2 } << "\\n"
+                    let point = "" << P { x = 1, y = -2 } in
+                    Print.print(
+                        "n=" << -7 << " " << small << " " << big << " " << 1 << 4
+                            << " " << true << " " << 2.5 << " " << point << "" << "\\n"
+                    );
+                    Print.print("é".concat("") << "".concat("ü") << point.concat("!\\n"))
             """)
         self.assertEqual(
-            run(program), "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\n"
+            run(program),
+            "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\néü(1, -2)!\n",
         )
         # `<<` still shifts integers; only a type without the instruction calls shl.
         shift = "export {} import {} struct Main {} impl Main = def main() -> Int32 = 1 << 4"
