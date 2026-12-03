@@ -10,7 +10,7 @@ operator takes two values of one type; the builtins table says whether that
 type has it.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -864,7 +864,7 @@ class Typer:
                 kept = tuple(r[1:] for r in rows if is_irrefutable(r[0]))
                 return self.is_useful(kept, row[1:], rest)
         elif not splits:
-            splits = (Split((), lambda p: () if matches_literal(p, head) else None),)
+            splits = (Split(literal=head),)
         return any(
             self.is_useful(
                 tuple(
@@ -881,58 +881,17 @@ class Typer:
 
     def type_splits(self, type_: t.Type) -> tuple[Split, ...]:
         """The ways a value of the type can be made, when they can be listed."""
-
-        def anything(width: int) -> tuple[ast.Pattern, ...]:
-            return (WILDCARD,) * width
-
         match type_:
             case t.BoxType(element=element):
                 # A pattern meets what a box holds, not the box.
                 return self.type_splits(element)
             case t.EnumType():
-
-                def case(name: str, fields: tuple[t.Field, ...]) -> Split.Open:
-                    return lambda p: (
-                        tuple(field_pattern(p, f.name) for f in fields)
-                        if isinstance(p, ast.CasePattern) and p.case == name
-                        else anything(len(fields))
-                        if is_irrefutable(p)
-                        else None
-                    )
-
-                return tuple(
-                    Split(tuple(f.type for f in payload), case(name, payload))
-                    for name, payload in self.context.cases(type_)
-                )
+                cases = self.context.cases(type_)
+                return tuple(Split(fields, name) for name, fields in cases)
             case t.PrimitiveType(name="Bool"):
-
-                def value(wanted: bool) -> Split.Open:
-                    return lambda p: (
-                        ()
-                        if is_irrefutable(p)
-                        or (
-                            isinstance(p, ast.LiteralPattern)
-                            and isinstance(p.value, ast.BoolExpr)
-                            and p.value.value == wanted
-                        )
-                        else None
-                    )
-
-                return (Split((), value(True)), Split((), value(False)))
+                return Split(literal=TRUE), Split(literal=FALSE)
             case t.StructType() | t.RecordType():
-                fields = self.context.fields(type_)
-                return (
-                    Split(
-                        tuple(f.type for f in fields),
-                        lambda p: (
-                            tuple(field_pattern(p, f.name) for f in fields)
-                            if isinstance(p, ast.StructPattern)
-                            else anything(len(fields))
-                            if is_irrefutable(p)
-                            else None
-                        ),
-                    ),
-                )
+                return (Split(self.context.fields(type_)),)
             case _:
                 return ()
 
@@ -1141,14 +1100,29 @@ def chosen_fields(
 
 @dataclass(frozen=True)
 class Split:
-    """One way to make a value: the types of its parts, and `open`, which
-    answers a pattern's own patterns for those parts, or None when the pattern
-    does not match a value made this way."""
+    """One way to make a value: one case of an enum, the one way a struct or
+    a record is made, or being what a literal is."""
 
-    type Open = Callable[[ast.Pattern], tuple[ast.Pattern, ...] | None]
+    fields: tuple[t.Field, ...] = ()
+    case: str | None = None
+    literal: ast.Pattern | None = None
 
-    types: tuple[t.Type, ...]
-    open: Open
+    @property
+    def types(self) -> tuple[t.Type, ...]:
+        return tuple(f.type for f in self.fields)
+
+    def open(self, pattern: ast.Pattern) -> tuple[ast.Pattern, ...] | None:
+        """A pattern's own patterns for the parts of a value made this way,
+        or None when the pattern does not match such a value."""
+        if is_irrefutable(pattern):
+            return (WILDCARD,) * len(self.fields)
+        if self.literal is not None:
+            return () if matches_literal(pattern, self.literal) else None
+        if isinstance(pattern, ast.CasePattern) and pattern.case != self.case:
+            return None
+        if isinstance(pattern, ast.CasePattern | ast.StructPattern):
+            return tuple(field_pattern(pattern, f.name) for f in self.fields)
+        return None
 
 
 def matches_literal(pattern: ast.Pattern, literal: ast.Pattern) -> bool:
@@ -1201,6 +1175,8 @@ ANYWHERE = Loc(
 
 
 WILDCARD = ast.WildcardPattern(loc=ANYWHERE)
+TRUE = ast.LiteralPattern(loc=ANYWHERE, value=ast.BoolExpr(loc=ANYWHERE, value=True))
+FALSE = ast.LiteralPattern(loc=ANYWHERE, value=ast.BoolExpr(loc=ANYWHERE, value=False))
 
 
 #

@@ -310,12 +310,18 @@ the library's source, and carries only the methods it reaches.
 ## Compiler passes
 
 - `parser.py` builds the immutable syntax tree of `ast.py` from Tree-sitter's.
-- `lower.py` checks and lowers in one walk of a body, and walks twice. Every
-  method is walked where it is declared, with its type parameters rigid and
-  standing for nothing: that reports its errors, and what it lowers is thrown
-  away. Then, starting from `main`, each method a call reaches is walked once
-  per set of type arguments, and kept (`types.py`). `builtins.py` holds the
-  primitive types' representations, operators and conversions.
+- `scopes.py` declares what each module names, and holds what is known of each
+  type: its fields, its size, the impls that apply to it, the methods it has
+  (`types.py`).
+- `typer.py` is the type rules: a visit function takes the types of a node's
+  parts and answers the node's type. It visits nothing itself.
+- `lower.py` walks each body once, handing the results for an expression's
+  parts to the typer and to its own lowerer, so lowering checks types as it
+  goes. Nothing only checks. Every declaration is lowered where it is written,
+  with its type parameters standing for nothing: that reports its errors, and
+  what it lowers is thrown away. Then, starting from `main`, each method a call
+  reaches is lowered once per set of type arguments, and kept. `builtins.py`
+  holds the primitive types' representations, operators and conversions.
 - `lir.py` is the lowered program: functions whose bodies are expression trees
   over scalars and addresses in one linear memory. `--emit lir` prints it.
 - `wasm.py` prints that IR as Wasm text, with the allocator and the counting of

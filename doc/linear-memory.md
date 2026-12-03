@@ -149,7 +149,7 @@ a value moves by default, and is counted only where it has to be.
   the box held is still there to drop; and that order leaves the drop in tail
   position, so a list of 100,000 boxes is freed in constant stack.
 
-`lower.py` does this in two steps. `trace` goes backward through a body once
+`lower.py` does this in two steps. `LastUses` goes backward through a body once
 and notes where each variable is mentioned last, and what each branch leaves
 unused. Lowering then gives every value it makes, and every variable at its
 last mention, to whoever takes it next, and releases it otherwise.
