@@ -545,6 +545,28 @@ class BackendTests(unittest.TestCase):
             execute(compile_text(program))
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_subspans(self) -> None:
+        prefix = "export {} import {} struct Main {} impl Main = def main() -> Int32 = let a = [1, 2, 3, 4, 5].span() in "
+        cases = (
+            (
+                "let b = a.subspan(1, 3) in b[0] * 100 + b[2] * 10 + Int32(b.len())",
+                "243",
+            ),
+            ("let b = a.subspan(1, 3).subspan(2, 1) in b[0]", "4"),
+            ("Int32(a.subspan(5, 0).len())", "0"),
+            ("let b = a.subspan(0, 5) in if b == a then 1 else 0", "1"),
+        )
+        for main, expected in cases:
+            with self.subTest(main=main):
+                self.assertEqual(execute(compile_text(prefix + main)), expected)
+        for main in ("a.subspan(1, 3)[3]", "a.subspan(6, 0)[0]", "a.subspan(2, 4)[0]"):
+            with (
+                self.subTest(main=main),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                execute(compile_text(prefix + main))
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_records_arrays_and_specializations(self) -> None:
         cases = (
             (

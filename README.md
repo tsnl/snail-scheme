@@ -139,7 +139,9 @@ not supply.
 `[3]Int32` holds three values, its length a constant written in the type.
 `[]Int32` is a span: a view of some count of values held by an array.
 `xs.span()` makes one over all of an array; nothing converts one implicitly.
-Indexing a span checks its count. Both have `len()`; spans compare with `==`.
+`s.subspan(start, count)` is a span of `count` values from `start`, over the
+same array, and traps unless they are all within `s`. Indexing a span checks
+its count. Both have `len()`; spans compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
 without copying. The JS runtime reads it through exported length and byte

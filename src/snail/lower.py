@@ -536,10 +536,14 @@ class Method:
 
 @dataclass(frozen=True)
 class View:
-    """A builtin method, lowered in place from its receiver."""
+    """A builtin method, lowered in place from its receiver and arguments.
+
+    `apply` also gets a binding site to name the locals it binds.
+    """
 
     result: t.Type
-    apply: Callable[[lir.Expr], lir.Expr]
+    apply: Callable[[lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
+    params: tuple[t.Type, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -832,23 +836,34 @@ class Program:
         return None
 
     def views(self, receiver: t.Type) -> Mapping[str, View]:
-        """Builtin methods: Text's bytes, an array's span, and lengths."""
+        """Builtin methods: Text's bytes, an array's span, lengths, subspans."""
         match receiver:
             case t.PrimitiveType():
                 return {
-                    name: View(result, lambda ir: ir)
+                    name: View(result, lambda ir, _, __: ir)
                     for name, result in builtins.views(receiver).items()
                 }
             case t.ArrayType(element=element, length=length):
                 return {
-                    "len": View(USIZE, lambda ir: lir.Seq(ir, lir.Const(I32, length))),
+                    "len": View(
+                        USIZE, lambda ir, _, __: lir.Seq(ir, lir.Const(I32, length))
+                    ),
                     "span": View(
-                        t.SpanType(element), lambda ir: self.span(ir, receiver)
+                        t.SpanType(element), lambda ir, _, __: self.span(ir, receiver)
                     ),
                 }
             case t.SpanType():
                 span = self.layout_of(receiver)
-                return {"len": View(USIZE, lambda ir: lir.Get(span, 2, ir, I32))}
+                return {
+                    "len": View(USIZE, lambda ir, _, __: lir.Get(span, 2, ir, I32)),
+                    "subspan": View(
+                        receiver,
+                        lambda ir, arguments, site: self.subspan(
+                            receiver, ir, arguments, site
+                        ),
+                        (USIZE, USIZE),
+                    ),
+                }
             case _:
                 return {}
 
@@ -1162,6 +1177,37 @@ class Program:
             array = lir.Seq(array, lir.NewArray(self.storage(type_.element), ()))
         operands = (array, lir.Const(I32, 0), lir.Const(I32, type_.length))
         return lir.New(layout, operands, lir.Ref(layout))
+
+    def subspan(
+        self,
+        type_: t.SpanType,
+        span: lir.Expr,
+        arguments: tuple[lir.Expr, ...],
+        site: str,
+    ) -> lir.Expr:
+        """`s.subspan(start, count)`: count values from start, within s's count."""
+        layout = self.layout_of(type_)
+        held = lir.Local(site, lir.Ref(layout))
+        start = lir.Local(site + ".start", I32)
+        count = lir.Local(site + ".count", I32)
+        length = lir.Get(layout, 2, held, I32)
+        outside = lir.Builtin(
+            "(i32.or (i32.gt_u {0} {1}) (i32.gt_u {2} (i32.sub {1} {0})))",
+            (start, length, count),
+            I32,
+        )
+        root = lir.Get(layout, 0, held, lir.Ref(self.storage(type_.element)))
+        offset = lir.Builtin(
+            "(i32.add {0} {1})", (lir.Get(layout, 1, held, I32), start), I32
+        )
+        made = lir.New(layout, (root, offset, count), lir.Ref(layout))
+        checked = lir.If(outside, lir.Unreachable(lir.Ref(layout)), made)
+        first, second = arguments
+        return lir.Let(
+            held.name,
+            span,
+            lir.Let(start.name, first, lir.Let(count.name, second, checked)),
+        )
 
     def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
         """The enum is a struct holding a tag; each case extends it with a payload."""
@@ -2131,11 +2177,22 @@ class Body:
                 f"{t.describe(owner)} has no method {node.method!r}",
             )
         if isinstance(method, View):
-            if receiver is None or node.arguments or node.type_arguments:
+            if (
+                receiver is None
+                or node.type_arguments
+                or len(node.arguments) != len(method.params)
+            ):
                 raise TypeCheckError(
-                    node.loc, "argument-count", f"{node.method} takes only a receiver"
+                    node.loc,
+                    "argument-count",
+                    f"{node.method} takes a receiver and {len(method.params)} arguments",
                 )
-            return Typed(method.apply(receiver.ir), method.result)
+            arguments = tuple(
+                self.check(a, p)
+                for a, p in zip(node.arguments, method.params, strict=True)
+            )
+            site = binding_site(node.method, node.loc)
+            return Typed(method.apply(receiver.ir, arguments, site), method.result)
         if method.node.has_self != (receiver is not None):
             message = (
                 "instance method requires a value receiver"
