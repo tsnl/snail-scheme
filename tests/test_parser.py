@@ -102,6 +102,9 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(literal.loc.span.beg.column, literal.loc.span.beg.offset)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             mutate(literal, "value", "changed")
+        # Every escape a string has.
+        escaped = expression(r'"\n\r\t\0\\\"\u{e9}\u{1F40C}"', ast.StringExpr)
+        self.assertEqual(escaped.value, '\n\r\t\0\\"é🐌')
 
     def test_types_and_declarations(self) -> None:
         file = parse_text(

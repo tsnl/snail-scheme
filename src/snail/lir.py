@@ -3,11 +3,15 @@
 Every source construct is gone. Types are Wasm representations, generic methods
 are specialized, methods are functions, and operators are instructions. Control
 flow stays structured, as it was in source and as Wasm wants it, so a function
-body is one expression and a local is named by its binding site.
+body is one expression. A `let` binds a local in its body alone and names it by
+its binding site, which reads well but is not unique: `f(1)(2)` binds one name
+for each call.
 """
 
+import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 __all__ = [
     "Array",
@@ -16,6 +20,7 @@ __all__ = [
     "CallRef",
     "Cast",
     "Const",
+    "Data",
     "Empty",
     "Expr",
     "Func",
@@ -29,6 +34,7 @@ __all__ = [
     "Module",
     "New",
     "NewArray",
+    "NewData",
     "Nothing",
     "Ref",
     "RefFunc",
@@ -40,6 +46,7 @@ __all__ = [
     "Unreachable",
     "ValType",
     "format_lir",
+    "map_children",
 ]
 
 
@@ -50,13 +57,39 @@ __all__ = [
 
 def format_lir(module: Module) -> str:
     layouts = map(format_layout, module.layouts)
-    return "\n\n".join((*layouts, *map(format_function, module.functions))) + "\n"
+    data = (f"data {d.name} = {d.content!r}" for d in module.data)
+    functions = map(format_function, module.functions)
+    return "\n\n".join((*layouts, *data, *functions)) + "\n"
+
+
+def map_children(expr: Expr, change: Callable[[Expr], Expr]) -> Expr:
+    """The expression, with each expression directly inside it changed."""
+    changes: dict[str, object] = {}
+    for f in dataclasses.fields(expr):
+        value = cast(object, getattr(expr, f.name))
+        if isinstance(value, EXPRESSIONS):
+            changes[f.name] = change(value)
+        elif isinstance(value, tuple):
+            items = cast(tuple[object, ...], value)
+            changes[f.name] = tuple(
+                change(i) if isinstance(i, EXPRESSIONS) else i for i in items
+            )
+    return dataclasses.replace(expr, **changes)
 
 
 @dataclass(frozen=True)
 class Module:
     layouts: tuple[Layout, ...]
     functions: tuple[Function, ...]
+    data: tuple[Data, ...] = ()
+
+
+@dataclass(frozen=True)
+class Data:
+    """Bytes the module carries, for the text literals that copy them."""
+
+    name: str
+    content: bytes
 
 
 @dataclass(frozen=True)
@@ -267,6 +300,19 @@ class NewArray:
 
 
 @dataclass(frozen=True)
+class NewData:
+    """A new array of bytes, copied whole from the named data."""
+
+    layout: str
+    data: str
+    length: int
+
+    @property
+    def type(self) -> Type:
+        return Ref(self.layout)
+
+
+@dataclass(frozen=True)
 class Get:
     layout: str
     index: int
@@ -315,10 +361,31 @@ type Expr = (
     | RefFunc
     | New
     | NewArray
+    | NewData
     | Get
     | Index
     | Cast
     | Unreachable
+)
+
+EXPRESSIONS = (
+    Const,
+    Nothing,
+    Local,
+    Let,
+    Seq,
+    If,
+    Builtin,
+    Call,
+    CallRef,
+    RefFunc,
+    New,
+    NewArray,
+    NewData,
+    Get,
+    Index,
+    Cast,
+    Unreachable,
 )
 
 
@@ -397,6 +464,8 @@ def format_expr(expr: Expr, indent: str) -> str:
             return f"(new {layout} {format_list(operands, inner)})"
         case NewArray(layout=layout, elements=elements):
             return f"(new_array {layout} {format_list(elements, inner)})"
+        case NewData(layout=layout, data=data):
+            return f"(new_data {layout} {data})"
         case Get(index=index, receiver=receiver):
             return f"{format_expr(receiver, inner)}.{index}"
         case Index(receiver=receiver, index=index):

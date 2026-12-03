@@ -154,7 +154,9 @@ same array, and traps unless they are all within `s`. Indexing a span checks
 its count. Both have `len()`; spans compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
-without copying. The JS runtime reads it through exported length and byte
+without copying. A string literal's escapes are `\n`, `\r`, `\t`, `\0`, `\\`,
+`\"`, and `\u{1F40C}` for the Unicode scalar value in the braces; any other is an
+error. The JS runtime reads a text through exported length and byte
 accessors, since GC arrays are opaque to JavaScript.
 
 ## Compiler passes

@@ -1,6 +1,6 @@
 """Parse Snail source into immutable syntax nodes."""
 
-import ast as python_ast
+import re
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -262,7 +262,7 @@ class Builder:
             case "def" | "extern_def" | "abstract_def":
                 return ast.Def(
                     loc=loc,
-                    link_name=cast(str, python_ast.literal_eval(text("link_name")))
+                    link_name=self.string(text("link_name"), loc)
                     if kind == "extern_def"
                     else None,
                     formals=formals(),
@@ -455,12 +455,21 @@ class Builder:
                 return ast.BoolExpr(loc=loc, value=text == "true")
 
     def string(self, text: str, loc: source.Loc) -> str:
-        try:
-            value = cast(object, python_ast.literal_eval(text))
-            assert isinstance(value, str)
-        except (SyntaxError, ValueError) as error:
-            raise ParseError(loc, "invalid-escape", "invalid string escape") from error
-        return value
+        """A string literal's value. Its escapes are `\\n`, `\\r`, `\\t`, `\\0`,
+        `\\\\`, `\\"`, and `\\u{1F40C}` for the Unicode scalar value in the braces."""
+
+        def decode(found: re.Match[str]) -> str:
+            escape = found.group(1)
+            if escape in ESCAPES:
+                return ESCAPES[escape]
+            code = int(escape[2:-1], 16) if len(escape) > 1 else -1
+            if not (0 <= code < 0xD800 or 0xE000 <= code <= 0x10FFFF):
+                raise ParseError(
+                    loc, "invalid-escape", f"invalid string escape \\{escape}"
+                )
+            return chr(code)
+
+        return ESCAPE.sub(decode, text[1:-1])
 
     def names(self, node: tree_sitter.Node) -> tuple[str, ...]:
         return tuple(self.text(n) for n in node.children_by_field_name("name"))
@@ -522,3 +531,12 @@ class Builder:
     def text(node: tree_sitter.Node) -> str:
         assert node.text is not None
         return node.text.decode("utf-8")
+
+
+#
+# String escapes
+#
+
+
+ESCAPE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|.)")
+ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", '"': '"'}

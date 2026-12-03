@@ -71,6 +71,7 @@ def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
     return lir.Module(
         tuple(program.layouts.values()),
         (*program.functions.values(), *byte_accessors(program)),
+        tuple(program.data.values()),
     )
 
 
@@ -168,7 +169,16 @@ class Declarations:
 
 def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     """Name what each module declares, exports and imports, and check its impls."""
-    sources = (modules.prelude(), *sources)
+    prelude = modules.prelude()
+    for s in sources:
+        if s.name == prelude.name:
+            raise UserError(
+                s.file.loc,
+                "duplicate-name",
+                f"a module cannot be named {s.name}: that names what every"
+                " module imports without saying so",
+            )
+    sources = (prelude, *sources)
     declared = {s.name: t.Module(s.name) for s in sources}
     own = {s.name: declare_names(s.file, declared[s.name]) for s in sources}
     exported = {s.name: exports(s.file, own[s.name]) for s in sources}
@@ -261,6 +271,14 @@ def visible(
             if name not in exported[module]:
                 raise TypeCheckError(
                     loc, "missing-symbol", f"{module} does not export {name}"
+                )
+            if name in seen and module not in locs:
+                # The prelude is imported without being written: point at
+                # the declaration that takes one of its names.
+                raise TypeCheckError(
+                    seen[name].node.loc,
+                    "duplicate-name",
+                    f"{name} is already named by the {module}",
                 )
             if name in seen:
                 raise TypeCheckError(loc, "duplicate-name", f"{name} is already named")
@@ -637,6 +655,7 @@ class Program:
     started: set[str] = field(default_factory=set)
     laying_out: set[str] = field(default_factory=set)
     sizes: dict[str, bool] = field(default_factory=dict)
+    data: dict[bytes, lir.Data] = field(default_factory=dict)
     matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
 
@@ -1229,6 +1248,16 @@ class Program:
             self.layouts[name] = lir.Array(name, stored, packed, writable)
         return name
 
+    def text(self, content: bytes) -> lir.Expr:
+        """A text literal: a span over a new array, copied from the module's data.
+
+        Equal literals share their data, though each evaluation copies it.
+        """
+        if content not in self.data:
+            self.data[content] = lir.Data(f"text {len(self.data)}", content)
+        array = lir.NewData(self.storage(UINT8), self.data[content].name, len(content))
+        return self.span(array, t.ArrayType(UINT8, len(content)))
+
     def span(self, array: lir.Expr, type_: t.ArrayType) -> lir.Expr:
         """A span over all of an array: from 0, for its length."""
         layout = self.layout_of(t.SpanType(type_.element))
@@ -1497,14 +1526,7 @@ class Body:
                     return Typed(lir.Const(lir.Scalar("f32"), value), FLOAT32)
                 return Typed(lir.Const(lir.Scalar("f64"), value), FLOAT64)
             case ast.StringExpr(value=value):
-                elements = tuple(lir.Const(I32, b) for b in value.encode("utf-8"))
-                return Typed(
-                    self.program.span(
-                        lir.NewArray(self.program.storage(UINT8), elements),
-                        t.ArrayType(UINT8, len(elements)),
-                    ),
-                    TEXT,
-                )
+                return Typed(self.program.text(value.encode("utf-8")), TEXT)
             case ast.LidExpr(name=name):
                 return self.scope.lookup_value(name, node.loc)
             case ast.ParenExpr(value=None):
@@ -1931,6 +1953,7 @@ class Body:
         each captured value. The function receives the closure first and
         reads its captures out of it.
         """
+        unique(tuple((p.name, p.loc) for p in node.params), "parameter")
         hint = expected if isinstance(expected, t.FnType) else None
         if hint is not None and len(hint.params) != len(node.params):
             hint = None
@@ -1943,7 +1966,8 @@ class Body:
         captured = tuple(n for n in sorted(mentioned) if n in self.scope.values)
         captures = tuple(self.scope.values[n] for n in captured)
         types = tuple(c.type for c in captures)
-        held = lir.Local("env", lir.Ref(env))
+        # No parameter can have these names: `@` is not in an identifier.
+        held = lir.Local("@env", lir.Ref(env))
         scope = Scope(self.scope.types)
         for i, n in enumerate(captured):
             read = self.program.get_slot(env, types, 1, i, held)
@@ -1963,7 +1987,7 @@ class Body:
         self.program.layouts[env] = lir.Struct(
             env, (lir.Func(code), *self.program.stored(types)), parent=base
         )
-        receiver = lir.Local("closure", lir.Ref(base))
+        receiver = lir.Local("@closure", lir.Ref(base))
         self.program.functions[name] = lir.Function(
             name,
             (
@@ -2253,12 +2277,29 @@ class Body:
         storage = self.program.storage(element)
         stored = self.program.ir_type(element)
         packed = t.erase(element) == UINT8
+        site = binding_site("span", node.loc)
+        if self.program.zero_size(receiver.type):
+            # An array of no values, or of values of size zero, is not stored:
+            # there is nothing to read, but the index is still checked.
+            assert isinstance(receiver.type, t.ArrayType)
+            at = lir.Local(site + ".index", I32)
+            outside = lir.Builtin(
+                f"(i32.ge_u {{0}} (i32.const {receiver.type.length}))", (at,), I32
+            )
+            inside = (
+                lir.Nothing()
+                if isinstance(stored, lir.Empty)
+                else lir.Unreachable(stored)
+            )
+            checked = lir.If(outside, lir.Unreachable(stored), inside)
+            return Typed(
+                lir.Seq(receiver.ir, lir.Let(at.name, index, checked)), element
+            )
         if isinstance(receiver.type, t.ArrayType):
             return Typed(
                 lir.Index(storage, receiver.ir, index, stored, packed), element
             )
         span = self.program.layout_of(receiver.type)
-        site = binding_site("span", node.loc)
         held = lir.Local(site, lir.Ref(span))
         at = lir.Local(site + ".index", I32)
         position = lir.Builtin(

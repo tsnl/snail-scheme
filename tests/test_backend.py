@@ -779,6 +779,20 @@ class BackendTests(unittest.TestCase):
             with self.subTest(main=main), self.assertRaises(UserError) as raised:
                 load_program({**files, "main.snail": main})
             self.assertEqual(raised.exception.id, id_)
+        # No module takes the prelude's name.
+        with self.assertRaises(UserError) as raised:
+            load_program(
+                {
+                    "main.snail": "export {} import { prelude { Thing } } struct Main {}",
+                    "prelude.snail": "export { Thing } import {} struct Thing {}",
+                }
+            )
+        self.assertEqual(raised.exception.id, "duplicate-name")
+        # Taking one of the prelude's names is reported where it is declared.
+        with self.assertRaises(UserError) as raised:
+            compile_text("export {} import {}\nstruct Main {}\nstruct Display {}")
+        self.assertEqual(raised.exception.id, "duplicate-name")
+        self.assertEqual(raised.exception.loc.span.beg.line, 2)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_text_streams(self) -> None:
@@ -821,6 +835,70 @@ class BackendTests(unittest.TestCase):
                 "export {} import {} struct S {} struct Main {} impl Main = def main() = let x = S {} << 1 in ()"
             )
         self.assertEqual(raised.exception.id, "undefined-operator")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_bindings_stay_apart(self) -> None:
+        # Expressions that start at one place bind locals of one name.
+        cases = {
+            "let add = |a: Int32| |b: Int32| a + b in show(add(1)(2))": "3\n",
+            "let s = [[1, 2].span(), [3, 4].span()].span() in show(s[1][0])": "3\n",
+            "let s = [1, 2, 3, 4].span() in show(s.subspan(1, 3).subspan(1, 2)[0])": "3\n",
+            'Print.print("a".concat("b").concat("c\\n"))': "abc\n",
+            # A closure's own names are not ones a parameter can take.
+            "let k = 2 in let f = |env: Int32, closure: Int32| env + closure + k in show(f(1, 3))": "6\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body)), expected)
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                main_program("let f = |x: Int32, x: Int32| x in show(f(1, 2))")
+            )
+        self.assertEqual(raised.exception.id, "duplicate-name")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_arrays_that_are_not_stored_check_their_index(self) -> None:
+        self.assertEqual(
+            run(
+                main_program(
+                    'let xs = [(), ()] in let u = xs[1] in Print.print("in\\n")'
+                )
+            ),
+            "in\n",
+        )
+        for body in (
+            'let xs = [(), ()] in let u = xs[2] in Print.print("out\\n")',
+            "let xs: [0]Int32 = [] in show(xs[0])",
+        ):
+            with (
+                self.subTest(body=body),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                run(main_program(body))
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_text_literals(self) -> None:
+        # Longer than an instruction can list; equal literals share their data.
+        long = "x" * 20000
+        text = main_program(f'Print.print("{long}\\n"); Print.print("{long}\\n")')
+        self.assertEqual(run(text), (long + "\n") * 2)
+        self.assertEqual(wasm.emit(compile_text(text)).count("(data "), 1)
+        escapes = r'Print.print("\t|\\|\"|\u{e9}|\u{1F40C}|\0|\n")'
+        self.assertEqual(run(main_program(escapes)), '\t|\\|"|é|🐌|\0|\n')
+        for literal in (
+            r'"\q"',
+            r'"\x41"',
+            r'"\u00e9"',
+            r'"\u{D800}"',
+            r'"\u{110000}"',
+            r'"\N{BULLET}"',
+        ):
+            with self.subTest(literal=literal), self.assertRaises(ParseError) as raised:
+                parse(main_program(f"Print.print({literal})"))
+            self.assertEqual(raised.exception.id, "invalid-escape")
+        with self.assertRaises(ParseError) as raised:
+            parse(r'export {} import {} struct E { extern def f() from "\x" }')
+        self.assertEqual(raised.exception.id, "invalid-escape")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
@@ -968,6 +1046,23 @@ def run(text: str) -> str:
             (NODE, str(bundle.entry)), capture_output=True, text=True, check=True
         )
         return result.stdout
+
+
+def main_program(body: str, declarations: str = "") -> str:
+    """A program whose `main` is the body; `show(x)` prints x and a newline."""
+    return "\n".join(
+        (
+            "export {}",
+            "import {}",
+            declarations,
+            'struct Print { extern def print(text: Text) from "snail_runtime__print_utf8" }',
+            "struct Main {}",
+            "impl Main =",
+            '    def show<T: Display>(value: T) = Print.print("" << value << "\\n")',
+            "    def main() =",
+            textwrap.indent(body.replace("show(", "Main.show("), "        "),
+        )
+    )
 
 
 def compile_text(text: str) -> lir.Module:

@@ -1,17 +1,20 @@
 """Print the lowered program as WasmGC text.
 
-Every decision is already made in the IR, so printing cannot fail. Two things
+Every decision is already made in the IR, so printing cannot fail. Three things
 are settled here because they are properties of where an expression sits:
 
 - A call in tail position becomes `return_call`, so recursion runs in constant
   stack. Recursion is the language's only loop, which makes this required.
 - A `let` or sequence in operand position is wrapped in a block; in a body or a
   branch, its instructions run in line.
+- A `let` gets a Wasm local of its own. A Wasm local belongs to its whole
+  function, so a name that the function binds more than once is numbered.
 
 All types share one recursion group, so types may refer to one another freely.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from dataclasses import replace
 
 from . import lir
 
@@ -30,6 +33,7 @@ def emit(module: lir.Module) -> str:
         if module.layouts
         else "",
         *(emit_import(f) for f in functions if f.link_name is not None),
+        *(f"(data {ident(d.name)} {quote(d.content)})" for d in module.data),
         declare_references(functions),
         *(emit_function(f) for f in functions if f.link_name is None),
     )
@@ -93,17 +97,49 @@ def walk(expr: lir.Expr) -> Iterator[lir.Expr]:
 
 def emit_function(function: lir.Function) -> str:
     assert function.body is not None
-    locals_ = {n: t for n, t in lets(function.body) if not isinstance(t, lir.Empty)}
+    scoped = scope_lets(function.body, function.parameters)
+    locals_ = {n: t for n, t in lets(scoped) if not isinstance(t, lir.Empty)}
     spelled = "".join(
         f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
     )
-    body = indent(sequence(function.body, tail=True))
+    body = indent(sequence(scoped, tail=True))
     export = f" (export {quote(function.export)})" if function.export else ""
     if function.signature is not None:
         export += f" (type {ident(function.signature)})"
     return (
         f"(func {ident(function.name)}{export} {signature(function)}{spelled}\n{body})"
     )
+
+
+def scope_lets(body: lir.Expr, parameters: tuple[lir.Local, ...]) -> lir.Expr:
+    """Name each `let` apart from every other binding in its function.
+
+    A `let` binds its name in its body alone, so one function may bind a name
+    twice, even at two types: `f(1)(2)` binds `closure@1:1` for each call. The
+    first binding of a name keeps it; a later one is numbered.
+    """
+    taken = {p.name for p in parameters}
+
+    def fresh(name: str) -> str:
+        count, candidate = 1, name
+        while candidate in taken:
+            count += 1
+            candidate = f"{name}#{count}"
+        taken.add(candidate)
+        return candidate
+
+    def rename(expr: lir.Expr, names: Mapping[str, str]) -> lir.Expr:
+        match expr:
+            case lir.Local(name=name):
+                return replace(expr, name=names.get(name, name))
+            case lir.Let(name=name, value=value, body=inner):
+                value = rename(value, names)
+                bound = fresh(name)
+                return lir.Let(bound, value, rename(inner, {**names, name: bound}))
+            case _:
+                return lir.map_children(expr, lambda e: rename(e, names))
+
+    return rename(body, {})
 
 
 def signature(function: lir.Function) -> str:
@@ -199,6 +235,11 @@ def instruction(expr: lir.Expr, tail: bool) -> str:
             return f"(struct.new {ident(layout)} {operands(values)})"
         case lir.NewArray(layout=layout, elements=elements):
             return f"(array.new_fixed {ident(layout)} {len(elements)} {operands(elements)})"
+        case lir.NewData(layout=layout, data=data, length=length):
+            return (
+                f"(array.new_data {ident(layout)} {ident(data)}"
+                f" (i32.const 0) (i32.const {length}))"
+            )
         case lir.Get(layout=layout, index=index, receiver=receiver):
             return f"(struct.get {ident(layout)} {index} {operand(receiver)})"
         case lir.Cast(layout=layout, value=value):
@@ -228,6 +269,7 @@ def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
             | lir.Local()
             | lir.Unreachable()
             | lir.RefFunc()
+            | lir.NewData()
         ):
             return ()
         case lir.Let(value=value, body=body):
@@ -274,13 +316,14 @@ def ident(name: str) -> str:
     return f'$"{name}"'
 
 
-def quote(text: str) -> str:
+def quote(text: str | bytes) -> str:
     # WAT strings use byte escapes, not JSON's Unicode escapes.
+    content = text.encode() if isinstance(text, str) else text
     return (
         '"'
         + "".join(
             chr(b) if 32 <= b < 127 and b not in (34, 92) else f"\\{b:02x}"
-            for b in text.encode()
+            for b in content
         )
         + '"'
     )
