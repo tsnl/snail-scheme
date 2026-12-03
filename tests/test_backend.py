@@ -201,10 +201,6 @@ class BackendTests(unittest.TestCase):
                 "type-mismatch",
             ),
             (
-                "struct Main impl Main = def main() = let b = [1] == [1] in ()",
-                "undefined-operator",
-            ),
-            (
                 "struct Box<T> { value: T }",
                 "unbounded-type-parameter",
             ),
@@ -581,6 +577,88 @@ class BackendTests(unittest.TestCase):
             """)
         # Each comparison that holds sets its bit; the 8 and 32 ones must not.
         self.assertEqual(execute(compile_text(program)), "4055")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_arrays_compare(self) -> None:
+        declarations = textwrap.dedent("""\
+            derive(PartialEq, Eq)
+            struct P { x: Int32, name: Text }
+
+            derive(PartialEq)
+            struct Grid { cells: [4]Int32, at: P }
+
+            struct Never
+
+            impl Never: PartialEq =
+                def eq(self, other: Never) -> Bool = false
+
+            struct Ask
+
+            impl Ask =
+                def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
+                def differ<T: Eq>(a: T, b: T) -> Bool = a != b
+                def both(a: [2]P, b: [2]P) -> Bool = a == b
+            """)
+        setup = textwrap.dedent("""\
+            let a = [1, 2, 3] in
+            let b = [1, 2, 4] in
+            let ps = [P { x = 1, name = fmt("a{}", 1) }, P { x = 2, name = "b" }] in
+            let qs = [P { x = 1, name = "a1" }, P { x = 2, name = "b" }] in
+            let rs = [P { x = 1, name = "a1" }, P { x = 2, name = "c" }] in
+            let grid = Grid { cells = [1, 2, 3, 4], at = P { x = 0, name = "o" } } in
+            let other = Grid { cells = [1, 2, 3, 5], at = P { x = 0, name = "o" } } in
+            """)
+        cases = {
+            # Element by element, in order, by each element's own `==`.
+            "a == a": True,
+            "a == b": False,
+            "a != b": True,
+            "a != a": False,
+            "a.eq([1, 2, 3])": True,
+            "a.ne(b)": True,
+            "PartialEq.eq(a, b)": False,
+            "ps == qs": True,
+            "ps == rs": False,
+            '["a", "b"] != ["a", "c"]': True,
+            "[[1, 2], [3, 4]] == [[1, 2], [3, 4]]": True,
+            "[[1, 2], [3, 4]] == [[1, 2], [3, 5]]": False,
+            "[[1, 2].span()] == [[1, 2].span()]": True,
+            # NaN equals nothing, itself included.
+            "[0.0 / 0.0] == [0.0 / 0.0]": False,
+            # Arrays of nothing still ask their elements.
+            "[(), ()] == [(), ()]": True,
+            "[Never {}] == [Never {}]": False,
+            "let none: [0]Int32 = [] in none == none": True,
+            # An array meets a bound its elements meet, and is compared where
+            # a struct, a box or a span holds it.
+            "Ask.same(a, a)": True,
+            "Ask.same(ps, rs)": False,
+            "Ask.differ(a, b)": True,
+            "Ask.both(ps, qs)": True,
+            "Ask.both(ps, rs)": False,
+            "grid == grid": True,
+            "grid == other": False,
+            "&[[1, 2], [3, 4]] == &[[1, 2], [3, 4]]": True,
+            "[a, b].span() == [a, b].span()": True,
+            "[a, b].span() == [a, a].span()": False,
+        }
+        body = setup + "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{str(answer).lower()}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        failures = {
+            "show([1, 2] == [1, 2, 3])": "type-mismatch",
+            "show([Ask {}] == [Ask {}])": "undefined-operator",
+            "show([|x: Int32| x] == [|x: Int32| x])": "undefined-operator",
+            # Floats are PartialEq only, and so are arrays of them.
+            "show(Ask.differ([1.5], [1.5]))": "unsatisfied-bound",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body), self.assertRaises(UserError) as raised:
+                compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:

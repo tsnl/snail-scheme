@@ -556,6 +556,8 @@ class View:
     result: t.Type
     apply: Callable[[Slots, lir.Expr, tuple[lir.Expr, ...], str], lir.Expr]
     params: tuple[t.Type, ...] = ()
+    # The trait whose method this is, when it stands in for an impl.
+    trait: t.TraitDecl | None = None
 
 
 @dataclass(frozen=True)
@@ -1136,7 +1138,11 @@ class Program:
         trait to look in, as `Trait.method(value)` asks.
         """
         views = self.views(receiver)
-        own = tuple(views[name] for _ in (0,) if name in views and only is None)
+        own = tuple(
+            views[name]
+            for _ in (0,)
+            if name in views and (only is None or views[name].trait is only)
+        )
         for tier in (False, True):
             found = own + tuple(
                 m
@@ -1204,7 +1210,13 @@ class Program:
                         t.SpanType(element),
                         lambda slots, ir, _, site: self.span(slots, ir, receiver, site),
                     ),
+                    **self.array_equality(receiver, receiver),
                 }
+            case t.ParamType(actual=t.ArrayType() as array, bounds=bounds) if (
+                self.prelude_trait("PartialEq") in bounds
+            ):
+                # What the bound promises of an array is the array's own.
+                return self.array_equality(array, receiver)
             case t.BoxType(element=t.ArrayType(element=element) as array):
                 # A span of a boxed array refers to the box itself.
                 return {
@@ -1226,6 +1238,106 @@ class Program:
                 }
             case _:
                 return {}
+
+    def array_equality(
+        self, array: t.ArrayType, receiver: t.Type
+    ) -> Mapping[str, View]:
+        """`eq` and `ne` for an array that `implements` says is PartialEq:
+        arrays are equal when their elements are, in order.
+
+        An impl would say this of every length at once, and no type parameter
+        can stand for a length, so the compiler stands in for the impl.
+        `receiver` is the type the caller has: the array, or a type parameter
+        that stands for it.
+        """
+        trait = self.prelude_trait("PartialEq")
+        if not self.implements(array, trait):
+            return {}
+
+        def equal(
+            _: Slots, left: lir.Expr, others: tuple[lir.Expr, ...], site: str
+        ) -> lir.Expr:
+            return self.equal_arrays(array, left, others[0], site)
+
+        def unequal(
+            slots: Slots, left: lir.Expr, others: tuple[lir.Expr, ...], site: str
+        ) -> lir.Expr:
+            return lir.Builtin(
+                "(i32.eqz {0})", (equal(slots, left, others, site),), I32
+            )
+
+        return {
+            "eq": View(BOOL, equal, (receiver,), trait),
+            "ne": View(BOOL, unequal, (receiver,), trait),
+        }
+
+    def equal_arrays(
+        self, array: t.ArrayType, left: lir.Expr, right: lir.Expr, site: str
+    ) -> lir.Expr:
+        """Whether two arrays of a type are equal: `equal_each` over their
+        elements, where they are."""
+        count = lir.Const(self.pointer, array.length)
+        each = self.equal_each(array.element)
+        if self.zero_size(array):
+            # Nothing is at an address, but each element's `eq` still runs.
+            nowhere = lir.Const(self.pointer, 0)
+            call = lir.Call(each, (nowhere, nowhere, count), I32)
+            made: lir.Expr = lir.Seq(left, lir.Seq(right, call))
+        else:
+            made = lir.Call(each, (left, right, count), I32)
+        # The arrays may be in this call's frame, which a call in tail
+        # position gives up first. Binding the answer keeps the call from
+        # being last, so the frame is there while the loop reads it.
+        held = lir.Local(site, I32)
+        return lir.Let(held.name, made, held)
+
+    def equal_each(self, element: t.Type) -> str:
+        """The function that says whether `count` values in a row at one
+        address equal those at another, each pair by the type's `==`: a loop,
+        written as a tail call. It is handed addresses, so comparing two
+        arrays copies neither."""
+        name = f"@equal each {t.describe(t.erase(element), qualified=True)}"
+        if name in self.functions:
+            return name
+        p = self.pointer.valtype
+        left, right = lir.Local("left", self.pointer), lir.Local("right", self.pointer)
+        count = lir.Local("count", self.pointer)
+        prelude = self.declarations.modules[modules.prelude().name]
+        loc = self.prelude_trait("PartialEq").node.loc
+        scope = Scope(prelude.visible)
+        for at in (left, right):
+            scope = scope.define_value(at.name, Typed(self.load(element, at), element))
+        slots = Slots(self.pointer)
+        same = Body(self, scope, name, prelude, slots).check(
+            ast.BinaryExpr(
+                loc=loc,
+                left=ast.LidExpr(loc=loc, name=left.name),
+                operator="==",
+                right=ast.LidExpr(loc=loc, name=right.name),
+            ),
+            BOOL,
+        )
+        stride = 0 if self.zero_size(element) else self.layout(element).stride
+        fewer = lir.Builtin(f"({p}.sub {{0}} ({p}.const 1))", (count,), self.pointer)
+        rest = lir.Call(
+            name, (self.add(left, stride), self.add(right, stride), fewer), I32
+        )
+        done = lir.Builtin(f"({p}.eqz {{0}})", (count,), I32)
+        body = lir.If(done, lir.Const(I32, 1), lir.If(same, rest, lir.Const(I32, 0)))
+        self.functions[name] = lir.Function(
+            name,
+            (left, right, count),
+            I32,
+            self.finish(body, BOOL, slots),
+            frame=slots.frame,
+        )
+        return name
+
+    def prelude_trait(self, name: str) -> t.TraitDecl:
+        """A trait of the prelude's that the compiler knows by name."""
+        trait = self.declarations.modules[modules.prelude().name].visible[name]
+        assert isinstance(trait, t.TraitDecl)
+        return trait
 
     def through_bounds(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
         """A bound's method: from the impl of that trait for the type the
@@ -1550,6 +1662,14 @@ class Program:
             isinstance(type_, t.ParamType) and trait in type_.bounds
         ):
             return True
+        if isinstance(type_, t.ArrayType) and trait in (
+            self.prelude_trait("PartialEq"),
+            self.prelude_trait("Eq"),
+        ):
+            # No impl can be written for arrays of every length, so this is
+            # the rule one would state: an array compares when its elements
+            # do. `array_equality` has the methods.
+            return self.implements(type_.element, trait)
         key = (t.describe(type_, qualified=True), trait.qualified)
         if key in self.matching:
             raise TypeCheckError(
@@ -2641,9 +2761,7 @@ class Body:
     def display(self, node: ast.Expr) -> lir.Expr:
         """A value as text: what its type's `Display.display` answers."""
         value = self.lower(node)
-        prelude = self.program.declarations.modules[modules.prelude().name]
-        trait = prelude.visible["Display"]
-        assert isinstance(trait, t.TraitDecl)
+        trait = self.program.prelude_trait("Display")
         method = self.program.lookup(
             value.type, "display", node.loc, self.module, trait
         )

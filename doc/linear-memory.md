@@ -105,6 +105,8 @@ binds a local to its address and copies nothing.
 - A function that makes no memory value and passes none has no frame.
 - An `extern def` is handed addresses, not copies: the host reads them and
   returns before anything can move.
+- The loop that compares two arrays is handed their addresses too. Its call is
+  never a tail call, since the arrays may be in the frame a tail call gives up.
 
 ## Ownership
 
@@ -170,5 +172,6 @@ its size, so a block carries none.
 - A block's size is rounded up to a power of two, which wastes up to half of a
   large block.
 - A growable buffer, so that text built in a loop is not copied on every turn.
-- Const type parameters, so that `[N]T` can be generic over `N` and arrays can
-  compare with `==`.
+- Const type parameters, so that `[N]T` can be generic over `N`. Until then
+  nothing in the language can speak of arrays of every length, and the compiler
+  itself compares them: `a == b` is a loop over the two arrays' addresses.

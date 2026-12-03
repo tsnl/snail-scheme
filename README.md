@@ -117,9 +117,11 @@ and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
 whose supertrait is `PartialEq`, adds the promise that every value equals itself;
 floats are `PartialEq` only. `derive(PartialEq, Eq)` before a struct or enum
 writes these impls: field by field, or case then its fields, with each type
-parameter bounded by the trait too. `Text` and spans compare their elements; an
-array compares through its span, `a.span() == b.span()`, until a type parameter
-can stand for its length. Nothing compares by identity.
+parameter bounded by the trait too. `Text`, spans and arrays compare their
+elements, in order. An array is `PartialEq` when its elements are, and `Eq` when
+they are; the compiler says so itself, since no type parameter can stand for a
+length and so no impl can be written for arrays of every length. Nothing
+compares by identity.
 
 `fmt("first {}, total {}\n", first, total)` is the format's text with each value
 in place of its `{}`; `{{` and `}}` are braces. The format is a literal, so its
@@ -212,7 +214,7 @@ an array: it shares the box of a `&[3]Int32`, and an array held anywhere else
 goes into a new box first. Nothing converts one implicitly.
 `s.subspan(start, count)` is a span of `count` values from `start`, in the same
 box, and traps unless they are all within `s`. Indexing checks an array's
-length or a span's count. Both have `len()`; spans compare with `==`.
+length or a span's count. Both have `len()`, and both compare with `==`.
 
 `Text` wraps a span of its UTF-8 bytes, `[]UInt8`, which `text.utf8()` returns
 without copying. `Text(bytes)` goes the other way, and copies nothing either: it
