@@ -61,6 +61,7 @@ type DiagnosticId = Literal[
     "not-an-enum",
     "not-derivable",
     "orphan-impl",
+    "overlapping-impls",
     "override",
     "pattern-mismatch",
     "receiver-mismatch",

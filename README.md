@@ -62,8 +62,14 @@ x: Float32, y: Float32 }`, or `struct Marker {}` with none; methods live in
 methods without a body are required of each impl; its methods with a body serve
 every impl, which cannot replace them. Generic code states what it needs as
 bounds, `def total<S: Shape>(shape: S)`, and inside it a type parameter has its
-bounds' methods alone. Every type parameter has a bound; `T: Any` asks for
-nothing, since every type implements `Any`. A struct's or enum's bounds hold
+bounds' methods alone. So every method is checked once, where it is declared,
+for every type at a time and whether or not anything calls it. Every type
+parameter has a bound; `T: Any` asks for nothing, since every type implements
+`Any`. An impl's method has the signature its trait declares, with the impl's
+type as `Self`; the method's own type parameters correspond by position and
+keep their bounds. Two impls that give one type the same trait, or the same
+method of its own, are an error where they are declared when every type of one
+is a type of the other. A struct's or enum's bounds hold
 wherever its type is written: in fields, payloads, signatures and impl headers,
 checked once with rigid type parameters whether or not anything uses them, and
 in bodies. `trait Eq: PartialEq =` makes `PartialEq` a supertrait: implementing
@@ -177,10 +183,11 @@ accessors, since GC arrays are opaque to JavaScript.
 ## Compiler passes
 
 - `parser.py` builds the immutable syntax tree of `ast.py` from Tree-sitter's.
-- `lower.py` checks and lowers together. Starting from `main`, it lowers each
-  method a call reaches, once per set of type arguments, so every type it checks
-  is concrete (`types.py`). A generic body's errors appear per specialization,
-  and a method nothing reaches is never checked. `builtins.py` holds the
+- `lower.py` checks and lowers in one walk of a body, and walks twice. Every
+  method is walked where it is declared, with its type parameters rigid and
+  standing for nothing: that reports its errors, and what it lowers is thrown
+  away. Then, starting from `main`, each method a call reaches is walked once
+  per set of type arguments, and kept (`types.py`). `builtins.py` holds the
   primitive types' representations, operators and conversions.
 - `lir.py` is the lowered program: functions whose bodies are expression trees
   over Wasm representations. `--emit lir` prints it.

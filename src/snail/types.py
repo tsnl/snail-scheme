@@ -1,9 +1,10 @@
-"""Concrete types and the declarations they name.
+"""Types and the declarations they name.
 
-Lowering checks a body only once it knows every type argument, so every type
-here is concrete: there are no type variables, schemes or substitutions. A
-struct type aliases its declaration, and declarations compare by identity, so
-types are nominal.
+There are no type variables, schemes or substitutions. Inside the body it
+parameterizes, a type parameter is a type of its own, `ParamType`, and a method
+is lowered only once every type parameter stands for a concrete type. A struct
+type aliases its declaration, and declarations compare by identity, so types
+are nominal.
 """
 
 from dataclasses import dataclass, field
@@ -71,7 +72,9 @@ def erase(type_: Type) -> Type:
     """Replace each type parameter by the type it stands for."""
     match type_:
         case ParamType(actual=actual):
-            return erase(actual)
+            # What is lowered for a parameter that stands for nothing is thrown
+            # away, so any type will do: take the one that is not stored.
+            return PrimitiveType("Unit") if actual is None else erase(actual)
         case ArrayType(element=element, length=length):
             return ArrayType(erase(element), length)
         case SpanType(element=element):
@@ -251,11 +254,12 @@ class ParamType:
 
     It stands for `actual`, which decides its layout, but it is a type of its
     own: it equals no other type, and it has the methods of its bounds alone.
+    Where a body is checked for every type at once, it stands for nothing.
     """
 
     name: str
     bounds: tuple[TraitDecl, ...]
-    actual: Type
+    actual: Type | None
 
 
 @dataclass(frozen=True)

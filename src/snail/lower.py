@@ -1,10 +1,11 @@
-"""Check every reachable method at its concrete types, lowering it as it goes.
+"""Check every method, and lower each one that `main` reaches.
 
-Checking is not a pass of its own. Specialization is the only consumer of types,
-so a method body is checked when a call first needs it, with every type argument
-already known. Types are therefore always concrete, and a body is checked once per
-specialization. The price is the same as a template's: an error in a generic body
-appears per specialization, and a method that nothing reaches is never checked.
+Checking and lowering are one walk of a body: `Body` gives each expression its
+type and its lowered form together. That walk runs twice. Every method is
+walked once where it is declared, with each type parameter rigid and standing
+for nothing, so an error is reported whether or not anything calls the method,
+and once for every type; what that walk lowers is thrown away. Then each
+method `main` reaches is walked once per set of type arguments, and kept.
 
 Where the rules leave a choice, checking takes the expected type when there is one
 (an annotation, a parameter, a field) and synthesizes one when there is not. An
@@ -38,6 +39,9 @@ def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
     program = Program(declare(sources))
     program.check_written_types()
     program.check_supertraits()
+    program.check_implementations()
+    program.check_overlaps()
+    program.check_declared()
     module = program.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
     if (
@@ -602,6 +606,8 @@ def mentioned_names(node: ast.Type) -> frozenset[str]:
             return mentioned_names(element)
         case ast.RecordType(fields=fields):
             return frozenset[str]().union(*(mentioned_names(p.type) for p in fields))
+        case ast.FnType(params=params, result=result):
+            return frozenset[str]().union(*map(mentioned_names, (*params, result)))
         case _:
             return frozenset()
 
@@ -682,6 +688,7 @@ class Program:
     laying_out: set[str] = field(default_factory=set)
     sizes: dict[str, bool] = field(default_factory=dict)
     data: dict[bytes, lir.Data] = field(default_factory=dict)
+    requirements: dict[t.TraitDecl, t.ImplDecl] = field(default_factory=dict)
     matching: set[tuple[str, str]] = field(default_factory=set)
     pending: list[Specialization] = field(default_factory=list)
 
@@ -695,7 +702,7 @@ class Program:
                 self.specialize(specialization)
 
     def specialize(self, specialization: Specialization) -> None:
-        """Check and lower one method body, or declare an extern's import."""
+        """Lower one method at its type arguments, or declare an extern's import."""
         if len(self.started) == SPECIALIZATION_LIMIT:
             raise TypeCheckError(
                 specialization.method.node.loc,
@@ -704,70 +711,53 @@ class Program:
                 " does a generic method call itself at a growing type?",
             )
         self.started.add(specialization.name)
-        self.check_implementation(specialization)
-        node = specialization.method.node
-        receiver = (("self", self.self_type(specialization)),) if node.has_self else ()
+        method = specialization.method
+        self.functions[specialization.name] = self.lower_method(
+            method.node,
+            self.type_scope(specialization),
+            specialization.name,
+            self.home(method, method.node),
+        )
+
+    def lower_method(
+        self, node: ast.Def, types: Scope, name: str, module: t.Module
+    ) -> lir.Function:
+        """Check and lower a method's body in a scope of types.
+
+        The scope says what `Self` and each type parameter are: what a
+        specialization makes them, or parameters that stand for nothing when
+        the method is checked where it is declared.
+        """
+        self_type = types.types["Self"]
+        assert not isinstance(self_type, t.StructDecl | t.EnumDecl | t.TraitDecl)
+        receiver = (("self", self_type),) if node.has_self else ()
         parameters = receiver + tuple(
-            zip(
-                (p.name for p in node.params),
-                self.parameter_types(specialization),
-                strict=True,
-            )
+            (p.name, resolve(p.type, types)) for p in node.params
         )
         locals_ = tuple(lir.Local(n, self.ir_type(type_)) for n, type_ in parameters)
-        result = self.result(specialization)
+        result = UNIT if node.return_type is None else resolve(node.return_type, types)
         body = (
             None
             if node.body is None
             else Body(
-                self,
-                self.body_scope(specialization, parameters),
-                specialization.name,
-                self.home(specialization.method, node),
+                self, self.body_scope(types, node, self_type, parameters), name, module
             ).check(node.body, result)
         )
-        self.functions[specialization.name] = lir.Function(
-            specialization.name, locals_, self.ir_type(result), body, node.link_name
-        )
-
-    def check_implementation(self, specialization: Specialization) -> None:
-        """A trait's method is implemented at the signature the trait gives it."""
-        method = specialization.method
-        trait = method.impl.trait
-        if trait is None or method.node not in method.impl.node.def_list:
-            return
-        required = next(m for m in trait.node.body if m.name == method.node.name)
-        wanted = Specialization(
-            replace(method, node=required), specialization.arguments
-        )
-        if (
-            required.has_self != method.node.has_self
-            or len(required.formals) != len(method.node.formals)
-            or self.erased_signature(wanted) != self.erased_signature(specialization)
-        ):
-            parameters, result = self.erased_signature(wanted)
-            spelled = ", ".join(map(t.describe, parameters))
-            raise TypeCheckError(
-                method.node.loc,
-                "signature-mismatch",
-                f"{method.node.name} must take ({spelled}) -> {t.describe(result)}"
-                f" to implement {trait.name}",
-            )
+        return lir.Function(name, locals_, self.ir_type(result), body, node.link_name)
 
     def body_scope(
         self,
-        specialization: Specialization,
+        types: Scope,
+        node: ast.Def,
+        self_type: t.Type,
         parameters: tuple[tuple[str, t.Type], ...],
     ) -> Scope:
         """Parameters, and in an instance method the fields of `self`."""
-        scope = self.type_scope(specialization)
-        receiver_type = self.self_type(specialization)
-        if specialization.method.node.has_self and isinstance(
-            receiver_type, t.StructType
-        ):
-            receiver = lir.Local("self", self.ir_type(receiver_type))
-            for index, f in enumerate(self.fields(receiver_type)):
-                get = self.get_field(receiver_type, index, receiver)
+        scope = types
+        if node.has_self and isinstance(self_type, t.StructType):
+            receiver = lir.Local("self", self.ir_type(self_type))
+            for index, f in enumerate(self.fields(self_type)):
+                get = self.get_field(self_type, index, receiver)
                 scope = scope.define_value(f.name, Typed(get, f.type))
         for name, type_ in parameters:
             scope = scope.define_value(
@@ -802,13 +792,8 @@ class Program:
         else:
             trait = method.impl.trait
             assert trait is not None
-            self_type = t.ParamType("Self", (trait,), method.receiver)
+            self_type = t.ParamType("Self", self.required(trait), method.receiver)
         return Scope({**types, **impl_formals, "Self": self_type, **own})
-
-    def self_type(self, specialization: Specialization) -> t.Type:
-        found = self.type_scope(specialization).types["Self"]
-        assert not isinstance(found, t.StructDecl | t.EnumDecl | t.TraitDecl)
-        return found
 
     def home(self, method: Method, node: ast.Def) -> t.Module:
         """Where a method's declaration is written: its impl, or its trait's body."""
@@ -817,14 +802,16 @@ class Program:
         return method.impl.trait.module
 
     def parameter(
-        self, formal: ast.Formal, actual: t.Type, module: t.Module
+        self, formal: ast.Formal, actual: t.Type | None, module: t.Module
     ) -> t.ParamType:
         """A rigid type parameter, bounded by its traits and theirs."""
         bounds = tuple(trait_named(b, module.visible) for b in formal.bounds)
-        closure = dict.fromkeys(
-            (*bounds, *(s for b in bounds for s in self.supertraits(b)))
-        )
+        closure = dict.fromkeys(b for bound in bounds for b in self.required(bound))
         return t.ParamType(formal.name, tuple(closure), actual)
+
+    def required(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
+        """A trait and every trait it requires: what a bound of it promises."""
+        return (trait, *self.supertraits(trait))
 
     def supertraits(self, trait: t.TraitDecl) -> tuple[t.TraitDecl, ...]:
         """Every trait a trait requires, directly or through another."""
@@ -868,23 +855,6 @@ class Program:
         result = UNIT if view.return_type is None else resolve(view.return_type, scope)
         return parameters, result
 
-    def parameter_types(self, specialization: Specialization) -> tuple[t.Type, ...]:
-        scope = self.type_scope(specialization)
-        return tuple(resolve(p.type, scope) for p in specialization.method.node.params)
-
-    def result(self, specialization: Specialization) -> t.Type:
-        """The declared result type; a method that declares none returns Unit."""
-        node = specialization.method.node
-        if node.return_type is None:
-            return UNIT
-        return resolve(node.return_type, self.type_scope(specialization))
-
-    def erased_signature(
-        self, specialization: Specialization
-    ) -> tuple[tuple[t.Type, ...], t.Type]:
-        parameters = self.parameter_types(specialization)
-        return tuple(map(t.erase, parameters)), t.erase(self.result(specialization))
-
     #
     # Lookup
     #
@@ -915,12 +885,21 @@ class Program:
                 for m in self.offer(impl, receiver, name)
             )
             if tier and isinstance(receiver, t.ParamType):
-                offered = {id(m.impl) for m in found if isinstance(m, Method)}
-                found += tuple(
+                # A bound's method is its trait's impl for the parameter: an
+                # impl of that trait in scope is the same method, not another.
+                promised = tuple(
                     m
                     for m in self.through_bounds(receiver, name)
-                    if id(m.impl) not in offered
-                    and (only is None or m.impl.trait is only)
+                    if only is None or m.impl.trait is only
+                )
+                traits = {m.impl.trait for m in promised}
+                found = (
+                    tuple(
+                        m
+                        for m in found
+                        if not (isinstance(m, Method) and m.impl.trait in traits)
+                    )
+                    + promised
                 )
             if len(found) > 1:
                 places = ", ".join(
@@ -978,15 +957,40 @@ class Program:
                 return {}
 
     def through_bounds(self, receiver: t.ParamType, name: str) -> tuple[Method, ...]:
-        """A bound's method, from the impl of that trait for the type it stands for."""
+        """A bound's method: from the impl of that trait for the type the
+        parameter stands for, or from the trait itself while it stands for none."""
+        actual = receiver.actual
+        declaring = tuple(
+            (trait, d)
+            for trait in receiver.bounds
+            for d in trait.node.body
+            if d.name == name
+        )
+        if actual is None:
+            return tuple(
+                Method(receiver, d, self.requirement(trait), ())
+                for trait, d in declaring
+            )
         return tuple(
             replace(m, receiver=receiver)
-            for trait in receiver.bounds
-            if any(d.name == name for d in trait.node.body)
+            for trait, _ in declaring
             for impl in self.declarations.impls
             if impl.trait is trait
-            for m in self.offer(impl, receiver.actual, name)
+            for m in self.offer(impl, actual, name)
         )
+
+    def requirement(self, trait: t.TraitDecl) -> t.ImplDecl:
+        """What a bound promises before any type is known: an impl of the trait
+        with no methods of its own, so a call sees the trait's declarations."""
+        if trait not in self.requirements:
+            loc = trait.node.loc
+            node = ast.Impl(
+                loc=loc,
+                type=ast.IdType(loc=loc, name="Self"),
+                trait=ast.IdType(loc=loc, name=trait.name),
+            )
+            self.requirements[trait] = t.ImplDecl(node, trait, trait.module)
+        return self.requirements[trait]
 
     def offer(
         self, impl: t.ImplDecl, receiver: t.Type, name: str
@@ -1080,7 +1084,7 @@ class Program:
                 case ast.Trait():
                     trait = module.visible[node.name]
                     assert isinstance(trait, t.TraitDecl)
-                    self_type = t.ParamType("Self", (trait,), UNIT)
+                    self_type = t.ParamType("Self", self.required(trait), None)
                     for d in node.body:
                         self.check_signature(
                             d, {**scope.types, "Self": self_type}, module
@@ -1112,21 +1116,149 @@ class Program:
         module: t.Module,
         formals: tuple[ast.Formal, ...],
     ) -> Scope:
-        """A scope where each type parameter is rigid; it stands for nothing yet."""
+        """A scope where each type parameter is rigid and stands for nothing."""
         return Scope(
-            {**types, **{f.name: self.parameter(f, UNIT, module) for f in formals}}
+            {**types, **{f.name: self.parameter(f, None, module) for f in formals}}
         )
 
-    def check_supertraits(self) -> None:
-        """A trait impl's type implements the trait's supertraits.
+    def header(self, impl: t.ImplDecl) -> t.Type:
+        """The type an impl is for, its own type parameters rigid."""
+        scope = self.rigid(impl.module.visible, impl.module, impl.node.formals)
+        return resolve(impl.node.type, scope)
 
-        A generic impl is checked where it is matched; one for a single type
-        is checked here, whether or not anything uses it.
+    def check_supertraits(self) -> None:
+        """A trait impl's type implements the trait's supertraits."""
+        for impl in self.declarations.impls:
+            if impl.trait is not None:
+                self.match(impl, self.header(impl))
+
+    def check_implementations(self) -> None:
+        """A trait's method is implemented with the signature the trait gives it.
+
+        The trait's `Self` is the impl's type. A method's own type parameters
+        correspond by position, and each has the bounds its counterpart has.
         """
         for impl in self.declarations.impls:
-            if impl.trait is not None and not impl.node.formals:
-                header = resolve(impl.node.type, Scope(impl.module.visible))
-                self.match(impl, header)
+            trait = impl.trait
+            if trait is None:
+                continue
+            types = self.rigid(impl.module.visible, impl.module, impl.node.formals)
+            self_type = resolve(impl.node.type, types)
+            for d in impl.node.def_list:
+                required = next(m for m in trait.node.body if m.name == d.name)
+                visible = {**trait.module.visible, "Self": self_type}
+                wanted = self.shape(required, visible, trait.module)
+                written = {**types.types, "Self": self_type}
+                if wanted == self.shape(d, written, impl.module):
+                    continue
+                scope = self.rigid(visible, trait.module, required.formals)
+                spelled = ", ".join(
+                    t.describe(resolve(p.type, scope)) for p in required.params
+                )
+                result = (
+                    UNIT
+                    if required.return_type is None
+                    else resolve(required.return_type, scope)
+                )
+                raise TypeCheckError(
+                    d.loc,
+                    "signature-mismatch",
+                    f"{d.name} must take ({spelled}) -> {t.describe(result)}"
+                    f" to implement {trait.name}",
+                )
+
+    def shape(
+        self,
+        node: ast.Def,
+        types: Mapping[str, t.Type | Declaration],
+        module: t.Module,
+    ) -> tuple[object, ...]:
+        """A method's signature, to compare with another's: its own type
+        parameters are named by position, so their names do not matter."""
+        formals = {
+            f.name: t.ParamType(
+                f"#{index}",
+                tuple(
+                    sorted(
+                        self.parameter(f, None, module).bounds,
+                        key=lambda b: b.qualified,
+                    )
+                ),
+                None,
+            )
+            for index, f in enumerate(node.formals)
+        }
+        scope = Scope({**types, **formals})
+        return (
+            node.has_self,
+            tuple(formals.values()),
+            tuple(resolve(p.type, scope) for p in node.params),
+            UNIT if node.return_type is None else resolve(node.return_type, scope),
+        )
+
+    def check_overlaps(self) -> None:
+        """Two impls that give one type the same method are an error where
+        they are declared, when every type of one is a type of the other.
+
+        Impls that share only some of their types, like two blanket impls with
+        different bounds, are found when a call sees both.
+        """
+        impls = self.declarations.impls
+        for index, later in enumerate(impls):
+            for earlier in impls[:index]:
+                if earlier.trait is not later.trait:
+                    continue
+                names = {d.name for d in earlier.node.def_list}
+                shared = tuple(d for d in later.node.def_list if d.name in names)
+                if later.trait is None and not shared:
+                    continue
+                if (
+                    self.match(earlier, self.header(later)) is None
+                    and self.match(later, self.header(earlier)) is None
+                ):
+                    continue
+                place = earlier.node.loc.as_link()
+                if later.trait is None:
+                    raise TypeCheckError(
+                        shared[0].loc,
+                        "duplicate-name",
+                        f"duplicate method {shared[0].name!r}: the impl at"
+                        f" {place} defines it for the same type",
+                    )
+                raise TypeCheckError(
+                    later.node.loc,
+                    "overlapping-impls",
+                    f"this impl of {later.trait.name} and the one at {place}"
+                    " are for the same type",
+                )
+
+    def check_declared(self) -> None:
+        """Check every method where it is declared, called or not.
+
+        Each type parameter is rigid and stands for nothing, so one check of a
+        body holds for every type the method is later lowered at. Checking
+        lowers as it goes; here that goes to a program that is thrown away.
+        """
+        scratch = Program(self.declarations)
+        for module, node in self.declarations.definitions:
+            match node:
+                case ast.Impl(def_list=defs):
+                    types = self.rigid(module.visible, module, node.formals)
+                    self_type = resolve(node.type, types)
+                case ast.Trait(body=defs):
+                    trait = module.visible[node.name]
+                    assert isinstance(trait, t.TraitDecl)
+                    types = Scope(module.visible)
+                    self_type = t.ParamType("Self", self.required(trait), None)
+                case _:
+                    continue
+            for d in defs:
+                if d.body is not None:
+                    scope = self.rigid(
+                        {**types.types, "Self": self_type}, module, d.formals
+                    )
+                    name = f"{t.describe(self_type, qualified=True)}.{d.name}"
+                    scratch.lower_method(d, scope, name, module)
 
     def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
         """Whether an impl applies; asking this again while asking it is an error."""
@@ -1965,7 +2097,12 @@ class Body:
                         f"{node.case} does not fit {node.type.name}",
                     )
                 values, arguments = self.deduce_arguments(
-                    formals, found.payload, node.arguments, (), node.loc
+                    formals,
+                    found.payload,
+                    declaration.module.visible,
+                    node.arguments,
+                    (),
+                    node.loc,
                 )
                 type_ = t.EnumType(declaration, arguments)
                 return self.build_case(type_, node, values)
@@ -2010,6 +2147,7 @@ class Body:
         self,
         formals: tuple[str, ...],
         patterns: tuple[ast.Type, ...],
+        written: Mapping[str, t.Type | Declaration],
         arguments: tuple[ast.Expr, ...],
         seed: tuple[tuple[ast.Type, t.Type], ...],
         loc: Loc,
@@ -2018,7 +2156,8 @@ class Body:
 
         Each argument is lowered with its parameter's type as a hint once the
         parameters it mentions are known, so `Cons(x, Nil)` learns `T` from
-        `x` before it needs it for `Nil`.
+        `x` before it needs it for `Nil`. `written` is what names mean where
+        the parameter types are written, which is not where the call is.
         """
         names = frozenset(formals)
         bound: Mapping[str, t.Type] = reduce(
@@ -2027,11 +2166,7 @@ class Body:
         values: list[Typed] = []
         for pattern, argument in zip(patterns, arguments, strict=True):
             known = mentioned_names(pattern) & names <= bound.keys()
-            hint = (
-                resolve(pattern, Scope({**self.scope.types, **bound}))
-                if known
-                else None
-            )
+            hint = resolve(pattern, Scope({**written, **bound})) if known else None
             value = self.lower(argument, hint)
             bound = bind_formals(pattern, value.type, names, bound)
             values.append(value)
@@ -2542,8 +2677,18 @@ class Body:
             )
             return Specialization.at(method, type_arguments), values, result
         hint = ((view.return_type, expected),) if view.return_type and expected else ()
+        written = {
+            **self.program.home(method, view).visible,
+            **dict(method.bindings),
+            "Self": method.receiver,
+        }
         synthesized, type_arguments = self.deduce_arguments(
-            formals, tuple(p.type for p in view.params), node.arguments, hint, node.loc
+            formals,
+            tuple(p.type for p in view.params),
+            written,
+            node.arguments,
+            hint,
+            node.loc,
         )
         self.program.check_bounds(
             view.formals, type_arguments, node.loc, self.program.home(method, view)

@@ -81,7 +81,7 @@ class BackendTests(unittest.TestCase):
             struct Main {}
             impl Main =
                 def main() -> Int32 = Identity.id(1) + Identity.id(2)
-                def unused() = false + 1
+                def unused() -> Text = Identity.id("never lowered")
             struct Identity {}
             impl Identity =
                 def id<T: Any>(value: T) -> T = value
@@ -98,15 +98,15 @@ class BackendTests(unittest.TestCase):
     def test_rule_diagnostics(self) -> None:
         cases = (
             (
-                "export {} import {} struct Main {} impl Main = def main(self) = 0",
+                "export {} import {} struct Main {} impl Main = def main(self) = ()",
                 "invalid-entry",
             ),
             (
-                "export {} import {} struct Main {} impl Main = def main(x: Int32) = x",
+                "export {} import {} struct Main {} impl Main = def main(x: Int32) = ()",
                 "invalid-entry",
             ),
             (
-                "export {} import {} struct Main<T: Any> { value: T } for<T: Any> impl Main<T> = def main() = 0",
+                "export {} import {} struct Main<T: Any> { value: T } for<T: Any> impl Main<T> = def main() = ()",
                 "invalid-entry",
             ),
             (
@@ -238,6 +238,14 @@ class BackendTests(unittest.TestCase):
                 "export {} import {} trait I = def f(self) -> Int32 struct S {} "
                 "impl S: I = def f(self) -> Int32 = 1 for<T: Any> impl T: I = def f(self) -> Int32 = 2 "
                 "struct Main {} impl Main = def main() = let x = S {}.f() in ()",
+                "overlapping-impls",
+            ),
+            (
+                # Blanket impls that share only some types meet at a call.
+                "export {} import {} trait A = trait B = trait I = def f(self) -> Int32 struct S {} "
+                "impl S: A = impl S: B = "
+                "for<T: A> impl T: I = def f(self) -> Int32 = 1 for<T: B> impl T: I = def f(self) -> Int32 = 2 "
+                "struct Main {} impl Main = def main() = let x = S {}.f() in ()",
                 "ambiguous-method",
             ),
             (
@@ -334,7 +342,7 @@ class BackendTests(unittest.TestCase):
                 "missing-method",
             ),
             (
-                "export {} import {} struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def make<U: Any>() -> Box<U> = Box<U> { value = 1 } "
+                "export {} import {} struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def make<U: Any>() -> Int32 = 1 "
                 "struct Main {} impl Main = def main() = let b = Box<Int32>.make() in ()",
                 "cannot-infer",
             ),
@@ -346,9 +354,10 @@ class BackendTests(unittest.TestCase):
             ),
         )
         for text, id_ in cases:
-            with self.subTest(text=text), self.assertRaises(UserError) as raised:
-                compile_text(text)
-            self.assertEqual(raised.exception.id, id_)
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(text)
+                self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_numeric_control_flow_and_recursion(self) -> None:
@@ -775,6 +784,29 @@ class BackendTests(unittest.TestCase):
             with self.subTest(main=main), self.assertRaises(UserError) as raised:
                 load_program({**files, "main.snail": main})
             self.assertEqual(raised.exception.id, id_)
+        # A generic method's parameter types mean what they do where they
+        # are written: `Hidden` and `Self` are not the caller's.
+        hints = {
+            "lib.snail": """\
+                export { Lib }
+                import {}
+                struct Hidden { n: Int64 }
+                struct Lib { n: Int64 }
+                impl Lib =
+                    def hidden() -> Hidden = Hidden { n = 4 }
+                    def sum<U: Any>(self, h: Hidden, other: Self, keep: U) -> Int64 =
+                        n + h.n + other.n
+                """,
+            "main.snail": """\
+                export {}
+                import { lib { Lib } }
+                struct Main {}
+                impl Main =
+                    def main() -> Int32 =
+                        Int32(Lib { n = 1 }.sum(Lib.hidden(), Lib { n = 2 }, true))
+                """,
+        }
+        self.assertEqual(execute(load_program(hints)), "7")
         # No module takes the prelude's name.
         with self.assertRaises(UserError) as raised:
             load_program(
@@ -1035,6 +1067,52 @@ class BackendTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body, declarations))
             self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_methods_are_checked_where_they_are_declared(self) -> None:
+        # Nothing here is called by `main`, which only prints.
+        failures = {
+            'struct Dead {}\nimpl Dead =\n    def broken() -> Int32 = "text"': "type-mismatch",
+            "struct Dead {}\nimpl Dead =\n    def show<T: Any>(x: T) -> Text = x.name()": "missing-method",
+            "struct Dead {}\nimpl Dead =\n    def one<T: Any>() -> T = 1": "type-mismatch",
+            "trait Tr =\n    def f(self) -> Int32 = self.missing()": "missing-method",
+            "trait Shape =\n    def area(self) -> Int32\nstruct Sq {}\nimpl Sq: Shape =\n    def area(self, extra: Bool) -> Int32 = 1": "signature-mismatch",
+            "trait Shape =\n    def area(self) -> Int32\nstruct Sq {}\nimpl Sq: Shape =\n    def area(self) -> Int64 = 1": "signature-mismatch",
+            # A method's type parameter needs the bounds the trait gives it.
+            "trait Tr =\n    def f<T: Any>(self, x: T) -> T\nstruct S {}\nimpl S: Tr =\n    def f<T: Eq>(self, x: T) -> T = x": "signature-mismatch",
+            'trait Show =\n    def show(self) -> Text\nimpl Int32: Show =\n    def show(self) -> Text = "int"\nfor<T: Any>\nimpl T: Show =\n    def show(self) -> Text = "any"': "overlapping-impls",
+            "struct P {}\nimpl P =\n    def f() -> Int32 = 1\nimpl P =\n    def f() -> Int32 = 2": "duplicate-name",
+            "struct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T> =\n    def f(self) -> Int32 = 1\nimpl B<Int32> =\n    def f(self) -> Int32 = 2": "duplicate-name",
+            "derive(PartialEq)\nstruct F { f: Fn(Int32) -> Int32 }": "undefined-operator",
+            "trait Sub: PartialEq =\nstruct B<T: Any> { x: T }\nfor<T: Any>\nimpl B<T>: Sub =": "unsatisfied-bound",
+        }
+        for declarations, id_ in failures.items():
+            with self.subTest(declarations=declarations):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program('Print.print("x")', declarations))
+                self.assertEqual(raised.exception.id, id_)
+        # One check of a generic body holds for every type: bounds give their
+        # traits' methods and their supertraits', and a trait's own method
+        # sees what `Self` must implement.
+        declarations = textwrap.dedent("""\
+            trait Named =
+                def name(self) -> Text
+            trait Loud: Named =
+                def shout(self) -> Text = self.name() << "!"
+            trait Map =
+                def map<U: Any>(self, f: Fn(Int32) -> U) -> U
+            struct S { n: Int32 }
+            impl S: Named =
+                def name(self) -> Text = "s"
+            impl S: Loud =
+            impl S: Map =
+                def map<V: Any>(self, f: Fn(Int32) -> V) -> V = f(n)
+            struct G {}
+            impl G =
+                def twice<T: Loud>(x: T) -> Text = x.shout() << x.name()
+            """)
+        body = "show(G.twice(S { n = 2 })); show(S { n = 2 }.map(|x: Int32| x + 1))"
+        self.assertEqual(run(main_program(body, declarations)), "s!s\n3\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
