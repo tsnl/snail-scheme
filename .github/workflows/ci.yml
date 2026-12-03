@@ -35,9 +35,9 @@ jobs:
           # An older store can already contain most of a newly pinned shell.
           restore-prefixes-first-match: nix-${{ runner.os }}-
       - name: Generate the parser, lint, and check types
-        shell: nix-shell --run "bash -euo pipefail {0}"
+        shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
         run: make check
       # The tests assemble each program with Binaryen and run it on Node.
       - name: Run the tests
-        shell: nix-shell --run "bash -euo pipefail {0}"
+        shell: nix-shell --arg withGraphics false --run "bash -euo pipefail {0}"
         run: uv run --locked python -m unittest discover -s tests
