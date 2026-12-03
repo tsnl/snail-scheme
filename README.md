@@ -160,10 +160,12 @@ that holds itself directly has no size, which is an error.
 
 There is no garbage collector, and nothing to free by hand. Every box, and
 every array a span refers to, counts its owners, and the compiler writes every
-change to that count: a value counts an owner when it is stored, passed or
-returned, and a call gives up what it made and what it was passed when it ends.
-Nothing is mutated, so boxes cannot form a cycle, and a block is freed as soon as
-its last owner goes. A type that holds no box costs nothing.
+change to that count. A value moves by default: its last use hands it on, to a
+callee, into a new value or to the caller, and counts nothing. Only a use
+before the last, where the value has to be owned twice, counts one more owner;
+and a value handed to nobody is released where it is used no more. Nothing is
+mutated, so boxes cannot form a cycle, and a block is freed as soon as its last
+owner goes. A type that holds no box costs nothing.
 
 A type of size zero, such as `Unit`, a struct of nothing but such types, or an
 array of none of them, is erased: it is never stored, passed or returned, though

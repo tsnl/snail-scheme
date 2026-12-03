@@ -665,6 +665,104 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_values_move_by_default(self) -> None:
+        # Every case builds its texts as it runs, so each is a block on the
+        # heap, and `run` fails a program that ends with a block not freed,
+        # or freed twice.
+        declarations = textwrap.dedent("""\
+            struct K
+
+            impl K =
+                def make(n: Int32) -> Text = fmt("text{}", n)
+                def eat(t: Text) -> USize = t.utf8().len()
+                def both(a: Text, b: Text) -> Text = fmt("{}+{}", a, b)
+                def twice(a: Text) -> Text = K.both(a, a)
+                def pick(c: Bool, a: Text, b: Text) -> Text = if c then a else b
+                def either(c: Bool, a: Text) -> USize = if c then K.eat(a) else 0
+                def unused(a: Text, b: Text) -> Text = b
+                def skip(c: Bool, a: Text) -> Bool = c and K.eat(a) == 5
+                def later(a: Text) -> Text = a.concat(K.both(a, a))
+                def all(n: Int32) -> Span<Text> = [K.make(n), K.make(n + 1)].span()
+                def count(xs: Span<Text>) -> USize = xs.len()
+                def last(xs: Span<Text>) -> Text = xs[K.count(xs) - 1]
+                def loop(n: Int32, a: Text) -> USize =
+                    if n == 0 then K.eat(a) else K.loop(n - 1, a)
+                def apply(f: Fn(Text) -> Text, a: Text) -> Text = f(a)
+
+            struct Pair { left: Text, right: Text }
+            derive(PartialEq)
+
+            enum Tree = Leaf | Node { left: &Tree, name: Text, right: &Tree }
+
+            impl Tree =
+                def names(self, so_far: Text) -> Text =
+                    match self with
+                    | Tree.Leaf -> so_far
+                    | Tree.Node { left, name, right } ->
+                        right.names(left.names(fmt("{}{}", so_far, name)))
+                def depth(self) -> Int32 =
+                    match self with
+                    | Tree.Leaf -> 0
+                    | Tree.Node { left } -> 1 + left.depth()
+            """)
+        pair = "Pair { left = K.make(1), right = K.make(2) }"
+        tree = (
+            "let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf,"
+            " name = K.make(1), right = &Tree.Node { left = leaf, name ="
+            " K.make(2), right = leaf } } in "
+        )
+        cases = {
+            # A value used twice is counted once more; its last use hands it on.
+            "K.twice(K.make(1))": "text1+text1",
+            "let a = K.make(1) in let a = a.concat(a) in a": "text1text1",
+            # What a branch does not use, it releases; so does an `and` whose
+            # right side does not run; and a parameter nothing uses goes first.
+            "K.pick(true, K.make(1), K.make(2))": "text1",
+            "K.pick(false, K.make(1), K.make(2))": "text2",
+            "K.either(true, K.make(1))": "5",
+            "K.either(false, K.make(1))": "0",
+            "K.skip(true, K.make(1))": "true",
+            "K.skip(false, K.make(1))": "false",
+            "K.unused(K.make(1), K.make(2))": "text2",
+            # What is read out of a variable outlives a later operand that
+            # hands the variable away.
+            "K.later(K.make(1))": "text1text1+text1",
+            "K.last(K.all(1))": "text2",
+            "let a = K.make(1) in let b = K.make(2) in"
+            " K.both(if a == b then a else b, a)": "text2+text1",
+            # A loop hands its parameter on at every step.
+            "K.loop(100000, K.make(7))": "5",
+            # A closure owns what it captures, and its code owns its arguments.
+            "let a = K.make(1) in let f = |b: Text| K.both(a, b) in f(K.make(2))": "text1+text2",
+            'let f = |b: Text| b.concat("!") in K.both(f("a"), f("b"))': "a!+b!",
+            'K.apply(|t| t.concat("?"), K.make(4))': "text4?",
+            # The parts of a value: read, bound by a pattern, or left unused.
+            f"let p = {pair} in p == p": "true",
+            f"let p = {pair} in K.both(p.left, p.right)": "text1+text2",
+            f"let Pair {{ left, right }} = {pair} in K.both(right, left)": "text2+text1",
+            f"let Pair {{ left, right = _ }} = {pair} in left": "text1",
+            f"let _ = {pair} in 0": "0",
+            tree + 'tree.names("")': "text1text2",
+            tree + "tree.depth() + tree.depth()": "2",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+        # Handing a value on counts nothing: a loop that passes its text along
+        # neither counts an owner of it nor gives one up.
+        loop = wasm.emit(
+            compile_text(main_program("show(K.loop(3, K.make(7)))", declarations))
+        )
+        start = loop.index('(func $"main.K.loop"')
+        code = loop[start : loop.index("(func ", start + 1)]
+        self.assertIn("return_call", code)
+        self.assertNotIn("@retain", code)
+        self.assertNotIn("@release", code)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_const_parameters(self) -> None:
         declarations = textwrap.dedent("""\
             const n: USize = 1000

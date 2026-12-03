@@ -114,19 +114,29 @@ A block is owned by each value that holds its address. Values are immutable
 and evaluation is strict, so no cycle of boxes can form, and counting frees
 everything.
 
-- Storing a value where a new owner keeps it counts that owner for each block
-  the value holds: a field of a new struct, record, case or array; a box; a
-  closure's environment; an argument; a result.
-- A call owns what it makes and what it is passed, and releases all of it
-  when it ends. Until then a value is read through its address without
-  counting.
-- A function body has no loop: a loop is a tail call, which is a new call. So
-  each value a call makes is made at most once, and one list of releases, run
-  when the call ends, serves every path through the function. The call's own
-  slots start as zeros, and releasing zeros does nothing, so a value a branch
-  not taken never made releases nothing.
-- A call in tail position is made after the releases, with its arguments
-  computed before them.
+Counts follow Perceus (Reinking, Xie, de Moura and Leijen, "Perceus: garbage
+free reference counting with reuse", 2021), without its reuse of freed blocks:
+a value moves by default, and is counted only where it has to be.
+
+- A variable owns its value: a parameter, a `let`, a name a pattern binds. So
+  does the call for a value it just made.
+- The last use of a value hands it on, and counts nothing: to a callee as an
+  argument, into a new struct, record, case, array, box or closure, or to the
+  caller as the result. The new owner releases it in its turn.
+- A use before the last, where the value has to be owned, counts one more
+  owner of each block the value holds. Passing a text to two calls counts it
+  once.
+- Reading counts nothing: a field, an index, a length, an argument of an
+  `extern def`. What is read stays where it is, in its owner.
+- What is handed to nobody is released where it is used no more. A value read
+  for the last time is released after the reading. A variable one branch uses
+  and another does not is released on entry to the other; so is a parameter
+  the body never uses, before anything else.
+- A name bound by a `let` or a pattern owns its own copy of what it names, so
+  that the value it was read out of can be released before the body runs. For
+  a value the call already owns, the copy is the value itself.
+- A call in tail position stays one: everything else the function owned was
+  handed on or released before it, since nothing after it reads anything.
 - A type with no box, span, text or closure inside needs none of this, and the
   compiler emits nothing for it.
 - Each type that does gets generated functions to keep and to drop the blocks
@@ -137,8 +147,15 @@ everything.
   the box held is still there to drop; and that order leaves the drop in tail
   position, so a list of 100,000 boxes is freed in constant stack.
 
-This is the plainest correct scheme: a value that is made and stored once is
-counted twice and released once, where moving it would count it once.
+`lower.py` does this in two steps. `trace` goes backward through a body once
+and notes where each variable is mentioned last, and what each branch leaves
+unused. Lowering then gives every value it makes, and every variable at its
+last mention, to whoever takes it next, and releases it otherwise.
+
+One case needs care. What an operand reads out of a variable is held until
+all the operands are evaluated; if a later operand hands the variable away,
+the earlier one takes a counted copy first. In `a.concat(f(a))`, `f` may free
+`a`.
 
 ## The allocator
 
@@ -167,7 +184,8 @@ its size, so a block carries none.
 
 ## What is left
 
-- Moving a value into its new owner instead of counting and releasing it.
+- Moving a value's bytes as well as its ownership: an argument is still
+  copied into the callee's frame.
 - Building `&Point { x = 1, y = 2 }` in the box instead of copying it there.
 - A block's size is rounded up to a power of two, which wastes up to half of a
   large block.
