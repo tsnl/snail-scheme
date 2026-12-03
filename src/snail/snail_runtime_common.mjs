@@ -15,6 +15,15 @@ export async function instantiate(bytes, write) {
             snail_runtime__print_utf8(value) {
                 write(decodeUtf8(value, instance.exports));
             },
+            snail_runtime__write_int64(value) {
+                write(String(value));
+            },
+            snail_runtime__write_uint64(value) {
+                write(String(BigInt.asUintN(64, value)));
+            },
+            snail_runtime__write_float64(value) {
+                write(String(value));
+            },
         },
     });
     return instance;

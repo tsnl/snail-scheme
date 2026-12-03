@@ -12,10 +12,7 @@ impl Fibonacci =
             let f1 = Fibonacci.fn(n - 2) in
             f0 + f1
 
-    def main() =
+    def main() -> Out =
         let f0 = Fibonacci.fn(42) in
         let f1 = Fibonacci.fn(44) in
-        if f0 + f1 == 969323029 then Print.print_utf8("969323029\n".utf8()) else ()
-
-struct Print
-{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }
+        Out {} << f0 + f1 << "\n"

@@ -18,12 +18,6 @@ impl ArrayMath =
 struct CollectionDemo {}
 
 impl CollectionDemo =
-    def main() =
-        let summary = ArrayMath.summarize([10, 20, 30].span()) in
-        if summary.first == 10 and summary.total == 60 then
-            Print.print_utf8("first 10, total 60\n".utf8())
-        else
-            Print.print_utf8("wrong\n".utf8())
-
-struct Print
-{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }
+    def main() -> Out =
+        let { first, total } = ArrayMath.summarize([10, 20, 30].span()) in
+        Out {} << "first " << first << ", total " << total << "\n"

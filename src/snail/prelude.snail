@@ -1,6 +1,6 @@
 #! What every module sees without importing it.
 
-export { Any, PartialEq, Eq }
+export { Any, PartialEq, Eq, Out, Display }
 import {}
 
 ## Every type implements Any, so `T: Any` asks nothing of T.
@@ -97,3 +97,60 @@ impl Spans =
     def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
         if index == left.len() then true
         else left[index] == right[index] and Spans.equal_from(left, right, index + 1)
+
+## Standard output as a stream: `Out {} << "n = " << n << "\n"`. `a << b` calls
+## `a.shl(b)` unless the builtins shift a by b, so each `<<` writes its right
+## operand and answers the stream, and a chain writes left to right. Out has
+## no fields, so a stream costs nothing to pass or return.
+struct Out
+{ extern def write_utf8(bytes: []UInt8) from "snail_runtime__print_utf8"
+, extern def write_int64(value: Int64) from "snail_runtime__write_int64"
+, extern def write_uint64(value: UInt64) from "snail_runtime__write_uint64"
+, extern def write_float64(value: Float64) from "snail_runtime__write_float64" }
+
+impl Out =
+    def shl<T: Display>(self, value: T) -> Out = value.display(self)
+
+## What a stream can write. A type writes itself through what its parts write:
+## `def display(self, out: Out) -> Out = out << "(" << x << ", " << y << ")"`.
+trait Display =
+    def display(self, out: Out) -> Out
+
+impl Text: Display =
+    def display(self, out: Out) -> Out = Out.write_utf8(self.utf8()); out
+
+impl Bool: Display =
+    def display(self, out: Out) -> Out = out << (if self then "true" else "false")
+
+impl Int8: Display =
+    def display(self, out: Out) -> Out = Out.write_int64(Int64(self)); out
+
+impl Int16: Display =
+    def display(self, out: Out) -> Out = Out.write_int64(Int64(self)); out
+
+impl Int32: Display =
+    def display(self, out: Out) -> Out = Out.write_int64(Int64(self)); out
+
+impl Int64: Display =
+    def display(self, out: Out) -> Out = Out.write_int64(Int64(self)); out
+
+impl UInt8: Display =
+    def display(self, out: Out) -> Out = Out.write_uint64(UInt64(self)); out
+
+impl UInt16: Display =
+    def display(self, out: Out) -> Out = Out.write_uint64(UInt64(self)); out
+
+impl UInt32: Display =
+    def display(self, out: Out) -> Out = Out.write_uint64(UInt64(self)); out
+
+impl UInt64: Display =
+    def display(self, out: Out) -> Out = Out.write_uint64(UInt64(self)); out
+
+impl USize: Display =
+    def display(self, out: Out) -> Out = Out.write_uint64(UInt64(self)); out
+
+impl Float32: Display =
+    def display(self, out: Out) -> Out = Out.write_float64(Float64(self)); out
+
+impl Float64: Display =
+    def display(self, out: Out) -> Out = Out.write_float64(Float64(self)); out

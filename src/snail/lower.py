@@ -1565,11 +1565,16 @@ class Body:
             right = right_.ir
         else:
             left = self.lower(node.left)
-            if (
-                node.operator in ("==", "!=")
-                and instruction(node.operator, left.type) is None
-            ):
-                return self.equality(node, left)
+            if instruction(node.operator, left.type) is None:
+                match node.operator:
+                    case "==":
+                        return self.operator_method(node, left, "eq", BOOL)
+                    case "!=":
+                        return self.operator_method(node, left, "ne", BOOL)
+                    case "<<":
+                        return self.operator_method(node, left, "shl", None)
+                    case _:
+                        pass
             right = self.check(node.right, left.type)
         found = instruction(node.operator, left.type)
         if found is None:
@@ -1580,16 +1585,22 @@ class Body:
             lir.Builtin(template, (left.ir, right), self.program.ir_type(type_)), type_
         )
 
-    def equality(self, node: ast.BinaryExpr, left: Typed) -> Typed:
-        """`a == b` is `a.eq(b)`, and `a != b` is `a.ne(b)`, from PartialEq."""
-        receiver = left
-        name = "eq" if node.operator == "==" else "ne"
-        if self.program.lookup(receiver.type, name, node.loc, self.module) is None:
+    def operator_method(
+        self,
+        node: ast.BinaryExpr,
+        left: Typed,
+        name: str,
+        expected: t.Type | None,
+    ) -> Typed:
+        """`a op b` without an instruction is a method call: `a == b` is
+        `a.eq(b)` and `a != b` is `a.ne(b)`, from PartialEq, and `a << b` is
+        `a.shl(b)`, as a stream writes."""
+        if self.program.lookup(left.type, name, node.loc, self.module) is None:
             raise undefined(node.operator, left.type, node.loc)
         call = ast.MethodCallExpr(
             loc=node.loc, receiver=node.left, method=name, arguments=(node.right,)
         )
-        return self.call(receiver.type, receiver, call, BOOL)
+        return self.call(left.type, left, call, expected)
 
     def conversion(self, node: ast.ConversionExpr) -> Typed:
         value = self.lower(node.value)

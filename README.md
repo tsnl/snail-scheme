@@ -101,6 +101,13 @@ writes these impls: field by field, or case then payload, with each type
 parameter bounded by the trait too. `Text`, spans and arrays compare their
 elements. Nothing compares by identity.
 
+`a << b` shifts integers; on any other type it calls `a.shl(b)`. The prelude's
+`Out` is standard output as a stream: `Out {} << "n = " << n << "\n"` writes
+left to right, each `<<` answering the stream. Whatever implements `Display`
+can be written, which numbers, `Bool` and `Text` do; a type implements it by
+writing its parts: `def display(self, out: Out) -> Out = out << x << ", " << y`.
+`Out` has no fields, so passing or returning it costs nothing.
+
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
 

@@ -779,20 +779,61 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_output_streams(self) -> None:
+        program = textwrap.dedent("""\
+            export {}
+            import {}
+            struct P { x: Int32, y: Int32 }
+            impl P: Display =
+                def display(self, out: Out) -> Out = out << "(" << x << ", " << y << ")"
+            struct Main {}
+            impl Main =
+                def main() -> Out =
+                    let small: UInt8 = 255 in
+                    let big: UInt64 = 18446744073709551615 in
+                    Out {} << "n=" << -7 << " " << small << " " << big << " "
+                        << 1 << 4 << " " << true << " " << 2.5 << " "
+                        << P { x = 1, y = -2 } << "\\n"
+            """)
+        self.assertEqual(
+            run(program), "n=-7 255 18446744073709551615 14 true 2.5 (1, -2)\n"
+        )
+        # `<<` still shifts integers; only a type without the instruction calls shl.
+        shift = "export {} import {} struct Main {} impl Main = def main() -> Int32 = 1 << 4"
+        self.assertEqual(execute(compile_text(shift)), "16")
+        with self.assertRaises(UserError) as raised:
+            compile_text(
+                "export {} import {} struct S {} struct Main {} impl Main = def main() = let x = S {} << 1 in ()"
+            )
+        self.assertEqual(raised.exception.id, "undefined-operator")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:
         examples = Path(__file__).parent.parent / "examples"
         entries = {
-            "arrays_records": "CollectionDemo",
-            "fibonacci": "Fibonacci",
-            "generics": "GenericDemo",
-            "hello_world": "HelloWorld",
-            "traits": "TraitDemo",
-            "shapes": "ShapeDemo",
+            "arrays_records": ("CollectionDemo", "first 10, total 60\n"),
+            "fibonacci": ("Fibonacci", "969323029\n"),
+            "generics": ("GenericDemo", "42 hello\n"),
+            "hello_world": ("HelloWorld", "Hello, world!\n"),
+            "traits": ("TraitDemo", "origin-ish (2, 3)\n"),
+            "shapes": ("ShapeDemo", "total area 24\n"),
         }
-        for path in sorted(examples.glob("*.snail")):
-            with self.subTest(path=path.name):
-                sources = modules.load(path, parser.Parser())
-                wasm.emit(lower.lower(sources, entries[path.stem]))
+        assert NODE is not None
+        with tempfile.TemporaryDirectory() as directory:
+            for path in sorted(examples.glob("*.snail")):
+                with self.subTest(path=path.name):
+                    entry, expected = entries[path.stem]
+                    sources = modules.load(path, parser.Parser())
+                    wat = wasm.emit(lower.lower(sources, entry))
+                    output = Path(directory) / path.stem
+                    bundle = dist.build(wat, output, "nodejs", sources[0].file.loc)
+                    result = subprocess.run(
+                        (NODE, str(bundle.entry)),
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    self.assertEqual(result.stdout, expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_utf8_runtime_bundles_and_cli(self) -> None:
@@ -885,8 +926,7 @@ def execute(module: lir.Module) -> str:
                 str(wat),
                 "-o",
                 str(binary),
-                "--all-features",
-                "--disable-custom-descriptors",
+                *dist.FEATURES,
             ),
             check=True,
             capture_output=True,
@@ -900,6 +940,19 @@ def execute(module: lir.Module) -> str:
             text=True,
         )
         return result.stdout.strip()
+
+
+def run(text: str) -> str:
+    """Build a program for Node with its runtime, run it, and answer its output."""
+    assert NODE is not None
+    file = parse(text)
+    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main"))
+    with tempfile.TemporaryDirectory() as directory:
+        bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
+        result = subprocess.run(
+            (NODE, str(bundle.entry)), capture_output=True, text=True, check=True
+        )
+        return result.stdout
 
 
 def compile_text(text: str) -> lir.Module:

@@ -18,7 +18,7 @@ from . import vocab
 from .excepts import UserError
 from .source import Loc
 
-__all__ = ["Bundle", "build", "execute"]
+__all__ = ["FEATURES", "Bundle", "build", "execute"]
 
 
 #
@@ -48,8 +48,7 @@ def build(
                 str(source),
                 "-o",
                 str(binary),
-                "--all-features",
-                "--disable-custom-descriptors",
+                *FEATURES,
             ),
             loc,
         )
@@ -60,8 +59,7 @@ def build(
                 "-o",
                 str(wasm_path),
                 "-O1",
-                "--all-features",
-                "--disable-custom-descriptors",
+                *FEATURES,
             ),
             loc,
         )
@@ -112,6 +110,15 @@ class Bundle:
 #
 # Tool invocation
 #
+
+
+# Every Wasm feature Node and browsers run: not custom descriptors, whose exact
+# references they reject, nor the compact import section they cannot read.
+FEATURES = (
+    "--all-features",
+    "--disable-custom-descriptors",
+    "--disable-compact-imports",
+)
 
 
 def run(command: tuple[str, ...], loc: Loc) -> None:

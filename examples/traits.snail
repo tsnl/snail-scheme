@@ -16,6 +16,10 @@ struct LabelledPoint { point: Point, label: Text }
 impl Point =
     def total(self) -> Int32 = x + y
 
+## A type writes itself through what its parts write.
+impl Point: Display =
+    def display(self, out: Out) -> Out = out << "(" << x << ", " << y << ")"
+
 impl LabelledPoint: Named =
     def name(self) -> Text = label
 
@@ -30,12 +34,9 @@ impl T: Shout =
 struct TraitDemo {}
 
 impl TraitDemo =
-    def greet<T: Shout>(value: T) = Print.print_utf8(value.shout().utf8())
+    def greet<T: Shout>(value: T) -> Out = Out {} << value.shout()
 
-    def main() =
+    def main() -> Out =
         let point = Point { x = 2, y = 3 } in
-        let labelled = LabelledPoint { point = point, label = "origin-ish\n" } in
-        if labelled.point.total() == 5 then TraitDemo.greet(labelled) else ()
-
-struct Print
-{ extern def print_utf8(utf8_text: []UInt8) from "snail_runtime__print_utf8" }
+        let labelled = LabelledPoint { point = point, label = "origin-ish" } in
+        TraitDemo.greet(labelled) << " " << labelled.point << "\n"
