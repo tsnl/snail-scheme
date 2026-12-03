@@ -147,6 +147,35 @@ it frees, so blocks carry no size header.
   and the count at `out`.
 - On `wasm64` addresses reach JavaScript as BigInt; the runtime converts them.
 
+## How the compiler does it
+
+Notes for whoever writes or reads the back end.
+
+- `lower.py` still checks and lowers in one walk. What changes is what it
+  makes for a value. A scalar is an expression of that Wasm type. A memory
+  value is an expression for its address: where the bytes already are, in a
+  frame slot, a box, the module's data, or inside another value. Nothing is
+  copied until something takes the value.
+- The IR (`lir.py`) has no structs or arrays. It has scalars, `Load`, `Store`
+  and `Copy` on addresses, `Frame(offset)` for an address in the current frame,
+  `Outgoing(offset)` for one in the next frame, direct calls, and calls through
+  the function table for closures.
+- A `let` of a memory value binds a local to its address. Slots are never
+  reused in a call, and nothing is mutated, so an alias is as good as a copy.
+- A call binds every argument to a local in source order, copies the memory
+  arguments to `Outgoing`, then calls. A callee with a memory result takes an
+  `out` address last; the call's value is that address.
+- A function whose result is a memory value ends by copying it to `out`. A call
+  in tail position is given the function's own `out` instead, so it stays a
+  tail call. The emitter turns it into: move the outgoing arguments down to
+  `base`, set `sp = base`, `return_call`.
+- A function that makes no memory value and passes none has no frame, and its
+  Wasm is what the WasmGC back end emitted for it.
+- An `extern def` is called with addresses, not copies: the host reads them
+  and returns before anything can move.
+- A text literal is a span in the module's data over a boxed array there, so
+  evaluating one is a constant.
+
 ## Milestones
 
 Each one ends with the tests that apply passing on the branch.
