@@ -405,6 +405,8 @@ class Builder:
                     receiver=child("receiver", ast.Expr),
                     member=text("member"),
                 )
+            case "deref_expr":
+                return ast.DerefExpr(loc=loc, receiver=child("receiver", ast.Expr))
             case "unary_expr":
                 return ast.UnaryExpr(
                     loc=loc,
@@ -447,6 +449,8 @@ class Builder:
                     element=child("element", ast.Type),
                     length=optional_child("length", ast.Const),
                 )
+            case "box_type":
+                return ast.BoxType(loc=loc, element=child("element", ast.Type))
             case "const":
                 return ast.Const(loc=loc, value=int(text("value")))
             case _:

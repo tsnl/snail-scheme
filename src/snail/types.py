@@ -14,6 +14,7 @@ from . import ast, vocab
 
 __all__ = [
     "ArrayType",
+    "BoxType",
     "Bundle",
     "EnumDecl",
     "EnumType",
@@ -49,6 +50,8 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"[{length}]{describe(element, qualified)}"
         case SpanType(element=element):
             return f"[]{describe(element, qualified)}"
+        case BoxType(element=element):
+            return f"&{describe(element, qualified)}"
         case RecordType(fields=fields):
             return (
                 "{"
@@ -79,6 +82,8 @@ def erase(type_: Type) -> Type:
             return ArrayType(erase(element), length)
         case SpanType(element=element):
             return SpanType(erase(element))
+        case BoxType(element=element):
+            return BoxType(erase(element))
         case RecordType(fields=fields):
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
@@ -95,6 +100,7 @@ type Type = (
     PrimitiveType
     | ArrayType
     | SpanType
+    | BoxType
     | RecordType
     | StructType
     | EnumType
@@ -212,7 +218,15 @@ class ArrayType:
 
 @dataclass(frozen=True)
 class SpanType:
-    """`[]T`: a view of some count of values held by an array."""
+    """`[]T`: a view of some count of values in a boxed array."""
+
+    element: Type
+
+
+@dataclass(frozen=True)
+class BoxType:
+    """`&T`: a counted box on the heap that holds one `T`. It is the only
+    pointer, so a type that holds itself holds a box of itself."""
 
     element: Type
 

@@ -549,7 +549,7 @@ class BackendTests(unittest.TestCase):
             | Empty
 
             derive(PartialEq, Eq)
-            enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }
+            enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
 
             derive(PartialEq, Eq)
             struct Pair<A: Any, B: Any>
@@ -563,13 +563,13 @@ class BackendTests(unittest.TestCase):
                 def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
                 def main() -> Int32 =
                     let p = Point { x = 1, y = 2 } in
-                    let l = List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Nil } } in
+                    let l = List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Nil } } in
                     Main.bit(p == Point { y = 2, x = 1 }, 1)
                         + Main.bit(p != Point { x = 1, y = 3 }, 2)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8)
-                        + Main.bit(l == List.Cons { head = 1, tail = List.Cons { head = 2, tail = List.Nil } }, 16)
-                        + Main.bit(l == List.Cons { head = 1, tail = List.Nil }, 32)
+                        + Main.bit(l == List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }, 16)
+                        + Main.bit(l == List.Cons { head = 1, tail = &List.Nil }, 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
                         + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
@@ -716,7 +716,7 @@ class BackendTests(unittest.TestCase):
             | Red
             | Green
             | Rgb { r: Int32, g: Int32, b: Int32 }
-            enum List<T: Any> = Empty | Cons { head: T, tail: List<T> }
+            enum List<T: Any> = Empty | Cons { head: T, tail: &List<T> }
             struct Point { x: Int32, y: Int32 }
             for<T: Any>
             impl List<T> =
@@ -741,7 +741,7 @@ class BackendTests(unittest.TestCase):
             """)
         cases = (
             (
-                "List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Empty } }.length()",
+                "List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Empty } }.length()",
                 "2",
             ),
             ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
@@ -1182,6 +1182,72 @@ class BackendTests(unittest.TestCase):
             """)
         body = "show(G.twice(S { n = 2 })); show(S { n = 2 }.map(|x: Int32| x + 1))"
         self.assertEqual(run(main_program(body, declarations)), "s!s\n3\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_boxes(self) -> None:
+        declarations = textwrap.dedent("""\
+            struct Point { x: Int32, y: Int32 }
+            impl Point =
+                def total(self) -> Int32 = x + y
+            derive(PartialEq)
+            enum List = Nil | Cons { head: Int32, tail: &List }
+            impl List =
+                def sum(self, total: Int32) -> Int32 =
+                    match self with
+                    | List.Nil -> total
+                    | List.Cons { head, tail } -> tail.sum(total + head)
+            struct Lists
+            impl Lists =
+                def count(n: Int32, rest: List) -> List =
+                    if n == 0 then rest else
+                        Lists.count(n - 1, List.Cons { head = n, tail = &rest })
+            struct Holder { boxed: &Point, numbers: &[3]Int32 }
+            """)
+        cases = {
+            # `&e` puts a value in a box, and `.*` copies it out.
+            "let p = &Point { x = 1, y = 2 } in show((p.*).x); show(p.*.y)": "1\n2\n",
+            "let b: &Int64 = &5 in show(b.*); show(&7)": "5\n7\n",
+            # A field, a method and an index reach through a box, or two.
+            "let p = &Point { x = 1, y = 2 } in show(p.x); show(p.total())": "1\n3\n",
+            "let pp = &&Point { x = 5, y = 6 } in show(pp.y); show(pp.total())": "6\n11\n",
+            "let a = &[10, 20, 30] in show(a[1]); show(a.len())": "20\n3\n",
+            "let h = Holder { boxed = &Point { x = 1, y = 2 }, numbers = &[1, 2, 3] } in show(h.boxed.y + h.numbers[2])": "5\n",
+            # A span of a boxed array shares the box; one of an array boxes it.
+            "let a = &[10, 20, 30] in let s = a.span() in show(s[2]); show(s.subspan(1, 2)[0])": "30\n20\n",
+            "let s = [10, 20, 30].span() in show(s[0] + s.subspan(2, 1)[0])": "40\n",
+            # A type holds itself through a box, and a pattern sees through it.
+            "show(List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }.sum(0))": "3\n",
+            "let l = &List.Nil in show(match l with | List.Nil -> 1 | List.Cons -> 2)": "1\n",
+            "show(match List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } } with | List.Cons { tail = List.Cons { head } } -> head | _ -> 0)": "2\n",
+            # Boxes are equal when what they hold is.
+            "show(&3 == &3); show(&List.Nil == &List.Cons { head = 1, tail = &List.Nil })": "true\nfalse\n",
+            # A loop that passes and returns memory values keeps a constant stack.
+            "show(Lists.count(100000, List.Nil).sum(0))": "705082704\n",
+        }
+        for body, expected in cases.items():
+            with self.subTest(body=body):
+                self.assertEqual(run(main_program(body, declarations)), expected)
+        failures = {
+            "let p: Point = &Point { x = 1, y = 2 } in ()": "type-mismatch",
+            "let p: &Point = Point { x = 1, y = 2 } in ()": "type-mismatch",
+            "show(3.*)": "type-mismatch",
+        }
+        for body, id_ in failures.items():
+            with self.subTest(body=body):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program(body, declarations))
+                self.assertEqual(raised.exception.id, id_)
+        # A type that holds itself without a box has no size, used or not.
+        for text in (
+            "struct S { s: S }",
+            "enum E = A { next: E } | B",
+            "struct A { b: B } struct B { a: [2]A }",
+            "struct G<T: Any> { value: T, more: G<T> }",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(UserError) as raised:
+                    compile_text(main_program('Print.print("x")', text))
+                self.assertEqual(raised.exception.id, "infinite-size")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_examples(self) -> None:

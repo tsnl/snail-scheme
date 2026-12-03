@@ -510,7 +510,7 @@ def mentioned_names(node: ast.Type) -> frozenset[str]:
     match node:
         case ast.IdType(name=name, arguments=arguments):
             return frozenset((name,)).union(*map(mentioned_names, arguments))
-        case ast.ArrayType(element=element):
+        case ast.ArrayType(element=element) | ast.BoxType(element=element):
             return mentioned_names(element)
         case ast.RecordType(fields=fields):
             return frozenset[str]().union(*(mentioned_names(p.type) for p in fields))
@@ -911,6 +911,17 @@ class Program:
                         lambda slots, ir, _, site: self.span(slots, ir, receiver, site),
                     ),
                 }
+            case t.BoxType(element=t.ArrayType(element=element, length=length)):
+                # A span of a boxed array refers to the box itself.
+                def share(slots: Slots, box: lir.Expr) -> lir.Expr:
+                    writes, slot = self.span_of(slots, box, 0, length)
+                    return run_then(writes, slot)
+
+                return {
+                    "span": View(
+                        t.SpanType(element), lambda slots, ir, _, __: share(slots, ir)
+                    )
+                }
             case t.SpanType():
                 return {
                     "len": View(USIZE, lambda _, ir, __, ___: self.read(ir, 2)),
@@ -1025,7 +1036,11 @@ class Program:
                 )
                 for argument in arguments:
                     self.check_type_bounds(argument, loc)
-            case t.ArrayType(element=element) | t.SpanType(element=element):
+            case (
+                t.ArrayType(element=element)
+                | t.SpanType(element=element)
+                | t.BoxType(element=element)
+            ):
                 self.check_type_bounds(element, loc)
             case t.RecordType(fields=fields):
                 for f in fields:
@@ -1066,6 +1081,15 @@ class Program:
                     continue
             for written_type in written:
                 self.resolve(written_type, scope)
+            # A type that holds itself has no size, whoever uses it.
+            declaration = module.visible[node.name]
+            arguments = tuple(
+                self.parameter(f, None, module) for f in node_formals(node)
+            )
+            if isinstance(declaration, t.StructDecl):
+                self.layout(t.StructType(declaration, arguments))
+            elif isinstance(declaration, t.EnumDecl):
+                self.layout(t.EnumType(declaration, arguments))
 
     def check_signature(
         self,
@@ -1287,7 +1311,7 @@ class Program:
         match t.erase(type_):
             case t.PrimitiveType(name="Text" | "Unit"):
                 return None
-            case t.PrimitiveType(name="USize"):
+            case t.PrimitiveType(name="USize") | t.BoxType():
                 return self.pointer
             case t.PrimitiveType(name=name):
                 return lir.Scalar(builtins.VALTYPES[name])
@@ -1342,7 +1366,7 @@ class Program:
             case t.PrimitiveType(name="Text") | t.SpanType():
                 # The boxed array, an offset into it, and a count.
                 layout = Layout(3 * word, word)
-            case t.PrimitiveType(name="USize"):
+            case t.PrimitiveType(name="USize") | t.BoxType():
                 layout = Layout(word, word)
             case t.PrimitiveType(name=primitive):
                 bytes_ = builtins.BITS[primitive] // 8
@@ -1423,12 +1447,20 @@ class Program:
     def bits(self, type_: t.Type) -> tuple[lir.Width, bool]:
         """How wide a scalar is in memory, and whether reading it extends its sign."""
         erased = t.erase(type_)
-        assert isinstance(erased, t.PrimitiveType)
-        if erased.name == "USize":
+        if isinstance(erased, t.BoxType) or erased == USIZE:
             return (64 if self.word == 8 else 32), False
+        assert isinstance(erased, t.PrimitiveType)
         bits = builtins.BITS[erased.name]
         assert bits != 0
         return bits, erased.name in builtins.SIGNED
+
+    def before(self, type_: t.Type) -> int:
+        """How many bytes of a box come before the value it holds: its count,
+        and for an array its length, which a span of it will need."""
+        erased = t.erase(type_)
+        words = 2 if isinstance(erased, t.ArrayType) else 1
+        align = 1 if self.zero_size(erased) else self.layout(erased).align
+        return round_up(words * self.word, align)
 
     def get_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
         """Read a struct's or a record's field from the struct's address."""
@@ -1717,6 +1749,9 @@ class Program:
             return (WILDCARD,) * width
 
         match type_:
+            case t.BoxType(element=element):
+                # A pattern meets what a box holds, not the box.
+                return self.splits(element)
             case t.EnumType():
 
                 def case(name: str, fields: tuple[t.Field, ...]) -> Split.Open:
@@ -1919,8 +1954,20 @@ class Body:
                 return Typed(lir.Seq(first.ir, then.ir), then.type)
             case ast.IfExpr():
                 return self.if_expr(node, expected)
+            case ast.UnaryExpr(operator="&"):
+                return self.box(node, expected)
             case ast.UnaryExpr():
                 return self.unary(node)
+            case ast.DerefExpr():
+                boxed = self.lower(node.receiver)
+                if not isinstance(boxed.type, t.BoxType):
+                    raise TypeCheckError(
+                        node.loc,
+                        "type-mismatch",
+                        f"`.*` copies out of a box, and a {t.describe(boxed.type)}"
+                        " is not one",
+                    )
+                return self.deref(boxed)
             case ast.BinaryExpr():
                 return self.binary(node)
             case ast.ConversionExpr():
@@ -1946,7 +1993,16 @@ class Body:
             case ast.IndexExpr():
                 return self.index(node)
             case ast.MethodCallExpr():
+                # A method of the box itself, or else of what it holds.
                 receiver = self.lower(node.receiver)
+                while (
+                    isinstance(receiver.type, t.BoxType)
+                    and self.program.lookup(
+                        receiver.type, node.method, node.loc, self.module
+                    )
+                    is None
+                ):
+                    receiver = self.deref(receiver)
                 return self.call(receiver.type, receiver, node, expected)
             case ast.StaticMethodCallExpr():
                 named = self.scope.types.get(node.receiver.name)
@@ -2061,6 +2117,46 @@ class Body:
     #
     # Operators
     #
+
+    def box(self, node: ast.UnaryExpr, expected: t.Type | None) -> Typed:
+        """`&e`: a new box that holds the value of `e`. The block is a count
+        of 1, then the value; an array's length comes between the two."""
+        inner = expected.element if isinstance(expected, t.BoxType) else None
+        value = self.lower(node.operand, inner)
+        program = self.program
+        erased = t.erase(value.type)
+        header = program.before(value.type)
+        size = 0 if program.zero_size(erased) else program.layout(erased).size
+        box = lir.Local(binding_site("box", node.loc), program.pointer)
+        length = (
+            (program.write(box, 1, erased.length),)
+            if isinstance(erased, t.ArrayType)
+            else ()
+        )
+        fill = (
+            program.write(box, 0, 1),
+            *length,
+            program.store(value.type, box, header, value.ir),
+        )
+        made = lir.Call(
+            "@alloc", (lir.Const(program.pointer, header + size),), program.pointer
+        )
+        return Typed(
+            lir.Let(box.name, made, run_then(fill, box)), t.BoxType(value.type)
+        )
+
+    def deref(self, boxed: Typed) -> Typed:
+        """What a box holds: read from past the box's header."""
+        assert isinstance(boxed.type, t.BoxType)
+        element = boxed.type.element
+        held = self.program.load(element, boxed.ir, self.program.before(element))
+        return Typed(held, element)
+
+    def through(self, value: Typed) -> Typed:
+        """A value, or what it holds if it is a box, however many boxes deep."""
+        while isinstance(value.type, t.BoxType):
+            value = self.deref(value)
+        return value
 
     def unary(self, node: ast.UnaryExpr) -> Typed:
         operand = self.lower(node.operand)
@@ -2630,7 +2726,12 @@ class Body:
     def test(
         self, pattern: ast.Pattern, subject: Typed
     ) -> tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]:
-        """The condition under which a pattern matches, if any, and what it binds."""
+        """The condition under which a pattern matches, if any, and what it binds.
+
+        A pattern that tests something meets what a box holds, not the box.
+        """
+        if not irrefutable(pattern):
+            subject = self.through(subject)
         match pattern:
             case ast.WildcardPattern():
                 return None, ()
@@ -2784,7 +2885,7 @@ class Body:
         return run_then(stores, slot)
 
     def dot(self, node: ast.DotExpr) -> Typed:
-        receiver = self.lower(node.receiver)
+        receiver = self.through(self.lower(node.receiver))
         fields = self.program.fields(receiver.type)
         index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
         if index is None:
@@ -2801,7 +2902,7 @@ class Body:
     def index(self, node: ast.IndexExpr) -> Typed:
         """An array's element, or a span's, with the index checked against
         the length or the count."""
-        receiver = self.lower(node.receiver)
+        receiver = self.through(self.lower(node.receiver))
         index = self.check(node.index, USIZE)
         if not isinstance(receiver.type, t.ArrayType | t.SpanType):
             raise TypeCheckError(
@@ -3154,6 +3255,8 @@ def resolve(node: ast.Type, scope: Scope) -> t.Type:
     match node:
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
+        case ast.BoxType(element=element):
+            return t.BoxType(resolve(element, scope))
         case ast.ArrayType(element=element, length=None):
             return t.SpanType(resolve(element, scope))
         case ast.ArrayType(element=element, length=ast.Const(value=length)):
@@ -3248,6 +3351,8 @@ def bind_formals(
                 zip(patterns, actuals, strict=True),
                 bound,
             )
+        case ast.BoxType(element=element), t.BoxType():
+            return bind_formals(element, actual.element, formals, bound)
         case ast.ArrayType(element=element, length=None), t.SpanType():
             return bind_formals(element, actual.element, formals, bound)
         case ast.ArrayType(element=element), t.ArrayType():
