@@ -4,27 +4,29 @@ struct ShapeDemo
 
 impl ShapeDemo =
     def main() =
-        let shapes = List.Cons(Shape.Circle(2), List.Cons(Shape.Rect(3, 4), List.Cons(Shape.Empty, List.Nil))) in
+        let rest = List.Cons { head = Shape.Empty, tail = List.Nil } in
+        let rest = List.Cons { head = Shape.Rect { width = 3, height = 4 }, tail = rest } in
+        let shapes = List.Cons { head = Shape.Circle { radius = 2 }, tail = rest } in
         Print.print(fmt("total area {}\n", ShapeDemo.total(shapes, 0)))
 
     def total(shapes: List<Shape>, sum: Int32) -> Int32 =
         match shapes with
         | List.Nil -> sum
-        | List.Cons(shape, rest) -> ShapeDemo.total(rest, sum + shape.area())
+        | List.Cons { head, tail } -> ShapeDemo.total(tail, sum + head.area())
 
-enum List<T: Any> = Nil | Cons(T, List<T>)
+enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }
 
 enum Shape =
-| Circle(Int32)
-| Rect(Int32, Int32)
+| Circle { radius: Int32 }
+| Rect { width: Int32, height: Int32 }
 | Empty
 
 impl Shape =
     ## Areas in whole units, with pi taken as 3.
     def area(self) -> Int32 =
         match self with
-        | Shape.Circle(r) -> 3 * r * r
-        | Shape.Rect(w, h) -> w * h
+        | Shape.Circle { radius } -> 3 * radius * radius
+        | Shape.Rect { width, height } -> width * height
         | Shape.Empty -> 0
 
 struct Print

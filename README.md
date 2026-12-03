@@ -72,7 +72,7 @@ type as `Self`; the method's own type parameters correspond by position and
 keep their bounds. Two impls that give one type the same trait, or the same
 method of its own, are an error where they are declared when every type of one
 is a type of the other. A struct's or enum's bounds hold
-wherever its type is written: in fields, payloads, signatures and impl headers,
+wherever its type is written: in fields, cases, signatures and impl headers,
 checked once with rigid type parameters whether or not anything uses them, and
 in bodies. `trait Eq: PartialEq` makes `PartialEq` a supertrait: implementing
 `Eq` requires it, and a bound of `Eq` gives its methods. Proving a bound that
@@ -83,10 +83,13 @@ a type a method of one name, `Trait.method(value, ...)` says which is meant.
 There are no trait objects: every call is resolved when the caller is
 specialized.
 
-An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil
-| Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`,
-in expressions and in `match` arms, which test literals, cases, struct fields
-(`Point { x, y = 0 }`) and record fields (`{ x, y = 0 }`) and bind names. A
+An enum is one of its cases, each with fields of its own, named as a struct's
+are: `enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }`. There are no
+tuples. A case is written with its enum, `List.Cons { head = 1, tail = List.Nil }`,
+in expressions and in `match` arms, which test literals, cases
+(`List.Cons { head, tail }`), struct fields (`Point { x, y = 0 }`) and record
+fields (`{ x, y = 0 }`) and bind names. A field a pattern does not name is not
+tested, so `List.Cons` alone matches any `Cons`. A
 pattern names a type as an expression does, so the type must be in scope. A
 match must cover every value, and each arm must be able to match: one that the
 arms before it leave nothing for is an error. A `let` binds by a pattern too,
@@ -110,7 +113,7 @@ keeps `T.f<U>()`.
 and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
 whose supertrait is `PartialEq`, adds the promise that every value equals itself;
 floats are `PartialEq` only. `derive(PartialEq, Eq)` before a struct or enum
-writes these impls: field by field, or case then payload, with each type
+writes these impls: field by field, or case then its fields, with each type
 parameter bounded by the trait too. `Text` and spans compare their elements; an
 array compares through its span, `a.span() == b.span()`, until a type parameter
 can stand for its length. Nothing compares by identity.

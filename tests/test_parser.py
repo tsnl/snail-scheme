@@ -305,16 +305,19 @@ class ParserTests(unittest.TestCase):
             textwrap.dedent("""\
             enum List<T: Any> =
             | Empty
-            | Cons(T, List<T>)
+            | Cons { head: T, tail: List<T> }
             impl A = def f() = match List.Empty with
-                | List.Cons(-1, _) -> (1 | 2)
+                | List.Cons { head = -1, tail } -> (1 | 2)
                 | Point { x, y = () } -> x
-                | other -> List<Int32>.Cons(1, List.Empty)
+                | other -> List<Int32>.Cons { head = 1, tail = List.Empty }
             """)
         )
         list_ = expect(file.definitions[0], ast.Enum)
         self.assertEqual([c.name for c in list_.cases], ["Empty", "Cons"])
-        self.assertEqual(len(list_.cases[1].payload), 2)
+        self.assertEqual(list_.cases[0].fields, ())
+        self.assertEqual(
+            [f.declaration.name for f in list_.cases[1].fields], ["head", "tail"]
+        )
         body = expect(
             expect(file.definitions[1], ast.Impl).def_list[0].body, ast.MatchExpr
         )
@@ -322,20 +325,31 @@ class ParserTests(unittest.TestCase):
         first, second, third = body.arms
         cons = expect(first.pattern, ast.CasePattern)
         self.assertEqual((cons.type, cons.case), ("List", "Cons"))
-        self.assertEqual(
-            expect(
-                expect(cons.arguments[0], ast.LiteralPattern).value, ast.IntExpr
-            ).value,
-            -1,
-        )
-        self.assertIsInstance(cons.arguments[1], ast.WildcardPattern)
+        head, tail = cons.fields
+        self.assertEqual((head.name, tail.name), ("head", "tail"))
+        literal = expect(head.pattern, ast.LiteralPattern)
+        self.assertEqual(expect(literal.value, ast.IntExpr).value, -1)
+        self.assertIsNone(tail.pattern)
         inner = expect(expect(first.body, ast.ParenExpr).value, ast.BinaryExpr)
         self.assertEqual(inner.operator, "|")
         point = expect(second.pattern, ast.StructPattern)
         self.assertIsNone(point.fields[0].pattern)
         self.assertIsInstance(point.fields[1].pattern, ast.LiteralPattern)
         self.assertEqual(expect(third.pattern, ast.BindPattern).name, "other")
-        self.assertEqual(expect(third.body, ast.CaseExpr).case, "Cons")
+        made = expect(third.body, ast.CaseExpr)
+        self.assertEqual(
+            (made.case, [f.name for f in made.fields]), ("Cons", ["head", "tail"])
+        )
+        # A case holds named fields or nothing: no tuple, and no empty braces.
+        for text in (
+            "enum E = A(Int32)",
+            "enum E = A {}",
+            "enum E = A struct S impl S = def f() = E.A(1)",
+            "enum E = A struct S impl S = def f() = E.A {}",
+            "enum E = A struct S impl S = def f(e: E) = match e with | E.A(x) -> ()",
+        ):
+            with self.subTest(text=text), self.assertRaises(ParseError):
+                parse_text(text)
 
     def test_closures_and_calls(self) -> None:
         node = expression(

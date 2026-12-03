@@ -90,8 +90,8 @@ export default grammar({
             optional(seq("{", comma1(field("field", $.field_decl)), "}")),
         ),
 
-        // `enum Color = Red | Green | Rgb(UInt8, UInt8, UInt8)`, the first bar
-        // optional, so each case may start a line.
+        // `enum Color = Red | Green | Rgb { r: UInt8, g: UInt8, b: UInt8 }`,
+        // the first bar optional, so each case may start a line.
         enum: $ => seq(
             repeat(field("attribute", $.attribute)),
             "enum",
@@ -102,9 +102,11 @@ export default grammar({
             sep1(field("case", $.enum_case), "|"),
         ),
 
+        // A case holds its values as named fields, like a struct, and one
+        // with none has no braces.
         enum_case: $ => seq(
             field("name", $.tid),
-            optional(seq("(", comma1(field("payload", $.type)), ")")),
+            optional(seq("{", comma1(field("field", $.field_decl)), "}")),
         ),
 
         // `trait Eq: PartialEq =`: a type that implements Eq implements
@@ -314,8 +316,8 @@ export default grammar({
             optional(seq(":", field("type", $.type))),
         ),
 
-        // A case is always written with its enum: `List.Cons(x, rest)`. A bare
-        // name binds.
+        // A case is always written with its enum: `List.Cons { head, tail }`.
+        // A bare name binds.
         pattern: $ => choice(
             $.hole,
             $.lid,
@@ -331,11 +333,13 @@ export default grammar({
             seq("(", ")"),
         ),
 
+        // `Color.Rgb { r, g = 0 }` tests the case and the fields it names; a
+        // case alone, `Color.Rgb`, matches whatever its fields hold.
         case_pattern: $ => seq(
             field("type", $.tid),
             ".",
             field("case", $.tid),
-            optional(seq("(", comma1(field("argument", $.pattern)), ")")),
+            optional(seq("{", comma1(field("field", $.field_pattern)), "}")),
         ),
 
         // `Point { x, y = 0 }`: `x` alone binds the field to its own name.
@@ -410,12 +414,12 @@ export default grammar({
             $.static_method_call_expr,
         ),
 
-        // `Color.Red`, or with a payload `Color.Rgb(1, 2, 3)`.
+        // `Color.Red`, or with its fields `Color.Rgb { r = 1, g = 2, b = 3 }`.
         case_expr: $ => seq(
             field("type", $.id_type),
             ".",
             field("case", $.tid),
-            optional(field("arguments", $.argument_list)),
+            optional(seq("{", comma1(field("field", $.record_field)), "}")),
         ),
 
         construction_expr: $ => seq(

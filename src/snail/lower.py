@@ -225,6 +225,8 @@ def declare_names(file: ast.File, module: t.Module) -> dict[str, Declaration]:
             found[node.name] = t.StructDecl(node, module)
         elif isinstance(node, ast.Enum):
             unique(tuple((c.name, c.loc) for c in node.cases), "case")
+            for c in node.cases:
+                unique(tuple((f.declaration.name, f.loc) for f in c.fields), "field")
             unique(tuple((f.name, f.loc) for f in node.formals), "type parameter")
             found[node.name] = t.EnumDecl(node, module)
         else:
@@ -322,7 +324,7 @@ def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
 
 
 def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
-    """`eq` compares field by field, or case then payload."""
+    """`eq` compares field by field, or case then its fields."""
     other = ast.Param(loc=loc, name="other", type=ast.IdType(loc=loc, name="Self"))
     if isinstance(node, ast.Struct):
         body = all_equal(
@@ -355,27 +357,32 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
 
 
 def case_equality(enum: str, case: ast.EnumCase, alone: bool, loc: Loc) -> ast.MatchArm:
-    """`| E.C(l0, ..) -> match other with | E.C(r0, ..) -> l0 == r0 and .. | _ -> false`
+    """`| E.C { f = l } -> match other with | E.C { f = r } -> l == r | _ -> false`
 
     An enum's only case needs no `| _ -> false`, which nothing would reach.
 
     Derived code all stands at the attribute, and a local is named where it is
     bound, so each case's bindings carry the case's name to stay apart.
     """
+    names = tuple(f.declaration.name for f in case.fields)
 
-    def pattern(prefix: str) -> ast.CasePattern:
-        names = tuple(
-            ast.BindPattern(loc=loc, name=f"{prefix}_{case.name}_{i}")
-            for i in range(len(case.payload))
+    def pattern(side: str) -> ast.CasePattern:
+        fields = tuple(
+            ast.FieldPattern(
+                loc=loc,
+                name=name,
+                pattern=ast.BindPattern(loc=loc, name=f"{side}_{case.name}_{name}"),
+            )
+            for name in names
         )
-        return ast.CasePattern(loc=loc, type=enum, case=case.name, arguments=names)
+        return ast.CasePattern(loc=loc, type=enum, case=case.name, fields=fields)
 
     pairs = tuple(
         (
-            ast.LidExpr(loc=loc, name=f"left_{case.name}_{i}"),
-            ast.LidExpr(loc=loc, name=f"right_{case.name}_{i}"),
+            ast.LidExpr(loc=loc, name=f"left_{case.name}_{name}"),
+            ast.LidExpr(loc=loc, name=f"right_{case.name}_{name}"),
         )
-        for i in range(len(case.payload))
+        for name in names
     )
     same = ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc))
     other = ast.MatchArm(
@@ -1036,7 +1043,7 @@ class Program:
     def check_written_types(self) -> None:
         """Check every type a declaration writes against its bounds, once.
 
-        Each type parameter is rigid here, as in a body, so a field, payload,
+        Each type parameter is rigid here, as in a body, so a field, case,
         signature or impl header that would break a bound is an error whether
         or not anything uses it.
         """
@@ -1046,7 +1053,7 @@ class Program:
                 case ast.Struct(field_list=fields):
                     written = tuple(f.declaration.type for f in fields)
                 case ast.Enum(cases=cases):
-                    written = tuple(p for c in cases for p in c.payload)
+                    written = tuple(f.declaration.type for c in cases for f in c.fields)
                 case ast.Trait():
                     trait = module.visible[node.name]
                     assert isinstance(trait, t.TraitDecl)
@@ -1551,17 +1558,17 @@ class Program:
         return lir.Let(a.name, left, lir.Let(b.name, right, either))
 
     def lay_out_enum(self, type_: t.EnumType, name: str) -> str:
-        """The enum is a struct holding a tag; each case extends it with a payload."""
+        """The enum is a struct holding a tag; each case extends it with its fields."""
         self.layouts[name] = lir.Struct(name, (I32,), open=True)
         for case, payload in self.cases(type_):
-            fields = (I32, *self.stored(payload))
+            fields = (I32, *self.stored(tuple(f.type for f in payload)))
             self.layouts[f"{name}.{case}"] = lir.Struct(
                 f"{name}.{case}", fields, parent=name
             )
         return name
 
-    def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Type, ...]], ...]:
-        """Each case's name and payload types, at the enum's type arguments."""
+    def cases(self, type_: t.EnumType) -> tuple[tuple[str, tuple[t.Field, ...]], ...]:
+        """Each case's name and fields, at the enum's type arguments."""
         formals = (f.name for f in type_.declaration.node.formals)
         scope = Scope(
             {
@@ -1570,7 +1577,13 @@ class Program:
             }
         )
         return tuple(
-            (c.name, tuple(resolve(p, scope) for p in c.payload))
+            (
+                c.name,
+                tuple(
+                    t.Field(f.declaration.name, resolve(f.declaration.type, scope))
+                    for f in c.fields
+                ),
+            )
             for c in type_.declaration.node.cases
         )
 
@@ -1633,17 +1646,17 @@ class Program:
         match type_:
             case t.EnumType():
 
-                def case(name: str, width: int) -> Split.Open:
+                def case(name: str, fields: tuple[t.Field, ...]) -> Split.Open:
                     return lambda p: (
-                        p.arguments
+                        tuple(field_pattern(p, f.name) for f in fields)
                         if isinstance(p, ast.CasePattern) and p.case == name
-                        else anything(width)
+                        else anything(len(fields))
                         if irrefutable(p)
                         else None
                     )
 
                 return tuple(
-                    Split(payload, case(name, len(payload)))
+                    Split(tuple(f.type for f in payload), case(name, payload))
                     for name, payload in self.cases(type_)
                 )
             case t.PrimitiveType(name="Bool"):
@@ -2152,6 +2165,7 @@ class Body:
     def case(self, node: ast.CaseExpr, expected: t.Type | None) -> Typed:
         """Build an enum's case; type arguments are written, expected, or read off."""
         declaration = self.scope.lookup_type(node.type.name, node.type.loc)
+        unique(tuple((f.name, f.loc) for f in node.fields), "field")
         if isinstance(declaration, t.EnumDecl) and not node.type.arguments:
             formals = tuple(f.name for f in declaration.node.formals)
             if not formals:
@@ -2164,17 +2178,21 @@ class Body:
                 found = next(
                     (c for c in declaration.node.cases if c.name == node.case), None
                 )
-                if found is None or len(found.payload) != len(node.arguments):
+                if found is None:
                     raise TypeCheckError(
                         node.loc,
                         "missing-case",
-                        f"{node.case} does not fit {node.type.name}",
+                        f"{node.type.name} has no case {node.case}",
                     )
+                declared = {
+                    f.declaration.name: f.declaration.type for f in found.fields
+                }
+                self.check_fields(node, tuple(declared))
                 values, arguments = self.deduce_arguments(
                     formals,
-                    found.payload,
+                    tuple(declared[f.name] for f in node.fields),
                     declaration.module.visible,
-                    node.arguments,
+                    tuple(f.value for f in node.fields),
                     (),
                     node.loc,
                 )
@@ -2183,6 +2201,15 @@ class Body:
         else:
             type_ = self.type_of(node.type)
         return self.build_case(type_, node, None)
+
+    def check_fields(self, node: ast.CaseExpr, declared: tuple[str, ...]) -> None:
+        if {f.name for f in node.fields} != set(declared):
+            raise TypeCheckError(
+                node.loc,
+                "field-mismatch",
+                f"{node.case} is built from exactly its fields:"
+                f" {', '.join(declared) or 'none'}",
+            )
 
     def build_case(
         self,
@@ -2195,27 +2222,27 @@ class Body:
                 node.loc, "not-an-enum", f"{t.describe(type_)} is not an enum"
             )
         self.program.check_type_bounds(type_, node.loc)
-        tag, payload = self.find_case(type_, node.case, node.loc)
-        if len(node.arguments) != len(payload):
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"{node.case} takes {len(payload)} values, not {len(node.arguments)}",
-            )
+        tag, fields = self.find_case(type_, node.case, node.loc)
+        self.check_fields(node, tuple(f.name for f in fields))
+        types = {f.name: f.type for f in fields}
         if synthesized is None:
-            values = tuple(
-                self.check(a, ty) for a, ty in zip(node.arguments, payload, strict=True)
-            )
+            values = tuple(self.check(f.value, types[f.name]) for f in node.fields)
         else:
             values = tuple(
-                self.coerce(v, ty, a.loc)
-                for a, v, ty in zip(node.arguments, synthesized, payload, strict=True)
+                self.coerce(v, types[f.name], f.loc)
+                for f, v in zip(node.fields, synthesized, strict=True)
             )
         enum = self.program.layout_of(type_)
         layout = f"{enum}.{node.case}"
-        return Typed(
-            lir.New(layout, (lir.Const(I32, tag), *values), lir.Ref(enum)), type_
+        built = self.in_order(
+            node.fields,
+            values,
+            tuple(f.name for f in fields),
+            lambda ordered: lir.New(
+                layout, (lir.Const(I32, tag), *ordered), lir.Ref(enum)
+            ),
         )
+        return Typed(built, type_)
 
     def deduce_arguments(
         self,
@@ -2229,8 +2256,8 @@ class Body:
         """Lower arguments left to right, reading type parameters off each.
 
         Each argument is lowered with its parameter's type as a hint once the
-        parameters it mentions are known, so `Cons(x, Nil)` learns `T` from
-        `x` before it needs it for `Nil`. `written` is what names mean where
+        parameters it mentions are known, so `Cons { head = x, tail = Nil }`
+        learns `T` from `x` before it needs it for `Nil`. `written` is what names mean where
         the parameter types are written, which is not where the call is.
         """
         names = frozenset(formals)
@@ -2358,8 +2385,8 @@ class Body:
 
     def find_case(
         self, type_: t.EnumType, name: str, loc: Loc
-    ) -> tuple[int, tuple[t.Type, ...]]:
-        """A case's tag, its position in the enum, and its payload types."""
+    ) -> tuple[int, tuple[t.Field, ...]]:
+        """A case's tag, its position in the enum, and its fields."""
         for tag, (case, payload) in enumerate(self.program.cases(type_)):
             if case == name:
                 return tag, payload
@@ -2459,13 +2486,8 @@ class Body:
                 "pattern-mismatch",
                 f"a {t.describe(subject.type)} is never a {pattern.type}",
             )
-        tag, payload = self.find_case(type_, pattern.case, pattern.loc)
-        if len(pattern.arguments) != len(payload):
-            raise TypeCheckError(
-                pattern.loc,
-                "argument-count",
-                f"{pattern.case} holds {len(payload)} values",
-            )
+        tag, fields = self.find_case(type_, pattern.case, pattern.loc)
+        unique(tuple((f.name, f.loc) for f in pattern.fields), "field")
         enum = self.program.layout_of(type_)
         layout = f"{enum}.{pattern.case}"
         is_case = lir.Builtin(
@@ -2474,15 +2496,22 @@ class Body:
             I32,
         )
         narrowed = lir.Cast(layout, subject.ir)
-        parts = tuple(
-            self.test(
-                argument,
-                Typed(self.program.get_slot(layout, payload, 1, i, narrowed), ty),
-            )
-            for i, (argument, ty) in enumerate(
-                zip(pattern.arguments, payload, strict=True)
-            )
-        )
+        names = {f.name: i for i, f in enumerate(fields)}
+        types = tuple(f.type for f in fields)
+        parts: list[
+            tuple[lir.Expr | None, tuple[tuple[ast.BindPattern, Typed], ...]]
+        ] = []
+        for f in pattern.fields:
+            if f.name not in names:
+                raise TypeCheckError(
+                    f.loc,
+                    "missing-field",
+                    f"{pattern.type}.{pattern.case} has no field {f.name!r}",
+                )
+            index = names[f.name]
+            get = self.program.get_slot(layout, types, 1, index, narrowed)
+            inner = f.pattern or ast.BindPattern(loc=f.loc, name=f.name)
+            parts.append(self.test(inner, Typed(get, types[index])))
         return conjunction((is_case, *(c for c, _ in parts))), tuple(
             b for _, bindings in parts for b in bindings
         )
@@ -2555,15 +2584,28 @@ class Body:
             return run_then(values, lir.Nothing())
         layout = self.program.layout_of(type_)
         order = tuple(f.name for f in self.program.fields(type_))
+        return self.in_order(
+            fields,
+            values,
+            order,
+            lambda ordered: lir.New(layout, ordered, lir.Ref(layout)),
+        )
+
+    def in_order(
+        self,
+        fields: tuple[ast.RecordField, ...],
+        values: tuple[lir.Expr, ...],
+        order: tuple[str, ...],
+        make: Callable[[tuple[lir.Expr, ...]], lir.Expr],
+    ) -> lir.Expr:
+        """Evaluate fields in source order, then make a value of them in `order`."""
         if tuple(f.name for f in fields) == order:
-            return lir.New(layout, values, lir.Ref(layout))
+            return make(values)
         temporaries = {
             f.name: lir.Local(binding_site(f.name, f.loc), v.type)
             for f, v in zip(fields, values, strict=True)
         }
-        built: lir.Expr = lir.New(
-            layout, tuple(temporaries[n] for n in order), lir.Ref(layout)
-        )
+        built = make(tuple(temporaries[n] for n in order))
         for f, value in reversed(tuple(zip(fields, values, strict=True))):
             built = lir.Let(temporaries[f.name].name, value, built)
         return built
@@ -2801,9 +2843,7 @@ def bound_names(pattern: ast.Pattern) -> frozenset[str]:
     match pattern:
         case ast.BindPattern(name=name):
             return frozenset((name,))
-        case ast.CasePattern(arguments=arguments):
-            return frozenset[str]().union(*map(bound_names, arguments))
-        case ast.StructPattern(fields=fields):
+        case ast.StructPattern(fields=fields) | ast.CasePattern(fields=fields):
             return frozenset[str]().union(
                 *(
                     bound_names(f.pattern) if f.pattern else frozenset((f.name,))
@@ -2920,7 +2960,9 @@ def irrefutable(pattern: ast.Pattern) -> bool:
     )
 
 
-def field_pattern(pattern: ast.StructPattern, name: str) -> ast.Pattern:
+def field_pattern(
+    pattern: ast.StructPattern | ast.CasePattern, name: str
+) -> ast.Pattern:
     for f in pattern.fields:
         if f.name == name:
             return f.pattern or ast.BindPattern(loc=f.loc, name=name)

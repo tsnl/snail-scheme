@@ -212,7 +212,7 @@ class BackendTests(unittest.TestCase):
                 "unsatisfied-bound",
             ),
             (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } enum E<T: Any> = A(Inner<T>)",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } enum E<T: Any> = A { value: Inner<T> }",
                 "unsatisfied-bound",
             ),
             (
@@ -303,33 +303,33 @@ class BackendTests(unittest.TestCase):
                 "trait-as-type",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
+                "enum C = A | B { value: Int32 } struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 "
                 "def main() = let x = Main.f(C.A) in ()",
                 "non-exhaustive-match",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B(0) -> 2 "
+                "enum C = A | B { value: Int32 } struct Main impl Main = def f(c: C) -> Int32 = match c with | C.A -> 1 | C.B { value = 0 } -> 2 "
                 "def main() = let x = Main.f(C.A) in ()",
                 "non-exhaustive-match",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.D in ()",
+                "enum C = A | B { value: Int32 } struct Main impl Main = def main() = let x = C.D in ()",
                 "missing-case",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.B in ()",
-                "argument-count",
+                "enum C = A | B { value: Int32 } struct Main impl Main = def main() = let x = C.B in ()",
+                "field-mismatch",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def main() = let x = C.A == C.A in ()",
+                "enum C = A | B { value: Int32 } struct Main impl Main = def main() = let x = C.A == C.A in ()",
                 "undefined-operator",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
+                "enum C = A | B { value: Int32 } struct Main impl Main = def main() = match 1 with | C.A -> () | _ -> ()",
                 "pattern-mismatch",
             ),
             (
-                "enum L<T: Any> = E | N(T) struct Main impl Main = def main() = let x = L.E in ()",
+                "enum L<T: Any> = E | N { value: T } struct Main impl Main = def main() = let x = L.E in ()",
                 "cannot-infer",
             ),
             (
@@ -337,7 +337,7 @@ class BackendTests(unittest.TestCase):
                 "missing-annotation",
             ),
             (
-                "enum C = A | B(Int32) struct Main impl Main = def main() = let C.A = C.A in ()",
+                "enum C = A | B { value: Int32 } struct Main impl Main = def main() = let C.A = C.A in ()",
                 "refutable-pattern",
             ),
             (
@@ -481,7 +481,7 @@ class BackendTests(unittest.TestCase):
             struct Marker
             struct Wrapped { marker: Marker, nothing: Unit }
             struct Mixed { a: Unit, b: Int32, c: Marker, d: Int32 }
-            enum Maybe<T: Any> = None | Some(T)
+            enum Maybe<T: Any> = None | Some { value: T }
             impl Mixed =
                 def sum(self) -> Int32 = b + d
             struct Main
@@ -490,7 +490,7 @@ class BackendTests(unittest.TestCase):
                 def count(xs: []Unit) -> Int32 = Int32(xs.len())
                 def payload(m: Maybe<Unit>) -> Int32 =
                     match m with
-                    | Maybe.Some(()) -> 7
+                    | Maybe.Some { value = () } -> 7
                     | Maybe.None -> 0
                 def main() -> Int32 =
                     let u = () in
@@ -498,7 +498,7 @@ class BackendTests(unittest.TestCase):
                     let m = Mixed { d = 4, c = w.marker, b = 3, a = w.nothing } in
                     let units: [3]Unit = [(), (), ()] in
                     let none: [0]Int32 = [] in
-                    m.sum() * 1000 + Main.count(units.span()) * 100 + Main.payload(Maybe.Some(())) * 10 + Int32(none.len())
+                    m.sum() * 1000 + Main.count(units.span()) * 100 + Main.payload(Maybe.Some { value = () }) * 10 + Int32(none.len())
             """)
         module = compile_text(program)
         self.assertEqual(execute(module), "7370")
@@ -540,12 +540,12 @@ class BackendTests(unittest.TestCase):
 
             derive(PartialEq)
             enum Shape =
-            | Circle(Point, Float64)
-            | Square(Point, Int32)
+            | Circle { center: Point, radius: Float64 }
+            | Square { corner: Point, side: Int32 }
             | Empty
 
             derive(PartialEq, Eq)
-            enum List<T: Any> = Nil | Cons(T, List<T>)
+            enum List<T: Any> = Nil | Cons { head: T, tail: List<T> }
 
             derive(PartialEq, Eq)
             struct Pair<A: Any, B: Any>
@@ -559,13 +559,13 @@ class BackendTests(unittest.TestCase):
                 def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
                 def main() -> Int32 =
                     let p = Point { x = 1, y = 2 } in
-                    let l = List.Cons(1, List.Cons(2, List<Int32>.Nil)) in
+                    let l = List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Nil } } in
                     Main.bit(p == Point { y = 2, x = 1 }, 1)
                         + Main.bit(p != Point { x = 1, y = 3 }, 2)
-                        + Main.bit(Shape.Circle(p, 1.5) == Shape.Circle(p, 1.5), 4)
-                        + Main.bit(Shape.Circle(p, 1.5) == Shape.Square(p, 1), 8)
-                        + Main.bit(l == List.Cons(1, List.Cons(2, List.Nil)), 16)
-                        + Main.bit(l == List.Cons(1, List.Nil), 32)
+                        + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4)
+                        + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8)
+                        + Main.bit(l == List.Cons { head = 1, tail = List.Cons { head = 2, tail = List.Nil } }, 16)
+                        + Main.bit(l == List.Cons { head = 1, tail = List.Nil }, 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
                         + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
@@ -711,22 +711,22 @@ class BackendTests(unittest.TestCase):
             enum Color =
             | Red
             | Green
-            | Rgb(Int32, Int32, Int32)
-            enum List<T: Any> = Empty | Cons(T, List<T>)
+            | Rgb { r: Int32, g: Int32, b: Int32 }
+            enum List<T: Any> = Empty | Cons { head: T, tail: List<T> }
             struct Point { x: Int32, y: Int32 }
             for<T: Any>
             impl List<T> =
                 def length(self) -> Int32 =
                     match self with
                     | List.Empty -> 0
-                    | List.Cons(_, rest) -> 1 + rest.length()
+                    | List.Cons { tail } -> 1 + tail.length()
             impl Color =
                 def score(self) -> Int32 =
                     match self with
                     | Color.Red -> 1
                     | Color.Green -> (2 | 8)
-                    | Color.Rgb(r, 0, b) -> r + b
-                    | Color.Rgb(r, g, _) -> r * g
+                    | Color.Rgb { r, g = 0, b } -> r + b
+                    | Color.Rgb { r, g } -> r * g
             struct Main
             impl Main =
                 def at(p: Point) -> Int32 =
@@ -736,12 +736,15 @@ class BackendTests(unittest.TestCase):
                     | _ -> -1
             """)
         cases = (
-            ("List.Cons(1, List.Cons(2, List<Int32>.Empty)).length()", "2"),
+            (
+                "List.Cons { head = 1, tail = List.Cons { head = 2, tail = List<Int32>.Empty } }.length()",
+                "2",
+            ),
             ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
             ("Color.Red.score()", "1"),
             ("Color.Green.score()", "10"),
-            ("Color.Rgb(2, 0, 5).score()", "7"),
-            ("Color.Rgb(2, 3, 5).score()", "6"),
+            ("Color.Rgb { r = 2, g = 0, b = 5 }.score()", "7"),
+            ("Color.Rgb { r = 2, g = 3, b = 5 }.score()", "6"),
             ("Main.at(Point { x = 0, y = 4 })", "4"),
             ("Main.at(Point { x = 3, y = 1 })", "30"),
             ("Main.at(Point { x = 3, y = 2 })", "-1"),
@@ -1046,16 +1049,18 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_patterns_are_checked(self) -> None:
         declarations = textwrap.dedent("""\
-            enum E = A(Int32) | B
+            enum E = A { value: Int32 } | B
             derive(PartialEq)
-            enum One = Only(Int32)
+            enum One = Only { value: Int32 }
             struct P { x: Bool, y: Bool }
             """)
         cases = {
+            # A case alone matches whatever its fields hold.
+            "show(match E.A { value = 3 } with | E.A -> 1 | E.B -> 2)": "1\n",
             # A text pattern compares with `eq`.
             'show(match "b" with | "a" -> 1 | "b" -> 2 | _ -> 3)': "2\n",
             # The derived `eq` of an enum of one case has no arm for another.
-            "show(One.Only(1) == One.Only(1)); show(One.Only(1) == One.Only(2))": "true\nfalse\n",
+            "show(One.Only { value = 1 } == One.Only { value = 1 }); show(One.Only { value = 1 } == One.Only { value = 2 })": "true\nfalse\n",
         }
         for body, expected in cases.items():
             with self.subTest(body=body):
@@ -1066,12 +1071,18 @@ class BackendTests(unittest.TestCase):
             "show(match true with | true -> 1 | false -> 2 | _ -> 3)": "unreachable-arm",
             "show(match 5 with | 1 -> 1 | 1 -> 2 | _ -> 3)": "unreachable-arm",
             'show(match "a" with | "a" -> 1 | "a" -> 2 | _ -> 3)': "unreachable-arm",
-            "show(match E.B with | E.A(_) -> 1 | E.B -> 2 | E.A(3) -> 3)": "unreachable-arm",
+            "show(match E.B with | E.A { value = _ } -> 1 | E.B -> 2 | E.A { value = 3 } -> 3)": "unreachable-arm",
             "show(match P { x = true, y = true } with | P { x = true } -> 1 | P { x = false } -> 2 | P { y = true } -> 3)": "unreachable-arm",
             'show(match "a" with | "a" -> 1)': "non-exhaustive-match",
+            # A case is built from exactly its fields, and tested by their names.
+            "let e = E.A in ()": "field-mismatch",
+            "let e = E.A { other = 1 } in ()": "field-mismatch",
+            "let e = E.A { value = 1, value = 2 } in ()": "duplicate-name",
+            "show(match E.B with | E.A { other } -> 1 | _ -> 2)": "missing-field",
+            "show(match E.B with | E.A { value, value } -> 1 | _ -> 2)": "duplicate-name",
             # A pattern names its type as an expression does: through the scope.
             "show(match E.B with | F.B -> 1 | _ -> 2)": "missing-symbol",
-            "show(match E.B with | One.Only(_) -> 1 | _ -> 2)": "pattern-mismatch",
+            "show(match E.B with | One.Only { value = _ } -> 1 | _ -> 2)": "pattern-mismatch",
             "show(match P { x = true, y = true } with | E { x } -> 1)": "pattern-mismatch",
             # The value before `;` is dropped, so it must be Unit.
             "1 + 2; show(3)": "unused-value",
@@ -1085,7 +1096,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(
             run(
                 main_program(
-                    "let _ = 1 + 2 in show(match E.A(3) with | E.A(3) -> 1 | E.A(_) -> 2 | E.B -> 3)",
+                    "let _ = 1 + 2 in show(match E.A { value = 3 } with | E.A { value = 3 } -> 1 | E.A { value = _ } -> 2 | E.B -> 3)",
                     declarations,
                 )
             ),

@@ -128,7 +128,7 @@ class Struct(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class Enum(BaseNode):
-    """A value that is one of its cases, each with its own payload."""
+    """A value that is one of its cases, each with fields of its own."""
 
     formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
@@ -140,8 +140,10 @@ class Enum(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class EnumCase(BaseNode):
+    """`Rgb { r: UInt8, g: UInt8, b: UInt8 }`, or `Red` with no fields."""
+
     name: str
-    payload: tuple[Type, ...] = ()
+    fields: tuple[Field, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -288,12 +290,12 @@ class MatchArm(BaseNode):
 
 @dataclass(frozen=True, kw_only=True)
 class CaseExpr(Expr):
-    """`Color.Red`, or with a payload `Color.Rgb(1, 2, 3)`."""
+    """`Color.Red`, or with its fields `Color.Rgb { r = 1, g = 2, b = 3 }`."""
 
     type: IdType
     case: str
-    arguments: tuple[Expr, ...] = ()
-    arguments_trailing_comma: bool = False
+    fields: tuple[RecordField, ...] = ()
+    trailing_comma: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -485,9 +487,13 @@ class LiteralPattern(Pattern):
 
 @dataclass(frozen=True, kw_only=True)
 class CasePattern(Pattern):
+    """`Color.Rgb { r, g = 0 }`: the case, and the fields it names. A field it
+    does not name is not tested."""
+
     type: str
     case: str
-    arguments: tuple[Pattern, ...] = ()
+    fields: tuple[FieldPattern, ...] = ()
+    trailing_comma: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
