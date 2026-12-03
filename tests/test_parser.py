@@ -292,7 +292,7 @@ class ParserTests(unittest.TestCase):
             | Empty
             | Cons(T, List<T>)
             impl A = def f() = match List.Empty with
-                | List.Cons(-1, _) -> 1 | 2
+                | List.Cons(-1, _) -> (1 | 2)
                 | Point { x, y = () } -> x
                 | other -> List<Int32>.Cons(1, List.Empty)
             """)
@@ -314,7 +314,8 @@ class ParserTests(unittest.TestCase):
             -1,
         )
         self.assertIsInstance(cons.arguments[1], ast.WildcardPattern)
-        self.assertEqual(expect(first.body, ast.BinaryExpr).operator, "|")
+        inner = expect(expect(first.body, ast.ParenExpr).value, ast.BinaryExpr)
+        self.assertEqual(inner.operator, "|")
         point = expect(second.pattern, ast.StructPattern)
         self.assertIsNone(point.fields[0].pattern)
         self.assertIsInstance(point.fields[1].pattern, ast.LiteralPattern)
@@ -335,6 +336,55 @@ class ParserTests(unittest.TestCase):
         self.assertIsInstance(outer.callee, ast.CallExpr)
         self.assertIsInstance(expect(total.right, ast.CallExpr).callee, ast.ParenExpr)
         self.assertEqual(expression("|| ()", ast.LambdaExpr).params, ())
+
+    def test_bars_end_match_arms(self) -> None:
+        # An arm's body ends at a bar, even inside the forms that run right.
+        node = expression(
+            "match x with | 1 -> if c then 2 else 3 | 2 -> let y = 4 in y "
+            "| 3 -> |z| z | 4 -> 5 | _ -> 6",
+            ast.MatchExpr,
+        )
+        self.assertEqual(len(node.arms), 5)
+        self.assertIsInstance(node.arms[0].body, ast.IfExpr)
+        self.assertIsInstance(node.arms[1].body, ast.LetExpr)
+        self.assertIsInstance(node.arms[2].body, ast.LambdaExpr)
+        self.assertIsInstance(node.arms[3].pattern, ast.LiteralPattern)
+        self.assertIsInstance(node.arms[4].pattern, ast.WildcardPattern)
+        # Outside an arm, a bar is bitwise or, and binds loosest.
+        self.assertEqual(expression("1 + 2 | 3", ast.BinaryExpr).operator, "|")
+        with self.assertRaises(ParseError):
+            parse_text("impl A = def f() = match x with | 1 -> 2 | 3")
+
+    def test_receivers_are_closed_forms(self) -> None:
+        node = expression("if c then a else b.f()", ast.IfExpr)
+        self.assertIsInstance(node.alternative, ast.MethodCallExpr)
+        call = expression("(if c then a else b).f()", ast.MethodCallExpr)
+        self.assertIsInstance(call.receiver, ast.ParenExpr)
+
+    def test_doc_comments_attach_to_what_follows(self) -> None:
+        file = parse_text(
+            textwrap.dedent("""\
+            impl A =
+                ## Doubled.
+                def f() = x
+            ## Not f's: a blank line or code would end the run.
+            ## Equal by value.
+            [derive(Eq)]
+            struct S =
+                ## The count.
+                n: Int32
+            """)
+        )
+        impl, struct = file.definitions
+        self.assertEqual(expect(impl, ast.Impl).def_list[0].docs, ("Doubled.",))
+        self.assertIsInstance(expect(impl, ast.Impl).def_list[0].body, ast.LidExpr)
+        struct = expect(struct, ast.Struct)
+        self.assertEqual(
+            struct.docs,
+            ("Not f's: a blank line or code would end the run.", "Equal by value."),
+        )
+        self.assertEqual([d.name for d in struct.derives], ["Eq"])
+        self.assertEqual(struct.field_list[0].docs, ("The count.",))
 
     def test_trait_members(self) -> None:
         file = parse_text("trait I = def f(self) -> Int32 def g(self, x: Int32) = x")

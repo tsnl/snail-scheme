@@ -35,7 +35,7 @@ class Parser:
     def parse(self, source: source.File) -> ast.File:
         """Parse the supplied text without performing file I/O."""
         root = self.tree_sitter_parser.parse(source.text.encode("utf-8")).root_node
-        builder = Builder(source)
+        builder = Builder(source, source.text.encode("utf-8"), doc_comments(root))
         check_syntax(root, builder)
         result = builder.build(root)
         if not isinstance(result, ast.File):
@@ -46,6 +46,18 @@ class Parser:
 #
 # Syntax validation and AST construction
 #
+
+
+def doc_comments(root: tree_sitter.Node) -> tuple[tree_sitter.Node, ...]:
+    """Every doc comment in the tree; as extras, they may sit at any depth."""
+    found: list[tree_sitter.Node] = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type in ("module_doc", "definition_doc"):
+            found.append(node)
+        pending.extend(node.children)
+    return tuple(sorted(found, key=lambda n: n.start_byte))
 
 
 def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
@@ -62,7 +74,11 @@ def check_syntax(root: tree_sitter.Node, builder: Builder) -> None:
 
 @dataclass(frozen=True)
 class Builder:
+    """Build syntax nodes; `notes` holds every doc comment, in source order."""
+
     file: source.File
+    data: bytes
+    notes: tuple[tree_sitter.Node, ...]
 
     def build(self, node: tree_sitter.Node) -> ast.BaseNode:
         loc = self.loc(node)
@@ -108,7 +124,9 @@ class Builder:
             case "file":
                 return ast.File(
                     loc=loc,
-                    docs=self.docs(node),
+                    docs=tuple(
+                        self.note(n) for n in self.notes if n.type == "module_doc"
+                    ),
                     definitions=tuple(
                         cast(
                             ast.Struct | ast.Enum | ast.Trait | ast.Impl, self.build(n)
@@ -447,11 +465,21 @@ class Builder:
         return tuple(self.text(n) for n in node.children_by_field_name("name"))
 
     def docs(self, node: tree_sitter.Node) -> tuple[str, ...]:
+        """The run of `##` lines right before a node, with nothing else between."""
+        run: list[tree_sitter.Node] = []
+        end = node.start_byte
+        for doc in reversed(self.notes):
+            if doc.end_byte > end:
+                continue
+            if doc.type != "definition_doc" or self.data[doc.end_byte : end].strip():
+                break
+            run.append(doc)
+            end = doc.start_byte
+        return tuple(self.note(doc) for doc in reversed(run))
+
+    def note(self, doc: tree_sitter.Node) -> str:
         # Strip the marker and at most one conventional separating space.
-        return tuple(
-            self.text(doc)[2:].removeprefix(" ")
-            for doc in node.children_by_field_name("docs")
-        )
+        return self.text(doc)[2:].removeprefix(" ")
 
     def items[T: ast.BaseNode](
         self,

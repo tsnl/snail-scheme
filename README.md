@@ -68,8 +68,11 @@ objects: every call is resolved when the caller is specialized.
 An enum is one of its cases, each with its own payload: `enum List<T: Any> = Nil |
 Cons(T, List<T>)`. A case is written with its enum, `List.Cons(1, List.Nil)`, in
 expressions and in `match` arms, which test literals, cases and struct fields and
-bind names. A match must cover every value. Bitwise `|` binds loosest of the
-binary operators, so an arm's body ends at the next bar; write `(x | y) == z`.
+bind names. A match must cover every value. Bitwise `|` binds loosest of the binary operators, and a match arm's body has
+no bare bar, even at the end of an `if`, `let` or closure, so a bar after it
+starts the next arm: write `| A -> (x | y)`. The grammar is LR(1), declaring no
+conflicts; a form that runs right (`let`, `if`, `match`, a closure) is the
+receiver of `.f()` or `[i]` only in parentheses.
 
 `a == b` compares by value: it calls `a.eq(b)` from the prelude's `PartialEq`,
 and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,

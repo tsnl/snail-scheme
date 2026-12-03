@@ -593,7 +593,7 @@ class BackendTests(unittest.TestCase):
                 def score(self) -> Int32 =
                     match self with
                     | Color.Red -> 1
-                    | Color.Green -> 2 | 8
+                    | Color.Green -> (2 | 8)
                     | Color.Rgb(r, 0, b) -> r + b
                     | Color.Rgb(r, g, _) -> r * g
             struct Main =
