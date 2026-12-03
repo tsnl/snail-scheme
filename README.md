@@ -273,9 +273,9 @@ the library's source, and carries only the methods it reaches.
   decimal digits, and `Digits.float32` and `Digits.float64`, a float's: the
   fewest digits that read back as the same value at its own width, spelled as
   JavaScript spells a number. This is how numbers implement `Display`.
-- `common.shortest` finds those digits: `Shortest.of` is Ryu, for both widths.
-  `common.powers` holds the powers of five it multiplies by, as consts, which a
-  program carries only if it prints a float.
+- `common.shortest` finds those digits: `Shortest.of` is Schubfach, for both
+  widths. `common.powers` holds the powers of ten it multiplies by, as a const,
+  which a program carries only if it prints a float.
 
 ## Compiler passes
 

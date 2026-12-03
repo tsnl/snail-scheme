@@ -1,4 +1,5 @@
 import itertools
+import math
 import shutil
 import struct
 import subprocess
@@ -1442,41 +1443,31 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(spell_float(narrow(0.000244140625), 24), "0.00024414062")
         self.assertEqual(spell_float(1e21, 53), "1e+21")
         # No number's text comes from the host, and a program that prints no
-        # float does not carry the powers of five.
+        # float does not carry the powers of ten, of which `10^0` is `2^127`.
         wat = wasm.emit(compile_text(main_program(body)))
         self.assertNotIn("snail_runtime__format", wat)
-        self.assertIn(
-            "\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\00\\10", wat
-        )
+        self.assertIn("\\00" * 15 + "\\80", wat)
         without = wasm.emit(compile_text(main_program("show(1)")))
         self.assertLess(len(without), len(wat) // 4)
-        # The powers are what their module says they are.
+        # The powers are what their module says they are: each power of ten
+        # from `2^127` up to `2^128`, rounded up.
         powers = next(s for s in modules.library() if s.name == "common.powers")
-        tables = {c.name: c.value for c in powers.file.constants}
+        (table,) = (c.value for c in powers.file.constants)
+        assert isinstance(table, ast.ArrayExpr)
+        found: list[int] = []
+        for pair in table.elements:
+            assert isinstance(pair, ast.ArrayExpr)
+            low, high = pair.elements
+            assert isinstance(low, ast.IntExpr) and isinstance(high, ast.IntExpr)
+            found.append(low.value + (high.value << 64))
 
-        def entries(name: str) -> list[int]:
-            table = tables[name]
-            assert isinstance(table, ast.ArrayExpr)
-            found: list[int] = []
-            for pair in table.elements:
-                assert isinstance(pair, ast.ArrayExpr)
-                low, high = pair.elements
-                assert isinstance(low, ast.IntExpr) and isinstance(high, ast.IntExpr)
-                found.append(low.value + (high.value << 64))
-            return found
+        def ten(e: int) -> int:
+            exact = Fraction(10) ** e
+            log2 = exact.numerator.bit_length() - exact.denominator.bit_length()
+            log2 -= Fraction(2) ** log2 > exact
+            return math.ceil(exact * Fraction(2) ** (127 - log2))
 
-        def five(i: int) -> int:
-            return cast(int, 5**i)
-
-        def top(i: int) -> int:
-            shift = five(i).bit_length() - 125
-            return five(i) >> shift if shift >= 0 else five(i) << -shift
-
-        def inverse(i: int) -> int:
-            return (1 << (five(i).bit_length() + 124)) // five(i) + 1
-
-        self.assertEqual(entries("fives"), [top(i) for i in range(326)])
-        self.assertEqual(entries("inverse_fives"), [inverse(i) for i in range(342)])
+        self.assertEqual(found, [ten(e) for e in range(-292, 325)])
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_host_answers_text(self) -> None:
