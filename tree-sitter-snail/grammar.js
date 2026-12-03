@@ -87,9 +87,21 @@ export default grammar({
         // Definitions
         //
 
+        // `[derive(PartialEq, Eq)]` asks for the impls a trait can write
+        // itself, from the fields or cases.
+        attribute: $ => seq(
+            "[",
+            "derive",
+            "(",
+            comma(field("trait", $.tid)),
+            ")",
+            "]",
+        ),
+
         // A struct is its fields. Its methods are in impl blocks.
         struct: $ => seq(
             repeat(field("docs", $.definition_doc)),
+            repeat(field("attribute", $.attribute)),
             "struct",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),
@@ -101,6 +113,7 @@ export default grammar({
         // optional, so each case may start a line.
         enum: $ => seq(
             repeat(field("docs", $.definition_doc)),
+            repeat(field("attribute", $.attribute)),
             "enum",
             field("name", $.tid),
             optional(field("formals", $.formal_list)),

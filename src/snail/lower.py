@@ -36,6 +36,7 @@ __all__ = ["lower"]
 def lower(sources: tuple[modules.Source, ...], entry: str) -> lir.Module:
     """Lower everything reachable from `main` of the entry struct, in the first module."""
     program = Program(declare(sources))
+    program.check_supertraits()
     module = program.declarations.modules[sources[0].name]
     declaration = module.visible.get(entry)
     if (
@@ -133,7 +134,7 @@ def declare(sources: tuple[modules.Source, ...]) -> Declarations:
     impls = {
         s.name: tuple(
             declare_impl(n, declared[s.name])
-            for n in s.file.definitions
+            for n in (*s.file.definitions, *derived(s.file))
             if isinstance(n, ast.Impl)
         )
         for s in sources
@@ -216,6 +217,125 @@ def visible(
                 raise TypeCheckError(loc, "duplicate-name", f"{name} is already named")
             seen[name] = exported[module][name]
     return seen
+
+
+#
+# Derived impls
+#
+
+
+def derived(file: ast.File) -> tuple[ast.Impl, ...]:
+    """The impls `[derive(...)]` asks for, written out as source would write them."""
+    return tuple(
+        derive(node, trait)
+        for node in file.definitions
+        if isinstance(node, ast.Struct | ast.Enum)
+        for trait in node.derives
+    )
+
+
+def derive(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
+    """`impl T: Trait` for the type, each type parameter bounded by the trait too."""
+    loc = trait.loc
+    match trait.name:
+        case "PartialEq":
+            defs = (equality_method(node, loc),)
+        case "Eq":
+            defs = ()
+        case _:
+            raise TypeCheckError(
+                loc, "not-derivable", f"{trait.name} cannot be derived"
+            )
+    formals = tuple(replace(f, bounds=(*f.bounds, trait)) for f in node.formals)
+    arguments = tuple(ast.IdType(loc=loc, name=f.name) for f in node.formals)
+    head = ast.IdType(loc=loc, name=node.name, arguments=arguments)
+    return ast.Impl(loc=loc, formals=formals, trait=trait, type=head, def_list=defs)
+
+
+def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
+    """`eq` compares field by field, or case then payload."""
+    other = ast.Param(loc=loc, name="other", type=ast.IdType(loc=loc, name="Self"))
+    if isinstance(node, ast.Struct):
+        body = all_equal(
+            tuple(
+                (
+                    field_of("self", f.declaration.name, loc),
+                    field_of("other", f.declaration.name, loc),
+                )
+                for f in node.field_list
+            ),
+            loc,
+        )
+    else:
+        body = ast.MatchExpr(
+            loc=loc,
+            value=ast.LidExpr(loc=loc, name="self"),
+            arms=tuple(case_equality(node.name, c, loc) for c in node.cases),
+        )
+    return ast.Def(
+        loc=loc,
+        name="eq",
+        has_self=True,
+        params=(other,),
+        return_type=ast.PrimitiveType(loc=loc, name="Bool"),
+        body=body,
+    )
+
+
+def case_equality(enum: str, case: ast.EnumCase, loc: Loc) -> ast.MatchArm:
+    """`| E.C(l0, ..) -> match other with | E.C(r0, ..) -> l0 == r0 && .. | _ -> false`
+
+    Derived code all stands at the attribute, and a local is named where it is
+    bound, so each case's bindings carry the case's name to stay apart.
+    """
+
+    def pattern(prefix: str) -> ast.CasePattern:
+        names = tuple(
+            ast.BindPattern(loc=loc, name=f"{prefix}_{case.name}_{i}")
+            for i in range(len(case.payload))
+        )
+        return ast.CasePattern(loc=loc, type=enum, case=case.name, arguments=names)
+
+    pairs = tuple(
+        (
+            ast.LidExpr(loc=loc, name=f"left_{case.name}_{i}"),
+            ast.LidExpr(loc=loc, name=f"right_{case.name}_{i}"),
+        )
+        for i in range(len(case.payload))
+    )
+    inner = ast.MatchExpr(
+        loc=loc,
+        value=ast.LidExpr(loc=loc, name="other"),
+        arms=(
+            ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc)),
+            ast.MatchArm(
+                loc=loc,
+                pattern=ast.WildcardPattern(loc=loc),
+                body=ast.BoolExpr(loc=loc, value=False),
+            ),
+        ),
+    )
+    return ast.MatchArm(loc=loc, pattern=pattern("left"), body=inner)
+
+
+def field_of(name: str, field_name: str, loc: Loc) -> ast.Expr:
+    return ast.DotExpr(
+        loc=loc, receiver=ast.LidExpr(loc=loc, name=name), member=field_name
+    )
+
+
+def all_equal(pairs: tuple[tuple[ast.Expr, ast.Expr], ...], loc: Loc) -> ast.Expr:
+    """`a0 == b0 && a1 == b1 && ..`, or `true` when there is nothing to compare."""
+    tests = tuple(
+        ast.BinaryExpr(loc=loc, left=a, operator="==", right=b) for a, b in pairs
+    )
+    if not tests:
+        return ast.BoolExpr(loc=loc, value=True)
+    return reduce(
+        lambda acc, test: ast.BinaryExpr(loc=loc, left=acc, operator="&&", right=test),
+        tests[1:],
+        tests[0],
+    )
 
 
 def check_formals(file: ast.File, module: t.Module) -> None:
@@ -741,6 +861,17 @@ class Program:
                     f" but not {super_.name}, which it requires",
                 )
         return tuple((f.name, bound[f.name]) for f in formals)
+
+    def check_supertraits(self) -> None:
+        """A trait impl's type implements the trait's supertraits.
+
+        A generic impl is checked where it is matched; one for a single type
+        is checked here, whether or not anything uses it.
+        """
+        for impl in self.declarations.impls:
+            if impl.trait is not None and not impl.node.formals:
+                header = resolve(impl.node.type, Scope(impl.module.visible))
+                self.match(impl, header)
 
     def implements(self, type_: t.Type, trait: t.TraitDecl) -> bool:
         """Whether an impl applies; asking this again while asking it is an error."""
@@ -1273,22 +1404,13 @@ class Body:
             right = right_.ir
         else:
             left = self.lower(node.left)
+            if (
+                node.operator in ("==", "!=")
+                and instruction(node.operator, left.type) is None
+            ):
+                return self.equality(node, left)
             right = self.check(node.right, left.type)
-        found: tuple[str, vocab.PrimitiveType] | None
-        match left.type:
-            case t.PrimitiveType(name=name):
-                found = builtins.binary(node.operator, name)
-            case t.StructType() | t.RecordType() if not self.program.zero_size(
-                left.type
-            ):
-                equality = builtins.reference_equality(node.operator)
-                found = (equality, "Bool") if equality else None
-            case t.StructType() | t.RecordType():
-                found = None
-            case (
-                t.ParamType() | t.EnumType() | t.ArrayType() | t.SpanType() | t.FnType()
-            ):
-                found = None
+        found = instruction(node.operator, left.type)
         if found is None:
             raise undefined(node.operator, left.type, node.loc)
         template, result = found
@@ -1296,6 +1418,23 @@ class Body:
         return Typed(
             lir.Builtin(template, (left.ir, right), self.program.ir_type(type_)), type_
         )
+
+    def equality(self, node: ast.BinaryExpr, left: Typed) -> Typed:
+        """`a == b` is `a.eq(b)`, and `a != b` is `a.ne(b)`, from PartialEq.
+
+        An array compares as a span of itself.
+        """
+        receiver = left
+        if isinstance(left.type, t.ArrayType):
+            span = t.SpanType(left.type.element)
+            receiver = Typed(self.coerce(left, span, node.left.loc), span)
+        name = "eq" if node.operator == "==" else "ne"
+        if self.program.lookup(receiver.type, name, node.loc, self.module) is None:
+            raise undefined(node.operator, left.type, node.loc)
+        call = ast.MethodCallExpr(
+            loc=node.loc, receiver=node.left, method=name, arguments=(node.right,)
+        )
+        return self.call(receiver.type, receiver, call, BOOL)
 
     def conversion(self, node: ast.ConversionExpr) -> Typed:
         value = self.lower(node.value)
@@ -2018,6 +2157,15 @@ def conjunction(conditions: tuple[lir.Expr | None, ...]) -> lir.Expr | None:
 def run_then(effects: tuple[lir.Expr, ...], value: lir.Expr) -> lir.Expr:
     """Evaluate each expression for its effects, in order, then answer value."""
     return reduce(lambda acc, e: lir.Seq(e, acc), reversed(effects), value)
+
+
+def instruction(
+    operator: vocab.BinaryOperator, type_: t.Type
+) -> tuple[str, vocab.PrimitiveType] | None:
+    """The builtin instruction for an operator on two values of a type, if any."""
+    if isinstance(type_, t.PrimitiveType):
+        return builtins.binary(operator, type_.name)
+    return None
 
 
 def is_literal(node: ast.Expr) -> bool:

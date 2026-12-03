@@ -58,6 +58,7 @@ type DiagnosticId = Literal[
     "not-a-trait-method",
     "not-an-array",
     "not-an-enum",
+    "not-derivable",
     "orphan-impl",
     "override",
     "pattern-mismatch",

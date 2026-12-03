@@ -71,6 +71,14 @@ expressions and in `match` arms, which test literals, cases and struct fields an
 bind names. A match must cover every value. Bitwise `|` binds loosest of the
 binary operators, so an arm's body ends at the next bar; write `(x | y) == z`.
 
+`a == b` compares by value: it calls `a.eq(b)` from the prelude's `PartialEq`,
+and `!=` calls `ne`, unless a single instruction compares two primitives. `Eq`,
+whose supertrait is `PartialEq`, adds the promise that every value equals itself;
+floats are `PartialEq` only. `[derive(PartialEq, Eq)]` before a struct or enum
+writes these impls: field by field, or case then payload, with each type
+parameter bounded by the trait too. `Text`, spans and arrays compare their
+elements. Nothing compares by identity.
+
 Parameters and fields state their types. A `let` may leave its type to be
 inferred; a method that states no result returns `Unit`.
 

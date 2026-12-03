@@ -19,7 +19,6 @@ __all__ = [
     "binary",
     "conversion",
     "literal_fits",
-    "reference_equality",
     "unary",
     "views",
 ]
@@ -99,17 +98,6 @@ def binary(
     if operator in ("&", "|", "^", "<<") and name in INTEGERS:
         return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})"), name
     return None
-
-
-def reference_equality(operator: vocab.BinaryOperator) -> str | None:
-    """Identity comparison of two references of one type."""
-    match operator:
-        case "==":
-            return "(ref.eq {0} {1})"
-        case "!=":
-            return "(i32.eqz (ref.eq {0} {1}))"
-        case _:
-            return None
 
 
 def conversion(source: vocab.PrimitiveType, target: vocab.PrimitiveType) -> str | None:

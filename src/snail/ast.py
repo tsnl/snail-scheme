@@ -120,6 +120,7 @@ class Struct(BaseNode):
     formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
     docs: tuple[str, ...] = ()
+    derives: tuple[IdType, ...] = ()
     name: str
     field_list: tuple[Field, ...] = ()
 
@@ -131,6 +132,7 @@ class Enum(BaseNode):
     formals: tuple[Formal, ...] = ()
     formals_trailing_comma: bool = False
     docs: tuple[str, ...] = ()
+    derives: tuple[IdType, ...] = ()
     name: str
     cases: tuple[EnumCase, ...]
 

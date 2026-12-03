@@ -1,6 +1,96 @@
 #! What every module sees without importing it.
 
-export { Any }
+export { Any, PartialEq, Eq }
 
 ## Every type implements Any, so `T: Any` asks nothing of T.
 trait Any =
+
+## `==` and `!=`: `a == b` calls `a.eq(b)` unless the builtins compare a and b
+## with one instruction.
+trait PartialEq =
+    def eq(self, other: Self) -> Bool
+    def ne(self, other: Self) -> Bool = !self.eq(other)
+
+## An equality that is reflexive: every value equals itself. Floats are only
+## PartialEq, since NaN is not equal to NaN.
+trait Eq: PartialEq =
+
+impl Int8: PartialEq =
+    def eq(self, other: Int8) -> Bool = self == other
+
+impl Int16: PartialEq =
+    def eq(self, other: Int16) -> Bool = self == other
+
+impl Int32: PartialEq =
+    def eq(self, other: Int32) -> Bool = self == other
+
+impl Int64: PartialEq =
+    def eq(self, other: Int64) -> Bool = self == other
+
+impl UInt8: PartialEq =
+    def eq(self, other: UInt8) -> Bool = self == other
+
+impl UInt16: PartialEq =
+    def eq(self, other: UInt16) -> Bool = self == other
+
+impl UInt32: PartialEq =
+    def eq(self, other: UInt32) -> Bool = self == other
+
+impl UInt64: PartialEq =
+    def eq(self, other: UInt64) -> Bool = self == other
+
+impl USize: PartialEq =
+    def eq(self, other: USize) -> Bool = self == other
+
+impl Bool: PartialEq =
+    def eq(self, other: Bool) -> Bool = self == other
+
+impl Float32: PartialEq =
+    def eq(self, other: Float32) -> Bool = self == other
+
+impl Float64: PartialEq =
+    def eq(self, other: Float64) -> Bool = self == other
+
+impl Int8: Eq =
+
+impl Int16: Eq =
+
+impl Int32: Eq =
+
+impl Int64: Eq =
+
+impl UInt8: Eq =
+
+impl UInt16: Eq =
+
+impl UInt32: Eq =
+
+impl UInt64: Eq =
+
+impl USize: Eq =
+
+impl Bool: Eq =
+
+impl Unit: PartialEq =
+    def eq(self, other: Unit) -> Bool = true
+
+impl Unit: Eq =
+
+impl Text: PartialEq =
+    def eq(self, other: Text) -> Bool = self.utf8() == other.utf8()
+
+impl Text: Eq =
+
+## Spans are equal when their elements are, in order.
+for<T: PartialEq> impl []T: PartialEq =
+    def eq(self, other: []T) -> Bool =
+        self.len() == other.len() && Spans.equal_from(self, other, 0)
+
+for<T: Eq> impl []T: Eq =
+
+struct Spans =
+
+impl Spans =
+    def equal_from<T: PartialEq>(left: []T, right: []T, index: USize) -> Bool =
+        if index == left.len() then true
+        else left[index] == right[index] && Spans.equal_from(left, right, index + 1)

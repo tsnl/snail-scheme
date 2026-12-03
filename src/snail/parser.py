@@ -138,6 +138,11 @@ class Builder:
                     formals=formals(),
                     formals_trailing_comma=self.trailing(raw("formals")),
                     docs=self.docs(node),
+                    derives=tuple(
+                        self.build_as(t, ast.IdType)
+                        for a in node.children_by_field_name("attribute")
+                        for t in a.children_by_field_name("trait")
+                    ),
                     name=text("name"),
                     field_list=children("field_list", ast.Field),
                 )
@@ -147,6 +152,11 @@ class Builder:
                     formals=formals(),
                     formals_trailing_comma=self.trailing(raw("formals")),
                     docs=self.docs(node),
+                    derives=tuple(
+                        self.build_as(t, ast.IdType)
+                        for a in node.children_by_field_name("attribute")
+                        for t in a.children_by_field_name("trait")
+                    ),
                     name=text("name"),
                     cases=children("case", ast.EnumCase),
                 )

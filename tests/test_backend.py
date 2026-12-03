@@ -145,6 +145,24 @@ class BackendTests(unittest.TestCase):
             ),
             ("struct S = impl S: Int32 =", "not-a-trait"),
             ("struct Box<T> = value: T", "unbounded-type-parameter"),
+            ("[derive(Show)] struct S =", "not-derivable"),
+            (
+                "struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
+                "undefined-operator",
+            ),
+            (
+                "struct Main = impl Main = def main() = let r = {a = 1} == {a = 1} in ()",
+                "undefined-operator",
+            ),
+            (
+                "struct Main = impl Main = def same<T: Any>(a: T, b: T) -> Bool = a == b "
+                "def main() = let b = Main.same(1, 1) in ()",
+                "undefined-operator",
+            ),
+            (
+                "[derive(Eq)] struct S = struct Main = impl Main = def main() = let b = S {} == S {} in ()",
+                "unsatisfied-bound",
+            ),
             ("trait E: Missing =", "missing-symbol"),
             (
                 "trait P = def p(self) -> Int32 trait E: P = struct S = impl S: E = "
@@ -404,6 +422,52 @@ class BackendTests(unittest.TestCase):
                         + Main.twice(add, 1) + Point { x = 2, y = 1 }.scaler()(4) * 1000000
             """)
         self.assertEqual(execute(compile_text(program)), "10044007")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_equality_and_derive(self) -> None:
+        program = textwrap.dedent("""\
+            [derive(PartialEq, Eq)]
+            struct Point =
+                x: Int32
+                y: Int32
+
+            [derive(PartialEq)]
+            enum Shape =
+            | Circle(Point, Float64)
+            | Square(Point, Int32)
+            | Empty
+
+            [derive(PartialEq, Eq)]
+            enum List<T: Any> = Nil | Cons(T, List<T>)
+
+            [derive(PartialEq, Eq)]
+            struct Pair<A: Any, B: Any> =
+                left: A
+                right: B
+
+            struct Main =
+
+            impl Main =
+                def same<T: PartialEq>(a: T, b: T) -> Bool = a == b
+                def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
+                def main() -> Int32 =
+                    let p = Point { x = 1, y = 2 } in
+                    let l = List.Cons(1, List.Cons(2, List<Int32>.Nil)) in
+                    Main.bit(p == Point { y = 2, x = 1 }, 1)
+                        + Main.bit(p != Point { x = 1, y = 3 }, 2)
+                        + Main.bit(Shape.Circle(p, 1.5) == Shape.Circle(p, 1.5), 4)
+                        + Main.bit(Shape.Circle(p, 1.5) == Shape.Square(p, 1), 8)
+                        + Main.bit(l == List.Cons(1, List.Cons(2, List.Nil)), 16)
+                        + Main.bit(l == List.Cons(1, List.Nil), 32)
+                        + Main.bit("héllo" == "héllo", 64)
+                        + Main.bit("a" != "b", 128)
+                        + Main.bit([1, 2, 3] == [1, 2, 3], 256)
+                        + Main.bit(Main.same(Pair { left = p, right = "x" }, Pair { left = p, right = "x" }), 512)
+                        + Main.bit(() == (), 1024)
+                        + Main.bit(Shape.Empty == Shape.Empty, 2048)
+            """)
+        # Each comparison that holds sets its bit; the 8 and 32 ones must not.
+        self.assertEqual(execute(compile_text(program)), "4055")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_span_index_is_checked(self) -> None:
