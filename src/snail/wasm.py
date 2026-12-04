@@ -38,38 +38,71 @@ STACK_BYTES = 1 << 20
 
 
 def emit(module: lir.Module) -> str:
+    memory = Memory.of(module)
     functions = module.functions
-    p = module.pointer
-    word = 8 if p == "i64" else 4
-    lists = align(module.data_end, 16)
-    stack = lists + LISTS * word
-    heap = stack + STACK_BYTES
-    pages = heap // PAGE + 1
-    index = "i64 " if p == "i64" else ""
-    elements = (
-        (f"(elem (i32.const 0) func {' '.join(map(ident, module.table))})",)
-        if module.table
-        else ()
-    )
-    runtime = (
-        RUNTIME.replace("LISTS", str(lists))
-        .replace("WORD", str(word))
-        .replace("SHIFT", str(3 if p == "i64" else 2))
-        .replace("BITS", str(8 * word))
-        .replace("PTR", p)
-    )
     sections = (
         *(emit_import(f) for f in functions if f.link_name is not None),
-        f'(memory (export "memory") {index}{pages})',
-        f"(global {SP} (mut {p}) ({p}.const {stack}))",
-        f"(global {HEAP} (mut {p}) ({p}.const {heap}))",
-        f"(table {len(module.table)} funcref)",
-        *elements,
-        *(f"(data ({p}.const {d.address}) {quote(d.content)})" for d in module.data),
-        runtime,
-        *(emit_function(f, p, heap) for f in functions if f.link_name is None),
+        *memory.fields(),
+        *table_fields(module.table),
+        *data_fields(module),
+        memory.runtime(),
+        *(emit_function(f, memory) for f in functions if f.link_name is None),
     )
     return "(module\n" + "\n".join(s for s in sections if s) + ")\n"
+
+
+@dataclass(frozen=True)
+class Memory:
+    """Where memory keeps things, from address 0: the module's data, the
+    allocator's lists of free blocks, the stack, then the heap."""
+
+    pointer: lir.ValType
+    lists: int
+    stack: int
+    heap: int
+
+    @staticmethod
+    def of(module: lir.Module) -> Memory:
+        lists = align(module.data_end, 16)
+        stack = lists + LISTS * word_bytes(module.pointer)
+        return Memory(module.pointer, lists, stack, stack + STACK_BYTES)
+
+    def fields(self) -> tuple[str, ...]:
+        p = self.pointer
+        index = "i64 " if p == "i64" else ""
+        return (
+            f'(memory (export "memory") {index}{self.heap // PAGE + 1})',
+            f"(global {SP} (mut {p}) ({p}.const {self.stack}))",
+            f"(global {HEAP} (mut {p}) ({p}.const {self.heap}))",
+        )
+
+    def runtime(self) -> str:
+        word = word_bytes(self.pointer)
+        return (
+            RUNTIME.replace("LISTS", str(self.lists))
+            .replace("WORD", str(word))
+            .replace("SHIFT", str(3 if word == 8 else 2))
+            .replace("BITS", str(8 * word))
+            .replace("PTR", self.pointer)
+        )
+
+
+def word_bytes(pointer: lir.ValType) -> int:
+    return 8 if pointer == "i64" else 4
+
+
+def table_fields(table: tuple[str, ...]) -> tuple[str, ...]:
+    declared = f"(table {len(table)} funcref)"
+    if not table:
+        return (declared,)
+    return declared, f"(elem (i32.const 0) func {' '.join(map(ident, table))})"
+
+
+def data_fields(module: lir.Module) -> tuple[str, ...]:
+    p = module.pointer
+    return tuple(
+        f"(data ({p}.const {d.address}) {quote(d.content)})" for d in module.data
+    )
 
 
 #
@@ -221,30 +254,18 @@ class Context:
         return f"({p}.add (local.get {BASE}) ({p}.const {self.frame}))"
 
 
-def emit_function(function: lir.Function, pointer: lir.ValType, limit: int) -> str:
+def emit_function(function: lir.Function, memory: Memory) -> str:
     assert function.body is not None
-    context = Context(pointer, limit, function.frame)
-    scoped = scope_lets(function.body, function.parameters)
+    context = Context(memory.pointer, memory.heap, function.frame)
+    scoped = Renaming({p.name for p in function.parameters}).rename(function.body, {})
     body = sequence(scoped, True, context)
-    returns = not isinstance(function.result, lir.Empty)
-    locals_: dict[str, lir.Type] = {
-        n: t for n, t in lets(scoped) if not isinstance(t, lir.Empty)
-    }
-    locals_.update(context.temporaries)
     if function.frame:
-        locals_["@base"] = lir.Scalar(pointer)
-        enter = (
-            f"(local.set {BASE} (global.get {SP}))",
-            f"(global.set {SP} ({pointer}.add (local.get {BASE})"
-            f" ({pointer}.const {function.frame})))",
-            f"(if ({pointer}.gt_u (global.get {SP}) ({pointer}.const {limit}))"
-            " (then (unreachable)))",
-        )
-        leave = (f"(global.set {SP} (local.get {BASE}))",)
-        if returns:
-            locals_["@result"] = function.result
-            leave = ('(local.set $"@result")', *leave, '(local.get $"@result")')
-        body = (*enter, *body, *leave)
+        body = (*enter_frame(context), *body, *leave_frame(function.result))
+    locals_ = {
+        **{n: t for n, t in lets(scoped) if not isinstance(t, lir.Empty)},
+        **dict(context.temporaries),
+        **frame_locals(function, memory.pointer),
+    }
     spelled = "".join(
         f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
     )
@@ -255,35 +276,63 @@ def emit_function(function: lir.Function, pointer: lir.ValType, limit: int) -> s
     )
 
 
-def scope_lets(body: lir.Expr, parameters: tuple[lir.Local, ...]) -> lir.Expr:
+def enter_frame(context: Context) -> tuple[str, ...]:
+    """Take a frame from the stack; a call that would pass its end traps."""
+    p = context.pointer
+    return (
+        f"(local.set {BASE} (global.get {SP}))",
+        f"(global.set {SP} ({p}.add (local.get {BASE}) ({p}.const {context.frame})))",
+        f"(if ({p}.gt_u (global.get {SP}) ({p}.const {context.limit}))"
+        " (then (unreachable)))",
+    )
+
+
+def leave_frame(result: lir.Type) -> tuple[str, ...]:
+    """Give the frame back, keeping the result that is on Wasm's stack."""
+    leave = f"(global.set {SP} (local.get {BASE}))"
+    if isinstance(result, lir.Empty):
+        return (leave,)
+    return '(local.set $"@result")', leave, '(local.get $"@result")'
+
+
+def frame_locals(function: lir.Function, pointer: lir.ValType) -> dict[str, lir.Type]:
+    if not function.frame:
+        return {}
+    if isinstance(function.result, lir.Empty):
+        return {"@base": lir.Scalar(pointer)}
+    return {"@base": lir.Scalar(pointer), "@result": function.result}
+
+
+@dataclass
+class Renaming:
     """Name each `let` apart from every other binding in its function.
 
     A `let` binds its name in its body alone, so one function may bind a name
     twice, even at two types: `f(1)(2)` binds `closure@1:1` for each call. The
     first binding of a name keeps it; a later one is numbered.
     """
-    taken = {p.name for p in parameters}
 
-    def fresh(name: str) -> str:
+    taken: set[str]
+
+    def fresh(self, name: str) -> str:
         count, candidate = 1, name
-        while candidate in taken:
+        while candidate in self.taken:
             count += 1
             candidate = f"{name}#{count}"
-        taken.add(candidate)
+        self.taken.add(candidate)
         return candidate
 
-    def rename(expr: lir.Expr, names: Mapping[str, str]) -> lir.Expr:
+    def rename(self, expr: lir.Expr, names: Mapping[str, str]) -> lir.Expr:
         match expr:
             case lir.Local(name=name):
                 return replace(expr, name=names.get(name, name))
             case lir.Let(name=name, value=value, body=inner):
-                value = rename(value, names)
-                bound = fresh(name)
-                return lir.Let(bound, value, rename(inner, {**names, name: bound}))
+                value = self.rename(value, names)
+                bound = self.fresh(name)
+                inside = self.rename(inner, {**names, name: bound})
+                return lir.Let(bound, value, inside)
             case _:
-                return lir.map_children(expr, lambda e: rename(e, names))
-
-    return rename(body, {})
+                return lir.map_children(expr, lambda e: self.rename(e, names))
 
 
 def signature(function: lir.Function) -> str:
@@ -336,14 +385,28 @@ def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str,
     Arguments are computed first, while the frame they may read is whole. A
     memory argument is the address of a value that may be in this frame, so
     each is copied past the frame, and from there down into the room the
-    callee's frame keeps for it, whose address is passed instead. Copying out
-    first means none is overwritten before it is read. An argument that is
-    this function's own parameter for the same room stays where it is.
+    callee's frame keeps for it, whose address is passed instead. An argument
+    that is this function's own parameter for the same room stays where it is.
     """
-    p = context.pointer
-    held: list[lir.Expr] = []
-    before: list[str] = []
+    before, held = held_operands(expr, context)
+    passed = held[:-1] if isinstance(expr, lir.CallIndirect) else held
+    moves, spelled = moved_to_homes(expr, passed, context)
+    leave = (f"(global.set {SP} (local.get {BASE}))",) if context.frame else ()
+    if isinstance(expr, lir.CallIndirect):
+        expr = replace(expr, index=held[-1])
+    made = call(expr, "return_call", passed, context, spelled)
+    return (*before, *moves, *leave, made)
+
+
+def held_operands(
+    expr: lir.Call | lir.CallIndirect, context: Context
+) -> tuple[tuple[str, ...], tuple[lir.Expr, ...]]:
+    """A call's arguments, and the index of one through the table, each
+    computed into a local unless nothing could change it: what computes them,
+    and what then reads them. One of size zero is only computed."""
     index = (expr.index,) if isinstance(expr, lir.CallIndirect) else ()
+    before: list[str] = []
+    held: list[lir.Expr] = []
     for argument in (*expr.arguments, *index):
         if isinstance(argument.type, lir.Empty):
             before.extend(discard(argument, context))
@@ -353,27 +416,35 @@ def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str,
             name = context.temporary(argument.type)
             before.append(f"(local.set {ident(name)} {operand(argument, context)})")
             held.append(lir.Local(name, argument.type))
-    passed = held[:-1] if isinstance(expr, lir.CallIndirect) else held
-    spelled = [operand(a, context) for a in passed if not isinstance(a.type, lir.Empty)]
-    places = [
-        i for i, a in enumerate(expr.arguments) if not isinstance(a.type, lir.Empty)
-    ]
-    moving = tuple(
-        (places.index(home.argument), home) for home in expr.homes if not home.kept
+    return tuple(before), tuple(held)
+
+
+def moved_to_homes(
+    expr: lir.Call | lir.CallIndirect, passed: tuple[lir.Expr, ...], context: Context
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Move each memory argument to its home in the callee's frame: the
+    copies, and the arguments as they are then passed. Every one is copied
+    out past the frame before any is copied down, so none is overwritten
+    before it is read."""
+    p = context.pointer
+    spelled = tuple(operand(a, context) for a in passed)
+    stored = [i for i, a in enumerate(expr.arguments) if not is_empty(a)]
+    moving = tuple((stored.index(h.argument), h) for h in expr.homes if not h.kept)
+    aside = {at: plus(context.top(), home.offset, p) for at, home in moving}
+    rooms = {at: plus(context.base(), home.offset, p) for at, home in moving}
+    out = tuple(
+        f"(memory.copy {aside[at]} {spelled[at]} ({p}.const {home.size}))"
+        for at, home in moving
     )
-    for at, home in moving:
-        aside = plus(context.top(), home.offset, p)
-        before.append(f"(memory.copy {aside} {spelled[at]} ({p}.const {home.size}))")
-    for at, home in moving:
-        aside = plus(context.top(), home.offset, p)
-        room = plus(context.base(), home.offset, p)
-        before.append(f"(memory.copy {room} {aside} ({p}.const {home.size}))")
-        spelled[at] = room
-    if context.frame:
-        before.append(f"(global.set {SP} (local.get {BASE}))")
-    if isinstance(expr, lir.CallIndirect):
-        expr = replace(expr, index=held[-1])
-    return (*before, call(expr, "return_call", tuple(passed), context, tuple(spelled)))
+    down = tuple(
+        f"(memory.copy {rooms[at]} {aside[at]} ({p}.const {home.size}))"
+        for at, home in moving
+    )
+    return (*out, *down), tuple(rooms.get(i, s) for i, s in enumerate(spelled))
+
+
+def is_empty(expr: lir.Expr) -> bool:
+    return isinstance(expr.type, lir.Empty)
 
 
 def call(
@@ -426,12 +497,8 @@ def instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
             return "(nop)"
         case lir.Local(name=name):
             return f"(local.get {ident(name)})"
-        case lir.If(condition=condition, then=then, otherwise=otherwise):
-            return (
-                f"(if{result(expr.type)} {operand(condition, context)}\n"
-                f"  (then\n{indent(sequence(then, tail, context), 2)})\n"
-                f"  (else\n{indent(sequence(otherwise, tail, context), 2)}))"
-            )
+        case lir.If():
+            return conditional(expr, tail, context)
         case lir.Builtin(template=template, operands=values):
             return template.format(*(operand(v, context) for v in values))
         case lir.Call() | lir.CallIndirect():
@@ -441,25 +508,35 @@ def instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
             return f"(i32.const {index})"
         case lir.Load(address=address, offset=offset):
             return f"({load(expr)}{at(offset)} {operand(address, context)})"
-        case lir.Store(address=address, offset=offset, value=value, width=width):
-            assert isinstance(value.type, lir.Scalar)
-            valtype = value.type.valtype
-            narrow = str(width) if valtype == "i32" and width < 32 else ""
-            return (
-                f"({valtype}.store{narrow}{at(offset)}"
-                f" {operand(address, context)} {operand(value, context)})"
-            )
+        case lir.Store():
+            return store(expr, context)
         case lir.Copy(target=target, source=source, size=size):
-            return (
-                f"(memory.copy {operand(target, context)} {operand(source, context)}"
-                f" ({p}.const {size}))"
-            )
+            to, from_ = operand(target, context), operand(source, context)
+            return f"(memory.copy {to} {from_} ({p}.const {size}))"
         case lir.Frame(offset=offset):
             return plus(f"(local.get {BASE})", offset, p)
         case lir.Unreachable():
             return "(unreachable)"
         case lir.Let() | lir.Seq():
             return operand(expr, context)
+
+
+def conditional(expr: lir.If, tail: bool, context: Context) -> str:
+    then = indent(sequence(expr.then, tail, context), 2)
+    otherwise = indent(sequence(expr.otherwise, tail, context), 2)
+    return (
+        f"(if{result(expr.type)} {operand(expr.condition, context)}\n"
+        f"  (then\n{then})\n"
+        f"  (else\n{otherwise}))"
+    )
+
+
+def store(expr: lir.Store, context: Context) -> str:
+    assert isinstance(expr.value.type, lir.Scalar)
+    valtype = expr.value.type.valtype
+    narrow = str(expr.width) if valtype == "i32" and expr.width < 32 else ""
+    address, value = operand(expr.address, context), operand(expr.value, context)
+    return f"({valtype}.store{narrow}{at(expr.offset)} {address} {value})"
 
 
 def load(expr: lir.Load) -> str:
