@@ -1,0 +1,22 @@
+#! The list benchmark with an owned Vec, written with `set` rather than `map`:
+#! built and mapped twice in place, and summed through `&`.
+
+struct Main
+
+impl Main =
+    def build(v: Vec<Int32>, i: USize) -> Vec<Int32> =
+        if i == v.len() then v else become Main.build(v.set(i, Int32(i) + 1), i + 1)
+
+    def map(v: Vec<Int32>, i: USize) -> Vec<Int32> =
+        if i == v.len() then v else become Main.map(v.set(i, v[i] + 1), i + 1)
+
+    def sum(v: &Vec<Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == v.len() then acc else become Main.sum(v, i + 1, acc + v[i])
+
+    def total(v: Vec<Int32>) -> Int32 = Main.sum(&v, 0, 0)
+
+    def repeat(n: Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc
+        else become Main.repeat(n - 1, acc + Main.total(Main.map(Main.map(Main.build(Vec.filled(1000, 0), 0), 0), 0)))
+
+    def main() -> Int32 = Main.repeat(10000, 0)
