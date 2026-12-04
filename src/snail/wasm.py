@@ -238,6 +238,11 @@ class Context:
     temporaries: list[tuple[str, lir.Type]] = field(
         default_factory=lambda: list[tuple[str, lir.Type]]()
     )
+    # The function being printed and its parameters: a call to it in tail
+    # position, with no frame to give up, goes round a loop instead.
+    own: str = ""
+    parameters: tuple[str, ...] = ()
+    looped: bool = False
 
     def temporary(self, type_: lir.Type) -> str:
         name = f"@tail.{len(self.temporaries)}"
@@ -256,9 +261,23 @@ class Context:
 
 def emit_function(function: lir.Function, memory: Memory) -> str:
     assert function.body is not None
-    context = Context(memory.pointer, memory.heap, function.frame)
-    scoped = Renaming({p.name for p in function.parameters}).rename(function.body, {})
+    parameters = tuple(p.name for p in function.parameters)
+    context = Context(
+        memory.pointer,
+        memory.heap,
+        function.frame,
+        own=function.name,
+        parameters=parameters,
+    )
+    scoped = Renaming(set(parameters)).rename(function.body, {})
     body = instructions_for(scoped, True, context)
+    if context.looped:
+        result = (
+            ""
+            if isinstance(function.result, lir.Empty)
+            else f" (result {value_type(function.result)})"
+        )
+        body = (f"(loop {AGAIN}{result}", *(f"  {line}" for line in body), ")")
     if function.frame:
         body = (*enter_frame(context), *body, *leave_frame(function.result))
     locals_ = {
@@ -379,10 +398,38 @@ def instructions_for(expr: lir.Expr, tail: bool, context: Context) -> tuple[str,
             # The callee writes its result at `into`, which is the call's value.
             made = call_instruction(expr, "call", (*expr.arguments, into), context)
             return (made, *instructions_for(into, False, context))
+        case lir.Call() if tail and is_self_loop(expr, context):
+            return loop_again(expr, context)
         case lir.Call() | lir.CallIndirect() if tail and (context.frame or expr.homes):
             return tail_call(expr, context)
         case _:
             return (one_instruction(expr, tail, context),)
+
+
+def is_self_loop(expr: lir.Call, context: Context) -> bool:
+    """Whether a call in tail position is to its own function, which keeps no
+    frame, with every argument a parameter's: it is the next turn of a loop."""
+    if expr.function != context.own or context.frame or expr.homes:
+        return False
+    return len(expr.arguments) == len(context.parameters)
+
+
+def loop_again(expr: lir.Call, context: Context) -> tuple[str, ...]:
+    """The next turn of a loop: every argument is computed first, since each
+    may read a parameter, then each parameter is set, and the loop begins
+    again."""
+    context.looped = True
+    computed: list[str] = []
+    names: list[str] = []
+    for argument in expr.arguments:
+        name = context.temporary(argument.type)
+        computed.append(f"(local.set {identifier(name)} {operand(argument, context)})")
+        names.append(name)
+    assigned = tuple(
+        f"(local.set {identifier(parameter)} (local.get {identifier(name)}))"
+        for parameter, name in zip(context.parameters, names, strict=True)
+    )
+    return (*computed, *assigned, f"(br {AGAIN})")
 
 
 def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str, ...]:
@@ -627,3 +674,7 @@ def indented(lines: tuple[str, ...], depth: int = 1) -> str:
 
 def round_up(value: int, to: int) -> int:
     return (value + to - 1) // to * to
+
+
+# The label of the loop a function that calls itself last goes round.
+AGAIN = "$again"

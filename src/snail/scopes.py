@@ -358,6 +358,7 @@ class Context:
                 | t.SpanType(element=element)
                 | t.BoxType(element=element)
                 | t.HoleType(element=element)
+                | t.VecType(element=element)
             ):
                 self.require_type_bounds(element, loc)
             case t.RecordType(fields=fields):
@@ -486,7 +487,9 @@ class Context:
             case t.PrimitiveType(name="Text") | t.SpanType():
                 # The boxed array, an offset into it, and a count.
                 return Layout(3 * word, word)
-            case t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType():
+            case (
+                t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType() | t.VecType()
+            ):
                 return Layout(word, word)
 
             case t.PrimitiveType(name=primitive):
@@ -531,7 +534,7 @@ class Context:
         `Hole`, itself or in a part. Such a value is used exactly once: handed
         over, taken apart, dropped, or cloned in writing."""
         match t.erase(type_):
-            case t.BoxType() | t.HoleType():
+            case t.BoxType() | t.HoleType() | t.VecType():
                 return True
             case t.ArrayType(element=element):
                 return self.is_linear(element)
@@ -702,6 +705,12 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
             )
         case t.BoxType(element=t.ArrayType(element=element)):
             return (Builtin("span", receiver, t.SpanType(element)),)
+        case t.VecType(element=element):
+            return (
+                Builtin("filled", receiver, receiver, (t.USIZE, element), static=True),
+                Builtin("len", receiver, t.USIZE),
+                Builtin("set", receiver, receiver, (t.USIZE, element)),
+            )
         case t.SpanType(element=element):
             each = t.FnType((t.USIZE,), element)
             return (
@@ -1201,6 +1210,8 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
 
         case ast.BoxType(element=element, kind="hole"):
             return t.HoleType(resolve_type(element, scope))
+        case ast.BoxType(element=element, kind="vec"):
+            return t.VecType(resolve_type(element, scope))
         case ast.BoxType(element=element):
             return t.BoxType(resolve_type(element, scope), node.kind == "unique")
         case ast.ArrayType(element=element, length=None):
@@ -1378,6 +1389,6 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 BUILTIN_TYPE_NAMES = frozenset(
     (
         *builtins.VALTYPES,
-        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Hole"),
+        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Hole", "Vec"),
     )
 )

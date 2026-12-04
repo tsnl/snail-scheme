@@ -1,0 +1,17 @@
+#! Counting into an owned Vec: each count is written where it is.
+
+struct Main
+
+impl Main =
+    def fill(n: Int32, seed: UInt32, counts: Vec<Int32>) -> Vec<Int32> =
+        if n == 0 then counts
+        else
+            let next = seed * 1664525 + 1013904223 in
+            let at = USize((next >> 8) % 256) in
+            Main.fill(n - 1, next, counts.set(at, counts[at] + 1))
+
+    def checksum(counts: Vec<Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == counts.len() then (drop(counts); acc)
+        else Main.checksum(counts, i + 1, acc * 31 + counts[i])
+
+    def main() -> Int32 = Main.checksum(Main.fill(200000, 1, Vec<Int32>.filled(256, 0)), 0, 0)

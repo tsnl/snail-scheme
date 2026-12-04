@@ -393,7 +393,7 @@ class StaticMethodCallExpr(Expr):
     type_arguments: tuple[Type, ...] = ()
     type_arguments_trailing_comma: bool = False
     arguments_trailing_comma: bool = False
-    receiver: IdType | PrimitiveType | ArrayType
+    receiver: IdType | PrimitiveType | ArrayType | BoxType
     method: str
     arguments: tuple[Expr, ...] = ()
 
@@ -475,7 +475,7 @@ class BoxType(Type):
     once its value is taken out."""
 
     element: Type
-    kind: Literal["counted", "unique", "hole"] = "counted"
+    kind: Literal["counted", "unique", "hole", "vec"] = "counted"
 
 
 @dataclass(frozen=True, kw_only=True)

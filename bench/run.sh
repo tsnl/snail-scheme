@@ -23,17 +23,19 @@ cat > "$cases" <<JSON
   {"name": "particle     rust", "wasm": "$rust", "call": "particle", "args": [20000000]},
   {"name": "particle     snail scalars", "wasm": "$(snail particle_scalars)", "call": "main", "args": []},
   {"name": "spans        snail", "wasm": "$(snail spans)", "call": "main", "args": []},
-  {"name": "list         snail box/ref", "wasm": "$(snail list_box)", "call": "main", "args": []},
+  {"name": "list         snail Box, by value", "wasm": "$(snail list_box)", "call": "main", "args": []},
   {"name": "list         snail Box<List>", "wasm": "$(snail list_boxed)", "call": "main", "args": []},
   {"name": "list         snail fill, eat", "wasm": "$(snail list_fill_eat)", "call": "main", "args": []},
+  {"name": "list         snail Vec", "wasm": "$(snail list_vec)", "call": "main", "args": []},
   {"name": "list         rust box", "wasm": "$rust", "call": "list_box", "args": [10000, 1000]},
   {"name": "list         rust vec", "wasm": "$rust", "call": "list_vec", "args": [10000, 1000]},
-  {"name": "tree         snail box/ref", "wasm": "$(snail tree_box)", "call": "main", "args": []},
+  {"name": "tree         snail Box", "wasm": "$(snail tree_box)", "call": "main", "args": []},
   {"name": "tree         rust rebuilt", "wasm": "$rust", "call": "tree_rebuilt", "args": [200000]},
   {"name": "tree         rust &mut", "wasm": "$rust", "call": "tree_mut", "args": [200000]},
   {"name": "walk         snail box, handed back", "wasm": "$(snail walk_handed)", "call": "main", "args": []},
   {"name": "walk         rust &", "wasm": "$rust", "call": "tree_walk", "args": [200000, 20]},
   {"name": "histogram    snail", "wasm": "$(snail histogram)", "call": "main", "args": []},
+  {"name": "histogram    snail Vec", "wasm": "$(snail histogram_vec)", "call": "main", "args": []},
   {"name": "histogram    rust", "wasm": "$rust", "call": "histogram", "args": [200000]}
 ]
 JSON

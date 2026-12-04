@@ -348,11 +348,112 @@ class Program:
                 return self.release_unique_box_function(element)
             case t.HoleType(element=element):
                 return self.free_hole_function(element)
+            case t.VecType(element=element):
+                return self.release_vec_function(element)
             case _:
                 nullable = self.context.nullable_box(erased)
                 if nullable is None:
                     return None
                 return self.release_unique_box_function(nullable[0].element)
+
+    def vec_header(self, element: t.Type) -> int:
+        """A Vec's block starts with its length, then its values."""
+        align = (
+            1
+            if self.context.is_zero_size(element)
+            else self.context.layout(element).align
+        )
+        return round_up(self.word, align)
+
+    def vec_bytes(self, element: t.Type, length: lir.Expr) -> lir.Expr:
+        values = self.arithmetic("mul", length, self.context.stride(element))
+        return self.arithmetic("add", values, self.vec_header(element))
+
+    def release_vec_function(self, element: t.Type) -> str:
+        """The function that drops a Vec: what it holds, then its block."""
+        erased = t.erase(element)
+        vec = lir.Local("vec", self.pointer)
+
+        def body() -> lir.Expr:
+            length = self.read_word(vec, 0)
+            freed = lir.Call(
+                "@free", (vec, self.vec_bytes(erased, length)), lir.Empty()
+            )
+            if not self.holds_counted_block(erased):
+                return freed
+            each = self.retain_or_release_each_function("drop", erased)
+            values = self.offset_address(vec, self.vec_header(erased))
+            return lir.Seq(lir.Call(each, (values, length), lir.Empty()), freed)
+
+        return self.define_once(
+            f"@release Vec<{t.describe(erased, qualified=True)}>", (vec,), body
+        )
+
+    def clone_vec_function(self, element: t.Type) -> str:
+        """The function that copies a Vec, as deep as its values own."""
+        erased = t.erase(element)
+        vec, fresh = lir.Local("vec", self.pointer), lir.Local("fresh", self.pointer)
+
+        def body() -> lir.Expr:
+            length = self.read_word(vec, 0)
+            size = self.vec_bytes(erased, length)
+            made = lir.Call("@alloc", (size,), self.pointer)
+            whole = lir.Builtin(
+                "(memory.copy {0} {1} {2})", (fresh, vec, size), lir.Empty()
+            )
+            copied: list[lir.Expr] = [whole]
+            if self.holds_counted_block(erased):
+                each = self.retain_or_release_each_function("clone", erased)
+                values = self.offset_address(fresh, self.vec_header(erased))
+                copied.append(lir.Call(each, (values, length), lir.Empty()))
+            return lir.Let(fresh.name, made, effects_then_value(tuple(copied), fresh))
+
+        name = f"@clone Vec<{t.describe(erased, qualified=True)}>"
+        return self.define_once(name, (vec,), body, self.pointer)
+
+    def filled_vec(
+        self,
+        slots: Slots,
+        element: t.Type,
+        length: lir.Expr,
+        value: lir.Expr,
+        site: str,
+    ) -> lir.Expr:
+        """`Vec<T>.filled(n, x)`: a new Vec of `n` copies of `x`, which holds
+        no block, so copying it counts nothing."""
+        vec = lir.Local(site + ".vec", self.pointer)
+        count = lir.Local(site + ".length", self.pointer)
+        made = lir.Call("@alloc", (self.vec_bytes(element, count),), self.pointer)
+        values = self.offset_address(vec, self.vec_header(element))
+        fill = lir.Call(
+            self.fill_function(element), (values, count, value), lir.Empty()
+        )
+        owned = self.own_place(slots, t.VecType(element), vec)
+        assert owned is not None
+        filled = effects_then_value((self.write_word(vec, 0, count), fill), vec)
+        return lir.Let(count.name, length, lir.Let(vec.name, made, filled))
+
+    def fill_function(self, element: t.Type) -> str:
+        """The function that writes one value at `count` places in a row: a
+        loop, written as a tail call."""
+        erased = t.erase(element)
+        name = f"@fill {t.describe(erased, qualified=True)}"
+        at, count = lir.Local("at", self.pointer), lir.Local("count", self.pointer)
+        value = lir.Local("value", self.ir_type(erased))
+
+        def body() -> lir.Expr:
+            stride = self.context.stride(erased)
+            rest = (
+                self.arithmetic("add", at, stride),
+                self.arithmetic("sub", count, 1),
+                value,
+            )
+            again = lir.Call(name, rest, lir.Empty())
+            stored = self.store_value(erased, at, 0, value)
+            done = self.compare("eq", count, 0)
+            return lir.If(done, lir.Nothing(), lir.Seq(stored, again))
+
+        return self.define_once(name, (at, count, value), body)
 
     def free_hole_function(self, element: t.Type) -> str:
         """The function that frees a Box's block that holds nothing."""
@@ -373,6 +474,10 @@ class Program:
         box = self.unique_box_of(erased)
         if box is not None:
             return lir.Call(self.clone_box_function(box.element), (held,), self.pointer)
+        if isinstance(erased, t.VecType):
+            return lir.Call(
+                self.clone_vec_function(erased.element), (held,), self.pointer
+            )
         if isinstance(erased, t.StructType | t.RecordType) and self.packed_type(erased):
             return self.packed_clone(erased, held)
         return lir.Seq(self.retain_value(type_, held), held)
@@ -407,6 +512,12 @@ class Program:
                 self.clone_box_function(self.unique_box_of(erased).element),  # type: ignore[union-attr]
                 (held,),
                 self.pointer,
+            )
+            return lir.Store(address, 0, cloned, self.memory_width(type_)[0])
+        if isinstance(erased, t.VecType):
+            held = self.load_value(type_, address)
+            cloned = lir.Call(
+                self.clone_vec_function(erased.element), (held,), self.pointer
             )
             return lir.Store(address, 0, cloned, self.memory_width(type_)[0])
         if self.sole_block(type_, address) is not None:
@@ -456,7 +567,7 @@ class Program:
 
     def type_holds_block(self, type_: t.Type) -> bool:
         match type_:
-            case t.BoxType() | t.HoleType() | t.SpanType() | t.FnType():
+            case t.BoxType() | t.HoleType() | t.VecType() | t.SpanType() | t.FnType():
                 return True
             case t.PrimitiveType(name=name):
                 return name == "Text"
@@ -734,6 +845,10 @@ class Program:
                 return self.concat(slots, receiver, arguments[0], site)
             case "len", t.ArrayType() as array:
                 return lir.Seq(receiver, lir.Const(self.pointer, array.count))
+            case "len", t.VecType():
+                return self.read_word(receiver, 0)
+            case "filled", t.VecType(element=element):
+                return self.filled_vec(slots, element, arguments[0], arguments[1], site)
             case "len", _:
                 return self.read_word(receiver, 2)
             case "span", t.ArrayType() as array:
@@ -911,7 +1026,9 @@ class Program:
         match t.erase(type_):
             case t.PrimitiveType(name="Text" | "Unit"):
                 return None
-            case t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType():
+            case (
+                t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType() | t.VecType()
+            ):
                 return self.pointer
 
             case t.PrimitiveType(name=name):
@@ -1063,7 +1180,8 @@ class Program:
         if isinstance(erased, t.StructType | t.RecordType):
             size = self.context.layout(erased).size
             return cast(lir.Width, size * 8), False
-        pointer = isinstance(erased, t.BoxType | t.HoleType) or erased == t.USIZE
+        pointer = isinstance(erased, t.BoxType | t.HoleType | t.VecType)
+        pointer = pointer or erased == t.USIZE
         if pointer or self.context.nullable_box(erased) is not None:
             return (64 if self.word == 8 else 32), False
         assert isinstance(erased, t.PrimitiveType)
@@ -2936,8 +3054,12 @@ class Lowerer:
         self, type_: t.Type, held: lir.Local, at: lir.Local
     ) -> tuple[lir.Expr, lir.Expr]:
         program = self.program
-        assert isinstance(type_, t.ArrayType | t.SpanType)
+        assert isinstance(type_, t.ArrayType | t.SpanType | t.VecType)
         stride = self.context.stride(type_.element)
+        if isinstance(type_, t.VecType):
+            first = program.offset_address(held, program.vec_header(type_.element))
+            past = program.arithmetic("mul", at, stride)
+            return program.read_word(held, 0), program.arithmetic("add", first, past)
         if isinstance(type_, t.ArrayType):
             past = program.arithmetic("mul", at, stride)
             count = lir.Const(program.pointer, type_.count)
@@ -3124,6 +3246,9 @@ class Lowerer:
         arguments: tuple[Typed, ...],
     ) -> Typed:
         site = binding_site(node.method, node.loc)
+        if method.name == "set" and isinstance(method.receiver, t.VecType):
+            assert receiver is not None
+            return self.set_in_vec(node, receiver, arguments[0], arguments[1])
         mark = self.pending_mark()
         on = receiver.ir if receiver is not None else lir.Nothing()
         given = tuple(a.ir for a in arguments)
@@ -3131,6 +3256,37 @@ class Lowerer:
         # What the method made, if anything, is this call's to own.
         new = self.slots.pending[mark:]
         return Typed(made, method.result, new[-1] if new else None)
+
+    def set_in_vec(
+        self,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        vec: Typed,
+        index: Typed,
+        value: Typed,
+    ) -> Typed:
+        """`v.set(i, x)`: the Vec with `x` written at `i`, where it is. The
+        Vec is taken, so nothing else sees the write."""
+        program, context = self.program, self.context
+        assert isinstance(vec.type, t.VecType)
+        element = vec.type.element
+        if not self.claim_pending(vec):
+            raise TypeCheckError(
+                node.loc, "not-owned", "`set` takes its Vec, and this one is used again"
+            )
+        if context.is_linear(element):
+            raise TypeCheckError(
+                node.loc, "spike-limit", "`set` replaces a value with no owner to drop"
+            )
+        held = self.slots.local(program.pointer)
+        at = lir.Local(binding_site("set", node.loc) + ".index", program.pointer)
+        count, where = self.count_and_element_address(vec.type, held, at)
+        old = program.release_at(element, where)
+        stored = program.store_value(element, where, 0, self.owned_value(value))
+        trap = lir.Unreachable(lir.Empty())
+        written = lir.If(program.compare("ge_u", at, count), trap, lir.Seq(old, stored))
+        made = lir.Let(at.name, index.ir, effects_then_value((written,), held))
+        owned = program.own_place(self.slots, vec.type, held)
+        return Typed(lir.Let(held.name, vec.ir, made), vec.type, owned)
 
     def visit_method_call(
         self,

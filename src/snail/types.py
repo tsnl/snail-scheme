@@ -42,6 +42,7 @@ __all__ = [
     "StructType",
     "TraitDecl",
     "Type",
+    "VecType",
     "describe",
     "erase",
     "is_rigid",
@@ -72,6 +73,8 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"Arc<{describe(element, qualified)}>"
         case HoleType(element=element):
             return f"Hole<{describe(element, qualified)}>"
+        case VecType(element=element):
+            return f"Vec<{describe(element, qualified)}>"
 
         case RecordType(fields=fields):
             return (
@@ -102,7 +105,11 @@ def is_rigid(type_: Type) -> bool:
             return is_rigid(element) or is_rigid(length)
         case SpanType(element=element):
             return is_rigid(element)
-        case BoxType(element=element) | HoleType(element=element):
+        case (
+            BoxType(element=element)
+            | HoleType(element=element)
+            | VecType(element=element)
+        ):
             return is_rigid(element)
         case RecordType(fields=fields):
             return any(is_rigid(f.type) for f in fields)
@@ -142,6 +149,8 @@ def erase(type_: Type) -> Type:
 
         case HoleType(element=element):
             return HoleType(erase(element))
+        case VecType(element=element):
+            return VecType(erase(element))
         case RecordType(fields=fields):
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
@@ -160,6 +169,7 @@ type Type = (
     | SpanType
     | BoxType
     | HoleType
+    | VecType
     | RecordType
     | StructType
     | EnumType
@@ -319,6 +329,14 @@ class BoxType:
 class HoleType:
     """`Hole<T>`: the block of a `Box<T>` whose value was taken out, kept to
     be filled with the next `T`, or dropped."""
+
+    element: Type
+
+
+@dataclass(frozen=True)
+class VecType:
+    """`Vec<T>`: one owner's block of values side by side, its length first.
+    Nothing else refers to it, so `set` writes where the value is."""
 
     element: Type
 

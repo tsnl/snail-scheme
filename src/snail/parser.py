@@ -409,7 +409,8 @@ class Builder:
             case "static_method_call_expr":
                 receiver = of.child("receiver", ast.Type)
                 assert isinstance(
-                    receiver, ast.IdType | ast.PrimitiveType | ast.ArrayType
+                    receiver,
+                    ast.IdType | ast.PrimitiveType | ast.ArrayType | ast.BoxType,
                 )
                 return ast.StaticMethodCallExpr(
                     loc=of.loc,
@@ -709,10 +710,11 @@ def is_definition(node: tree_sitter.Node) -> bool:
 
 
 EXPRESSION_PARTS = ("match_arm", "record_field", "lambda_param")
-BOX_KINDS: dict[str, Literal["counted", "unique", "hole"]] = {
+BOX_KINDS: dict[str, Literal["counted", "unique", "hole", "vec"]] = {
     "Arc": "counted",
     "Box": "unique",
     "Hole": "hole",
+    "Vec": "vec",
 }
 PATTERNS = ("pattern", "hole", "lid")
 TYPES = ("tid", "const")
