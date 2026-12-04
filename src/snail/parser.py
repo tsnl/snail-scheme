@@ -87,6 +87,37 @@ class Fields:
     builder: Builder
     node: tree_sitter.Node
 
+    @property
+    def loc(self) -> source.Loc:
+        return self.builder.loc(self.node)
+
+    @property
+    def kind(self) -> str:
+        return self.node.type
+
+    def own_text(self) -> str:
+        return self.builder.text(self.node)
+
+    def docs(self) -> tuple[str, ...]:
+        return self.builder.docs(self.node)
+
+    def trailing_comma(self, name: str | None = None) -> bool:
+        within = self.node if name is None else self.raw(name)
+        return (
+            within is not None
+            and within.child_by_field_name("trailing_comma") is not None
+        )
+
+    def items[T: ast.BaseNode](self, name: str, cls: type[T]) -> tuple[T, ...]:
+        """The named children of a field that holds a list, if it is there."""
+        within = self.raw(name)
+        return (
+            () if within is None else Fields(self.builder, within).named_children(cls)
+        )
+
+    def named_children[T: ast.BaseNode](self, cls: type[T]) -> tuple[T, ...]:
+        return tuple(self.builder.build_as(n, cls) for n in self.node.named_children)
+
     def raw(self, name: str) -> tree_sitter.Node | None:
         return self.node.child_by_field_name(name)
 
@@ -134,210 +165,150 @@ class Builder:
     notes: tuple[tree_sitter.Node, ...]
 
     def build(self, node: tree_sitter.Node) -> ast.BaseNode:
-        loc, kind, of = self.loc(node), node.type, Fields(self, node)
-        match kind:
+        of, kind = Fields(self, node), node.type
+        if kind.endswith("_expr") or kind in EXPRESSION_PARTS:
+            return self.build_expr(of)
+        if kind.endswith("_pattern") or kind in PATTERNS:
+            return self.build_pattern(of)
+        if kind.endswith("_type") or kind in TYPES:
+            return self.build_type(of)
+        return self.build_declaration(of)
+
+    def build_declaration(self, of: Fields) -> ast.BaseNode:
+        match of.kind:
             case "file":
-                return ast.File(
-                    loc=loc,
-                    docs=tuple(
-                        self.note(n) for n in self.notes if n.type == "module_doc"
-                    ),
-                    definitions=tuple(
-                        cast(
-                            ast.Struct | ast.Enum | ast.Trait | ast.Impl, self.build(n)
-                        )
-                        for n in node.named_children
-                        if n.type in ("struct", "enum", "trait", "impl")
-                    ),
-                    constants=tuple(
-                        self.build_as(n, ast.Constant)
-                        for n in node.named_children
-                        if n.type == "constant"
-                    ),
-                    exports=tuple(
-                        ast.Export(loc=self.loc(n), names=self.names(n))
-                        for n in node.named_children
-                        if n.type == "export"
-                    ),
-                    imports=tuple(
-                        ast.Import(
-                            loc=self.loc(g),
-                            module=self.text(g.child_by_field_name("module") or g),
-                            names=self.names(g),
-                        )
-                        for n in node.named_children
-                        if n.type == "import"
-                        for g in n.children_by_field_name("group")
-                    ),
-                )
+                return self.build_file(of)
             case "constant":
                 return ast.Constant(
-                    loc=loc,
-                    docs=self.docs(node),
+                    loc=of.loc,
+                    docs=of.docs(),
                     name=of.text("name"),
                     type=of.child("type", ast.Type),
                     value=of.child("value", ast.Expr),
                 )
             case "struct":
                 return ast.Struct(
-                    loc=loc,
+                    loc=of.loc,
                     formals=of.formals(),
-                    formals_trailing_comma=self.trailing(of.raw("formals")),
-                    docs=self.docs(node),
+                    formals_trailing_comma=of.trailing_comma("formals"),
+                    docs=of.docs(),
                     derives=of.derives(),
                     name=of.text("name"),
                     field_list=of.children("field", ast.Field),
                 )
             case "enum":
                 return ast.Enum(
-                    loc=loc,
+                    loc=of.loc,
                     formals=of.formals(),
-                    formals_trailing_comma=self.trailing(of.raw("formals")),
-                    docs=self.docs(node),
+                    formals_trailing_comma=of.trailing_comma("formals"),
+                    docs=of.docs(),
                     derives=of.derives(),
                     name=of.text("name"),
                     cases=of.children("case", ast.EnumCase),
                 )
             case "enum_case":
                 return ast.EnumCase(
-                    loc=loc,
+                    loc=of.loc,
                     name=of.text("name"),
                     fields=of.children("field", ast.Field),
                 )
-            case "match_expr":
-                return ast.MatchExpr(
-                    loc=loc,
-                    value=of.child("value", ast.Expr),
-                    arms=of.children("arm", ast.MatchArm),
-                )
-            case "match_arm":
-                return ast.MatchArm(
-                    loc=loc,
-                    pattern=of.child("pattern", ast.Pattern),
-                    body=of.child("body", ast.Expr),
-                )
-            case "case_expr":
-                return ast.CaseExpr(
-                    loc=loc,
-                    type=of.child("type", ast.IdType),
-                    case=of.text("case"),
-                    fields=of.children("field", ast.RecordField),
-                    trailing_comma=self.trailing(node),
-                )
-            case "pattern":
-                return self.build(node.named_children[0])
-            case "hole":
-                return ast.WildcardPattern(loc=loc)
-            case "lid":
-                return ast.BindPattern(loc=loc, name=self.text(node))
-            case "literal_pattern":
-                return ast.LiteralPattern(loc=loc, value=self.literal(node, loc))
-            case "case_pattern":
-                return ast.CasePattern(
-                    loc=loc,
-                    type=of.text("type"),
-                    case=of.text("case"),
-                    fields=of.children("field", ast.FieldPattern),
-                    trailing_comma=self.trailing(node),
-                )
-            case "struct_pattern" | "record_pattern":
-                return ast.StructPattern(
-                    loc=loc,
-                    type=of.text("type") if kind == "struct_pattern" else None,
-                    fields=of.children("field", ast.FieldPattern),
-                    trailing_comma=self.trailing(node),
-                )
-            case "field_pattern":
-                return ast.FieldPattern(
-                    loc=loc,
-                    name=of.text("name"),
-                    pattern=of.optional_child("pattern", ast.Pattern),
-                )
             case "trait":
                 return ast.Trait(
-                    loc=loc,
-                    docs=self.docs(node),
+                    loc=of.loc,
+                    docs=of.docs(),
                     name=of.text("name"),
                     supers=of.children("super", ast.Type),
                     body=of.children("body", ast.Def),
                 )
             case "impl":
                 return ast.Impl(
-                    loc=loc,
+                    loc=of.loc,
                     formals=of.formals(),
-                    formals_trailing_comma=self.trailing(of.raw("formals")),
-                    docs=self.docs(node),
+                    formals_trailing_comma=of.trailing_comma("formals"),
+                    docs=of.docs(),
                     trait=of.optional_child("trait", ast.Type),
                     type=of.child("type", ast.Type),
                     def_list=of.children("def_list", ast.Def),
                 )
             case "formal":
                 return ast.Formal(
-                    loc=loc,
+                    loc=of.loc,
                     name=of.text("name"),
                     bounds=of.children("bound", ast.Type),
                     type=of.optional_child("type", ast.Type),
                 )
             case "field_decl":
                 return ast.Field(
-                    loc=loc,
-                    docs=self.docs(node),
+                    loc=of.loc,
+                    docs=of.docs(),
                     declaration=of.child("declaration", ast.Param),
                 )
             case "def" | "extern_def" | "abstract_def":
-                return ast.Def(
-                    loc=loc,
-                    link_name=self.string(of.text("link_name"), loc)
-                    if kind == "extern_def"
-                    else None,
-                    formals=of.formals(),
-                    formals_trailing_comma=self.trailing(of.raw("formals")),
-                    docs=self.docs(node),
-                    name=of.text("name"),
-                    has_self=of.required("params").child_by_field_name("self")
-                    is not None,
-                    params=self.items(of.raw("params"), ast.Param),
-                    params_trailing_comma=self.trailing(of.raw("params")),
-                    return_type=of.optional_child("return_type", ast.Type),
-                    body=of.optional_child("body", ast.Expr),
-                )
+                return self.build_def(of)
             case "param":
                 return ast.Param(
-                    loc=loc, name=of.text("name"), type=of.child("type", ast.Type)
+                    loc=of.loc, name=of.text("name"), type=of.child("type", ast.Type)
+                )
+            case _:
+                raise NotImplementedError()
+
+    def build_expr(self, of: Fields) -> ast.BaseNode:
+        match of.kind:
+            case "match_expr":
+                return ast.MatchExpr(
+                    loc=of.loc,
+                    value=of.child("value", ast.Expr),
+                    arms=of.children("arm", ast.MatchArm),
+                )
+            case "match_arm":
+                return ast.MatchArm(
+                    loc=of.loc,
+                    pattern=of.child("pattern", ast.Pattern),
+                    body=of.child("body", ast.Expr),
+                )
+            case "case_expr":
+                return ast.CaseExpr(
+                    loc=of.loc,
+                    type=of.child("type", ast.IdType),
+                    case=of.text("case"),
+                    fields=of.children("field", ast.RecordField),
+                    trailing_comma=of.trailing_comma(),
                 )
             case "int_expr":
-                return ast.IntExpr(loc=loc, value=int(of.text("value")))
+                return ast.IntExpr(loc=of.loc, value=int(of.text("value")))
             case "float_expr":
-                return ast.FloatExpr(loc=loc, value=float(of.text("value")))
+                return ast.FloatExpr(loc=of.loc, value=float(of.text("value")))
             case "string_expr":
-                return ast.StringExpr(loc=loc, value=self.string(of.text("value"), loc))
+                return ast.StringExpr(
+                    loc=of.loc, value=self.string(of.text("value"), of.loc)
+                )
             case "bool_expr":
-                return ast.BoolExpr(loc=loc, value=of.text("value") == "true")
+                return ast.BoolExpr(loc=of.loc, value=of.text("value") == "true")
             case "lid_expr":
-                return ast.LidExpr(loc=loc, name=of.text("name"))
+                return ast.LidExpr(loc=of.loc, name=of.text("name"))
             case "array_expr":
                 return ast.ArrayExpr(
-                    loc=loc,
+                    loc=of.loc,
                     elements=of.children("element", ast.Expr),
-                    trailing_comma=self.trailing(node),
+                    trailing_comma=of.trailing_comma(),
                 )
             case "record_expr":
                 return ast.RecordExpr(
-                    loc=loc,
-                    fields=self.items(node, ast.RecordField),
-                    trailing_comma=self.trailing(node),
+                    loc=of.loc,
+                    fields=of.named_children(ast.RecordField),
+                    trailing_comma=of.trailing_comma(),
                 )
             case "record_field":
                 return ast.RecordField(
-                    loc=loc, name=of.text("name"), value=of.child("value", ast.Expr)
+                    loc=of.loc, name=of.text("name"), value=of.child("value", ast.Expr)
                 )
             case "paren_expr":
                 return ast.ParenExpr(
-                    loc=loc, value=of.optional_child("value", ast.Expr)
+                    loc=of.loc, value=of.optional_child("value", ast.Expr)
                 )
             case "let_expr":
                 return ast.LetExpr(
-                    loc=loc,
+                    loc=of.loc,
                     pattern=of.child("pattern", ast.Pattern),
                     type=of.optional_child("type", ast.Type),
                     init=of.child("init", ast.Expr),
@@ -345,69 +316,61 @@ class Builder:
                 )
             case "if_expr":
                 return ast.IfExpr(
-                    loc=loc,
+                    loc=of.loc,
                     condition=of.child("condition", ast.Expr),
                     consequence=of.child("consequence", ast.Expr),
                     alternative=of.child("alternative", ast.Expr),
                 )
             case "lambda_expr":
                 return ast.LambdaExpr(
-                    loc=loc,
+                    loc=of.loc,
                     params=of.children("param", ast.LambdaParam),
                     body=of.child("body", ast.Expr),
                 )
             case "lambda_param":
                 return ast.LambdaParam(
-                    loc=loc,
+                    loc=of.loc,
                     name=of.text("name"),
                     type=of.optional_child("type", ast.Type),
                 )
             case "call_expr":
                 return ast.CallExpr(
-                    loc=loc,
+                    loc=of.loc,
                     callee=of.child("callee", ast.Expr),
-                    arguments=self.items(of.raw("arguments"), ast.Expr),
-                    arguments_trailing_comma=self.trailing(of.raw("arguments")),
-                )
-            case "fn_type":
-                return ast.FnType(
-                    loc=loc,
-                    params=of.children("param", ast.Type),
-                    result=of.child("result", ast.Type),
+                    arguments=of.items("arguments", ast.Expr),
+                    arguments_trailing_comma=of.trailing_comma("arguments"),
                 )
             case "conversion_expr":
                 return ast.ConversionExpr(
-                    loc=loc,
+                    loc=of.loc,
                     type=of.child("type", ast.PrimitiveType),
                     value=of.child("value", ast.Expr),
                 )
             case "fmt_expr":
                 return ast.FmtExpr(
-                    loc=loc,
+                    loc=of.loc,
                     pieces=self.format(
                         of.text("format"), self.loc(of.required("format"))
                     ),
                     arguments=of.children("argument", ast.Expr),
-                    trailing_comma=self.trailing(node),
+                    trailing_comma=of.trailing_comma(),
                 )
             case "construction_expr":
                 return ast.ConstructionExpr(
-                    loc=loc,
+                    loc=of.loc,
                     type=of.child("type", ast.IdType),
                     fields=of.children("field", ast.RecordField),
-                    trailing_comma=self.trailing(node),
+                    trailing_comma=of.trailing_comma(),
                 )
             case "method_call_expr":
                 return ast.MethodCallExpr(
-                    loc=loc,
-                    type_arguments=self.items(of.raw("type_arguments"), ast.Type),
-                    type_arguments_trailing_comma=self.trailing(
-                        of.raw("type_arguments")
-                    ),
+                    loc=of.loc,
+                    type_arguments=of.items("type_arguments", ast.Type),
+                    type_arguments_trailing_comma=of.trailing_comma("type_arguments"),
                     receiver=of.child("receiver", ast.Expr),
                     method=of.text("method"),
-                    arguments=self.items(of.raw("arguments"), ast.Expr),
-                    arguments_trailing_comma=self.trailing(of.raw("arguments")),
+                    arguments=of.items("arguments", ast.Expr),
+                    arguments_trailing_comma=of.trailing_comma("arguments"),
                 )
             case "static_method_call_expr":
                 receiver = of.child("receiver", ast.Type)
@@ -415,79 +378,182 @@ class Builder:
                     receiver, ast.IdType | ast.PrimitiveType | ast.ArrayType
                 )
                 return ast.StaticMethodCallExpr(
-                    loc=loc,
-                    type_arguments=self.items(of.raw("type_arguments"), ast.Type),
-                    type_arguments_trailing_comma=self.trailing(
-                        of.raw("type_arguments")
-                    ),
+                    loc=of.loc,
+                    type_arguments=of.items("type_arguments", ast.Type),
+                    type_arguments_trailing_comma=of.trailing_comma("type_arguments"),
                     receiver=receiver,
                     method=of.text("method"),
-                    arguments=self.items(of.raw("arguments"), ast.Expr),
-                    arguments_trailing_comma=self.trailing(of.raw("arguments")),
+                    arguments=of.items("arguments", ast.Expr),
+                    arguments_trailing_comma=of.trailing_comma("arguments"),
                 )
             case "index_expr":
                 return ast.IndexExpr(
-                    loc=loc,
+                    loc=of.loc,
                     receiver=of.child("receiver", ast.Expr),
                     index=of.child("index", ast.Expr),
                 )
             case "dot_expr":
                 return ast.DotExpr(
-                    loc=loc,
+                    loc=of.loc,
                     receiver=of.child("receiver", ast.Expr),
                     member=of.text("member"),
                 )
             case "deref_expr":
-                return ast.DerefExpr(loc=loc, receiver=of.child("receiver", ast.Expr))
+                return ast.DerefExpr(
+                    loc=of.loc, receiver=of.child("receiver", ast.Expr)
+                )
             case "unary_expr":
                 return ast.UnaryExpr(
-                    loc=loc,
+                    loc=of.loc,
                     operator=cast(vocab.UnaryOperator, of.text("operator")),
                     operand=of.child("operand", ast.Expr),
                 )
             case "binary_expr":
                 return ast.BinaryExpr(
-                    loc=loc,
+                    loc=of.loc,
                     left=of.child("left", ast.Expr),
                     operator=cast(vocab.BinaryOperator, of.text("operator")),
                     right=of.child("right", ast.Expr),
                 )
             case "sequence_expr":
                 return ast.SequenceExpr(
-                    loc=loc,
+                    loc=of.loc,
                     left=of.child("left", ast.Expr),
                     right=of.child("right", ast.Expr),
                 )
-            case "id_type" | "tid":
-                name = of.text("name") if kind == "id_type" else self.text(node)
-                arguments = self.items(of.raw("arguments"), ast.Type)
-                if name in ("Arr", "Span"):
-                    return self.array_type(name, arguments, loc)
-                return ast.IdType(
-                    loc=loc,
-                    name=name,
-                    arguments=arguments,
-                    arguments_trailing_comma=self.trailing(of.raw("arguments")),
+            case _:
+                raise NotImplementedError()
+
+    def build_pattern(self, of: Fields) -> ast.BaseNode:
+        match of.kind:
+            case "pattern":
+                return self.build(of.node.named_children[0])
+            case "hole":
+                return ast.WildcardPattern(loc=of.loc)
+            case "lid":
+                return ast.BindPattern(loc=of.loc, name=of.own_text())
+            case "literal_pattern":
+                return ast.LiteralPattern(
+                    loc=of.loc, value=self.literal(of.node, of.loc)
                 )
-            case "primitive_type":
-                return ast.PrimitiveType(
-                    loc=loc, name=cast(vocab.PrimitiveType, self.text(node))
+            case "case_pattern":
+                return ast.CasePattern(
+                    loc=of.loc,
+                    type=of.text("type"),
+                    case=of.text("case"),
+                    fields=of.children("field", ast.FieldPattern),
+                    trailing_comma=of.trailing_comma(),
                 )
-            case "record_type":
-                return ast.RecordType(
-                    loc=loc,
-                    fields=self.items(node, ast.Param),
-                    trailing_comma=self.trailing(node),
+            case "struct_pattern" | "record_pattern":
+                return ast.StructPattern(
+                    loc=of.loc,
+                    type=of.text("type") if of.kind == "struct_pattern" else None,
+                    fields=of.children("field", ast.FieldPattern),
+                    trailing_comma=of.trailing_comma(),
                 )
-            case "box_type":
-                return ast.BoxType(loc=loc, element=of.child("element", ast.Type))
-            case "const":
-                written = of.text("value")
-                return ast.Const(
-                    loc=loc, value=int(written) if written.isdecimal() else written
+            case "field_pattern":
+                return ast.FieldPattern(
+                    loc=of.loc,
+                    name=of.text("name"),
+                    pattern=of.optional_child("pattern", ast.Pattern),
                 )
             case _:
                 raise NotImplementedError()
+
+    def build_type(self, of: Fields) -> ast.BaseNode:
+        match of.kind:
+            case "fn_type":
+                return ast.FnType(
+                    loc=of.loc,
+                    params=of.children("param", ast.Type),
+                    result=of.child("result", ast.Type),
+                )
+            case "id_type" | "tid":
+                return self.build_named_type(of)
+            case "primitive_type":
+                return ast.PrimitiveType(
+                    loc=of.loc, name=cast(vocab.PrimitiveType, of.own_text())
+                )
+            case "record_type":
+                return ast.RecordType(
+                    loc=of.loc,
+                    fields=of.named_children(ast.Param),
+                    trailing_comma=of.trailing_comma(),
+                )
+            case "box_type":
+                return ast.BoxType(loc=of.loc, element=of.child("element", ast.Type))
+            case "const":
+                written = of.text("value")
+                return ast.Const(
+                    loc=of.loc, value=int(written) if written.isdecimal() else written
+                )
+            case _:
+                raise NotImplementedError()
+
+    def build_file(self, of: Fields) -> ast.File:
+        children = of.node.named_children
+        docs = tuple(self.note(n) for n in self.notes if n.type == "module_doc")
+        return ast.File(
+            loc=of.loc,
+            docs=docs,
+            definitions=tuple(self.definition(n) for n in children if is_definition(n)),
+            constants=tuple(
+                self.build_as(n, ast.Constant) for n in children if n.type == "constant"
+            ),
+            exports=tuple(self.export(n) for n in children if n.type == "export"),
+            imports=tuple(
+                self.import_group(group)
+                for n in children
+                if n.type == "import"
+                for group in n.children_by_field_name("group")
+            ),
+        )
+
+    def definition(
+        self, node: tree_sitter.Node
+    ) -> ast.Struct | ast.Enum | ast.Trait | ast.Impl:
+        built = self.build(node)
+        assert isinstance(built, ast.Struct | ast.Enum | ast.Trait | ast.Impl)
+        return built
+
+    def export(self, node: tree_sitter.Node) -> ast.Export:
+        return ast.Export(loc=self.loc(node), names=self.names(node))
+
+    def import_group(self, group: tree_sitter.Node) -> ast.Import:
+        module = group.child_by_field_name("module") or group
+        return ast.Import(
+            loc=self.loc(group), module=self.text(module), names=self.names(group)
+        )
+
+    def build_def(self, of: Fields) -> ast.Def:
+        link_name = None
+        if of.kind == "extern_def":
+            link_name = self.string(of.text("link_name"), of.loc)
+        return ast.Def(
+            loc=of.loc,
+            link_name=link_name,
+            formals=of.formals(),
+            formals_trailing_comma=of.trailing_comma("formals"),
+            docs=of.docs(),
+            name=of.text("name"),
+            has_self=of.required("params").child_by_field_name("self") is not None,
+            params=of.items("params", ast.Param),
+            params_trailing_comma=of.trailing_comma("params"),
+            return_type=of.optional_child("return_type", ast.Type),
+            body=of.optional_child("body", ast.Expr),
+        )
+
+    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType:
+        name = of.text("name") if of.kind == "id_type" else of.own_text()
+        arguments = of.items("arguments", ast.Type)
+        if name in ("Arr", "Span"):
+            return self.array_type(name, arguments, of.loc)
+        return ast.IdType(
+            loc=of.loc,
+            name=name,
+            arguments=arguments,
+            arguments_trailing_comma=of.trailing_comma("arguments"),
+        )
 
     def array_type(
         self, name: str, arguments: tuple[ast.Type, ...], loc: source.Loc
@@ -527,19 +593,15 @@ class Builder:
     def string(self, text: str, loc: source.Loc) -> str:
         """A string literal's value. Its escapes are `\\n`, `\\r`, `\\t`, `\\0`,
         `\\\\`, `\\"`, and `\\u{1F40C}` for the Unicode scalar value in the braces."""
+        return ESCAPE.sub(lambda found: self.escaped(found.group(1), loc), text[1:-1])
 
-        def decode(found: re.Match[str]) -> str:
-            escape = found.group(1)
-            if escape in ESCAPES:
-                return ESCAPES[escape]
-            code = int(escape[2:-1], 16) if len(escape) > 1 else -1
-            if not (0 <= code < 0xD800 or 0xE000 <= code <= 0x10FFFF):
-                raise ParseError(
-                    loc, "invalid-escape", f"invalid string escape \\{escape}"
-                )
-            return chr(code)
-
-        return ESCAPE.sub(decode, text[1:-1])
+    def escaped(self, escape: str, loc: source.Loc) -> str:
+        if escape in ESCAPES:
+            return ESCAPES[escape]
+        code = int(escape[2:-1], 16) if len(escape) > 1 else -1
+        if not (0 <= code < 0xD800 or 0xE000 <= code <= 0x10FFFF):
+            raise ParseError(loc, "invalid-escape", f"invalid string escape \\{escape}")
+        return chr(code)
 
     def format(self, text: str, loc: source.Loc) -> tuple[str, ...]:
         """The text around a format's holes: `{}` is a hole, and `{{` and `}}`
@@ -582,17 +644,6 @@ class Builder:
         # Strip the marker and at most one conventional separating space.
         return self.text(doc)[2:].removeprefix(" ")
 
-    def items[T: ast.BaseNode](
-        self,
-        node: tree_sitter.Node | None,
-        cls: type[T],
-    ) -> tuple[T, ...]:
-        return (
-            tuple(self.build_as(child, cls) for child in node.named_children)
-            if node
-            else ()
-        )
-
     def build_as[T: ast.BaseNode](self, node: tree_sitter.Node, cls: type[T]) -> T:
         value = self.build(node)
         if not isinstance(value, cls):
@@ -611,12 +662,6 @@ class Builder:
         )
 
     @staticmethod
-    def trailing(node: tree_sitter.Node | None) -> bool:
-        return (
-            node is not None and node.child_by_field_name("trailing_comma") is not None
-        )
-
-    @staticmethod
     def text(node: tree_sitter.Node) -> str:
         assert node.text is not None
         return node.text.decode("utf-8")
@@ -626,6 +671,14 @@ class Builder:
 # String escapes and formats
 #
 
+
+def is_definition(node: tree_sitter.Node) -> bool:
+    return node.type in ("struct", "enum", "trait", "impl")
+
+
+EXPRESSION_PARTS = ("match_arm", "record_field", "lambda_param")
+PATTERNS = ("pattern", "hole", "lid")
+TYPES = ("tid", "const")
 
 FORMAT = re.compile(r"(\{\{|\}\}|\{\})")
 ESCAPE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|.)")
