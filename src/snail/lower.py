@@ -161,6 +161,7 @@ class Program:
     functions: dict[str, lir.Function] = field(default_factory=dict)
     started: set[str] = field(default_factory=set)
     counts: dict[str, bool] = field(default_factory=dict)
+    packings: dict[str, lir.Scalar | None] = field(default_factory=dict)
     # The module's data: each text literal's address, and the bytes so far.
     texts: dict[bytes, int] = field(default_factory=dict)
     statics: list[lir.Data] = field(default_factory=list)
@@ -314,12 +315,22 @@ class Program:
     def release_owned(self, owned: Owned) -> lir.Expr:
         if not self.holds_counted_block(owned.type):
             return lir.Nothing()
+        parts = self.packed_parts(owned.type, owned.place)
+        if parts is not None:
+            return effects_in_turn(
+                tuple(self.release_owned(Owned(part, type_)) for type_, part in parts)
+            )
         release = self.scalar_release_function(owned.type)
         if release is not None:
             return lir.Call(release, (owned.place,), lir.Empty())
         return self.release_at(owned.type, owned.place)
 
     def retain_value(self, type_: t.Type, value: lir.Expr) -> lir.Expr:
+        parts = self.packed_parts(type_, value)
+        if parts is not None:
+            return effects_in_turn(
+                tuple(self.retain_value(f, part) for f, part in parts)
+            )
         erased = t.erase(type_)
         if isinstance(erased, t.BoxType):
             return lir.Call("@retain", (value,), lir.Empty())
@@ -362,7 +373,27 @@ class Program:
         box = self.unique_box_of(erased)
         if box is not None:
             return lir.Call(self.clone_box_function(box.element), (held,), self.pointer)
+        if isinstance(erased, t.StructType | t.RecordType) and self.packed_type(erased):
+            return self.packed_clone(erased, held)
         return lir.Seq(self.retain_value(type_, held), held)
+
+    def packed_clone(
+        self, type_: t.StructType | t.RecordType, held: lir.Local
+    ) -> lir.Expr:
+        """A small struct with each field that holds a block cloned."""
+        fields = self.context.fields(type_)
+        values: dict[int, lir.Expr] = {}
+        for index, f in enumerate(fields):
+            part = self.packed_field(type_, index, held)
+            box = self.unique_box_of(t.erase(f.type))
+            if box is not None:
+                part = lir.Call(
+                    self.clone_box_function(box.element), (part,), self.pointer
+                )
+            elif self.holds_counted_block(f.type):
+                part = lir.Seq(self.retain_value(f.type, part), part)
+            values[index] = part
+        return self.pack(type_, values)
 
     def clone_at(self, type_: t.Type, address: lir.Expr) -> lir.Expr:
         """Make a copy of the bytes at an address its own: a `Box` in it is
@@ -737,6 +768,14 @@ class Program:
         if now is None:
             slot = slots.take(self.context.layout(to))
             return lir.Seq(self.store_value(source, slot, 0, ir), slot)
+        if not isinstance(source, t.PrimitiveType) or not isinstance(
+            to, t.PrimitiveType
+        ):
+            if was == now:
+                return ir
+            slot = slots.take(self.context.layout(to))
+            stored = self.store_value(source, slot, 0, ir)
+            return lir.Seq(stored, self.load_value(to, slot))
         assert isinstance(source, t.PrimitiveType)
         assert isinstance(to, t.PrimitiveType)
         template = builtins.reinterpret(source.name, to.name, self.pointer.valtype)
@@ -879,8 +918,109 @@ class Program:
                 return lir.Scalar(builtins.VALTYPES[name])
             case t.EnumType() as enum if self.context.nullable_box(enum) is not None:
                 return self.pointer
+            case t.StructType() | t.RecordType() as small:
+                return self.packed_type(small)
             case _:
                 return None
+
+    def packed_type(self, type_: t.StructType | t.RecordType) -> lir.Scalar | None:
+        """A small struct or record is one scalar holding its bytes as memory
+        holds them: an i32 of four bytes or fewer, an i64 of eight. Its fields
+        are whole numbers, booleans and pointers, with no padding between
+        them, so the scalar and the bytes are the same value."""
+        name = t.describe(type_, qualified=True)
+        if name not in self.packings:
+            self.packings[name] = self.packing(type_)
+        return self.packings[name]
+
+    def packing(self, type_: t.StructType | t.RecordType) -> lir.Scalar | None:
+        fields = self.context.fields(type_)
+        if not fields or self.context.is_zero_size(type_):
+            return None
+        size = self.context.layout(type_).size
+        if size not in (1, 2, 4, 8):
+            return None
+        sizes = 0
+        for f in fields:
+            scalar = self.scalar_type(f.type)
+            if scalar is None or scalar.valtype.startswith("f"):
+                return None
+            sizes += self.context.size(f.type)
+        if sizes != size:
+            return None
+        return I32 if size <= 4 else I64
+
+    def packed_field(
+        self, type_: t.StructType | t.RecordType, index: int, value: lir.Expr
+    ) -> lir.Expr:
+        """A field of a small struct held as one scalar: shifted down, then
+        narrowed to the field's width."""
+        whole = self.packed_type(type_)
+        assert whole is not None
+        fields = self.context.fields(type_)
+        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
+        field_type, shift = fields[index].type, offsets[index] * 8
+        scalar = self.scalar_type(field_type)
+        bits, signed = self.memory_width(field_type)
+        w = whole.valtype
+        if shift:
+            value = lir.Builtin(
+                f"({w}.shr_u {{0}} ({w}.const {shift}))", (value,), whole
+            )
+        if scalar == I64:
+            return value
+        if whole == I64:
+            value = lir.Builtin("(i32.wrap_i64 {0})", (value,), I32)
+        if bits == 32:
+            return value
+        if signed:
+            return lir.Builtin(f"(i32.extend{bits}_s {{0}})", (value,), I32)
+        mask = (1 << bits) - 1
+        return lir.Builtin(f"(i32.and {{0}} (i32.const {mask}))", (value,), I32)
+
+    def pack(
+        self, type_: t.StructType | t.RecordType, values: dict[int, lir.Expr]
+    ) -> lir.Expr:
+        """A small struct as one scalar, from its fields in the order given:
+        each narrowed to its width and shifted to its place."""
+        whole = self.packed_type(type_)
+        assert whole is not None
+        fields = self.context.fields(type_)
+        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
+        w = whole.valtype
+        made: lir.Expr = lir.Const(whole, 0)
+        for index, value in values.items():
+            field_type, shift = fields[index].type, offsets[index] * 8
+            bits, _ = self.memory_width(field_type)
+            if self.scalar_type(field_type) == I32:
+                if bits < 32:
+                    value = lir.Builtin(
+                        f"(i32.and {{0}} (i32.const {(1 << bits) - 1}))", (value,), I32
+                    )
+                if whole == I64:
+                    value = lir.Builtin("(i64.extend_i32_u {0})", (value,), I64)
+            if shift:
+                value = lir.Builtin(
+                    f"({w}.shl {{0}} ({w}.const {shift}))", (value,), whole
+                )
+            made = lir.Builtin(f"({w}.or {{0}} {{1}})", (made, value), whole)
+        return made
+
+    def packed_parts(
+        self, type_: t.Type, value: lir.Expr
+    ) -> tuple[tuple[t.Type, lir.Expr], ...] | None:
+        """Each field of a small struct held as one scalar that holds a block,
+        as read out of it; None for any other type."""
+        erased = t.erase(type_)
+        if not isinstance(erased, t.StructType | t.RecordType):
+            return None
+        if self.packed_type(erased) is None:
+            return None
+        return tuple(
+            (f.type, self.packed_field(erased, i, value))
+            for i, f in enumerate(self.context.fields(erased))
+            if self.holds_counted_block(f.type)
+        )
 
     def offset_address(self, address: lir.Expr, offset: int) -> lir.Expr:
         if offset == 0:
@@ -920,6 +1060,9 @@ class Program:
 
     def memory_width(self, type_: t.Type) -> tuple[lir.Width, bool]:
         erased = t.erase(type_)
+        if isinstance(erased, t.StructType | t.RecordType):
+            size = self.context.layout(erased).size
+            return cast(lir.Width, size * 8), False
         pointer = isinstance(erased, t.BoxType | t.HoleType) or erased == t.USIZE
         if pointer or self.context.nullable_box(erased) is not None:
             return (64 if self.word == 8 else 32), False
@@ -941,6 +1084,9 @@ class Program:
         return round_up(words * self.word, align)
 
     def read_field(self, type_: t.Type, index: int, receiver: lir.Expr) -> lir.Expr:
+        erased = t.erase(type_)
+        if isinstance(erased, t.StructType | t.RecordType) and self.packed_type(erased):
+            return self.packed_field(erased, index, receiver)
         fields = self.context.fields(type_)
         offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
         return self.load_value(fields[index].type, receiver, offsets[index])
@@ -2613,6 +2759,13 @@ class Lowerer:
         context, fields = self.context, parts.fields
         if context.nullable_box(parts.type) is not None:
             found = tuple((fields[i].type, subject.ir, None) for i in parts.chosen)
+        elif self.is_packed(parts.type):
+            assert isinstance(parts.type, t.StructType | t.RecordType)
+            whole = parts.type
+            found = tuple(
+                (fields[i].type, self.program.packed_field(whole, i, subject.ir), None)
+                for i in parts.chosen
+            )
         else:
             offsets, _ = context.layout_in_sequence(tuple(f.type for f in fields))
             base = 0
@@ -2680,6 +2833,8 @@ class Lowerer:
         if context.is_zero_size(type_):
             return Typed(effects_then_value(taken, lir.Nothing()), type_)
         declared = context.fields(type_)
+        if self.is_packed(type_):
+            return self.packed_struct(type_, fields, taken)
         offsets, layout = context.layout_in_sequence(tuple(f.type for f in declared))
         places = {f.name: (f.type, offsets[i]) for i, f in enumerate(declared)}
         slot = self.slots.take(layout)
@@ -2689,6 +2844,29 @@ class Lowerer:
         )
         owned = program.own_place(self.slots, type_, slot)
         return Typed(effects_then_value(stores, slot), type_, owned)
+
+    def is_packed(self, type_: t.Type) -> bool:
+        erased = t.erase(type_)
+        if not isinstance(erased, t.StructType | t.RecordType):
+            return False
+        return self.program.packed_type(erased) is not None
+
+    def packed_struct(
+        self,
+        type_: t.StructType | t.RecordType,
+        fields: tuple[ast.RecordField, ...],
+        taken: tuple[lir.Expr, ...],
+    ) -> Typed:
+        """A small struct built as one scalar, its fields in source order."""
+        program = self.program
+        declared = tuple(f.name for f in self.context.fields(type_))
+        values = {declared.index(f.name): v for f, v in zip(fields, taken, strict=True)}
+        made = program.pack(type_, values)
+        if not program.holds_counted_block(type_):
+            return Typed(made, type_)
+        held = self.slots.local(program.ir_type(type_))
+        owned = program.own_place(self.slots, type_, held)
+        return Typed(lir.Let(held.name, made, held), type_, owned)
 
     def visit_case_expr(self, case: Parts, values: tuple[Typed, ...]) -> Typed:
         """An enum's case: its tag, then each field where the case keeps it."""

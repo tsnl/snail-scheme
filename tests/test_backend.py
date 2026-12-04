@@ -860,7 +860,7 @@ class BackendTests(unittest.TestCase):
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_memory_values_are_passed_where_they_are(self) -> None:
         declarations = textwrap.dedent("""\
-            struct Pt { x: Int32, y: Int32 }
+            struct Pt { x: Int32, y: Int32, z: Int32 }
 
             struct Named { name: Text, at: Pt }
 
@@ -874,7 +874,7 @@ class BackendTests(unittest.TestCase):
                 def swap(n: Int32, a: Pt, b: Pt) -> Int32 =
                     if n == 0 then a.x * 10 + b.x else C.swap(n - 1, b, a)
                 def grow(n: Int32, p: Pt) -> Int32 =
-                    if n == 0 then p.x else C.grow(n - 1, Pt { x = p.x + 1, y = n })
+                    if n == 0 then p.x else C.grow(n - 1, Pt { x = p.x + 1, y = n, z = 0 })
                 def mixed(n: Int32, kept: Named, other: Named) -> USize =
                     if n == 0 then kept.name.utf8().len() + other.name.utf8().len()
                     else C.mixed(n - 1, kept, Named { name = fmt("{}!", other.name), at = other.at })
@@ -882,7 +882,7 @@ class BackendTests(unittest.TestCase):
                 def second(b: Text, a: Pt) -> USize = b.utf8().len() + USize(a.x)
                 def later(f: Fn(Pt, Pt) -> Int32, a: Pt, b: Pt) -> Int32 = f(b, a)
             """)
-        setup = "let p = Pt { x = 1, y = 2 } in let q = Pt { x = 3, y = 4 } in\n"
+        setup = "let p = Pt { x = 1, y = 2, z = 0 } in let q = Pt { x = 3, y = 4, z = 0 } in\n"
         cases = {
             # A call reads a value where its caller has it; so does a deep one.
             "C.outer(p)": "13",
@@ -923,6 +923,68 @@ class BackendTests(unittest.TestCase):
         self.assertIn("memory.copy", code("swap"))
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_small_structs_are_one_scalar(self) -> None:
+        # A struct of eight bytes or fewer, of whole numbers, booleans and
+        # pointers with no padding, is passed and answered as one scalar.
+        declarations = textwrap.dedent("""\
+            struct Pt { x: Int32, y: Int32 }
+            derive(PartialEq)
+
+            impl Pt: Pod
+
+            struct Bits { a: UInt8, b: Int8, c: Int16, d: Int32 }
+
+            struct Inner { u: Int16, v: Int16 }
+
+            struct Outer { i: Inner, w: Int32 }
+
+            enum List = Nil | Cons { head: Int32, tail: Box<List> }
+
+            struct Summed { total: Int32, list: Box<List> }
+
+            struct C
+
+            impl C =
+                def swap(n: Int32, a: Pt, b: Pt) -> Int32 =
+                    if n == 0 then a.x * 10 + b.x else C.swap(n - 1, b, a)
+                def flip(p: Pt) -> Pt = Pt { y = p.x, x = p.y }
+                def bits(b: Bits) -> Int32 = Int32(b.a) * 1000 + Int32(b.b) * 100 + Int32(b.c) * 10 + b.d
+                def outer(o: Outer) -> Int32 = Int32(o.i.u) * 100 + Int32(o.i.v) * 10 + o.w
+                def build(n: Int32, acc: Box<List>) -> Box<List> =
+                    if n == 0 then acc else C.build(n - 1, box(List.Cons { head = n, tail = acc }))
+                def sum(xs: Box<List>) -> Summed =
+                    match xs with
+                    | List.Nil in cell -> Summed { total = 0, list = fill(cell, List.Nil) }
+                    | List.Cons { head, tail } in cell ->
+                        (match C.sum(tail) with
+                        | Summed { total, list } ->
+                            Summed { total = total + head, list = fill(cell, List.Cons { head = head, tail = list }) })
+            """)
+        cases = {
+            "C.swap(100001, Pt { x = 1, y = 2 }, Pt { x = 3, y = 4 })": "31",
+            "C.flip(Pt { x = 1, y = 2 }).x": "2",
+            "C.flip(Pt { x = 1, y = 2 }) == Pt { x = 2, y = 1 }": "true",
+            "C.bits(Bits { a = 250, b = -3, c = -7, d = 5 })": "249635",
+            "C.outer(Outer { i = Inner { u = 1, v = -2 }, w = 3 })": "83",
+            "let { a, b } = { a = 4, b = -5 } in a * 10 + b": "35",
+            "[Pt { x = 1, y = 2 }, Pt { x = 3, y = 4 }][1].y": "4",
+            "let p = Pt { x = 5, y = 6 } in (|| p.x + p.y)()": "11",
+            "Int64(Pt { x = 1, y = 2 }.cast::<Int64>() >> 32)": "2",
+            # One that holds a Box hands it on and drops it like any owner.
+            "match C.sum(C.build(4, box(List.Nil))) with | Summed { total, list } -> (drop(list); total)": "10",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ("wasm32",):
+            self.assertEqual(run(program, arch), expected)
+        wat = wasm.emit(compile_text(program))
+        start = wat.index('(func $"main.C.swap"')
+        swap = wat[start : wat.find("(func ", start + 1)]
+        self.assertNotIn("memory.copy", swap)
+        self.assertIn("i64", swap)
+
     def test_spans_are_made(self) -> None:
         declarations = textwrap.dedent("""\
             struct Pt { x: Int32, y: Int32 }
