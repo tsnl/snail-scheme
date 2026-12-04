@@ -247,7 +247,10 @@ class Builder:
                 return self.build_def(of)
             case "param":
                 return ast.Param(
-                    loc=of.loc, name=of.text("name"), type=of.child("type", ast.Type)
+                    loc=of.loc,
+                    name=of.text("name"),
+                    type=of.child("type", ast.Type),
+                    ref=of.raw("ref") is not None,
                 )
             case _:
                 raise NotImplementedError()
@@ -563,11 +566,15 @@ class Builder:
             body=of.optional_child("body", ast.Expr),
         )
 
-    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType:
+    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType | ast.BoxType:
         name = of.text("name") if of.kind == "id_type" else of.own_text()
         arguments = of.items("arguments", ast.Type)
         if name in ("Arr", "Span"):
             return self.array_type(name, arguments, of.loc)
+        if name == "Own":
+            if len(arguments) != 1:
+                raise ParseError(of.loc, "type-argument-count", "Own takes one type")
+            return ast.BoxType(loc=of.loc, element=arguments[0], unique=True)
         return ast.IdType(
             loc=of.loc,
             name=name,

@@ -137,6 +137,23 @@ pub extern "C" fn tree_mut(n: i32) -> i32 {
     total(&root)
 }
 
+/// Build the tree once, then walk it many times through `&`.
+#[no_mangle]
+pub extern "C" fn tree_walk(n: i32, walks: i32) -> i32 {
+    let mut root = None;
+    let mut seed = 1u32;
+    for _ in 0..n {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        insert(&mut root, (seed >> 8) as i32);
+    }
+    let mut acc = 0i32;
+    for _ in 0..walks {
+        // Without this the compiler walks the tree once and multiplies.
+        acc = acc.wrapping_add(total(std::hint::black_box(&root)));
+    }
+    acc
+}
+
 enum Tree {
     Leaf,
     Node(Box<Tree>, i32, Box<Tree>),

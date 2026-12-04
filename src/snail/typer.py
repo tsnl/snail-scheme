@@ -94,8 +94,12 @@ class Typer:
             raise undefined_operator_error(node.operator, operand, node.loc)
         return Operation(template, operand)
 
-    def visit_box_expr(self, node: ast.UnaryExpr, operand: t.Type) -> t.BoxType:
-        return t.BoxType(operand)
+    def visit_box_expr(
+        self, node: ast.UnaryExpr, operand: t.Type, expected: t.Type | None = None
+    ) -> t.BoxType:
+        """`&e` is a box with one owner where one is expected."""
+        unique = isinstance(expected, t.BoxType) and expected.unique
+        return t.BoxType(operand, unique)
 
     def visit_deref_expr(self, node: ast.DerefExpr, receiver: t.Type) -> t.Type:
         if not isinstance(receiver, t.BoxType):

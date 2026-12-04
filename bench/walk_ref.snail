@@ -1,0 +1,30 @@
+#! Walk a tree that is kept: build it once, then sum it twenty times. `sum`
+#! is lent the tree, so nothing is counted.
+
+enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
+
+struct Main
+
+impl Main =
+    def insert(tree: &Tree, key: Int32) -> &Tree =
+        match tree with
+        | Tree.Leaf -> &Tree.Node { left = &Tree.Leaf, key = key, right = &Tree.Leaf }
+        | Tree.Node { left, key = at, right } ->
+            if key < at then &Tree.Node { left = Main.insert(left, key), key = at, right = right }
+            else &Tree.Node { left = left, key = at, right = Main.insert(right, key) }
+
+    def fill(n: Int32, seed: UInt32, tree: &Tree) -> &Tree =
+        if n == 0 then tree
+        else
+            let next = seed * 1664525 + 1013904223 in
+            Main.fill(n - 1, next, Main.insert(tree, Int32(next >> 8)))
+
+    def sum(ref tree: &Tree) -> Int32 =
+        match tree with
+        | Tree.Leaf -> 0
+        | Tree.Node { left, key, right } -> Main.sum(left) + key + Main.sum(right)
+
+    def repeat(n: Int32, ref tree: &Tree, acc: Int32) -> Int32 =
+        if n == 0 then acc else Main.repeat(n - 1, tree, acc + Main.sum(tree))
+
+    def main() -> Int32 = Main.repeat(20, Main.fill(200000, 1, &Tree.Leaf), 0)

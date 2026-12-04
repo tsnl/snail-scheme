@@ -65,6 +65,8 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return str(value)
         case SpanType(element=element):
             return f"Span<{describe(element, qualified)}>"
+        case BoxType(element=element, unique=True):
+            return f"Own<{describe(element, qualified)}>"
         case BoxType(element=element):
             return f"&{describe(element, qualified)}"
         case RecordType(fields=fields):
@@ -132,7 +134,7 @@ def erase(type_: Type) -> Type:
         case SpanType(element=element):
             return SpanType(erase(element))
         case BoxType(element=element):
-            return BoxType(erase(element))
+            return BoxType(erase(element), type_.unique)
         case RecordType(fields=fields):
             return RecordType(tuple(Field(f.name, erase(f.type)) for f in fields))
         case StructType(declaration=declaration, arguments=arguments):
@@ -300,6 +302,9 @@ class BoxType:
     pointer, so a type that holds itself holds a box of itself."""
 
     element: Type
+    # `Own<T>`: a box with one owner. Nothing counts its owners: it is moved,
+    # lent for a call, or freed.
+    unique: bool = False
 
 
 @dataclass(frozen=True)

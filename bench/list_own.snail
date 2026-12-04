@@ -1,0 +1,29 @@
+#! The list of list.snail with boxes that have one owner: nothing is counted.
+#! `map` takes its list and rebuilds it where it is; `sum` takes it and frees
+#! each cell as it goes.
+
+enum List = Nil | Cons { head: Int32, tail: Own<List> }
+
+struct Main
+
+impl Main =
+    def build(n: Int32, acc: Own<List>) -> Own<List> =
+        if n == 0 then acc else Main.build(n - 1, &List.Cons { head = n, tail = acc })
+
+    def map(xs: Own<List>) -> Own<List> =
+        match xs with
+        | List.Nil -> &List.Nil
+        | List.Cons { head, tail } -> &List.Cons { head = head + 1, tail = Main.map(tail) }
+
+    def sum(xs: Own<List>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> Main.sum(tail, acc + head)
+
+    def repeat(n: Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc
+        else
+            let xs = Main.map(Main.map(Main.build(1000, &List.Nil))) in
+            Main.repeat(n - 1, acc + Main.sum(xs, 0))
+
+    def main() -> Int32 = Main.repeat(10000, 0)

@@ -495,6 +495,8 @@ class Context:
                 return Layout(type_.count * inner.stride, inner.align)
             case t.StructType() | t.RecordType():
                 return self.layout_of_fields(self.fields(type_))
+            case t.EnumType() if self.nullable_box(type_) is not None:
+                return Layout(word, word)
             case t.EnumType():
                 return self.enum_layout(type_)
             case t.FnType():
@@ -512,6 +514,44 @@ class Context:
 
     def layout_of_fields(self, fields: tuple[t.Field, ...]) -> Layout:
         return self.layout_in_sequence(tuple(f.type for f in fields))[1]
+
+    def nullable_box(self, type_: t.Type) -> tuple[t.BoxType, int] | None:
+        """An enum of two cases, one with nothing and one with a box alone,
+        is that box's pointer, or zero for the case with nothing, as Rust's
+        `Option<Box<T>>` is. The box, and the tag of the case with nothing."""
+        erased = t.erase(type_)
+        if not isinstance(erased, t.EnumType):
+            return None
+        cases = self.cases(erased)
+        if len(cases) != 2:
+            return None
+        for empty, full in ((0, 1), (1, 0)):
+            fields = cases[full][1]
+            if cases[empty][1] or len(fields) != 1:
+                continue
+            held = t.erase(fields[0].type)
+            if isinstance(held, t.BoxType):
+                return held, empty
+        return None
+
+    def is_affine(self, type_: t.Type) -> bool:
+        """Whether a value of the type holds a box with one owner, itself or
+        in a part of it. Such a value is moved or lent and never copied; one
+        behind a counted box, a span or a closure is theirs, not the value's."""
+        match t.erase(type_):
+            case t.BoxType(unique=unique):
+                return unique
+            case t.ArrayType(element=element):
+                return self.is_affine(element)
+            case t.StructType() | t.RecordType() as whole:
+                return any(self.is_affine(f.type) for f in self.fields(whole))
+            case t.EnumType() as whole:
+                cases = self.cases(whole)
+                return any(
+                    self.is_affine(f.type) for _, fields in cases for f in fields
+                )
+            case _:
+                return False
 
     def size(self, type_: t.Type) -> int:
         return 0 if self.is_zero_size(type_) else self.layout(type_).size
@@ -1158,7 +1198,7 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
         case ast.BoxType(element=element):
-            return t.BoxType(resolve_type(element, scope))
+            return t.BoxType(resolve_type(element, scope), node.unique)
         case ast.ArrayType(element=element, length=None):
             return t.SpanType(resolve_type(element, scope))
         case ast.ArrayType(element=element, length=ast.Const() as length):
@@ -1332,5 +1372,5 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 
 
 BUILTIN_TYPE_NAMES = frozenset(
-    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span")
+    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span", "Own")
 )
