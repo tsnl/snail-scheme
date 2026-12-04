@@ -357,6 +357,7 @@ class Context:
                 t.ArrayType(element=element)
                 | t.SpanType(element=element)
                 | t.BoxType(element=element)
+                | t.VecType(element=element)
             ):
                 self.require_type_bounds(element, loc)
             case t.RecordType(fields=fields):
@@ -485,7 +486,7 @@ class Context:
             case t.PrimitiveType(name="Text") | t.SpanType():
                 # The boxed array, an offset into it, and a count.
                 return Layout(3 * word, word)
-            case t.PrimitiveType(name="USize") | t.BoxType():
+            case t.PrimitiveType(name="USize") | t.BoxType() | t.VecType():
                 return Layout(word, word)
             case t.PrimitiveType(name=primitive):
                 bytes_ = builtins.BITS[primitive] // 8
@@ -541,6 +542,8 @@ class Context:
         match t.erase(type_):
             case t.BoxType(unique=unique):
                 return unique
+            case t.VecType():
+                return True
             case t.ArrayType(element=element):
                 return self.is_affine(element)
             case t.StructType() | t.RecordType() as whole:
@@ -688,6 +691,12 @@ class Cast:
 
 def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
     match receiver:
+        case t.VecType(element=element):
+            return (
+                Builtin("filled", receiver, receiver, (t.USIZE, element), static=True),
+                Builtin("len", receiver, t.USIZE),
+                Builtin("set", receiver, receiver, (t.USIZE, element)),
+            )
         case t.PrimitiveType(name="Text"):
             return (
                 Builtin("utf8", receiver, builtins.BYTES),
@@ -1232,8 +1241,10 @@ def resolve_record_type(node: ast.RecordType, scope: Scope) -> t.RecordType:
 
 
 def resolve_named_type(node: ast.IdType, scope: Scope) -> t.Type:
-    found = lookup_type(scope, node.name, node.loc)
     arguments = tuple(resolve_type(a, scope) for a in node.arguments)
+    if node.name == "Vec" and len(arguments) == 1:
+        return t.VecType(arguments[0])
+    found = lookup_type(scope, node.name, node.loc)
     match found:
         case t.StructDecl() | t.EnumDecl():
             return declared_type(found, arguments, node)
@@ -1372,5 +1383,5 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 
 
 BUILTIN_TYPE_NAMES = frozenset(
-    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span", "Own")
+    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span", "Own", "Vec")
 )
