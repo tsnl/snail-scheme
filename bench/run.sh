@@ -21,6 +21,8 @@ cat > "$cases" <<JSON
   {"name": "collatz      rust", "wasm": "$rust", "call": "collatz", "args": ["300000"]},
   {"name": "particle     snail", "wasm": "$(snail particle)", "call": "main", "args": []},
   {"name": "particle     rust", "wasm": "$rust", "call": "particle", "args": [20000000]},
+  {"name": "particle     snail scalars", "wasm": "$(snail particle_scalars)", "call": "main", "args": []},
+  {"name": "spans        snail", "wasm": "$(snail spans)", "call": "main", "args": []},
   {"name": "list         snail", "wasm": "$(snail list)", "call": "main", "args": []},
   {"name": "list         rust box", "wasm": "$rust", "call": "list_box", "args": [10000, 1000]},
   {"name": "list         rust vec", "wasm": "$rust", "call": "list_vec", "args": [10000, 1000]},

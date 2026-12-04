@@ -786,6 +786,74 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("@release", code)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_box_with_one_owner_is_reused(self) -> None:
+        # Each case ends with no block left allocated, whether the boxes it
+        # takes apart have one owner, and are reused, or several, and are not.
+        declarations = textwrap.dedent("""\
+            enum List = Nil | Cons { head: Int32, tail: &List }
+
+            enum Tree = Leaf | Node { left: &Tree, name: Text, right: &Tree }
+
+            struct L
+
+            impl L =
+                def build(n: Int32, acc: &List) -> &List =
+                    if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+                def map(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } -> &List.Cons { head = head * 10, tail = L.map(tail) }
+                def sum(xs: &List, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } -> L.sum(tail, acc + head)
+                def shared(xs: &List) -> Int32 = L.sum(L.map(xs), 0) + L.sum(xs, 0)
+                def tails(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { tail } -> tail
+                def firsts(xs: &List) -> &List =
+                    match xs with
+                    | List.Cons { head, tail = _ } -> &List.Cons { head = head, tail = &List.Nil }
+                    | _ -> &List.Nil
+                def rename(tree: &Tree, to: Text) -> &Tree =
+                    match tree with
+                    | Tree.Leaf -> &Tree.Leaf
+                    | Tree.Node { left, name = _, right } ->
+                        &Tree.Node { left = L.rename(left, to), name = to, right = L.rename(right, to) }
+                def names(tree: &Tree, so_far: Text) -> Text =
+                    match tree with
+                    | Tree.Leaf -> so_far
+                    | Tree.Node { left, name, right } -> L.names(right, L.names(left, so_far).concat(name))
+                def sets(n: Int32, xs: Span<Text>) -> Span<Text> =
+                    if n == 0 then xs else L.sets(n - 1, xs.set(USize(n - 1), fmt("t{}", n)))
+                def join(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else L.join(xs, i + 1, acc.concat(xs[i]))
+            """)
+
+        def node(name: str) -> str:
+            return f'&Tree.Node {{ left = &Tree.Leaf, name = fmt("{name}{{}}", 1), right = &Tree.Leaf }}'
+
+        cases = {
+            "L.sum(L.map(L.build(5, &List.Nil)), 0)": "150",
+            "L.shared(L.build(5, &List.Nil))": "165",
+            "let xs = L.build(4, &List.Nil) in L.sum(L.map(xs), 0) + L.sum(L.map(xs), 0)": "200",
+            "L.sum(L.tails(L.build(5, &List.Nil)), 0)": "14",
+            "L.sum(L.firsts(L.build(5, &List.Nil)), 0)": "1",
+            f'L.names(L.rename(&Tree.Node {{ left = {node("a")}, name = fmt("b{{}}", 2), right = {node("c")} }}, fmt("x{{}}", 0)), "")': "x0x0x0",
+            f'let t = {node("a")} in L.names(L.rename(t, "z"), "").concat(L.names(t, ""))': "za1",
+            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(3, xs), 0, "")': "t1t2t3",
+            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(2, xs), 0, "").concat(L.join(xs, 0, ""))': "t1t2s2s0s1s2",
+            'let xs = Span<Text>.make(4, |i| fmt("s{}", i)) in L.join(xs.subspan(1, 2).set(0, "new"), 0, "").concat(L.join(xs, 0, ""))': "news2s0s1s2s3",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_memory_values_are_passed_where_they_are(self) -> None:
         declarations = textwrap.dedent("""\
             struct Pt { x: Int32, y: Int32 }
