@@ -116,29 +116,50 @@ def binary(
     if name == "Text":
         return None
     v = valtype(name, pointer)
-    sign = "_u" if name in UNSIGNED else "_s" if name in SIGNED else ""
     if operator in ("==", "!=") and name != "Unit":
         return f"({v}.{OPCODES[operator]} {{0}} {{1}})", "Bool"
     if operator in ("<", "<=", ">", ">=") and name in NUMBERS:
-        return f"({v}.{OPCODES[operator]}{sign} {{0}} {{1}})", "Bool"
-    if operator in ("+", "-", "*") and name in NUMBERS:
-        return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})"), name
-    if operator == "/" and name in NUMBERS:
+        return f"({v}.{OPCODES[operator]}{sign_of(name)} {{0}} {{1}})", "Bool"
+    made = arithmetic(operator, name, v) if name in NUMBERS else None
+    if made is None and name in INTEGERS:
+        made = integer_operation(operator, name, v)
+    return None if made is None else (made, name)
+
+
+def arithmetic(
+    operator: vocab.BinaryOperator, name: vocab.PrimitiveType, v: lir.ValType
+) -> str | None:
+    if operator in ("+", "-", "*"):
+        return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})")
+    if operator == "/":
         # Not wrapped: a quotient fits its type unless `overflow` says it does not.
-        return f"({v}.div{sign} {{0}} {{1}})", name
+        return f"({v}.div{sign_of(name)} {{0}} {{1}})"
+    return None
+
+
+def integer_operation(
+    operator: vocab.BinaryOperator, name: vocab.PrimitiveType, v: lir.ValType
+) -> str | None:
     # Wasm takes a shift count modulo 32 or 64; a narrow type has its own width.
     count = (
         f"(i32.and {{1}} (i32.const {WIDTHS[name] - 1}))" if name in WIDTHS else "{1}"
     )
-    if operator == ">>" and name in INTEGERS:
-        return wrap(name, f"({v}.shr{sign} {{0}} {count})"), name
-    if operator == "<<" and name in INTEGERS:
-        return wrap(name, f"({v}.shl {{0}} {count})"), name
-    if operator == "%" and name in INTEGERS:
-        return wrap(name, f"({v}.rem{sign} {{0}} {{1}})"), name
-    if operator in ("&", "|", "^") and name in INTEGERS:
-        return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})"), name
-    return None
+    match operator:
+        case ">>":
+            return wrap(name, f"({v}.shr{sign_of(name)} {{0}} {count})")
+        case "<<":
+            return wrap(name, f"({v}.shl {{0}} {count})")
+        case "%":
+            return wrap(name, f"({v}.rem{sign_of(name)} {{0}} {{1}})")
+        case "&" | "|" | "^":
+            return wrap(name, f"({v}.{OPCODES[operator]} {{0}} {{1}})")
+        case _:
+            return None
+
+
+def sign_of(name: vocab.PrimitiveType) -> str:
+    """What an instruction that minds the sign ends in; a float's has none."""
+    return "_u" if name in UNSIGNED else "_s" if name in SIGNED else ""
 
 
 def overflow(operator: vocab.BinaryOperator, name: vocab.PrimitiveType) -> str | None:
@@ -167,29 +188,29 @@ def conversion(
     if source not in NUMBERS or target not in NUMBERS:
         return None
     s, v = valtype(source, pointer), valtype(target, pointer)
-    from_sign = "_u" if source in UNSIGNED else "_s"
-    to_sign = "_u" if target in UNSIGNED else "_s"
-    match source in FLOATS, target in FLOATS:
-        case False, False if s == v:
-            converted = "{0}"
-        case False, False:
-            converted = (
-                f"(i64.extend_i32{from_sign} {{0}})"
-                if v == "i64"
-                else "(i32.wrap_i64 {0})"
-            )
-        case False, True:
-            converted = f"({v}.convert_{s}{from_sign} {{0}})"
-        case True, False if target in WIDTHS:
-            # A narrow integer lives in an i32, so it saturates as a float first.
-            low, high = limits(target, pointer)
-            clamped = f"({s}.min ({s}.max {{0}} ({s}.const {low})) ({s}.const {high}))"
-            converted = f"(i32.trunc_sat_{s}{to_sign} {clamped})"
-        case True, False:
-            converted = f"({v}.trunc_sat_{s}{to_sign} {{0}})"
-        case True, True:
-            converted = f"({v}.{'promote' if v == 'f64' else 'demote'}_{s} {{0}})"
-    return wrap(target, converted)
+    if source in FLOATS:
+        return wrap(target, from_float(s, target, pointer))
+    if target in FLOATS:
+        return f"({v}.convert_{s}{sign_of(source)} {{0}})"
+    if s == v:
+        return wrap(target, "{0}")
+    if v == "i64":
+        return f"(i64.extend_i32{sign_of(source)} {{0}})"
+    return wrap(target, "(i32.wrap_i64 {0})")
+
+
+def from_float(
+    s: lir.ValType, target: vocab.PrimitiveType, pointer: lir.ValType
+) -> str:
+    v = valtype(target, pointer)
+    if target in FLOATS:
+        return f"({v}.{'promote' if v == 'f64' else 'demote'}_{s} {{0}})"
+    if target not in WIDTHS:
+        return f"({v}.trunc_sat_{s}{sign_of(target)} {{0}})"
+    # A narrow integer lives in an i32, so it saturates as a float first.
+    low, high = limits(target, pointer)
+    clamped = f"({s}.min ({s}.max {{0}} ({s}.const {low})) ({s}.const {high}))"
+    return f"(i32.trunc_sat_{s}{sign_of(target)} {clamped})"
 
 
 def reinterpret(

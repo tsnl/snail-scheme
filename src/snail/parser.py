@@ -253,19 +253,16 @@ class Builder:
                 raise NotImplementedError()
 
     def build_expr(self, of: Fields) -> ast.BaseNode:
+        built = (
+            self.build_value(of) or self.build_control(of) or self.build_operation(of)
+        )
+        if built is None:
+            raise NotImplementedError()
+        return built
+
+    def build_value(self, of: Fields) -> ast.BaseNode | None:
+        """Literals, names, and what builds a value out of others."""
         match of.kind:
-            case "match_expr":
-                return ast.MatchExpr(
-                    loc=of.loc,
-                    value=of.child("value", ast.Expr),
-                    arms=of.children("arm", ast.MatchArm),
-                )
-            case "match_arm":
-                return ast.MatchArm(
-                    loc=of.loc,
-                    pattern=of.child("pattern", ast.Pattern),
-                    body=of.child("body", ast.Expr),
-                )
             case "case_expr":
                 return ast.CaseExpr(
                     loc=of.loc,
@@ -306,6 +303,42 @@ class Builder:
                 return ast.ParenExpr(
                     loc=of.loc, value=of.optional_child("value", ast.Expr)
                 )
+            case "lambda_expr":
+                return ast.LambdaExpr(
+                    loc=of.loc,
+                    params=of.children("param", ast.LambdaParam),
+                    body=of.child("body", ast.Expr),
+                )
+            case "lambda_param":
+                return ast.LambdaParam(
+                    loc=of.loc,
+                    name=of.text("name"),
+                    type=of.optional_child("type", ast.Type),
+                )
+            case "construction_expr":
+                return ast.ConstructionExpr(
+                    loc=of.loc,
+                    type=of.child("type", ast.IdType),
+                    fields=of.children("field", ast.RecordField),
+                    trailing_comma=of.trailing_comma(),
+                )
+            case _:
+                return None
+
+    def build_control(self, of: Fields) -> ast.BaseNode | None:
+        match of.kind:
+            case "match_expr":
+                return ast.MatchExpr(
+                    loc=of.loc,
+                    value=of.child("value", ast.Expr),
+                    arms=of.children("arm", ast.MatchArm),
+                )
+            case "match_arm":
+                return ast.MatchArm(
+                    loc=of.loc,
+                    pattern=of.child("pattern", ast.Pattern),
+                    body=of.child("body", ast.Expr),
+                )
             case "let_expr":
                 return ast.LetExpr(
                     loc=of.loc,
@@ -321,18 +354,18 @@ class Builder:
                     consequence=of.child("consequence", ast.Expr),
                     alternative=of.child("alternative", ast.Expr),
                 )
-            case "lambda_expr":
-                return ast.LambdaExpr(
+            case "sequence_expr":
+                return ast.SequenceExpr(
                     loc=of.loc,
-                    params=of.children("param", ast.LambdaParam),
-                    body=of.child("body", ast.Expr),
+                    left=of.child("left", ast.Expr),
+                    right=of.child("right", ast.Expr),
                 )
-            case "lambda_param":
-                return ast.LambdaParam(
-                    loc=of.loc,
-                    name=of.text("name"),
-                    type=of.optional_child("type", ast.Type),
-                )
+            case _:
+                return None
+
+    def build_operation(self, of: Fields) -> ast.BaseNode | None:
+        """Calls, reads out of a value, and operators."""
+        match of.kind:
             case "call_expr":
                 return ast.CallExpr(
                     loc=of.loc,
@@ -353,13 +386,6 @@ class Builder:
                         of.text("format"), self.loc(of.required("format"))
                     ),
                     arguments=of.children("argument", ast.Expr),
-                    trailing_comma=of.trailing_comma(),
-                )
-            case "construction_expr":
-                return ast.ConstructionExpr(
-                    loc=of.loc,
-                    type=of.child("type", ast.IdType),
-                    fields=of.children("field", ast.RecordField),
                     trailing_comma=of.trailing_comma(),
                 )
             case "method_call_expr":
@@ -415,14 +441,8 @@ class Builder:
                     operator=cast(vocab.BinaryOperator, of.text("operator")),
                     right=of.child("right", ast.Expr),
                 )
-            case "sequence_expr":
-                return ast.SequenceExpr(
-                    loc=of.loc,
-                    left=of.child("left", ast.Expr),
-                    right=of.child("right", ast.Expr),
-                )
             case _:
-                raise NotImplementedError()
+                return None
 
     def build_pattern(self, of: Fields) -> ast.BaseNode:
         match of.kind:
