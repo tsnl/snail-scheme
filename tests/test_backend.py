@@ -945,6 +945,88 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, "not-owned")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_box_is_rebuilt_where_it_was_taken_apart(self) -> None:
+        # A box with one owner is rebuilt in its own block, writing only what
+        # changed, and a call whose answer fills its last field writes it
+        # there itself, as a tail call: `ones` walks a million cells in
+        # constant stack. Each case ends with no block left allocated.
+        declarations = textwrap.dedent("""\
+            enum List = Nil | Cons { head: Int32, tail: Own<List> }
+
+            struct Node { left: Option<Own<Node>>, key: Int32, right: Option<Own<Node>> }
+
+            struct W
+
+            impl W =
+                def build(n: Int32, acc: Own<List>) -> Own<List> =
+                    if n == 0 then acc else W.build(n - 1, &List.Cons { head = n, tail = acc })
+                def eat(xs: Own<List>, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } -> W.eat(tail, acc + head)
+                def ones(xs: Own<List>) -> Own<List> =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head = _, tail } -> &List.Cons { head = 1, tail = W.ones(tail) }
+                def keep_if(xs: Own<List>, keep: Bool) -> Own<List> =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } ->
+                        if keep then &List.Cons { head = head + 10, tail = tail } else tail
+                def check(xs: Own<List>, look: Bool) -> Bool =
+                    match xs with
+                    | List.Nil -> false
+                    | List.Cons { head, tail } ->
+                        look and W.eat(&List.Cons { head = head, tail = tail }, 0) > 5
+                def twin(xs: Own<List>) -> Own<List> =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } ->
+                        &List.Cons { head = head, tail = &List.Cons { head = head, tail = tail } }
+                def total(xs: Own<List>) -> Own<List> =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } -> &List.Cons { head = W.eat(tail, head), tail = &List.Nil }
+                def insert(tree: Option<Own<Node>>, key: Int32) -> Option<Own<Node>> =
+                    match tree with
+                    | Option.None ->
+                        Option.Some { value = &Node { left = Option.None, key = key, right = Option.None } }
+                    | Option.Some { value } -> W.inserted(value, key)
+                def inserted(node: Own<Node>, key: Int32) -> Option<Own<Node>> =
+                    match node with
+                    | Node { left, key = at, right } ->
+                        if key < at then
+                            Option.Some { value = &Node { left = W.insert(left, key), key = at, right = right } }
+                        else
+                            Option.Some { value = &Node { left = left, key = at, right = W.insert(right, key) } }
+                def fill(n: Int32, tree: Option<Own<Node>>) -> Option<Own<Node>> =
+                    if n == 0 then tree else W.fill(n - 1, W.insert(tree, (n * 37) % 101))
+                def keys(tree: Option<Own<Node>>, so_far: Int32) -> Int32 =
+                    match tree with
+                    | Option.None -> so_far
+                    | Option.Some { value } -> W.keys_of(value, so_far)
+                def keys_of(node: Own<Node>, so_far: Int32) -> Int32 =
+                    match node with
+                    | Node { left, key, right } -> W.keys(right, W.keys(left, so_far) * 3 % 1000003 + key)
+            """)
+        cases = {
+            "W.eat(W.ones(W.build(1000000, &List.Nil)), 0)": "1000000",
+            "W.eat(W.keep_if(W.build(3, &List.Nil), true), 0)": "16",
+            "W.eat(W.keep_if(W.build(3, &List.Nil), false), 0)": "5",
+            "if W.check(W.build(3, &List.Nil), true) then 1 else 0": "1",
+            "if W.check(W.build(3, &List.Nil), false) then 1 else 0": "0",
+            "W.eat(W.twin(W.build(2, &List.Nil)), 0)": "4",
+            "W.eat(W.total(W.build(4, &List.Nil)), 0)": "10",
+            "W.keys(W.fill(100, Option.None), 0)": "642264",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_memory_values_are_passed_where_they_are(self) -> None:
         declarations = textwrap.dedent("""\
             struct Pt { x: Int32, y: Int32 }
