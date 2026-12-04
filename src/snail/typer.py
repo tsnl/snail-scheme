@@ -26,6 +26,7 @@ from .scopes import (
     bind_type_parameters,
     lookup_type,
     require_unique_names,
+    resolve_result_type,
     resolve_type,
     type_names_mentioned,
 )
@@ -529,26 +530,22 @@ class Typer:
             self.context.resolve_bounded_type(a, scope) for a in node.type_arguments
         )
         if isinstance(found, Cast):
-            if len(type_arguments) != 1:
-                raise TypeCheckError(
-                    node.loc,
-                    "type-argument-count",
-                    f"{node.method} takes one type argument, as in"
-                    f" value.{node.method}::<T>()",
-                )
-            found, type_arguments = (
-                self.resolve_cast(found, type_arguments[0], node.loc),
-                (),
-            )
+            found, type_arguments = self.cast_to(found, type_arguments, node), ()
         counts_differ = len(node.arguments) != len(found.params)
         if has_receiver == found.static or type_arguments or counts_differ:
             on = "its type" if found.static else "a receiver"
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"{node.method} takes {on} and {len(found.params)} arguments",
-            )
+            message = f"{node.method} takes {on} and {len(found.params)} arguments"
+            raise TypeCheckError(node.loc, "argument-count", message)
         return found
+
+    def cast_to(
+        self, found: Cast, type_arguments: tuple[t.Type, ...], node: MethodCall
+    ) -> Builtin:
+        if len(type_arguments) != 1:
+            as_in = f"value.{node.method}::<T>()"
+            message = f"{node.method} takes one type argument, as in {as_in}"
+            raise TypeCheckError(node.loc, "type-argument-count", message)
+        return self.resolve_cast(found, type_arguments[0], node.loc)
 
     def visit_builtin_call(
         self, node: MethodCall, method: Builtin, arguments: tuple[t.Type, ...]
@@ -563,36 +560,34 @@ class Typer:
         self, method: Method, node: MethodCall, expected: t.Type | None, scope: Scope
     ) -> Signature:
         """A method as its caller sees it: a trait's declaration when it has
-        one, with the type arguments written, or what the expected type says
-        of them."""
+        one, in the caller's own types."""
         view = self.context.caller_declaration(method)
-        formals = tuple(f.name for f in view.formals)
         if len(node.arguments) != len(view.params):
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"{node.method} expects {len(view.params)} arguments,"
-                f" got {len(node.arguments)}",
-            )
+            wanted = f"{node.method} expects {len(view.params)} arguments"
+            message = f"{wanted}, got {len(node.arguments)}"
+            raise TypeCheckError(node.loc, "argument-count", message)
         written = {
             **self.context.declaring_module(method, view).visible,
             **dict(method.bindings),
             "Self": method.receiver,
         }
+        formals = tuple(f.name for f in view.formals)
         parameters = tuple(p.type for p in view.params)
-        signature = Signature(formals, written, parameters, view.return_type, {})
-        if node.type_arguments or not formals:
-            return replace(
-                signature, bound=self.written_type_arguments(node, method, scope)
-            )
+        bound = self.known_type_arguments(method, node, expected, scope)
+        return Signature(formals, written, parameters, view.return_type, bound)
+
+    def known_type_arguments(
+        self, method: Method, node: MethodCall, expected: t.Type | None, scope: Scope
+    ) -> Mapping[str, t.Type]:
+        """A call's type arguments before its arguments are seen: the ones
+        written, or what the expected type says of the result."""
+        view = self.context.caller_declaration(method)
+        if node.type_arguments or not view.formals:
+            return self.written_type_arguments(node, method, scope)
         if view.return_type is None or expected is None:
-            return signature
-        return replace(
-            signature,
-            bound=bind_type_parameters(
-                view.return_type, expected, frozenset(formals), {}
-            ),
-        )
+            return {}
+        formals = frozenset(f.name for f in view.formals)
+        return bind_type_parameters(view.return_type, expected, formals, {})
 
     def written_type_arguments(
         self, node: MethodCall, method: Method, scope: Scope
@@ -742,23 +737,11 @@ class Typer:
         wanted = self.signature_shape(required, visible, trait.module)
         if wanted == self.signature_shape(d, {**types, "Self": self_type}, impl.module):
             return
-        scope = self.context.with_rigid_parameters(
-            visible, trait.module, required.formals
-        )
-        spelled = ", ".join(
-            t.describe(resolve_type(p.type, scope)) for p in required.params
-        )
-        result = (
-            t.UNIT
-            if required.return_type is None
-            else resolve_type(required.return_type, scope)
-        )
-        raise TypeCheckError(
-            d.loc,
-            "signature-mismatch",
-            f"{d.name} must take ({spelled}) -> {t.describe(result)}"
-            f" to implement {trait.name}",
-        )
+        context = self.context
+        scope = context.with_rigid_parameters(visible, trait.module, required.formals)
+        must = f"{d.name} must take {spell_signature(required, scope)}"
+        message = f"{must} to implement {trait.name}"
+        raise TypeCheckError(d.loc, "signature-mismatch", message)
 
     def signature_shape(
         self,
@@ -769,27 +752,20 @@ class Typer:
         """A method's signature, to compare with another's: its own type
         parameters are named by position, so their names do not matter."""
         formals = {
-            f.name: t.ParamType(
-                f"#{index}",
-                tuple(
-                    sorted(
-                        self.context.type_parameter(f, None, module).bounds,
-                        key=lambda b: b.qualified,
-                    )
-                ),
-                None,
-            )
+            f.name: self.parameter_by_position(f, index, module)
             for index, f in enumerate(node.formals)
         }
         scope = {**types, **formals}
-        return (
-            node.has_self,
-            tuple(formals.values()),
-            tuple(resolve_type(p.type, scope) for p in node.params),
-            t.UNIT
-            if node.return_type is None
-            else resolve_type(node.return_type, scope),
-        )
+        parameters = tuple(resolve_type(p.type, scope) for p in node.params)
+        result = resolve_result_type(node, scope)
+        return node.has_self, tuple(formals.values()), parameters, result
+
+    def parameter_by_position(
+        self, formal: ast.Formal, index: int, module: t.Module
+    ) -> t.ParamType:
+        bounds = self.context.type_parameter(formal, None, module).bounds
+        ordered = tuple(sorted(bounds, key=lambda b: b.qualified))
+        return t.ParamType(f"#{index}", ordered, None)
 
     def reject_overlap(self, later: t.ImplDecl) -> None:
         """Two impls that give one type the same method are an error when
@@ -990,11 +966,13 @@ class Signature:
 
 def expect_type(expected: t.Type, found: t.Type, loc: Loc) -> None:
     if found != expected:
-        raise TypeCheckError(
-            loc,
-            "type-mismatch",
-            f"expected {t.describe(expected)}, found {t.describe(found)}",
-        )
+        message = f"expected {t.describe(expected)}, found {t.describe(found)}"
+        raise TypeCheckError(loc, "type-mismatch", message)
+
+
+def spell_signature(node: ast.Def, scope: Scope) -> str:
+    parameters = ", ".join(t.describe(resolve_type(p.type, scope)) for p in node.params)
+    return f"({parameters}) -> {t.describe(resolve_result_type(node, scope))}"
 
 
 def boxed_hint(expected: t.Type | None) -> t.Type | None:

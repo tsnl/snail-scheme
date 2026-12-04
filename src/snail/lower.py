@@ -27,6 +27,7 @@ from .scopes import (
     Scope,
     declare,
     require_unique_names,
+    resolve_result_type,
     resolve_type,
     round_up,
 )
@@ -211,9 +212,8 @@ class Program:
         root = Specialization(main, ())
         self.request_specialization(root)
         self.lower_requested()
-        returned = main.node.return_type
         scope = self.context.method_scope(main, ())
-        result = t.UNIT if returned is None else resolve_type(returned, scope)
+        result = resolve_result_type(main.node, scope)
         self.export_main(root.name, result)
 
     def lower_method(
@@ -634,30 +634,35 @@ class Program:
         """Work out a const. For now its value is a literal, and its type is
         Pod, so the value is its bytes and nothing else."""
         node, module = declared.node, declared.module
-        type_ = self.context.resolve_bounded_type(node.type, module.visible)
-        if not self.context.implements(type_, self.context.prelude_trait("Pod")):
-            raise TypeCheckError(
-                node.type.loc,
-                "not-pod",
-                f"a const is Pod, and {t.describe(type_)} is not",
-            )
+        type_ = self.constant_type(declared)
         if not is_constant(node.value):
-            raise TypeCheckError(
-                node.value.loc,
-                "not-constant",
-                "a const is a literal: a number, or an array or a record of literals",
-            )
+            only = "a const is a literal: a number, or an array or a record of literals"
+            raise TypeCheckError(node.value.loc, "not-constant", only)
         name = f"const {module.name}.{node.name}"
         lowerer = Lowerer(self, name, Slots(self.pointer))
         body = Body(Typer(self.context, module), lowerer, module.visible, {})
-        checked = body.expr_of_type(node.value, type_).ir
+        number = body.expr_of_type(node.value, type_).ir
+        return self.constant_in_place(node.value, type_, number)
+
+    def constant_type(self, declared: t.ConstDecl) -> t.Type:
+        context, written = self.context, declared.node.type
+        type_ = context.resolve_bounded_type(written, declared.module.visible)
+        if not context.implements(type_, context.prelude_trait("Pod")):
+            message = f"a const is Pod, and {t.describe(type_)} is not"
+            raise TypeCheckError(written.loc, "not-pod", message)
+        return type_
+
+    def constant_in_place(
+        self, value: ast.Expr, type_: t.Type, number: lir.Expr
+    ) -> Typed:
+        """A number is the number, and a value in memory is the address of
+        its bytes in the module's data."""
         if self.context.is_zero_size(type_):
             return Typed(lir.Nothing(), type_)
         if self.scalar_type(type_) is not None:
-            return Typed(checked, type_)
-        address = self.static_data(
-            self.literal_bytes(node.value, type_), self.context.layout(type_).align
-        )
+            return Typed(number, type_)
+        align = self.context.layout(type_).align
+        address = self.static_data(self.literal_bytes(value, type_), align)
         return Typed(lir.Const(self.pointer, address), type_)
 
     def literal_bytes(self, node: ast.Expr, type_: t.Type) -> bytes:
@@ -701,20 +706,23 @@ class Program:
             case ast.Struct() | ast.Enum():
                 self.context.layout(self.context.rigid_declared_type(module, node))
             case ast.Trait():
-                trait = module.visible[node.name]
-                assert isinstance(trait, t.TraitDecl)
-                self_type = t.ParamType(
-                    "Self", self.context.with_supertraits(trait), None
-                )
-                self.lower_defs(node.body, module.visible, self_type, module)
+                self.lower_trait(module, node)
             case ast.Impl():
-                types = self.context.with_rigid_parameters(
-                    module.visible, module, node.formals
-                )
-                self_type = self.context.resolve_bounded_type(node.type, types)
-                impl = self.context.impl_declared_by(node)
-                Typer(self.context, module).visit_impl(impl, self_type, types)
-                self.lower_defs(node.def_list, types, self_type, module)
+                self.lower_impl(module, node)
+
+    def lower_trait(self, module: t.Module, node: ast.Trait) -> None:
+        trait = module.visible[node.name]
+        assert isinstance(trait, t.TraitDecl)
+        self_type = t.ParamType("Self", self.context.with_supertraits(trait), None)
+        self.lower_defs(node.body, module.visible, self_type, module)
+
+    def lower_impl(self, module: t.Module, node: ast.Impl) -> None:
+        context = self.context
+        types = context.with_rigid_parameters(module.visible, module, node.formals)
+        self_type = context.resolve_bounded_type(node.type, types)
+        impl = context.impl_declared_by(node)
+        Typer(context, module).visit_impl(impl, self_type, types)
+        self.lower_defs(node.def_list, types, self_type, module)
 
     def lower_defs(
         self,
@@ -841,24 +849,24 @@ class Program:
         """Export the entry as `main`. One that answers a memory value or a
         box is wrapped: the host does not say where to put a result, and
         nobody would release it."""
-        main = self.functions[name]
         if not self.in_memory(result) and not self.holds_counted_block(result):
-            self.functions[name] = replace(main, export="main")
+            self.functions[name] = replace(self.functions[name], export="main")
             return
         slots = Slots(self.pointer)
-        if self.in_memory(result):
-            into = slots.take(self.context.layout(result))
-            body = effects_in_turn(
-                (lir.Call(name, (), self.pointer, into), self.release_at(result, into))
-            )
-        else:
-            erased = t.erase(result)
-            assert isinstance(erased, t.BoxType)
-            release = self.release_box_function(erased.element)
-            body = lir.Call(release, (lir.Call(name, (), self.pointer),), lir.Empty())
+        body = self.call_then_release(name, result, slots)
         self.functions["@main"] = lir.Function(
             "@main", (), lir.Empty(), body, export="main", frame=slots.frame
         )
+
+    def call_then_release(self, name: str, result: t.Type, slots: Slots) -> lir.Expr:
+        if self.in_memory(result):
+            into = slots.take(self.context.layout(result))
+            called = lir.Call(name, (), self.pointer, into)
+            return effects_in_turn((called, self.release_at(result, into)))
+        erased = t.erase(result)
+        assert isinstance(erased, t.BoxType)
+        release = self.release_box_function(erased.element)
+        return lir.Call(release, (lir.Call(name, (), self.pointer),), lir.Empty())
 
     def in_memory(self, type_: t.Type) -> bool:
         return not self.context.is_zero_size(type_) and self.scalar_type(type_) is None
@@ -1899,26 +1907,25 @@ class Lowerer:
     def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
         """`&e`: a new box. The block is a count of 1, then the value; an
         array's length comes between the two."""
-        program, context = self.program, self.context
+        program = self.program
         erased = t.erase(value.type)
         header = program.box_header_bytes(value.type)
         box = self.slots.local(program.pointer)
-        length = (
-            (program.write_word(box, 1, erased.count),)
-            if isinstance(erased, t.ArrayType)
-            else ()
-        )
+        taken = self.owned_value(value)
         fill = (
-            program.write_word(box, 0, 1),
-            *length,
-            program.store_value(value.type, box, header, self.owned_value(value)),
+            *self.new_box_counts(box, erased),
+            program.store_value(value.type, box, header, taken),
         )
-        size = lir.Const(program.pointer, header + context.size(erased))
+        size = lir.Const(program.pointer, header + self.context.size(erased))
         made = lir.Call("@alloc", (size,), program.pointer)
         owned = program.own_place(self.slots, type_, box)
-        return Typed(
-            lir.Let(box.name, made, effects_then_value(fill, box)), type_, owned
-        )
+        boxed = lir.Let(box.name, made, effects_then_value(fill, box))
+        return Typed(boxed, type_, owned)
+
+    def new_box_counts(self, box: lir.Local, held: t.Type) -> tuple[lir.Expr, ...]:
+        if isinstance(held, t.ArrayType):
+            return self.program.new_boxed_array(box, held.count)
+        return (self.program.write_word(box, 0, 1),)
 
     def unbox(self, boxed: Typed) -> Typed:
         assert isinstance(boxed.type, t.BoxType)
@@ -1990,17 +1997,15 @@ class Lowerer:
         any is handed to its `display`, which may release it."""
         program = self.program
         site = binding_site("fmt", node.loc)
-        held = tuple(
-            (
-                lir.Local(f"{site}.value{i}", program.ir_type(a.type)),
-                self.owned_stable_value(a),
-            )
+        locals_ = tuple(
+            lir.Local(f"{site}.value{i}", program.ir_type(a.type))
             for i, a in enumerate(arguments)
         )
+        held = tuple(zip(locals_, map(self.owned_stable_value, arguments), strict=True))
         texts = tuple(
             self.call_display(method, Typed(local, a.type), written.loc)
-            for method, a, (local, _), written in zip(
-                displays, arguments, held, node.arguments, strict=True
+            for method, local, a, written in zip(
+                displays, locals_, arguments, node.arguments, strict=True
             )
         )
         literals = tuple(piece.encode("utf-8") for piece in node.pieces)
@@ -2282,20 +2287,23 @@ class Lowerer:
         self.define_closure_code(closure, type_.result, body)
         slot = self.slots.take(self.context.layout(type_))
         code = lir.Store(slot, 0, program.table_index(closure.name), 32)
-        if not closure.captures:
+        if closure.captures:
+            made = self.with_new_environment(node, closure, code, slot)
+        else:
             made = effects_then_value((code, program.write_word(slot, 1, 0)), slot)
-            return Typed(made, type_, program.own_place(self.slots, type_, slot))
+        return Typed(made, type_, program.own_place(self.slots, type_, slot))
+
+    def with_new_environment(
+        self, node: ast.LambdaExpr, closure: Closure, code: lir.Expr, slot: lir.Frame
+    ) -> lir.Expr:
+        program = self.program
         box = lir.Local(binding_site("env", node.loc), program.pointer)
         fill = self.fill_environment(closure, box)
         _, size = self.environment_layout(closure.captures)
-        allocated = lir.Call(
-            "@alloc", (lir.Const(program.pointer, size),), program.pointer
-        )
-        filled = effects_then_value(
-            (*fill, code, program.write_word(slot, 1, box)), slot
-        )
-        owned = program.own_place(self.slots, type_, slot)
-        return Typed(lir.Let(box.name, allocated, filled), type_, owned)
+        bytes_ = lir.Const(program.pointer, size)
+        allocated = lir.Call("@alloc", (bytes_,), program.pointer)
+        written = (*fill, code, program.write_word(slot, 1, box))
+        return lir.Let(box.name, allocated, effects_then_value(written, slot))
 
     def define_closure_code(
         self, closure: Closure, result: t.Type, body: Typed

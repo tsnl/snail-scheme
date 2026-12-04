@@ -25,6 +25,7 @@ __all__ = [
     "declare",
     "lookup_type",
     "require_unique_names",
+    "resolve_result_type",
     "resolve_type",
     "round_up",
     "trait_named",
@@ -227,26 +228,16 @@ class Context:
     def require_pod(self, impl: t.ImplDecl, type_: t.Type) -> None:
         """A struct that says it is Pod: every field is, and no byte of the
         struct is padding, which would be read as data."""
-        pod, loc = self.prelude_trait("Pod"), impl.node.loc
+        pod, loc, named = self.prelude_trait("Pod"), impl.node.loc, t.describe(type_)
         if impl.node.formals or not isinstance(type_, t.StructType):
-            raise TypeCheckError(
-                loc, "not-pod", "only a struct with no type parameters can be Pod"
-            )
+            raise not_pod(loc, "only a struct with no type parameters can be Pod")
         for f in self.fields(type_):
             if not self.implements(f.type, pod):
-                raise TypeCheckError(
-                    loc,
-                    "not-pod",
-                    f"{t.describe(type_)}.{f.name} is a {t.describe(f.type)},"
-                    " which is not Pod",
-                )
+                is_a = f"{named}.{f.name} is a {t.describe(f.type)}"
+                raise not_pod(loc, f"{is_a}, which is not Pod")
         if not self.has_no_padding(type_):
-            raise TypeCheckError(
-                loc,
-                "not-pod",
-                f"{t.describe(type_)} has padding between or after its fields;"
-                " order them so that none is needed",
-            )
+            padded = f"{named} has padding between or after its fields"
+            raise not_pod(loc, f"{padded}; order them so that none is needed")
 
     def prelude_trait(self, name: str) -> t.TraitDecl:
         trait = self.declarations.modules[modules.prelude().name].visible[name]
@@ -600,29 +591,27 @@ class Context:
 
     def method_scope(self, method: Method, arguments: tuple[t.Type, ...]) -> Scope:
         """What type names mean in a method's body at its type arguments. Each
-        type parameter is a type of its own there, and so is `Self` in a
-        trait's own method."""
-        home = self.declaring_module(method, method.node)
-        types = home.visible
-        impl_formals = {
-            f.name: self.type_parameter(f, actual, method.impl.module)
-            for f, (_, actual) in zip(
-                method.impl.node.formals, method.bindings, strict=True
-            )
+        type parameter is a type of its own there."""
+        impl, home = method.impl, self.declaring_module(method, method.node)
+        of_impl = {
+            f.name: self.type_parameter(f, actual, impl.module)
+            for f, (_, actual) in zip(impl.node.formals, method.bindings, strict=True)
         }
         own = {
             f.name: self.type_parameter(f, actual, home)
             for f, actual in zip(method.node.formals, arguments, strict=True)
         }
-        if method.node in method.impl.node.def_list:
-            self_type = resolve_type(method.impl.node.type, {**types, **impl_formals})
-        else:
-            trait = method.impl.trait
-            assert trait is not None
-            self_type = t.ParamType(
-                "Self", self.with_supertraits(trait), method.receiver
-            )
-        return {**types, **impl_formals, "Self": self_type, **own}
+        outer = {**home.visible, **of_impl}
+        return {**outer, "Self": self.self_type(method, outer), **own}
+
+    def self_type(self, method: Method, scope: Scope) -> t.Type:
+        """`Self` is the impl's type in an impl's method. In a trait's own
+        method it is a type of its own, which stands for the receiver."""
+        impl = method.impl
+        if method.node in impl.node.def_list:
+            return resolve_type(impl.node.type, scope)
+        assert impl.trait is not None
+        return t.ParamType("Self", self.with_supertraits(impl.trait), method.receiver)
 
 
 @dataclass(frozen=True)
@@ -683,6 +672,10 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
             )
         case _:
             return ()
+
+
+def not_pod(loc: Loc, message: str) -> TypeCheckError:
+    return TypeCheckError(loc, "not-pod", message)
 
 
 def ambiguous_method_error(
@@ -846,21 +839,21 @@ def visible_names(
             raise TypeCheckError(loc, "missing-module", f"no module {module}")
         for name in names:
             if name not in exported[module]:
-                raise TypeCheckError(
-                    loc, "missing-symbol", f"{module} does not export {name}"
-                )
-            if name in seen and module not in locs:
-                # The prelude is imported without being written: point at
-                # the declaration that takes one of its names.
-                raise TypeCheckError(
-                    seen[name].node.loc,
-                    "duplicate-name",
-                    f"{name} is already named by the prelude",
-                )
+                message = f"{module} does not export {name}"
+                raise TypeCheckError(loc, "missing-symbol", message)
             if name in seen:
-                raise TypeCheckError(loc, "duplicate-name", f"{name} is already named")
+                raise already_named(name, seen[name], locs.get(module))
             seen[name] = exported[module][name]
     return seen
+
+
+def already_named(name: str, first: Named, written: Loc | None) -> TypeCheckError:
+    """The prelude is imported without being written: its error points at
+    the declaration that takes one of its names."""
+    if written is not None:
+        return TypeCheckError(written, "duplicate-name", f"{name} is already named")
+    message = f"{name} is already named by the prelude"
+    return TypeCheckError(first.node.loc, "duplicate-name", message)
 
 
 def declare_impl(node: ast.Impl, module: t.Module) -> t.ImplDecl:
@@ -1038,18 +1031,9 @@ def derived_impls(
 
 
 def derive_impl(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
-    """`impl T: Trait` for the type, each type parameter bounded by the trait too."""
+    """`impl T: Trait` for the type, each type parameter bounded by the trait
+    too. A const parameter has no bounds, and is named as a length is."""
     loc = trait.loc
-    match trait.name:
-        case "PartialEq":
-            defs = (equality_method(node, loc),)
-        case "Eq" | "Pod":
-            defs = ()
-        case _:
-            raise TypeCheckError(
-                loc, "not-derivable", f"{trait.name} cannot be derived"
-            )
-    # A const parameter has no bounds, and is named as a length is.
     formals = tuple(
         f if f.type else replace(f, bounds=(*f.bounds, trait)) for f in node.formals
     )
@@ -1058,32 +1042,30 @@ def derive_impl(node: ast.Struct | ast.Enum, trait: ast.IdType) -> ast.Impl:
         for f in node.formals
     )
     head = ast.IdType(loc=loc, name=node.name, arguments=arguments)
+    defs = derived_methods(node, trait)
     return ast.Impl(loc=loc, formals=formals, trait=trait, type=head, def_list=defs)
+
+
+def derived_methods(
+    node: ast.Struct | ast.Enum, trait: ast.IdType
+) -> tuple[ast.Def, ...]:
+    match trait.name:
+        case "PartialEq":
+            return (equality_method(node, trait.loc),)
+        case "Eq" | "Pod":
+            return ()
+        case _:
+            message = f"{trait.name} cannot be derived"
+            raise TypeCheckError(trait.loc, "not-derivable", message)
 
 
 def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
     """`eq` compares field by field, or case then its fields."""
     other = ast.Param(loc=loc, name="other", type=ast.IdType(loc=loc, name="Self"))
     if isinstance(node, ast.Struct):
-        body = all_equal(
-            tuple(
-                (
-                    field_read("self", f.declaration.name, loc),
-                    field_read("other", f.declaration.name, loc),
-                )
-                for f in node.field_list
-            ),
-            loc,
-        )
+        body = struct_equality(node, loc)
     else:
-        body = ast.MatchExpr(
-            loc=loc,
-            value=ast.LidExpr(loc=loc, name="self"),
-            arms=tuple(
-                case_equality(node.name, c, len(node.cases) == 1, loc)
-                for c in node.cases
-            ),
-        )
+        body = enum_equality(node, loc)
     return ast.Def(
         loc=loc,
         name="eq",
@@ -1094,46 +1076,65 @@ def equality_method(node: ast.Struct | ast.Enum, loc: Loc) -> ast.Def:
     )
 
 
+def struct_equality(node: ast.Struct, loc: Loc) -> ast.Expr:
+    names = tuple(f.declaration.name for f in node.field_list)
+    pairs = tuple(
+        (field_read("self", name, loc), field_read("other", name, loc))
+        for name in names
+    )
+    return all_equal(pairs, loc)
+
+
+def enum_equality(node: ast.Enum, loc: Loc) -> ast.Expr:
+    alone = len(node.cases) == 1
+    arms = tuple(case_equality(node.name, case, alone, loc) for case in node.cases)
+    return ast.MatchExpr(loc=loc, value=ast.LidExpr(loc=loc, name="self"), arms=arms)
+
+
 def case_equality(enum: str, case: ast.EnumCase, alone: bool, loc: Loc) -> ast.MatchArm:
     """`| E.C { f = l } -> match other with | E.C { f = r } -> l == r | _ -> false`
 
     An enum's only case needs no `| _ -> false`, which nothing would reach.
-
-    Derived code all stands at the attribute, and a local is named where it is
-    bound, so each case's bindings carry the case's name to stay apart.
     """
-    names = tuple(f.declaration.name for f in case.fields)
-
-    def pattern(side: str) -> ast.CasePattern:
-        fields = tuple(
-            ast.FieldPattern(
-                loc=loc,
-                name=name,
-                pattern=ast.BindPattern(loc=loc, name=f"{side}_{case.name}_{name}"),
-            )
-            for name in names
-        )
-        return ast.CasePattern(loc=loc, type=enum, case=case.name, fields=fields)
-
     pairs = tuple(
-        (
-            ast.LidExpr(loc=loc, name=f"left_{case.name}_{name}"),
-            ast.LidExpr(loc=loc, name=f"right_{case.name}_{name}"),
-        )
-        for name in names
+        (bound_field("left", case, f, loc), bound_field("right", case, f, loc))
+        for f in case.fields
     )
-    same = ast.MatchArm(loc=loc, pattern=pattern("right"), body=all_equal(pairs, loc))
-    other = ast.MatchArm(
+    right = case_pattern(enum, case, "right", loc)
+    same = ast.MatchArm(loc=loc, pattern=right, body=all_equal(pairs, loc))
+    never = ast.MatchArm(
         loc=loc,
         pattern=ast.WildcardPattern(loc=loc),
         body=ast.BoolExpr(loc=loc, value=False),
     )
-    inner = ast.MatchExpr(
-        loc=loc,
-        value=ast.LidExpr(loc=loc, name="other"),
-        arms=(same,) if alone else (same, other),
+    arms = (same,) if alone else (same, never)
+    inner = ast.MatchExpr(loc=loc, value=ast.LidExpr(loc=loc, name="other"), arms=arms)
+    return ast.MatchArm(
+        loc=loc, pattern=case_pattern(enum, case, "left", loc), body=inner
     )
-    return ast.MatchArm(loc=loc, pattern=pattern("left"), body=inner)
+
+
+def case_pattern(enum: str, case: ast.EnumCase, side: str, loc: Loc) -> ast.CasePattern:
+    """A case's pattern that binds each field to a name of its side's."""
+    fields = tuple(
+        ast.FieldPattern(
+            loc=loc,
+            name=f.declaration.name,
+            pattern=ast.BindPattern(loc=loc, name=side_name(side, case, f)),
+        )
+        for f in case.fields
+    )
+    return ast.CasePattern(loc=loc, type=enum, case=case.name, fields=fields)
+
+
+def bound_field(side: str, case: ast.EnumCase, f: ast.Field, loc: Loc) -> ast.Expr:
+    return ast.LidExpr(loc=loc, name=side_name(side, case, f))
+
+
+def side_name(side: str, case: ast.EnumCase, f: ast.Field) -> str:
+    """Derived code all stands at the attribute, and a local is named where
+    it is bound, so each case's bindings carry the case's name to stay apart."""
+    return f"{side}_{case.name}_{f.declaration.name}"
 
 
 def field_read(name: str, field_name: str, loc: Loc) -> ast.Expr:
@@ -1186,6 +1187,13 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
             return resolve_named_type(node, scope)
         case _:
             raise NotImplementedError()
+
+
+def resolve_result_type(node: ast.Def, scope: Scope) -> t.Type:
+    """A def that writes no result type answers Unit."""
+    if node.return_type is None:
+        return t.UNIT
+    return resolve_type(node.return_type, scope)
 
 
 def resolve_record_type(node: ast.RecordType, scope: Scope) -> t.RecordType:
