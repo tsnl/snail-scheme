@@ -530,11 +530,14 @@ class Context:
         return None
 
     def is_linear(self, type_: t.Type) -> bool:
-        """Whether a value of the type holds an `Arc`, a `Box`, a `Ref` or a
-        `Hole`, itself or in a part. Such a value is used exactly once: handed
-        over, taken apart, dropped, or cloned in writing."""
+        """Whether a value of the type holds a `Box`, a `Vec` or a `Hole`,
+        itself or in a part. Such a value is used exactly once: handed over,
+        taken apart, dropped, or cloned in writing. An `Arc` is shared and
+        counted, and what it holds is read through it, never taken."""
         match t.erase(type_):
-            case t.BoxType() | t.HoleType() | t.VecType():
+            case t.BoxType(unique=unique):
+                return unique
+            case t.HoleType() | t.VecType():
                 return True
             case t.ArrayType(element=element):
                 return self.is_linear(element)

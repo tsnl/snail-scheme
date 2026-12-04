@@ -550,6 +550,9 @@ class BackendTests(unittest.TestCase):
             | Empty
             derive(PartialEq)
 
+            enum List<T: Any> = Nil | Cons { head: T, tail: Arc<List<T>> }
+            derive(PartialEq, Eq)
+
             struct Pair<A: Any, B: Any>
             { left: A
             , right: B }
@@ -562,10 +565,13 @@ class BackendTests(unittest.TestCase):
                 def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
                 def main() -> Int32 =
                     let p = Point { x = 1, y = 2 } in
+                    let l = List.Cons { head = 1, tail = arc(List.Cons { head = 2, tail = arc(List<Int32>.Nil) }) } in
                     Main.bit(p == Point { y = 2, x = 1 }, 1)
                         + Main.bit(p != Point { x = 1, y = 3 }, 2)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8)
+                        + Main.bit(l == List.Cons { head = 1, tail = arc(List.Cons { head = 2, tail = arc(List.Nil) }) }, 16)
+                        + Main.bit(l == List.Cons { head = 1, tail = arc(List.Nil) }, 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
                         + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
@@ -573,8 +579,8 @@ class BackendTests(unittest.TestCase):
                         + Main.bit(() == (), 1024)
                         + Main.bit(Shape.Empty == Shape.Empty, 2048)
             """)
-        # Each comparison that holds sets its bit; the 8 one must not.
-        self.assertEqual(execute(compile_text(program)), "4039")
+        # Each comparison that holds sets its bit; the 8 and 32 ones must not.
+        self.assertEqual(execute(compile_text(program)), "4055")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_arrays_compare(self) -> None:
@@ -646,6 +652,7 @@ class BackendTests(unittest.TestCase):
             "Ask.points(Ask.three(1), Ask.three(2))": False,
             "grid == grid": True,
             "grid == other": False,
+            "arc([[1, 2], [3, 4]]) == arc([[1, 2], [3, 4]])": True,
             "[a, b].span() == [a, b].span()": True,
             "[a, b].span() == [a, a].span()": False,
         }
@@ -801,8 +808,25 @@ class BackendTests(unittest.TestCase):
                 def later(self) -> Fn() -> Text = || left
                 def other(self) -> Fn() -> Text = || right.concat("!")
 
+            enum Tree = Leaf | Node { left: Arc<Tree>, name: Text, right: Arc<Tree> }
+
+            impl Tree =
+                def names(self, so_far: Text) -> Text =
+                    match self with
+                    | Tree.Leaf -> so_far
+                    | Tree.Node { left, name, right } ->
+                        right.names(left.names(fmt("{}{}", so_far, name)))
+                def depth(self) -> Int32 =
+                    match self with
+                    | Tree.Leaf -> 0
+                    | Tree.Node { left } -> 1 + left.depth()
             """)
         pair = "Pair { left = K.make(1), right = K.make(2) }"
+        tree = (
+            "let leaf = arc(Tree.Leaf) in let tree = Tree.Node { left = leaf,"
+            " name = K.make(1), right = arc(Tree.Node { left = leaf, name ="
+            " K.make(2), right = leaf }) } in "
+        )
         cases = {
             # A value used twice is counted once more; its last use hands it on.
             "K.twice(K.make(1))": "text1+text1",
@@ -839,6 +863,8 @@ class BackendTests(unittest.TestCase):
             f"let f = {pair}.later() in let g = {pair}.other() in K.both(f(), g())": "text1+text2!",
             # Each value of a format is worked out before any is spelled.
             f'let p = {pair} in fmt("{{}} {{}}", p, p)': "text1text2 text1text2",
+            tree + 'tree.names("")': "text1text2",
+            tree + "tree.depth() + tree.depth()": "2",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
@@ -1556,7 +1582,14 @@ class BackendTests(unittest.TestCase):
             | Red
             | Green
             | Rgb { r: Int32, g: Int32, b: Int32 }
+            enum List<T: Any> = Empty | Cons { head: T, tail: Arc<List<T>> }
             struct Point { x: Int32, y: Int32 }
+            for<T: Any>
+            impl List<T> =
+                def length(self) -> Int32 =
+                    match self with
+                    | List.Empty -> 0
+                    | List.Cons { tail } -> 1 + tail.length()
             impl Color =
                 def score(self) -> Int32 =
                     match self with
@@ -1573,6 +1606,11 @@ class BackendTests(unittest.TestCase):
                     | _ -> -1
             """)
         cases = (
+            (
+                "List.Cons { head = 1, tail = arc(List.Cons { head = 2, tail = arc(List<Int32>.Empty) }) }.length()",
+                "2",
+            ),
+            ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
             ("Color.Red.score()", "1"),
             ("Color.Green.score()", "10"),
             ("Color.Rgb { r = 2, g = 0, b = 5 }.score()", "7"),
@@ -2399,21 +2437,40 @@ class BackendTests(unittest.TestCase):
             struct Point { x: Int32, y: Int32 }
             impl Point =
                 def total(self) -> Int32 = x + y
+            enum List = Nil | Cons { head: Int32, tail: Arc<List> }
+            derive(PartialEq)
+            impl List =
+                def sum(self, total: Int32) -> Int32 =
+                    match self with
+                    | List.Nil -> total
+                    | List.Cons { head, tail } -> tail.sum(total + head)
+            struct Lists
+            impl Lists =
+                def count(n: Int32, rest: List) -> List =
+                    if n == 0 then rest else
+                        Lists.count(n - 1, List.Cons { head = n, tail = arc(rest) })
             struct Holder { boxed: Arc<Point>, numbers: Arc<Arr<Int32, 3>> }
             """)
         cases = {
-            # `arc(e)` puts a value in a counted box, and `.*` copies it out.
-            # An Arc has one owner per handle: each is dropped in writing.
-            "let p = arc(Point { x = 1, y = 2 }) in show((p.*).x); show(p.*.y); drop(p)": "1\n2\n",
-            "let b: Arc<Int64> = arc(5) in show(b.*); drop(b)": "5\n",
+            # `arc(e)` puts a value in a box, and `.*` copies it out.
+            "let p = arc(Point { x = 1, y = 2 }) in show((p.*).x); show(p.*.y)": "1\n2\n",
+            "let b: Arc<Int64> = arc(5) in show(b.*); show(arc(7))": "5\n7\n",
             # A field, a method and an index reach through a box, or two.
-            "let p = arc(Point { x = 1, y = 2 }) in show(p.x); show(p.total()); drop(p)": "1\n3\n",
-            "let pp = arc(arc(Point { x = 5, y = 6 })) in show(pp.y); show(pp.total()); drop(pp)": "6\n11\n",
-            "let a = arc([10, 20, 30]) in show(a[1]); show(a.len()); drop(a)": "20\n3\n",
-            "let h = Holder { boxed = arc(Point { x = 1, y = 2 }), numbers = arc([1, 2, 3]) } in show(h.boxed.y + h.numbers[2]); drop(h)": "5\n",
-            # A second handle is made in writing, and each is dropped.
-            "let a = arc(Point { x = 1, y = 2 }) in let b = clone(a) in show(a.x + b.y); drop(a); drop(b)": "3\n",
+            "let p = arc(Point { x = 1, y = 2 }) in show(p.x); show(p.total())": "1\n3\n",
+            "let pp = arc(arc(Point { x = 5, y = 6 })) in show(pp.y); show(pp.total())": "6\n11\n",
+            "let a = arc([10, 20, 30]) in show(a[1]); show(a.len())": "20\n3\n",
+            "let h = Holder { boxed = arc(Point { x = 1, y = 2 }), numbers = arc([1, 2, 3]) } in show(h.boxed.y + h.numbers[2])": "5\n",
+            # A span of a boxed array shares the box; one of an array boxes it.
+            "let a = arc([10, 20, 30]) in let s = a.span() in show(s[2]); show(s.subspan(1, 2)[0])": "30\n20\n",
             "let s = [10, 20, 30].span() in show(s[0] + s.subspan(2, 1)[0])": "40\n",
+            # A type holds itself through a box, and a pattern sees through it.
+            "show(List.Cons { head = 1, tail = arc(List.Cons { head = 2, tail = arc(List.Nil) }) }.sum(0))": "3\n",
+            "let l = arc(List.Nil) in show(match l with | List.Nil -> 1 | List.Cons -> 2)": "1\n",
+            "show(match List.Cons { head = 1, tail = arc(List.Cons { head = 2, tail = arc(List.Nil) }) } with | List.Cons { tail = List.Cons { head } } -> head | _ -> 0)": "2\n",
+            # Boxes are equal when what they hold is.
+            "show(arc(3) == arc(3)); show(arc(List.Nil) == arc(List.Cons { head = 1, tail = arc(List.Nil) }))": "true\nfalse\n",
+            # A loop that passes and returns memory values keeps a constant stack.
+            "show(Lists.count(100000, List.Nil).sum(0))": "705082704\n",
         }
         for (body, expected), arch in itertools.product(cases.items(), ARCHES):
             with self.subTest(body=body, arch=arch):
@@ -2421,9 +2478,6 @@ class BackendTests(unittest.TestCase):
         failures = {
             "let p: Point = arc(Point { x = 1, y = 2 }) in ()": "type-mismatch",
             "let p: Arc<Point> = Point { x = 1, y = 2 } in ()": "type-mismatch",
-            # An Arc is used once: a second use is written as a clone.
-            "let p = arc(Point { x = 1, y = 2 }) in let q = p in show(p.x); drop(q)": "not-owned",
-            "let p = arc(Point { x = 1, y = 2 }) in show(p.x)": "not-dropped",
             "show(3.*)": "type-mismatch",
         }
         for body, id_ in failures.items():
@@ -2449,23 +2503,36 @@ class BackendTests(unittest.TestCase):
         # grows its memory past what a loop that frees would need.
         declarations = textwrap.dedent("""\
             struct Named { name: Text, tags: Span<Text> }
+            enum Tree = Leaf | Node { left: Arc<Tree>, value: Text, right: Arc<Tree> }
+            impl Tree =
+                def size(self) -> Int32 =
+                    match self with
+                    | Tree.Leaf -> 0
+                    | Tree.Node { left, right } -> left.size() + 1 + right.size()
             struct Loops
             impl Loops =
                 def texts(n: Int32, last: Text) -> Text =
                     if n == 0 then last else
                         Loops.texts(n - 1, fmt("{}", "0123456789".concat(last).utf8().len()))
+                def boxes(n: Int32, held: Arc<Named>) -> USize =
+                    if n == 0 then held.tags.len() else
+                        Loops.boxes(n - 1, arc(Named { name = held.name, tags = held.tags.subspan(0, 1) }))
                 def closures(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
                     if n == 0 then f(0) else
                         let text = fmt("{}", n) in
                         Loops.closures(n - 1, |x| f(x) + Int32(text.utf8().len()))
+                def pick(first: Bool, a: Arc<Tree>, b: Arc<Tree>) -> Arc<Tree> = if first then a else b
             """)
         cases = {
             # Blocks shared by several owners, and owners of several kinds.
             'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [n, n, n] in show(copies[2].tags[1])': "b\n",
+            'let leaf = arc(Tree.Leaf) in let tree = Tree.Node { left = leaf, value = fmt("{}", 1), right = arc(Tree.Node { left = leaf, value = "v", right = leaf }) } in show(tree.size())': "2\n",
+            'let a = arc(Tree.Leaf) in let b = arc(Tree.Node { left = a, value = fmt("{}", 2), right = a }) in show(Loops.pick(false, a, b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
             # A closure owns what it captures, and the call that runs it owns it.
             'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || f(1).concat(f(2)) in show(g())': "7-17-2\n",
             # Loops: each turn frees what the turn before made.
             'show(Loops.texts(200000, "").utf8().len())': "2\n",
+            'show(Loops.boxes(200000, arc(Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() })))': "1\n",
             "show(Loops.closures(2000, |x| x))": "6893\n",
         }
         for (body, expected), arch in itertools.product(cases.items(), ARCHES):

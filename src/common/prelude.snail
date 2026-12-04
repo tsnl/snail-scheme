@@ -102,6 +102,14 @@ impl Arr<T, n>: PartialEq =
 for<T: Eq, n: USize>
 impl Arr<T, n>: Eq
 
+## Arcs are equal when what they hold is.
+for<T: PartialEq>
+impl Arc<T>: PartialEq =
+    def eq(self, other: Arc<T>) -> Bool = self.* == other.*
+
+for<T: Eq>
+impl Arc<T>: Eq
+
 struct Spans
 
 impl Spans =
@@ -177,6 +185,11 @@ trait Display =
 
 impl Text: Display =
     def display(self) -> Text = self
+
+## An Arc displays as what it holds.
+for<T: Display>
+impl Arc<T>: Display =
+    def display(self) -> Text = self.*.display()
 
 impl Bool: Display =
     def display(self) -> Text = if self then "true" else "false"
