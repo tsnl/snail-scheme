@@ -4,18 +4,18 @@ struct ShapeDemo
 
 impl ShapeDemo =
     def main() =
-        let rest = List.Cons { head = Shape.Empty, tail = &List.Nil } in
-        let rest = List.Cons { head = Shape.Rect { width = 3, height = 4 }, tail = &rest } in
-        let shapes = List.Cons { head = Shape.Circle { radius = 2 }, tail = &rest } in
+        let rest = List.Cons { head = Shape.Empty, tail = box(List.Nil) } in
+        let rest = List.Cons { head = Shape.Rect { width = 3, height = 4 }, tail = box(rest) } in
+        let shapes = List.Cons { head = Shape.Circle { radius = 2 }, tail = box(rest) } in
         Print.print(fmt("total area {}\n", ShapeDemo.total(shapes, 0)))
 
     def total(shapes: List<Shape>, sum: Int32) -> Int32 =
         match shapes with
         | List.Nil -> sum
-        | List.Cons { head, tail } -> ShapeDemo.total(tail.*, sum + head.area())
+        | List.Cons { head, tail } -> ShapeDemo.total(unbox(tail), sum + head.area())
 
-## A list holds the rest of itself in a box, the one pointer there is.
-enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+## A list holds the rest of itself in a box, which it owns.
+enum List<T: Any> = Nil | Cons { head: T, tail: Box<List<T>> }
 
 enum Shape =
 | Circle { radius: Int32 }

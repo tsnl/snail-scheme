@@ -1,0 +1,39 @@
+#! The tree of tree.snail with the Box and Ref design: a node is a Box with
+#! one owner, an insert updates the path in place, and the sum reads the
+#! tree through a Ref, which is counted.
+
+struct Node { left: Option<Box<Node>>, key: Int32, right: Option<Box<Node>> }
+
+struct Main
+
+impl Main =
+    def insert(tree: Option<Box<Node>>, key: Int32) -> Option<Box<Node>> =
+        match tree with
+        | Option.None ->
+            Option.Some { value = box(Node { left = Option.None, key = key, right = Option.None }) }
+        | Option.Some { value } -> Option.Some { value = Main.inserted(value, key) }
+
+    def inserted(node: Box<Node>, key: Int32) -> Box<Node> =
+        if key < node.key then { node with left = Main.insert(node.left, key) }
+        else { node with right = Main.insert(node.right, key) }
+
+    def fill(n: Int32, seed: UInt32, tree: Option<Box<Node>>) -> Option<Box<Node>> =
+        if n == 0 then tree
+        else
+            let next = seed * 1664525 + 1013904223 in
+            Main.fill(n - 1, next, Main.insert(tree, Int32(next >> 8)))
+
+    def sum(tree: Ref<Option<Box<Node>>>) -> Int32 =
+        match tree with
+        | Option.None -> 0
+        | Option.Some { value } -> Main.sum_of(value)
+
+    def sum_of(node: Ref<Node>) -> Int32 =
+        match node with
+        | Node { left, key, right } -> Main.sum(left) + key + Main.sum(right)
+
+    def main() -> Int32 =
+        let tree = Main.fill(200000, 1, Option.None) in
+        let total = Main.sum(ref(tree)) in
+        drop(tree);
+        total

@@ -218,7 +218,7 @@ export default grammar({
         // `&e` puts the value of `e` in a new box.
         _unary_expr: $ => choice($._closed_expr, $.unary_expr),
         unary_expr: $ => seq(
-            field("operator", choice("+", "-", "!", "~", "&")),
+            field("operator", choice("+", "-", "!", "~")),
             field("operand", $._unary_expr),
         ),
 
@@ -300,6 +300,7 @@ export default grammar({
             $.string_expr,
             $.bool_expr,
             $.record_expr,
+            $.update_expr,
             $.array_expr,
             $.lid_expr,
             $.paren_expr,
@@ -325,8 +326,11 @@ export default grammar({
             sep1(field("arm", $.match_arm), "|"),
         ),
 
+        // `| List.Cons { head, tail } in cell ->` takes a Box apart and keeps
+        // its block as `cell`, for `fill` to build the next value in.
         match_arm: $ => seq(
             field("pattern", $.pattern),
+            optional(seq("in", field("keep", $.lid))),
             "->",
             field("body", $._arm_expr),
         ),
@@ -383,6 +387,16 @@ export default grammar({
         array_expr: $ => seq("[", comma(field("element", $._expr)), "]"),
 
         record_expr: $ => seq("{", comma($.record_field), "}"),
+
+        // `{ node with left = l }`: the value with fields replaced, stored where
+        // it lies, since its one owner hands it over.
+        update_expr: $ => seq(
+            "{",
+            field("value", $._expr),
+            "with",
+            comma1(field("field", $.record_field)),
+            "}",
+        ),
         record_field: $ => seq(
             field("name", $.lid),
             "=",
@@ -490,11 +504,9 @@ export default grammar({
         //
 
         type: $ => choice(
-            $.id_type, $.primitive_type, $.record_type, $.fn_type, $.box_type,
+            $.id_type, $.primitive_type, $.record_type, $.fn_type,
         ),
 
-        // `&T`: a counted box that holds one `T`, the only pointer.
-        box_type: $ => seq("&", field("element", $.type)),
 
         // A closure's type: `Fn(Int32, Int32) -> Bool`.
         fn_type: $ => seq(

@@ -34,6 +34,7 @@ class TypeCheckError(UserError):
 type DiagnosticId = Literal[
     "ambiguous-method",
     "argument-count",
+    "spike-limit",
     "array-too-long",
     "bound-cycle",
     "cannot-infer",
@@ -55,6 +56,9 @@ type DiagnosticId = Literal[
     "missing-module",
     "missing-symbol",
     "non-exhaustive-match",
+    "not-a-place",
+    "not-dropped",
+    "not-owned",
     "not-a-closure",
     "not-a-struct",
     "not-a-trait",

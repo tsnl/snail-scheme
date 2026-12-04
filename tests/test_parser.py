@@ -195,24 +195,24 @@ class ParserTests(unittest.TestCase):
     def test_polymorphic_declarations_and_nested_arguments(self) -> None:
         file = parse_text(
             textwrap.dedent("""\
-            ## Box docs
-            struct Box<
+            ## Wrap docs
+            struct Wrap<
                 T: Any,
             > { value: T }
             for<T: Any>
-            impl Box<T> =
+            impl Wrap<T> =
             ## Method docs
             def convert<
                 U: Any,
             >(
                 x: U,
-            ) -> Box<U> = Box<U> {
+            ) -> Wrap<U> = Wrap<U> {
                 value=x,
             }
             impl Main = def main() = Factory.make<
-                Box<Box<Int32>>,
+                Wrap<Wrap<Int32>>,
             >(
-                Box {value=1},
+                Wrap {value=1},
             )
             """)
         )
@@ -220,7 +220,7 @@ class ParserTests(unittest.TestCase):
         impl = expect(file.definitions[1], ast.Impl)
         main = expect(file.definitions[2], ast.Impl)
         self.assertEqual([f.name for f in box.formals], ["T"])
-        self.assertEqual(box.docs, ("Box docs",))
+        self.assertEqual(box.docs, ("Wrap docs",))
         self.assertTrue(box.formals_trailing_comma)
         method = impl.def_list[0]
         self.assertEqual([f.name for f in method.formals], ["U"])
@@ -244,12 +244,12 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(method.formals_trailing_comma)
         self.assertTrue(method.has_self)
         for text in (
-            "for T struct Box",
-            "for (T) struct Box",
-            "for <T> struct Box",
-            "struct Box for T impl Box = def get(self) = self",
-            "struct Box<>",
-            "struct Box impl Box = def get<>(self) = self",
+            "for T struct Wrap",
+            "for (T) struct Wrap",
+            "for <T> struct Wrap",
+            "struct Wrap for T impl Wrap = def get(self) = self",
+            "struct Wrap<>",
+            "struct Wrap impl Wrap = def get<>(self) = self",
         ):
             with self.subTest(text=text), self.assertRaises(ParseError):
                 parse_text(text)
@@ -257,9 +257,9 @@ class ParserTests(unittest.TestCase):
     def test_self_parameter_and_formal_convention(self) -> None:
         file = parse_text(
             textwrap.dedent("""\
-            struct Box<T: Any> { value: T }
+            struct Wrap<T: Any> { value: T }
             for<T: Any>
-            impl Box<T> =
+            impl Wrap<T> =
                 def get(
                     self,
                 ) = self.value
@@ -575,7 +575,7 @@ class ParserTests(unittest.TestCase):
 
     def test_arrays_and_spans_are_written_as_generic_types(self) -> None:
         file = parse_text(
-            "struct S { a: Arr<Int32, 3>, s: Span<Arr<&T, 2>>, p: Pair<Span<T>> }"
+            "struct S { a: Arr<Int32, 3>, s: Span<Arr<Arc<T>, 2>>, p: Pair<Span<T>> }"
         )
         a, s, p = (
             f.declaration.type

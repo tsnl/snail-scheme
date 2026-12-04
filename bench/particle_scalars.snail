@@ -1,0 +1,14 @@
+#! The particle of particle.snail with its four numbers as four parameters:
+#! what the struct costs is the difference.
+
+struct Main
+
+impl Main =
+    def run(n: Int32, x: Float64, y: Float64, vx: Float64, vy: Float64) -> Float64 =
+        if n == 0 then x + y
+        else
+            let wx = vx - x * 0.001 in
+            let wy = vy - y * 0.001 in
+            Main.run(n - 1, x + wx * 0.001, y + wy * 0.001, wx, wy)
+
+    def main() -> Float64 = Main.run(20000000, 1.0, 0.0, 0.0, 1.0)

@@ -1,0 +1,32 @@
+#! The list of list.snail with the Box and Ref design, written as the design's
+#! own list example is: `map` takes the list apart and boxes what it builds,
+#! and `sum` reads it through a Ref.
+
+enum List = Nil | Cons { head: Int32, tail: Box<List> }
+
+struct Main
+
+impl Main =
+    def build(n: Int32, acc: List) -> List =
+        if n == 0 then acc else Main.build(n - 1, List.Cons { head = n, tail = box(acc) })
+
+    def map(xs: List) -> List =
+        match xs with
+        | List.Nil -> List.Nil
+        | List.Cons { head, tail } ->
+            List.Cons { head = head + 1, tail = box(Main.map(unbox(tail))) }
+
+    def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> Main.sum(tail, acc + head)
+
+    def repeat(n: Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc
+        else
+            let xs = Main.map(Main.map(Main.build(1000, List.Nil))) in
+            let total = Main.sum(ref(xs), 0) in
+            drop(xs);
+            Main.repeat(n - 1, acc + total)
+
+    def main() -> Int32 = Main.repeat(10000, 0)

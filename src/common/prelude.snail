@@ -102,14 +102,6 @@ impl Arr<T, n>: PartialEq =
 for<T: Eq, n: USize>
 impl Arr<T, n>: Eq
 
-## Boxes are equal when what they hold is.
-for<T: PartialEq>
-impl &T: PartialEq =
-    def eq(self, other: &T) -> Bool = self.* == other.*
-
-for<T: Eq>
-impl &T: Eq
-
 struct Spans
 
 impl Spans =
@@ -185,11 +177,6 @@ trait Display =
 
 impl Text: Display =
     def display(self) -> Text = self
-
-## A box displays as what it holds.
-for<T: Display>
-impl &T: Display =
-    def display(self) -> Text = self.*.display()
 
 impl Bool: Display =
     def display(self) -> Text = if self then "true" else "false"

@@ -94,17 +94,41 @@ class Typer:
             raise undefined_operator_error(node.operator, operand, node.loc)
         return Operation(template, operand)
 
-    def visit_box_expr(self, node: ast.UnaryExpr, operand: t.Type) -> t.BoxType:
-        return t.BoxType(operand)
-
     def visit_deref_expr(self, node: ast.DerefExpr, receiver: t.Type) -> t.Type:
-        if not isinstance(receiver, t.BoxType):
+        if not isinstance(receiver, t.BoxType | t.RefType):
             raise TypeCheckError(
                 node.loc,
                 "type-mismatch",
                 f"`.*` copies out of a box, and a {t.describe(receiver)} is not one",
             )
+        if self.context.is_linear(receiver.element):
+            raise TypeCheckError(
+                node.loc,
+                "not-owned",
+                f"`.*` would copy a {t.describe(receiver.element)}, which has one"
+                " owner: nothing is taken through a `Ref`",
+            )
         return receiver.element
+
+    def visit_box_call(
+        self, node: ast.CallExpr, operand: t.Type, unique: bool
+    ) -> t.BoxType:
+        return t.BoxType(operand, unique)
+
+    def visit_fill_call(
+        self, node: ast.CallExpr, hole: t.Type, value: t.Type
+    ) -> t.BoxType:
+        if not isinstance(hole, t.HoleType):
+            message = f"`fill` fills a Hole, and a {t.describe(hole)} is not one"
+            raise TypeCheckError(node.loc, "type-mismatch", message)
+        expect_type(hole.element, value, node.loc)
+        return t.BoxType(hole.element, unique=True)
+
+    def visit_unbox_call(self, node: ast.CallExpr, operand: t.Type) -> t.Type:
+        if not isinstance(operand, t.BoxType) or not operand.unique:
+            message = f"`unbox` takes a Box, and a {t.describe(operand)} is not one"
+            raise TypeCheckError(node.loc, "type-mismatch", message)
+        return operand.element
 
     def visit_logical_expr(
         self, node: ast.BinaryExpr, left: t.Type, right: t.Type
@@ -434,7 +458,7 @@ class Typer:
     ) -> t.Type:
         """A method of the box itself, or else of what it holds."""
         while (
-            isinstance(receiver, t.BoxType)
+            isinstance(receiver, t.BoxType | t.RefType)
             and self.find_method(receiver, node.method, node.loc) is None
         ):
             receiver = receiver.element
@@ -810,7 +834,7 @@ class Typer:
     def type_splits(self, type_: t.Type) -> tuple[Split, ...]:
         """The ways a value of the type can be made, when they can be listed."""
         match type_:
-            case t.BoxType(element=element):
+            case t.BoxType(element=element) | t.RefType(element=element):
                 # A pattern meets what a box holds, not the box.
                 return self.type_splits(element)
             case t.EnumType():

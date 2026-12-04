@@ -70,6 +70,7 @@ __all__ = [
     "Trait",
     "Type",
     "UnaryExpr",
+    "UpdateExpr",
     "WildcardPattern",
 ]
 
@@ -246,6 +247,14 @@ class RecordExpr(Expr):
 
 
 @dataclass(frozen=True, kw_only=True)
+class UpdateExpr(Expr):
+    """`{ v with f = e }`: `v` with its fields replaced, in place."""
+
+    value: Expr
+    fields: tuple[RecordField, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
 class RecordField(BaseNode):
     name: str
     value: Expr
@@ -303,6 +312,8 @@ class MatchExpr(Expr):
 class MatchArm(BaseNode):
     pattern: Pattern
     body: Expr
+    # `in cell`: the Box taken apart keeps its block as a `Hole`, named so.
+    keep: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -459,9 +470,12 @@ class ArrayType(Type):
 
 @dataclass(frozen=True, kw_only=True)
 class BoxType(Type):
-    """`&T`: a counted box that holds one `T`."""
+    """`Arc<T>`: a counted box that holds one `T`. `Box<T>` has one owner,
+    `Ref<T>` refers to what an owner keeps, and `Hole<T>` is a Box's block
+    once its value is taken out."""
 
     element: Type
+    kind: Literal["counted", "unique", "ref", "hole"] = "counted"
 
 
 @dataclass(frozen=True, kw_only=True)

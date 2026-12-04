@@ -1,0 +1,18 @@
+#! A struct that is rebuilt at every step, where Rust would assign its fields.
+
+struct P { x: Float64, y: Float64, vx: Float64, vy: Float64 }
+
+struct Main
+
+impl Main =
+    def step(p: P, dt: Float64) -> P =
+        let vx = p.vx - p.x * dt in
+        let vy = p.vy - p.y * dt in
+        P { x = p.x + vx * dt, y = p.y + vy * dt, vx = vx, vy = vy }
+
+    def run(n: Int32, p: P) -> P =
+        if n == 0 then p else Main.run(n - 1, Main.step(p, 0.001))
+
+    def main() -> Float64 =
+        let p = Main.run(20000000, P { x = 1.0, y = 0.0, vx = 0.0, vy = 1.0 }) in
+        p.x + p.y

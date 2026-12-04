@@ -1,0 +1,50 @@
+#! The kept-tree walk with Box alone and no Ref: each `sum` takes the tree
+#! and hands it back beside the total, and each node is taken apart `in cell`
+#! and filled again where it was, so walking allocates and frees nothing.
+
+struct Node { left: Option<Box<Node>>, key: Int32, right: Option<Box<Node>> }
+
+struct Walked { total: Int32, tree: Option<Box<Node>> }
+
+struct Main
+
+impl Main =
+    def insert(tree: Option<Box<Node>>, key: Int32) -> Option<Box<Node>> =
+        match tree with
+        | Option.None ->
+            Option.Some { value = box(Node { left = Option.None, key = key, right = Option.None }) }
+        | Option.Some { value } -> Option.Some { value = Main.inserted(value, key) }
+
+    def inserted(node: Box<Node>, key: Int32) -> Box<Node> =
+        if key < node.key then { node with left = Main.insert(node.left, key) }
+        else { node with right = Main.insert(node.right, key) }
+
+    def fill(n: Int32, seed: UInt32, tree: Option<Box<Node>>) -> Option<Box<Node>> =
+        if n == 0 then tree
+        else
+            let next = seed * 1664525 + 1013904223 in
+            Main.fill(n - 1, next, Main.insert(tree, Int32(next >> 8)))
+
+    def sum(tree: Option<Box<Node>>) -> Walked =
+        match tree with
+        | Option.None -> Walked { total = 0, tree = Option.None }
+        | Option.Some { value } -> Main.sum_of(value)
+
+    def sum_of(node: Box<Node>) -> Walked =
+        match node with
+        | Node { left, key, right } in cell ->
+            (match Main.sum(left) with
+            | Walked { total = below, tree = left } ->
+                (match Main.sum(right) with
+                | Walked { total = above, tree = right } ->
+                    Walked
+                    { total = below + key + above
+                    , tree = Option.Some { value = fill(cell, Node { left = left, key = key, right = right }) } }))
+
+    def repeat(n: Int32, tree: Option<Box<Node>>, acc: Int32) -> Int32 =
+        if n == 0 then (drop(tree); acc)
+        else
+            match Main.sum(tree) with
+            | Walked { total, tree } -> Main.repeat(n - 1, tree, acc + total)
+
+    def main() -> Int32 = Main.repeat(20, Main.fill(200000, 1, Option.None), 0)

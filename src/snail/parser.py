@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Literal, cast
 
 import tree_sitter
 import tree_sitter_snail
@@ -295,6 +295,12 @@ class Builder:
                     fields=of.named_children(ast.RecordField),
                     trailing_comma=of.trailing_comma(),
                 )
+            case "update_expr":
+                return ast.UpdateExpr(
+                    loc=of.loc,
+                    value=of.child("value", ast.Expr),
+                    fields=of.children("field", ast.RecordField),
+                )
             case "record_field":
                 return ast.RecordField(
                     loc=of.loc, name=of.text("name"), value=of.child("value", ast.Expr)
@@ -334,10 +340,12 @@ class Builder:
                     arms=of.children("arm", ast.MatchArm),
                 )
             case "match_arm":
+                keep = of.raw("keep")
                 return ast.MatchArm(
                     loc=of.loc,
                     pattern=of.child("pattern", ast.Pattern),
                     body=of.child("body", ast.Expr),
+                    keep=None if keep is None else self.text(keep),
                 )
             case "let_expr":
                 return ast.LetExpr(
@@ -500,8 +508,6 @@ class Builder:
                     fields=of.named_children(ast.Param),
                     trailing_comma=of.trailing_comma(),
                 )
-            case "box_type":
-                return ast.BoxType(loc=of.loc, element=of.child("element", ast.Type))
             case "const":
                 written = of.text("value")
                 return ast.Const(
@@ -563,11 +569,17 @@ class Builder:
             body=of.optional_child("body", ast.Expr),
         )
 
-    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType:
+    def build_named_type(self, of: Fields) -> ast.IdType | ast.ArrayType | ast.BoxType:
         name = of.text("name") if of.kind == "id_type" else of.own_text()
         arguments = of.items("arguments", ast.Type)
         if name in ("Arr", "Span"):
             return self.array_type(name, arguments, of.loc)
+        if name in BOX_KINDS:
+            if len(arguments) != 1:
+                raise ParseError(
+                    of.loc, "type-argument-count", f"{name} takes one type"
+                )
+            return ast.BoxType(loc=of.loc, element=arguments[0], kind=BOX_KINDS[name])
         return ast.IdType(
             loc=of.loc,
             name=name,
@@ -697,6 +709,12 @@ def is_definition(node: tree_sitter.Node) -> bool:
 
 
 EXPRESSION_PARTS = ("match_arm", "record_field", "lambda_param")
+BOX_KINDS: dict[str, Literal["counted", "unique", "ref", "hole"]] = {
+    "Arc": "counted",
+    "Box": "unique",
+    "Ref": "ref",
+    "Hole": "hole",
+}
 PATTERNS = ("pattern", "hole", "lid")
 TYPES = ("tid", "const")
 

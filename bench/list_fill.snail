@@ -1,0 +1,31 @@
+#! The list of list_boxed.snail, rebuilt in place by saying so: `map` takes
+#! each Box apart, keeps its block `in cell`, and fills it with the new cell.
+
+enum List = Nil | Cons { head: Int32, tail: Box<List> }
+
+struct Main
+
+impl Main =
+    def build(n: Int32, acc: Box<List>) -> Box<List> =
+        if n == 0 then acc else Main.build(n - 1, box(List.Cons { head = n, tail = acc }))
+
+    def map(xs: Box<List>) -> Box<List> =
+        match xs with
+        | List.Nil in cell -> fill(cell, List.Nil)
+        | List.Cons { head, tail } in cell ->
+            fill(cell, List.Cons { head = head + 1, tail = Main.map(tail) })
+
+    def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> Main.sum(tail, acc + head)
+
+    def repeat(n: Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc
+        else
+            let xs = Main.map(Main.map(Main.build(1000, box(List.Nil)))) in
+            let total = Main.sum(ref(xs), 0) in
+            drop(xs);
+            Main.repeat(n - 1, acc + total)
+
+    def main() -> Int32 = Main.repeat(10000, 0)

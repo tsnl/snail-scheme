@@ -205,12 +205,12 @@ class BackendTests(unittest.TestCase):
                 "type-mismatch",
             ),
             (
-                "struct Box<T> { value: T }",
+                "struct Wrap<T> { value: T }",
                 "unbounded-type-parameter",
             ),
             # Bounds hold wherever a type is written, used or not.
             (
-                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct Box<T: Any> { inner: Inner<T> }",
+                "trait Shape = def area(self) -> Int32 struct Inner<U: Shape> { u: U } struct Wrap<T: Any> { inner: Inner<T> }",
                 "unsatisfied-bound",
             ),
             (
@@ -383,13 +383,13 @@ class BackendTests(unittest.TestCase):
                 "missing-method",
             ),
             (
-                "struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def make<U: Any>() -> Int32 = 1 "
-                "struct Main impl Main = def main() = let b = Box<Int32>.make() in ()",
+                "struct Wrap<T: Any> { value: T } for<T: Any> impl Wrap<T> = def make<U: Any>() -> Int32 = 1 "
+                "struct Main impl Main = def main() = let b = Wrap<Int32>.make() in ()",
                 "cannot-infer",
             ),
             (
-                "struct Box<T: Any> { value: T } "
-                "struct Main impl Main = def grow<T: Any>(x: T) = Main.grow(Box { value = x }) "
+                "struct Wrap<T: Any> { value: T } "
+                "struct Main impl Main = def grow<T: Any>(x: T) = Main.grow(Wrap { value = x }) "
                 "def main() = Main.grow(1)",
                 "specialization-limit",
             ),
@@ -550,9 +550,6 @@ class BackendTests(unittest.TestCase):
             | Empty
             derive(PartialEq)
 
-            enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
-            derive(PartialEq, Eq)
-
             struct Pair<A: Any, B: Any>
             { left: A
             , right: B }
@@ -565,13 +562,10 @@ class BackendTests(unittest.TestCase):
                 def bit(b: Bool, place: Int32) -> Int32 = if b then place else 0
                 def main() -> Int32 =
                     let p = Point { x = 1, y = 2 } in
-                    let l = List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Nil } } in
                     Main.bit(p == Point { y = 2, x = 1 }, 1)
                         + Main.bit(p != Point { x = 1, y = 3 }, 2)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Circle { radius = 1.5, center = p }, 4)
                         + Main.bit(Shape.Circle { center = p, radius = 1.5 } == Shape.Square { corner = p, side = 1 }, 8)
-                        + Main.bit(l == List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }, 16)
-                        + Main.bit(l == List.Cons { head = 1, tail = &List.Nil }, 32)
                         + Main.bit("héllo" == "héllo", 64)
                         + Main.bit("a" != "b", 128)
                         + Main.bit([1, 2, 3].span() == [1, 2, 3].span(), 256)
@@ -579,8 +573,8 @@ class BackendTests(unittest.TestCase):
                         + Main.bit(() == (), 1024)
                         + Main.bit(Shape.Empty == Shape.Empty, 2048)
             """)
-        # Each comparison that holds sets its bit; the 8 and 32 ones must not.
-        self.assertEqual(execute(compile_text(program)), "4055")
+        # Each comparison that holds sets its bit; the 8 one must not.
+        self.assertEqual(execute(compile_text(program)), "4039")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_arrays_compare(self) -> None:
@@ -652,7 +646,6 @@ class BackendTests(unittest.TestCase):
             "Ask.points(Ask.three(1), Ask.three(2))": False,
             "grid == grid": True,
             "grid == other": False,
-            "&[[1, 2], [3, 4]] == &[[1, 2], [3, 4]]": True,
             "[a, b].span() == [a, b].span()": True,
             "[a, b].span() == [a, a].span()": False,
         }
@@ -672,6 +665,108 @@ class BackendTests(unittest.TestCase):
         for body, id_ in failures.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(body, declarations))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_box_has_one_owner_and_refs_are_counted(self) -> None:
+        # Each case ends with no block left allocated. A `Ref` is wasm32 only.
+        declarations = textwrap.dedent("""\
+            enum List = Nil | Cons { head: Int32, tail: Box<List> }
+
+            struct Node { left: Option<Box<Node>>, key: Int32, right: Option<Box<Node>> }
+
+            struct W
+
+            impl W =
+                def build(n: Int32, acc: Box<List>) -> Box<List> =
+                    if n == 0 then acc else W.build(n - 1, box(List.Cons { head = n, tail = acc }))
+                def map(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Nil -> box(List.Nil)
+                    | List.Cons { head, tail } -> box(List.Cons { head = head * 10, tail = W.map(tail) })
+                def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } -> W.sum(tail, acc + head)
+                def firsts(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Cons { head, tail = _ } -> box(List.Cons { head = head, tail = box(List.Nil) })
+                    | _ -> box(List.Nil)
+                def unboxed(xs: Box<List>) -> Int32 =
+                    match unbox(xs) with
+                    | List.Nil -> 0
+                    | List.Cons { head, tail } -> head + W.unboxed(tail)
+                def insert(tree: Option<Box<Node>>, key: Int32) -> Option<Box<Node>> =
+                    match tree with
+                    | Option.None ->
+                        Option.Some { value = box(Node { left = Option.None, key = key, right = Option.None }) }
+                    | Option.Some { value } -> Option.Some { value = W.inserted(value, key) }
+                def inserted(node: Box<Node>, key: Int32) -> Box<Node> =
+                    if key < node.key then { node with left = W.insert(node.left, key) }
+                    else { node with right = W.insert(node.right, key) }
+                def fill(n: Int32, tree: Option<Box<Node>>) -> Option<Box<Node>> =
+                    if n == 0 then tree else W.fill(n - 1, W.insert(tree, (n * 37) % 101))
+                def keys(tree: Ref<Option<Box<Node>>>, so_far: Int32) -> Int32 =
+                    match tree with
+                    | Option.None -> so_far
+                    | Option.Some { value } -> W.keys_of(value, so_far)
+                def keys_of(node: Ref<Node>, so_far: Int32) -> Int32 =
+                    match node with
+                    | Node { left, key, right } -> W.keys(right, W.keys(left, so_far) * 3 % 1000003 + key)
+                def refill(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Nil in cell -> fill(cell, List.Nil)
+                    | List.Cons { head, tail } in cell ->
+                        fill(cell, List.Cons { head = head + 1, tail = W.refill(tail) })
+                def rest(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Nil in cell -> fill(cell, List.Nil)
+                    | List.Cons { head = _, tail } in cell -> (drop(cell); tail)
+                def first(xs: Ref<List>) -> Ref<List> = xs
+                def head(xs: Ref<List>) -> Int32 =
+                    match xs with
+                    | List.Nil -> 0
+                    | List.Cons { head, tail = _ } -> head
+            """)
+        cases = {
+            "let xs = W.map(W.build(4, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "100",
+            "let xs = W.build(3, box(List.Nil)) in let s = W.sum(ref(xs), 0) + W.sum(ref(xs), 0) in drop(xs); s": "12",
+            "let xs = W.firsts(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "1",
+            "W.unboxed(W.build(4, box(List.Nil)))": "10",
+            "let t = W.fill(100, Option.None) in let k = W.keys(ref(t), 0) in drop(t); k": "642264",
+            "let xs = W.build(2, box(List.Nil)) in let r = W.first(ref(xs)) in let h = W.head(r) in drop(xs); h": "1",
+            "let n = box(Node { left = Option.None, key = 4, right = Option.None }) in let k = n.key in drop(n); k": "4",
+            # A clone is written: a Box's is as deep as it owns, a Ref's counts.
+            "let xs = W.build(3, box(List.Nil)) in let ys = clone(xs) in let s = W.sum(ref(xs), 0) + W.sum(ref(ys), 0) in drop(xs); drop(ys); s": "12",
+            "let xs = W.build(3, box(List.Nil)) in let r = ref(xs) in let s = W.sum(clone(r), 0) + W.sum(r, 0) in drop(xs); s": "12",
+            # A Box taken apart `in cell` is filled in place, or dropped.
+            "let xs = W.refill(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "9",
+            "let xs = W.rest(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "5",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        self.assertEqual(run(main_program(body, declarations), "wasm32"), expected)
+        # Consuming what is referred to stops the program.
+        held = "let xs = W.build(2, box(List.Nil)) in let r = W.first(ref(xs)) in drop(xs); show(W.head(r))"
+        with self.assertRaises(subprocess.CalledProcessError):
+            run(main_program(held, declarations), "wasm32")
+        refused = {
+            # An owner is used once, and never let go unsaid.
+            "let xs = W.build(2, box(List.Nil)) in W.unboxed(W.map(xs)) + W.unboxed(xs)": "not-owned",
+            "let xs = W.build(2, box(List.Nil)) in 0": "not-dropped",
+            "box(Node { left = Option.None, key = 1, right = Option.None }).key": "not-dropped",
+            # `ref` refers to a place, and nothing is taken through a `Ref`.
+            "W.sum(ref(W.build(2, box(List.Nil))), 0)": "not-a-place",
+            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let l = r.* in drop(xs); 0": "not-owned",
+            # A Ref is linear too: a second use is a clone, and it is let go.
+            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let s = W.sum(r, 0) + W.sum(r, 0) in drop(xs); s": "not-owned",
+            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let s = W.head(clone(r)) in drop(xs); s": "not-dropped",
+            # A closure is counted, so it captures nothing with one owner.
+            "let xs = W.build(2, box(List.Nil)) in let f = || W.unboxed(xs) in f()": "spike-limit",
+        }
+        for text, id_ in refused.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(main_program(f"show({text})", declarations))
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
@@ -710,25 +805,8 @@ class BackendTests(unittest.TestCase):
                 def later(self) -> Fn() -> Text = || left
                 def other(self) -> Fn() -> Text = || right.concat("!")
 
-            enum Tree = Leaf | Node { left: &Tree, name: Text, right: &Tree }
-
-            impl Tree =
-                def names(self, so_far: Text) -> Text =
-                    match self with
-                    | Tree.Leaf -> so_far
-                    | Tree.Node { left, name, right } ->
-                        right.names(left.names(fmt("{}{}", so_far, name)))
-                def depth(self) -> Int32 =
-                    match self with
-                    | Tree.Leaf -> 0
-                    | Tree.Node { left } -> 1 + left.depth()
             """)
         pair = "Pair { left = K.make(1), right = K.make(2) }"
-        tree = (
-            "let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf,"
-            " name = K.make(1), right = &Tree.Node { left = leaf, name ="
-            " K.make(2), right = leaf } } in "
-        )
         cases = {
             # A value used twice is counted once more; its last use hands it on.
             "K.twice(K.make(1))": "text1+text1",
@@ -765,8 +843,6 @@ class BackendTests(unittest.TestCase):
             f"let f = {pair}.later() in let g = {pair}.other() in K.both(f(), g())": "text1+text2!",
             # Each value of a format is worked out before any is spelled.
             f'let p = {pair} in fmt("{{}} {{}}", p, p)': "text1text2 text1text2",
-            tree + 'tree.names("")': "text1text2",
-            tree + "tree.depth() + tree.depth()": "2",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
@@ -1309,7 +1385,7 @@ class BackendTests(unittest.TestCase):
                 "1",
             ),
             (
-                "struct Box<T: Any> { value: T } for<T: Any> impl Box<T> = def get(self) -> T = self.value def copy(self, value: T) -> Box<T> = Box<T> {value=value} struct Main impl Main = def main() -> Int32 = Box {value=1}.copy(2).get()",
+                "struct Wrap<T: Any> { value: T } for<T: Any> impl Wrap<T> = def get(self) -> T = self.value def copy(self, value: T) -> Wrap<T> = Wrap<T> {value=value} struct Main impl Main = def main() -> Int32 = Wrap {value=1}.copy(2).get()",
                 "2",
             ),
             (
@@ -1335,7 +1411,7 @@ class BackendTests(unittest.TestCase):
                 def size(self) -> Int32
             struct Square { side: Int32 }
             struct Rect { w: Int32, h: Int32 }
-            struct Box<T: Shape> { value: T }
+            struct Wrap<T: Shape> { value: T }
             impl Square: Shape =
                 def area(self) -> Int32 = side * side
             impl Rect: Shape =
@@ -1349,7 +1425,7 @@ class BackendTests(unittest.TestCase):
             impl T: Describe =
                 def size(self) -> Int32 = self.area() + 1
             for<T: Shape>
-            impl Box<T> =
+            impl Wrap<T> =
                 def area(self) -> Int32 = value.area()
             trait Sized: Shape
             impl Square: Sized
@@ -1365,7 +1441,7 @@ class BackendTests(unittest.TestCase):
             ("def main() -> Int32 = Rect.square(2).twice()", "7"),
             ("def main() -> Int32 = Main.total(Rect.square(2))", "8"),
             (
-                "def main() -> Int32 = Box { value = Rect { w = 2, h = 5 } }.area()",
+                "def main() -> Int32 = Wrap { value = Rect { w = 2, h = 5 } }.area()",
                 "10",
             ),
             ("def main() -> Int32 = Square { side = 2 }.size() * 2", "10"),
@@ -1383,14 +1459,7 @@ class BackendTests(unittest.TestCase):
             | Red
             | Green
             | Rgb { r: Int32, g: Int32, b: Int32 }
-            enum List<T: Any> = Empty | Cons { head: T, tail: &List<T> }
             struct Point { x: Int32, y: Int32 }
-            for<T: Any>
-            impl List<T> =
-                def length(self) -> Int32 =
-                    match self with
-                    | List.Empty -> 0
-                    | List.Cons { tail } -> 1 + tail.length()
             impl Color =
                 def score(self) -> Int32 =
                     match self with
@@ -1407,11 +1476,6 @@ class BackendTests(unittest.TestCase):
                     | _ -> -1
             """)
         cases = (
-            (
-                "List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List<Int32>.Empty } }.length()",
-                "2",
-            ),
-            ("let empty: List<Bool> = List.Empty in empty.length()", "0"),
             ("Color.Red.score()", "1"),
             ("Color.Green.score()", "10"),
             ("Color.Rgb { r = 2, g = 0, b = 5 }.score()", "7"),
@@ -2238,47 +2302,31 @@ class BackendTests(unittest.TestCase):
             struct Point { x: Int32, y: Int32 }
             impl Point =
                 def total(self) -> Int32 = x + y
-            enum List = Nil | Cons { head: Int32, tail: &List }
-            derive(PartialEq)
-            impl List =
-                def sum(self, total: Int32) -> Int32 =
-                    match self with
-                    | List.Nil -> total
-                    | List.Cons { head, tail } -> tail.sum(total + head)
-            struct Lists
-            impl Lists =
-                def count(n: Int32, rest: List) -> List =
-                    if n == 0 then rest else
-                        Lists.count(n - 1, List.Cons { head = n, tail = &rest })
-            struct Holder { boxed: &Point, numbers: &Arr<Int32, 3> }
+            struct Holder { boxed: Arc<Point>, numbers: Arc<Arr<Int32, 3>> }
             """)
         cases = {
-            # `&e` puts a value in a box, and `.*` copies it out.
-            "let p = &Point { x = 1, y = 2 } in show((p.*).x); show(p.*.y)": "1\n2\n",
-            "let b: &Int64 = &5 in show(b.*); show(&7)": "5\n7\n",
+            # `arc(e)` puts a value in a counted box, and `.*` copies it out.
+            # An Arc has one owner per handle: each is dropped in writing.
+            "let p = arc(Point { x = 1, y = 2 }) in show((p.*).x); show(p.*.y); drop(p)": "1\n2\n",
+            "let b: Arc<Int64> = arc(5) in show(b.*); drop(b)": "5\n",
             # A field, a method and an index reach through a box, or two.
-            "let p = &Point { x = 1, y = 2 } in show(p.x); show(p.total())": "1\n3\n",
-            "let pp = &&Point { x = 5, y = 6 } in show(pp.y); show(pp.total())": "6\n11\n",
-            "let a = &[10, 20, 30] in show(a[1]); show(a.len())": "20\n3\n",
-            "let h = Holder { boxed = &Point { x = 1, y = 2 }, numbers = &[1, 2, 3] } in show(h.boxed.y + h.numbers[2])": "5\n",
-            # A span of a boxed array shares the box; one of an array boxes it.
-            "let a = &[10, 20, 30] in let s = a.span() in show(s[2]); show(s.subspan(1, 2)[0])": "30\n20\n",
+            "let p = arc(Point { x = 1, y = 2 }) in show(p.x); show(p.total()); drop(p)": "1\n3\n",
+            "let pp = arc(arc(Point { x = 5, y = 6 })) in show(pp.y); show(pp.total()); drop(pp)": "6\n11\n",
+            "let a = arc([10, 20, 30]) in show(a[1]); show(a.len()); drop(a)": "20\n3\n",
+            "let h = Holder { boxed = arc(Point { x = 1, y = 2 }), numbers = arc([1, 2, 3]) } in show(h.boxed.y + h.numbers[2]); drop(h)": "5\n",
+            # A second handle is made in writing, and each is dropped.
+            "let a = arc(Point { x = 1, y = 2 }) in let b = clone(a) in show(a.x + b.y); drop(a); drop(b)": "3\n",
             "let s = [10, 20, 30].span() in show(s[0] + s.subspan(2, 1)[0])": "40\n",
-            # A type holds itself through a box, and a pattern sees through it.
-            "show(List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } }.sum(0))": "3\n",
-            "let l = &List.Nil in show(match l with | List.Nil -> 1 | List.Cons -> 2)": "1\n",
-            "show(match List.Cons { head = 1, tail = &List.Cons { head = 2, tail = &List.Nil } } with | List.Cons { tail = List.Cons { head } } -> head | _ -> 0)": "2\n",
-            # Boxes are equal when what they hold is.
-            "show(&3 == &3); show(&List.Nil == &List.Cons { head = 1, tail = &List.Nil })": "true\nfalse\n",
-            # A loop that passes and returns memory values keeps a constant stack.
-            "show(Lists.count(100000, List.Nil).sum(0))": "705082704\n",
         }
         for (body, expected), arch in itertools.product(cases.items(), ARCHES):
             with self.subTest(body=body, arch=arch):
                 self.assertEqual(run(main_program(body, declarations), arch), expected)
         failures = {
-            "let p: Point = &Point { x = 1, y = 2 } in ()": "type-mismatch",
-            "let p: &Point = Point { x = 1, y = 2 } in ()": "type-mismatch",
+            "let p: Point = arc(Point { x = 1, y = 2 }) in ()": "type-mismatch",
+            "let p: Arc<Point> = Point { x = 1, y = 2 } in ()": "type-mismatch",
+            # An Arc is used once: a second use is written as a clone.
+            "let p = arc(Point { x = 1, y = 2 }) in let q = p in show(p.x); drop(q)": "not-owned",
+            "let p = arc(Point { x = 1, y = 2 }) in show(p.x)": "not-dropped",
             "show(3.*)": "type-mismatch",
         }
         for body, id_ in failures.items():
@@ -2304,36 +2352,23 @@ class BackendTests(unittest.TestCase):
         # grows its memory past what a loop that frees would need.
         declarations = textwrap.dedent("""\
             struct Named { name: Text, tags: Span<Text> }
-            enum Tree = Leaf | Node { left: &Tree, value: Text, right: &Tree }
-            impl Tree =
-                def size(self) -> Int32 =
-                    match self with
-                    | Tree.Leaf -> 0
-                    | Tree.Node { left, right } -> left.size() + 1 + right.size()
             struct Loops
             impl Loops =
                 def texts(n: Int32, last: Text) -> Text =
                     if n == 0 then last else
                         Loops.texts(n - 1, fmt("{}", "0123456789".concat(last).utf8().len()))
-                def boxes(n: Int32, held: &Named) -> USize =
-                    if n == 0 then held.tags.len() else
-                        Loops.boxes(n - 1, &Named { name = held.name, tags = held.tags.subspan(0, 1) })
                 def closures(n: Int32, f: Fn(Int32) -> Int32) -> Int32 =
                     if n == 0 then f(0) else
                         let text = fmt("{}", n) in
                         Loops.closures(n - 1, |x| f(x) + Int32(text.utf8().len()))
-                def pick(first: Bool, a: &Tree, b: &Tree) -> &Tree = if first then a else b
             """)
         cases = {
             # Blocks shared by several owners, and owners of several kinds.
             'let tags = ["a", "b"].span() in let n = Named { name = "n", tags = tags } in let copies = [n, n, n] in show(copies[2].tags[1])': "b\n",
-            'let leaf = &Tree.Leaf in let tree = Tree.Node { left = leaf, value = fmt("{}", 1), right = &Tree.Node { left = leaf, value = "v", right = leaf } } in show(tree.size())': "2\n",
-            'let a = &Tree.Leaf in let b = &Tree.Node { left = a, value = fmt("{}", 2), right = a } in show(Loops.pick(false, a, b).size()); show(Loops.pick(true, a, b).size())': "1\n0\n",
             # A closure owns what it captures, and the call that runs it owns it.
             'let prefix = fmt("{}-", 7) in let f = |n: Int32| fmt("{}{}", prefix, n) in let g = || f(1).concat(f(2)) in show(g())': "7-17-2\n",
             # Loops: each turn frees what the turn before made.
             'show(Loops.texts(200000, "").utf8().len())': "2\n",
-            'show(Loops.boxes(200000, &Named { name = fmt("{}", 1), tags = [fmt("{}", 2), "b"].span() }))': "1\n",
             "show(Loops.closures(2000, |x| x))": "6893\n",
         }
         for (body, expected), arch in itertools.product(cases.items(), ARCHES):

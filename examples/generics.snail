@@ -4,17 +4,17 @@ struct GenericDemo
 
 impl GenericDemo =
     def main() =
-        let box = Box<Int32> { value = 42 } in
-        let nested: Box<Box<Int32>> = Box { value = box } in
+        let box = Wrap<Int32> { value = 42 } in
+        let nested: Wrap<Wrap<Int32>> = Wrap { value = box } in
         let number = Identity.apply<Int32>(nested.get().get()) in
         let text = Identity.apply("hello\n") in
         Print.print(fmt("{} {}", number, box.keep::<Text>(text)))
 
 ## A value with its type preserved.
-struct Box<T: Any> { value: T }
+struct Wrap<T: Any> { value: T }
 
 for<T: Any>
-impl Box<T> =
+impl Wrap<T> =
     def get(self) -> T = self.value
 
     ## A method with its own type parameter.
