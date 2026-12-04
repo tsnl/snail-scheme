@@ -1,6 +1,6 @@
 #! The list of list.snail with the Box and Ref design, written as the design's
 #! own list example is: `map` takes the list apart and boxes what it builds,
-#! and `sum` reads it through a Ref.
+#! and `eat` takes it apart as it sums it.
 
 enum List = Nil | Cons { head: Int32, tail: Box<List> }
 
@@ -16,17 +16,14 @@ impl Main =
         | List.Cons { head, tail } ->
             List.Cons { head = head + 1, tail = box(Main.map(unbox(tail))) }
 
-    def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+    def eat(xs: List, acc: Int32) -> Int32 =
         match xs with
         | List.Nil -> acc
-        | List.Cons { head, tail } -> Main.sum(tail, acc + head)
+        | List.Cons { head, tail } -> Main.eat(unbox(tail), acc + head)
 
     def repeat(n: Int32, acc: Int32) -> Int32 =
         if n == 0 then acc
         else
-            let xs = Main.map(Main.map(Main.build(1000, List.Nil))) in
-            let total = Main.sum(ref(xs), 0) in
-            drop(xs);
-            Main.repeat(n - 1, acc + total)
+            Main.repeat(n - 1, acc + Main.eat(Main.map(Main.map(Main.build(1000, List.Nil))), 0))
 
     def main() -> Int32 = Main.repeat(10000, 0)

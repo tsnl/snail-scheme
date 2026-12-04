@@ -475,7 +475,7 @@ class BoxType(Type):
     once its value is taken out."""
 
     element: Type
-    kind: Literal["counted", "unique", "ref", "hole"] = "counted"
+    kind: Literal["counted", "unique", "hole"] = "counted"
 
 
 @dataclass(frozen=True, kw_only=True)

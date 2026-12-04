@@ -357,7 +357,6 @@ class Context:
                 t.ArrayType(element=element)
                 | t.SpanType(element=element)
                 | t.BoxType(element=element)
-                | t.RefType(element=element)
                 | t.HoleType(element=element)
             ):
                 self.require_type_bounds(element, loc)
@@ -489,9 +488,7 @@ class Context:
                 return Layout(3 * word, word)
             case t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType():
                 return Layout(word, word)
-            case t.RefType():
-                # Two addresses, packed in one 64-bit scalar on wasm32.
-                return Layout(8, 8)
+
             case t.PrimitiveType(name=primitive):
                 bytes_ = builtins.BITS[primitive] // 8
                 return Layout(bytes_, max(bytes_, 1))
@@ -534,7 +531,7 @@ class Context:
         `Hole`, itself or in a part. Such a value is used exactly once: handed
         over, taken apart, dropped, or cloned in writing."""
         match t.erase(type_):
-            case t.BoxType() | t.RefType() | t.HoleType():
+            case t.BoxType() | t.HoleType():
                 return True
             case t.ArrayType(element=element):
                 return self.is_linear(element)
@@ -1201,8 +1198,7 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
             return resolve_length(node, scope)
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
-        case ast.BoxType(element=element, kind="ref"):
-            return reference_to(resolve_type(element, scope))
+
         case ast.BoxType(element=element, kind="hole"):
             return t.HoleType(resolve_type(element, scope))
         case ast.BoxType(element=element):
@@ -1379,17 +1375,9 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
         seen.add(name)
 
 
-def reference_to(element: t.Type) -> t.RefType:
-    """A reference to what a `Box<U>` holds is a `Ref<U>`."""
-    erased = t.erase(element)
-    if isinstance(erased, t.BoxType) and erased.unique:
-        return reference_to(erased.element)
-    return t.RefType(element)
-
-
 BUILTIN_TYPE_NAMES = frozenset(
     (
         *builtins.VALTYPES,
-        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Ref", "Hole"),
+        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Hole"),
     )
 )

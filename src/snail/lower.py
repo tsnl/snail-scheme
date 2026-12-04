@@ -14,7 +14,7 @@ import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from typing import Literal, cast
+from typing import cast
 
 from . import ast, builtins, lir, modules, vocab
 from . import types as t
@@ -26,7 +26,6 @@ from .scopes import (
     Method,
     Scope,
     declare,
-    reference_to,
     require_unique_names,
     resolve_result_type,
     resolve_type,
@@ -322,24 +321,20 @@ class Program:
 
     def retain_value(self, type_: t.Type, value: lir.Expr) -> lir.Expr:
         erased = t.erase(type_)
-        if isinstance(erased, t.RefType):
-            return lir.Call(self.ref_count_function("copy"), (value,), lir.Empty())
         if isinstance(erased, t.BoxType):
             return lir.Call("@retain", (value,), lir.Empty())
         return self.retain_at(type_, value)
 
     def scalar_release_function(self, type_: t.Type) -> str | None:
         """The function that lets go of a value that is one scalar holding a
-        block: a counted box, a `Box`, an enum that is a `Box` or nothing,
-        and a `Ref`."""
+        block: an `Arc`, a `Box`, an enum that is a `Box` or nothing, and a
+        `Hole`."""
         erased = t.erase(type_)
         match erased:
             case t.BoxType(element=element, unique=False):
                 return self.release_box_function(element)
             case t.BoxType(element=element):
                 return self.release_unique_box_function(element)
-            case t.RefType():
-                return self.ref_count_function("drop")
             case t.HoleType(element=element):
                 return self.free_hole_function(element)
             case _:
@@ -354,8 +349,8 @@ class Program:
         hole = lir.Local("hole", self.pointer)
 
         def body() -> lir.Expr:
-            size = self.box_header_bytes(erased) + self.context.size(erased)
-            return lir.Call("@free", (hole, lir.Const(self.pointer, size)), lir.Empty())
+            size = lir.Const(self.pointer, self.context.size(erased))
+            return lir.Call("@free", (hole, size), lir.Empty())
 
         name = f"@free Hole<{t.describe(erased, qualified=True)}>"
         return self.define_once(name, (hole,), body)
@@ -383,7 +378,7 @@ class Program:
                 self.pointer,
             )
             return lir.Store(address, 0, cloned, self.memory_width(type_)[0])
-        if self.sole_block(type_, address) is not None or isinstance(erased, t.RefType):
+        if self.sole_block(type_, address) is not None:
             return self.retain_at(type_, address)
         return lir.Call(
             self.retain_or_release_function("clone", erased), (address,), lir.Empty()
@@ -398,20 +393,14 @@ class Program:
 
     def clone_box_function(self, element: t.Type) -> str:
         """The function that copies a `Box`, or answers zero for zero: a new
-        block, nothing referring to it, and a copy of what it holds."""
+        block and a copy of what it holds."""
         erased = t.erase(element)
         box, fresh = lir.Local("box", self.pointer), lir.Local("fresh", self.pointer)
-        header = self.box_header_bytes(erased)
-        size = header + self.context.size(erased)
+        size = self.context.size(erased)
 
         def body() -> lir.Expr:
             made = lir.Call("@alloc", (lir.Const(self.pointer, size),), self.pointer)
-            inside = self.offset_address(fresh, header)
-            copied = (
-                self.write_word(fresh, 0, 0),
-                lir.Copy(inside, self.offset_address(box, header), size - header),
-                self.clone_at(erased, inside),
-            )
+            copied = (lir.Copy(fresh, box, size), self.clone_at(erased, fresh))
             filled = lir.Let(fresh.name, made, effects_then_value(copied, fresh))
             zero = lir.Const(self.pointer, 0)
             return lir.If(self.compare("eq", box, 0), zero, filled)
@@ -419,39 +408,10 @@ class Program:
         name = f"@clone Box<{t.describe(erased, qualified=True)}>"
         return self.define_once(name, (box,), body, self.pointer)
 
-    def ref_count_function(self, change: Literal["copy", "drop"]) -> str:
-        """The function that counts one more `Ref` to an object, or one fewer."""
-        ref = lir.Local("ref", I64)
-
-        def body() -> lir.Expr:
-            count = self.ref_count(ref)
-            op = "add" if change == "copy" else "sub"
-            held = lir.Load(I32, count, 0, 32)
-            changed = lir.Builtin(f"(i32.{op} {{0}} (i32.const 1))", (held,), I32)
-            return lir.Store(count, 0, changed, 32)
-
-        return self.define_once(f"@ref.{change}", (ref,), body)
-
-    def ref_count(self, ref: lir.Expr) -> lir.Expr:
-        """Where the count of a `Ref`'s object is: its high word."""
-        return lir.Builtin("(i32.wrap_i64 (i64.shr_u {0} (i64.const 32)))", (ref,), I32)
-
-    def ref_address(self, ref: lir.Expr) -> lir.Expr:
-        """Where what a `Ref` points at is: its low word."""
-        return lir.Builtin("(i32.wrap_i64 {0})", (ref,), I32)
-
-    def make_ref(self, count: lir.Expr, address: lir.Expr) -> lir.Expr:
-        return lir.Builtin(
-            "(i64.or (i64.shl (i64.extend_i32_u {0}) (i64.const 32))"
-            " (i64.extend_i32_u {1}))",
-            (count, address),
-            I64,
-        )
-
-    def unreferred(self, count: lir.Expr) -> lir.Expr:
-        """Stop the program when an object it consumes is still referred to."""
-        referred = self.compare("ne", self.read_word(count, 0), 0)
-        return lir.If(referred, lir.Unreachable(lir.Empty()), lir.Nothing())
+    def header_of(self, box: t.BoxType) -> int:
+        """How many bytes come before the value in a box's block: none in a
+        `Box`, which nothing counts, and an `Arc`'s count."""
+        return 0 if box.unique else self.box_header_bytes(box.element)
 
     def holds_counted_block(self, type_: t.Type) -> bool:
         """Whether a value of the type holds a counted block somewhere: a box,
@@ -465,7 +425,7 @@ class Program:
 
     def type_holds_block(self, type_: t.Type) -> bool:
         match type_:
-            case t.BoxType() | t.RefType() | t.HoleType() | t.SpanType() | t.FnType():
+            case t.BoxType() | t.HoleType() | t.SpanType() | t.FnType():
                 return True
             case t.PrimitiveType(name=name):
                 return name == "Text"
@@ -505,8 +465,6 @@ class Program:
     def retain_at(self, type_: t.Type, address: lir.Expr) -> lir.Expr:
         if not self.holds_counted_block(type_):
             return lir.Nothing()
-        if isinstance(t.erase(type_), t.RefType):
-            return self.retain_value(type_, self.load_value(type_, address))
         found = self.sole_block(type_, address)
         if found is not None:
             return lir.Call("@retain", (found[1],), lir.Empty())
@@ -651,19 +609,17 @@ class Program:
         return self.define_once(name, (box,), body)
 
     def release_unique_box_function(self, element: t.Type) -> str:
-        """The function that drops a `Box`, or nothing when given zero. It
-        stops the program if the box is referred to, frees it, and drops
-        what it held."""
+        """The function that drops a `Box`, or nothing when given zero: it
+        frees the box and drops what it held."""
         erased = t.erase(element)
         name = f"@release Box<{t.describe(erased, qualified=True)}>"
         box = lir.Local("box", self.pointer)
 
         def body() -> lir.Expr:
-            header = self.box_header_bytes(erased)
-            size = lir.Const(self.pointer, header + self.context.size(erased))
+            size = lir.Const(self.pointer, self.context.size(erased))
             freed = lir.Call("@free", (box, size), lir.Empty())
-            held = self.release_at(erased, self.offset_address(box, header))
-            dropped = effects_in_turn((self.unreferred(box), freed, held))
+            # The value is the block's first word, which freeing overwrites.
+            dropped = effects_in_turn((self.release_at(erased, box), freed))
             return lir.If(self.compare("eq", box, 0), lir.Nothing(), dropped)
 
         return self.define_once(name, (box,), body)
@@ -918,8 +874,7 @@ class Program:
                 return None
             case t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType():
                 return self.pointer
-            case t.RefType():
-                return I64
+
             case t.PrimitiveType(name=name):
                 return lir.Scalar(builtins.VALTYPES[name])
             case t.EnumType() as enum if self.context.nullable_box(enum) is not None:
@@ -965,8 +920,6 @@ class Program:
 
     def memory_width(self, type_: t.Type) -> tuple[lir.Width, bool]:
         erased = t.erase(type_)
-        if isinstance(erased, t.RefType):
-            return 64, False
         pointer = isinstance(erased, t.BoxType | t.HoleType) or erased == t.USIZE
         if pointer or self.context.nullable_box(erased) is not None:
             return (64 if self.word == 8 else 32), False
@@ -1424,9 +1377,6 @@ class Typed:
     # it: a value it just made, or a variable at its last use. Without it the
     # value is read out of something that outlives the reading.
     owned: Owned | None = None
-    # The `Ref` this value is read through: a part of it that is an owner is
-    # referred to under that `Ref`'s count, never taken.
-    through: Typed | None = None
 
 
 @dataclass(eq=False)
@@ -1531,11 +1481,7 @@ class Body:
     lowerer: Lowerer
     scope: Scope
     values: Mapping[str, Typed]
-    # Each local that is referred to: where its count is, and where the
-    # value is, beside it in the frame.
-    counted: Mapping[str, tuple[lir.Expr, lir.Expr]] = field(
-        default_factory=lambda: dict[str, tuple[lir.Expr, lir.Expr]]()
-    )
+
     # While an update's new values are worked out: each field it replaces
     # that holds a block, by the updated name and the field, as taken out.
     taken: Mapping[tuple[str, str], Typed] = field(
@@ -1642,10 +1588,7 @@ class Body:
         if name in self.values:
             last = self.uses.last.get(id(node))
             dying = None if last is None else self.values[last]
-            value = self.lowerer.visit_lid_expr(node, self.values[name], dying)
-            if last == name and name in self.counted:
-                return self.lowerer.consumed_where_counted(value, self.counted[name][0])
-            return value
+            return self.lowerer.visit_lid_expr(node, self.values[name], dying)
         parameter = self.scope.get(name)
         if isinstance(parameter, t.ParamType):
             return self.lowerer.visit_const_parameter(parameter)
@@ -1726,24 +1669,7 @@ class Body:
         init = self.expr_of_type(node.init, annotation)
         body, binding = self.let_binding(node.pattern, init, node.body)
         left = lowerer.release_pending_since(mark)
-        pattern = node.pattern
-        if isinstance(pattern, ast.BindPattern) and pattern.name in referred_names(
-            node.body
-        ):
-            body, counted = body.counted_beside(pattern.name)
-            left = (*counted, *left)
         return lowerer.visit_let_expr(binding, left, body.expr(node.body, expected))
-
-    def counted_beside(self, name: str) -> tuple[Body, tuple[lir.Expr, ...]]:
-        """A local that is referred to has a count beside it in the frame,
-        and its value with it. A `Box` has its own count."""
-        value = self.values[name]
-        erased = t.erase(value.type)
-        if isinstance(erased, t.RefType | t.BoxType):
-            return self, ()
-        count, kept, effects = self.lowerer.count_beside(value)
-        counted = {**self.counted, name: (count, kept)}
-        return replace(self, counted=counted), effects
 
     def let_binding(
         self, pattern: ast.Pattern, value: Typed, body: ast.Expr
@@ -1902,11 +1828,8 @@ class Body:
             )
         if boxed:
             box = subject.ir
-            dropped = [program.unreferred(box), *dropped]
             if keep is None:
-                size = program.box_header_bytes(inner.type) + lowerer.context.size(
-                    inner.type
-                )
+                size = lowerer.context.size(inner.type)
                 pointer = lir.Const(program.pointer, size)
                 dropped.append(lir.Call("@free", (box, pointer), lir.Empty()))
             else:
@@ -1950,10 +1873,8 @@ class Body:
                 operand = self.expr(argument)
                 element = self.typer.visit_unbox_call(node, operand.type)
                 return self.lowerer.visit_unbox_call(node, element, operand)
-            case "drop":
-                return self.lowerer.visit_drop_call(node, self.expr(argument))
             case _:
-                return self.ref_call(node, argument)
+                return self.lowerer.visit_drop_call(node, self.expr(argument))
 
     def built_in_box(
         self,
@@ -2019,54 +1940,6 @@ class Body:
             )
         return value
 
-    def ref_call(self, node: ast.CallExpr, argument: ast.Expr) -> Typed:
-        if self.lowerer.program.word == 8:
-            raise TypeCheckError(node.loc, "spike-limit", "a `Ref` is wasm32 only here")
-        place = self.place(argument)
-        return self.lowerer.visit_ref_call(place)
-
-    def place(self, node: ast.Expr) -> Place:
-        """Where a place is: the count it is referred to under, its address,
-        and its type. A `Box` is followed to what it holds."""
-        match node:
-            case ast.LidExpr(name=name) if name in self.values:
-                return self.variable_place(node, self.values[name])
-            case ast.DotExpr(receiver=receiver):
-                whole = self.place(receiver)
-                index = self.typer.visit_dot_expr(node, whole.type)
-                return self.lowerer.field_place(whole, index)
-            case _:
-                raise TypeCheckError(
-                    node.loc,
-                    "not-a-place",
-                    "`ref` refers to a place: a local, a field of one, or what a"
-                    " Box there holds; name a value with `let` first",
-                )
-
-    def variable_place(self, node: ast.LidExpr, value: Typed) -> Place:
-        lowerer = self.lowerer
-        erased = t.erase(value.type)
-        if isinstance(erased, t.RefType):
-            return lowerer.place_through(self.lid_expr(node))
-        last = self.uses.last.get(id(node)) == node.name
-        if last and lowerer.program.holds_counted_block(value.type):
-            raise TypeCheckError(
-                node.loc,
-                "not-dropped",
-                f"`ref({node.name})` is the last use of {node.name}, which must still"
-                " be handed on or dropped after",
-            )
-        if isinstance(erased, t.BoxType) and erased.unique:
-            return lowerer.boxed_place(value)
-        if node.name in self.counted:
-            count, kept = self.counted[node.name]
-            return Place(count, kept, value.type, None)
-        raise TypeCheckError(
-            node.loc,
-            "spike-limit",
-            f"`ref` refers to a local bound by `let` here; bind {node.name} with one",
-        )
-
     #
     # Patterns
     #
@@ -2121,7 +1994,9 @@ class Body:
         inner, held = self, list[tuple[lir.Local, lir.Expr]]()
         for b, value in bindings:
             local = self.lowerer.local_for_binding(b, value.type)
-            kept = value.ir if b.name in unused else self.lowerer.bound_part(value)
+            kept = (
+                value.ir if b.name in unused else self.lowerer.owned_stable_value(value)
+            )
             held.append((local, kept))
             inner = inner.with_value(b.name, Typed(local, value.type))
         return inner, tuple(held)
@@ -2317,8 +2192,7 @@ class Update:
 
     @property
     def address(self) -> lir.Expr:
-        header = self.lowerer.program.box_header_bytes(self.struct)
-        return self.lowerer.program.offset_address(self.box, header)
+        return self.box
 
     def index_of(self, f: ast.RecordField, node: ast.UpdateExpr) -> int:
         fields = self.lowerer.context.fields(self.struct)
@@ -2348,17 +2222,6 @@ class Update:
         self.held = (*self.held, (local, read))
         owned = program.own_place(lowerer.slots, type_, local)
         return Typed(local, type_, owned)
-
-
-@dataclass(frozen=True)
-class Place:
-    """Where `ref` points: the count its object is referred to under, the
-    address of the value, its type, and the `Ref` it was reached through."""
-
-    count: lir.Expr
-    address: lir.Expr
-    type: t.Type
-    taken_over: Typed | None
 
 
 @dataclass(frozen=True)
@@ -2471,18 +2334,15 @@ class Lowerer:
         return replace(value, owned=owned) if dying is value else value
 
     def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
-        """`&e`: a new box. The block is a count of 1, then the value; an
-        array's length comes between the two."""
+        """`box(e)` and `arc(e)`: a new box. An Arc's block is a count of 1,
+        then the value, with an array's length between the two; a Box's is
+        the value alone."""
         program = self.program
         erased = t.erase(value.type)
-        header = program.box_header_bytes(value.type)
+        header = program.header_of(type_)
         box = self.slots.local(program.pointer)
         taken = self.owned_value(value)
-        counts = (
-            (program.write_word(box, 0, 0),)
-            if type_.unique
-            else self.new_box_counts(box, erased)
-        )
+        counts = () if type_.unique else self.new_box_counts(box, erased)
         fill = (*counts, program.store_value(value.type, box, header, taken))
         size = lir.Const(program.pointer, header + self.context.size(erased))
         made = lir.Call("@alloc", (size,), program.pointer)
@@ -2504,7 +2364,7 @@ class Lowerer:
             if hole is not None:
                 return self.visit_fill_call(type_, hole, value)
             return self.visit_box_expr(type_, value)
-        header = program.box_header_bytes(enum)
+        header = program.header_of(type_)
         payload = header + context.payload_offset(enum)
         taken = tuple(map(self.owned_value, values))
         offsets, _ = context.layout_in_sequence(tuple(f.type for f in case.fields))
@@ -2527,7 +2387,7 @@ class Lowerer:
         hole: Typed | None = None,
     ) -> Typed:
         program, context = self.program, self.context
-        header = program.box_header_bytes(struct)
+        header = program.header_of(type_)
         taken = tuple(map(self.owned_value, values))
         declared = context.fields(struct)
         offsets, _ = context.layout_in_sequence(tuple(f.type for f in declared))
@@ -2547,15 +2407,16 @@ class Lowerer:
         stores: tuple[lir.Expr, ...],
         hole: Typed | None = None,
     ) -> Typed:
-        """A box with its value written in it by `stores`: a new block and its
-        count, or a Hole's block, whose count is zero already."""
+        """A box with its value written in it by `stores`: a new block, with
+        an Arc's count, or a Hole's block."""
         program = self.program
         if hole is None:
-            size = program.box_header_bytes(element) + self.context.size(element)
+            size = program.header_of(type_) + self.context.size(element)
             made = lir.Call(
                 "@alloc", (lir.Const(program.pointer, size),), program.pointer
             )
-            stores = (program.write_word(box, 0, 0 if type_.unique else 1), *stores)
+            if not type_.unique:
+                stores = (program.write_word(box, 0, 1), *stores)
         else:
             made = self.owned_value(hole)
         owned = program.own_place(self.slots, type_, box)
@@ -2565,7 +2426,7 @@ class Lowerer:
     def visit_fill_call(self, type_: t.BoxType, hole: Typed, value: Typed) -> Typed:
         program = self.program
         box = self.slots.local(program.pointer)
-        header = program.box_header_bytes(type_.element)
+        header = program.header_of(type_)
         taken = self.owned_value(value)
         stores = (program.store_value(value.type, box, header, taken),)
         return self.box_filled(type_, type_.element, box, stores, hole)
@@ -2596,17 +2457,13 @@ class Lowerer:
 
     def unbox(self, boxed: Typed) -> Typed:
         program = self.program
-        if isinstance(boxed.type, t.RefType):
-            element = boxed.type.element
-            held = program.load_value(element, program.ref_address(boxed.ir))
-            return Typed(held, element, through=boxed)
         assert isinstance(boxed.type, t.BoxType)
         element = boxed.type.element
-        held = program.load_value(element, boxed.ir, program.box_header_bytes(element))
-        return Typed(held, element, through=boxed.through)
+        held = program.load_value(element, boxed.ir, program.header_of(boxed.type))
+        return Typed(held, element)
 
     def unbox_fully(self, value: Typed) -> Typed:
-        while isinstance(value.type, t.BoxType | t.RefType):
+        while isinstance(value.type, t.BoxType):
             value = self.unbox(value)
         return value
 
@@ -2772,33 +2629,7 @@ class Lowerer:
                 )
                 for i in parts.chosen
             )
-        if subject.through is None:
-            return tuple(Typed(value, type_) for type_, value, _ in found)
-        return self.parts_referred(subject.through, found)
-
-    def parts_referred(
-        self,
-        through: Typed,
-        found: tuple[tuple[t.Type, lir.Expr, lir.Expr | None], ...],
-    ) -> tuple[Typed, ...]:
-        program, owner = self.program, through.owned
-        count = program.ref_count(through.ir)
-        parts: list[Typed] = []
-        for type_, value, address in found:
-            if not self.context.is_linear(type_):
-                parts.append(Typed(value, type_))
-                continue
-            erased = t.erase(type_)
-            if isinstance(erased, t.BoxType):
-                header = program.box_header_bytes(erased.element)
-                at, referred = program.offset_address(value, header), erased.element
-            else:
-                assert address is not None
-                at, referred = address, type_
-            ref = program.make_ref(count, at)
-            parts.append(Typed(ref, reference_to(referred), owner, through))
-            owner = None
-        return tuple(parts)
+        return tuple(Typed(value, type_) for type_, value, _ in found)
 
     def visit_fields_pattern(
         self, subject: Typed, parts: Parts, tests: tuple[Test, ...]
@@ -3245,19 +3076,6 @@ class Lowerer:
     def pending_mark(self) -> int:
         return len(self.slots.pending)
 
-    def bound_part(self, value: Typed) -> lir.Expr:
-        """A part for a name to own. A `Ref` that a match through a `Ref`
-        makes is a new one: it takes the matched one's place in its count,
-        or counts one more."""
-        made_through = value.through is not None and isinstance(value.type, t.RefType)
-        if not made_through:
-            return self.owned_stable_value(value)
-        if self.claim_pending(value):
-            return value.ir
-        held = self.slots.local(I64)
-        counted = self.program.retain_value(value.type, held)
-        return lir.Let(held.name, value.ir, lir.Seq(counted, held))
-
     def require_copyable(self, value: Typed) -> None:
         """An owner is used once: where a copy would be made, it is refused."""
         if self.context.is_linear(value.type):
@@ -3277,8 +3095,6 @@ class Lowerer:
         if owned is None or all(o is not owned for o in self.slots.pending):
             return False
         erased = t.erase(subject.type)
-        if isinstance(erased, t.RefType):
-            return False
         if isinstance(erased, t.BoxType) and not erased.unique:
             return False
         return self.context.is_linear(subject.type)
@@ -3314,20 +3130,18 @@ class Lowerer:
                 "`unbox` takes its Box, and this one is used again",
             )
         site = lir.Local(binding_site("unbox", node.loc), program.pointer)
-        header = program.box_header_bytes(element)
-        size = lir.Const(program.pointer, header + self.context.size(element))
+        size = lir.Const(program.pointer, self.context.size(element))
         freed = lir.Call("@free", (site, size), lir.Empty())
         if program.in_memory(element):
             layout = self.context.layout(element)
             place: lir.Expr = self.slots.take(layout)
-            out = lir.Copy(place, program.offset_address(site, header), layout.size)
-            made = effects_then_value((program.unreferred(site), out, freed), place)
+            out = lir.Copy(place, site, layout.size)
+            made = effects_then_value((out, freed), place)
         else:
             place = self.slots.local(program.ir_type(element))
             assert isinstance(place, lir.Local)
-            read = program.load_value(element, site, header)
-            done = effects_then_value((freed,), place)
-            made = lir.Seq(program.unreferred(site), lir.Let(place.name, read, done))
+            read = program.load_value(element, site)
+            made = lir.Let(place.name, read, effects_then_value((freed,), place))
         owned = program.own_place(self.slots, element, place)
         return Typed(lir.Let(site.name, box.ir, made), element, owned)
 
@@ -3384,73 +3198,8 @@ class Lowerer:
         )
         written = let_each(tuple(held), effects_then_value(stores, update.box))
         inside = let_each(update.held, written)
-        checked = lir.Seq(program.unreferred(update.box), inside)
         owned = program.own_place(self.slots, update.type, update.box)
-        return Typed(
-            lir.Let(update.box.name, update.whole, checked), update.type, owned
-        )
-
-    def visit_ref_call(self, place: Place) -> Typed:
-        """`ref(p)`: a `Ref` to a place, counted on its object. One made from
-        a `Ref` the call owns takes that `Ref`'s place in the count."""
-        program = self.program
-        held = self.slots.local(I64)
-        made = program.make_ref(place.count, place.address)
-        type_ = reference_to(place.type)
-        if place.taken_over is not None and self.claim_pending(place.taken_over):
-            counted: lir.Expr = held
-        else:
-            counted = lir.Seq(program.retain_value(type_, held), held)
-        owned = program.own_place(self.slots, type_, held)
-        return Typed(lir.Let(held.name, made, counted), type_, owned)
-
-    def place_through(self, ref: Typed) -> Place:
-        """Where a `Ref` points, under its count."""
-        program = self.program
-        assert isinstance(ref.type, t.RefType)
-        count, at = program.ref_count(ref.ir), program.ref_address(ref.ir)
-        return Place(count, at, ref.type.element, ref)
-
-    def boxed_place(self, box: Typed) -> Place:
-        """What a `Box` holds, under the box's own count."""
-        assert isinstance(box.type, t.BoxType)
-        header = self.program.box_header_bytes(box.type.element)
-        at = self.program.offset_address(box.ir, header)
-        return Place(box.ir, at, box.type.element, None)
-
-    def field_place(self, whole: Place, index: int) -> Place:
-        """A field of a place, under the same count. A `Box` there is followed
-        to what it holds."""
-        program, fields = self.program, self.context.fields(whole.type)
-        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
-        type_ = fields[index].type
-        at = program.offset_address(whole.address, offsets[index])
-        erased = t.erase(type_)
-        if isinstance(erased, t.BoxType) and erased.unique:
-            header = program.box_header_bytes(erased.element)
-            at = program.offset_address(program.load_value(type_, at), header)
-            type_ = erased.element
-        return Place(whole.count, at, type_, whole.taken_over)
-
-    def count_beside(
-        self, value: Typed
-    ) -> tuple[lir.Expr, lir.Expr, tuple[lir.Expr, ...]]:
-        """A count for a local that is referred to, and a copy of its value,
-        side by side in the frame. Values never change, so the copy is it."""
-        program = self.program
-        word = Layout(program.word, program.word)
-        count = self.slots.take(word)
-        kept = self.slots.take(self.context.layout(value.type))
-        stores = (
-            program.write_word(count, 0, 0),
-            program.store_value(value.type, kept, 0, value.ir),
-        )
-        return count, kept, stores
-
-    def consumed_where_counted(self, value: Typed, count: lir.Expr) -> Typed:
-        """A local that is referred to, used for the last time: nothing may
-        refer to it then."""
-        return replace(value, ir=lir.Seq(self.program.unreferred(count), value.ir))
+        return Typed(lir.Let(update.box.name, update.whole, inside), update.type, owned)
 
     def own_value(self, value: Typed) -> Owned | None:
         return self.program.own_place(self.slots, value.type, value.ir)
@@ -3806,31 +3555,9 @@ OWNERSHIP_CALLS = {
     "arc": 1,
     "unbox": 1,
     "drop": 1,
-    "ref": 1,
     "clone": 1,
     "fill": 2,
 }
-
-
-def referred_names(node: ast.BaseNode) -> frozenset[str]:
-    """The names an expression refers to with `ref`, as a place's root."""
-    found = frozenset[str]().union(*map(referred_names, subexpressions(node)))
-    match node:
-        case ast.CallExpr(callee=ast.LidExpr(name="ref"), arguments=(place,)):
-            root = place_root(place)
-            return found if root is None else found | {root}
-        case _:
-            return found
-
-
-def place_root(node: ast.Expr) -> str | None:
-    match node:
-        case ast.LidExpr(name=name):
-            return name
-        case ast.DotExpr(receiver=receiver):
-            return place_root(receiver)
-        case _:
-            return None
 
 
 def subexpressions(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:

@@ -56,7 +56,6 @@ type DiagnosticId = Literal[
     "missing-module",
     "missing-symbol",
     "non-exhaustive-match",
-    "not-a-place",
     "not-dropped",
     "not-owned",
     "not-a-closure",

@@ -668,12 +668,15 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(raised.exception.id, id_)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_box_has_one_owner_and_refs_are_counted(self) -> None:
-        # Each case ends with no block left allocated. A `Ref` is wasm32 only.
+    def test_a_box_has_one_owner(self) -> None:
+        # Each case ends with no block left allocated. Nothing refers to a Box:
+        # a function that reads one takes it and hands it back.
         declarations = textwrap.dedent("""\
             enum List = Nil | Cons { head: Int32, tail: Box<List> }
 
             struct Node { left: Option<Box<Node>>, key: Int32, right: Option<Box<Node>> }
+
+            struct Summed { total: Int32, list: Box<List> }
 
             struct W
 
@@ -684,10 +687,17 @@ class BackendTests(unittest.TestCase):
                     match xs with
                     | List.Nil -> box(List.Nil)
                     | List.Cons { head, tail } -> box(List.Cons { head = head * 10, tail = W.map(tail) })
-                def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+                def eat(xs: Box<List>, acc: Int32) -> Int32 =
                     match xs with
                     | List.Nil -> acc
-                    | List.Cons { head, tail } -> W.sum(tail, acc + head)
+                    | List.Cons { head, tail } -> W.eat(tail, acc + head)
+                def sum(xs: Box<List>) -> Summed =
+                    match xs with
+                    | List.Nil in cell -> Summed { total = 0, list = fill(cell, List.Nil) }
+                    | List.Cons { head, tail } in cell ->
+                        (match W.sum(tail) with
+                        | Summed { total, list } ->
+                            Summed { total = total + head, list = fill(cell, List.Cons { head = head, tail = list }) })
                 def firsts(xs: Box<List>) -> Box<List> =
                     match xs with
                     | List.Cons { head, tail = _ } -> box(List.Cons { head = head, tail = box(List.Nil) })
@@ -696,6 +706,15 @@ class BackendTests(unittest.TestCase):
                     match unbox(xs) with
                     | List.Nil -> 0
                     | List.Cons { head, tail } -> head + W.unboxed(tail)
+                def refill(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Nil in cell -> fill(cell, List.Nil)
+                    | List.Cons { head, tail } in cell ->
+                        fill(cell, List.Cons { head = head + 1, tail = W.refill(tail) })
+                def rest(xs: Box<List>) -> Box<List> =
+                    match xs with
+                    | List.Nil in cell -> fill(cell, List.Nil)
+                    | List.Cons { head = _, tail } in cell -> (drop(cell); tail)
                 def insert(tree: Option<Box<Node>>, key: Int32) -> Option<Box<Node>> =
                     match tree with
                     | Option.None ->
@@ -706,61 +725,38 @@ class BackendTests(unittest.TestCase):
                     else { node with right = W.insert(node.right, key) }
                 def fill(n: Int32, tree: Option<Box<Node>>) -> Option<Box<Node>> =
                     if n == 0 then tree else W.fill(n - 1, W.insert(tree, (n * 37) % 101))
-                def keys(tree: Ref<Option<Box<Node>>>, so_far: Int32) -> Int32 =
+                def keys(tree: Option<Box<Node>>, so_far: Int32) -> Int32 =
                     match tree with
                     | Option.None -> so_far
                     | Option.Some { value } -> W.keys_of(value, so_far)
-                def keys_of(node: Ref<Node>, so_far: Int32) -> Int32 =
+                def keys_of(node: Box<Node>, so_far: Int32) -> Int32 =
                     match node with
                     | Node { left, key, right } -> W.keys(right, W.keys(left, so_far) * 3 % 1000003 + key)
-                def refill(xs: Box<List>) -> Box<List> =
-                    match xs with
-                    | List.Nil in cell -> fill(cell, List.Nil)
-                    | List.Cons { head, tail } in cell ->
-                        fill(cell, List.Cons { head = head + 1, tail = W.refill(tail) })
-                def rest(xs: Box<List>) -> Box<List> =
-                    match xs with
-                    | List.Nil in cell -> fill(cell, List.Nil)
-                    | List.Cons { head = _, tail } in cell -> (drop(cell); tail)
-                def first(xs: Ref<List>) -> Ref<List> = xs
-                def head(xs: Ref<List>) -> Int32 =
-                    match xs with
-                    | List.Nil -> 0
-                    | List.Cons { head, tail = _ } -> head
             """)
         cases = {
-            "let xs = W.map(W.build(4, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "100",
-            "let xs = W.build(3, box(List.Nil)) in let s = W.sum(ref(xs), 0) + W.sum(ref(xs), 0) in drop(xs); s": "12",
-            "let xs = W.firsts(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "1",
+            "W.eat(W.map(W.build(4, box(List.Nil))), 0)": "100",
+            "match W.sum(W.build(3, box(List.Nil))) with | Summed { total, list } -> W.eat(list, total)": "12",
+            "W.eat(W.firsts(W.build(3, box(List.Nil))), 0)": "1",
             "W.unboxed(W.build(4, box(List.Nil)))": "10",
-            "let t = W.fill(100, Option.None) in let k = W.keys(ref(t), 0) in drop(t); k": "642264",
-            "let xs = W.build(2, box(List.Nil)) in let r = W.first(ref(xs)) in let h = W.head(r) in drop(xs); h": "1",
+            "W.keys(W.fill(100, Option.None), 0)": "642264",
             "let n = box(Node { left = Option.None, key = 4, right = Option.None }) in let k = n.key in drop(n); k": "4",
-            # A clone is written: a Box's is as deep as it owns, a Ref's counts.
-            "let xs = W.build(3, box(List.Nil)) in let ys = clone(xs) in let s = W.sum(ref(xs), 0) + W.sum(ref(ys), 0) in drop(xs); drop(ys); s": "12",
-            "let xs = W.build(3, box(List.Nil)) in let r = ref(xs) in let s = W.sum(clone(r), 0) + W.sum(r, 0) in drop(xs); s": "12",
+            # A clone is written, as deep as the Box owns.
+            "let xs = W.build(3, box(List.Nil)) in let ys = clone(xs) in W.eat(xs, 0) + W.eat(ys, 0)": "12",
             # A Box taken apart `in cell` is filled in place, or dropped.
-            "let xs = W.refill(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "9",
-            "let xs = W.rest(W.build(3, box(List.Nil))) in let s = W.sum(ref(xs), 0) in drop(xs); s": "5",
+            "W.eat(W.refill(W.build(3, box(List.Nil))), 0)": "9",
+            "W.eat(W.rest(W.build(3, box(List.Nil))), 0)": "5",
         }
         body = "\n".join(f"show({case});" for case in cases) + "\n()"
         expected = "".join(f"{answer}\n" for answer in cases.values())
-        self.assertEqual(run(main_program(body, declarations), "wasm32"), expected)
-        # Consuming what is referred to stops the program.
-        held = "let xs = W.build(2, box(List.Nil)) in let r = W.first(ref(xs)) in drop(xs); show(W.head(r))"
-        with self.assertRaises(subprocess.CalledProcessError):
-            run(main_program(held, declarations), "wasm32")
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
         refused = {
-            # An owner is used once, and never let go unsaid.
+            # A Box is used once, and never let go unsaid.
             "let xs = W.build(2, box(List.Nil)) in W.unboxed(W.map(xs)) + W.unboxed(xs)": "not-owned",
             "let xs = W.build(2, box(List.Nil)) in 0": "not-dropped",
             "box(Node { left = Option.None, key = 1, right = Option.None }).key": "not-dropped",
-            # `ref` refers to a place, and nothing is taken through a `Ref`.
-            "W.sum(ref(W.build(2, box(List.Nil))), 0)": "not-a-place",
-            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let l = r.* in drop(xs); 0": "not-owned",
-            # A Ref is linear too: a second use is a clone, and it is let go.
-            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let s = W.sum(r, 0) + W.sum(r, 0) in drop(xs); s": "not-owned",
-            "let xs = W.build(2, box(List.Nil)) in let r = ref(xs) in let s = W.head(clone(r)) in drop(xs); s": "not-dropped",
+            "let xs = W.build(2, box(List.Nil)) in let l = xs.* in drop(xs); 0": "not-owned",
             # A closure is counted, so it captures nothing with one owner.
             "let xs = W.build(2, box(List.Nil)) in let f = || W.unboxed(xs) in f()": "spike-limit",
         }

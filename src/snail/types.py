@@ -37,7 +37,6 @@ __all__ = [
     "ParamType",
     "PrimitiveType",
     "RecordType",
-    "RefType",
     "SpanType",
     "StructDecl",
     "StructType",
@@ -73,8 +72,7 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"Arc<{describe(element, qualified)}>"
         case HoleType(element=element):
             return f"Hole<{describe(element, qualified)}>"
-        case RefType(element=element):
-            return f"Ref<{describe(element, qualified)}>"
+
         case RecordType(fields=fields):
             return (
                 "{"
@@ -104,11 +102,7 @@ def is_rigid(type_: Type) -> bool:
             return is_rigid(element) or is_rigid(length)
         case SpanType(element=element):
             return is_rigid(element)
-        case (
-            BoxType(element=element)
-            | RefType(element=element)
-            | HoleType(element=element)
-        ):
+        case BoxType(element=element) | HoleType(element=element):
             return is_rigid(element)
         case RecordType(fields=fields):
             return any(is_rigid(f.type) for f in fields)
@@ -145,8 +139,7 @@ def erase(type_: Type) -> Type:
             return SpanType(erase(element))
         case BoxType(element=element):
             return BoxType(erase(element), type_.unique)
-        case RefType(element=element):
-            return RefType(erase(element))
+
         case HoleType(element=element):
             return HoleType(erase(element))
         case RecordType(fields=fields):
@@ -166,7 +159,6 @@ type Type = (
     | ArrayType
     | SpanType
     | BoxType
-    | RefType
     | HoleType
     | RecordType
     | StructType
@@ -321,15 +313,6 @@ class BoxType:
     # `Box<T>`: a box with one owner. Its count is of the `Ref`s to it, and
     # consuming it while one exists stops the program.
     unique: bool = False
-
-
-@dataclass(frozen=True)
-class RefType:
-    """`Ref<T>`: a counted reference to a `T` that an owner keeps. Two words:
-    where its object's count is, and where the `T` is. A reference to what a
-    `Box<U>` holds is a `Ref<U>`."""
-
-    element: Type
 
 
 @dataclass(frozen=True)

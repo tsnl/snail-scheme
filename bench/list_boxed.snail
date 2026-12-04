@@ -14,17 +14,14 @@ impl Main =
         | List.Nil -> box(List.Nil)
         | List.Cons { head, tail } -> box(List.Cons { head = head + 1, tail = Main.map(tail) })
 
-    def sum(xs: Ref<List>, acc: Int32) -> Int32 =
+    def eat(xs: Box<List>, acc: Int32) -> Int32 =
         match xs with
         | List.Nil -> acc
-        | List.Cons { head, tail } -> Main.sum(tail, acc + head)
+        | List.Cons { head, tail } -> Main.eat(tail, acc + head)
 
     def repeat(n: Int32, acc: Int32) -> Int32 =
         if n == 0 then acc
         else
-            let xs = Main.map(Main.map(Main.build(1000, box(List.Nil)))) in
-            let total = Main.sum(ref(xs), 0) in
-            drop(xs);
-            Main.repeat(n - 1, acc + total)
+            Main.repeat(n - 1, acc + Main.eat(Main.map(Main.map(Main.build(1000, box(List.Nil)))), 0))
 
     def main() -> Int32 = Main.repeat(10000, 0)

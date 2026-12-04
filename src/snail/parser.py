@@ -709,10 +709,9 @@ def is_definition(node: tree_sitter.Node) -> bool:
 
 
 EXPRESSION_PARTS = ("match_arm", "record_field", "lambda_param")
-BOX_KINDS: dict[str, Literal["counted", "unique", "ref", "hole"]] = {
+BOX_KINDS: dict[str, Literal["counted", "unique", "hole"]] = {
     "Arc": "counted",
     "Box": "unique",
-    "Ref": "ref",
     "Hole": "hole",
 }
 PATTERNS = ("pattern", "hole", "lid")
