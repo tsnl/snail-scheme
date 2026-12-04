@@ -312,6 +312,10 @@ class Program:
         return owned
 
     def release_owned(self, owned: Owned) -> lir.Expr:
+        if isinstance(owned, Reusable):
+            size = lir.Const(self.pointer, owned.size)
+            freed = lir.Call("@free", (owned.place, size), lir.Empty())
+            return lir.If(self.compare("ne", owned.place, 0), freed, lir.Nothing())
         if not self.holds_counted_block(owned.type):
             return lir.Nothing()
         erased = t.erase(owned.type)
@@ -319,6 +323,99 @@ class Program:
             release = self.release_box_function(erased.element)
             return lir.Call(release, (owned.place,), lir.Empty())
         return self.release_at(owned.type, owned.place)
+
+    def reuse_or_release(self, box: lir.Expr, element: t.Type) -> lir.Expr:
+        """Give up a box for the next box of its size to take. When this was
+        its one owner, what it held is released and the block is the answer.
+        Otherwise it has one owner fewer, and the answer is no block."""
+        held = self.release_at(
+            element, self.offset_address(box, self.box_header_bytes(element))
+        )
+        unique = self.compare("eq", self.read_word(box, 0), 1)
+        shared = lir.Seq(lir.Call("@last", (box,), I32), lir.Const(self.pointer, 0))
+        return lir.If(unique, lir.Seq(held, box), shared)
+
+    def span_set(
+        self,
+        slots: Slots,
+        type_: t.SpanType,
+        span: lir.Expr,
+        index: lir.Expr,
+        value: lir.Expr,
+        mine: bool,
+        site: str,
+    ) -> lir.Expr:
+        """`s.set(index, value)`: s with one element replaced. When the call
+        owns the span and the span is the one owner of its boxed array, the
+        element is replaced where it is; otherwise the elements are copied
+        into a new boxed array first. `mine` says the call owns the span."""
+        element = type_.element
+        held = lir.Local(site, self.pointer)
+        at = lir.Local(site + ".index", self.pointer)
+        new = lir.Local(site + ".value", self.ir_type(element))
+        unique = lir.Local(site + ".unique", I32)
+        target = lir.Local(site + ".box", self.pointer)
+        start = lir.Local(site + ".start", self.pointer)
+        box, offset = self.read_word(held, 0), self.read_word(held, 1)
+        count = self.read_word(held, 2)
+        alone = (
+            self.compare("eq", self.read_word(box, 0), 1) if mine else lir.Const(I32, 0)
+        )
+        first = self.offset_address(target, self.boxed_array_header(element))
+        past = self.arithmetic(
+            "mul", self.arithmetic("add", start, at), self.context.stride(element)
+        )
+        where = self.arithmetic("add", first, past)
+        replaced = (
+            self.release_at(element, where),
+            self.store_value(element, where, 0, new),
+        )
+        writes, slot = self.new_span(slots, type_, target, start, count)
+        body = let_each(
+            (
+                (unique, alone),
+                (
+                    target,
+                    lir.If(unique, box, self.span_copy(element, held, mine, site)),
+                ),
+                (start, lir.If(unique, offset, lir.Const(self.pointer, 0))),
+            ),
+            effects_then_value((*replaced, *writes), slot),
+        )
+        outside = self.compare("ge_u", at, count)
+        checked = lir.If(outside, lir.Unreachable(self.pointer), body)
+        return let_each(((held, span), (at, index), (new, value)), checked)
+
+    def span_copy(
+        self, element: t.Type, held: lir.Local, mine: bool, site: str
+    ) -> lir.Expr:
+        """A new boxed array with a span's elements, each with one more owner.
+        A call that owns the span gives up its owner of the old array."""
+        fresh = lir.Local(site + ".fresh", self.pointer)
+        box, offset = self.read_word(held, 0), self.read_word(held, 1)
+        count = self.read_word(held, 2)
+        header, stride = self.boxed_array_header(element), self.context.stride(element)
+        source = self.arithmetic(
+            "add",
+            self.offset_address(box, header),
+            self.arithmetic("mul", offset, stride),
+        )
+        elements = self.offset_address(fresh, header)
+        copied = lir.Builtin(
+            "(memory.copy {0} {1} {2})",
+            (elements, source, self.arithmetic("mul", count, stride)),
+            lir.Empty(),
+        )
+        kept: lir.Expr = lir.Nothing()
+        if self.holds_counted_block(element):
+            each = self.retain_or_release_each_function("retain", element)
+            kept = lir.Call(each, (elements, count), lir.Empty())
+        left: lir.Expr = lir.Nothing()
+        if mine:
+            left = lir.Call(self.release_array_function(element), (box,), lir.Empty())
+        effects = (*self.new_boxed_array(fresh, count), copied, kept, left)
+        made = self.allocate_boxed_array(element, count)
+        return lir.Let(fresh.name, made, effects_then_value(effects, fresh))
 
     def retain_value(self, type_: t.Type, value: lir.Expr) -> lir.Expr:
         if isinstance(t.erase(type_), t.BoxType):
@@ -1264,6 +1361,15 @@ class Owned:
 
 
 @dataclass(eq=False)
+class Reusable(Owned):
+    """A block whose one owner let go of it at a match, kept for the next box
+    of its size. `place` is a local that holds the block, or zero once it is
+    taken or when there was none to keep."""
+
+    size: int = 0
+
+
+@dataclass(eq=False)
 class Var:
     """A variable of a body, while its uses are traced: two of one name are
     two variables."""
@@ -1565,7 +1671,7 @@ class Body:
         for arm, test in zip(node.arms, tests, strict=True):
             first = arms[0].branch.value.type if arms else None
             hint = first if expected is None else expected
-            arms.append(self.match_arm(arm, test, left, hint))
+            arms.append(self.match_arm(arm, test, left, hint, value))
         found = tuple(arm.branch.value.type for arm in arms)
         type_ = self.typer.visit_match_expr(node, found, expected)
         return lowerer.visit_match_expr(type_, local, value, tests, tuple(arms))
@@ -1576,17 +1682,23 @@ class Body:
         test: Test,
         left: tuple[Owned, ...],
         expected: t.Type | None,
+        subject: Typed,
     ) -> Arm:
         """One arm of a match. What the matched value left owned, itself
         perhaps, is released as the arm is entered, once each name the arm
         uses owns its part. What the other arms use and this one does not is
-        named as it was before the pattern's names."""
+        named as it was before the pattern's names. A box the arm would
+        release is kept instead when the arm builds a box."""
         lowerer = self.lowerer
         dead = lowerer.release_variables(self.values_unused_from(arm.body))
         start = lowerer.restore_pending(left)
         body, held = self.bind_pattern_names(test.bindings, arm.body)
+        kept = lowerer.keep_for_reuse(subject) if builds_box(arm.body) else None
         entry = (*dead, *lowerer.release_pending_since(start))
         mark = lowerer.pending_mark()
+        if kept is not None:
+            lowerer.slots.pending.append(kept[0])
+            held = (*held, kept[1])
         return Arm(Branch(body.expr(arm.body, expected), mark, entry), held)
 
     #
@@ -1903,7 +2015,8 @@ class Lowerer:
 
     def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
         """`&e`: a new box. The block is a count of 1, then the value; an
-        array's length comes between the two."""
+        array's length comes between the two. A block kept for reuse is taken
+        when it is the right size."""
         program = self.program
         erased = t.erase(value.type)
         header = program.box_header_bytes(value.type)
@@ -1913,11 +2026,59 @@ class Lowerer:
             *self.new_box_counts(box, erased),
             program.store_value(value.type, box, header, taken),
         )
-        size = lir.Const(program.pointer, header + self.context.size(erased))
-        made = lir.Call("@alloc", (size,), program.pointer)
+        bytes_ = header + self.context.size(erased)
+        made: lir.Expr = lir.Call(
+            "@alloc", (lir.Const(program.pointer, bytes_),), program.pointer
+        )
+        kept = self.kept_block(bytes_)
+        if kept is not None:
+            made = lir.If(program.compare("ne", kept, 0), kept, made)
+            fill = (lir.Assign(kept.name, lir.Const(program.pointer, 0)), *fill)
         owned = program.own_place(self.slots, type_, box)
         boxed = lir.Let(box.name, made, effects_then_value(fill, box))
         return Typed(boxed, type_, owned)
+
+    def kept_block(self, size: int) -> lir.Local | None:
+        """The local of a block kept for reuse that is of a size."""
+        for owned in reversed(self.slots.pending):
+            if isinstance(owned, Reusable) and owned.size == size:
+                assert isinstance(owned.place, lir.Local)
+                return owned.place
+        return None
+
+    def keep_for_reuse(
+        self, subject: Typed
+    ) -> tuple[Reusable, tuple[lir.Local, lir.Expr]] | None:
+        """Take over a box this call owns and would release: the block it
+        keeps, and what binds it."""
+        program, owned = self.program, subject.owned
+        erased = t.erase(subject.type)
+        if owned is None or not isinstance(erased, t.BoxType):
+            return None
+        if isinstance(erased.element, t.ArrayType) or not self.claim_pending(subject):
+            return None
+        element = erased.element
+        size = program.box_header_bytes(element) + self.context.size(element)
+        kept = self.slots.local(program.pointer)
+        made = program.reuse_or_release(owned.place, element)
+        return Reusable(kept, subject.type, size), (kept, made)
+
+    def set_element(
+        self,
+        node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
+        method: Builtin,
+        receiver: Typed,
+        arguments: tuple[Typed, ...],
+    ) -> Typed:
+        assert isinstance(method.receiver, t.SpanType)
+        site = binding_site("set", node.loc)
+        mine = self.claim_pending(receiver)
+        value = self.owned_value(arguments[1])
+        mark = self.pending_mark()
+        made = self.program.span_set(
+            self.slots, method.receiver, receiver.ir, arguments[0].ir, value, mine, site
+        )
+        return Typed(made, method.result, self.slots.pending[mark])
 
     def new_box_counts(self, box: lir.Local, held: t.Type) -> tuple[lir.Expr, ...]:
         if isinstance(held, t.ArrayType):
@@ -2378,6 +2539,8 @@ class Lowerer:
         receiver: Typed | None,
         arguments: tuple[Typed, ...],
     ) -> Typed:
+        if method.name == "set" and receiver is not None:
+            return self.set_element(node, method, receiver, arguments)
         site = binding_site(node.method, node.loc)
         mark = self.pending_mark()
         on = receiver.ir if receiver is not None else lir.Nothing()
@@ -2844,6 +3007,22 @@ def subexpressions(node: ast.BaseNode) -> tuple[ast.BaseNode, ...]:
         )
         found.extend(i for i in items if isinstance(i, ast.Expr | ast.RecordField))
     return tuple(found)
+
+
+def builds_box(node: object) -> bool:
+    """Whether an expression builds a box somewhere outside a closure."""
+    if isinstance(node, ast.LambdaExpr) or not isinstance(node, ast.BaseNode):
+        return False
+    if isinstance(node, ast.UnaryExpr) and node.operator == "&":
+        return True
+    for f in dataclasses.fields(node):
+        value = cast(object, getattr(node, f.name))
+        items = cast(
+            tuple[object, ...], value if isinstance(value, tuple) else (value,)
+        )
+        if any(builds_box(item) for item in items):
+            return True
+    return False
 
 
 def is_stable_place(ir: lir.Expr) -> bool:

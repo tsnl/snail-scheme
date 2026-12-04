@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Literal, cast
 
 __all__ = [
+    "Assign",
     "Builtin",
     "Call",
     "CallIndirect",
@@ -183,6 +184,19 @@ class Let:
 
 
 @dataclass(frozen=True)
+class Assign:
+    """Change a local a `Let` bound. Reuse alone does this: it empties the
+    local that holds a block once the block is taken."""
+
+    name: str
+    value: Expr
+
+    @property
+    def type(self) -> Type:
+        return Empty()
+
+
+@dataclass(frozen=True)
 class Seq:
     """Evaluate first for its effects, then answer then."""
 
@@ -328,6 +342,7 @@ type Expr = (
     | Nothing
     | Local
     | Let
+    | Assign
     | Seq
     | If
     | Builtin
@@ -346,6 +361,7 @@ EXPRESSIONS = (
     Nothing,
     Local,
     Let,
+    Assign,
     Seq,
     If,
     Builtin,
@@ -398,6 +414,8 @@ def format_expr(expr: Expr, indent: str) -> str:
         case Let(name=name, value=value, body=body):
             value_ = format_expr(value, inner)
             return f"let {name} = {value_} in\n{indent}{format_expr(body, indent)}"
+        case Assign(name=name, value=value):
+            return f"({name} := {format_expr(value, inner)})"
         case Seq(first=first, then=then):
             return f"{format_expr(first, indent)};\n{indent}{format_expr(then, indent)}"
         case If(condition=condition, then=then, otherwise=otherwise):

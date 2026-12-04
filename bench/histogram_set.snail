@@ -1,0 +1,18 @@
+#! Counting into an array whose one owner is the loop: `set` changes it where
+#! it is.
+
+struct Main
+
+impl Main =
+    def fill(n: Int32, seed: UInt32, counts: Span<Int32>) -> Span<Int32> =
+        if n == 0 then counts
+        else
+            let next = seed * 1664525 + 1013904223 in
+            let at = USize((next >> 8) % 256) in
+            Main.fill(n - 1, next, counts.set(at, counts[at] + 1))
+
+    def checksum(counts: Span<Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == counts.len() then acc else Main.checksum(counts, i + 1, acc * 31 + counts[i])
+
+    def main() -> Int32 =
+        Main.checksum(Main.fill(200000, 1, Span<Int32>.make(256, |i| 0)), 0, 0)

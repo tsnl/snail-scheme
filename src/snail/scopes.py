@@ -666,6 +666,7 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
                 Builtin("make", receiver, receiver, (t.USIZE, each), static=True),
                 Builtin("len", receiver, t.USIZE),
                 Builtin("subspan", receiver, receiver, (t.USIZE, t.USIZE)),
+                Builtin("set", receiver, receiver, (t.USIZE, element)),
             )
         case _:
             return ()

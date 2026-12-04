@@ -1,0 +1,1 @@
+/home/nti/Developer/snail-scheme/.claude/worktrees/fbip-spike/bench/rust/target/wasm32-unknown-unknown/release/bench.wasm: /home/nti/Developer/snail-scheme/.claude/worktrees/fbip-spike/bench/rust/src/lib.rs

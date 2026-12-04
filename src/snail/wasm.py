@@ -326,6 +326,8 @@ class Renaming:
         match expr:
             case lir.Local(name=name):
                 return replace(expr, name=names.get(name, name))
+            case lir.Assign(name=name, value=value):
+                return lir.Assign(names.get(name, name), self.rename(value, names))
             case lir.Let(name=name, value=value, body=inner):
                 value = self.rename(value, names)
                 bound = self.fresh(name)
@@ -525,6 +527,8 @@ def one_instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
             return address_plus(f"(local.get {BASE})", offset, p)
         case lir.Unreachable():
             return "(unreachable)"
+        case lir.Assign(name=name, value=value):
+            return f"(local.set {identifier(name)} {operand(value, context)})"
         case lir.Let() | lir.Seq():
             return operand(expr, context)
 
