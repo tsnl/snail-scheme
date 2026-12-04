@@ -98,11 +98,8 @@ class Context:
         if formal.type is not None:
             return const_parameter(formal, actual)
         if not formal.bounds:
-            raise TypeCheckError(
-                formal.loc,
-                "unbounded-type-parameter",
-                f"{formal.name} needs a bound; write {formal.name}: Any",
-            )
+            message = f"{formal.name} needs a bound; write {formal.name}: Any"
+            raise TypeCheckError(formal.loc, "unbounded-type-parameter", message)
         bounds = tuple(trait_named(b, module.visible) for b in formal.bounds)
         closure = dict.fromkeys(
             b for bound in bounds for b in self.with_supertraits(bound)
@@ -695,11 +692,8 @@ def ambiguous_method_error(
 def const_parameter(formal: ast.Formal, actual: t.Type | None) -> t.ParamType:
     assert formal.type is not None
     if formal.type != ast.PrimitiveType(loc=formal.type.loc, name="USize"):
-        raise TypeCheckError(
-            formal.type.loc,
-            "type-mismatch",
-            f"a const parameter is a USize for now: {formal.name}: USize",
-        )
+        message = f"a const parameter is a USize for now: {formal.name}: USize"
+        raise TypeCheckError(formal.type.loc, "type-mismatch", message)
     return t.ParamType(formal.name, (), actual, const=True)
 
 
@@ -883,11 +877,8 @@ def require_parameters_in_type(node: ast.Impl) -> None:
     mentioned = type_names_mentioned(node.type)
     for formal in node.formals:
         if formal.name not in mentioned:
-            raise TypeCheckError(
-                formal.loc,
-                "unconstrained-type-parameter",
-                f"{formal.name} does not appear in the impl's type",
-            )
+            message = f"{formal.name} does not appear in the impl's type"
+            raise TypeCheckError(formal.loc, "unconstrained-type-parameter", message)
 
 
 def require_impl_at_home(
@@ -900,11 +891,8 @@ def require_impl_at_home(
     of_trait = trait is not None and trait.module is module
     of_builtin = is_builtin_impl(node) and module.name == modules.prelude().name
     if not (of_type or of_trait or of_builtin):
-        raise TypeCheckError(
-            node.loc,
-            "orphan-impl",
-            "an impl belongs in the module of its type or of its trait",
-        )
+        message = "an impl belongs in the module of its type or of its trait"
+        raise TypeCheckError(node.loc, "orphan-impl", message)
 
 
 def require_exactly_abstract_methods(node: ast.Impl, trait: t.TraitDecl) -> None:
@@ -1227,11 +1215,8 @@ def declared_type(
 ) -> t.StructType | t.EnumType:
     formals = declaration.node.formals
     if len(arguments) != len(formals):
-        raise TypeCheckError(
-            node.loc,
-            "type-argument-count",
-            f"{node.name} expects {len(formals)} type arguments",
-        )
+        message = f"{node.name} expects {len(formals)} type arguments"
+        raise TypeCheckError(node.loc, "type-argument-count", message)
     require_kinds(formals, arguments, node.loc)
     if isinstance(declaration, t.StructDecl):
         return t.StructType(declaration, arguments)
@@ -1253,11 +1238,8 @@ def resolve_length(node: ast.Const, scope: Scope) -> t.LengthType | t.ParamType:
         isinstance(found, t.ParamType) and found.const
     ):
         return found
-    raise TypeCheckError(
-        node.loc,
-        "missing-symbol",
-        f"unknown length {value!r}: a length is a number or a const parameter",
-    )
+    message = f"unknown length {value!r}: a length is a number or a const parameter"
+    raise TypeCheckError(node.loc, "missing-symbol", message)
 
 
 def is_length(type_: t.Type) -> bool:
@@ -1273,11 +1255,8 @@ def require_kinds(
     for formal, argument in zip(formals, arguments, strict=True):
         if (formal.type is not None) != is_length(argument):
             wants = "a length" if formal.type is not None else "a type"
-            raise TypeCheckError(
-                loc,
-                "type-mismatch",
-                f"{formal.name} takes {wants}, not {t.describe(argument)}",
-            )
+            message = f"{formal.name} takes {wants}, not {t.describe(argument)}"
+            raise TypeCheckError(loc, "type-mismatch", message)
 
 
 def bind_type_parameters(

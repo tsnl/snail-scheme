@@ -91,11 +91,8 @@ def entry_main(context: Context, source: modules.Source, entry: str) -> Method:
         main.node.has_self or main.node.formals or main.node.params
     )
     if not isinstance(main, Method) or not plain:
-        raise UserError(
-            loc,
-            "invalid-entry",
-            "entry main must be static, non-generic, and take no arguments",
-        )
+        message = "entry main must be static, non-generic, and take no arguments"
+        raise UserError(loc, "invalid-entry", message)
     return main
 
 

@@ -80,11 +80,8 @@ class Typer:
             type_ = integer_type(expected)
             fits = builtins.literal_fits(value, type_.name, self.valtype)
         if not fits:
-            raise TypeCheckError(
-                node.loc,
-                "literal-out-of-range",
-                f"this literal is not a {t.describe(type_)}",
-            )
+            message = f"this literal is not a {t.describe(type_)}"
+            raise TypeCheckError(node.loc, "literal-out-of-range", message)
         return type_
 
     def visit_unary_expr(self, node: ast.UnaryExpr, operand: t.Type) -> Operation:
@@ -164,11 +161,8 @@ class Typer:
             else None
         )
         if template is None:
-            raise TypeCheckError(
-                node.loc,
-                "invalid-conversion",
-                f"cannot convert {t.describe(value)} to {t.describe(target)}",
-            )
+            message = f"cannot convert {t.describe(value)} to {t.describe(target)}"
+            raise TypeCheckError(node.loc, "invalid-conversion", message)
         return Operation(template, target)
 
     def visit_fmt_expr(
@@ -176,11 +170,8 @@ class Typer:
     ) -> tuple[Method, ...]:
         holes = len(node.pieces) - 1
         if len(arguments) != holes:
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"this format holds {holes} values, but {len(arguments)} follow",
-            )
+            message = f"this format holds {holes} values, but {len(arguments)} follow"
+            raise TypeCheckError(node.loc, "argument-count", message)
         return tuple(
             self.display_method(written, found)
             for written, found in zip(node.arguments, arguments, strict=True)
@@ -239,11 +230,8 @@ class Typer:
 
     def visit_let_pattern(self, pattern: ast.Pattern, init: t.Type) -> None:
         if not self.is_exhaustive(((pattern,),), (init,)):
-            raise TypeCheckError(
-                pattern.loc,
-                "refutable-pattern",
-                f"this pattern does not match every {t.describe(init)}",
-            )
+            message = f"this pattern does not match every {t.describe(init)}"
+            raise TypeCheckError(pattern.loc, "refutable-pattern", message)
 
     def visit_match_patterns(self, node: ast.MatchExpr, value: t.Type) -> None:
         rows = tuple((arm.pattern,) for arm in node.arms)
@@ -256,11 +244,8 @@ class Typer:
                     " value it would",
                 )
         if not self.is_exhaustive(rows, (value,)):
-            raise TypeCheckError(
-                node.loc,
-                "non-exhaustive-match",
-                f"this match does not cover every {t.describe(value)}",
-            )
+            message = f"this match does not cover every {t.describe(value)}"
+            raise TypeCheckError(node.loc, "non-exhaustive-match", message)
 
     def visit_match_expr(
         self, node: ast.MatchExpr, arms: tuple[t.Type, ...], expected: t.Type | None
@@ -308,11 +293,8 @@ class Typer:
             )
         declared = tuple(f.declaration for f in declaration.node.field_list)
         if fields_differ(node.fields, declared):
-            raise TypeCheckError(
-                node.loc,
-                "field-mismatch",
-                "construction must give exactly the declared fields",
-            )
+            message = "construction must give exactly the declared fields"
+            raise TypeCheckError(node.loc, "field-mismatch", message)
         return constructor_signature(declaration, declared, node.fields, bound)
 
     def visit_construction_expr(
@@ -343,11 +325,8 @@ class Typer:
         declared = tuple(f.declaration for f in case.fields)
         if fields_differ(node.fields, declared):
             names = ", ".join(p.name for p in declared) or "none"
-            raise TypeCheckError(
-                node.loc,
-                "field-mismatch",
-                f"{node.case} is built from exactly its fields: {names}",
-            )
+            message = f"{node.case} is built from exactly its fields: {names}"
+            raise TypeCheckError(node.loc, "field-mismatch", message)
         return constructor_signature(declaration, declared, node.fields, bound)
 
     def visit_case_expr(
@@ -385,11 +364,8 @@ class Typer:
         fields = self.context.fields(receiver)
         index = next((i for i, f in enumerate(fields) if f.name == node.member), None)
         if index is None:
-            raise TypeCheckError(
-                node.loc,
-                "missing-field",
-                f"{t.describe(receiver)} has no field {node.member!r}",
-            )
+            message = f"{t.describe(receiver)} has no field {node.member!r}"
+            raise TypeCheckError(node.loc, "missing-field", message)
         return index
 
     def visit_index_expr(
@@ -421,11 +397,8 @@ class Typer:
         if param.type is not None:
             return self.context.resolve_bounded_type(param.type, scope)
         if hint is None:
-            raise TypeCheckError(
-                param.loc,
-                "missing-annotation",
-                f"annotate {param.name}: nothing here says its type",
-            )
+            message = f"annotate {param.name}: nothing here says its type"
+            raise TypeCheckError(param.loc, "missing-annotation", message)
         return hint.params[index]
 
     def visit_lambda_expr(
@@ -439,11 +412,8 @@ class Typer:
                 node.loc, "not-a-closure", f"{t.describe(callee)} is not a closure"
             )
         if len(node.arguments) != len(callee.params):
-            raise TypeCheckError(
-                node.loc,
-                "argument-count",
-                f"this closure takes {len(callee.params)} arguments",
-            )
+            message = f"this closure takes {len(callee.params)} arguments"
+            raise TypeCheckError(node.loc, "argument-count", message)
         return callee
 
     def visit_call_expr(
@@ -507,11 +477,8 @@ class Typer:
     ) -> Method | Builtin:
         found = self.find_method(owner, node.method, node.loc, trait)
         if found is None:
-            raise TypeCheckError(
-                node.loc,
-                "missing-method",
-                f"{t.describe(owner)} has no method {node.method!r}",
-            )
+            message = f"{t.describe(owner)} has no method {node.method!r}"
+            raise TypeCheckError(node.loc, "missing-method", message)
         if not isinstance(found, Method):
             return self.resolve_builtin_call(found, node, has_receiver, scope)
         if found.node.has_self != has_receiver:
@@ -594,11 +561,8 @@ class Typer:
     ) -> dict[str, t.Type]:
         formals = self.context.caller_declaration(method).formals
         if len(node.type_arguments) != len(formals):
-            raise TypeCheckError(
-                node.loc,
-                "type-argument-count",
-                f"{node.method} expects {len(formals)} type arguments",
-            )
+            message = f"{node.method} expects {len(formals)} type arguments"
+            raise TypeCheckError(node.loc, "type-argument-count", message)
         written = tuple(
             self.context.resolve_bounded_type(a, scope) for a in node.type_arguments
         )
@@ -670,20 +634,14 @@ class Typer:
     ) -> Parts:
         named = lookup_type(scope, pattern.type, pattern.loc)
         if not isinstance(subject, t.EnumType) or subject.declaration is not named:
-            raise TypeCheckError(
-                pattern.loc,
-                "pattern-mismatch",
-                f"a {t.describe(subject)} is never a {pattern.type}",
-            )
+            message = f"a {t.describe(subject)} is never a {pattern.type}"
+            raise TypeCheckError(pattern.loc, "pattern-mismatch", message)
         require_unique_names(tuple((f.name, f.loc) for f in pattern.fields), "field")
         cases = self.context.cases(subject)
         tag = next((i for i, c in enumerate(cases) if c[0] == pattern.case), None)
         if tag is None:
-            raise TypeCheckError(
-                pattern.loc,
-                "missing-case",
-                f"{t.describe(subject)} has no case {pattern.case}",
-            )
+            message = f"{t.describe(subject)} has no case {pattern.case}"
+            raise TypeCheckError(pattern.loc, "missing-case", message)
         of = f"{pattern.type}.{pattern.case}"
         return Parts(
             subject, cases[tag][1], chosen_fields(pattern, cases[tag][1], of), tag
@@ -694,19 +652,13 @@ class Typer:
     ) -> Parts:
         if pattern.type is None:
             if not isinstance(subject, t.RecordType):
-                raise TypeCheckError(
-                    pattern.loc,
-                    "pattern-mismatch",
-                    f"a {t.describe(subject)} is not a record",
-                )
+                message = f"a {t.describe(subject)} is not a record"
+                raise TypeCheckError(pattern.loc, "pattern-mismatch", message)
         elif not isinstance(
             subject, t.StructType
         ) or subject.declaration is not lookup_type(scope, pattern.type, pattern.loc):
-            raise TypeCheckError(
-                pattern.loc,
-                "pattern-mismatch",
-                f"a {t.describe(subject)} is never a {pattern.type}",
-            )
+            message = f"a {t.describe(subject)} is never a {pattern.type}"
+            raise TypeCheckError(pattern.loc, "pattern-mismatch", message)
         fields = self.context.fields(subject)
         return Parts(
             subject, fields, chosen_fields(pattern, fields, t.describe(subject))
@@ -935,11 +887,8 @@ class Signature:
     def type_arguments(self, loc: Loc) -> tuple[t.Type, ...]:
         missing = tuple(f for f in self.formals if f not in self.bound)
         if missing:
-            raise TypeCheckError(
-                loc,
-                "cannot-infer",
-                f"cannot infer {', '.join(missing)}; write the type arguments",
-            )
+            message = f"cannot infer {', '.join(missing)}; write the type arguments"
+            raise TypeCheckError(loc, "cannot-infer", message)
         return tuple(self.bound[f] for f in self.formals)
 
     def resolve_type(self, node: ast.Type) -> t.Type:
