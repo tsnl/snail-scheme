@@ -29,7 +29,7 @@ export default grammar({
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
             "export", "import", "derive", "fmt", "const",
             "match", "with", "and", "or",
-            "if", "then", "else", "in", "true", "false", "extern", "from",
+            "if", "then", "else", "in", "true", "false", "extern", "from", "become",
         ],
     },
 
@@ -216,11 +216,14 @@ export default grammar({
         ...tier("multiplicative", choice("*", "/", "%"), "unary"),
 
         // `&e` puts the value of `e` in a new box.
-        _unary_expr: $ => choice($._closed_expr, $.unary_expr),
+        _unary_expr: $ => choice($._closed_expr, $.unary_expr, $.become_expr),
+        // `&` borrows a place for the call it is an argument of.
         unary_expr: $ => seq(
-            field("operator", choice("+", "-", "!", "~")),
+            field("operator", choice("+", "-", "!", "~", "&")),
             field("operand", $._unary_expr),
         ),
+        // `become f(x)`: the call is the function's last act, or it is an error.
+        become_expr: $ => seq("become", field("call", $._closed_expr)),
 
         // A match arm's body: no bare bar, since a bar starts the next arm, and
         // no match outside parentheses, since its arms would take the rest.
@@ -300,7 +303,6 @@ export default grammar({
             $.string_expr,
             $.bool_expr,
             $.record_expr,
-            $.update_expr,
             $.array_expr,
             $.lid_expr,
             $.paren_expr,
@@ -326,11 +328,8 @@ export default grammar({
             sep1(field("arm", $.match_arm), "|"),
         ),
 
-        // `| List.Cons { head, tail } in cell ->` takes a Box apart and keeps
-        // its block as `cell`, for `fill` to build the next value in.
         match_arm: $ => seq(
             field("pattern", $.pattern),
-            optional(seq("in", field("keep", $.lid))),
             "->",
             field("body", $._arm_expr),
         ),
@@ -387,16 +386,6 @@ export default grammar({
         array_expr: $ => seq("[", comma(field("element", $._expr)), "]"),
 
         record_expr: $ => seq("{", comma($.record_field), "}"),
-
-        // `{ node with left = l }`: the value with fields replaced, stored where
-        // it lies, since its one owner hands it over.
-        update_expr: $ => seq(
-            "{",
-            field("value", $._expr),
-            "with",
-            comma1(field("field", $.record_field)),
-            "}",
-        ),
         record_field: $ => seq(
             field("name", $.lid),
             "=",
@@ -595,6 +584,7 @@ export default grammar({
         param: $ => seq(
             field("name", $.lid),
             ":",
+            optional(field("ref", "&")),
             field("type", $.type),
         ),
 

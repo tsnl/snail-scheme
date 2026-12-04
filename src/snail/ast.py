@@ -16,6 +16,7 @@ __all__ = [
     "ArrayExpr",
     "ArrayType",
     "BaseNode",
+    "BecomeExpr",
     "BinaryExpr",
     "BindPattern",
     "BoolExpr",
@@ -70,7 +71,6 @@ __all__ = [
     "Trait",
     "Type",
     "UnaryExpr",
-    "UpdateExpr",
     "WildcardPattern",
 ]
 
@@ -247,11 +247,10 @@ class RecordExpr(Expr):
 
 
 @dataclass(frozen=True, kw_only=True)
-class UpdateExpr(Expr):
-    """`{ v with f = e }`: `v` with its fields replaced, in place."""
+class BecomeExpr(Expr):
+    """`become f(x)`: the call is the function's last act."""
 
-    value: Expr
-    fields: tuple[RecordField, ...]
+    call: Expr
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -312,8 +311,6 @@ class MatchExpr(Expr):
 class MatchArm(BaseNode):
     pattern: Pattern
     body: Expr
-    # `in cell`: the Box taken apart keeps its block as a `Hole`, named so.
-    keep: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -471,11 +468,11 @@ class ArrayType(Type):
 @dataclass(frozen=True, kw_only=True)
 class BoxType(Type):
     """`Arc<T>`: a counted box that holds one `T`. `Box<T>` has one owner,
-    `Ref<T>` refers to what an owner keeps, and `Hole<T>` is a Box's block
+    and `Vec<T>` is one owner's run of values; the
     once its value is taken out."""
 
     element: Type
-    kind: Literal["counted", "unique", "hole", "vec"] = "counted"
+    kind: Literal["counted", "unique", "vec"] = "counted"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -503,6 +500,8 @@ class Const(Type):
 class Param(BaseNode):
     name: str
     type: Type
+    # `x: &T`: the argument is borrowed for the call, not handed over.
+    ref: bool = False
 
 
 #

@@ -30,7 +30,6 @@ __all__ = [
     "EnumType",
     "Field",
     "FnType",
-    "HoleType",
     "ImplDecl",
     "LengthType",
     "Module",
@@ -71,8 +70,7 @@ def describe(type_: Type, qualified: bool = False) -> str:
             return f"Box<{describe(element, qualified)}>"
         case BoxType(element=element):
             return f"Arc<{describe(element, qualified)}>"
-        case HoleType(element=element):
-            return f"Hole<{describe(element, qualified)}>"
+
         case VecType(element=element):
             return f"Vec<{describe(element, qualified)}>"
 
@@ -105,11 +103,7 @@ def is_rigid(type_: Type) -> bool:
             return is_rigid(element) or is_rigid(length)
         case SpanType(element=element):
             return is_rigid(element)
-        case (
-            BoxType(element=element)
-            | HoleType(element=element)
-            | VecType(element=element)
-        ):
+        case BoxType(element=element) | VecType(element=element):
             return is_rigid(element)
         case RecordType(fields=fields):
             return any(is_rigid(f.type) for f in fields)
@@ -147,8 +141,6 @@ def erase(type_: Type) -> Type:
         case BoxType(element=element):
             return BoxType(erase(element), type_.unique)
 
-        case HoleType(element=element):
-            return HoleType(erase(element))
         case VecType(element=element):
             return VecType(erase(element))
         case RecordType(fields=fields):
@@ -168,7 +160,6 @@ type Type = (
     | ArrayType
     | SpanType
     | BoxType
-    | HoleType
     | VecType
     | RecordType
     | StructType
@@ -323,14 +314,6 @@ class BoxType:
     # `Box<T>`: a box with one owner. Its count is of the `Ref`s to it, and
     # consuming it while one exists stops the program.
     unique: bool = False
-
-
-@dataclass(frozen=True)
-class HoleType:
-    """`Hole<T>`: the block of a `Box<T>` whose value was taken out, kept to
-    be filled with the next `T`, or dropped."""
-
-    element: Type
 
 
 @dataclass(frozen=True)

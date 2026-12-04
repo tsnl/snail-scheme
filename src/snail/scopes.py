@@ -357,7 +357,6 @@ class Context:
                 t.ArrayType(element=element)
                 | t.SpanType(element=element)
                 | t.BoxType(element=element)
-                | t.HoleType(element=element)
                 | t.VecType(element=element)
             ):
                 self.require_type_bounds(element, loc)
@@ -487,9 +486,7 @@ class Context:
             case t.PrimitiveType(name="Text") | t.SpanType():
                 # The boxed array, an offset into it, and a count.
                 return Layout(3 * word, word)
-            case (
-                t.PrimitiveType(name="USize") | t.BoxType() | t.HoleType() | t.VecType()
-            ):
+            case t.PrimitiveType(name="USize") | t.BoxType() | t.VecType():
                 return Layout(word, word)
 
             case t.PrimitiveType(name=primitive):
@@ -530,14 +527,12 @@ class Context:
         return None
 
     def is_linear(self, type_: t.Type) -> bool:
-        """Whether a value of the type holds a `Box`, a `Vec` or a `Hole`,
-        itself or in a part. Such a value is used exactly once: handed over,
-        taken apart, dropped, or cloned in writing. An `Arc` is shared and
-        counted, and what it holds is read through it, never taken."""
+        """Whether a value of the type holds a `Box`, an `Arc` or a `Vec`,
+        itself or in a part. Such a value is not copied: it is moved, taken
+        apart, borrowed for a call, or cloned in writing, and it is dropped at
+        its last use."""
         match t.erase(type_):
-            case t.BoxType(unique=unique):
-                return unique
-            case t.HoleType() | t.VecType():
+            case t.BoxType() | t.VecType():
                 return True
             case t.ArrayType(element=element):
                 return self.is_linear(element)
@@ -707,13 +702,26 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
                 Builtin("span", receiver, t.SpanType(element)),
             )
         case t.BoxType(element=t.ArrayType(element=element)):
-            return (Builtin("span", receiver, t.SpanType(element)),)
+            return (
+                Builtin("span", receiver, t.SpanType(element)),
+                Builtin("clone", receiver, receiver),
+            )
         case t.VecType(element=element):
             return (
-                Builtin("filled", receiver, receiver, (t.USIZE, element), static=True),
                 Builtin("len", receiver, t.USIZE),
                 Builtin("set", receiver, receiver, (t.USIZE, element)),
+                Builtin("map", receiver, receiver, (t.FnType((element,), element),)),
+                Builtin("filter", receiver, receiver, (t.FnType((element,), t.BOOL),)),
+                Builtin("clone", receiver, receiver),
             )
+        case t.BoxType(element=element, unique=True):
+            return (
+                Builtin("unbox", receiver, element),
+                Builtin("map", receiver, receiver, (t.FnType((element,), element),)),
+                Builtin("clone", receiver, receiver),
+            )
+        case t.BoxType():
+            return (Builtin("clone", receiver, receiver),)
         case t.SpanType(element=element):
             each = t.FnType((t.USIZE,), element)
             return (
@@ -1211,8 +1219,6 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
 
-        case ast.BoxType(element=element, kind="hole"):
-            return t.HoleType(resolve_type(element, scope))
         case ast.BoxType(element=element, kind="vec"):
             return t.VecType(resolve_type(element, scope))
         case ast.BoxType(element=element):
@@ -1392,6 +1398,6 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 BUILTIN_TYPE_NAMES = frozenset(
     (
         *builtins.VALTYPES,
-        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Hole", "Vec"),
+        *("USize", "Text", "Fn", "Self", "Arr", "Span", "Arc", "Box", "Vec"),
     )
 )

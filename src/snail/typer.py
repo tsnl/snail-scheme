@@ -111,20 +111,11 @@ class Typer:
         return receiver.element
 
     def visit_box_call(
-        self, node: ast.CallExpr, operand: t.Type, unique: bool
+        self, node: ast.Expr, operand: t.Type, unique: bool
     ) -> t.BoxType:
         return t.BoxType(operand, unique)
 
-    def visit_fill_call(
-        self, node: ast.CallExpr, hole: t.Type, value: t.Type
-    ) -> t.BoxType:
-        if not isinstance(hole, t.HoleType):
-            message = f"`fill` fills a Hole, and a {t.describe(hole)} is not one"
-            raise TypeCheckError(node.loc, "type-mismatch", message)
-        expect_type(hole.element, value, node.loc)
-        return t.BoxType(hole.element, unique=True)
-
-    def visit_unbox_call(self, node: ast.CallExpr, operand: t.Type) -> t.Type:
+    def visit_unbox_call(self, node: ast.Expr, operand: t.Type) -> t.Type:
         if not isinstance(operand, t.BoxType) or not operand.unique:
             message = f"`unbox` takes a Box, and a {t.describe(operand)} is not one"
             raise TypeCheckError(node.loc, "type-mismatch", message)

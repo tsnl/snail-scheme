@@ -247,7 +247,10 @@ class Builder:
                 return self.build_def(of)
             case "param":
                 return ast.Param(
-                    loc=of.loc, name=of.text("name"), type=of.child("type", ast.Type)
+                    loc=of.loc,
+                    name=of.text("name"),
+                    type=of.child("type", ast.Type),
+                    ref=of.raw("ref") is not None,
                 )
             case _:
                 raise NotImplementedError()
@@ -295,12 +298,8 @@ class Builder:
                     fields=of.named_children(ast.RecordField),
                     trailing_comma=of.trailing_comma(),
                 )
-            case "update_expr":
-                return ast.UpdateExpr(
-                    loc=of.loc,
-                    value=of.child("value", ast.Expr),
-                    fields=of.children("field", ast.RecordField),
-                )
+            case "become_expr":
+                return ast.BecomeExpr(loc=of.loc, call=of.child("call", ast.Expr))
             case "record_field":
                 return ast.RecordField(
                     loc=of.loc, name=of.text("name"), value=of.child("value", ast.Expr)
@@ -340,12 +339,10 @@ class Builder:
                     arms=of.children("arm", ast.MatchArm),
                 )
             case "match_arm":
-                keep = of.raw("keep")
                 return ast.MatchArm(
                     loc=of.loc,
                     pattern=of.child("pattern", ast.Pattern),
                     body=of.child("body", ast.Expr),
-                    keep=None if keep is None else self.text(keep),
                 )
             case "let_expr":
                 return ast.LetExpr(
@@ -575,7 +572,7 @@ class Builder:
         arguments = of.items("arguments", ast.Type)
         if name in ("Arr", "Span"):
             return self.array_type(name, arguments, of.loc)
-        if name in BOX_KINDS:
+        if name in BOX_KINDS and arguments:
             if len(arguments) != 1:
                 raise ParseError(
                     of.loc, "type-argument-count", f"{name} takes one type"
@@ -710,10 +707,9 @@ def is_definition(node: tree_sitter.Node) -> bool:
 
 
 EXPRESSION_PARTS = ("match_arm", "record_field", "lambda_param")
-BOX_KINDS: dict[str, Literal["counted", "unique", "hole", "vec"]] = {
+BOX_KINDS: dict[str, Literal["counted", "unique", "vec"]] = {
     "Arc": "counted",
     "Box": "unique",
-    "Hole": "hole",
     "Vec": "vec",
 }
 PATTERNS = ("pattern", "hole", "lid")

@@ -1,4 +1,4 @@
-#! Counting into an owned Vec: each count is written where it is.
+#! Counting into an owned Vec: each count is written where it is by `set`.
 
 struct Main
 
@@ -8,10 +8,11 @@ impl Main =
         else
             let next = seed * 1664525 + 1013904223 in
             let at = USize((next >> 8) % 256) in
-            Main.fill(n - 1, next, counts.set(at, counts[at] + 1))
+            become Main.fill(n - 1, next, counts.set(at, counts[at] + 1))
 
-    def checksum(counts: Vec<Int32>, i: USize, acc: Int32) -> Int32 =
-        if i == counts.len() then (drop(counts); acc)
-        else Main.checksum(counts, i + 1, acc * 31 + counts[i])
+    def checksum(counts: &Vec<Int32>, i: USize, acc: Int32) -> Int32 =
+        if i == counts.len() then acc else become Main.checksum(counts, i + 1, acc * 31 + counts[i])
 
-    def main() -> Int32 = Main.checksum(Main.fill(200000, 1, Vec<Int32>.filled(256, 0)), 0, 0)
+    def main() -> Int32 =
+        let counts = Main.fill(200000, 1, Vec.filled(256, 0)) in
+        Main.checksum(&counts, 0, 0)

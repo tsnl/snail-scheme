@@ -1,0 +1,42 @@
+#! The kept-tree walk with Box and borrows: built once, then summed twenty
+#! times through `&`, which counts nothing.
+
+struct Node { left: Option<Box<Node>>, key: Int32, right: Option<Box<Node>> }
+
+struct Main
+
+impl Main =
+    def insert(tree: Option<Box<Node>>, key: Int32) -> Option<Box<Node>> =
+        match tree with
+        | Option.None ->
+            Option.Some { value = Box.new(Node { left = Option.None, key = key, right = Option.None }) }
+        | Option.Some { value } -> Option.Some { value = Main.inserted(value, key) }
+
+    def inserted(node: Box<Node>, key: Int32) -> Box<Node> =
+        node.map(|n|
+            match n with
+            | Node { left, key = at, right } ->
+                if key < at then Node { left = Main.insert(left, key), key = at, right = right }
+                else Node { left = left, key = at, right = Main.insert(right, key) })
+
+    def fill(n: Int32, seed: UInt32, tree: Option<Box<Node>>) -> Option<Box<Node>> =
+        if n == 0 then tree
+        else
+            let next = seed * 1664525 + 1013904223 in
+            become Main.fill(n - 1, next, Main.insert(tree, Int32(next >> 8)))
+
+    def sum(tree: &Option<Box<Node>>) -> Int32 =
+        match tree with
+        | Option.None -> 0
+        | Option.Some { value } -> Main.sum_of(value)
+
+    def sum_of(node: &Box<Node>) -> Int32 =
+        match node with
+        | Node { left, key, right } -> Main.sum(left) + key + Main.sum(right)
+
+    def repeat(n: Int32, tree: &Option<Box<Node>>, acc: Int32) -> Int32 =
+        if n == 0 then acc else become Main.repeat(n - 1, tree, acc + Main.sum(tree))
+
+    def main() -> Int32 =
+        let tree = Main.fill(200000, 1, Option.None) in
+        Main.repeat(20, &tree, 0)

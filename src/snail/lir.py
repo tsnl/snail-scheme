@@ -229,6 +229,8 @@ class Call:
     type: Type
     into: Expr | None = None
     homes: tuple[Home, ...] = ()
+    # Where `become` asked for this call to be its function's last act.
+    become: object = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,8 @@ class CallIndirect:
     type: Type
     into: Expr | None = None
     homes: tuple[Home, ...] = ()
+    # Where `become` asked for this call to be its function's last act.
+    become: object = None
 
 
 @dataclass(frozen=True)
