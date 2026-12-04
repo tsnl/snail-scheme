@@ -14,7 +14,7 @@ import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import reduce
-from typing import cast
+from typing import TypeIs, cast
 
 from . import ast, builtins, lir, modules, vocab
 from . import types as t
@@ -123,25 +123,38 @@ def entry_struct(module: t.Module, source: modules.Source, entry: str) -> t.Stru
 
 @dataclass(frozen=True)
 class Specialization:
-    """A method at its own type arguments, all with type parameters erased."""
+    """A method at its own type arguments, all with type parameters erased,
+    and at one way of being passed its arguments: `lent` says, parameter by
+    parameter with `self` first, which the caller keeps."""
 
     method: Method
     arguments: tuple[t.Type, ...]
+    lent: tuple[bool, ...] = ()
+    # Where a caller lends an argument, for the error if the method takes it.
+    asked_at: Loc | None = field(default=None, compare=False)
 
     @staticmethod
-    def at(method: Method, arguments: tuple[t.Type, ...]) -> Specialization:
+    def at(
+        method: Method,
+        arguments: tuple[t.Type, ...],
+        lent: tuple[bool, ...] = (),
+        asked_at: Loc | None = None,
+    ) -> Specialization:
         erased = Method(
             t.erase(method.receiver),
             method.node,
             method.impl,
             tuple((name, t.erase(type_)) for name, type_ in method.bindings),
         )
-        return Specialization(erased, tuple(map(t.erase, arguments)))
+        kept = lent if any(lent) else ()
+        return Specialization(erased, tuple(map(t.erase, arguments)), kept, asked_at)
 
     @property
     def name(self) -> str:
         spelled = ", ".join(t.describe(a, qualified=True) for a in self.arguments)
-        return self.method.name + (f"<{spelled}>" if self.arguments else "")
+        modes = "".join("l" if lent else "t" for lent in self.lent)
+        typed = self.method.name + (f"<{spelled}>" if self.arguments else "")
+        return typed + (f" lent {modes}" if modes else "")
 
 
 #
@@ -199,12 +212,23 @@ class Program:
             )
         self.started.add(specialization.name)
         method = specialization.method
-        self.functions[specialization.name] = self.lower_method(
-            method.node,
-            self.context.method_scope(method, specialization.arguments),
-            specialization.name,
-            self.context.declaring_module(method, method.node),
-        )
+        try:
+            lowered = self.lower_method(
+                method.node,
+                self.context.method_scope(method, specialization.arguments),
+                specialization.name,
+                self.context.declaring_module(method, method.node),
+                specialization.lent,
+            )
+        except TypeCheckError as error:
+            if error.id != "not-owned" or specialization.asked_at is None:
+                raise
+            takes = f"{method.node.name} takes it, at {error.loc.as_link()}"
+            message = f"this value has one owner and is used again later, but {takes}"
+            raise TypeCheckError(
+                specialization.asked_at, "not-owned", message
+            ) from error
+        self.functions[specialization.name] = lowered
 
     def lower_entry(self, main: Method) -> None:
         root = Specialization(main, ())
@@ -215,7 +239,12 @@ class Program:
         self.export_main(root.name, result)
 
     def lower_method(
-        self, node: ast.Def, types: Scope, name: str, module: t.Module
+        self,
+        node: ast.Def,
+        types: Scope,
+        name: str,
+        module: t.Module,
+        lent_to: tuple[bool, ...] = (),
     ) -> lir.Function:
         parameters, result = self.parameter_and_result_types(node, types)
         slots = Slots(self.pointer)
@@ -224,6 +253,7 @@ class Program:
         if node.body is None:
             return lir.Function(name, taken, returned, None, node.link_name)
         lent = {p.name for p in node.params if p.ref}
+        lent |= {n for (n, _), to in zip(parameters, lent_to, strict=False) if to}
         values = tuple((n, replace(v, lent=n in lent)) for n, v in values)
         names = self.body_values(node, values)
         fields = frozenset(names) - frozenset(n for n, _ in parameters)
@@ -336,19 +366,74 @@ class Program:
 
     def free_box_function(self, element: t.Type) -> str:
         """The function that lets go of a box with one owner, if there is
-        one: what it holds, then the block. The block's first word is the
-        value's, so the block cannot be freed first as a counted box is."""
+        one: what it holds, then the block."""
         erased = t.erase(element)
         name = f"@free Own<{t.describe(erased, qualified=True)}>"
         box = lir.Local("box", self.pointer)
 
         def body() -> lir.Expr:
-            size = lir.Const(self.pointer, self.context.size(erased))
-            freed = lir.Call("@free", (box, size), lir.Empty())
-            let_go = effects_in_turn((self.release_at(erased, box), freed))
-            return lir.If(self.compare("ne", box, 0), let_go, lir.Nothing())
+            some = self.compare("ne", box, 0)
+            return lir.If(some, self.let_go_of_box(erased, box), lir.Nothing())
 
         return self.define_once(name, (box,), body)
+
+    def let_go_of_box(self, element: t.Type, box: lir.Local) -> lir.Expr:
+        size = lir.Const(self.pointer, self.context.size(element))
+        freed = lir.Call("@free", (box, size), lir.Empty())
+        match element:
+            case t.StructType() | t.RecordType():
+                return self.let_go_of_fields(
+                    self.context.fields(element), box, 0, freed
+                )
+            case t.EnumType() if self.context.nullable_box(element) is None:
+                payload = self.context.payload_offset(element)
+                body: lir.Expr = freed
+                cases = tuple(enumerate(self.context.cases(element)))
+                for tag, (_, fields) in reversed(cases):
+                    inside = self.let_go_of_fields(fields, box, payload, freed)
+                    body = lir.If(tag_equals(box, tag), inside, body)
+                return body
+            case _:
+                return effects_in_turn((self.release_at(element, box), freed))
+
+    def let_go_of_fields(
+        self, fields: tuple[t.Field, ...], box: lir.Local, start: int, freed: lir.Expr
+    ) -> lir.Expr:
+        """Release the fields of a box with one owner, then free its block.
+        The block's first word is a field's, so the block cannot be freed
+        first as a counted box is. Instead the last pointer among the fields
+        is read before the block is freed and released after, in tail
+        position: a long list is let go of in constant stack."""
+        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
+        held = tuple(
+            (f.type, start + offset)
+            for f, offset in zip(fields, offsets, strict=True)
+            if self.holds_counted_block(f.type)
+        )
+        pointers = tuple(h for h in held if self.pointer_release(h[0]) is not None)
+        last = pointers[-1] if pointers else None
+        others = tuple(
+            self.release_at(type_, self.offset_address(box, at))
+            for type_, at in held
+            if (type_, at) != last
+        )
+        if last is None:
+            return effects_in_turn((*others, freed))
+        release = self.pointer_release(last[0])
+        assert release is not None
+        kept = lir.Local("last", self.pointer)
+        tail = lir.Call(release, (kept,), lir.Empty())
+        read = self.load_value(last[0], box, last[1])
+        return lir.Let(kept.name, read, effects_in_turn((*others, freed, tail)))
+
+    def pointer_release(self, type_: t.Type) -> str | None:
+        """The function that releases a value that is one pointer: a box, or
+        an enum that is a box or nothing."""
+        erased = t.erase(type_)
+        if isinstance(erased, t.BoxType):
+            return self.box_release_function(erased)
+        nullable = self.context.nullable_box(erased)
+        return None if nullable is None else self.box_release_function(nullable[0])
 
     def header_of(self, box: t.BoxType) -> int:
         """A box with one owner has no count before its value."""
@@ -700,7 +785,7 @@ class Program:
             receiver = parameters[0][1]
             for index, f in enumerate(self.context.fields(receiver.type)):
                 got = self.read_field(receiver.type, index, receiver.ir)
-                fields[f.name] = Typed(got, f.type)
+                fields[f.name] = Typed(got, f.type, lent=receiver.lent)
         return {**fields, **dict(parameters)}
 
     def lower_builtin(
@@ -1459,6 +1544,10 @@ class Uses:
     # Those of them that are an argument of a call, and are copied only for
     # what follows the call: lent to the call, they need no copy.
     lendable: set[int] = field(default_factory=set[int])
+    # The mentions of a variable as an operand after an operand of the same
+    # expression that hands it away: a call must not be lent what it is also
+    # handed, so such a mention is a copy.
+    also_handed: set[int] = field(default_factory=set[int])
 
 
 @dataclass
@@ -1751,8 +1840,17 @@ class Body:
         local, subject = lowerer.bind_match_subject("let", pattern.loc, value)
         test = self.pattern(pattern, subject)
         self.typer.visit_let_pattern(pattern, value.type)
-        inner, parts = self.bind_pattern_names(test.bindings, body)
-        return inner, Binding(local, value.ir, parts)
+        fields = self.fields_taken(pattern, body, subject)
+        if fields is None:
+            inner, parts = self.bind_pattern_names(test.bindings, body)
+            return inner, Binding(local, value.ir, parts)
+        shared = lowerer.shared_test(subject)
+        unique = None if shared is None else shared[0]
+        inner, parts = self.bind_pattern_names(test.bindings, body, True, unique)
+        _, apart = lowerer.taken_apart(subject, fields, unique, False)
+        if shared is not None:
+            parts = (shared, *parts)
+        return inner, Binding(local, value.ir, parts, (apart,))
 
     def match_expr(self, node: ast.MatchExpr, expected: t.Type | None) -> Typed:
         lowerer = self.lowerer
@@ -1790,7 +1888,7 @@ class Body:
         lowerer = self.lowerer
         dead = lowerer.release_variables(self.values_unused_from(arm.body))
         start = lowerer.restore_pending(left)
-        fields = self.fields_taken(arm, subject)
+        fields = self.fields_taken(arm.pattern, arm.body, subject)
         if fields is None:
             body, held = self.bind_pattern_names(test.bindings, arm.body)
             entry = (*dead, *lowerer.release_pending_since(start))
@@ -1813,13 +1911,13 @@ class Body:
         return Arm(Branch(body.expr(arm.body, expected), mark, entry), held)
 
     def fields_taken(
-        self, arm: ast.MatchArm, subject: Typed
+        self, pattern: ast.Pattern, body: ast.Expr, subject: Typed
     ) -> tuple[tuple[Typed, bool], ...] | None:
         """Every field of the case or struct that an arm's pattern takes a
         value apart into, and whether a name the arm uses takes it. None
         unless the call owns the value and the pattern names fields and
         nothing deeper."""
-        pattern, lowerer = arm.pattern, self.lowerer
+        lowerer = self.lowerer
         if not lowerer.owns_whole(subject):
             return None
         if not isinstance(pattern, ast.CasePattern | ast.StructPattern):
@@ -1835,7 +1933,7 @@ class Body:
             isinstance(w, ast.BindPattern | ast.WildcardPattern) for w in written
         ):
             return None
-        unused = self.uses.unused.get(id(arm.body), frozenset())
+        unused = self.uses.unused.get(id(body), frozenset())
         moved = {
             parts.chosen[i]
             for i, w in enumerate(written)
@@ -2090,6 +2188,8 @@ class Binding:
     local: lir.Local
     value: lir.Expr
     parts: tuple[tuple[lir.Local, lir.Expr], ...]
+    # What lets go of a value the pattern took apart, once its parts are bound.
+    after: tuple[lir.Expr, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2160,13 +2260,16 @@ class Lowerer:
         copied = id(node) in program.uses.copied and not value.lent
         if copied and program.holds_counted_block(value.type):
             # A later operand hands the variable away: this is a copy of the
-            # call's own. A value with one owner is not copied: as an
-            # argument of a call that is over by then, it can be lent.
-            if id(node) in program.uses.lendable and self.context.is_affine(value.type):
+            # call's own. As an argument of a call that is over by then, it
+            # needs no copy: it is lent.
+            if id(node) in program.uses.lendable:
                 return value
             self.require_copyable(value)
             kept = program.retain_value(value.type, value.ir)
             return Typed(lir.Seq(kept, value.ir), value.type, self.own_value(value))
+        if id(node) in program.uses.also_handed and not value.lent:
+            # Read through, so that it does not look like a variable to lend.
+            return Typed(lir.Builtin("{0}", (value.ir,), value.ir.type), value.type)
         if dying is None or dying.lent:
             return value
         owned = self.own_value(dying)
@@ -2450,26 +2553,34 @@ class Lowerer:
     ) -> Typed:
         """`fmt("a{}b", x)`: the format with each value's text in place of
         its `{}`, built in one new array. Every value is worked out before
-        any is handed to its `display`, which may release it."""
+        any is handed or lent to its `display`."""
         program = self.program
         site = binding_site("fmt", node.loc)
         locals_ = tuple(
             lir.Local(f"{site}.value{i}", program.ir_type(a.type))
             for i, a in enumerate(arguments)
         )
-        held = tuple(zip(locals_, map(self.owned_stable_value, arguments), strict=True))
+        lent = tuple(map(self.lends, arguments))
+        passed = tuple(
+            self.passed(a, to) for a, to in zip(arguments, lent, strict=True)
+        )
+        held = tuple(zip(locals_, (a.ir for a in passed), strict=True))
+        mark = self.pending_mark()
         texts = tuple(
-            self.call_display(method, Typed(local, a.type), written.loc)
-            for method, local, a, written in zip(
-                displays, locals_, arguments, node.arguments, strict=True
+            self.call_display(method, Typed(local, a.type), to, written.loc)
+            for method, local, a, to, written in zip(
+                displays, locals_, arguments, lent, node.arguments, strict=True
             )
         )
         literals = tuple(piece.encode("utf-8") for piece in node.pieces)
         joined = program.join_texts(self.slots, literals, texts, site)
-        return Typed(let_each(held, joined), t.TEXT)
+        made = self.slots.pending[mark:]
+        return Typed(let_each(held, joined), t.TEXT, made[-1] if made else None)
 
-    def call_display(self, method: Method, value: Typed, loc: Loc) -> lir.Expr:
-        specialization = Specialization.at(method, ())
+    def call_display(
+        self, method: Method, value: Typed, lent: bool, loc: Loc
+    ) -> lir.Expr:
+        specialization = Specialization.at(method, (), (lent,), loc)
         self.program.request_specialization(specialization)
         site = binding_site("display", loc)
         return self.call_function(specialization.name, False, (value,), t.TEXT, site).ir
@@ -2491,7 +2602,8 @@ class Lowerer:
         self, binding: Binding, left: tuple[lir.Expr, ...], body: Typed
     ) -> Typed:
         """`left` releases what the init left owned and no name took."""
-        inside = let_each(binding.parts, effects_then_value(left, body.ir))
+        effects = (*binding.after, *left)
+        inside = let_each(binding.parts, effects_then_value(effects, body.ir))
         made = lir.Let(binding.local.name, binding.value, inside)
         return Typed(made, body.type, body.owned)
 
@@ -2526,15 +2638,39 @@ class Lowerer:
     ) -> Test:
         if isinstance(test, Operation):
             return Test(self.visit_operation(test, (subject, literal)).ir, ())
-        specialization = Specialization.at(test, ())
+        specialization = Specialization.at(test, (), (True, True), pattern.loc)
         self.program.request_specialization(specialization)
         site = binding_site("eq", pattern.loc)
-        operands = tuple(
-            Typed(self.owned_stable_value(replace(v, owned=None)), v.type)
-            for v in (subject, literal)
-        )
+        operands = (replace(subject, owned=None), replace(literal, owned=None))
         equal = self.call_function(specialization.name, False, operands, t.BOOL, site)
         return Test(equal.ir, ())
+
+    def passed(self, argument: Typed, lent: bool) -> Typed:
+        """An argument as the callee gets it: as it is when it is lent, and
+        the callee's to own otherwise."""
+        if lent:
+            return argument
+        return Typed(self.owned_stable_value(argument), argument.type)
+
+    def lends(self, argument: Typed) -> bool:
+        """Whether an argument is lent to its callee and not handed over. A
+        call hands over what it owns: a value it made, or a variable at its
+        last use. It lends what is lent to it, and a variable it reads where
+        the variable stands, which is used again later. A part read out of
+        something is handed over as a copy: what it is read out of may be
+        released first."""
+        if not self.program.holds_counted_block(argument.type):
+            return False
+        if argument.lent:
+            return True
+        if isinstance(argument.ir, lir.Const):
+            return False
+        return not self.owns(argument) and is_stable_place(argument.ir)
+
+    def owns(self, value: Typed) -> bool:
+        """Whether this call owns a value and has yet to hand it on."""
+        owned = value.owned
+        return owned is not None and any(o is owned for o in self.slots.pending)
 
     def read_fields(self, subject: Typed, parts: Parts) -> tuple[Typed, ...]:
         context, fields = self.context, parts.fields
@@ -2724,17 +2860,18 @@ class Lowerer:
         self, node: ast.LambdaExpr, names: tuple[str, ...], values: Mapping[str, Typed]
     ) -> tuple[Typed, ...]:
         """What a closure captures. A variable used last there is the
-        closure's to own from then on. A field of `self` read by its name is
-        read out of `self`, which then is used last there, and is released
-        once its field is captured."""
+        closure's to own from then on, unless it is lent. A field of `self`
+        read by its name is read out of `self`, which then is used last
+        there, and is released once its field is captured."""
         moved = self.program.uses.moved.get(id(node), frozenset())
+        mine = {n for n in moved if not values[n].lent}
         captures = tuple(
             replace(values[n], owned=self.own_value(values[n]))
-            if n in moved
+            if n in mine
             else values[n]
             for n in names
         )
-        for other in sorted(moved - frozenset(names)):
+        for other in sorted(mine - frozenset(names)):
             self.own_value(values[other])
         return captures
 
@@ -2881,22 +3018,31 @@ class Lowerer:
         receiver: Typed | None,
         arguments: tuple[Typed, ...],
     ) -> Typed:
-        """The callee owns what it is passed, but for a `ref` parameter: that
-        argument is lent as it is, and stays this call's to release, which it
-        does after the call."""
-        specialization = Specialization.at(call.method, call.type_arguments)
-        self.program.request_specialization(specialization)
+        """Each argument is handed over when this call owns it, and lent
+        otherwise; the callee is lowered for the way it is passed them. A
+        `ref` parameter is always lent. Pending values are released after a
+        call that was lent a part of one."""
+        program = self.program
         extern = call.method.node.link_name is not None
         site = binding_site(node.method, node.loc)
         declared = self.context.caller_declaration(call.method)
-        lent = ((False,) if receiver else ()) + tuple(p.ref for p in declared.params)
+        asked = ((False,) if receiver else ()) + tuple(p.ref for p in declared.params)
         given = ((receiver,) if receiver else ()) + arguments
+        lent = tuple(
+            not extern and (ref or self.lends(a))
+            for a, ref in zip(given, asked, strict=True)
+        )
+        specialization = Specialization.at(
+            call.method, call.type_arguments, lent, node.loc
+        )
+        program.request_specialization(specialization)
+        ours = any(
+            to and not a.lent and (self.owns(a) or not is_stable_place(a.ir))
+            for a, to in zip(given, lent, strict=True)
+        )
         if not extern:
-            given = tuple(
-                a if ref else Typed(self.owned_stable_value(a), a.type)
-                for a, ref in zip(given, lent, strict=True)
-            )
-        mark = None if any(lent) else self.slots.mark
+            given = tuple(self.passed(a, to) for a, to in zip(given, lent, strict=True))
+        mark = None if ours else self.slots.mark
         return self.call_function(
             specialization.name, extern, given, call.result, site, None, mark
         )
@@ -3295,16 +3441,21 @@ class LastUses:
             later = (live - after) - handed
             inner = replace(self, held=self.held | later)
             live = inner.before(operand, live | handed)
-            if is_call(node) and self.lends(operand, later):
+            if is_call(node) and self.lends(operand, later | handed):
                 self.uses.lendable.add(id(operand))
+            if self.is_variable(operand) and self.scope[operand.name] in handed:
+                self.uses.also_handed.add(id(operand))
         return live
 
     def lends(self, operand: ast.BaseNode, later: frozenset[Var]) -> bool:
         """Whether an argument is a variable that is copied here only because
         something after the call it is passed to hands it away."""
-        if not isinstance(operand, ast.LidExpr) or operand.name not in self.scope:
+        if not self.is_variable(operand):
             return False
         return id(operand) in self.uses.copied and self.scope[operand.name] not in later
+
+    def is_variable(self, operand: ast.BaseNode) -> TypeIs[ast.LidExpr]:
+        return isinstance(operand, ast.LidExpr) and operand.name in self.scope
 
     def handed_on(
         self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]

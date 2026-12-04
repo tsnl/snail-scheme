@@ -907,6 +907,10 @@ class BackendTests(unittest.TestCase):
             "U.sum(U.map(U.build(5, &List.Nil)), 0)": "150",
             "U.eat(U.map(U.map(U.build(5, &List.Nil))), 0)": "1500",
             "let xs = U.build(4, &List.Nil) in U.twice(xs) + U.eat(xs, 0)": "30",
+            # With no `ref`, a call is lent what is used again and handed what
+            # is not: the first `map` here copies, the second rebuilds in place.
+            "let xs = U.build(3, &List.Nil) in U.eat(U.map(xs), 0) + U.eat(U.map(xs), 0)": "120",
+            "let xs = U.build(3, &List.Nil) in U.eat(xs, 0) + U.eat(xs, 0)": "12",
             "U.eat(U.rest(U.build(5, &List.Nil)), 0)": "14",
             "let _ = U.build(3, &List.Nil) in 0": "0",
             'U.names(U.pair(fmt("a{}", 1), fmt("b{}", 2)), "")': "a1+b2",
@@ -920,24 +924,25 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(run(program, arch), expected)
         refused = {
             # A box with one owner is used once.
-            "let xs = U.build(2, &List.Nil) in U.eat(xs, 0) + U.eat(xs, 0)": "not-owned",
-            "let xs = U.build(2, &List.Nil) in let ys = U.map(xs) in U.eat(xs, 0)": "not-owned",
+            "let xs = U.build(2, &List.Nil) in U.eat(U.rest(xs), 0) + U.eat(xs, 0)": "not-owned",
+            "let xs = U.build(2, &List.Nil) in let ys = U.rest(xs) in U.eat(xs, 0)": "not-owned",
         }
         more = {
-            # What is lent cannot be taken, kept or answered.
-            "def keep(ref xs: Own<List>) -> Own<List> = xs": "not-owned",
-            "def take(ref xs: Own<List>) -> Int32 = U.eat(xs, 0)": "not-owned",
-            "def tail(ref xs: Own<List>) -> Own<List> =\n        match xs with\n        | List.Nil -> &List.Nil\n        | List.Cons { tail } -> tail": "not-owned",
+            # What is lent cannot be kept or answered. A method that takes
+            # what it is lent is refused where something reaches the call.
+            "def keep(ref xs: Own<List>) -> Own<List> = xs": "show(0)",
+            "def take(ref xs: Own<List>) -> Own<List> = U.rest(xs)": "show(U.eat(V.take(U.build(2, &List.Nil)), 0))",
+            "def tail(ref xs: Own<List>) -> Own<List> =\n        match xs with\n        | List.Nil -> &List.Nil\n        | List.Cons { tail } -> tail": "show(0)",
         }
         for body, id_ in refused.items():
             with self.subTest(body=body), self.assertRaises(UserError) as raised:
                 compile_text(main_program(f"show({body})", declarations))
             self.assertEqual(raised.exception.id, id_)
-        for extra, id_ in more.items():
+        for extra, body in more.items():
             methods = f"{declarations}\nstruct V\nimpl V =\n    {extra}\n"
             with self.subTest(extra=extra), self.assertRaises(UserError) as raised:
-                compile_text(main_program("show(0)", methods))
-            self.assertEqual(raised.exception.id, id_)
+                compile_text(main_program(body, methods))
+            self.assertEqual(raised.exception.id, "not-owned")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_memory_values_are_passed_where_they_are(self) -> None:
