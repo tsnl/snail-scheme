@@ -63,7 +63,7 @@ class Memory:
 
     @staticmethod
     def of(module: lir.Module) -> Memory:
-        lists = align(module.data_end, 16)
+        lists = round_up(module.data_end, 16)
         stack = lists + LISTS * word_bytes(module.pointer)
         return Memory(module.pointer, lists, stack, stack + STACK_BYTES)
 
@@ -95,13 +95,13 @@ def table_fields(table: tuple[str, ...]) -> tuple[str, ...]:
     declared = f"(table {len(table)} funcref)"
     if not table:
         return (declared,)
-    return declared, f"(elem (i32.const 0) func {' '.join(map(ident, table))})"
+    return declared, f"(elem (i32.const 0) func {' '.join(map(identifier, table))})"
 
 
 def data_fields(module: lir.Module) -> tuple[str, ...]:
     p = module.pointer
     return tuple(
-        f"(data ({p}.const {d.address}) {quote(d.content)})" for d in module.data
+        f"(data ({p}.const {d.address}) {quoted(d.content)})" for d in module.data
     )
 
 
@@ -221,8 +221,8 @@ def emit_import(function: lir.Function) -> str:
     """Import an extern. A Unit result is the i32 a JS `undefined` converts to: 0."""
     assert function.link_name is not None
     return (
-        f'(import "snail_runtime" {quote(function.link_name)} '
-        f"(func {ident(function.name)} {signature(function)}))"
+        f'(import "snail_runtime" {quoted(function.link_name)} '
+        f"(func {identifier(function.name)} {signature(function)}))"
     )
 
 
@@ -258,21 +258,21 @@ def emit_function(function: lir.Function, memory: Memory) -> str:
     assert function.body is not None
     context = Context(memory.pointer, memory.heap, function.frame)
     scoped = Renaming({p.name for p in function.parameters}).rename(function.body, {})
-    body = sequence(scoped, True, context)
+    body = instructions_for(scoped, True, context)
     if function.frame:
         body = (*enter_frame(context), *body, *leave_frame(function.result))
     locals_ = {
-        **{n: t for n, t in lets(scoped) if not isinstance(t, lir.Empty)},
+        **{n: t for n, t in bound_locals(scoped) if not isinstance(t, lir.Empty)},
         **dict(context.temporaries),
         **frame_locals(function, memory.pointer),
     }
     spelled = "".join(
-        f"\n  (local {ident(n)} {value_type(t)})" for n, t in locals_.items()
+        f"\n  (local {identifier(n)} {value_type(t)})" for n, t in locals_.items()
     )
-    export = f" (export {quote(function.export)})" if function.export else ""
+    export = f" (export {quoted(function.export)})" if function.export else ""
     return (
-        f"(func {ident(function.name)}{export} {signature(function)}{spelled}\n"
-        f"{indent(body)})"
+        f"(func {identifier(function.name)}{export} {signature(function)}{spelled}\n"
+        f"{indented(body)})"
     )
 
 
@@ -337,14 +337,14 @@ class Renaming:
 
 def signature(function: lir.Function) -> str:
     parameters = " ".join(
-        f"(param {ident(p.name)} {value_type(p.type)})"
+        f"(param {identifier(p.name)} {value_type(p.type)})"
         for p in function.parameters
         if not isinstance(p.type, lir.Empty)
     )
-    return f"{parameters}{result(function.result)}"
+    return f"{parameters}{result_clause(function.result)}"
 
 
-def result(type_: lir.Type) -> str:
+def result_clause(type_: lir.Type) -> str:
     """A result clause; a type of size zero has none."""
     return "" if isinstance(type_, lir.Empty) else f" (result {value_type(type_)})"
 
@@ -354,29 +354,35 @@ def result(type_: lir.Type) -> str:
 #
 
 
-def sequence(expr: lir.Expr, tail: bool, context: Context) -> tuple[str, ...]:
+def instructions_for(expr: lir.Expr, tail: bool, context: Context) -> tuple[str, ...]:
     """Instructions that leave the expression's value on the stack.
 
     A value of size zero leaves nothing, but what computes it still runs.
     """
     match expr:
         case lir.Let(value=value, body=body) if isinstance(value.type, lir.Empty):
-            return (*sequence(value, False, context), *sequence(body, tail, context))
+            return (
+                *instructions_for(value, False, context),
+                *instructions_for(body, tail, context),
+            )
         case lir.Let(name=name, value=value, body=body):
             return (
-                f"(local.set {ident(name)} {operand(value, context)})",
-                *sequence(body, tail, context),
+                f"(local.set {identifier(name)} {operand(value, context)})",
+                *instructions_for(body, tail, context),
             )
         case lir.Seq(first=first, then=then):
-            return (*discard(first, context), *sequence(then, tail, context))
+            return (
+                *run_for_effects(first, context),
+                *instructions_for(then, tail, context),
+            )
         case lir.Call(into=into) | lir.CallIndirect(into=into) if into is not None:
             # The callee writes its result at `into`, which is the call's value.
-            made = call(expr, "call", (*expr.arguments, into), context)
-            return (made, *sequence(into, False, context))
+            made = call_instruction(expr, "call", (*expr.arguments, into), context)
+            return (made, *instructions_for(into, False, context))
         case lir.Call() | lir.CallIndirect() if tail and (context.frame or expr.homes):
             return tail_call(expr, context)
         case _:
-            return (instruction(expr, tail, context),)
+            return (one_instruction(expr, tail, context),)
 
 
 def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str, ...]:
@@ -394,7 +400,7 @@ def tail_call(expr: lir.Call | lir.CallIndirect, context: Context) -> tuple[str,
     leave = (f"(global.set {SP} (local.get {BASE}))",) if context.frame else ()
     if isinstance(expr, lir.CallIndirect):
         expr = replace(expr, index=held[-1])
-    made = call(expr, "return_call", passed, context, spelled)
+    made = call_instruction(expr, "return_call", passed, context, spelled)
     return (*before, *moves, *leave, made)
 
 
@@ -409,12 +415,14 @@ def held_operands(
     held: list[lir.Expr] = []
     for argument in (*expr.arguments, *index):
         if isinstance(argument.type, lir.Empty):
-            before.extend(discard(argument, context))
+            before.extend(run_for_effects(argument, context))
         elif isinstance(argument, lir.Local | lir.Const):
             held.append(argument)
         else:
             name = context.temporary(argument.type)
-            before.append(f"(local.set {ident(name)} {operand(argument, context)})")
+            before.append(
+                f"(local.set {identifier(name)} {operand(argument, context)})"
+            )
             held.append(lir.Local(name, argument.type))
     return tuple(before), tuple(held)
 
@@ -430,8 +438,8 @@ def moved_to_homes(
     spelled = tuple(operand(a, context) for a in passed)
     stored = [i for i, a in enumerate(expr.arguments) if not is_empty(a)]
     moving = tuple((stored.index(h.argument), h) for h in expr.homes if not h.kept)
-    aside = {at: plus(context.top(), home.offset, p) for at, home in moving}
-    rooms = {at: plus(context.base(), home.offset, p) for at, home in moving}
+    aside = {at: address_plus(context.top(), home.offset, p) for at, home in moving}
+    rooms = {at: address_plus(context.base(), home.offset, p) for at, home in moving}
     out = tuple(
         f"(memory.copy {aside[at]} {spelled[at]} ({p}.const {home.size}))"
         for at, home in moving
@@ -447,7 +455,7 @@ def is_empty(expr: lir.Expr) -> bool:
     return isinstance(expr.type, lir.Empty)
 
 
-def call(
+def call_instruction(
     expr: lir.Call | lir.CallIndirect,
     how: str,
     arguments: tuple[lir.Expr, ...],
@@ -458,35 +466,35 @@ def call(
     `given` are the arguments already spelled, when the caller changed some."""
     spelled = operands(arguments, context) if given is None else " ".join(given)
     if isinstance(expr, lir.Call):
-        return f"({how} {ident(expr.function)} {spelled})"
+        return f"({how} {identifier(expr.function)} {spelled})"
     taken = " ".join(
         f"(param {value_type(a.type)})"
         for a in arguments
         if not isinstance(a.type, lir.Empty)
     )
-    returned = "" if expr.into is not None else result(expr.type)
+    returned = "" if expr.into is not None else result_clause(expr.type)
     index = operand(expr.index, context)
     return f"({how}_indirect {taken}{returned} {spelled} {index})"
 
 
-def discard(expr: lir.Expr, context: Context) -> tuple[str, ...]:
+def run_for_effects(expr: lir.Expr, context: Context) -> tuple[str, ...]:
     """Run an expression for its effects alone."""
     if isinstance(expr.type, lir.Empty):
-        return sequence(expr, False, context)
+        return instructions_for(expr, False, context)
     return (f"(drop {operand(expr, context)})",)
 
 
 def operand(expr: lir.Expr, context: Context) -> str:
     """One folded instruction, as an operand must be."""
-    instructions = sequence(expr, False, context)
+    instructions = instructions_for(expr, False, context)
     if len(instructions) == 1:
         return instructions[0]
     if not instructions:
         return "(nop)"
-    return f"(block{result(expr.type)}\n{indent(instructions)})"
+    return f"(block{result_clause(expr.type)}\n{indented(instructions)})"
 
 
-def instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
+def one_instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
     p = context.pointer
     match expr:
         case lir.Const(type=type_, value=value):
@@ -496,75 +504,75 @@ def instruction(expr: lir.Expr, tail: bool, context: Context) -> str:
         case lir.Local(type=lir.Empty()):
             return "(nop)"
         case lir.Local(name=name):
-            return f"(local.get {ident(name)})"
+            return f"(local.get {identifier(name)})"
         case lir.If():
-            return conditional(expr, tail, context)
+            return if_instruction(expr, tail, context)
         case lir.Builtin(template=template, operands=values):
             return template.format(*(operand(v, context) for v in values))
         case lir.Call() | lir.CallIndirect():
             how = "return_call" if tail else "call"
-            return call(expr, how, expr.arguments, context)
+            return call_instruction(expr, how, expr.arguments, context)
         case lir.FunctionIndex(index=index):
             return f"(i32.const {index})"
         case lir.Load(address=address, offset=offset):
-            return f"({load(expr)}{at(offset)} {operand(address, context)})"
+            return f"({load_opcode(expr)}{offset_clause(offset)} {operand(address, context)})"
         case lir.Store():
-            return store(expr, context)
+            return store_instruction(expr, context)
         case lir.Copy(target=target, source=source, size=size):
             to, from_ = operand(target, context), operand(source, context)
             return f"(memory.copy {to} {from_} ({p}.const {size}))"
         case lir.Frame(offset=offset):
-            return plus(f"(local.get {BASE})", offset, p)
+            return address_plus(f"(local.get {BASE})", offset, p)
         case lir.Unreachable():
             return "(unreachable)"
         case lir.Let() | lir.Seq():
             return operand(expr, context)
 
 
-def conditional(expr: lir.If, tail: bool, context: Context) -> str:
-    then = indent(sequence(expr.then, tail, context), 2)
-    otherwise = indent(sequence(expr.otherwise, tail, context), 2)
+def if_instruction(expr: lir.If, tail: bool, context: Context) -> str:
+    then = indented(instructions_for(expr.then, tail, context), 2)
+    otherwise = indented(instructions_for(expr.otherwise, tail, context), 2)
     return (
-        f"(if{result(expr.type)} {operand(expr.condition, context)}\n"
+        f"(if{result_clause(expr.type)} {operand(expr.condition, context)}\n"
         f"  (then\n{then})\n"
         f"  (else\n{otherwise}))"
     )
 
 
-def store(expr: lir.Store, context: Context) -> str:
+def store_instruction(expr: lir.Store, context: Context) -> str:
     assert isinstance(expr.value.type, lir.Scalar)
     valtype = expr.value.type.valtype
     narrow = str(expr.width) if valtype == "i32" and expr.width < 32 else ""
     address, value = operand(expr.address, context), operand(expr.value, context)
-    return f"({valtype}.store{narrow}{at(expr.offset)} {address} {value})"
+    return f"({valtype}.store{narrow}{offset_clause(expr.offset)} {address} {value})"
 
 
-def load(expr: lir.Load) -> str:
+def load_opcode(expr: lir.Load) -> str:
     valtype = expr.type.valtype
     if valtype == "i32" and expr.width < 32:
         return f"i32.load{expr.width}_{'s' if expr.signed else 'u'}"
     return f"{valtype}.load"
 
 
-def at(offset: int) -> str:
+def offset_clause(offset: int) -> str:
     return f" offset={offset}" if offset else ""
 
 
-def plus(address: str, offset: int, pointer: lir.ValType) -> str:
+def address_plus(address: str, offset: int, pointer: lir.ValType) -> str:
     return (
         f"({pointer}.add {address} ({pointer}.const {offset}))" if offset else address
     )
 
 
-def lets(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
+def bound_locals(expr: lir.Expr) -> Iterator[tuple[str, lir.Type]]:
     """Every local a body binds, with its type."""
     if isinstance(expr, lir.Let):
         yield expr.name, expr.value.type
-    for child in children(expr):
-        yield from lets(child)
+    for child in subexpressions(expr):
+        yield from bound_locals(child)
 
 
-def children(expr: lir.Expr) -> tuple[lir.Expr, ...]:
+def subexpressions(expr: lir.Expr) -> tuple[lir.Expr, ...]:
     """The expressions directly inside one."""
     found: list[lir.Expr] = []
     for f in dataclasses.fields(expr):
@@ -590,12 +598,12 @@ def value_type(type_: lir.Type) -> str:
             raise AssertionError("a value of size zero has no Wasm type")
 
 
-def ident(name: str) -> str:
+def identifier(name: str) -> str:
     """A quoted identifier, so names can read as source spells them."""
     return f'$"{name}"'
 
 
-def quote(text: str | bytes) -> str:
+def quoted(text: str | bytes) -> str:
     # WAT strings use byte escapes, not JSON's Unicode escapes.
     content = text.encode() if isinstance(text, str) else text
     return (
@@ -612,10 +620,10 @@ def operands(exprs: tuple[lir.Expr, ...], context: Context) -> str:
     return " ".join(operand(e, context) for e in exprs)
 
 
-def indent(lines: tuple[str, ...], depth: int = 1) -> str:
+def indented(lines: tuple[str, ...], depth: int = 1) -> str:
     prefix = "  " * depth
     return "\n".join(prefix + line.replace("\n", "\n" + prefix) for line in lines)
 
 
-def align(value: int, to: int) -> int:
+def round_up(value: int, to: int) -> int:
     return (value + to - 1) // to * to
