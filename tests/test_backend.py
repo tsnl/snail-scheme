@@ -924,6 +924,45 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_vec_has_one_owner_and_changes_in_place(self) -> None:
+        declarations = textwrap.dedent("""\
+            struct V
+
+            impl V =
+                def count(v: Vec<Int32>, i: USize) -> Vec<Int32> =
+                    if i == v.len() then v else V.count(v.set(i, Int32(i) * 10), i + 1)
+                def sum(v: Vec<Int32>, i: USize, acc: Int32) -> Int32 =
+                    if i == v.len() then (drop(v); acc) else V.sum(v, i + 1, acc + v[i])
+                def names(v: Vec<Text>, i: USize, acc: Text) -> Text =
+                    if i == v.len() then (drop(v); acc) else V.names(v, i + 1, acc.concat(v[i]))
+            """)
+        cases = {
+            "V.sum(V.count(Vec<Int32>.filled(4, 0), 0), 0, 0)": "60",
+            "let v = V.count(Vec<Int32>.filled(3, 0), 0) in let w = clone(v) in V.sum(v.set(0, 5), 0, 0) + V.sum(w, 0, 0)": "65",
+            'V.names(Vec<Text>.filled(2, "a").set(1, fmt("b{}", 1)), 0, "")': "ab1",
+            "let v = Vec<Int32>.filled(1000000, 1) in V.sum(v, 0, 0)": "1000000",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), expected)
+        with self.assertRaises(subprocess.CalledProcessError):
+            run(
+                main_program(
+                    "show(V.sum(Vec<Int32>.filled(2, 0).set(2, 1), 0, 0))", declarations
+                )
+            )
+        refused = {
+            "let v = Vec<Int32>.filled(2, 0) in V.sum(v.set(0, 1), 0, 0) + V.sum(v, 0, 0)": "not-owned",
+            "let v = Vec<Int32>.filled(2, 0) in v[0]": "not-dropped",
+        }
+        for text, id_ in refused.items():
+            with self.subTest(text=text), self.assertRaises(UserError) as raised:
+                compile_text(main_program(f"show({text})", declarations))
+            self.assertEqual(raised.exception.id, id_)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_small_structs_are_one_scalar(self) -> None:
         # A struct of eight bytes or fewer, of whole numbers, booleans and
         # pointers with no padding, is passed and answered as one scalar.
