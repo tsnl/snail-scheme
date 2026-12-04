@@ -38,66 +38,16 @@ def build(
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     wasm_path = output.with_suffix(".wasm")
-    with tempfile.TemporaryDirectory(prefix="snail-") as directory:
-        source = Path(directory) / "input.wat"
-        binary = Path(directory) / "input.wasm"
-        source.write_text(wat)
-        run(
-            (
-                "wasm-as",
-                str(source),
-                "-o",
-                str(binary),
-                *FEATURES,
-            ),
-            loc,
-        )
-        run(
-            (
-                "wasm-opt",
-                str(binary),
-                "-o",
-                str(wasm_path),
-                "-O1",
-                *FEATURES,
-            ),
-            loc,
-        )
-    for module in ("common", target):
-        name = f"snail_runtime_{module}.mjs"
-        shutil.copyfile(Path(__file__).with_name(name), output.with_name(name))
+    assemble(wat, wasm_path, loc)
+    copy_runtime(output, target)
     start = START.format(target=target, wasm=json.dumps("./" + wasm_path.name))
-    if target == "nodejs":
-        entry = output.with_name("main.mjs")
-        entry.write_text(start, encoding="utf-8")
-    else:
-        entry = output.with_suffix(".html")
-        entry.write_text(
-            PAGE.format(title=html.escape(output.name), start=start), encoding="utf-8"
-        )
-    return Bundle(wasm_path, entry)
+    return Bundle(wasm_path, write_entry(output, target, start))
 
 
 def execute(bundle: Bundle, loc: Loc) -> int:
     if bundle.entry.suffix == ".mjs":
-        try:
-            return subprocess.run(
-                ("node", str(bundle.entry.resolve())),
-                check=False,
-            ).returncode
-        except OSError as error:
-            raise UserError(loc, "tool-failed", f"cannot run node: {error}") from error
-        except KeyboardInterrupt:
-            return 130
-    handler = partial(
-        SimpleHTTPRequestHandler, directory=str(bundle.entry.parent.resolve())
-    )
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        url = f"http://127.0.0.1:{server.server_port}/{quote(bundle.entry.name)}"
-        print(f"Serving {url} (Ctrl-C to stop)", flush=True)
-        webbrowser.open(url)
-        with suppress(KeyboardInterrupt):
-            server.serve_forever()
+        return run_with_node(bundle, loc)
+    serve_page(bundle)
     return 0
 
 
@@ -119,6 +69,53 @@ FEATURES = (
     "--disable-custom-descriptors",
     "--disable-compact-imports",
 )
+
+
+def assemble(wat: str, wasm_path: Path, loc: Loc) -> None:
+    with tempfile.TemporaryDirectory(prefix="snail-") as directory:
+        source = Path(directory) / "input.wat"
+        binary = Path(directory) / "input.wasm"
+        source.write_text(wat)
+        run(("wasm-as", str(source), "-o", str(binary), *FEATURES), loc)
+        run(("wasm-opt", str(binary), "-o", str(wasm_path), "-O1", *FEATURES), loc)
+
+
+def copy_runtime(output: Path, target: vocab.Target) -> None:
+    for module in ("common", target):
+        name = f"snail_runtime_{module}.mjs"
+        shutil.copyfile(Path(__file__).with_name(name), output.with_name(name))
+
+
+def write_entry(output: Path, target: vocab.Target, start: str) -> Path:
+    if target == "nodejs":
+        entry = output.with_name("main.mjs")
+        entry.write_text(start, encoding="utf-8")
+        return entry
+    entry = output.with_suffix(".html")
+    page = PAGE.format(title=html.escape(output.name), start=start)
+    entry.write_text(page, encoding="utf-8")
+    return entry
+
+
+def run_with_node(bundle: Bundle, loc: Loc) -> int:
+    command = ("node", str(bundle.entry.resolve()))
+    try:
+        return subprocess.run(command, check=False).returncode
+    except OSError as error:
+        raise UserError(loc, "tool-failed", f"cannot run node: {error}") from error
+    except KeyboardInterrupt:
+        return 130
+
+
+def serve_page(bundle: Bundle) -> None:
+    directory = str(bundle.entry.parent.resolve())
+    handler = partial(SimpleHTTPRequestHandler, directory=directory)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/{quote(bundle.entry.name)}"
+        print(f"Serving {url} (Ctrl-C to stop)", flush=True)
+        webbrowser.open(url)
+        with suppress(KeyboardInterrupt):
+            server.serve_forever()
 
 
 def run(command: tuple[str, ...], loc: Loc) -> None:

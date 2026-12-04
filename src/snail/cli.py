@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from pprint import pformat
@@ -20,60 +21,73 @@ __all__ = ["main"]
 
 
 def main() -> None:
-    args_parser = argparse.ArgumentParser(
+    command_line = argparse.ArgumentParser(
         description="Compile a Snail entry struct to Wasm."
     )
-    commands = args_parser.add_subparsers(dest="command", required=True)
+    commands = command_line.add_subparsers(dest="command", required=True)
     for command in ("build", "run"):
-        subparser = commands.add_parser(
-            command, help=f"{command.capitalize()} a Snail program"
-        )
-        configure_arguments(subparser)
-    args = args_parser.parse_args()
-    path = cast(Path, args.path)
-    entry = cast(str, args.entry)
-    mode = cast(str, args.emit)
-    command = cast(str, args.command)
-    if re.fullmatch(r"(?:_[0-9_]*)?[A-Z][a-zA-Z0-9_]*", entry) is None:
-        args_parser.error("entry struct must be a type identifier")
-    digest = sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:8]
-    directory = Path("build/snail") / f"{path.stem}-{digest}-{entry}"
-    output = directory / entry
-    parser = Parser()
+        help_ = f"{command.capitalize()} a Snail program"
+        configure_arguments(commands.add_parser(command, help=help_))
+    options = Options.of(command_line.parse_args())
+    if re.fullmatch(r"(?:_[0-9_]*)?[A-Z][a-zA-Z0-9_]*", options.entry) is None:
+        command_line.error("entry struct must be a type identifier")
     try:
-        text = path.read_bytes().decode("utf-8")
-        tree = parser.parse(source.File(path=path, text=text))
-        if mode == "ast":
-            write_output(
-                output.with_suffix(".ast"), pformat(tree, sort_dicts=False) + "\n"
-            )
-            return
-        arch = cast(vocab.Arch, args.arch)
-        module = lower.lower(modules.load(path, parser), entry, arch)
-        if mode == "check":
-            return
-        if mode == "lir":
-            write_output(output.with_suffix(".lir"), lir.format_lir(module))
-            return
-        wat = wasm.emit(module)
-        if mode == "wat":
-            write_output(output.with_suffix(".wat"), wat)
-            return
-        bundle = dist.build(
-            wat,
-            output,
-            cast(vocab.Target, args.target),
-            tree.loc,
-        )
-        if command == "run":
-            raise SystemExit(dist.execute(bundle, tree.loc))
-        print(bundle.entry)
+        compile_program(options)
     except UserError as error:
-        args_parser.exit(
-            1, f"{error.loc.as_link()}: error[{error.id}]: {error.message}\n"
-        )
+        message = f"{error.loc.as_link()}: error[{error.id}]: {error.message}\n"
+        command_line.exit(1, message)
     except (OSError, UnicodeError) as error:
-        args_parser.exit(1, f"{error}\n")
+        command_line.exit(1, f"{error}\n")
+
+
+@dataclass(frozen=True)
+class Options:
+    command: str
+    path: Path
+    entry: str
+    emit: str
+    arch: vocab.Arch
+    target: vocab.Target
+
+    @staticmethod
+    def of(args: argparse.Namespace) -> Options:
+        return Options(
+            cast(str, args.command),
+            cast(Path, args.path),
+            cast(str, args.entry),
+            cast(str, args.emit),
+            cast(vocab.Arch, args.arch),
+            cast(vocab.Target, args.target),
+        )
+
+    @property
+    def output(self) -> Path:
+        """Where a program's files go: a directory of its own under build/."""
+        digest = sha256(str(self.path.resolve()).encode("utf-8")).hexdigest()[:8]
+        directory = Path("build/snail") / f"{self.path.stem}-{digest}-{self.entry}"
+        return directory / self.entry
+
+
+def compile_program(options: Options) -> None:
+    """Go as far as `--emit` asks, and write or run what is there."""
+    path, output, parser = options.path, options.output, Parser()
+    tree = parser.parse(source.File(path=path, text=path.read_bytes().decode("utf-8")))
+    if options.emit == "ast":
+        text = pformat(tree, sort_dicts=False) + "\n"
+        return write_output(output.with_suffix(".ast"), text)
+    module = lower.lower(modules.load(path, parser), options.entry, options.arch)
+    if options.emit == "check":
+        return None
+    if options.emit == "lir":
+        return write_output(output.with_suffix(".lir"), lir.format_lir(module))
+    wat = wasm.emit(module)
+    if options.emit == "wat":
+        return write_output(output.with_suffix(".wat"), wat)
+    bundle = dist.build(wat, output, options.target, tree.loc)
+    if options.command == "run":
+        raise SystemExit(dist.execute(bundle, tree.loc))
+    print(bundle.entry)
+    return None
 
 
 #
