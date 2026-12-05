@@ -10,6 +10,7 @@ is lowered once per set of type arguments, and kept.
 """
 
 import dataclasses
+import re
 import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -2498,9 +2499,17 @@ class Body:
         if parameter.type is not None:
             expect_type(self.resolve_type(parameter.type), element, parameter.loc)
         inner = self.with_value(parameter.name, Typed(place, element))
+        mark = lowerer.slots.size
         answer = inner.result_for_caller(lam.body, element)
         expect_type(element, answer.type, lam.body.loc)
         stored = program.store_value(element, block, 0, answer.ir)
+        if program.in_memory(element):
+            size = self.lowerer.context.size(element)
+            rebuilt = InPlace(block, mark, size, answer.ir).made()
+            if rebuilt is not None:
+                stored = rebuilt
+                if not frames_from(rebuilt, mark):
+                    lowerer.slots.size = mark
         moved = self.uses.moved.get(id(lam), frozenset())
         released = lowerer.release_variables(self.values_named(tuple(sorted(moved))))
         made = let_each(held, effects_then_value((stored, *released), block))
@@ -3953,6 +3962,181 @@ def bound_names(pattern: ast.Pattern) -> frozenset[str]:
             )
         case _:
             return frozenset()
+
+
+@dataclass(frozen=True)
+class InPlace:
+    """The answer of `b.map(|x| e)` built in the Box's own block instead of a
+    slot it is then copied from, where every read of the value the block held
+    comes before the first write; a field that would be written with what it
+    held already is not written."""
+
+    block: lir.Local
+    mark: int
+    size: int
+    answer: lir.Expr
+
+    def made(self) -> lir.Expr | None:
+        """The answer as effects that write the block, or None where some
+        path builds it otherwise, or reads the old value too late."""
+        return self.tail(self.answer, {})
+
+    @property
+    def bound(self) -> dict[str, lir.Expr]:
+        return dict(let_bindings(self.answer))
+
+    @property
+    def aliases(self) -> frozenset[str]:
+        """The block's local and every local bound to it."""
+        names, bound = {self.block.name}, self.bound
+        changed = True
+        while changed:
+            changed = False
+            for name, value in bound.items():
+                if (
+                    isinstance(value, lir.Local)
+                    and value.name in names
+                    and name not in names
+                ):
+                    names.add(name)
+                    changed = True
+        return frozenset(names)
+
+    def tail(self, ir: lir.Expr, known: dict[int, int]) -> lir.Expr | None:
+        """`known` is each tag a test on the way here found in the block."""
+        match ir:
+            case lir.Let(name=name, value=value, body=lir.Local(name=answer)) if (
+                answer == name
+            ):
+                return self.tail(value, known)
+            case lir.Let(name=name, value=value, body=body):
+                inside = self.tail(body, known)
+                return None if inside is None else lir.Let(name, value, inside)
+            case lir.If(condition=condition, then=then, otherwise=otherwise):
+                tested = {**known, **self.tag_tested(condition)}
+                first, second = self.tail(then, tested), self.tail(otherwise, known)
+                if first is None or second is None:
+                    return None
+                return lir.If(condition, first, second)
+            case lir.Unreachable():
+                return lir.Unreachable(lir.Empty())
+            case lir.Seq():
+                return self.chain(ir, known)
+            case _:
+                return None
+
+    def tag_tested(self, condition: lir.Expr) -> dict[int, int]:
+        """The tag a test reads at the start of the block, and finds."""
+        match condition:
+            case lir.Builtin(
+                operands=(lir.Load(address=lir.Local(name=name), offset=0),)
+            ) if name in self.aliases:
+                found = re.fullmatch(
+                    r"\(i32\.eq \{0\} \(i32\.const (-?\d+)\)\)", condition.template
+                )
+                return {} if found is None else {0: int(found.group(1))}
+            case _:
+                return {}
+
+    def chain(self, ir: lir.Expr, known: dict[int, int]) -> lir.Expr | None:
+        effects: list[lir.Expr] = []
+        while isinstance(ir, lir.Seq):
+            effects.append(ir.first)
+            ir = ir.then
+        if not isinstance(ir, lir.Frame) or ir.offset < self.mark:
+            return None
+        start, aliases, bound = ir.offset, self.aliases, self.bound
+        made: list[lir.Expr] = []
+        writing = False
+        for effect in effects:
+            moved = self.into_block(effect, start)
+            if writing and mentions_any(effect, aliases):
+                return None
+            if moved is None:
+                made.append(effect)
+                continue
+            writing = True
+            if not self.unchanged(moved, aliases, bound, known):
+                made.append(moved)
+        return effects_then_value(tuple(made), lir.Nothing())
+
+    def into_block(self, effect: lir.Expr, start: int) -> lir.Expr | None:
+        """A write into the slot, written into the block instead."""
+        match effect:
+            case lir.Store(address=lir.Frame(offset=at), offset=offset) if (
+                start <= at < start + self.size
+            ):
+                return replace(effect, address=self.block, offset=at - start + offset)
+            case lir.Copy(target=lir.Frame(offset=at)) if (
+                start <= at < start + self.size
+            ):
+                at_block = lir.Builtin(
+                    f"({self.block.type.valtype}.add {{0}} ({self.block.type.valtype}.const {at - start}))"  # type: ignore[union-attr]
+                    if at > start
+                    else "{0}",
+                    (self.block,),
+                    self.block.type,
+                )
+                return replace(effect, target=at_block)
+            case _:
+                return None
+
+    def unchanged(
+        self,
+        store: lir.Expr,
+        aliases: frozenset[str],
+        bound: dict[str, lir.Expr],
+        known: dict[int, int],
+    ) -> bool:
+        """A write of what was read from the same place in the block, or of
+        the tag a test found there."""
+        if not isinstance(store, lir.Store):
+            return False
+        if isinstance(store.value, lir.Const) and store.width == 32:
+            return known.get(store.offset) == store.value.value
+        if not isinstance(store.value, lir.Local):
+            return False
+        read = bound.get(store.value.name)
+        return (
+            isinstance(read, lir.Load)
+            and isinstance(read.address, lir.Local)
+            and read.address.name in aliases
+            and read.offset == store.offset
+            and read.width == store.width
+        )
+
+
+def let_bindings(ir: lir.Expr) -> tuple[tuple[str, lir.Expr], ...]:
+    found: list[tuple[str, lir.Expr]] = []
+    if isinstance(ir, lir.Let):
+        found.append((ir.name, ir.value))
+    for child in lir_children(ir):
+        found.extend(let_bindings(child))
+    return tuple(found)
+
+
+def lir_children(ir: lir.Expr) -> tuple[lir.Expr, ...]:
+    found: list[lir.Expr] = []
+    for f in dataclasses.fields(ir):
+        value = cast(object, getattr(ir, f.name))
+        items = cast(
+            tuple[object, ...], value if isinstance(value, tuple) else (value,)
+        )
+        found.extend(i for i in items if isinstance(i, lir.EXPRESSIONS))
+    return tuple(found)
+
+
+def mentions_any(ir: lir.Expr, names: frozenset[str]) -> bool:
+    if isinstance(ir, lir.Local) and ir.name in names:
+        return True
+    return any(mentions_any(child, names) for child in lir_children(ir))
+
+
+def frames_from(ir: lir.Expr, mark: int) -> bool:
+    """Whether an expression uses a slot of the frame at or past a mark."""
+    if isinstance(ir, lir.Frame) and ir.offset >= mark:
+        return True
+    return any(frames_from(child, mark) for child in lir_children(ir))
 
 
 def place_root(node: ast.Expr) -> str | None:

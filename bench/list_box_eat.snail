@@ -1,0 +1,29 @@
+#! The list benchmark with Box, summed as the implicit version sums it: `eat`
+#! takes each cell apart and frees it as it goes, one pass.
+
+enum List = Nil | Cons { head: Int32, tail: Box<List> }
+
+struct Main
+
+impl Main =
+    def build(n: Int32, acc: Box<List>) -> Box<List> =
+        if n == 0 then acc else become Main.build(n - 1, Box.new(List.Cons { head = n, tail = acc }))
+
+    def map(xs: Box<List>) -> Box<List> =
+        xs.map(|cell|
+            match cell with
+            | List.Nil -> List.Nil
+            | List.Cons { head, tail } -> List.Cons { head = head + 1, tail = Main.map(tail) })
+
+    def eat(xs: Box<List>, acc: Int32) -> Int32 =
+        match xs with
+        | List.Nil -> acc
+        | List.Cons { head, tail } -> become Main.eat(tail, acc + head)
+
+    def total(xs: Box<List>) -> Int32 = Main.eat(xs, 0)
+
+    def repeat(n: Int32, acc: Int32) -> Int32 =
+        if n == 0 then acc
+        else become Main.repeat(n - 1, acc + Main.total(Main.map(Main.map(Main.build(1000, Box.new(List.Nil))))))
+
+    def main() -> Int32 = Main.repeat(10000, 0)
