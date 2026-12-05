@@ -1487,6 +1487,10 @@ class Typed:
     # outlives the call. A parameter the caller keeps, and what is read out
     # of one.
     lent: bool = False
+    # A variable where it is mentioned and used again afterwards: it is
+    # still there when a call it is passed to returns, so the call may be
+    # lent it. A part read out of a variable at its last use is not.
+    stays: bool = False
 
 
 @dataclass(eq=False)
@@ -1933,7 +1937,10 @@ class Body:
             lowerer.slots.pending.append(kept)
             assert isinstance(kept.place, lir.Local)
             held = (*held, (kept.place, apart))
-        return Arm(Branch(body.expr(arm.body, expected), mark, entry), held)
+        value = body.expr(arm.body, expected)
+        if kept is not None and not kept.taken:
+            entry = (*entry, lowerer.free_untaken(kept))
+        return Arm(Branch(value, mark, entry), held)
 
     def fields_taken(
         self, pattern: ast.Pattern, body: ast.Expr, subject: Typed
@@ -2294,16 +2301,28 @@ class Lowerer:
             # call's own. As an argument of a call that is over by then, it
             # needs no copy: it is lent.
             if id(node) in program.uses.lendable:
-                return value
-            kept = program.retain_value(value.type, value.ir)
-            return Typed(lir.Seq(kept, value.ir), value.type, self.own_value(value))
+                return replace(value, stays=True)
+            return self.counted_copy(value)
         if id(node) in program.uses.also_handed and not value.lent:
             # Read through, so that it does not look like a variable to lend.
             return Typed(lir.Builtin("{0}", (value.ir,), value.ir.type), value.type)
         if dying is None or dying.lent:
-            return value
+            return replace(value, stays=dying is None)
         owned = self.own_value(dying)
-        return replace(value, owned=owned) if dying is value else value
+        if dying is value:
+            return replace(value, owned=owned, stays=False)
+        return replace(value, stays=False)
+
+    def counted_copy(self, value: Typed) -> Typed:
+        """A variable's value with one more owner, which the call owns. A
+        span's is in three words of its own: `set` rewrites the span its
+        owner holds, which the variable must not share."""
+        if is_span(value.type):
+            copied, slot = self.counted_in_slot(value)
+            owned = self.program.own_place(self.slots, value.type, slot)
+            return Typed(lir.Seq(copied, slot), value.type, owned)
+        kept = self.program.retain_value(value.type, value.ir)
+        return Typed(lir.Seq(kept, value.ir), value.type, self.own_value(value))
 
     def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
         """`&e`: a new box. A counted box's block is a count of 1, then the
@@ -2471,6 +2490,14 @@ class Lowerer:
             return kept, block
         none = lir.Seq(shared, lir.Const(program.pointer, 0))
         return kept, lir.If(unique, block, none)
+
+    def free_untaken(self, kept: Reusable) -> lir.Expr:
+        """Free a block that no path of its arm took, on entry to the arm
+        and not once the arm's value is worked out: a call in tail position
+        then stays one."""
+        pending = self.slots.pending
+        pending[:] = [o for o in pending if o is not kept]
+        return self.program.free_kept_block(kept)
 
     def kept_block(self, size: int) -> Reusable | None:
         """The newest block of a size still kept on this path."""
@@ -2716,17 +2743,18 @@ class Lowerer:
     def lends(self, argument: Typed) -> bool:
         """Whether an argument is lent to its callee and not handed over. A
         call hands over what it owns: a value it made, or a variable at its
-        last use. It lends what is lent to it, and a variable it reads where
-        the variable stands, which is used again later. A part read out of
-        something is handed over as a copy: what it is read out of may be
-        released first."""
+        last use. It lends what is lent to it, and a variable that is used
+        again later, read where it stands. Anything else is handed over as a
+        copy: a part of a variable at its last use has the variable's own
+        address when it is its first, and the variable is released before
+        the call."""
         if not self.program.holds_counted_block(argument.type):
             return False
         if argument.lent:
             return True
-        if isinstance(argument.ir, lir.Const):
-            return False
-        return not self.owns(argument) and is_stable_place(argument.ir)
+        return (
+            argument.stays and not self.owns(argument) and is_stable_place(argument.ir)
+        )
 
     def owns(self, value: Typed) -> bool:
         """Whether this call owns a value and has yet to hand it on."""
@@ -3238,6 +3266,13 @@ class Lowerer:
         shared = is_stable_place(value.ir) and not is_span(value.type)
         if not program.in_memory(value.type) or shared:
             return self.owned_value(value)
+        copied, slot = self.counted_in_slot(value)
+        return lir.Seq(copied, slot)
+
+    def counted_in_slot(self, value: Typed) -> tuple[lir.Expr, lir.Frame]:
+        """A memory value copied into a slot of its own, with one more owner
+        of each block it holds: what does so, and the slot."""
+        program = self.program
         layout = self.context.layout(value.type)
         slot = self.slots.take(layout)
         copied = lir.Copy(slot, value.ir, layout.size)
@@ -3246,7 +3281,7 @@ class Lowerer:
             if program.holds_counted_block(value.type)
             else lir.Nothing()
         )
-        return effects_then_value((copied, kept), slot)
+        return lir.Seq(copied, kept), slot
 
     def bind_match_subject(
         self, name: str, loc: Loc, value: Typed
@@ -3512,11 +3547,15 @@ class LastUses:
         self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]
     ) -> dict[Var, int]:
         """Each variable that is itself an operand and is not used after the
-        whole, to the first operand that is it."""
+        whole, to the first operand that is it. A field of `self` read by
+        its name is a part of `self`, not `self`: handing it on leaves the
+        rest for the operands after it to read."""
         first: dict[Var, int] = {}
         for index, operand in enumerate(operands):
             if isinstance(operand, ast.LidExpr) and operand.name in self.scope:
-                first.setdefault(self.scope[operand.name], index)
+                variable = self.scope[operand.name]
+                if variable.name == operand.name:
+                    first.setdefault(variable, index)
         return {v: at for v, at in first.items() if v not in after}
 
 

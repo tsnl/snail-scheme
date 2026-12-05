@@ -801,6 +801,8 @@ class BackendTests(unittest.TestCase):
                     if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
                 def bump(n: Int32, v: Span<Int32>) -> Span<Int32> =
                     if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
+                def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i) + 5)
+                def sum(v: Span<Int32>) -> Int32 = v[0] * 10 + v[1]
                 def marked(n: USize, v: Span<Text>) -> Span<Text> =
                     if n == 0 then v else V.marked(n - 1, v.set(n - 1, v[n - 1].concat("!")))
                 def count(n: Int32, seed: UInt32, c: Span<Int32>) -> Span<Int32> =
@@ -827,6 +829,13 @@ class BackendTests(unittest.TestCase):
             '(let s = V.texts(2) in let t = s.set(0, "x") in let u = s.set(1, "y") in V.all(t, 0, "").concat(V.all(u, 0, "")))': "xs1s0y",
             '(let s = V.texts(2) in let f = || V.all(s.set(0, "c"), 0, "") in f().concat(f()))': "cs1cs1",
             '(let empty = Span<Int32>.make(4, |i| 0) in let first = V.count(1000, 1, empty) in let snapshot = first in let second = V.count(1000, 7, first) in fmt("{} {} {}", empty[0], snapshot[0], second[0]))': "0 251 501",
+            # A span mentioned before a later operand hands it away is a
+            # copy with a span of its own, however the mention is written.
+            "(let v = V.ints(2) in let k = |s: Span<Int32>| V.sum(s.set(0, 100)) in k(v) + V.sum(v))": "1062",
+            "(let v = V.ints(2) in V.sum((v).set(0, 100)) + V.sum(v))": "1062",
+            "(let v = V.ints(2) in V.sum((let w = v in w.set(0, 100))) + V.sum(v))": "1062",
+            "(let v = V.ints(2) in V.sum((if true then v else v).set(0, 100)) + V.sum(v))": "1062",
+            "(let v = V.ints(2) in V.sum((match v with | w -> w.set(0, 100))) + V.sum(v))": "1062",
             # A closure that passes what it captures on as its last call.
             '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
             '(let v = V.texts(3) in let f = |i: USize| V.all(v, i, "") in f(0).concat(f(2)))': "s0s1s2s2",
@@ -836,6 +845,114 @@ class BackendTests(unittest.TestCase):
             for arch in ARCHES:
                 with self.subTest(case=case, arch=arch):
                     self.assertEqual(run(program, arch), f"{answer}\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_part_of_a_value_at_its_last_use_is_not_lent(self) -> None:
+        # A call is lent a variable that is used again later. A first field,
+        # or the bytes of a text, stands at its owner's own address, and the
+        # owner is released before the call: such a part is handed over as a
+        # copy. So is a field read by its name in a method, which is a part
+        # of `self` and leaves the rest for the operands after it.
+        declarations = textwrap.dedent("""\
+            struct Person { name: Text, title: Text }
+
+            struct Acct { id: Int32, name: Text }
+
+            struct M
+
+            impl M =
+                def greet(name: Text) -> Text = fmt("hello {} and {}!", fmt("{}", 12345678), name)
+                def last_arg(p: Person) -> Text = M.greet(p.name)
+                def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+                def swapped(p: Person) -> Text = M.two(p.title, p.name)
+                def person(n: Int32) -> Person =
+                    Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
+                def count(bytes: Span<UInt8>) -> Text = fmt("{}:{}", fmt("{}", 12345678), bytes[0])
+                def both(bytes: Span<UInt8>, t: Text) -> Text =
+                    let n = M.count(t.utf8()) in fmt("{}{}", n, bytes[0])
+                def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("account-number-{}", n) }
+                def numbered(n: Int32, t: Text) -> Text = fmt("{}:{}", n, t)
+
+            impl Person =
+                def describe(self) -> Text = M.two(name, title)
+                def describe2(self) -> Text = M.two(title, name)
+
+            impl Acct =
+                def renamed(self, suffix: Text) -> Acct = Acct { id = id, name = fmt("{}{}", name, suffix) }
+                def shown(self) -> Text = M.numbered(id, name)
+                def plus(self) -> Text = fmt("{}", id + Int32(name.utf8().len()))
+            """)
+        cases = {
+            "show(M.last_arg(M.person(1)))": "hello 12345678 and name-number-1!",
+            "show(M.swapped(M.person(2)))": "title-number-2/name-number-2",
+            "let p = M.person(4) in show(M.last_arg(p).concat(M.swapped(p)))": "hello 12345678 and name-number-4!title-number-4/name-number-4",
+            "show(M.person(1).describe())": "name-number-1/title-number-1",
+            "show(M.person(2).describe2())": "title-number-2/name-number-2",
+            'let t = fmt("abcdefghij{}", 1) in show(M.count(t.utf8()))': "12345678:97",
+            'let t = fmt("abcdefghij{}", 1) in show(M.both(t.utf8(), t))': "12345678:9797",
+            'show(fmt("abcdefghij{}", 1) == fmt("abcdefghiJ{}", 1))': "false",
+            'show(M.mk(2).renamed(fmt("-{}", 7)).name)': "account-number-2-7",
+            "show(M.mk(2).shown())": "2:account-number-2",
+            "show(M.mk(2).plus())": "18",
+            'let a = M.mk(2) in show(a.renamed("x").name.concat(a.shown()))': "account-number-2x2:account-number-2",
+        }
+        for body, answer in cases.items():
+            program = main_program(body, declarations)
+            for arch in ARCHES:
+                with self.subTest(body=body, arch=arch):
+                    self.assertEqual(run(program, arch), f"{answer}\n")
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_kept_block_no_box_takes_is_freed_before_a_last_call(self) -> None:
+        # A block kept at a match that no box in the arm takes, for being of
+        # another size, is freed on entry to the arm: the arm's last call is
+        # then still the function's last, and a million cells are walked in
+        # constant stack. A call that fills the last field of a box of
+        # another size is the function's last call too.
+        declarations = textwrap.dedent("""\
+            enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+
+            enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
+
+            struct G
+
+            impl G =
+                def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
+                    if n == 0 then acc else G.build(n - 1, &List.Cons { head = n, tail = acc })
+                def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+                def widen(xs: &List<Int32>, acc: &List<Int64>) -> &List<Int64> =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } ->
+                        G.widen(tail, &List.Cons { head = Int64(head), tail = acc })
+                def into_tree(xs: &List<Int32>, t: &Tree) -> &Tree =
+                    match xs with
+                    | List.Nil -> t
+                    | List.Cons { head, tail } ->
+                        G.into_tree(tail, &Tree.Node { left = t, key = head, right = &Tree.Leaf })
+                def depth(t: &Tree, acc: Int32) -> Int32 =
+                    match t with
+                    | Tree.Leaf -> acc
+                    | Tree.Node { left, key = _, right = _ } -> G.depth(left, acc + 1)
+                def map64(xs: &List<Int32>) -> &List<Int64> =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } ->
+                        &List.Cons { head = Int64(head), tail = G.map64(tail) }
+            """)
+        cases = {
+            "G.len(G.widen(G.build(1000000, &List.Nil), &List.Nil), 0)": "1000000",
+            "G.depth(G.into_tree(G.build(1000000, &List.Nil), &Tree.Leaf), 0)": "1000000",
+            "(let xs = G.build(1000000, &List.Nil) in G.len(G.widen(xs, &List.Nil), 0) + G.len(xs, 0))": "2000000",
+            "G.len(G.map64(G.build(1000000, &List.Nil)), 0)": "1000000",
+        }
+        for case, answer in cases.items():
+            program = main_program(f"show({case})", declarations)
+            with self.subTest(case=case):
+                self.assertEqual(run(program), f"{answer}\n")
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
