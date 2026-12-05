@@ -117,8 +117,22 @@ and evaluation is strict, so no cycle of boxes can form, and counting frees
 everything.
 
 Counts follow Perceus (Reinking, Xie, de Moura and Leijen, "Perceus: garbage
-free reference counting with reuse", 2021), without its reuse of freed blocks:
-a value moves by default, and is counted only where it has to be.
+free reference counting with reuse", 2021): a value moves by default, is
+counted only where it has to be, and a block with one owner is reused where
+it is.
+
+- A call keeps an argument for its caller where the caller uses it again
+  later, and counts nothing: a method is lowered once for each way it is
+  passed its arguments.
+- A box that a `match` takes apart is let go of there. If its count was one,
+  its parts move out uncounted and its block is kept for the next box of the
+  same size in the arm; otherwise the parts are counted and the count drops.
+- A call whose answer fills the last field of a new box is given the field's
+  address and made a tail call, so a list is rebuilt in constant stack.
+- `s.set(i, x)` on a span the call owns answers the same span where it was.
+  Its array is written in place when the span is its one owner, and the span
+  is rewritten to hold a copy first otherwise; so a copy of a span is given
+  three words of its own, which no other owner shares.
 
 - A variable owns its value: a parameter, a `let`, a name a pattern binds. So
   does the call for a value it just made.
@@ -144,10 +158,10 @@ a value moves by default, and is counted only where it has to be.
 - Each type that does gets generated functions to keep and to drop the blocks
   inside it; an enum's are found by its tag, and an array's by a loop written
   as a tail call.
-- A box is freed before what it held is dropped. Freeing only links the block
-  into a list through its first word, and dropping never allocates, so what
-  the box held is still there to drop; and that order leaves the drop in tail
-  position, so a list of 100,000 boxes is freed in constant stack.
+- What a box held is dropped before the box is freed, and nothing is read out
+  of a freed block. The last block the box held is read out first and released
+  after the box is freed, so that release is still the last thing done, and a
+  list of 100,000 boxes is freed in constant stack.
 
 `lower.py` does this in two steps. `LastUses` goes backward through a body once
 and notes where each variable is mentioned last, and what each branch leaves

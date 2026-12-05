@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock, patch
 
+import fuzz
+
 from snail import ast, dist, lir, lower, modules, parser, source, vocab, wasm
 from snail.excepts import UserError
 from snail.parser import ParseError
@@ -784,6 +786,332 @@ class BackendTests(unittest.TestCase):
         self.assertIn("return_call", code)
         self.assertNotIn("@retain", code)
         self.assertNotIn("@release", code)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_span_is_set_where_it_is_unless_it_is_shared(self) -> None:
+        # `set` writes into a span's array when the call owns the span and
+        # nothing else refers to the array, and the answer is the span where
+        # it was: a loop that sets one value each time copies nothing. A span
+        # that is used again afterwards is as it was. Each case ends with no
+        # block left allocated.
+        declarations = textwrap.dedent("""\
+            struct V
+
+            impl V =
+                def texts(n: USize) -> Span<Text> = Span<Text>.make(n, |i| fmt("s{}", i))
+                def all(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else V.all(xs, i + 1, acc.concat(xs[i]))
+                def bump(n: Int32, v: Span<Int32>) -> Span<Int32> =
+                    if n == 0 then v else V.bump(n - 1, v.set(0, v[0] + 1))
+                def marked(n: USize, v: Span<Text>) -> Span<Text> =
+                    if n == 0 then v else V.marked(n - 1, v.set(n - 1, v[n - 1].concat("!")))
+                def count(n: Int32, seed: UInt32, c: Span<Int32>) -> Span<Int32> =
+                    if n == 0 then c
+                    else
+                        let next = seed * 1664525 + 1013904223 in
+                        let at = USize((next >> 8) % 4) in
+                        V.count(n - 1, next, c.set(at, c[at] + 1))
+            """)
+        cases = {
+            "V.bump(100000, Span<Int32>.make(1, |i| 0))[0]": "100000",
+            "(let v = Span<Int32>.make(3, |i| Int32(i)) in let w = v.set(0, 9) in v[0] + w[0] + w[2])": "11",
+            'V.all(V.texts(3).set(1, "new"), 0, "")': "s0news2",
+            # The new value is worked out before the old one is let go of.
+            'V.all(V.marked(2, V.texts(2)), 0, "")': "s0!s1!",
+            '(let v = V.texts(2) in let w = v.set(0, "new") in fmt("{}{}{}", V.all(v, 0, ""), w[0], w[1]))': "s0s1news1",
+            # A part of a span is set in the array the whole span refers to.
+            'V.all(V.texts(4).subspan(1, 2).set(0, "new"), 0, "")': "news2",
+            '(let v = V.texts(3) in V.all(v.subspan(1, 2).set(0, "new"), 0, "").concat(V.all(v, 0, "")))': "news2s0s1s2",
+            # A span used again holds a span of its own, which a later `set`
+            # of the other does not rewrite: here, in a callee, in a closure.
+            '(let s = V.texts(2) in let keep = s in let t = s.set(0, "x") in V.all(keep, 0, "").concat(V.all(t, 0, "")))': "s0s1xs1",
+            '(let s = V.texts(2) in let t = V.marked(2, s) in V.all(s, 0, "").concat(V.all(t, 0, "")))': "s0s1s0!s1!",
+            '(let s = V.texts(2) in let t = s.set(0, "x") in let u = s.set(1, "y") in V.all(t, 0, "").concat(V.all(u, 0, "")))': "xs1s0y",
+            '(let s = V.texts(2) in let f = || V.all(s.set(0, "c"), 0, "") in f().concat(f()))': "cs1cs1",
+            '(let empty = Span<Int32>.make(4, |i| 0) in let first = V.count(1000, 1, empty) in let snapshot = first in let second = V.count(1000, 7, first) in fmt("{} {} {}", empty[0], snapshot[0], second[0]))': "0 251 501",
+            # A closure that passes what it captures on as its last call.
+            '(let v = V.texts(3) in (|i: USize| V.all(v, i, ""))(1))': "s1s2",
+            '(let v = V.texts(3) in let f = |i: USize| V.all(v, i, "") in f(0).concat(f(2)))': "s0s1s2s2",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        printed = "".join(f"{answer}\n" for answer in cases.values())
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(main_program(body, declarations), arch), printed)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_each_way_a_review_found_a_count_lost(self) -> None:
+        # One small program for each miscompile an independent review found,
+        # which `tests/fuzz.py` and hand-written cases brought out.
+        lent_part = (
+            # A first field, and the bytes of a text, stand at their owner's
+            # own address. At the owner's last use they are not lent: the
+            # owner is released before the call.
+            textwrap.dedent("""\
+                struct Person { name: Text, title: Text }
+
+                struct M
+
+                impl M =
+                    def greet(name: Text) -> Text = fmt("hello {} and {}!", fmt("{}", 12345678), name)
+                    def last_arg(p: Person) -> Text = M.greet(p.name)
+                    def two(a: Text, b: Text) -> Text = fmt("{}/{}", a, b)
+                    def person(n: Int32) -> Person =
+                        Person { name = fmt("name-number-{}", n), title = fmt("title-number-{}", n) }
+                    def count(bytes: Span<UInt8>) -> Text = fmt("{}:{}", fmt("{}", 12345678), bytes[0])
+
+                impl Person =
+                    def describe(self) -> Text = M.two(name, title)
+                """),
+            textwrap.dedent("""\
+                show(M.last_arg(M.person(1)));
+                show(M.person(2).describe());
+                (let t = fmt("abcdefghij{}", 1) in show(M.count(t.utf8())));
+                show(fmt("abcdefghij{}", 1) == fmt("abcdefghiJ{}", 1))
+                """),
+            "hello 12345678 and name-number-1!\nname-number-2/title-number-2\n12345678:97\nfalse\n",
+        )
+        copied_span = (
+            # A span mentioned before a later operand hands it away is a copy
+            # with three words of its own, which `set` may rewrite.
+            textwrap.dedent("""\
+                struct V
+
+                impl V =
+                    def ints(n: USize) -> Span<Int32> = Span<Int32>.make(n, |i| Int32(i) + 5)
+                    def sum(v: Span<Int32>) -> Int32 = v[0] * 10 + v[1]
+                """),
+            textwrap.dedent("""\
+                (let v = V.ints(2) in show(V.sum((v).set(0, 100)) + V.sum(v)));
+                (let v = V.ints(2) in let k = |s: Span<Int32>| V.sum(s.set(0, 100)) in show(k(v) + V.sum(v)))
+                """),
+            "1062\n1062\n",
+        )
+        untaken_block = (
+            # A block kept at a match that no box of its size takes is freed
+            # on entry to the arm, so the arm's last call is still the
+            # function's last: a million cells go by in constant stack, and a
+            # call fills the last field of a cell of another size.
+            textwrap.dedent("""\
+                enum List<T: Any> = Nil | Cons { head: T, tail: &List<T> }
+
+                struct G
+
+                impl G =
+                    def build(n: Int32, acc: &List<Int32>) -> &List<Int32> =
+                        if n == 0 then acc else G.build(n - 1, &List.Cons { head = n, tail = acc })
+                    def len<T: Any>(xs: &List<T>, acc: Int32) -> Int32 =
+                        match xs with
+                        | List.Nil -> acc
+                        | List.Cons { head = _, tail } -> G.len(tail, acc + 1)
+                    def widen(xs: &List<Int32>, acc: &List<Int64>) -> &List<Int64> =
+                        match xs with
+                        | List.Nil -> acc
+                        | List.Cons { head, tail } ->
+                            G.widen(tail, &List.Cons { head = Int64(head), tail = acc })
+                    def map64(xs: &List<Int32>) -> &List<Int64> =
+                        match xs with
+                        | List.Nil -> &List.Nil
+                        | List.Cons { head, tail } ->
+                            &List.Cons { head = Int64(head), tail = G.map64(tail) }
+                """),
+            textwrap.dedent("""\
+                show(G.len(G.widen(G.build(1000000, &List.Nil), &List.Nil), 0));
+                show(G.len(G.map64(G.build(1000000, &List.Nil)), 0))
+                """),
+            "1000000\n1000000\n",
+        )
+        field_by_name = (
+            # A field of `self` read by its name is a part of `self`: a
+            # number read first leaves the rest for the operands after it.
+            textwrap.dedent("""\
+                struct Acct { id: Int32, name: Text }
+
+                struct M
+
+                impl M =
+                    def mk(n: Int32) -> Acct = Acct { id = n, name = fmt("account-number-{}", n) }
+                    def numbered(n: Int32, t: Text) -> Text = fmt("{}:{}", n, t)
+
+                impl Acct =
+                    def shown(self) -> Text = M.numbered(id, name)
+                """),
+            "show(M.mk(2).shown())",
+            "2:account-number-2\n",
+        )
+        modes = {
+            "a part of a value at its last use, lent": lent_part,
+            "a span copied where its variable stands": copied_span,
+            "a kept block no box takes": untaken_block,
+            "a field read by its name": field_by_name,
+        }
+        for mode, (declarations, body, printed) in modes.items():
+            for arch in ARCHES:
+                with self.subTest(mode=mode, arch=arch):
+                    self.assertEqual(
+                        run(main_program(body, declarations), arch), printed
+                    )
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_random_programs_print_what_they_must(self) -> None:
+        # Forty random expressions a program over texts, spans, lists and a
+        # struct, each made with the text it must print. Before the fixes
+        # above, each of these seeds printed something else or lost a block;
+        # `tests/fuzz.py SEED ROUNDS` runs as many more as wanted.
+        for seed in (6, 8, 12):
+            declarations, body, printed = fuzz.program(seed, 40)
+            with self.subTest(seed=seed):
+                self.assertEqual(run(main_program(body, declarations)), printed)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_box_with_one_owner_is_reused(self) -> None:
+        # Each case ends with no block left allocated, whether the boxes it
+        # takes apart have one owner, and are reused, or several, and are not.
+        declarations = textwrap.dedent("""\
+            enum List = Nil | Cons { head: Int32, tail: &List }
+
+            enum Tree = Leaf | Node { left: &Tree, name: Text, right: &Tree }
+
+            struct L
+
+            impl L =
+                def build(n: Int32, acc: &List) -> &List =
+                    if n == 0 then acc else L.build(n - 1, &List.Cons { head = n, tail = acc })
+                def map(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } -> &List.Cons { head = head * 10, tail = L.map(tail) }
+                def sum(xs: &List, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } -> L.sum(tail, acc + head)
+                def shared(xs: &List) -> Int32 = L.sum(L.map(xs), 0) + L.sum(xs, 0)
+                def tails(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { tail } -> tail
+                def firsts(xs: &List) -> &List =
+                    match xs with
+                    | List.Cons { head, tail = _ } -> &List.Cons { head = head, tail = &List.Nil }
+                    | _ -> &List.Nil
+                def rename(tree: &Tree, to: Text) -> &Tree =
+                    match tree with
+                    | Tree.Leaf -> &Tree.Leaf
+                    | Tree.Node { left, name = _, right } ->
+                        &Tree.Node { left = L.rename(left, to), name = to, right = L.rename(right, to) }
+                def names(tree: &Tree, so_far: Text) -> Text =
+                    match tree with
+                    | Tree.Leaf -> so_far
+                    | Tree.Node { left, name, right } -> L.names(right, L.names(left, so_far).concat(name))
+                def sets(n: Int32, xs: Span<Text>) -> Span<Text> =
+                    if n == 0 then xs else L.sets(n - 1, xs.set(USize(n - 1), fmt("t{}", n)))
+                def join(xs: Span<Text>, i: USize, acc: Text) -> Text =
+                    if i == xs.len() then acc else L.join(xs, i + 1, acc.concat(xs[i]))
+            """)
+
+        def node(name: str) -> str:
+            return f'&Tree.Node {{ left = &Tree.Leaf, name = fmt("{name}{{}}", 1), right = &Tree.Leaf }}'
+
+        cases = {
+            "L.sum(L.map(L.build(5, &List.Nil)), 0)": "150",
+            "L.shared(L.build(5, &List.Nil))": "165",
+            "let xs = L.build(4, &List.Nil) in L.sum(L.map(xs), 0) + L.sum(L.map(xs), 0)": "200",
+            "L.sum(L.tails(L.build(5, &List.Nil)), 0)": "14",
+            "L.sum(L.firsts(L.build(5, &List.Nil)), 0)": "1",
+            f'L.names(L.rename(&Tree.Node {{ left = {node("a")}, name = fmt("b{{}}", 2), right = {node("c")} }}, fmt("x{{}}", 0)), "")': "x0x0x0",
+            f'let t = {node("a")} in L.names(L.rename(t, "z"), "").concat(L.names(t, ""))': "za1",
+            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(3, xs), 0, "")': "t1t2t3",
+            'let xs = Span<Text>.make(3, |i| fmt("s{}", i)) in L.join(L.sets(2, xs), 0, "").concat(L.join(xs, 0, ""))': "t1t2s2s0s1s2",
+            'let xs = Span<Text>.make(4, |i| fmt("s{}", i)) in L.join(xs.subspan(1, 2).set(0, "new"), 0, "").concat(L.join(xs, 0, ""))': "news2s0s1s2s3",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
+
+    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
+    def test_a_box_is_rebuilt_where_it_was_taken_apart(self) -> None:
+        # A box with one owner is rebuilt in its own block, and a call whose
+        # answer fills its last field writes it there itself, as a tail call:
+        # `ones` walks a million cells in constant stack. Each case ends with
+        # no block left allocated.
+        declarations = textwrap.dedent("""\
+            enum List = Nil | Cons { head: Int32, tail: &List }
+
+            struct Node { left: Option<&Node>, key: Int32, right: Option<&Node> }
+
+            struct W
+
+            impl W =
+                def build(n: Int32, acc: &List) -> &List =
+                    if n == 0 then acc else W.build(n - 1, &List.Cons { head = n, tail = acc })
+                def eat(xs: &List, acc: Int32) -> Int32 =
+                    match xs with
+                    | List.Nil -> acc
+                    | List.Cons { head, tail } -> W.eat(tail, acc + head)
+                def ones(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head = _, tail } -> &List.Cons { head = 1, tail = W.ones(tail) }
+                def keep_if(xs: &List, keep: Bool) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } ->
+                        if keep then &List.Cons { head = head + 10, tail = tail } else tail
+                def check(xs: &List, look: Bool) -> Bool =
+                    match xs with
+                    | List.Nil -> false
+                    | List.Cons { head, tail } ->
+                        look and W.eat(&List.Cons { head = head, tail = tail }, 0) > 5
+                def twin(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } ->
+                        &List.Cons { head = head, tail = &List.Cons { head = head, tail = tail } }
+                def total(xs: &List) -> &List =
+                    match xs with
+                    | List.Nil -> &List.Nil
+                    | List.Cons { head, tail } -> &List.Cons { head = W.eat(tail, head), tail = &List.Nil }
+                def insert(tree: Option<&Node>, key: Int32) -> Option<&Node> =
+                    match tree with
+                    | Option.None ->
+                        Option.Some { value = &Node { left = Option.None, key = key, right = Option.None } }
+                    | Option.Some { value } -> W.inserted(value, key)
+                def inserted(node: &Node, key: Int32) -> Option<&Node> =
+                    match node with
+                    | Node { left, key = at, right } ->
+                        if key < at then
+                            Option.Some { value = &Node { left = W.insert(left, key), key = at, right = right } }
+                        else
+                            Option.Some { value = &Node { left = left, key = at, right = W.insert(right, key) } }
+                def fill(n: Int32, tree: Option<&Node>) -> Option<&Node> =
+                    if n == 0 then tree else W.fill(n - 1, W.insert(tree, (n * 37) % 101))
+                def keys(tree: Option<&Node>, so_far: Int32) -> Int32 =
+                    match tree with
+                    | Option.None -> so_far
+                    | Option.Some { value } -> W.keys_of(value, so_far)
+                def keys_of(node: &Node, so_far: Int32) -> Int32 =
+                    match node with
+                    | Node { left, key, right } -> W.keys(right, W.keys(left, so_far) * 3 % 1000003 + key)
+            """)
+        cases = {
+            "W.eat(W.ones(W.build(1000000, &List.Nil)), 0)": "1000000",
+            "W.eat(W.keep_if(W.build(3, &List.Nil), true), 0)": "16",
+            "W.eat(W.keep_if(W.build(3, &List.Nil), false), 0)": "5",
+            "if W.check(W.build(3, &List.Nil), true) then 1 else 0": "1",
+            "if W.check(W.build(3, &List.Nil), false) then 1 else 0": "0",
+            "W.eat(W.twin(W.build(2, &List.Nil)), 0)": "4",
+            "W.eat(W.total(W.build(4, &List.Nil)), 0)": "10",
+            "W.keys(W.fill(100, Option.None), 0)": "642264",
+        }
+        body = "\n".join(f"show({case});" for case in cases) + "\n()"
+        expected = "".join(f"{answer}\n" for answer in cases.values())
+        program = main_program(body, declarations)
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(run(program, arch), expected)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_memory_values_are_passed_where_they_are(self) -> None:

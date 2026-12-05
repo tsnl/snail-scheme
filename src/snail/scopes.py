@@ -495,6 +495,8 @@ class Context:
                 return Layout(type_.count * inner.stride, inner.align)
             case t.StructType() | t.RecordType():
                 return self.layout_of_fields(self.fields(type_))
+            case t.EnumType() if self.nullable_box(type_) is not None:
+                return Layout(word, word)
             case t.EnumType():
                 return self.enum_layout(type_)
             case t.FnType():
@@ -512,6 +514,25 @@ class Context:
 
     def layout_of_fields(self, fields: tuple[t.Field, ...]) -> Layout:
         return self.layout_in_sequence(tuple(f.type for f in fields))[1]
+
+    def nullable_box(self, type_: t.Type) -> tuple[t.BoxType, int] | None:
+        """An enum of two cases, one with nothing and one with a box alone,
+        is that box's pointer, or zero for the case with nothing, as Rust's
+        `Option<Box<T>>` is. The box, and the tag of the case with nothing."""
+        erased = t.erase(type_)
+        if not isinstance(erased, t.EnumType):
+            return None
+        cases = self.cases(erased)
+        if len(cases) != 2:
+            return None
+        for empty, full in ((0, 1), (1, 0)):
+            fields = cases[full][1]
+            if cases[empty][1] or len(fields) != 1:
+                continue
+            held = t.erase(fields[0].type)
+            if isinstance(held, t.BoxType):
+                return held, empty
+        return None
 
     def size(self, type_: t.Type) -> int:
         return 0 if self.is_zero_size(type_) else self.layout(type_).size
@@ -666,6 +687,7 @@ def builtin_methods(receiver: t.Type) -> tuple[Builtin, ...]:
                 Builtin("make", receiver, receiver, (t.USIZE, each), static=True),
                 Builtin("len", receiver, t.USIZE),
                 Builtin("subspan", receiver, receiver, (t.USIZE, t.USIZE)),
+                Builtin("set", receiver, receiver, (t.USIZE, element)),
             )
         case _:
             return ()
