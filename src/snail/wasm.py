@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import cast
 
-from . import config, lir
+from . import lir
 
 __all__ = ["STACK_BYTES", "emit"]
 
@@ -79,8 +79,7 @@ class Memory:
     def runtime(self) -> str:
         word = word_bytes(self.pointer)
         return (
-            runtime_text()
-            .replace("LISTS", str(self.lists))
+            RUNTIME.replace("LISTS", str(self.lists))
             .replace("WORD", str(word))
             .replace("SHIFT", str(3 if word == 8 else 2))
             .replace("BITS", str(8 * word))
@@ -216,47 +215,6 @@ RUNTIME = """\
   (local.get $box))
 (func (export "snail_live_blocks") (result i32)
   (global.get $"@live"))"""
-
-
-def runtime_text() -> str:
-    """The runtime; with `config.SANITIZE`, the functions that count owners
-    and free blocks are the ones that check."""
-    if not config.SANITIZE:
-        return RUNTIME
-    start = RUNTIME.index('(func $"@free"')
-    end = RUNTIME.index('(func $"@release.env"')
-    return RUNTIME[:start] + CHECKED + RUNTIME[end:]
-
-
-# What `@free`, `@retain` and `@last` are under `config.SANITIZE`. A freed
-# block is filled with 0xDE over the whole of its size, marked in its first
-# word, and left off the lists, so nothing is given it again.
-CHECKED = """\
-(func $"@free" (param $at PTR) (param $size PTR)
-  (local $bytes PTR)
-  (global.set $"@live" (i32.sub (global.get $"@live") (i32.const 1)))
-  (local.set $bytes
-    (PTR.shl (PTR.const 1)
-      (PTR.shr_u (PTR.sub (call $"@list" (local.get $size)) (PTR.const LISTS)) (PTR.const SHIFT))))
-  (if (PTR.eq (PTR.load (local.get $at)) (PTR.const 0x7EADBEEF)) (then (unreachable)))
-  (memory.fill (local.get $at) (i32.const 0xDE) (local.get $bytes))
-  (PTR.store (local.get $at) (PTR.const 0x7EADBEEF)))
-(func $"@retain" (param $at PTR)
-  (if (PTR.eqz (local.get $at)) (then (return)))
-  (if (PTR.lt_s (PTR.load (local.get $at)) (PTR.const 0)) (then (return)))
-  (if (PTR.eq (PTR.load (local.get $at)) (PTR.const 0x7EADBEEF)) (then (unreachable)))
-  (PTR.store (local.get $at) (PTR.add (PTR.load (local.get $at)) (PTR.const 1))))
-(func $"@last" (param $at PTR) (result i32)
-  (local $count PTR)
-  (if (PTR.eqz (local.get $at)) (then (return (i32.const 0))))
-  (local.set $count (PTR.load (local.get $at)))
-  (if (PTR.lt_s (local.get $count) (PTR.const 0)) (then (return (i32.const 0))))
-  (if (PTR.eqz (local.get $count)) (then (unreachable)))
-  (if (PTR.eq (local.get $count) (PTR.const 0x7EADBEEF)) (then (unreachable)))
-  (local.set $count (PTR.sub (local.get $count) (PTR.const 1)))
-  (PTR.store (local.get $at) (local.get $count))
-  (PTR.eqz (local.get $count)))
-"""
 
 
 def emit_import(function: lir.Function) -> str:

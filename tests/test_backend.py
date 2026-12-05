@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 
 import fuzz
 
-from snail import ast, config, dist, lir, lower, modules, parser, source, vocab, wasm
+from snail import ast, dist, lir, lower, modules, parser, source, vocab, wasm
 from snail.excepts import UserError
 from snail.parser import ParseError
 
@@ -958,17 +958,10 @@ class BackendTests(unittest.TestCase):
         # struct, each made with the text it must print. Before the fixes
         # above, each of these seeds printed something else or lost a block;
         # `tests/fuzz.py SEED ROUNDS` runs as many more as wanted.
-        # Each also runs with `config.SANITIZE`, under which a freed block
-        # is poisoned and never handed out again: a read of one shows.
         for seed in (6, 8, 12):
             declarations, body, printed = fuzz.program(seed, 40)
-            program = main_program(body, declarations)
             with self.subTest(seed=seed):
-                self.assertEqual(run(program), printed)
-            sanitized = patch.object(config, "SANITIZE", True)
-            with self.subTest(seed=seed, sanitized=True), sanitized:
-                self.assertIn("0x7EADBEEF", wasm.emit(compile_text(program)))
-                self.assertEqual(run(program), printed)
+                self.assertEqual(run(main_program(body, declarations)), printed)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
