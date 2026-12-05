@@ -29,7 +29,7 @@ export default grammar({
             "struct", "enum", "self", "trait", "impl", "for", "def", "let",
             "export", "import", "derive", "fmt", "const",
             "match", "with", "and", "or",
-            "if", "then", "else", "in", "true", "false", "extern", "from", "ref",
+            "if", "then", "else", "in", "true", "false", "extern", "from",
         ],
     },
 
@@ -582,7 +582,6 @@ export default grammar({
         )), ")"),
         plain_param_list: $ => seq("(", comma($.param), ")"),
         param: $ => seq(
-            optional(field("ref", "ref")),
             field("name", $.lid),
             ":",
             field("type", $.type),

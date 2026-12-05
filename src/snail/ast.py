@@ -461,11 +461,9 @@ class ArrayType(Type):
 
 @dataclass(frozen=True, kw_only=True)
 class BoxType(Type):
-    """`&T`: a counted box that holds one `T`. `Own<T>` is a box with one
-    owner, which nothing counts."""
+    """`&T`: a counted box that holds one `T`."""
 
     element: Type
-    unique: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -493,8 +491,6 @@ class Const(Type):
 class Param(BaseNode):
     name: str
     type: Type
-    # `ref name: T`: the argument is lent for the call, not handed over.
-    ref: bool = False
 
 
 #

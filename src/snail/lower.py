@@ -158,8 +158,6 @@ class Specialization:
     method: Method
     arguments: tuple[t.Type, ...]
     lent: tuple[bool, ...] = ()
-    # Where a caller lends an argument, for the error if the method takes it.
-    asked_at: Loc | None = field(default=None, compare=False)
     # Whether it writes its answer at an address it is given last, so that a
     # call whose answer fills a field of a new box is the caller's last.
     into: bool = False
@@ -169,7 +167,6 @@ class Specialization:
         method: Method,
         arguments: tuple[t.Type, ...],
         lent: tuple[bool, ...] = (),
-        asked_at: Loc | None = None,
     ) -> Specialization:
         erased = Method(
             t.erase(method.receiver),
@@ -178,7 +175,7 @@ class Specialization:
             tuple((name, t.erase(type_)) for name, type_ in method.bindings),
         )
         kept = lent if any(lent) else ()
-        return Specialization(erased, tuple(map(t.erase, arguments)), kept, asked_at)
+        return Specialization(erased, tuple(map(t.erase, arguments)), kept)
 
     @property
     def name(self) -> str:
@@ -249,24 +246,14 @@ class Program:
             )
         self.started.add(specialization.name)
         method = specialization.method
-        try:
-            lowered = self.lower_method(
-                method.node,
-                self.context.method_scope(method, specialization.arguments),
-                specialization.name,
-                self.context.declaring_module(method, method.node),
-                specialization.lent,
-                specialization.into,
-            )
-        except TypeCheckError as error:
-            if error.id != "not-owned" or specialization.asked_at is None:
-                raise
-            takes = f"{method.node.name} takes it, at {error.loc.as_link()}"
-            message = f"this value has one owner and is used again later, but {takes}"
-            raise TypeCheckError(
-                specialization.asked_at, "not-owned", message
-            ) from error
-        self.functions[specialization.name] = lowered
+        self.functions[specialization.name] = self.lower_method(
+            method.node,
+            self.context.method_scope(method, specialization.arguments),
+            specialization.name,
+            self.context.declaring_module(method, method.node),
+            specialization.lent,
+            specialization.into,
+        )
 
     def lower_entry(self, main: Method) -> None:
         root = Specialization(main, ())
@@ -293,8 +280,7 @@ class Program:
             taken, returned = (*taken, lir.Local(INTO, self.pointer)), lir.Empty()
         if node.body is None:
             return lir.Function(name, taken, returned, None, node.link_name)
-        lent = {p.name for p in node.params if p.ref}
-        lent |= {n for (n, _), to in zip(parameters, lent_to, strict=False) if to}
+        lent = {n for (n, _), to in zip(parameters, lent_to, strict=False) if to}
         values = tuple((n, replace(v, lent=n in lent)) for n, v in values)
         names = self.body_values(node, values)
         fields = frozenset(names) - frozenset(n for n, _ in parameters)
@@ -394,85 +380,9 @@ class Program:
         nullable = self.context.nullable_box(erased)
         box = erased if isinstance(erased, t.BoxType) else nullable and nullable[0]
         if box:
-            release = self.box_release_function(box)
+            release = self.release_box_function(box.element)
             return lir.Call(release, (owned.place,), lir.Empty())
         return self.release_at(owned.type, owned.place)
-
-    def box_release_function(self, box: t.BoxType) -> str:
-        if box.unique:
-            return self.free_box_function(box.element)
-        return self.release_box_function(box.element)
-
-    def free_box_function(self, element: t.Type) -> str:
-        """The function that lets go of a box with one owner, if there is
-        one: what it holds, then the block."""
-        erased = t.erase(element)
-        name = f"@free Own<{t.describe(erased, qualified=True)}>"
-        box = lir.Local("box", self.pointer)
-
-        def body() -> lir.Expr:
-            some = self.compare("ne", box, 0)
-            return lir.If(some, self.let_go_of_box(erased, box), lir.Nothing())
-
-        return self.define_once(name, (box,), body)
-
-    def let_go_of_box(self, element: t.Type, box: lir.Local) -> lir.Expr:
-        size = lir.Const(self.pointer, self.context.size(element))
-        freed = lir.Call("@free", (box, size), lir.Empty())
-        match element:
-            case t.StructType() | t.RecordType():
-                return self.let_go_of_fields(
-                    self.context.fields(element), box, 0, freed
-                )
-            case t.EnumType() if self.context.nullable_box(element) is None:
-                payload = self.context.payload_offset(element)
-                body: lir.Expr = freed
-                cases = tuple(enumerate(self.context.cases(element)))
-                for tag, (_, fields) in reversed(cases):
-                    inside = self.let_go_of_fields(fields, box, payload, freed)
-                    body = lir.If(tag_equals(box, tag), inside, body)
-                return body
-            case _:
-                return effects_in_turn((self.release_at(element, box), freed))
-
-    def let_go_of_fields(
-        self, fields: tuple[t.Field, ...], box: lir.Local, start: int, freed: lir.Expr
-    ) -> lir.Expr:
-        """Release the fields of a box with one owner, then free its block.
-        The block's first word is a field's, so the block cannot be freed
-        first as a counted box is. Instead the last pointer among the fields
-        is read before the block is freed and released after, in tail
-        position: a long list is let go of in constant stack."""
-        offsets, _ = self.context.layout_in_sequence(tuple(f.type for f in fields))
-        held = tuple(
-            (f.type, start + offset)
-            for f, offset in zip(fields, offsets, strict=True)
-            if self.holds_counted_block(f.type)
-        )
-        pointers = tuple(h for h in held if self.pointer_release(h[0]) is not None)
-        last = pointers[-1] if pointers else None
-        others = tuple(
-            self.release_at(type_, self.offset_address(box, at))
-            for type_, at in held
-            if (type_, at) != last
-        )
-        if last is None:
-            return effects_in_turn((*others, freed))
-        release = self.pointer_release(last[0])
-        assert release is not None
-        kept = lir.Local("last", self.pointer)
-        tail = lir.Call(release, (kept,), lir.Empty())
-        read = self.load_value(last[0], box, last[1])
-        return lir.Let(kept.name, read, effects_in_turn((*others, freed, tail)))
-
-    def pointer_release(self, type_: t.Type) -> str | None:
-        """The function that releases a value that is one pointer: a box, or
-        an enum that is a box or nothing."""
-        erased = t.erase(type_)
-        if isinstance(erased, t.BoxType):
-            return self.box_release_function(erased)
-        nullable = self.context.nullable_box(erased)
-        return None if nullable is None else self.box_release_function(nullable[0])
 
     def free_kept_block(self, kept: Reusable) -> lir.Expr:
         """Free a block kept for reuse that no box took on this path. A
@@ -481,13 +391,7 @@ class Program:
         freed = lir.Call("@free", (kept.place, size), lir.Empty())
         if kept.taken:
             return lir.Nothing()
-        if kept.certain:
-            return freed
         return lir.If(self.compare("ne", kept.place, 0), freed, lir.Nothing())
-
-    def header_of(self, box: t.BoxType) -> int:
-        """A box with one owner has no count before its value."""
-        return 0 if box.unique else self.box_header_bytes(box.element)
 
     def reuse_or_release(self, box: lir.Expr, element: t.Type) -> lir.Expr:
         """Give up a box for the next box of its size to take. When this was
@@ -583,7 +487,6 @@ class Program:
         return lir.Let(fresh.name, made, effects_then_value(effects, fresh))
 
     def retain_value(self, type_: t.Type, value: lir.Expr) -> lir.Expr:
-        assert not self.context.is_affine(type_), "a box with one owner is not counted"
         if self.context.nullable_box(type_) is not None:
             kept = lir.Call("@retain", (value,), lir.Empty())
             return lir.If(self.compare("ne", value, 0), kept, lir.Nothing())
@@ -630,11 +533,13 @@ class Program:
         from the value at an address."""
         match t.erase(type_):
             case t.BoxType() as box:
-                return self.box_release_function(box), self.read_word(address, 0)
+                return self.release_box_function(box.element), self.read_word(
+                    address, 0
+                )
             case t.EnumType() as enum if self.context.nullable_box(enum) is not None:
                 nullable = self.context.nullable_box(enum)
                 assert nullable is not None
-                release = self.box_release_function(nullable[0])
+                release = self.release_box_function(nullable[0].element)
                 return release, self.read_word(address, 0)
             case t.SpanType(element=element):
                 return self.release_array_function(element), self.read_word(address, 0)
@@ -1624,7 +1529,8 @@ class Typed:
     # value is read out of something that outlives the reading.
     owned: Owned | None = None
     # Lent for this call: read here, owned and released by someone who
-    # outlives the call. A `ref` parameter, and what is read out of one.
+    # outlives the call. A parameter the caller keeps, and what is read out
+    # of one.
     lent: bool = False
     # The variable this is read out of, where it is written without `*` and
     # is used again later: handing the value on would take a copy of it.
@@ -1655,20 +1561,6 @@ class Reusable(Owned):
     size: int = 0
     taken: bool = False
     closed: bool = False
-    # What is known to be in the block where it is surely kept: each part a
-    # pattern read out of it, as the local it is bound to, and the tag of
-    # the case it was. A box built in the block need not write those again.
-    unchanged: dict[tuple[int, int], lir.Expr] = field(
-        default_factory=lambda: dict[tuple[int, int], lir.Expr]()
-    )
-
-    @property
-    def certain(self) -> bool:
-        """Whether the block is surely there, as a box with one owner's is.
-        A counted box's is there only if its count was one, and its local is
-        zero otherwise."""
-        erased = t.erase(self.type)
-        return isinstance(erased, t.BoxType) and erased.unique
 
 
 @dataclass(eq=False)
@@ -1930,7 +1822,7 @@ class Body:
         if isinstance(node.operand, ast.ConstructionExpr):
             return self.boxed_construction_expr(node, node.operand, expected)
         operand = self.expr(node.operand, inner)
-        type_ = self.typer.visit_box_expr(node, operand.type, expected)
+        type_ = self.typer.visit_box_expr(node, operand.type)
         return self.lowerer.visit_box_expr(type_, operand)
 
     def boxed_case_expr(
@@ -1941,7 +1833,7 @@ class Body:
         written = tuple(f.value for f in operand.fields)
         values, signature = self.arguments_in_turn(signature, written)
         case = self.typer.visit_case_expr(operand, signature, types_of(values))
-        type_ = self.typer.visit_box_expr(node, case.type, expected)
+        type_ = self.typer.visit_box_expr(node, case.type)
         return self.lowerer.visit_boxed_case_expr(type_, case, values)
 
     def boxed_construction_expr(
@@ -1958,7 +1850,7 @@ class Body:
         struct = self.typer.visit_construction_expr(
             operand, signature, types_of(values)
         )
-        type_ = self.typer.visit_box_expr(node, struct, expected)
+        type_ = self.typer.visit_box_expr(node, struct)
         return self.lowerer.visit_boxed_fields(type_, struct, operand.fields, values)
 
     def unary_expr(self, node: ast.UnaryExpr) -> Typed:
@@ -2095,7 +1987,7 @@ class Body:
         for arm, test in zip(node.arms, tests, strict=True):
             first = arms[0].branch.value.type if arms else None
             hint = first if expected is None else expected
-            arms.append(self.match_arm(arm, test, left, hint, value, subject))
+            arms.append(self.match_arm(arm, test, left, hint, subject))
             ended.append(lowerer.branch_left(before))
         frees = lowerer.join_kept(before, tuple(ended))
         arms = [arm.entered_with(f) for arm, f in zip(arms, frees, strict=True)]
@@ -2110,7 +2002,6 @@ class Body:
         left: tuple[Owned, ...],
         expected: t.Type | None,
         subject: Typed,
-        matched: Typed,
     ) -> Arm:
         """One arm of a match. What the matched value left owned, itself
         perhaps, is released as the arm is entered, once each name the arm
@@ -2133,9 +2024,6 @@ class Body:
         unique = None if shared is None else shared[0]
         body, held = self.bind_pattern_names(test.bindings, arm.body, True, unique)
         kept, apart = lowerer.taken_apart(subject, fields, unique, builds_box(arm.body))
-        if kept is not None and kept.certain:
-            tag = self.case_tag(arm.pattern, subject)
-            kept.unchanged = lowerer.parts_in_place(matched, held, tag)
         entry = (*dead, *lowerer.release_pending_since(start))
         mark = lowerer.pending_mark()
         if shared is not None:
@@ -2147,13 +2035,6 @@ class Body:
             assert isinstance(kept.place, lir.Local)
             held = (*held, (kept.place, apart))
         return Arm(Branch(body.expr(arm.body, expected), mark, entry), held)
-
-    def case_tag(self, pattern: ast.Pattern, subject: Typed) -> int | None:
-        """The tag of the case a pattern takes a boxed enum apart as."""
-        if not isinstance(pattern, ast.CasePattern):
-            return None
-        inner = self.lowerer.unbox(subject)
-        return self.typer.visit_case_pattern(pattern, inner.type, self.scope).tag
 
     def fields_taken(
         self, pattern: ast.Pattern, body: ast.Expr, subject: Typed
@@ -2522,7 +2403,6 @@ class Lowerer:
             # needs no copy: it is lent.
             if id(node) in program.uses.lendable:
                 return value
-            self.require_copyable(value)
             kept = program.retain_value(value.type, value.ir)
             return Typed(lir.Seq(kept, value.ir), value.type, self.own_value(value))
         if id(node) in program.uses.also_handed and not value.lent:
@@ -2533,31 +2413,18 @@ class Lowerer:
         owned = self.own_value(dying)
         return replace(value, owned=owned) if dying is value else value
 
-    def require_copyable(self, value: Typed) -> None:
-        """A value that holds a box with one owner is moved by its owner, or
-        lent with `ref`; it is never copied."""
-        if self.context.is_affine(value.type):
-            assert self.slots.at is not None
-            raise TypeCheckError(
-                self.slots.at,
-                "not-owned",
-                f"a {t.describe(value.type)} has one owner: it is moved once, or"
-                " lent to a `ref` parameter; here it would be copied",
-            )
-
     def visit_box_expr(self, type_: t.BoxType, value: Typed) -> Typed:
         """`&e`: a new box. A counted box's block is a count of 1, then the
-        value; an array's length comes between the two. A box with one owner
-        is the value alone. A block kept for reuse is taken when it is the
-        right size."""
+        value; an array's length comes between the two. A block kept for
+        reuse is taken when it is the right size."""
         program = self.program
         erased = t.erase(value.type)
-        header = program.header_of(type_)
+        header = program.box_header_bytes(type_.element)
         box = self.slots.local(program.pointer)
         taken = self.owned_value(value)
-        counts = () if type_.unique else self.new_box_counts(box, erased)
+        counts = self.new_box_counts(box, erased)
         fill = (*counts, program.store_value(value.type, box, header, taken))
-        made, _ = self.new_or_kept_block(header + self.context.size(erased))
+        made = self.new_or_kept_block(header + self.context.size(erased))
         owned = program.own_place(self.slots, type_, box)
         boxed = lir.Let(box.name, made, effects_then_value(fill, box))
         return Typed(boxed, type_, owned)
@@ -2570,20 +2437,20 @@ class Lowerer:
         values: tuple[Typed, ...],
     ) -> Typed:
         program, context = self.program, self.context
-        header = program.header_of(type_)
+        header = program.box_header_bytes(type_.element)
         taken = tuple(map(self.owned_value, values))
         declared = context.fields(struct)
         offsets, _ = context.layout_in_sequence(tuple(f.type for f in declared))
         places = {f.name: (f.type, header + offsets[i]) for i, f in enumerate(declared)}
         box = self.slots.local(program.pointer)
-        counts = () if type_.unique else (program.write_word(box, 0, 1),)
-        made, known = self.new_or_kept_block(header + context.size(struct))
+        counts = (program.write_word(box, 0, 1),)
+        made = self.new_or_kept_block(header + context.size(struct))
         stores = tuple(
             program.store_value(places[f.name][0], box, places[f.name][1], v)
             for f, v in zip(fields, taken, strict=True)
         )
         owned = program.own_place(self.slots, type_, box)
-        fill = (*counts, *stores_to_make(stores, known))
+        fill = (*counts, *stores_to_make(stores))
         boxed = lir.Let(box.name, made, effects_then_value(fill, box))
         return Typed(boxed, type_, owned)
 
@@ -2594,8 +2461,8 @@ class Lowerer:
         assert isinstance(enum, t.EnumType) and case.tag is not None
         if context.nullable_box(enum) is not None:
             return self.visit_box_expr(type_, self.visit_case_expr(case, values))
-        header = program.header_of(type_)
-        if not case.fields and not type_.unique:
+        header = program.box_header_bytes(type_.element)
+        if not case.fields:
             # A counted case with no fields is one block in the module's data,
             # which is never counted or freed.
             block = program.word_bytes(-1).ljust(header, b"\0")
@@ -2606,8 +2473,8 @@ class Lowerer:
         taken = tuple(map(self.owned_value, values))
         offsets, _ = context.layout_in_sequence(tuple(f.type for f in case.fields))
         box = self.slots.local(program.pointer)
-        counts = () if type_.unique else (program.write_word(box, 0, 1),)
-        made, known = self.new_or_kept_block(header + context.size(enum))
+        counts = (program.write_word(box, 0, 1),)
+        made = self.new_or_kept_block(header + context.size(enum))
         stores = (
             lir.Store(box, header, lir.Const(I32, case.tag), 32),
             *(
@@ -2615,25 +2482,21 @@ class Lowerer:
                 for i, v in zip(case.chosen, taken, strict=True)
             ),
         )
-        fill = (*counts, *stores_to_make(stores, known))
+        fill = (*counts, *stores_to_make(stores))
         owned = program.own_place(self.slots, type_, box)
         boxed = lir.Let(box.name, made, effects_then_value(fill, box))
         return Typed(boxed, type_, owned)
 
-    def new_or_kept_block(
-        self, size: int
-    ) -> tuple[lir.Expr, Mapping[tuple[int, int], lir.Expr]]:
+    def new_or_kept_block(self, size: int) -> lir.Expr:
         """A block of a size: one kept for reuse when there is one, which is
-        then taken; and what is known to be in it already."""
+        then taken. Its local holds zero when the box had other owners."""
         program = self.program
         made = lir.Call("@alloc", (lir.Const(program.pointer, size),), program.pointer)
         kept = self.kept_block(size)
         if kept is None:
-            return made, {}
+            return made
         kept.taken = True
-        if kept.certain:
-            return kept.place, kept.unchanged
-        return lir.If(program.compare("ne", kept.place, 0), kept.place, made), {}
+        return lir.If(program.compare("ne", kept.place, 0), kept.place, made)
 
     def owns_whole(self, subject: Typed) -> bool:
         """Whether the call owns a value it can take apart: a box of one
@@ -2647,12 +2510,12 @@ class Lowerer:
 
     def shared_test(self, subject: Typed) -> tuple[lir.Local, lir.Expr] | None:
         """A local that says whether a counted box has one owner, and what it
-        is. None for a box with one owner and for a value in memory, which
-        the call that owns them owns alone."""
+        is. None for a value in memory, which the call that owns it owns
+        alone."""
         program, owned = self.program, subject.owned
         erased = t.erase(subject.type)
         assert owned is not None
-        if not isinstance(erased, t.BoxType) or erased.unique:
+        if not isinstance(erased, t.BoxType):
             return None
         alone = program.compare("eq", program.read_word(owned.place, 0), 1)
         return self.slots.local(I32), alone
@@ -2665,8 +2528,6 @@ class Lowerer:
         program = self.program
         if not program.holds_counted_block(value.type):
             return self.owned_stable_value(value)
-        if unique is not None:
-            self.require_copyable(value)
         if program.in_memory(value.type):
             layout = self.context.layout(value.type)
             slot = self.slots.take(layout)
@@ -2703,7 +2564,7 @@ class Lowerer:
         if not isinstance(erased, t.BoxType):
             return None, effects_in_turn(untaken)
         box, element = owned.place, erased.element
-        size = program.header_of(erased) + self.context.size(element)
+        size = program.box_header_bytes(erased.element) + self.context.size(element)
         shared = lir.Call("@last", (box,), I32)
         if not reuse:
             bytes_ = lir.Const(program.pointer, size)
@@ -2769,27 +2630,6 @@ class Lowerer:
             kept.taken = any_
         return frees
 
-    def parts_in_place(
-        self,
-        subject: Typed,
-        held: tuple[tuple[lir.Local, lir.Expr], ...],
-        tag: int | None,
-    ) -> dict[tuple[int, int], lir.Expr]:
-        """Each part bound to a local as it was read out of a box, by where
-        it is in the block, and the tag of its case."""
-        erased = t.erase(subject.type)
-        assert isinstance(erased, t.BoxType)
-        header = self.program.header_of(erased)
-        at = self.unbox(subject).ir
-        known: dict[tuple[int, int], lir.Expr] = {
-            (header + value.offset, value.width): local
-            for local, value in held
-            if isinstance(value, lir.Load) and value.address == at
-        }
-        if tag is not None:
-            known[(header, 32)] = lir.Const(I32, tag)
-        return known
-
     def set_element(
         self,
         node: ast.MethodCallExpr | ast.StaticMethodCallExpr,
@@ -2815,7 +2655,7 @@ class Lowerer:
     def unbox(self, boxed: Typed) -> Typed:
         assert isinstance(boxed.type, t.BoxType)
         element = boxed.type.element
-        header = self.program.header_of(boxed.type)
+        header = self.program.box_header_bytes(boxed.type.element)
         held = self.program.load_value(element, boxed.ir, header)
         return Typed(held, element, lent=boxed.lent)
 
@@ -2908,7 +2748,7 @@ class Lowerer:
     def call_display(
         self, method: Method, value: Typed, lent: bool, loc: Loc
     ) -> lir.Expr:
-        specialization = Specialization.at(method, (), (lent,), loc)
+        specialization = Specialization.at(method, (), (lent,))
         self.program.request_specialization(specialization)
         site = binding_site("display", loc)
         return self.call_function(specialization.name, False, (value,), t.TEXT, site).ir
@@ -2966,7 +2806,7 @@ class Lowerer:
     ) -> Test:
         if isinstance(test, Operation):
             return Test(self.visit_operation(test, (subject, literal)).ir, ())
-        specialization = Specialization.at(test, (), (True, True), pattern.loc)
+        specialization = Specialization.at(test, (), (True, True))
         self.program.request_specialization(specialization)
         site = binding_site("eq", pattern.loc)
         operands = (replace(subject, owned=None), replace(literal, owned=None))
@@ -3347,22 +3187,15 @@ class Lowerer:
         arguments: tuple[Typed, ...],
     ) -> Typed:
         """Each argument is handed over when this call owns it, and lent
-        otherwise; the callee is lowered for the way it is passed them. A
-        `ref` parameter is always lent. Pending values are released after a
-        call that was lent a part of one."""
+        otherwise; the callee is lowered for the way it is passed them.
+        Pending values are released after a call that was lent a part of
+        one."""
         program = self.program
         extern = call.method.node.link_name is not None
         site = binding_site(node.method, node.loc)
-        declared = self.context.caller_declaration(call.method)
-        asked = ((False,) if receiver else ()) + tuple(p.ref for p in declared.params)
         given = ((receiver,) if receiver else ()) + arguments
-        lent = tuple(
-            not extern and (ref or self.lends(a))
-            for a, ref in zip(given, asked, strict=True)
-        )
-        specialization = Specialization.at(
-            call.method, call.type_arguments, lent, node.loc
-        )
+        lent = tuple(not extern and self.lends(a) for a in given)
+        specialization = Specialization.at(call.method, call.type_arguments, lent)
         program.request_specialization(specialization)
         ours = any(
             to and not a.lent and (self.owns(a) or not is_stable_place(a.ir))
@@ -3498,7 +3331,6 @@ class Lowerer:
         if isinstance(value.ir, lir.Const):
             # The module's data, or no box at all: nothing counts it.
             return value.ir
-        self.require_copyable(value)
         held = self.slots.local(self.program.ir_type(value.type))
         kept = self.program.retain_value(value.type, held)
         return lir.Let(held.name, value.ir, lir.Seq(kept, held))
@@ -3514,7 +3346,6 @@ class Lowerer:
             return value.ir
         if not program.in_memory(value.type) or is_stable_place(value.ir):
             return self.owned_value(value)
-        self.require_copyable(value)
         layout = self.context.layout(value.type)
         slot = self.slots.take(layout)
         copied = lir.Copy(slot, value.ir, layout.size)
@@ -3872,17 +3703,11 @@ def builds_box(node: object) -> bool:
     return False
 
 
-def stores_to_make(
-    stores: tuple[lir.Expr, ...], known: Mapping[tuple[int, int], lir.Expr]
-) -> tuple[lir.Expr, ...]:
-    """The stores that fill a block, without those that would write what is
-    there already, and with the one that waits on a call last when nothing
-    after it does: the call is then the last thing the box waits on."""
-    needed = [
-        s
-        for s in stores
-        if not (isinstance(s, lir.Store) and known.get((s.offset, s.width)) == s.value)
-    ]
+def stores_to_make(stores: tuple[lir.Expr, ...]) -> tuple[lir.Expr, ...]:
+    """The stores that fill a block, with the one that waits on a call last
+    when nothing after it does: the call is then the last thing the box
+    waits on."""
+    needed = list(stores)
     waiting = [i for i, s in enumerate(needed) if not is_trivial_store(s)]
     if waiting:
         needed.append(needed.pop(waiting[-1]))

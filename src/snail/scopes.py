@@ -534,25 +534,6 @@ class Context:
                 return held, empty
         return None
 
-    def is_affine(self, type_: t.Type) -> bool:
-        """Whether a value of the type holds a box with one owner, itself or
-        in a part of it. Such a value is moved or lent and never copied; one
-        behind a counted box, a span or a closure is theirs, not the value's."""
-        match t.erase(type_):
-            case t.BoxType(unique=unique):
-                return unique
-            case t.ArrayType(element=element):
-                return self.is_affine(element)
-            case t.StructType() | t.RecordType() as whole:
-                return any(self.is_affine(f.type) for f in self.fields(whole))
-            case t.EnumType() as whole:
-                cases = self.cases(whole)
-                return any(
-                    self.is_affine(f.type) for _, fields in cases for f in fields
-                )
-            case _:
-                return False
-
     def size(self, type_: t.Type) -> int:
         return 0 if self.is_zero_size(type_) else self.layout(type_).size
 
@@ -1198,7 +1179,7 @@ def resolve_type(node: ast.Type, scope: Scope) -> t.Type:
         case ast.PrimitiveType(name=name):
             return t.PrimitiveType(name)
         case ast.BoxType(element=element):
-            return t.BoxType(resolve_type(element, scope), node.unique)
+            return t.BoxType(resolve_type(element, scope))
         case ast.ArrayType(element=element, length=None):
             return t.SpanType(resolve_type(element, scope))
         case ast.ArrayType(element=element, length=ast.Const() as length):
@@ -1372,5 +1353,5 @@ def require_unique_names(names: tuple[tuple[str, Loc], ...], what: str) -> None:
 
 
 BUILTIN_TYPE_NAMES = frozenset(
-    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span", "Own")
+    (*builtins.VALTYPES, "USize", "Text", "Fn", "Self", "Arr", "Span")
 )
