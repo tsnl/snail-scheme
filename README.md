@@ -143,9 +143,11 @@ lost: `a` must be `Unit`, and `let _ = a in b` drops a value on purpose.
 
 A closure is written as in Rust, `|x: Int32| x + k`, and has a type like
 `Fn(Int32) -> Int32`; a parameter's type may come from where the closure is
-passed. It copies the values it mentions. A closure cannot name itself, so it is
-never recursive, and nothing in the language is ever mutated. Call one with
-`f(x)`; a closure held in a field is called as `(p.f)(x)`.
+passed. It is handed the values it mentions, as a call is its arguments. A
+closure cannot name itself, so it is never recursive, and nothing in the
+language is ever mutated. Call one with `f(x)`, which hands the closure on:
+`*f(x)` keeps it for another call. A closure held in a field is called as
+`(p.f)(x)`.
 
 A struct, a record, an enum and an array are values, held inline wherever
 their owner is: in a local, in a field, in another value. Copying one copies its
@@ -156,15 +158,32 @@ a box of itself, `enum List = Nil | Cons { head: Int32, tail: &List }`; one
 that holds itself directly has no size, which is an error.
 
 There is no garbage collector, and nothing to free by hand. Every box, and
-every array a span refers to, counts its owners, and the compiler writes every
-change to that count. A value moves by default: its last use hands it on, to a
-callee, into a new value or to the caller, and counts nothing. A call copies
-nothing either: a callee reads a struct, an array or a span where its caller
-has it. Only a use
-before the last, where the value has to be owned twice, counts one more owner;
-and a value handed to nobody is released where it is used no more. Nothing is
-mutated, so boxes cannot form a cycle, and a block is freed as soon as its last
-owner goes. A type that holds no box costs nothing.
+every array a span or a `Vec` refers to, counts its owners, and the compiler
+writes every change to that count. A value that holds one is used once: passing
+it to a call, storing it in a new value, binding it with `let`, matching on it,
+capturing it in a closure or returning it hands it on, and the variable is given
+up. `*x` is another owner of what `x` holds, taken in constant time, so that `x`
+is still there afterwards; it is the only way a block comes to have two owners.
+`*p.name` keeps `p` and copies the field, and `*tree.insert(5)` keeps `tree`.
+Handing a variable on where it is used again later, without the `*`, is an
+error.
+
+```snail
+let grown = Main.insert(tree, 5) in ...     ## `tree` is given up
+let grown = Main.insert(*tree, 5) in ...    ## both are kept
+```
+
+Reading gives nothing up: an operator, `fmt`, a length, and a field or an
+element that holds no block. A value with no box, span, `Vec`, text or closure
+inside is copied freely and costs nothing. A value of a type parameter is used
+once like one that holds a block, whatever the parameter stands for.
+
+Nothing is mutated, so boxes cannot form a cycle, and a block is freed as soon
+as its last owner goes. A box with one owner that is taken apart by a `match`
+is rebuilt in the same block by the next `&` of its size, and `set` writes into
+a `Vec` or a span's array where it is when nothing else refers to it. So
+`Main.insert(tree, 5)` changes the tree in place, and `Main.insert(*tree, 5)`
+copies the path to the new key and shares the rest.
 
 A type of size zero, such as `Unit`, a struct of nothing but such types, or an
 array of none of them, is erased: it is never stored, passed or returned, though
@@ -276,6 +295,12 @@ A span is also the array whose length is known only as the program runs.
 the one builtin way to make such an array; the rest is written with it, as a
 join of two spans is: `Span<Int32>.make(a.len() + b.len(), |i| if i < a.len()
 then a[i] else b[i - a.len()])`.
+
+`Vec<Int32>` is an array on the heap whose length is known as the program
+runs, held as one pointer. `Vec<Int32>.make(count, |i| 0)` makes one; `v[i]`,
+`v.len()` and `v.set(i, x)` read and replace its values, and `v.span()` is a
+span over all of it, in the same block. A loop that hands a `Vec` to itself
+and sets one value each time writes into one block throughout.
 
 `Text` wraps a span of its UTF-8 bytes, `Span<UInt8>`, which `text.utf8()`
 returns without copying. `Text.try_from_utf8(bytes)` goes the other way, and copies

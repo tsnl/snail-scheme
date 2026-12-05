@@ -117,8 +117,27 @@ and evaluation is strict, so no cycle of boxes can form, and counting frees
 everything.
 
 Counts follow Perceus (Reinking, Xie, de Moura and Leijen, "Perceus: garbage
-free reference counting with reuse", 2021), without its reuse of freed blocks:
-a value moves by default, and is counted only where it has to be.
+free reference counting with reuse", 2021): a value moves by default, and a
+block with one owner is reused where it is. Unlike Perceus, a second owner is
+never implied: the source writes `*x` wherever a block comes to have two.
+
+- A value that holds a block, or whose type has a type parameter, is used
+  once. Handing its variable on where the variable is used again later is the
+  `given-up` error, unless it is written `*x`. `LastUses` notes each variable
+  written without `*` that is live after its mention, and lowering keeps the
+  note on the value as it flows through fields, indexes and views; where a
+  value that still carries it is handed on, the copy was not written.
+- `*x` changes nothing that is lowered: it is the mention of a variable that
+  is not its last, which is counted or lent as before.
+- A call keeps an argument for its caller where the callee only reads it, and
+  counts nothing. This is found by the compiler and changes only how fast a
+  program runs: a method is lowered once for each way it is passed its
+  arguments.
+- A box that a `match` takes apart is let go of there. If its count was one,
+  its parts move out uncounted and its block is kept for the next box of the
+  same size in the arm; otherwise the parts are counted and the count drops.
+- A call whose answer fills the last field of a new box is given the field's
+  address and made a tail call, so a list is rebuilt in constant stack.
 
 - A variable owns its value: a parameter, a `let`, a name a pattern binds. So
   does the call for a value it just made.
