@@ -663,9 +663,9 @@ class ParserTests(unittest.TestCase):
                 4,
                 "invalid syntax",
             ),
-            "struct A\nimpl A =\n    def f() =\n        if true then 1 + * 2 else 3": (
+            "struct A\nimpl A =\n    def f() =\n        if true then 1 + / 2 else 3": (
                 4,
-                "unexpected *",
+                "unexpected /",
             ),
             "struct A\nimpl A =\n    def f() = A.g(1": (
                 3,

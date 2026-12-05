@@ -25,6 +25,6 @@ impl Main =
         | Tree.Node { left, key, right } -> Main.sum(left) + key + Main.sum(right)
 
     def repeat(n: Int32, tree: &Tree, acc: Int32) -> Int32 =
-        if n == 0 then acc else Main.repeat(n - 1, tree, acc + Main.sum(tree))
+        if n == 0 then acc else Main.repeat(n - 1, tree, acc + Main.sum(*tree))
 
     def main() -> Int32 = Main.repeat(20, Main.fill(200000, 1, &Tree.Leaf), 0)

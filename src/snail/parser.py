@@ -1,7 +1,7 @@
 """Parse Snail source into immutable syntax nodes."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 import tree_sitter
@@ -431,6 +431,8 @@ class Builder:
                 return ast.DerefExpr(
                     loc=of.loc, receiver=of.child("receiver", ast.Expr)
                 )
+            case "unary_expr" if of.text("operator") == "*":
+                return copy_of(of.child("operand", ast.Expr))
             case "unary_expr":
                 return ast.UnaryExpr(
                     loc=of.loc,
@@ -692,6 +694,33 @@ class Builder:
     def text(node: tree_sitter.Node) -> str:
         assert node.text is not None
         return node.text.decode("utf-8")
+
+
+#
+# Copies
+#
+
+
+def copy_of(operand: ast.Expr) -> ast.Expr:
+    """`*e`: `e`, with the variable it starts from marked as copied. `*x.f(y)`
+    copies `x`, since a copy of what a call answers would copy nothing."""
+    match operand:
+        case ast.LidExpr():
+            return replace(operand, copy=True)
+        case ast.ParenExpr(value=value) if value is not None:
+            return replace(operand, value=copy_of(value))
+        case ast.CallExpr(callee=callee):
+            return replace(operand, callee=copy_of(callee))
+        case (
+            ast.DotExpr(receiver=receiver)
+            | ast.DerefExpr(receiver=receiver)
+            | ast.IndexExpr(receiver=receiver)
+            | ast.MethodCallExpr(receiver=receiver)
+        ):
+            return replace(operand, receiver=copy_of(receiver))
+        case _:
+            message = "`*` copies a variable, or a part of one"
+            raise ParseError(operand.loc, "invalid-syntax", message)
 
 
 #
