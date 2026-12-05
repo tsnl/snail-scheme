@@ -786,105 +786,6 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("@release", code)
 
     @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_copy_is_written_with_a_star(self) -> None:
-        # With copies explicit, handing a variable on gives it up, and `*x`
-        # is another reference to what it holds. An operator, `fmt` and
-        # reading a part that holds no block give nothing up.
-        declarations = textwrap.dedent("""\
-            struct K
-
-            impl K =
-                def make(n: Int32) -> Text = fmt("text{}", n)
-                def eat(t: Text) -> USize = t.utf8().len()
-                def both(a: Text, b: Text) -> Text = fmt("{}+{}", a, b)
-
-            struct P { x: Int32, name: Text }
-            """)
-        setup = "let a = K.make(1) in\nlet p = P { x = 7, name = K.make(2) } in\n"
-        written = {
-            "K.both(*a, a)": "text1+text1",
-            "K.both(a, *a)": "text1+text1",
-            "(let b = *a in K.both(a, b))": "text1+text1",
-            "K.eat(*a) + K.eat(a)": "10",
-            'fmt("{}{}", a, a)': "text1text1",
-            "a == a": "true",
-            "*a.utf8().len() + K.eat(a)": "10",
-            "p.x + p.x": "14",
-            "K.both(*p.name, p.name)": "text2+text2",
-            "(let f = |x: Int32| x + 1 in *f(1) + f(2))": "5",
-            "(let u = *a in let f = || K.eat(u) in f() + K.eat(a))": "10",
-            "(let f = || K.both(*a, a) in f())": "text1+text1",
-            "K.eat(*a)": "5",
-        }
-        for case, answer in written.items():
-            program = main_program(f"{setup}show({case})", declarations)
-            for explicit in (False, True):
-                with self.subTest(case=case, explicit=explicit):
-                    self.assertEqual(run(program, explicit=explicit), f"{answer}\n")
-        unwritten = {
-            "K.both(a, a)": "a",
-            "(let b = a in K.both(a, b))": "a",
-            "K.eat(a) + K.eat(a)": "a",
-            "a.utf8().len() + K.eat(a)": "a",
-            "K.both(p.name, p.name)": "p",
-            "(let f = |x: Int32| x + 1 in f(1) + f(2))": "f",
-            "(let f = || K.eat(a) in f() + K.eat(a))": "a",
-            "(let f = || K.both(a, a) in f())": "a",
-            "(let b = if p.x == 7 then a else K.make(3) in K.both(a, b))": "a",
-        }
-        for case, name in unwritten.items():
-            program = main_program(f"{setup}show({case})", declarations)
-            compile_text(program)
-            with self.subTest(case=case), self.assertRaises(UserError) as raised:
-                compile_text(program, explicit=True)
-            self.assertEqual(raised.exception.id, "given-up")
-            self.assertIn(f"`*{name}`", raised.exception.message)
-        with self.assertRaises(ParseError):
-            compile_text(main_program(f"{setup}show(*K.make(3))", declarations))
-
-    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
-    def test_a_copied_tree_shares_what_an_insert_leaves(self) -> None:
-        # `insert(tree, key)` gives the tree up and rebuilds the path where
-        # it is. `insert(*tree, key)` keeps the tree: the path is copied and
-        # the rest is shared, so both trees are whole afterwards.
-        program = textwrap.dedent("""\
-            enum Tree = Leaf | Node { left: &Tree, key: Int32, right: &Tree }
-
-            struct Print
-            impl Print =
-                extern def print(text: Text) from "snail_runtime__print_utf8"
-
-            struct Main
-
-            impl Main =
-                def insert(tree: &Tree, key: Int32) -> &Tree =
-                    match tree with
-                    | Tree.Leaf ->
-                        &Tree.Node { left = &Tree.Leaf, key = key, right = &Tree.Leaf }
-                    | Tree.Node { left, key = at, right } ->
-                        if key < at then
-                            &Tree.Node { left = Main.insert(left, key), key = at, right = right }
-                        else
-                            &Tree.Node { left = left, key = at, right = Main.insert(right, key) }
-
-                def sum(tree: &Tree) -> Int32 =
-                    match tree with
-                    | Tree.Leaf -> 0
-                    | Tree.Node { left, key, right } ->
-                        Main.sum(left) + key + Main.sum(right)
-
-                def main() =
-                    let small = Main.insert(Main.insert(Main.insert(&Tree.Leaf, 5), 2), 8) in
-                    let grown = Main.insert(*small, 1) in
-                    let before = Main.sum(*small) in
-                    let again = Main.insert(small, 9) in
-                    Print.print(fmt("{} {} {}\\n", before, Main.sum(grown), Main.sum(again)))
-            """)
-        for explicit in (False, True):
-            with self.subTest(explicit=explicit):
-                self.assertEqual(run(program, explicit=explicit), "15 16 24\n")
-
-    @unittest.skipUnless(HAS_TOOLS, "Binaryen and Node are required")
     def test_a_box_with_one_owner_is_reused(self) -> None:
         # Each case ends with no block left allocated, whether the boxes it
         # takes apart have one owner, and are reused, or several, and are not.
@@ -2770,12 +2671,11 @@ def spell_float(value: float, bits: int) -> str:
     return ("-" if value < 0 else "") + body
 
 
-def run(text: str, arch: vocab.Arch = "wasm32", explicit: bool = False) -> str:
+def run(text: str, arch: vocab.Arch = "wasm32") -> str:
     """Build a program for Node with its runtime, run it, and answer its output."""
     assert NODE is not None
     file = parse(text)
-    sources = (modules.Source("main", file),)
-    wat = wasm.emit(lower.lower(sources, "Main", arch, explicit))
+    wat = wasm.emit(lower.lower((modules.Source("main", file),), "Main", arch))
     with tempfile.TemporaryDirectory() as directory:
         bundle = dist.build(wat, Path(directory) / "main", "nodejs", file.loc)
         return run_bundle(bundle)
@@ -2831,9 +2731,8 @@ def main_program(body: str, declarations: str = "") -> str:
     )
 
 
-def compile_text(text: str, explicit: bool = False) -> lir.Module:
-    sources = (modules.Source("main", parse(text)),)
-    return lower.lower(sources, "Main", explicit=explicit)
+def compile_text(text: str) -> lir.Module:
+    return lower.lower((modules.Source("main", parse(text)),), "Main")
 
 
 def load_program(files: dict[str, str]) -> lir.Module:

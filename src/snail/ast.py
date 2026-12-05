@@ -269,8 +269,6 @@ class StringExpr(Expr):
 @dataclass(frozen=True, kw_only=True)
 class LidExpr(Expr):
     name: str
-    # Written `*name`: a copy of the variable, which is still there after.
-    copy: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -51,7 +51,7 @@ from .typer import (
     written_pattern,
 )
 
-__all__ = ["Copy", "lower", "unwritten_copies"]
+__all__ = ["lower"]
 
 
 #
@@ -60,16 +60,11 @@ __all__ = ["Copy", "lower", "unwritten_copies"]
 
 
 def lower(
-    sources: tuple[modules.Source, ...],
-    entry: str,
-    arch: vocab.Arch = "wasm32",
-    explicit: bool = False,
+    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch = "wasm32"
 ) -> lir.Module:
-    """`explicit` makes a copy the source does not write an error: a variable
-    is given up where it is handed on, unless it is written `*x`."""
-    program = lowered(sources, entry, arch)
-    for copy in program.copies.values() if explicit else ():
-        raise given_up_error(copy)
+    program = Program(Context(declare(sources), pointer_type(arch)))
+    program.lower_declarations()
+    program.lower_entry(entry_main(program.context, sources[0], entry))
     return lir.Module(
         tuple(program.functions.values()),
         tuple(program.statics),
@@ -77,29 +72,6 @@ def lower(
         program.pointer.valtype,
         program.data_end,
     )
-
-
-def unwritten_copies(
-    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch = "wasm32"
-) -> tuple[Copy, ...]:
-    """Each place a program hands on a variable it uses again later, with no
-    `*`: what `explicit` would refuse."""
-    return tuple(lowered(sources, entry, arch).copies.values())
-
-
-def lowered(
-    sources: tuple[modules.Source, ...], entry: str, arch: vocab.Arch
-) -> Program:
-    program = Program(Context(declare(sources), pointer_type(arch)))
-    program.lower_declarations()
-    program.lower_entry(entry_main(program.context, sources[0], entry))
-    return program
-
-
-def given_up_error(copy: Copy) -> TypeCheckError:
-    name = copy.name
-    message = f"`{name}` is given up here and used again later: write `*{name}`"
-    return TypeCheckError(copy.loc, "given-up", message)
 
 
 def pointer_type(arch: vocab.Arch) -> lir.Scalar:
@@ -214,9 +186,6 @@ class Program:
     requested: dict[str, Specialization] = field(default_factory=dict)
     constants: dict[t.ConstDecl, Typed] = field(default_factory=dict)
     uses: Uses = field(default_factory=lambda: Uses())
-    # Each copy the source does not write, by the syntax that takes it and
-    # the variable's name.
-    copies: dict[tuple[int, str], Copy] = field(default_factory=dict)
 
     @property
     def pointer(self) -> lir.Scalar:
@@ -1486,36 +1455,6 @@ class TextJoin:
 
 
 @dataclass(frozen=True)
-class Copy:
-    """A copy the source does not write: a variable handed on where it is
-    used again later, with no `*`."""
-
-    loc: Loc
-    name: str
-
-
-# What reads a part of its receiver, which is then no copy of the whole.
-PLACES = (ast.LidExpr, ast.ParenExpr, ast.DotExpr, ast.DerefExpr, ast.IndexExpr)
-
-
-def place_root(node: ast.Expr) -> ast.LidExpr | None:
-    """The variable a place is a part of, if it is written as one."""
-    match node:
-        case ast.LidExpr():
-            return node
-        case ast.ParenExpr(value=value) if value is not None:
-            return place_root(value)
-        case (
-            ast.DotExpr(receiver=receiver)
-            | ast.DerefExpr(receiver=receiver)
-            | ast.IndexExpr(receiver=receiver)
-        ):
-            return place_root(receiver)
-        case _:
-            return None
-
-
-@dataclass(frozen=True)
 class Typed:
     """A lowered expression and the source type it has.
 
@@ -1532,9 +1471,6 @@ class Typed:
     # outlives the call. A parameter the caller keeps, and what is read out
     # of one.
     lent: bool = False
-    # The variable this is read out of, where it is written without `*` and
-    # is used again later: handing the value on would take a copy of it.
-    again: ast.LidExpr | None = None
 
 
 @dataclass(eq=False)
@@ -1603,12 +1539,6 @@ class Uses:
     # expression that hands it away: a call must not be lent what it is also
     # handed, so such a mention is a copy.
     also_handed: set[int] = field(default_factory=set[int])
-    # The mentions of a variable that is used again later, written without
-    # `*`; and a closure, to the variables it captures that are.
-    again: set[int] = field(default_factory=set[int])
-    captured_again: dict[int, frozenset[str]] = field(
-        default_factory=dict[int, frozenset[str]]
-    )
 
 
 @dataclass
@@ -1691,46 +1621,7 @@ class Body:
         value = self.expr_by_kind(node, expected)
         mark, slots.mark = slots.mark, outer
         slots.at = around or node.loc
-        return self.copy_noted(node, self.lowerer.release_temporaries(value, mark))
-
-    def copy_noted(self, node: ast.Expr, value: Typed) -> Typed:
-        """Note the copy that handing this value on would take: it is read
-        out of a variable that is used again later, with no `*`. A part that
-        holds no block is only read, and so is what `read` is told of."""
-        mention = value.again
-        if mention is None:
-            return value
-        if not isinstance(node, PLACES):
-            return replace(value, again=None)
-        copies, key = self.lowerer.program.copies, (id(mention), mention.name)
-        if self.lowerer.program.holds_counted_block(value.type):
-            copies[key] = Copy(mention.loc, mention.name)
-        else:
-            copies.pop(key, None)
-        return value
-
-    def read(self, *values: Typed | None) -> None:
-        """These values are only read: an operator's operands, and what a
-        builtin that answers no block is given. That takes no copy."""
-        for value in values:
-            if value is not None and value.again is not None:
-                key = (id(value.again), value.again.name)
-                self.lowerer.program.copies.pop(key, None)
-
-    def read_as_written(self, node: ast.Expr) -> None:
-        """As `read`, of an operand a method was given: an operator answers a
-        truth, which keeps nothing of what it compared."""
-        mention = place_root(node)
-        if mention is not None:
-            self.lowerer.program.copies.pop((id(mention), mention.name), None)
-
-    def capture_copies_noted(self, node: ast.LambdaExpr) -> None:
-        """A closure is handed what it captures, so a capture that is used
-        again later is a copy, and no `*` can be written on it."""
-        program = self.lowerer.program
-        for name in sorted(self.uses.captured_again.get(id(node), ())):
-            if program.holds_counted_block(self.values[name].type):
-                program.copies[id(node), name] = Copy(node.loc, name)
+        return self.lowerer.release_temporaries(value, mark)
 
     def expr_by_kind(self, node: ast.Expr, expected: t.Type | None) -> Typed:
         match node:
@@ -1806,8 +1697,7 @@ class Body:
         if name in self.values:
             last = self.uses.last.get(id(node))
             dying = None if last is None else self.values[last]
-            value = self.lowerer.visit_lid_expr(node, self.values[name], dying)
-            return replace(value, again=node if id(node) in self.uses.again else None)
+            return self.lowerer.visit_lid_expr(node, self.values[name], dying)
         parameter = self.scope.get(name)
         if isinstance(parameter, t.ParamType):
             return self.lowerer.visit_const_parameter(parameter)
@@ -1855,14 +1745,13 @@ class Body:
 
     def unary_expr(self, node: ast.UnaryExpr) -> Typed:
         operand = self.expr(node.operand)
-        self.read(operand)
         operation = self.typer.visit_unary_expr(node, operand.type)
         return self.lowerer.visit_operation(operation, (operand,))
 
     def deref_expr(self, node: ast.DerefExpr) -> Typed:
         receiver = self.expr(node.receiver)
         self.typer.visit_deref_expr(node, receiver.type)
-        return replace(self.lowerer.unbox(receiver), again=receiver.again)
+        return self.lowerer.unbox(receiver)
 
     def logical_expr(self, node: ast.BinaryExpr) -> Typed:
         lowerer = self.lowerer
@@ -1884,24 +1773,18 @@ class Body:
             left = self.expr(node.left)
             call = self.typer.operator_call(node, left.type)
             if call is not None:
-                answer = self.method_call(left.type, left, call, t.BOOL)
-                self.read(left)
-                self.read_as_written(node.right)
-                return answer
+                return self.method_call(left.type, left, call, t.BOOL)
             right = self.expr(node.right, left.type)
-        self.read(left, right)
         operation = self.typer.visit_binary_expr(node, left.type, right.type)
         return self.lowerer.visit_binary_expr(node, operation, left, right)
 
     def conversion_expr(self, node: ast.ConversionExpr) -> Typed:
         value = self.expr(node.value)
-        self.read(value)
         conversion = self.typer.visit_conversion_expr(node, value.type)
         return self.lowerer.visit_conversion_expr(conversion, value)
 
     def fmt_expr(self, node: ast.FmtExpr) -> Typed:
         arguments = tuple(self.expr(a) for a in node.arguments)
-        self.read(*arguments)
         displays = self.typer.visit_fmt_expr(node, types_of(arguments))
         return self.lowerer.visit_fmt_expr(node, displays, arguments)
 
@@ -2175,19 +2058,15 @@ class Body:
         return self.lowerer.visit_case_expr(case, values)
 
     def dot_expr(self, node: ast.DotExpr) -> Typed:
-        written = self.expr(node.receiver)
-        receiver = self.lowerer.unbox_fully(written)
+        receiver = self.lowerer.unbox_fully(self.expr(node.receiver))
         index = self.typer.visit_dot_expr(node, receiver.type)
-        part = self.lowerer.visit_dot_expr(receiver, index)
-        return replace(part, again=written.again)
+        return self.lowerer.visit_dot_expr(receiver, index)
 
     def index_expr(self, node: ast.IndexExpr) -> Typed:
-        written = self.expr(node.receiver)
-        receiver = self.lowerer.unbox_fully(written)
+        receiver = self.lowerer.unbox_fully(self.expr(node.receiver))
         index = self.expr(node.index, t.USIZE)
         element = self.typer.visit_index_expr(node, receiver.type, index.type)
-        part = self.lowerer.visit_index_expr(node, element, receiver, index)
-        return replace(part, again=written.again)
+        return self.lowerer.visit_index_expr(node, element, receiver, index)
 
     #
     # Closures and calls
@@ -2196,7 +2075,6 @@ class Body:
     def lambda_expr(self, node: ast.LambdaExpr, expected: t.Type | None) -> Typed:
         hint = lambda_hint(node, expected)
         parameters = self.typer.lambda_parameters(node, hint, self.scope)
-        self.capture_copies_noted(node)
         closure = self.lowerer.begin_closure(node, parameters, self.values)
         inner = Body(self.typer, closure.lowerer, self.scope, closure.values)
         body = inner.result_for_caller(node.body, hint.result if hint else None)
@@ -2216,9 +2094,9 @@ class Body:
     def method_call_expr(
         self, node: ast.MethodCallExpr, expected: t.Type | None
     ) -> Typed:
-        written = self.expr(node.receiver)
-        owner = self.typer.method_receiver_type(node, written.type)
-        receiver = replace(self.lowerer.unbox_to(written, owner), again=written.again)
+        receiver = self.expr(node.receiver)
+        owner = self.typer.method_receiver_type(node, receiver.type)
+        receiver = self.lowerer.unbox_to(receiver, owner)
         return self.method_call(owner, receiver, node, expected)
 
     def static_method_call_expr(
@@ -2256,8 +2134,6 @@ class Body:
                 for a, parameter in zip(node.arguments, callee.params, strict=True)
             )
             typer.visit_builtin_call(node, callee, types_of(arguments))
-            if not lowerer.program.holds_counted_block(callee.result):
-                self.read(receiver, *arguments)
             return lowerer.visit_builtin_call(node, callee, receiver, arguments)
         signature = typer.method_signature(callee, node, expected, self.scope)
         arguments, signature = self.arguments_in_turn(signature, node.arguments)
@@ -3535,8 +3411,6 @@ class LastUses:
             self.uses.last[id(node)] = variable.name
         elif variable in self.held:
             self.uses.copied.add(id(node))
-        if variable in live and not node.copy:
-            self.uses.again.add(id(node))
         return live | {variable}
 
     def before_bound(
@@ -3581,22 +3455,7 @@ class LastUses:
         own = {p.name: Var(p.name) for p in node.params}
         inside = LastUses(self.uses, own).before(node.body, frozenset())
         self.uses.dead[id(node.body)] = names_of(frozenset(own.values()) - inside)
-        self.captures_used_again(node, captured, own)
-        self.uses.captured_again[id(node)] = frozenset(names_of(captured & live))
         return live | captured
-
-    def captures_used_again(
-        self, node: ast.LambdaExpr, captured: frozenset[Var], own: Mapping[str, Var]
-    ) -> None:
-        """A call of a closure is given its captures as it is its arguments,
-        so the body uses each once or copies it. Lowering reads a capture out
-        of the environment wherever it is mentioned, so the body is traced a
-        second time for this alone, with its captures as variables."""
-        traced = Uses()
-        held = {v.name: Var(v.name) for v in captured}
-        LastUses(traced, {**held, **own}).before(node.body, frozenset())
-        self.uses.again |= traced.again
-        self.uses.captured_again.update(traced.captured_again)
 
     def before_operands(
         self, node: ast.BaseNode, live: frozenset[Var]
@@ -3637,12 +3496,11 @@ class LastUses:
         self, operands: tuple[ast.BaseNode, ...], after: frozenset[Var]
     ) -> dict[Var, int]:
         """Each variable that is itself an operand and is not used after the
-        whole, to the first operand that is it: the first not written as a
-        copy, when one is."""
-        mentions = [(o, at) for at, o in enumerate(operands) if self.is_variable(o)]
+        whole, to the first operand that is it."""
         first: dict[Var, int] = {}
-        for operand, index in sorted(mentions, key=lambda mention: mention[0].copy):
-            first.setdefault(self.scope[operand.name], index)
+        for index, operand in enumerate(operands):
+            if isinstance(operand, ast.LidExpr) and operand.name in self.scope:
+                first.setdefault(self.scope[operand.name], index)
         return {v: at for v, at in first.items() if v not in after}
 
 

@@ -215,11 +215,10 @@ export default grammar({
         ...tier("additive", choice("+", "-"), "multiplicative"),
         ...tier("multiplicative", choice("*", "/", "%"), "unary"),
 
-        // `&e` puts the value of `e` in a new box. `*x` is another reference
-        // to what `x` holds, so that `x` is still there afterwards.
+        // `&e` puts the value of `e` in a new box.
         _unary_expr: $ => choice($._closed_expr, $.unary_expr),
         unary_expr: $ => seq(
-            field("operator", choice("+", "-", "!", "~", "&", "*")),
+            field("operator", choice("+", "-", "!", "~", "&")),
             field("operand", $._unary_expr),
         ),
 
